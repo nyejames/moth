@@ -1,6 +1,7 @@
 use super::create_project_modules_tests::{diagnosed_reports, successful_compilation_value};
 use super::*;
 
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
     CrossModuleImportNotExportedView, InvalidImportPathCode, InvalidImportPathView,
     MissingImportTargetView, UnsupportedExternalExtensionView,
@@ -797,12 +798,12 @@ fn synthetic_nested_provider_keys_do_not_collide_with_entry_relative_spellings()
         )
         .expect("both nested provider clauses should resolve");
 
-        let source = "src/feature/@entry.moth";
-        let local = resolution_table
-            .get(source, "drawing.js")
+        let imports = resolution_table.for_owner(ExternalImportSourceOwner::MainProject);
+        let local = imports
+            .get(&nested_entry, "drawing.js")
             .expect("local module-relative provider key should exist");
-        let nested = resolution_table
-            .get(source, "feature/drawing.js")
+        let nested = imports
+            .get(&nested_entry, "feature/drawing.js")
             .expect("nested module-relative provider key should exist");
         assert_ne!(
             local.package_id, nested.package_id,
@@ -811,12 +812,10 @@ fn synthetic_nested_provider_keys_do_not_collide_with_entry_relative_spellings()
     }
 }
 
-/// A literal backslash is an ordinary Unix filename byte, so a provider-importing source named
-/// `a\b.moth` must key its resolutions by the same component-joined spelling the compiler renders
-/// for the consumer. The old whole-path `\` rewrite produced `a/b.moth` and lost the resolution.
+/// A literal backslash is an ordinary Unix filename byte within one path component.
 #[cfg(unix)]
 #[test]
-fn provider_import_from_a_literal_backslash_source_uses_component_logical_key() {
+fn provider_import_from_a_literal_backslash_source_uses_native_key() {
     let _tmp_root = tempfile::tempdir().expect("should create temp dir");
     let root = _tmp_root.path().to_path_buf();
 
@@ -872,12 +871,14 @@ fn provider_import_from_a_literal_backslash_source_uses_component_logical_key() 
     )
     .expect("provider import from a literal-backslash consumer should resolve");
 
+    let imports = resolution_table.for_owner(ExternalImportSourceOwner::MainProject);
     assert!(
-        resolution_table.get("a\\b.moth", "drawing.js").is_some(),
-        "resolution keys must join source components, matching the compiler's render_portable consumer spelling"
+        imports.get(&consumer, "drawing.js").is_some(),
+        "lookup must use the admitted native source path"
     );
+    let nested_source = consumer.with_file_name("a").join("b.moth");
     assert!(
-        resolution_table.get("a/b.moth", "drawing.js").is_none(),
+        imports.get(&nested_source, "drawing.js").is_none(),
         "a literal backslash filename must not be reinterpreted as a nested path"
     );
 }

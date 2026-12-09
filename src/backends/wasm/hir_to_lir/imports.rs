@@ -4,7 +4,6 @@ use crate::backends::wasm::hir_to_lir::context::WasmLirLoweringContext;
 use crate::backends::wasm::lir::linkage::{WasmImport, WasmImportKind};
 use crate::backends::wasm::lir::types::{WasmAbiType, WasmImportId, WasmLirSignature};
 use crate::backends::wasm::runtime::imports::WasmHostFunction;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
 use crate::compiler_frontend::hir::ids::BlockId;
@@ -31,8 +30,7 @@ pub(crate) fn register_required_host_imports(
                 ..
             } = &statement.kind
             {
-                let host_function = resolve_host_function_id(context, *id)?;
-                ensure_host_import(context, host_function);
+                return Err(unsupported_external_call(context, *id));
             }
         }
 
@@ -51,39 +49,20 @@ pub(crate) fn register_required_host_imports(
     Ok(())
 }
 
-pub(crate) fn resolve_host_call_import(
-    context: &mut WasmLirLoweringContext<'_>,
-    target: &CallTarget,
-) -> Result<WasmImportId, InfrastructureFailure> {
-    // WHAT: resolve a host call target to its pre-registered import id.
-    // WHY: each distinct host function maps to exactly one import; unsupported targets
-    // must fail with a structured diagnostic instead of silently mapping to the wrong import.
-    let CallTarget::External(id) = target else {
-        crate::compiler_bug!(
-            CompilerStage::BackendLowering,
-            "Wasm lowering expected a HostFunction call target in resolve_host_call_import"
-        );
-    };
-
-    let host_function = resolve_host_function_id(context, *id)?;
-    Ok(ensure_host_import(context, host_function))
-}
-
-fn resolve_host_function_id(
+/// Produces the direct-lowering failure when external target validation is bypassed.
+pub(crate) fn unsupported_external_call(
     context: &WasmLirLoweringContext<'_>,
     id: ExternalFunctionId,
-) -> Result<WasmHostFunction, InfrastructureFailure> {
-    // WHAT: map a host function id to its Wasm backend import identity.
-    // WHY: ensures only explicitly supported host calls are lowered.
+) -> InfrastructureFailure {
     let function_name = context
         .request
         .external_package_registry
         .get_function_by_id(id)
         .map(|function| function.name.clone())
         .unwrap_or_else(|| id.name().to_owned());
-    Err(InfrastructureFailure::lir_transformation(format!(
+    InfrastructureFailure::lir_transformation(format!(
         "Wasm backend does not yet support host function '{function_name}'"
-    )))
+    ))
 }
 
 pub(crate) fn ensure_host_import(

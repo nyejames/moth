@@ -9,17 +9,20 @@
 //! - Track human-readable names for locals, functions, and types.
 //! - Intern source locations to save memory and allow O(1) identity checks.
 
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 #[cfg(any(test, feature = "show_hir"))]
 use crate::compiler_frontend::datatypes::generic_identity_bridge::display_generic_instantiation_key_with_fork;
 use crate::compiler_frontend::datatypes::generic_identity_bridge::{
     GenericInstantiationKey, TypeIdentityKey,
 };
+use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
+use crate::compiler_frontend::hir::expressions::HirMapOp;
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::ids::{
     BlockId, ChoiceId, FieldId, FunctionId, HirNodeId, HirValueId, LocalId, StructId,
 };
-use crate::compiler_frontend::hir::statements::HirStatement;
+use crate::compiler_frontend::hir::statements::{CallOperandKey, CallOperandSiteId, HirStatement};
 use crate::compiler_frontend::source::SourceSpan;
 #[cfg(any(test, feature = "show_hir"))]
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -28,6 +31,7 @@ use crate::compiler_frontend::symbols::string_interning::StringIdRemap;
 #[cfg(any(test, feature = "show_hir"))]
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 
 #[cfg(test)]
@@ -147,6 +151,455 @@ impl From<HirValueId> for HirLocation {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CallOperandCallee {
+    Callable(CallTarget),
+    Map(HirMapOp),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum CallOperandDispatch {
+    Statement(HirNodeId),
+    Terminator(BlockId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum CallOperandSuccessor {
+    Jump,
+    Then,
+    Else,
+    InvokeSuccess,
+    InvokeFailure,
+    MatchArm(u32),
+    Break,
+    Continue,
+    Terminal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct CallOperandEdge {
+    pub(crate) source: BlockId,
+    pub(crate) successor: CallOperandSuccessor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallOperandStageKind {
+    Whole,
+    ProjectedPin,
+    SharedPin,
+    Value,
+    FreshMutableValue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CallOperandStage {
+    pub(crate) key: CallOperandKey,
+    pub(crate) statement: HirNodeId,
+    pub(crate) kind: CallOperandStageKind,
+    pub(crate) presentation: HirValueId,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CallOperandSite {
+    pub(crate) owner: FunctionId,
+    pub(crate) callee: CallOperandCallee,
+    pub(crate) arity: u32,
+    pub(crate) dispatch: Option<CallOperandDispatch>,
+    authored_slots: Option<Box<[u32]>>,
+    stages: Vec<CallOperandStage>,
+}
+
+impl CallOperandSite {
+    pub(crate) fn authored_slots(&self) -> Option<&[u32]> {
+        self.authored_slots.as_deref()
+    }
+
+    pub(crate) fn stages(&self) -> impl Iterator<Item = &CallOperandStage> + '_ {
+        self.stages.iter()
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CallOperandSchedule {
+    next_site: u32,
+    rows: Option<Box<CallOperandRows>>,
+}
+
+type CallOperandExit = (CallOperandSuccessor, Box<[CallOperandSiteId]>);
+
+#[derive(Debug, Clone, Default)]
+struct CallOperandRows {
+    sites: BTreeMap<CallOperandSiteId, CallOperandSite>,
+    dispatches: FxHashMap<CallOperandDispatch, CallOperandSiteId>,
+    stages: FxHashMap<HirNodeId, (CallOperandSiteId, usize)>,
+    exits: FxHashMap<BlockId, Vec<CallOperandExit>>,
+    implicit_failure_exits: FxHashMap<HirNodeId, Box<[CallOperandSiteId]>>,
+}
+
+impl CallOperandSchedule {
+    pub(crate) fn site(&self, id: CallOperandSiteId) -> Option<&CallOperandSite> {
+        self.rows.as_ref()?.sites.get(&id)
+    }
+
+    pub(crate) fn at_dispatch(&self, dispatch: CallOperandDispatch) -> Option<CallOperandSiteId> {
+        self.rows.as_ref()?.dispatches.get(&dispatch).copied()
+    }
+
+    pub(crate) fn at_stage(&self, statement: HirNodeId) -> Option<&CallOperandStage> {
+        let rows = self.rows.as_ref()?;
+        let &(site, index) = rows.stages.get(&statement)?;
+        Some(&rows.sites[&site].stages[index])
+    }
+
+    pub(crate) fn stage_for_slot(&self, key: CallOperandKey) -> Option<&CallOperandStage> {
+        self.site(key.site)?.stages().find(|stage| stage.key == key)
+    }
+
+    pub(crate) fn exits(&self, edge: CallOperandEdge) -> &[CallOperandSiteId] {
+        self.rows
+            .as_ref()
+            .and_then(|rows| rows.exits.get(&edge.source))
+            .and_then(|edges| {
+                edges
+                    .iter()
+                    .find(|(successor, _)| *successor == edge.successor)
+            })
+            .map_or(&[], |(_, sites)| sites)
+    }
+
+    /// The ordinal identifies the real edge occurrence, not the destination block.
+    pub(crate) fn successor_exits(&self, source: BlockId, index: usize) -> &[CallOperandSiteId] {
+        self.rows
+            .as_ref()
+            .and_then(|rows| rows.exits.get(&source))
+            .and_then(|edges| {
+                edges.iter().find(|(successor, _)| match successor {
+                    CallOperandSuccessor::MatchArm(arm) => *arm as usize == index,
+                    CallOperandSuccessor::Else | CallOperandSuccessor::InvokeFailure => index == 1,
+                    CallOperandSuccessor::Jump
+                    | CallOperandSuccessor::Then
+                    | CallOperandSuccessor::InvokeSuccess
+                    | CallOperandSuccessor::Break
+                    | CallOperandSuccessor::Continue => index == 0,
+                    CallOperandSuccessor::Terminal => false,
+                })
+            })
+            .map_or(&[], |(_, sites)| sites)
+    }
+
+    pub(crate) fn sites(&self) -> impl Iterator<Item = (CallOperandSiteId, &CallOperandSite)> + '_ {
+        self.rows
+            .iter()
+            .flat_map(|rows| rows.sites.iter().map(|(&id, site)| (id, site)))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rows.is_none()
+    }
+
+    pub(super) fn exit_rows(
+        &self,
+    ) -> impl Iterator<Item = (CallOperandEdge, &[CallOperandSiteId])> {
+        self.rows
+            .iter()
+            .flat_map(|rows| rows.exits.iter())
+            .flat_map(|(&source, edges)| {
+                edges.iter().map(move |(successor, sites)| {
+                    (
+                        CallOperandEdge {
+                            source,
+                            successor: *successor,
+                        },
+                        sites.as_ref(),
+                    )
+                })
+            })
+    }
+
+    pub(super) fn implicit_failure_exit_rows(
+        &self,
+    ) -> impl Iterator<Item = (HirNodeId, &[CallOperandSiteId])> {
+        self.rows
+            .iter()
+            .flat_map(|rows| rows.implicit_failure_exits.iter())
+            .map(|(&statement, sites)| (statement, sites.as_ref()))
+    }
+
+    pub(crate) fn implicit_failure_exits(&self, statement: HirNodeId) -> &[CallOperandSiteId] {
+        self.rows
+            .as_ref()
+            .and_then(|rows| rows.implicit_failure_exits.get(&statement))
+            .map_or(&[], Box::as_ref)
+    }
+
+    pub(crate) fn insert_site(
+        &mut self,
+        owner: FunctionId,
+        callee: CallOperandCallee,
+        arity: u32,
+        authored_slots: Option<Box<[u32]>>,
+    ) -> Result<CallOperandSiteId, InfrastructureFailure> {
+        if let Some(slots) = &authored_slots {
+            let mut seen = FxHashSet::default();
+            if slots.len() != arity as usize
+                || slots
+                    .iter()
+                    .any(|&slot| slot >= arity || !seen.insert(slot))
+                || slots.iter().copied().eq(0..arity)
+            {
+                return Err(call_operand_error("invalid authored operand permutation"));
+            }
+        }
+        let id = CallOperandSiteId(self.next_site);
+        self.next_site = self
+            .next_site
+            .checked_add(1)
+            .ok_or_else(|| call_operand_error("ran out of site coordinates"))?;
+        self.rows.get_or_insert_with(Box::default).sites.insert(
+            id,
+            CallOperandSite {
+                owner,
+                callee,
+                arity,
+                dispatch: None,
+                authored_slots,
+                stages: Vec::new(),
+            },
+        );
+        Ok(id)
+    }
+
+    pub(crate) fn insert_stage(
+        &mut self,
+        stage: CallOperandStage,
+    ) -> Result<(), InfrastructureFailure> {
+        let rows = self
+            .rows
+            .as_mut()
+            .ok_or_else(|| call_operand_error("unknown stage site"))?;
+        let site = rows
+            .sites
+            .get_mut(&stage.key.site)
+            .ok_or_else(|| call_operand_error("unknown stage site"))?;
+        if stage.key.abi_slot >= site.arity
+            || site.stages().any(|other| other.key == stage.key)
+            || rows.stages.contains_key(&stage.statement)
+        {
+            return Err(call_operand_error("invalid or duplicate stage coordinate"));
+        }
+        rows.stages
+            .insert(stage.statement, (stage.key.site, site.stages.len()));
+        site.stages.push(stage);
+        Ok(())
+    }
+
+    pub(crate) fn set_dispatch(
+        &mut self,
+        site: CallOperandSiteId,
+        at: CallOperandDispatch,
+    ) -> Result<(), InfrastructureFailure> {
+        let rows = self
+            .rows
+            .as_mut()
+            .ok_or_else(|| call_operand_error("unknown dispatch site"))?;
+        let site_row = rows
+            .sites
+            .get_mut(&site)
+            .ok_or_else(|| call_operand_error("unknown dispatch site"))?;
+        if site_row.dispatch.is_some() || rows.dispatches.contains_key(&at) {
+            return Err(call_operand_error("duplicate dispatch coordinate"));
+        }
+        site_row.dispatch = Some(at);
+        rows.dispatches.insert(at, site);
+        Ok(())
+    }
+
+    pub(crate) fn set_exits(
+        &mut self,
+        edge: CallOperandEdge,
+        sites: &[CallOperandSiteId],
+    ) -> Result<(), InfrastructureFailure> {
+        self.check_exits(sites)?;
+        if let Some(rows) = self.rows.as_mut() {
+            if sites.is_empty() {
+                if let Some(edges) = rows.exits.get_mut(&edge.source) {
+                    edges.retain(|(successor, _)| *successor != edge.successor);
+                    if edges.is_empty() {
+                        rows.exits.remove(&edge.source);
+                    }
+                }
+            } else {
+                let edges = rows.exits.entry(edge.source).or_default();
+                if let Some((_, previous)) = edges
+                    .iter_mut()
+                    .find(|(successor, _)| *successor == edge.successor)
+                {
+                    *previous = sites.into();
+                } else {
+                    edges.push((edge.successor, sites.into()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn note_implicit_failure_exits(
+        &mut self,
+        at: HirNodeId,
+        sites: &[CallOperandSiteId],
+    ) -> Result<(), InfrastructureFailure> {
+        self.check_exits(sites)?;
+        if let Some(rows) = self.rows.as_mut() {
+            if sites.is_empty() {
+                rows.implicit_failure_exits.remove(&at);
+            } else {
+                rows.implicit_failure_exits.insert(at, sites.into());
+            }
+        }
+        Ok(())
+    }
+
+    fn check_exits(&self, sites: &[CallOperandSiteId]) -> Result<(), InfrastructureFailure> {
+        if sites
+            .iter()
+            .enumerate()
+            .any(|(i, &site)| self.site(site).is_none() || sites[..i].contains(&site))
+        {
+            return Err(call_operand_error("invalid or duplicate exit site"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn split_producer(
+        &mut self,
+        statement: HirNodeId,
+        prefix: BlockId,
+        success: BlockId,
+    ) {
+        let Some(rows) = self.rows.as_mut() else {
+            return;
+        };
+        let old_term = CallOperandDispatch::Terminator(prefix);
+        let moved_term = CallOperandDispatch::Terminator(success);
+        if let Some(site) = rows.dispatches.remove(&old_term) {
+            rows.sites.get_mut(&site).unwrap().dispatch = Some(moved_term);
+            rows.dispatches.insert(moved_term, site);
+        }
+        if let Some(site) = rows
+            .dispatches
+            .remove(&CallOperandDispatch::Statement(statement))
+        {
+            rows.sites.get_mut(&site).unwrap().dispatch = Some(old_term);
+            rows.dispatches.insert(old_term, site);
+        }
+        if let Some(edges) = rows.exits.remove(&prefix) {
+            rows.exits.insert(success, edges);
+        }
+        if let Some(sites) = rows.implicit_failure_exits.remove(&statement) {
+            rows.exits
+                .insert(prefix, vec![(CallOperandSuccessor::InvokeFailure, sites)]);
+        }
+    }
+
+    pub(crate) fn finish_implicit_failure_installation(&mut self) {
+        if let Some(rows) = self.rows.as_mut() {
+            rows.implicit_failure_exits.clear();
+        }
+    }
+
+    fn retain_live(
+        &mut self,
+        live_statements: &FxHashSet<HirNodeId>,
+        removed_blocks: &FxHashSet<BlockId>,
+    ) {
+        let Some(rows) = self.rows.as_mut() else {
+            return;
+        };
+        rows.dispatches.retain(|dispatch, _| match dispatch {
+            CallOperandDispatch::Statement(statement) => live_statements.contains(statement),
+            CallOperandDispatch::Terminator(block) => !removed_blocks.contains(block),
+        });
+        rows.stages
+            .retain(|statement, _| live_statements.contains(statement));
+        for site in rows.sites.values_mut() {
+            site.stages
+                .retain(|stage| live_statements.contains(&stage.statement));
+            for (index, stage) in site.stages.iter().enumerate() {
+                rows.stages.get_mut(&stage.statement).unwrap().1 = index;
+            }
+            site.dispatch = site
+                .dispatch
+                .filter(|dispatch| rows.dispatches.contains_key(dispatch));
+        }
+        rows.exits
+            .retain(|block, _| !removed_blocks.contains(block));
+        rows.implicit_failure_exits
+            .retain(|statement, _| live_statements.contains(statement));
+        self.prune_sites();
+    }
+
+    fn remap_block_ids(&mut self, remap: &FxHashMap<BlockId, BlockId>) {
+        let Some(rows) = self.rows.as_mut() else {
+            return;
+        };
+        for site in rows.sites.values_mut() {
+            if let Some(CallOperandDispatch::Terminator(block)) = site.dispatch {
+                rows.dispatches
+                    .remove(&CallOperandDispatch::Terminator(block));
+                site.dispatch = remap
+                    .get(&block)
+                    .copied()
+                    .map(CallOperandDispatch::Terminator);
+            }
+        }
+        for (&id, site) in &rows.sites {
+            if let Some(dispatch @ CallOperandDispatch::Terminator(_)) = site.dispatch {
+                rows.dispatches.insert(dispatch, id);
+            }
+        }
+        rows.exits = std::mem::take(&mut rows.exits)
+            .into_iter()
+            .filter_map(|(block, edges)| Some((*remap.get(&block)?, edges)))
+            .collect();
+        self.prune_sites();
+    }
+
+    fn prune_sites(&mut self) {
+        let rows = self.rows.as_mut().unwrap();
+        rows.sites.retain(|_, site| {
+            !site.stages.is_empty() || (site.authored_slots.is_some() && site.dispatch.is_some())
+        });
+        rows.dispatches.retain(|_, id| rows.sites.contains_key(id));
+        rows.exits.retain(|_, edges| {
+            edges.retain_mut(|(_, sites)| retain_exit_sites(sites, &rows.sites));
+            !edges.is_empty()
+        });
+        rows.implicit_failure_exits
+            .retain(|_, sites| retain_exit_sites(sites, &rows.sites));
+        if rows.sites.is_empty() {
+            self.rows = None;
+        }
+    }
+}
+
+pub(super) fn call_operand_error(message: &str) -> InfrastructureFailure {
+    InfrastructureFailure::hir_transformation(format!("Call operand schedule: {message}"))
+}
+
+fn retain_exit_sites(
+    exits: &mut Box<[CallOperandSiteId]>,
+    live: &BTreeMap<CallOperandSiteId, CallOperandSite>,
+) -> bool {
+    if exits.iter().any(|site| !live.contains_key(site)) {
+        *exits = exits
+            .iter()
+            .copied()
+            .filter(|site| live.contains_key(site))
+            .collect();
+    }
+    !exits.is_empty()
+}
+
 // -------------------------
 //  HIR Side Table
 // -------------------------
@@ -178,6 +631,7 @@ pub(crate) struct HirSideTable {
     /// Authored place text for call-operand captures, such as `holder.items`. Kept apart from
     /// `local_names`, which also feeds backend identifiers.
     operand_capture_displays: FxHashMap<LocalId, PathId>,
+    call_operands: CallOperandSchedule,
     function_names: FxHashMap<FunctionId, PathId>,
     struct_names: FxHashMap<StructId, PathId>,
     generic_struct_instances: FxHashMap<StructId, GenericInstantiationKey>,
@@ -187,6 +641,14 @@ pub(crate) struct HirSideTable {
 }
 
 impl HirSideTable {
+    pub(crate) fn call_operands(&self) -> &CallOperandSchedule {
+        &self.call_operands
+    }
+
+    pub(crate) fn call_operands_mut(&mut self) -> &mut CallOperandSchedule {
+        &mut self.call_operands
+    }
+
     // -------------------------
     //  Table Management
     // -------------------------
@@ -200,6 +662,7 @@ impl HirSideTable {
         self.terminator_spans.clear();
         self.local_origins.clear();
         self.operand_capture_displays.clear();
+        self.call_operands.rows = None;
         self.function_names.clear();
         self.struct_names.clear();
         self.generic_struct_instances.clear();
@@ -212,6 +675,7 @@ impl HirSideTable {
     ///
     /// Locations for removed blocks are dropped. Surviving ids keep their source spans.
     pub(crate) fn remap_block_ids(&mut self, remap: &FxHashMap<BlockId, BlockId>) {
+        self.call_operands.remap_block_ids(remap);
         let remap_location = |location: HirLocation| match location {
             HirLocation::Block(id) => remap.get(&id).copied().map(HirLocation::Block),
             HirLocation::Terminator(id) => remap.get(&id).copied().map(HirLocation::Terminator),
@@ -249,7 +713,10 @@ impl HirSideTable {
         &mut self,
         live_locals: &FxHashSet<LocalId>,
         live_statements: &FxHashSet<HirNodeId>,
+        removed_blocks: &FxHashSet<BlockId>,
     ) {
+        self.call_operands
+            .retain_live(live_statements, removed_blocks);
         let is_live = |location: &HirLocation| match location {
             HirLocation::Local(id) => live_locals.contains(id),
             HirLocation::Statement(id) => live_statements.contains(id),

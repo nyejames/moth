@@ -18,6 +18,7 @@ use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::functions::HirFunctionReturnContract;
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
+use crate::compiler_frontend::hir::hir_side_table::{CallOperandCallee, CallOperandDispatch};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::source::SourceSpan;
 
@@ -51,7 +52,12 @@ impl<'a> HirBuilder<'a> {
                 .insert(target.clone(), HirFunctionReturnContract::Never);
         }
 
-        let mut lowered = self.lower_never_call_operands(expressions, call, &call_span)?;
+        let mut lowered = self.lower_never_call_operands(
+            CallOperandCallee::Callable(target.clone()),
+            expressions,
+            call,
+            &call_span,
+        )?;
         self.flush_pending_call_prelude(&mut lowered.prelude)?;
 
         let args = self
@@ -59,6 +65,7 @@ impl<'a> HirBuilder<'a> {
             .expressions
             .append_values(&lowered.values, call_span)?;
         let block = self.current_block_id_or_error()?;
+        self.bind_call_operand_dispatch(lowered.site, CallOperandDispatch::Terminator(block))?;
         self.emit_terminator_with_span(
             block,
             HirTerminator::NeverCall { target, args },

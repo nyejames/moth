@@ -27,6 +27,7 @@ pub(crate) struct LoanFact {
     pub(crate) uses: Box<[UseId]>,
     pub(crate) kills: Box<[PointId]>,
     pub(crate) until_event: Option<EventId>,
+    reserve_then_activate: bool,
     pub(crate) live_points: Box<[PointId]>,
 }
 
@@ -117,9 +118,7 @@ impl LoanSolver {
             derive_provenance_loans(problem, origins, &graph, next_loan_id)?;
         loans.append(&mut derived_provenance_loans);
 
-        let next_loan_id = loans.len();
-        let mut call_argument_loans =
-            derive_call_argument_loans(problem, origins, &graph, next_loan_id)?;
+        let mut call_argument_loans = derive_call_argument_loans(problem, origins, &graph, &loans)?;
         loans.append(&mut call_argument_loans);
 
         let mut decisions = Vec::new();
@@ -127,12 +126,21 @@ impl LoanSolver {
         for event in problem.events() {
             let accesses = event_accesses(problem, origins, event)?;
             for access in accesses {
-                let access_origins = graph.access_origins(problem, origins, event, &access);
+                let access_origins = if access.phase == AccessPhase::Activate {
+                    let used = access.use_id.expect("activation names its argument use");
+                    origins_for_access(problem, origins, graph.event_by_use[&used], access.place)
+                } else {
+                    graph.access_origins(problem, origins, event, &access)
+                };
                 let mut access_conflicts = Vec::new();
                 for loan in &loans {
-                    if access
-                        .use_id
-                        .is_some_and(|use_id| loan.uses.contains(&use_id))
+                    if !access.phase.conflicts_with(&access, loan) {
+                        continue;
+                    }
+                    if access.phase != AccessPhase::Activate
+                        && access
+                            .use_id
+                            .is_some_and(|use_id| loan.uses.contains(&use_id))
                     {
                         continue;
                     }
@@ -202,6 +210,30 @@ struct AccessFact {
     place: PlaceId,
     kind: AccessKind,
     definition: bool,
+    phase: AccessPhase,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AccessPhase {
+    Ordinary,
+    Reserve,
+    Activate,
+    LoanIssue,
+}
+
+impl AccessPhase {
+    fn conflicts_with(self, access: &AccessFact, loan: &LoanFact) -> bool {
+        if self == Self::Activate {
+            return loan.kind == AccessKind::Shared;
+        }
+        if (access.definition || self == Self::LoanIssue) && !loan.reserve_then_activate {
+            return false;
+        }
+        if self == Self::Reserve || loan.reserve_then_activate {
+            return access.kind == AccessKind::Exclusive && loan.kind == AccessKind::Exclusive;
+        }
+        access.kind == AccessKind::Exclusive || loan.kind == AccessKind::Exclusive
+    }
 }
 
 fn event_accesses(
@@ -226,6 +258,7 @@ fn event_accesses(
                     .binding_destination()
                     .is_some_and(|destination| destination.defines())
                     || use_row.definition && !origins.is_write_through_use(*use_id),
+                phase: AccessPhase::Ordinary,
             }])
         }
         EventKind::CallArgument { argument, .. } => Ok(vec![AccessFact {
@@ -233,7 +266,38 @@ fn event_accesses(
             place: argument.place,
             kind: argument.access,
             definition: false,
+            phase: if argument.reserve_then_activate {
+                AccessPhase::Reserve
+            } else {
+                AccessPhase::Ordinary
+            },
         }]),
+        EventKind::CallEffect(effect) => Ok(effect
+            .arguments
+            .iter()
+            .filter(|argument| argument.reserve_then_activate)
+            .map(|argument| AccessFact {
+                use_id: Some(argument.use_id),
+                place: argument.place,
+                kind: AccessKind::Exclusive,
+                definition: false,
+                phase: AccessPhase::Activate,
+            })
+            .collect()),
+        EventKind::LoanIssue { loan } => {
+            let loan = &problem.loans()[loan.index()];
+            Ok(if loan.kind == AccessKind::Exclusive {
+                vec![AccessFact {
+                    use_id: None,
+                    place: loan.place,
+                    kind: loan.kind,
+                    definition: false,
+                    phase: AccessPhase::LoanIssue,
+                }]
+            } else {
+                Vec::new()
+            })
+        }
         EventKind::ExclusiveAlias { source, .. }
         | EventKind::ExclusiveAliasFromPlace { source, .. }
             if origins.is_initial_alias_event(event.id) =>
@@ -246,6 +310,7 @@ fn event_accesses(
                 place: *source,
                 kind: AccessKind::Exclusive,
                 definition: false,
+                phase: AccessPhase::Ordinary,
             }])
         }
         _ => Ok(Vec::new()),
@@ -259,13 +324,6 @@ fn access_conflict_overlap(
     access_origins: &[ValueOriginId],
     loan: &LoanFact,
 ) -> Result<Option<(PlaceOverlap, OriginOverlapDecision)>, InfrastructureFailure> {
-    if access.definition {
-        return Ok(None);
-    }
-    if !access_kinds_conflict(access.kind, loan.kind) {
-        return Ok(None);
-    }
-
     let Some(access_place) = problem.places().get(access.place.index()) else {
         return Ok(None);
     };
@@ -273,11 +331,20 @@ fn access_conflict_overlap(
         return Ok(None);
     };
     let structural_overlap = access_place.overlap(loan_place);
+    // A definition writes the binding's own slot, not the referent carried by
+    // the value it installs. An unrelated temporary cannot invalidate a hold.
+    if access.definition && structural_overlap == PlaceOverlap::Disjoint {
+        return Ok(None);
+    }
     let origin_overlap = origins
         .relations()
         .query_overlap(access_origins, &loan.origins)?;
 
-    if matches!(origin_overlap, OriginOverlapDecision::Disjoint(_)) {
+    let whole_prefix = (loan.reserve_then_activate
+        || matches!(access.phase, AccessPhase::Reserve | AccessPhase::Activate))
+        && structural_overlap == PlaceOverlap::Overlap
+        && access_place.projections.is_empty() != loan_place.projections.is_empty();
+    if matches!(origin_overlap, OriginOverlapDecision::Disjoint(_)) && !whole_prefix {
         // A proven-disjoint origin is a different value generation. This exclusion applies to
         // projected places as well: structural place overlap alone cannot reconnect an old
         // projected value after its binding has been replaced.
@@ -285,10 +352,6 @@ fn access_conflict_overlap(
     }
 
     Ok(Some((structural_overlap, origin_overlap)))
-}
-
-fn access_kinds_conflict(left: AccessKind, right: AccessKind) -> bool {
-    left == AccessKind::Exclusive || right == AccessKind::Exclusive
 }
 
 fn origins_for_access(
@@ -390,6 +453,7 @@ fn derive_alias_loans(
             uses: uses.into_boxed_slice(),
             kills,
             until_event: None,
+            reserve_then_activate: false,
             live_points: Box::new([]),
         });
     }
@@ -734,6 +798,7 @@ fn push_provenance_loan(
         uses: uses.into_boxed_slice(),
         kills,
         until_event: None,
+        reserve_then_activate: false,
         live_points: Box::new([]),
     });
     let loan = result.last_mut().ok_or_else(|| {
@@ -789,20 +854,58 @@ fn derive_call_argument_loans(
     problem: &BorrowProblem,
     origins: &OriginSolution,
     graph: &EventGraph,
-    first_id: usize,
+    genuine_loans: &[LoanFact],
 ) -> Result<Vec<LoanFact>, InfrastructureFailure> {
     let mut result = Vec::new();
     for event in problem.events() {
         if let EventKind::CallArgument { argument, call, .. } = &event.kind {
             let until_event = graph.call_end_event(*call).or(Some(event.id));
-            let id = next_loan_id(first_id + result.len())?;
+            let primary_origins = origins_for_access(problem, origins, event.id, argument.place);
+            let id = next_loan_id(genuine_loans.len() + result.len())?;
             result.push(call_argument_loan(
                 event,
                 argument,
+                argument.place,
                 until_event,
-                origins_for_access(problem, origins, event.id, argument.place),
+                primary_origins.clone(),
                 id,
             ));
+            if argument.access != AccessKind::Shared
+                || !until_event.is_some_and(|end| {
+                    matches!(&problem.events()[end.index()].kind,
+                    EventKind::CallEffect(effect)
+                        if effect.arguments.iter().any(|other| other.reserve_then_activate))
+                })
+            {
+                continue;
+            }
+            let carried_start = result.len();
+            for loan in genuine_loans {
+                if loan.kind != AccessKind::Shared
+                    || loan.origins == primary_origins
+                    || !loan.holders.iter().any(|&holder| {
+                        places_cover(problem, holder, argument.place)
+                            || places_cover(problem, argument.place, holder)
+                    })
+                    || !loan.issue_event.is_some_and(|issue| {
+                        graph.reaches_without_kill(problem, issue, event.id, &loan.kills)
+                    })
+                    || result[carried_start..]
+                        .iter()
+                        .any(|carried| carried.origins == loan.origins)
+                {
+                    continue;
+                }
+                let id = next_loan_id(genuine_loans.len() + result.len())?;
+                result.push(call_argument_loan(
+                    event,
+                    argument,
+                    loan.place,
+                    until_event,
+                    loan.origins.clone(),
+                    id,
+                ));
+            }
         }
     }
     for loan in &mut result {
@@ -814,6 +917,7 @@ fn derive_call_argument_loans(
 fn call_argument_loan(
     event: &Event,
     argument: &super::super::problem::CallArgument,
+    place: PlaceId,
     until_event: Option<EventId>,
     origins: Box<[ValueOriginId]>,
     id: LoanId,
@@ -823,12 +927,13 @@ fn call_argument_loan(
         kind: argument.access,
         issued_at: event.point,
         issue_event: Some(event.id),
-        place: argument.place,
+        place,
         origins,
         holders: vec![argument.place].into_boxed_slice(),
         uses: vec![argument.use_id].into_boxed_slice(),
         kills: Box::new([]),
         until_event,
+        reserve_then_activate: argument.reserve_then_activate,
         live_points: Box::new([]),
     }
 }
@@ -1113,6 +1218,7 @@ impl EventGraph {
             uses: loan.uses.clone(),
             kills: loan.kills.clone(),
             until_event: None,
+            reserve_then_activate: false,
             live_points: Box::new([]),
         };
         fact.live_points = self.live_points(problem, &fact).into_boxed_slice();
@@ -1209,26 +1315,20 @@ impl EventGraph {
         loan: &LoanFact,
         target_event: EventId,
     ) -> Option<UseId> {
-        let mut candidates = loan
-            .uses
+        if loan.until_event == Some(target_event) {
+            // The argument's authored use keeps its loan through the effect.
+            return loan.uses.first().copied();
+        }
+        loan.uses
             .iter()
             .copied()
             .filter(|use_id| {
-                self.event_by_use
-                    .get(use_id)
-                    .is_some_and(|event| *event != target_event)
+                self.event_by_use.get(use_id).is_some_and(|&use_event| {
+                    use_event != target_event
+                        && self.reaches_without_kill(problem, target_event, use_event, &loan.kills)
+                })
             })
-            .filter(|use_id| {
-                self.reaches_without_kill(
-                    problem,
-                    target_event,
-                    self.event_by_use[use_id],
-                    &loan.kills,
-                )
-            })
-            .collect::<Vec<_>>();
-        candidates.sort_by_key(|use_id| use_id.raw());
-        candidates.into_iter().next()
+            .min_by_key(|use_id| use_id.raw())
     }
 
     fn reaches_before_barrier(

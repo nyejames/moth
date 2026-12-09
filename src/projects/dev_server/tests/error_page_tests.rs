@@ -1,8 +1,6 @@
 //! Tests for dev-server error page rendering helpers.
 
-use super::{
-    escape_html, format_compiler_messages, render_compiler_error_page, render_runtime_error_page,
-};
+use super::{format_compiler_messages, render_compiler_error_page, render_runtime_error_page};
 use crate::compiler_frontend::compiler_errors::{CompilationOutcome, CompilationResult};
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
@@ -36,12 +34,18 @@ fn diagnostic_result(
 }
 
 #[test]
-fn escape_html_rewrites_special_characters() {
-    let escaped = escape_html(r#"<tag attr="x">Tom & Jerry's</tag>"#);
-    assert_eq!(
-        escaped,
-        "&lt;tag attr=&quot;x&quot;&gt;Tom &amp; Jerry&#39;s&lt;/tag&gt;"
+fn runtime_error_page_escapes_title_and_details_as_html_text() {
+    let page = render_runtime_error_page(
+        r#"Café & "Notes""#,
+        "Tom & Jerry's <notes>\n  \"draft\"",
+        "/preview",
+        14,
     );
+
+    assert!(page.contains("<h1>Café &amp; &quot;Notes&quot;</h1>"));
+    assert!(page.contains(
+        "<pre class=\"msg\">Tom &amp; Jerry&#39;s &lt;notes&gt;\n  &quot;draft&quot;</pre>"
+    ));
 }
 
 #[test]
@@ -204,7 +208,7 @@ fn compiler_error_page_renders_one_combined_stop_line_for_stopped_discovery() {
         "multi-reason discovery must render exactly one stop line"
     );
     assert!(
-        stopped_page.contains(&escape_html(&expected_stop_line)),
+        stopped_page.contains(&format!("<p class=\"guidance\">{expected_stop_line}</p>")),
         "the single stop line must name every reason"
     );
 

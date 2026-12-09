@@ -2,23 +2,29 @@
 //!
 //! WHAT: rewrites dependency-spelled local declaration-ordering hints into canonical resolved
 //! symbol paths using bound visibility, and drops external or binding-only dependency hints.
+//! It also annotates proven module-local alias and non-generic nominal names on the retained
+//! parsed leaves, so Stage 4 reads them by declaration path instead of repeating name lookups,
+//! and emits the writable capacity slots that `constant_dependencies` pairs with the retained
+//! bare-capacity graph references.
 //! WHY: Stage 3 compares exact header graph keys, so retained hints must use the same canonical
 //! paths that dependency preparation exposes through file visibility. Same-file hints are preserved.
 
+use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
 use crate::compiler_frontend::declaration_syntax::type_syntax::ParsedNamedTypeReference;
 use crate::compiler_frontend::headers::binding_environment::{
     FileVisibility, HeaderBindingEnvironment, NamespaceMemberLookup, NamespaceTypeMember,
-    lookup_namespace_member,
+    SourceDeclarationTarget, lookup_namespace_member,
 };
+use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
 use crate::compiler_frontend::headers::parse_file_headers::{
     HeaderPreparationFailure, RetainedDependencyClause,
 };
 use crate::compiler_frontend::headers::types::{
     DependencySelection, Header, LocalDeclarationOrderingHint, LocalDeclarationOrderingHintOrigin,
 };
-use crate::compiler_frontend::source::SourceId;
+use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
-use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use rustc_hash::FxHashMap;
 
 use std::collections::HashSet;
@@ -30,8 +36,8 @@ use std::collections::HashSet;
 /// WHY: Stage 3 ordering and alias waiting use the same namespace-aware identity route; external
 /// types have no header graph node, while unresolved names remain available for later diagnostics.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum VisibleNamedTypeResolution {
-    Declaration(PathId),
+pub(crate) enum VisibleNamedTypeResolution<'a> {
+    Declaration(&'a SourceDeclarationTarget),
     External,
     Unresolved,
 }
@@ -42,10 +48,10 @@ pub(crate) enum VisibleNamedTypeResolution {
 /// records and resolve their final type member to its canonical declaration path.
 /// WHY: namespace aliases and direct declarations can share terminal names, so comparing only the
 /// final textual component loses the declaration identity needed by ordering and waiting passes.
-pub(crate) fn resolve_visible_named_type_path(
+pub(crate) fn resolve_visible_named_type_path<'a>(
     type_reference: ParsedNamedTypeReference<'_>,
-    visibility: &FileVisibility,
-) -> VisibleNamedTypeResolution {
+    visibility: &'a FileVisibility,
+) -> VisibleNamedTypeResolution<'a> {
     match type_reference {
         ParsedNamedTypeReference::Bare { name, .. } => {
             if let Some(target) = visibility
@@ -53,7 +59,7 @@ pub(crate) fn resolve_visible_named_type_path(
                 .get(&name)
                 .or_else(|| visibility.visible_source_names.get(&name))
             {
-                return VisibleNamedTypeResolution::Declaration(*target.local_path());
+                return VisibleNamedTypeResolution::Declaration(target);
             }
 
             if visibility.visible_external_symbols.contains_key(&name) {
@@ -86,7 +92,7 @@ pub(crate) fn resolve_visible_named_type_path(
 
             match record.type_members.get(&final_name) {
                 Some(NamespaceTypeMember::SourceDeclaration(target)) => {
-                    VisibleNamedTypeResolution::Declaration(*target.local_path())
+                    VisibleNamedTypeResolution::Declaration(target)
                 }
                 Some(NamespaceTypeMember::ExternalSymbol(_)) => {
                     VisibleNamedTypeResolution::External
@@ -95,6 +101,116 @@ pub(crate) fn resolve_visible_named_type_path(
             }
         }
     }
+}
+
+/// Bind proven non-generic source uses and collect their writable capacity slots.
+///
+/// WHAT: annotates each eligible module-local alias or non-generic nominal name with its
+///      declaration path, and pushes one position per bare capacity in `ParsedTypeRef` walk
+///      order: a writable slot while `bind` is set, an empty position inside applied subtrees.
+/// WHY: Stage 4 reads a bound occurrence by path instead of repeating the name lookup. This
+///      helper neither selects a position for a retained graph reference nor fills a slot;
+///      `constant_dependencies` selects positions in the same walk order and fills a slot only
+///      after its local constant edge passes its source-order checks. The capacity walk preserves
+///      the order used by `collect_capacity_references_in_parsed_ref`, so the two walks stay
+///      aligned. Applied subtrees keep semantic type lookup.
+pub(super) fn bind_local_type_uses<'a>(
+    parsed: &'a mut ParsedTypeRef,
+    visibility: &FileVisibility,
+    module_symbols: &ModuleSymbols,
+    capacities: &mut Vec<Option<CapacityBindingSlot<'a>>>,
+    bind: bool,
+) {
+    let (reference, binding) = match parsed {
+        ParsedTypeRef::Named {
+            name,
+            span,
+            local_binding,
+        } if bind => (
+            ParsedNamedTypeReference::Bare {
+                name: *name,
+                span: *span,
+                local_binding: None,
+            },
+            local_binding,
+        ),
+        ParsedTypeRef::Qualified {
+            path,
+            span,
+            local_binding,
+        } if bind && path.len() == 2 => (
+            ParsedNamedTypeReference::Qualified {
+                path,
+                span: *span,
+                local_binding: None,
+            },
+            local_binding,
+        ),
+        ParsedTypeRef::Applied {
+            base, arguments, ..
+        } => {
+            bind_local_type_uses(base, visibility, module_symbols, capacities, false);
+            for argument in arguments {
+                bind_local_type_uses(argument, visibility, module_symbols, capacities, false);
+            }
+            return;
+        }
+        ParsedTypeRef::Collection {
+            element,
+            fixed_capacity,
+            ..
+        } => {
+            if let Some(ParsedCollectionCapacity::BareConstant {
+                name,
+                span,
+                local_binding,
+            }) = fixed_capacity
+            {
+                capacities.push(bind.then_some(CapacityBindingSlot {
+                    name: *name,
+                    span: *span,
+                    local_binding,
+                }));
+            }
+            bind_local_type_uses(element, visibility, module_symbols, capacities, bind);
+            return;
+        }
+        ParsedTypeRef::Map { key, value, .. } => {
+            bind_local_type_uses(key, visibility, module_symbols, capacities, bind);
+            bind_local_type_uses(value, visibility, module_symbols, capacities, bind);
+            return;
+        }
+        ParsedTypeRef::Optional { inner, .. } => {
+            bind_local_type_uses(inner, visibility, module_symbols, capacities, bind);
+            return;
+        }
+        _ => return,
+    };
+
+    let VisibleNamedTypeResolution::Declaration(SourceDeclarationTarget::Local(path)) =
+        resolve_visible_named_type_path(reference, visibility)
+    else {
+        return;
+    };
+    if matches!(reference, ParsedNamedTypeReference::Bare { .. })
+        && !visibility.visible_declaration_paths.contains(path)
+    {
+        return;
+    }
+    if module_symbols.type_alias_paths.contains(path)
+        || (module_symbols.nominal_type_paths.contains(path)
+            && !module_symbols
+                .generic_declarations_by_path
+                .contains_key(path))
+    {
+        *binding = Some(*path);
+    }
+}
+
+pub(super) struct CapacityBindingSlot<'a> {
+    pub(super) name: StringId,
+    pub(super) span: Option<SourceSpan>,
+    pub(super) local_binding: &'a mut Option<PathId>,
 }
 
 /// Canonicalize retained local declaration-ordering hints using bound visibility.
@@ -156,11 +272,14 @@ pub(super) fn canonicalize_local_ordering_hints(
                     ParsedNamedTypeReference::Qualified {
                         path: &components,
                         span: None,
+                        local_binding: None,
                     },
                     visibility,
                 ) {
                     VisibleNamedTypeResolution::Declaration(path) => {
-                        canonical.insert(LocalDeclarationOrderingHint::source_owned(path));
+                        canonical.insert(LocalDeclarationOrderingHint::source_owned(
+                            *path.local_path(),
+                        ));
                     }
                     VisibleNamedTypeResolution::External
                     | VisibleNamedTypeResolution::Unresolved => {

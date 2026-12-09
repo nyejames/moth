@@ -1,6 +1,6 @@
 //! Local finalization: the completed direct-interface phase after borrow validation.
 //!
-//! WHAT: owns [`PublicInterfaceDraft::finalize_after_borrow_validation`], which joins each
+//! WHAT: owns [`PublicInterfaceDraft::finalize_after_borrow_validation_with_allowed_origins`], which joins each
 //! exported concrete free function and receiver method to exactly one stable origin/local
 //! `FunctionId` mapping and retains the matching complete local [`PublicCallSummary`] as one
 //! [`ConcreteCallSummaryRecord`] in the completed [`LocalPublicInterface`].
@@ -10,36 +10,28 @@
 //! point from the pre-HIR draft to the completed phase. Keeping finalization in its own module
 //! separates the post-borrow-validation step from the pre-HIR projection modules.
 
-use super::model::PublicParameterTypeSlot;
 use super::model::{
     ConcreteCallSummaryRecord, LocalPublicInterface, PublicDeclarationSemantics,
-    PublicFunctionCategory, PublicInterfaceDraft, PublicReceiverMethodCategory,
-    PublicReceiverMethodSemantics,
+    PublicFunctionCategory, PublicInterfaceDraft, PublicParameterTypeSlot,
+    PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
 };
 use crate::compiler_frontend::analysis::borrow_checker::BorrowAnalysis;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::module::HirModule;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_call_summary::{
-    PublicCallSummary, validate_public_call_summary,
+    PublicCallSummary, validate_public_call_parameter_contract,
 };
 use crate::compiler_frontend::semantic_identity::{
     FunctionOriginKind, OriginDeclarationId, OriginFunctionId, OriginTypeId,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Arc;
 
 impl PublicInterfaceDraft {
-    /// Finalize direct callable declaration records after borrow validation.
-    ///
-    /// WHAT: joins each exported concrete free function and receiver method to exactly one
-    /// stable origin/local `FunctionId` mapping and retains the matching complete local
-    /// [`PublicCallSummary`] as one [`ConcreteCallSummaryRecord`] in the completed phase.
-    /// Generic declarations never enter that table.
-    /// WHY: AST owns the public signature and declared parameter access while borrow validation
-    /// owns mutation, transfer and return-alias effects. This is the sole production
-    /// join point, so private functions and the entry remain ordinary local summaries and
-    /// never become consumer-visible public records. This consumes the pre-HIR draft and returns
-    /// the completed [`LocalPublicInterface`]; the draft cannot be finalized twice.
+    /// Finalize a draft in tests without sibling origins or ordered descriptors.
     #[cfg(test)]
     pub(crate) fn finalize_after_borrow_validation(
         self,
@@ -50,10 +42,23 @@ impl PublicInterfaceDraft {
             borrow_analysis,
             hir_module,
             &rustc_hash::FxHashSet::default(),
+            |_| None,
         )
     }
 
-    /// Finalize while tolerating public origins published only by a sibling surface.
+    /// Finalize direct callable declaration records after borrow validation.
+    ///
+    /// Join each exported concrete runtime free function and receiver method to its stable origin,
+    /// local `FunctionId` and complete [`PublicCallSummary`]. Retain any ordered descriptor for
+    /// that callable as well. Const callables have no runtime body, so they keep their signatures
+    /// in the draft and module compilation freezes their executable artefacts separately. Generic
+    /// declarations do not enter the summary table.
+    ///
+    /// AST owns signatures and declared access; borrow validation owns mutation, transfer and
+    /// return-alias effects. This production join consumes the draft, leaving private functions
+    /// and the entry as local summaries rather than consumer-visible records.
+    ///
+    /// Public origins published only by a sibling surface are tolerated.
     ///
     /// A paired structural module shares one HIR owner across two interfaces. A helper callable
     /// exported by only one surface therefore appears in the shared HIR origin map but is not a
@@ -64,6 +69,7 @@ impl PublicInterfaceDraft {
         borrow_analysis: &BorrowAnalysis,
         hir_module: &HirModule,
         allowed_origins: &rustc_hash::FxHashSet<OriginFunctionId>,
+        ordered_descriptor: impl Fn(FunctionId) -> Option<Arc<OrderedDescriptor>>,
     ) -> Result<LocalPublicInterface, InfrastructureFailure> {
         // Transient construction-time indexes: validate uniqueness and join summaries by origin.
         // They are dropped before the `LocalPublicInterface` boundary, which stores only the
@@ -172,10 +178,18 @@ impl PublicInterfaceDraft {
             .map(|(origin, summary)| ConcreteCallSummaryRecord { origin, summary })
             .collect();
         concrete_call_summaries.sort_by(|left, right| left.origin.cmp(&right.origin));
+        let ordered_call_descriptors = concrete_call_summaries
+            .iter()
+            .filter_map(|record| {
+                ordered_descriptor(hir_module.function_ids_by_origin[&record.origin])
+                    .map(|descriptor| (record.origin.clone(), descriptor))
+            })
+            .collect();
 
         Ok(LocalPublicInterface {
             draft: self,
             concrete_call_summaries,
+            ordered_call_descriptors,
         })
     }
 }
@@ -207,6 +221,9 @@ fn finalize_receiver_method_summaries(
                 ),
             ));
         }
+        if !method.evaluation.has_runtime_body() {
+            continue;
+        }
         match method.category {
             PublicReceiverMethodCategory::ConcreteLocal => {
                 finalize_callable_summary(
@@ -232,7 +249,7 @@ fn finalize_receiver_method_summaries(
 
 fn finalize_callable_summary(
     origin: &OriginFunctionId,
-    signature_parameters: &[PublicParameterTypeSlot],
+    parameters: &[PublicParameterTypeSlot],
     concrete_call_summaries: &mut FxHashMap<OriginFunctionId, PublicCallSummary>,
     expected_origins: &mut FxHashSet<OriginFunctionId>,
     borrow_analysis: &BorrowAnalysis,
@@ -276,16 +293,25 @@ fn finalize_callable_summary(
                 origin, local_function_id
             ))
         })?;
-    let declared_parameter_access = signature_parameters
-        .iter()
-        .map(|parameter| parameter.access)
-        .collect::<Vec<_>>();
-    validate_public_call_summary(&declared_parameter_access, summary).map_err(|error| {
-        InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-            "public-interface finalization found an invalid call summary for stable origin {:?}: {}",
-            origin, error.message
-        ))
-    })?;
+    let invalid_summary = |message: &str| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            format!(
+                "public-interface finalization found an invalid call summary for stable origin {origin:?}: {message}"
+            ),
+        )
+    };
+    validate_public_call_parameter_contract(
+        parameters.iter().map(|parameter| parameter.access),
+        summary,
+    )
+    .map_err(|error| invalid_summary(&error.message))?;
+    // Closure input checks layout-dependent facts after direct declaration records are assembled.
+    if summary.return_alias.facts().is_none() {
+        return Err(invalid_summary(
+            "completed callable still has pending facts",
+        ));
+    }
 
     if concrete_call_summaries
         .insert(origin.clone(), summary.clone())

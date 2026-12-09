@@ -1,0 +1,2 @@
+Box type A = |value A|
+record #= (nested = Box("hello"))

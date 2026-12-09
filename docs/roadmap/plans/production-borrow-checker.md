@@ -6,8 +6,21 @@ The accepted source language and memory semantics remain authoritative in `docs/
 
 ## Current handoff
 
-**Status:** BC-06 production implementation is paused for a redesign investigation. The factored production cutover failed its performance and refusal guards and was abandoned (see [Factored cutover attempt](#factored-cutover-attempt)). Stage 5 shared-operand capture landed on the existing root-granular checker. A root-granular holder-edge candidate stays uncommitted: it fixes ordinary unsafe accepts but can't accept field replacement without also accepting its negative twin.
-**Next action:** Implement slice 1 of the [BC-06 redesign](./production-borrow-checker-bc06-redesign.md#slice-1-sparse-allocation-layer), the sparse allocation layer, from `7cc05c61b`. The owner approved the design with the [Slice 0 decisions](./production-borrow-checker-bc06-redesign.md#slice-0-owner-decisions). Const C4 store work runs in parallel.
+**Status:** B2 is the accepted [BC-06 checkpoint](./production-borrow-checker-bc06-redesign.md#resume-point) on `014c2fad4`. All correctness gates hold; the release guard passed 18/18 on three consecutive quiet-machine runs and int64 matches B1. Generated-relay performance targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. C4 now uses the production checker for shared folded runtime graphs.
+
+The [Stage 5 architecture review](./production-borrow-checker-bc06-redesign.md#stage-5-architecture-review)
+separates the authored-order HIR fix from the typed transfer it needs.
+An isolated B1 build catches the overlapping projection cases, but
+unchanged B1 transfer cannot accept the scalar sibling and complete
+multi-target controls. The older numerical limits below do not apply
+to B2's required cap-free convergence.
+
+**C4 handoff:** The original `runtime_call_{fresh_box_forward,identity_fields}_rejected`
+fixtures now report `MOTH-BORROW-0007` at the authored push. The ordinary
+controls keep their verdicts. The [C5 verification](./const-functions-evaluation-foundation-and-semantics-plan.md#c5-checkpoint-verification-and-simplification)
+passed at unchanged limits. Phase 5 uses the accepted checker for runtime
+consumers of folded results. Both borrow optimisation proposals remain
+uncommissioned.
 
 The October inventory below records `AUDITED_MAIN` at
 `36156b40849eecad12e69b8d4e62388672a1ecff`, the starting point of
@@ -61,9 +74,33 @@ These constraints are already established by compiler/memory authorities and exi
 
 ### BC-06: Relational production provenance
 
-**Status:** The owner approved a committed baseline, test-only proofs and the field-precise direction on `docs/const-foundation-profile-independent-semantics`. The slice 3 cutover was attempted and abandoned. The owner then chose the narrow route: keep the root-granular checker, land the Stage 5 capture and defer projection tracking to a later, more comprehensive design. That design is now under investigation in the [BC-06 redesign companion](./production-borrow-checker-bc06-redesign.md), which owns the witnesses, evidence and resume point.
+**Status:** B2 is accepted on `014c2fad4`. The [BC-06 redesign companion](./production-borrow-checker-bc06-redesign.md#stage-5-architecture-review) owns the full evidence: sparse typed-cell transfer, converging lane postconditions and authored-order call capture all hold on the 3,323 original inputs with unchanged witnesses. Generated-relay performance targets are unmet and the [proposed milestone](#proposed-milestone-generated-relay-performance) remains uncommissioned (owner decides). The w12/16 ordered allocation-equality probes are owner-deferred ([ordered limitation](./production-borrow-checker-bc06-redesign.md#ordered-allocation-equality-limitation)).
 
-**Goal:** Make Stage 6 distinguish binding cells, allocation identity, projections and permission in one production provenance model. Preserve which relationships can coexist through control-flow joins and ordinary calls. Keep the existing validated-HIR input, diagnostics and read-only borrow handoff. Do not add a production Boracle path, activate research experiments, change access timing, implement lifetime topology or change physical memory planning.
+**Goal:** Make Stage 6 distinguish binding cells, allocation identity, projections and permission in one production provenance model. Preserve which relationships can coexist through control-flow joins and ordinary calls. Keep the existing validated-HIR input, diagnostics and read-only borrow handoff. Don't add a production Boracle path, activate research experiments, implement lifetime topology or change physical memory planning.
+
+The [approved runtime language rule](./production-borrow-checker-bc06-redesign.md#approved-whole-mutable-argument-timing)
+uses two-phase reservation for whole mutable arguments and receivers: they
+reserve against competing mutation at their written positions and activate
+exclusive access at dispatch. Projected mutable arguments and receivers hold
+their captured cells exclusively from their written positions. This decision
+doesn't advance the B2 implementation gate.
+
+The call boundary needs to distinguish three effects: replacing the value in a
+caller's cell, mutating the allocation that cell held at entry and retargeting
+a slot to another cell. A mutable argument can name a slot, a projected
+location or an alias chain. Capture its destination separately from its entry
+value. A returned lane may contain a write on just some paths, so its store
+rows don't prove a strong update. An incomplete allocation graph can't prove
+that a call continuation is unreachable. The [caller-cell witnesses](./production-borrow-checker-bc06-redesign.md#caller-cell-stop)
+record how confusing these distinctions hides mandatory checks.
+
+Escaped binding identities include scalars. Two callers' slots can become
+aliases of one callee-local cell, or of distinct cells that hold equal
+values. Neither case belongs in the heap allocation vocabulary. Keep a
+stable boundary identity for each observable cell alternative and
+instantiate it at the call. Preserve the binding role after each operation
+when composing forwarded summaries. Keep complete effects even when
+another feasible exit on the lane lacks provenance.
 
 #### Evidence and acceptance controls
 
@@ -149,8 +186,9 @@ for unobserved exclusive loans. Missing optional transfer proof means borrow.
 Stage 6 depends on correct input order. The baseline below reproduces late
 capture in `hir/hir_expression/calls.rs`. Review the HIR producer correction
 before cutover. Test whole and projected copies, projected-place and
-nested-field operands and same-call conflicts. Do not reorder operands
-after access validation or introduce new exclusive reservation rules.
+nested-field operands and same-call conflicts. Preserve authored order and
+the accepted distinction between whole reservation and immediate projected
+exclusivity.
 
 **Why not flat or pairwise facts?** Root unions lose both paths and binding roles. Pairwise may-share links suffice for some local queries but not for substitution, composed stores or liveness: a result can alias `a` on one exit and a different result can alias `b` on another. Substituting the same actual for both formals makes the fields appear to overlap if the links were combined. Taking transitive closure of such a union is also unsound as evidence of coexistence. Pairwise coexistence between *links* only delays the same problem when transfer needs three or more compatible facts. The state alternative keeps the equality, edge, permission and loan facts together. A demand-driven slice is a cost optimisation to consider if the measured representation needs it, not an alternate acceptance path or a second solver.
 
@@ -301,11 +339,11 @@ contract.
    no-alias controls, branches, shared graphs, long call chains, recursive
    SCCs, sibling loops and private-failure convergence. Set the
    performance guard from the baseline before cutover. Review deletion,
-   data ownership and any lost precision. Resume C4 only after the
-   correctness, precision and performance gates pass. Reserve
+   data ownership and any lost precision. The [accepted B2 handoff](#current-handoff)
+   records the release guard, the remaining performance limitations and the C4 cutover. Reserve
    `just validate-full` for final merge readiness.
 
-Boracle informs the design, not the acceptance decision. Its typed origin relations separate identity, containment, copy and explicit unknown. Its operational oracle uses concrete generations, slot/alias transitions and directed edges, but bounded executions do not prove loop safety. The existing reference unions some possible origins; its proposed relational refinement, generations and richer call/store summaries are research, not production implementations. The known terminal shared-alias disagreement and unsupported unknown call/collection cases limit differential evidence. Keep the oracle independent and leave research activation, new last-use rules, deferred exclusive call access, richer index predicates and downstream lifetime work out of this checkpoint.
+Boracle informs the design, not the acceptance decision. Its typed origin relations separate identity, containment, copy and explicit unknown. Its operational oracle uses concrete generations, slot/alias transitions and directed edges, but bounded executions don't prove loop safety. The existing reference unions some possible origins. Its proposed relational refinement, generations and richer call/store summaries remain research. The known terminal shared-alias disagreement and unsupported unknown call/collection cases limit differential evidence. Keep the oracle independent and leave new last-use rules, projected two-phase reservation, richer index predicates and downstream lifetime work out of this checkpoint.
 
 #### Committed baseline
 
@@ -653,7 +691,7 @@ A confirmed problem accepts the **need to investigate and fix** it, not the firs
 | `BC-03` | Confirmed, implementation open | High | Avoid unnecessary whole-module `check_borrows` in changed private-failure-lane refreshes. First prove affected-function and caller-summary invalidation, side-table replacement and deterministic report publication. Preserve the existing `Unchanged` fast path and ensure generated sidecar convergence is not bypassed. |
 | `BC-04` | Confirmed, implementation open | High | Replace repeated recursive `reaches_function` searches with a single deterministic iterative SCC/recursion classification. Include long acyclic chains, self recursion and mutually recursive SCCs. Do not independently promote recursive result precision. |
 | `BC-05` | Investigate, unmeasured | Medium | Measure repeated function cloning in `finalize_public_call_summary_effects_to_fixed_point` (`self.module.functions[function_index].clone()` each iteration) and full-state equality cost. Prefer borrowing/reuse before extra caches. Avoid adding a parallel call-graph owner without evidence. |
-| `BC-06` | Baseline and finite witnesses recorded, rewrite gated | Blocks const C4 | Review the separate HIR capture prerequisite and prove a bounded HIR-shaped relational model before replacing coarse native provenance. No research activation or downstream lifetime work. |
+| `BC-06` | B2 accepted on `014c2fad4` | Runtime foundation for const publication | C4 uses the accepted checker. Generated-relay targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Both performance proposals need separate approval. |
 | `BC-07` | Known capability gap, gated | Later | Complete solver-independent future/last-use and affine-transfer facts required by lifetime analysis, including loop final-iteration and detached stored-result cases. Missing optional transfer never becomes a rejection. Lifetime topology, retained-edge proofs and REC retain their own downstream ownership. |
 | `BC-08` | Evidence needed | Later | Investigate broad borrow-fact compaction only after measuring fact-table cost independently of lattice cloning. Keep immutable facts outside HIR and do not merge unrelated parser/statement layouts into this effort. |
 | `BC-09` | Untriaged | Later | Reassess use of folded private-constant HIR metadata in borrow analysis and temporary-local reduction after the typed-expression foundation and its reductions merge. It was a deferred compiler follow-up, not evidence of a current bug or an accepted optimiser. |
@@ -673,6 +711,78 @@ The follow-up would stop a function at its first final user-facing borrow confli
 
 Revisit the current writes into the shared borrow report and summary convergence before changing its `?` boundaries. No success report, effect summary, generated completion or lifetime validation may consume partial failed facts. Reuse the delivered module limits and stop metadata, measure valid-path costs and test repeated or converging analyses without duplicate diagnostics. Conflict-directed precision work improves acceptance evidence rather than within-function error enumeration. Boracle keeps its independent reference and oracle roles and activation gates.
 
+### Proposed milestone: generated-relay performance
+
+**Status:** Proposed only. The targets remain unmet and unwaived following
+B2 acceptance. Any
+later work needs its own approval and a fresh baseline. See the
+[BC-06 release measurements and limitation](./production-borrow-checker-bc06-redesign.md#generated-relay-performance-limitation).
+
+**Scope.** Prove two reductions together. First, find a compact
+representation of guard-dependent capture refinement that preserves what
+each consumer sees without expanding back to the same symbolic leaves.
+Second, derive a general equivalence of mandatory access obligations, not
+whole entry states or a key specific to the archived relays. Start with
+single- and two-holder generated relays. Reuse existing demanded supports,
+access footprints, liveness and dependency facts at their owners. Retain the
+current ordered validation when the proof can't establish an equivalent
+obligation or a jointly feasible representative.
+
+**Entry evidence.** Both investigations in
+`tmp/bc06-review/b2x/closeout/m3/` are partial. Use
+`inv1-compact-permissions.md` for the K4 coverage result and the
+`Writable`/`!Writable`, partial-holder and partial-payload negatives. Keep
+the accepted caller with two feasible clauses as a control against
+overstating eligibility. Use `inv2-mandatory-equivalence.md` for the
+one-dispatch proof, measured replay reductions and two negative controls:
+`a3=a4` vetoes optional transfer even though named effects and retention
+match, and an aliased second holder changes the first diagnostic.
+Neither investigation alone provides a credible route to the targets.
+
+**Exit criteria.**
+
+- Prove equivalent coverage, capture refinement, reach and restriction
+  order at all permission consumers. Compare the compact and current
+  paths beyond the archived relays, including ordinary and sparse calls,
+  grouped and staged generated delivery and the negative controls.
+- Prove that each reused mandatory report preserves admission, mandatory
+  access checks, executed effects, retention, optional-transfer facts,
+  dependency and drop facts and the first diagnostic. Compare exact reports
+  and ordered diagnostics against the current path. Include a case with
+  no jointly feasible witness and cases with a fallible prefix or a live
+  continuation. Check published transfer meaning, outcome distinctions
+  and whole-transfer containment across deliveries.
+- Measure whole-check time, extraction, entry admission within mandatory
+  validation, replay and installed row counts and peak RSS with paired
+  default-release checks. Include narrow controls and charge the proof's
+  own cost. Require evidence that the combined path reaches the unchanged
+  targets (`perf_relay_k8` about 20 ms and `n_relay_c` about 10 ms) without
+  weakening the formal release guard. If proof or measurements fall short,
+  record the residual and don't promote the candidate.
+
+**Non-goals.** No matcher-contract or runtime borrowing semantics change,
+second solver or structural interpreter. This proposal doesn't activate
+broader Boracle research.
+
+### Proposed milestone: ordered allocation-equality outcomes
+
+**Status:** Proposed only. B2 doesn't commission it. On 2026-12-02 the
+owner closed M3 with M3.3b S3 (append), M3.4 (map-set fallible prefixes)
+and M3.5 (mixed final read) deferred. Their width-12/16 probes remained
+unmet at B2 acceptance. See the
+[BC-06 ordered allocation-equality limitation](./production-borrow-checker-bc06-redesign.md#ordered-allocation-equality-limitation).
+
+**Scope.** Give certified ordered streams a representation of the caller's
+allocation-equality outcomes. Each outcome keeps S2's exported entry-family
+coordinate, collision weakening, read winner and caller-space reach. It
+also keeps each receiver's coverage and mandatory marginal semantics. The
+representation stays bounded by steps and distinct receivers rather than
+partitions. Start from the preserved S3 patch and its controls and from the
+M3.4 and M3.5 feasibility gates. Exit only with exact graph and net-receipt
+parity against ordinary replay at both receivers. That includes
+nonsingular equal arms and marginal parent combinations. No matcher-contract,
+runtime or published-summary semantics change.
+
 ## Open work - Boracle and the production handoff
 
 Keep reference-solver findings and downstream production relevance separate. Boracle's accepted research results belong in its permanent reference/oracle authorities. This tracker owns the decision to investigate, promote or reject their **production** implications and the practical tooling/issues that must be resolved.
@@ -682,10 +792,24 @@ Keep reference-solver findings and downstream production relevance separate. Bor
 | `BR-01` | Confirmed Boracle reference gap. Production impact unverified | The bounded oracle reports `StaticAcceptedRuntimeConflict` with `SoundnessFailure` when a shared-alias holder performs an exclusive write. The reference solver unconditionally excludes a holder's own loan use and misses a terminal write-through definition without a following provenance writer. This is pinned in `boracle/tests/differential.rs`. Give reference correction its own semantics/test audit. Check whether production has any analogous acceptance defect before describing it as a production bug. Canonical Boracle reference docs retain the exact rule locations. |
 | `BR-02` | Historical replay failures. Revalidate after cutover | A historical 1068-source real replay at `99ab43de2` recorded two `BorrowProblem` extraction failures (before oracle execution). `tests/cases/result_match_guard_propagation_order/input/@entry.moth` produced unsorted branch targets (`BlockId(12)` then `BlockId(7)`), violating strictly increasing unique terminator targets. `tests/cases/runtime_if_reactive_metadata_preserved/input/@page.moth` produced unknown `LocalId(1)` in retired reactive-if metadata. Re-run the current corpus after the typed-expression/Reactivity V1 retirement. Fix only surviving producer bugs, not obsolete V1 semantics. |
 | `BR-03` | Confirmed developer-tooling gap | `boracle/reducer.rs::reduce_problem` and `render_fixture_skeleton` exist and have tests, but `src/projects/cli.rs` has no reduction command and `boracle/service.rs` uses `OracleBounds::default()` for differential dumps. Expose reproducible bounds and class-preserving reduction through a bounded developer CLI change if still useful. No production checker or public solver switch. |
-| `BR-04` | Research inactive | Typed provenance relations and the bounded oracle are completed reference capabilities. Conflict-directed refinement, loop epochs/edge last-use, call summaries/deferred exclusive access and aggregate-copy/builtin-storage provenance remain proposed packages 3-6, requiring refreshed evidence and explicit activation after merged native-result capabilities. Research acceptance alone does not promote a production solver rule. |
+| `BR-04` | Research inactive | Typed provenance relations and the bounded oracle are completed reference capabilities. Conflict-directed refinement, loop epochs/edge last-use, richer call summaries and aggregate-copy/builtin-storage provenance remain proposed packages 3–6, requiring refreshed evidence and explicit activation after merged native-result capabilities. Projected two-phase reservation remains research, not an extension of the approved whole-argument rule. |
 | `BR-05` | Deliberately deferred | The reference's `dead-exclusive-loan` experiment remains opt-in and not canonical acceptance. `MultiHolderLoan`, `RepeatedProjectionChild`, dynamic-index sibling precision and empty-union CFG joins have bounded or deferred treatment in the reference research handoff. Reopen only with an actual reduced case and named research owner. |
 | `BR-06` | Historical oracle inconclusive. Revalidate | The old progress matrix recorded checked numeric reassignment with `OracleInconclusive` / `UndecidableOverlap` on the existing result-carrier projection and no completed executions. It supplied no bounded safety evidence. Infallible Boolean reassignment had recorded real-source mutation replay coverage, which should be retained as a control. Revisit after native result-channel migration, with a reduced source replay and separate proof of any improvement. |
 | `BR-07` | Exploratory, inactive | [Group-aware place precision and stability effects](./boracle-next-research-plans/group-aware-place-and-stability-effects-research.md): investigate Zeta-style positive index-disjointness evidence, guards, narrow builtin access footprints and structural/iterator stability without weakening shared/exclusive access, data-race freedom or lifetime topology. Use Boracle's existing origin and conflict owners. Research activation requires a fresh checkpoint, relevant native-result prerequisites and resolution or isolation of `BR-01`. Any changed collection receiver contract, public effects or concurrency model needs separate semantic approval. |
+| `BR-08` | False source-mode safety fixed; replay deferred | The [scalar escape and forwarding fixtures](./production-borrow-checker-bc06-redesign.md#retarget-and-mixed-exit-controls) used to omit binding effects from normalized input. Source mode now reports `Inconclusive(OpaqueCallStores)` for unsupported transitions. The direct conflict and proven scalar value-only calls still replay. The reference and oracle don't yet implement native cell-transition replay. |
+
+The [inactive post-BC-06 Boracle proposal](./boracle-next-research-plans/README.md#inactive-proposal-consolidate-packages-36-after-bc-06-and-const-publication)
+puts independent event extraction for evidenced cell, projection and
+outcome gaps ahead of broad refinement. Any activated investigation needs fresh
+evidence from the accepted checker and shared const publication. `BR-04`
+stays inactive. Do not pass production borrow verdicts to Boracle.
+
+The owner also approved an inactive exploratory goal:
+[more permissive universal runtime access semantics](./boracle-next-research-plans/README.md#inactive-exploratory-goal-more-permissive-universal-runtime-access-semantics).
+The existing call-summary and group-aware stability plans own the inquiry,
+including [whether two-phase reservation can extend to projections](./boracle-next-research-plans/boracle-call-summary-and-deferred-exclusive-access-plan.md#phase-4-inactive-research-goal-projected-two-phase-reservation).
+The inquiry still needs Boracle representation work and separate activation.
+The BC-06 closeout preserves the existing projected reservation rules.
 
 For the older replay failures, the historical reproducer was `cargo run --features boracle -- boracle <source> --dump problem`. Its result was tied to an earlier source corpus. Do not claim those exact failures persist on a later branch without rerunning it. Resolve the reference acceptance gap before using that case as supporting evidence for a production precision change. The `BR-01` counterexample is a **known reference-model issue** and must remain visible to the differential campaign until resolved. A bounded oracle is not a replacement for a proof of universal correctness.
 

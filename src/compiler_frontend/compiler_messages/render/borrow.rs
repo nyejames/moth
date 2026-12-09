@@ -6,8 +6,8 @@
 
 use super::*;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    InvalidMutableAccessView, MultipleMutableBorrowsView, SharedMutableConflictView,
-    UseOfUninitializedLocalView,
+    InvalidMutableAccessView, MultipleMutableBorrowsView, ReadOnlyAccess,
+    SharedMutableConflictView, UseOfUninitializedLocalView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 
@@ -118,31 +118,25 @@ pub(crate) fn render_shared_mutable_conflict(
     }
 }
 
-pub(crate) fn invalid_mutable_access_message(
-    place: &DiagnosticPlace,
-    reason: InvalidMutableAccessReason,
-    conflicting_place: Option<&DiagnosticPlace>,
-    context: DiagnosticRenderContext<'_>,
+fn read_only_mutable_access_message(
+    place_name: &str,
+    restriction: Option<ReadOnlyAccess>,
+    source_name: Option<String>,
 ) -> String {
-    let place_name = diagnostic_place_name(place, context);
-
-    match reason {
-        InvalidMutableAccessReason::ImmutablePlace => {
-            format!("Cannot mutably access immutable local {place_name}.")
+    match (restriction, source_name) {
+        (None, _) => format!("Cannot mutably access immutable local {place_name}."),
+        (Some(ReadOnlyAccess::Inherited), Some(source)) => format!(
+            "Cannot mutably access {place_name} through read-only access inherited from {source}."
+        ),
+        (Some(ReadOnlyAccess::Inherited), None) => {
+            format!("Cannot mutably access {place_name} because this access path is read-only.")
         }
-        InvalidMutableAccessReason::OverlappingAccess => {
-            format!(
-                "Cannot mutably access {place_name} due to overlapping access in the same evaluation sequence."
-            )
-        }
-        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess => {
-            let conflicting_name = conflicting_place
-                .map(|place| diagnostic_place_name(place, context))
-                .unwrap_or_else(|| "another live alias".to_string());
-            format!(
-                "Cannot mutably access {place_name} because {conflicting_name} may alias the same value."
-            )
-        }
+        (Some(ReadOnlyAccess::RetainedReference), Some(source)) => format!(
+            "Cannot mutate the value stored in {place_name} through a read-only reference from {source}."
+        ),
+        (Some(ReadOnlyAccess::RetainedReference), None) => format!(
+            "Cannot mutate the value stored in {place_name} because its retained reference is read-only."
+        ),
     }
 }
 
@@ -151,17 +145,29 @@ pub(crate) fn render_invalid_mutable_access(
     facts: &InvalidMutableAccessView,
     context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
-    let place = facts.place.diagnostic_place();
-    let conflicting_place = facts
-        .conflicting_place
-        .map(|place| place.diagnostic_place());
-    RenderedPayload {
-        message: invalid_mutable_access_message(
-            &place,
-            facts.reason,
-            conflicting_place.as_ref(),
-            context,
+    let place_name = diagnostic_place_name(&facts.place.diagnostic_place(), context);
+    let related_name = || {
+        facts
+            .related_place
+            .map(|place| diagnostic_place_name(&place.diagnostic_place(), context))
+    };
+    let message = match facts.reason {
+        InvalidMutableAccessReason::ImmutablePlace => {
+            read_only_mutable_access_message(&place_name, facts.read_only_access, related_name())
+        }
+        InvalidMutableAccessReason::OverlappingAccess => format!(
+            "Cannot mutably access {place_name} due to overlapping access in the same evaluation sequence."
         ),
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess => {
+            let conflicting_name = related_name();
+            let conflicting_name = conflicting_name.as_deref().unwrap_or("another live alias");
+            format!(
+                "Cannot mutably access {place_name} because {conflicting_name} may alias the same value."
+            )
+        }
+    };
+    RenderedPayload {
+        message,
         guidance: Vec::new(),
     }
 }
@@ -196,8 +202,6 @@ pub(crate) fn use_of_uninitialized_local_message(
     )
 }
 
-/// WHAT: renders a use of an uninitialized local from its compact place.
-/// WHY: the stored place decodes to the `DiagnosticPlace` that `use_of_uninitialized_local_message` takes.
 pub(crate) fn render_use_of_uninitialized_local(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UseOfUninitializedLocalView,

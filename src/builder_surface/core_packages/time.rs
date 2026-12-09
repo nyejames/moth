@@ -290,7 +290,6 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
                     numeric_contract: function.numeric_contract,
                     lowerings: ExternalFunctionLowerings {
                         js: Some(js_lowering),
-                        wasm: None,
                     },
                 },
             )

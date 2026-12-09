@@ -1,0 +1,13 @@
+observe |target ~I32, number I32| -> I32:
+    ~target = number + 0
+    return target
+;
+
+replace_then_fail |target ~I32| -> I32, Error!:
+    ~target = 9
+    return! Error("later")
+;
+
+slot ~= 2
+value = observe(~slot, replace_then_fail(~slot)) catch then 0
+~[:[value],[slot]]

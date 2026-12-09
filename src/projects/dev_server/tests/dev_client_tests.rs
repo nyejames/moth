@@ -79,11 +79,11 @@ fn entry_error_is_literal_prominent_and_reported_once_with_hot_reload() {
         r#"
 const tab = page(clientScript);
 const hostile = '<img src=x onerror="alert(1)"></script> & application text';
-assert.doesNotThrow(() => tab.context.__moth_record_entry_failure(301, hostile, {file: '<source>', line: 4, column: 2}));
-tab.context.__moth_record_entry_failure(302, 'duplicate', null);
+assert.doesNotThrow(() => tab.context.__moth_record_entry_failure(4294967295, hostile));
+tab.context.__moth_record_entry_failure(302, 'duplicate');
 tab.context.__moth_record_startup_fault('startup_fault', new Error('second outcome'));
 assert.equal(textFor(tab, 'h1'), 'Entry Error');
-assert.equal(textFor(tab, 'pre', 'msg'), 'code 301: ' + hostile + '\nat <source>:4:2');
+assert.equal(textFor(tab, 'pre', 'msg'), 'code 4294967295: ' + hostile);
 assert.equal(textFor(tab, 'div', 'meta'), 'Build #7 succeeded | Runtime failure | Entry: guide/index.html');
 assert.equal(tab.root.children.length, 1);
 const host = tab.root.children[0];
@@ -98,7 +98,7 @@ assert.equal(tab.requests[0].path, '/docs/__moth/runtime-report');
 assert.equal(tab.requests[0].options.method, 'POST');
 assert.equal(tab.requests[0].options.keepalive, true);
 assert.equal(tab.requests[0].options.headers['Content-Type'], 'application/json');
-assert.deepEqual(JSON.parse(tab.requests[0].options.body), {build: 7, entry: 'guide/index.html', invocation: 'invocation_1', category: 'entry_error', code: 301, message: hostile, source: {file: '<source>', line: 4, column: 2}});
+assert.deepEqual(JSON.parse(tab.requests[0].options.body), {build: 7, entry: 'guide/index.html', invocation: 'invocation_1', category: 'entry_error', code: 4294967295, message: hostile});
 assert.equal(tab.sources.length, 1);
 assert.equal(tab.sources[0].path, '/docs/__moth/events');
 assert.equal(tab.sources[0].closed, false);
@@ -169,7 +169,9 @@ fn client_bounds_unicode_and_json_expansion_and_preserves_build_identity() {
         r#"
 for (const message of ['😀'.repeat(5000), '\u0000'.repeat(5000)]) {
   const tab = page(clientScript, 'accept');
-  tab.context.__moth_record_entry_failure(0, message, {file: '😀'.repeat(1000), line: 0, column: 4294967295});
+  const error = new Error(message);
+  error.__moth_location = {file: '😀'.repeat(1000), line: 0, column: 4294967295};
+  tab.context.__moth_record_startup_fault('startup_fault', error);
   assert.equal(tab.requests.length, 1);
   const body = tab.requests[0].options.body;
   assert.ok(Buffer.byteLength(body) <= 16384);
@@ -177,12 +179,47 @@ for (const message of ['😀'.repeat(5000), '\u0000'.repeat(5000)]) {
   const report = JSON.parse(body);
   assert.ok(Buffer.byteLength(report.message) <= 4096);
   assert.ok(Buffer.byteLength(report.source.file) <= 1024);
-  assert.equal(report.code, 0);
+  assert.equal(report.code, undefined);
+  assert.equal(report.category, 'startup_fault');
+  assert.equal(report.source.line, 0);
+  assert.equal(report.source.column, 4294967295);
   assert.match(report.invocation, /^[A-Za-z0-9_-]{1,64}$/);
 }
 const insecure = page(clientScript, 'accept', false);
-insecure.context.__moth_record_entry_failure(0, 'fallback invocation', null);
-assert.match(JSON.parse(insecure.requests[0].options.body).invocation, /^[A-Za-z0-9_-]{1,64}$/);
+insecure.context.__moth_record_entry_failure(0, 'fallback invocation');
+const report = JSON.parse(insecure.requests[0].options.body);
+assert.equal(report.code, 0);
+assert.match(report.invocation, /^[A-Za-z0-9_-]{1,64}$/);
+"#,
+    );
+}
+
+#[test]
+fn published_entry_identity_is_preserved_and_oversized_envelopes_are_not_sent() {
+    let entry = format!("{}/index.html", vec!["é".repeat(100); 6].join("/"));
+    run_client_test(
+        &dev_client_snippet("/", 7, Some(&entry)),
+        &format!(
+            r#"
+const tab = page(clientScript, 'accept');
+tab.context.__moth_record_entry_failure(1, 'failure');
+assert.equal(tab.requests.length, 1);
+assert.equal(JSON.parse(tab.requests[0].options.body).entry, {});
+assert.equal(textFor(tab, 'div', 'meta'), 'Build #7 succeeded | Runtime failure | Entry: ' + {});
+assert.ok(Buffer.byteLength(tab.requests[0].options.body) <= 16384);
+"#,
+            serde_json::json!(entry),
+            serde_json::json!(entry)
+        ),
+    );
+    run_client_test(
+        &dev_client_snippet("/", 7, Some(&"a".repeat(16384))),
+        r#"
+const tab = page(clientScript, 'accept');
+tab.context.__moth_record_entry_failure(1, 'failure');
+assert.equal(tab.requests.length, 0);
+assert.equal(textFor(tab, 'h1'), 'Entry Error');
+assert.equal(tab.errors.length, 1);
 "#,
     );
 }
@@ -221,7 +258,7 @@ fn script_metadata_cannot_end_the_injected_script() {
         &snippet,
         r#"
 const tab = page(clientScript, 'accept');
-tab.context.__moth_record_entry_failure(4, 'message', null);
+tab.context.__moth_record_entry_failure(4, 'message');
 assert.equal(tab.sources[0].path, '/preview<!--<ScRiPt></script>/__moth/events');
 assert.equal(tab.requests[0].path, '/preview<!--<ScRiPt></script>/__moth/runtime-report');
 assert.equal(JSON.parse(tab.requests[0].options.body).entry, 'hostile<!--<script></script>.html');
@@ -276,9 +313,9 @@ fn failed_invocation_keeps_its_report_through_transport_loss_until_a_new_generat
         &dev_client_snippet("/", 12, Some("index.html")),
         r#"
 const tab = page(clientScript, 'reject');
-tab.context.__moth_record_entry_failure(301, 'Integer overflow', null);
+tab.context.__moth_record_entry_failure(301, 'Integer overflow');
 await new Promise(resolve => setImmediate(resolve));
-tab.context.__moth_record_entry_failure(301, 'Integer overflow', null);
+tab.context.__moth_record_entry_failure(301, 'Integer overflow');
 tab.sources[0].listeners.generation({data: '12'});
 assert.equal(tab.reloads(), 0);
 assert.equal(tab.root.children.length, 1);

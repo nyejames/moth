@@ -24,6 +24,7 @@ use super::super::{
 use super::test_support::{
     empty_fields, module_origin, path, register_struct, struct_origin, this_type, trait_origin,
 };
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity, CanonicalTraitIdentity,
@@ -184,6 +185,7 @@ fn declarations_with_receiver_methods(
             .entry(receiver_path)
             .or_default()
             .push(PublicReceiverMethodSemantics {
+                evaluation: CallableEvaluation::Runtime,
                 method_origin,
                 category: PublicReceiverMethodCategory::ConcreteLocal,
                 parameters: vec![],
@@ -313,6 +315,7 @@ fn project_label_display_evidence_with_method_origins(
     let receiver_methods = method_origins
         .into_iter()
         .map(|method_origin| PublicReceiverMethodSemantics {
+            evaluation: CallableEvaluation::Runtime,
             method_origin,
             category: PublicReceiverMethodCategory::ConcreteLocal,
             parameters: vec![],

@@ -798,7 +798,9 @@ impl ReachableExpressionSiteWalk<'_> {
 
             // A retained position is completed before overlay readers run, matching
             // every other overlay reader's completed-tree contract.
-            TemplateIrNodeKind::RetainedNumericIntake(_) => Ok(()),
+            TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => {
+                Ok(())
+            }
         }
     }
 }
@@ -1260,7 +1262,9 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
             | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => Ok(()),
             // A retained position contributes no expression payload: its value is installed by
             // body-root completion, and every overlay reader runs on the completed tree.
-            TemplateIrNodeKind::RetainedNumericIntake(_) => Ok(()),
+            TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => {
+                Ok(())
+            }
         }
     }
 

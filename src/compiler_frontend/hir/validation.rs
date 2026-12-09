@@ -8,6 +8,7 @@
 //! This module reports `HirTransformation` infrastructure errors only. Normal
 //! user-facing source diagnostics must be produced before HIR validation runs.
 mod blocks;
+mod call_operands;
 mod channels;
 mod definitions;
 mod dominance;
@@ -119,6 +120,7 @@ impl<'a> HirValidator<'a> {
         // 4. Validate core HIR entities.
         self.validate_functions()?;
         self.validate_blocks()?;
+        self.validate_call_operands()?;
         self.validate_function_definitions()?;
 
         Ok(())

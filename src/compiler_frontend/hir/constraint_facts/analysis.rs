@@ -1072,6 +1072,7 @@ fn scan_statement_for_traps(
         HirStatementKind::Call { target, .. } => {
             note_live_call_hazards(analysis, resolve_callee(target), witness_span);
         }
+        HirStatementKind::ReserveCallOperand { .. } => {}
         _ => {}
     }
 }

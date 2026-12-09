@@ -1,0 +1,9 @@
+$export
+Leaf = |items {I32}|
+$export
+Pair = |left Leaf, right Leaf|
+$export
+g |p ~Pair, v {I32}| -> {I32}:
+    ~p.left.items = v
+    return p.right.items
+;

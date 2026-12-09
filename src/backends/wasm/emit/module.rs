@@ -1,17 +1,14 @@
 //! Top-level LIR -> Wasm module emission orchestration.
 
+use crate::backends::wasm::emit::WasmEmitResult;
 use crate::backends::wasm::emit::data::build_data_section;
 use crate::backends::wasm::emit::exports::build_export_section;
 use crate::backends::wasm::emit::functions::build_code_section;
 use crate::backends::wasm::emit::imports::build_import_section;
 use crate::backends::wasm::emit::names::build_name_custom_section;
-use crate::backends::wasm::emit::sections::{
-    build_emit_plan, helper_exports_requested, plan_data_layout_text, plan_indices_text,
-    plan_sections_text,
-};
+use crate::backends::wasm::emit::sections::{build_emit_plan, helper_exports_requested};
 use crate::backends::wasm::emit::types::abi_to_val_type;
 use crate::backends::wasm::emit::validate::validate_emitted_module;
-use crate::backends::wasm::emit::{WasmEmitDebugOutputs, WasmEmitResult};
 use crate::backends::wasm::lir::module::WasmLirModule;
 use crate::backends::wasm::request::WasmBackendRequest;
 use crate::compiler_frontend::compiler_messages::compiler_errors::InfrastructureFailure;
@@ -127,22 +124,9 @@ pub(crate) fn emit_lir_to_wasm_module(
     // WHAT: we intentionally do not emit a start section.
     // WHY: builder/host orchestration should explicitly control entry invocation.
     let wasm_bytes = wasm_module.finish();
-    let validation_text = if request.emit_options.validate_emitted_module {
-        Some(validate_emitted_module(&wasm_bytes)?)
-    } else {
-        None
-    };
+    if request.emit_options.validate_emitted_module {
+        validate_emitted_module(&wasm_bytes)?;
+    }
 
-    let mut sorted_lir_functions = lir_module.functions.iter().collect::<Vec<_>>();
-    sorted_lir_functions.sort_by_key(|function| function.id.0);
-
-    Ok(WasmEmitResult {
-        wasm_bytes,
-        debug_outputs: WasmEmitDebugOutputs {
-            sections_text: plan_sections_text(lir_module, &plan),
-            indices_text: plan_indices_text(lir_module, &plan, &sorted_lir_functions),
-            data_layout_text: plan_data_layout_text(lir_module, &plan),
-            validation_text,
-        },
-    })
+    Ok(WasmEmitResult { wasm_bytes })
 }

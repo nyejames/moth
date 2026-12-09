@@ -22,6 +22,7 @@ use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::hir::hir_side_table::HirLocation;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId, LocalId};
 use crate::compiler_frontend::hir::numeric::{HirNumericOperands, NumericFailureMode};
+use crate::compiler_frontend::hir::patterns::HirPattern;
 use crate::compiler_frontend::hir::statements::{
     HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
 };
@@ -222,7 +223,9 @@ impl<'a> HirValidator<'a> {
             HirStatementKind::PushRuntimeFragment { vec_local, .. } => {
                 self.require_statement_local(*vec_local, block_id)?;
             }
-            HirStatementKind::MapOp { result: None, .. } | HirStatementKind::Expr(_) => {}
+            HirStatementKind::MapOp { result: None, .. }
+            | HirStatementKind::Expr(_)
+            | HirStatementKind::ReserveCallOperand { .. } => {}
         }
 
         Ok(())
@@ -236,6 +239,20 @@ impl<'a> HirValidator<'a> {
         let anchor = Some(HirLocation::Statement(statement.id));
         self.validate_statement_local_destinations(&statement.kind, block_id)?;
         match &statement.kind {
+            HirStatementKind::ReserveCallOperand { key, operand } => {
+                self.validate_expression(*operand, anchor)?;
+                if self
+                    .module
+                    .side_table
+                    .call_operands()
+                    .at_stage(statement.id)
+                    .is_none_or(|stage| stage.key != *key)
+                {
+                    return Err(
+                        self.error_with_hir("ReserveCallOperand is missing its matching stage")
+                    );
+                }
+            }
             HirStatementKind::Write { target, value } => {
                 let target_type = match target {
                     HirWriteTarget::DefineLocal(local) => {
@@ -377,9 +394,8 @@ impl<'a> HirValidator<'a> {
                     )));
                 }
 
-                self.validate_numeric_result_local(
-                    format_args!("NumericOp::{op}"),
-                    *failure_mode,
+                self.validate_result_local_type(
+                    format_args!("NumericOp::{op} {failure_mode:?}"),
                     *result,
                     domain_type,
                 )?;
@@ -393,11 +409,11 @@ impl<'a> HirValidator<'a> {
                 // Fast write-back exists only between fixed numeric domains. Dec arithmetic is
                 // never fast, and a same-type conversion is not a write-back at all. The class
                 // alone selects delivery: an integer wrap is total, every trap class is fatal.
-                let Some(required_mode) = conversion.required_failure_mode() else {
+                if conversion.required_failure_mode().is_none() {
                     return Err(self.error_with_hir(format!(
                         "FastStoreConversion {conversion} is not a permitted fixed numeric write-back"
                     )));
-                };
+                }
 
                 self.validate_expression(*source, anchor)?;
                 let source_type = self.expression_row(*source)?.ty;
@@ -408,23 +424,16 @@ impl<'a> HirValidator<'a> {
                 }
 
                 let target_type = conversion.target.type_id(self.type_environment);
-                self.validate_numeric_result_local(
+                self.validate_result_local_type(
                     format_args!("FastStoreConversion {conversion}"),
-                    required_mode,
                     *result,
                     target_type,
                 )?;
             }
 
-            HirStatementKind::LoopStepFailure {
-                semantics, result, ..
-            } => {
-                // A fast range guard fails fatally; an ordinary statement guard traps and may be
-                // retargeted by private-lane installation. A recoverable ordinary guard is an
-                // `Invoke` of `HirFallibleOperation::LoopStepFailure`, never this statement.
-                self.validate_numeric_result_local(
+            HirStatementKind::LoopStepFailure { result, .. } => {
+                self.validate_result_local_type(
                     "LoopStepFailure",
-                    NumericFailureMode::range_guard(*semantics),
                     *result,
                     self.type_environment.builtins().bool,
                 )?;
@@ -505,37 +514,49 @@ impl<'a> HirValidator<'a> {
                 }
             }
 
-            HirStatementKind::FormatFloat {
+            kind @ (HirStatementKind::FormatFloat {
                 source,
                 failure_mode,
                 result,
-            } => {
-                if *failure_mode == NumericFailureMode::Infallible {
-                    return Err(self.error_with_hir(
-                        "FormatFloat cannot use the discharged numeric mode".to_owned(),
-                    ));
-                }
-                self.validate_float_effect_statement(
-                    "FormatFloat",
-                    *source,
-                    *failure_mode,
-                    *result,
-                    self.type_environment.builtins().string,
-                    anchor,
-                )?;
             }
-
-            HirStatementKind::ValidateFloat {
+            | HirStatementKind::ValidateFloat {
                 source,
                 failure_mode,
                 result,
-            } => {
+            }) => {
+                let formats_float = matches!(kind, HirStatementKind::FormatFloat { .. });
+                let statement_name = if formats_float {
+                    "FormatFloat"
+                } else {
+                    "ValidateFloat"
+                };
                 if *failure_mode == NumericFailureMode::Infallible {
-                    return Err(self.error_with_hir(
-                        "ValidateFloat cannot use the discharged numeric mode".to_owned(),
-                    ));
+                    return Err(self.error_with_hir(format!(
+                        "{statement_name} cannot use the discharged numeric mode"
+                    )));
                 }
-                self.validate_validated_float_statement(*source, *failure_mode, *result, anchor)?;
+
+                self.validate_expression(*source, anchor)?;
+                let source_type = self.expression_row(*source)?.ty;
+                if !NumericScalar::from_type_id(source_type, self.type_environment)
+                    .is_some_and(NumericScalar::is_binary_float)
+                {
+                    return Err(self.error_with_hir(format!(
+                        "{statement_name} source must have an exact binary-float type"
+                    )));
+                }
+
+                // Formatting produces String. Boundary validation retains the source precision.
+                let success_type = if formats_float {
+                    self.type_environment.builtins().string
+                } else {
+                    source_type
+                };
+                self.validate_result_local_type(
+                    format_args!("{statement_name} {failure_mode:?}"),
+                    *result,
+                    success_type,
+                )?;
             }
         }
 
@@ -647,60 +668,9 @@ impl<'a> HirValidator<'a> {
         Ok(())
     }
 
-    fn validate_float_effect_statement(
+    fn validate_result_local_type(
         &self,
-        statement_name: &'static str,
-        source: HirValueId,
-        failure_mode: NumericFailureMode,
-        result: HirLocalDestination,
-        success_type: TypeId,
-        anchor: Option<HirLocation>,
-    ) -> Result<(), InfrastructureFailure> {
-        self.validate_expression(source, anchor)?;
-        let source = self.expression_row(source)?;
-
-        if !NumericScalar::from_type_id(source.ty, self.type_environment)
-            .is_some_and(NumericScalar::is_binary_float)
-        {
-            return Err(self.error_with_hir(format!(
-                "{statement_name} source must have an exact binary-float type"
-            )));
-        }
-
-        self.validate_numeric_result_local(statement_name, failure_mode, result, success_type)
-    }
-
-    /// Validates a `ValidateFloat` statement against its source row's exact binary-float type.
-    ///
-    /// WHAT: admits every exact `F16`/`F32`/`F64` source, then requires the
-    ///       result local to carry exactly that source type.
-    /// WHY: the source expression row owns the resolved precision, so the validated result must
-    ///      keep it instead of assuming a default float precision.
-    fn validate_validated_float_statement(
-        &self,
-        source: HirValueId,
-        failure_mode: NumericFailureMode,
-        result: HirLocalDestination,
-        anchor: Option<HirLocation>,
-    ) -> Result<(), InfrastructureFailure> {
-        self.validate_expression(source, anchor)?;
-        let source_type = self.expression_row(source)?.ty;
-
-        if !NumericScalar::from_type_id(source_type, self.type_environment)
-            .is_some_and(NumericScalar::is_binary_float)
-        {
-            return Err(
-                self.error_with_hir("ValidateFloat source must have an exact binary-float type")
-            );
-        }
-
-        self.validate_numeric_result_local("ValidateFloat", failure_mode, result, source_type)
-    }
-
-    fn validate_numeric_result_local(
-        &self,
-        statement_name: impl std::fmt::Display,
-        failure_mode: NumericFailureMode,
+        diagnostic_subject: impl std::fmt::Display,
         result: HirLocalDestination,
         success_type: TypeId,
     ) -> Result<(), InfrastructureFailure> {
@@ -708,13 +678,13 @@ impl<'a> HirValidator<'a> {
         self.require_local_id(result_local)?;
         let Some(result_type) = self.local_types.get(&result_local).copied() else {
             return Err(self.error_with_hir(format!(
-                "{statement_name} result local has no registered type"
+                "{diagnostic_subject} result local has no registered type"
             )));
         };
 
         if result_type != success_type {
             return Err(self.error_with_hir(format!(
-                "{statement_name} {failure_mode:?} result local has the wrong success type"
+                "{diagnostic_subject} result local has the wrong success type"
             )));
         }
 
@@ -810,11 +780,21 @@ impl<'a> HirValidator<'a> {
             HirTerminator::Match { scrutinee, arms } => {
                 self.validate_expression(*scrutinee, anchor)?;
                 let scrutinee = self.expression_row(*scrutinee)?;
-                let pattern_subject_type_id = self
-                    .type_environment
-                    .option_inner_type(scrutinee.ty)
-                    .unwrap_or(scrutinee.ty);
+                let option_inner_type = self.type_environment.option_inner_type(scrutinee.ty);
+                let pattern_subject_type_id = option_inner_type.unwrap_or(scrutinee.ty);
                 for arm in arms {
+                    if option_inner_type.is_none()
+                        && matches!(
+                            &arm.pattern,
+                            HirPattern::OptionNone
+                                | HirPattern::OptionValue { .. }
+                                | HirPattern::OptionRelational { .. }
+                                | HirPattern::OptionPresent
+                        )
+                    {
+                        return Err(self
+                            .error_with_hir("HIR option pattern requires an optional scrutinee"));
+                    }
                     self.validate_match_arm(block_id, arm, pattern_subject_type_id, anchor)?;
                 }
             }

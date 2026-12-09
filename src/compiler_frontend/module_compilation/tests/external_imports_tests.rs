@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::builder_surface::external_import_providers::provider::ResolvedExternalImport;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::builder_surface::package_metadata::PackageSetMembership;
 use crate::builder_surface::{BuilderSurface, PackageOrigin};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
@@ -14,7 +15,7 @@ use crate::compiler_frontend::paths::resource_identity::{
 };
 use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn authored_span(start: u32) -> SourceSpan {
     let local = LocalSpan::exact(start, 1, &mut ExtendedSpanBuilder::new())
@@ -84,7 +85,12 @@ fn runtime_candidates_merge_semantic_contracts_and_preserve_provider_provenance(
         ],
     };
     let mut table = ExternalImportResolutionTable::new();
-    table.insert("provider.moth", "runtime.js", provider);
+    table.insert(
+        ExternalImportSourceOwner::MainProject,
+        Path::new("/fixture/provider.moth"),
+        "runtime.js",
+        provider,
+    );
     let other_package_id = registry
         .register_package("@builder/test/other", PackageOrigin::Builder)
         .expect("second fixture package registers");
@@ -139,7 +145,12 @@ fn runtime_candidates_reject_conflicting_provider_builder_facts() {
         .expect("fixture package registers");
     let provider = provider_record(package_id);
     let mut table = ExternalImportResolutionTable::new();
-    table.insert("provider.moth", "runtime.js", provider.clone());
+    table.insert(
+        ExternalImportSourceOwner::MainProject,
+        Path::new("/fixture/provider.moth"),
+        "runtime.js",
+        provider.clone(),
+    );
     let requested = FxHashSet::from_iter([package_id]);
 
     for fact in [
@@ -234,7 +245,12 @@ fn runtime_candidates_reject_conflicting_provider_builder_facts() {
     // A no-asset canonical record cannot hide a later asset either.
     let mut provider = provider;
     provider.runtime_asset = None;
-    table.insert("provider.moth", "runtime.js", provider);
+    table.insert(
+        ExternalImportSourceOwner::MainProject,
+        Path::new("/fixture/provider.moth"),
+        "runtime.js",
+        provider,
+    );
     let builder = BuilderRuntimePackageMetadata {
         package_id,
         runtime_asset: Some(runtime_asset()),

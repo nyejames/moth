@@ -467,6 +467,9 @@ fn publish_build_outcome(
     let build_duration =
         crate::capture_command_duration!(crate::timing::TimingMetric::CommandDevBuildWrite, start,);
     let project_root = dev_server_project_root(entry_file);
+    // The initial build publishes before the watch loop starts. The single watch loop owns every
+    // later publication. Read the version and origin now to render outside the host lock, then
+    // reacquire it to publish the outcome and its metadata together.
     let (version, origin) = {
         let build_state = state
             .build_state
@@ -600,9 +603,8 @@ fn publish_build_outcome(
     }
 }
 
-/// Maximum consecutive rebuilds before the loop stops to prevent infinite rebuild cycles.
-/// If the build itself modifies watched files (e.g. through file-system side effects),
-/// the fingerprint check would trigger indefinitely without this limit.
+/// Bound consecutive rebuilds when watch revisions keep advancing during builds.
+/// A build that modifies watched files can otherwise keep scheduling follow-up builds.
 const MAX_CONSECUTIVE_REBUILDS: usize = 5;
 
 pub fn run_builds_until_stable<E: DevBuildExecutor>(
@@ -705,6 +707,8 @@ pub fn run_watch_build_loop<E: DevBuildExecutor>(
         let rebuild_report =
             run_builds_until_stable(&state, &executor, &entry_file, &flags, &watch_session);
 
+        // Consume revisions observed during the run, including a capped run, so the next build
+        // waits for a fresh change rather than immediately restarting the same rebuild cycle.
         last_seen_revision = watch_session.current_revision().max(seen_revision);
 
         if let Some(next_watch_scope) = rebuild_report.watch_scope

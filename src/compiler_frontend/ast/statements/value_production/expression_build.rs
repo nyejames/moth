@@ -5,7 +5,7 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueId;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, CompletedExpressionInput, ExprId, ExpressionConstructionFailure,
-    ExpressionOp, OwnedExpr,
+    ExpressionOp, ExpressionOperationView, ExpressionView, OwnedExpr, SuccessShape,
 };
 use crate::compiler_frontend::ast::expressions::failure_facts::ExpressionFailureFacts;
 use crate::compiler_frontend::ast::statements::value_production::types::{
@@ -13,6 +13,7 @@ use crate::compiler_frontend::ast::statements::value_production::types::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -29,7 +30,7 @@ pub(in crate::compiler_frontend::ast::statements::value_production) fn then_valu
     }
 }
 
-/// Commits the replacement for a folded Host call with zero or several results. The replacement is
+/// Commits the replacement for a folded call with zero or several results. The replacement is
 /// one `LexicalScope` block holding a `Constant` row per result slot, in result order, under the
 /// authored scope. A zero-result call gets an empty body, so its block stays a valid expression
 /// statement. The block keeps the call's success shape, span, value mode, classification and
@@ -73,6 +74,7 @@ pub(crate) fn commit_constant_result_block(
             body,
             scope,
             result_type_ids,
+            folded_result: true,
         }),
         span,
     )?;
@@ -86,6 +88,88 @@ pub(crate) fn commit_constant_result_block(
         failure,
         occurrence,
     })
+}
+
+/// Borrow the ordered constant rows of a folded call, never of an authored branch.
+///
+/// The caller must validate every row before materialising any slot.
+pub(crate) fn constant_result_block_slots(
+    expression: ExpressionView<'_>,
+) -> Result<
+    Option<impl ExactSizeIterator<Item = Result<ConstValueId, InfrastructureFailure>>>,
+    InfrastructureFailure,
+> {
+    let ExpressionOperationView::ValueBlock(ValueBlock::LexicalScope(block)) =
+        expression.operation()
+    else {
+        return Ok(None);
+    };
+    if !block.folded_result {
+        return Ok(None);
+    }
+    if matches!(expression.success_shape(), SuccessShape::One(_))
+        || block.result_type_ids != expression.success_types()
+    {
+        return Err(folded_result_block_mismatch());
+    }
+    let rows = match (block.body.as_slice(), block.result_type_ids.is_empty()) {
+        ([], true) => &[],
+        (
+            [
+                AstNode {
+                    kind: NodeKind::ThenValue(values),
+                    ..
+                },
+            ],
+            false,
+        ) if values.expressions.len() == block.result_type_ids.len() => {
+            values.expressions.as_slice()
+        }
+        _ => return Err(folded_result_block_mismatch()),
+    };
+    Ok(Some(rows.iter().zip(&block.result_type_ids).map(
+        move |(&row, &expected)| {
+            let row = expression.store().view(row)?;
+            match row.operation() {
+                ExpressionOperationView::Constant(value)
+                    if row.success_shape() == SuccessShape::One(expected) =>
+                {
+                    Ok(value)
+                }
+                _ => Err(folded_result_block_mismatch()),
+            }
+        },
+    )))
+}
+
+fn folded_result_block_mismatch() -> InfrastructureFailure {
+    InfrastructureFailure::internal(
+        CompilerStage::ConstantEvaluation,
+        "Folded call result rows disagree with the call's ordered success types.",
+    )
+}
+
+/// Validate live, decoded or staged roots against the same ordered result contract.
+pub(crate) fn validate_result_slots(
+    expected_types: &[TypeId],
+    slots: impl ExactSizeIterator<Item = ConstValueId>,
+    mut stored_type: impl FnMut(ConstValueId) -> Option<TypeId>,
+) -> Result<(), InfrastructureFailure> {
+    if expected_types.len() != slots.len() {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::ConstantEvaluation,
+            "const function result slots disagreed with its call signature",
+        ));
+    }
+    for (id, &expected) in slots.zip(expected_types) {
+        if stored_type(id) != Some(expected) {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "const function returned a value whose stored type disagreed with its result slot",
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::compiler_frontend::ast::statements::value_production) fn build_value_if_expression(

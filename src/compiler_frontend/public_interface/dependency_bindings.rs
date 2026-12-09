@@ -198,7 +198,13 @@ impl<'a> SourceProviderDependencySet<'a> {
             if std::ptr::eq(existing, interface) {
                 return Ok(existing_id);
             }
-            if existing != interface {
+            if existing != interface
+                || existing
+                    .ordered_call_descriptors
+                    .iter()
+                    .zip(&interface.ordered_call_descriptors)
+                    .any(|((_, first), (_, candidate))| !std::sync::Arc::ptr_eq(first, candidate))
+            {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     format!(

@@ -2,7 +2,7 @@
 
 use crate::backends::wasm::hir_to_lir::context::{WasmFunctionLoweringContext, lower_type_to_abi};
 use crate::backends::wasm::hir_to_lir::expr::{expression_type, lower_expression};
-use crate::backends::wasm::hir_to_lir::imports::resolve_host_call_import;
+use crate::backends::wasm::hir_to_lir::imports::unsupported_external_call;
 use crate::backends::wasm::lir::instructions::{
     IntegerCheckMode, WasmCalleeRef, WasmCheckedIntegerOperation, WasmFastIntegerOperation,
     WasmIntegerOperationKind, WasmIntegerPowerScratch, WasmIntegerRangeCandidate,
@@ -49,7 +49,7 @@ pub(crate) fn lower_statement(
             let mut lowered_args = Vec::with_capacity(args.len());
             for arg in args {
                 let lowered = lower_expression(context, *arg, statements)?;
-                lowered_args.push(lowered.value);
+                lowered_args.push(lowered);
             }
 
             let callee = lower_call_callee(context, target)?;
@@ -175,6 +175,7 @@ pub(crate) fn lower_statement(
             failure_mode,
             result,
         } => lower_validate_float(context, *source, *failure_mode, result.local(), statements),
+        HirStatementKind::ReserveCallOperand { .. } => Ok(()),
         HirStatementKind::Expr(expression) => {
             let _ = lower_expression(context, *expression, statements)?;
             Ok(())
@@ -229,10 +230,8 @@ pub(crate) fn lower_call_callee(
             CompilerStage::BackendLowering,
             "Wasm lowering received unresolved generated function target {identity:?}"
         ),
-        CallTarget::External(_) => {
-            // Host calls lower to deterministic import ids.
-            let import_id = resolve_host_call_import(context.module_context, target)?;
-            WasmCalleeRef::Import(import_id)
+        CallTarget::External(id) => {
+            return Err(unsupported_external_call(context.module_context, *id));
         }
     })
 }
@@ -250,9 +249,7 @@ fn lower_integer_operands(
     match (op.operator, operands) {
         (NumericOperator::Negate, HirNumericOperands::Unary { operand }) => {
             let lowered = lower_expression(context, *operand, statements)?;
-            Ok(WasmNumericOperationOperands::Unary {
-                operand: lowered.value,
-            })
+            Ok(WasmNumericOperationOperands::Unary { operand: lowered })
         }
         (
             NumericOperator::Add
@@ -266,8 +263,8 @@ fn lower_integer_operands(
             let lowered_left = lower_expression(context, *left, statements)?;
             let lowered_right = lower_expression(context, *right, statements)?;
             Ok(WasmNumericOperationOperands::Binary {
-                left: lowered_left.value,
-                right: lowered_right.value,
+                left: lowered_left,
+                right: lowered_right,
             })
         }
         _ => crate::compiler_bug!(
@@ -535,7 +532,7 @@ fn lower_validate_float(
     // Lower the boundary value once; ValidateFloat's emitter reads it before writing the result,
     // so an in-place result can reuse the source local without a copy.
     let lowered_source = lower_expression(context, source, statements)?;
-    if context.local_type_by_id.get(&lowered_source.value).copied() != Some(expected_carrier) {
+    if context.local_type_by_id.get(&lowered_source).copied() != Some(expected_carrier) {
         return Err(InfrastructureFailure::lir_transformation(format!(
             "Wasm binary-float validation source does not use the {expected_carrier:?} carrier of its own precision"
         )));
@@ -543,7 +540,7 @@ fn lower_validate_float(
 
     statements.push(WasmLirStmt::ValidateFloat {
         dst: destination,
-        source: lowered_source.value,
+        source: lowered_source,
         precision,
     });
     Ok(())
@@ -609,7 +606,7 @@ fn lower_format_float(
 
     // Evaluate the source once; its exact float precision remains explicit in LIR.
     let lowered_source = lower_expression(context, source, statements)?;
-    if context.local_type_by_id.get(&lowered_source.value).copied() != Some(expected_carrier) {
+    if context.local_type_by_id.get(&lowered_source).copied() != Some(expected_carrier) {
         return Err(InfrastructureFailure::lir_transformation(format!(
             "Wasm binary-float formatting source does not use the carrier {expected_carrier:?} of its own precision"
         )));
@@ -617,7 +614,7 @@ fn lower_format_float(
 
     statements.push(WasmLirStmt::StringFromFloat {
         dst: destination,
-        value: lowered_source.value,
+        value: lowered_source,
         precision,
     });
     Ok(())
@@ -663,9 +660,7 @@ fn lower_checked_float_operation(
                 );
             }
             let lowered = lower_expression(context, *operand, statements)?;
-            WasmNumericOperationOperands::Unary {
-                operand: lowered.value,
-            }
+            WasmNumericOperationOperands::Unary { operand: lowered }
         }
         (
             NumericOperator::Add
@@ -690,8 +685,8 @@ fn lower_checked_float_operation(
             let lowered_left = lower_expression(context, *left, statements)?;
             let lowered_right = lower_expression(context, *right, statements)?;
             WasmNumericOperationOperands::Binary {
-                left: lowered_left.value,
-                right: lowered_right.value,
+                left: lowered_left,
+                right: lowered_right,
             }
         }
         _ => crate::compiler_bug!(
@@ -804,9 +799,9 @@ fn lower_integer_range_candidate(
     let lowered_step = lower_expression(context, step, statements)?;
     let lowered_end = lower_expression(context, end, statements)?;
     for (operand, expected, label) in [
-        (lowered_current.value, counter_carrier, "current"),
-        (lowered_step.value, step_carrier, "step"),
-        (lowered_end.value, counter_carrier, "end"),
+        (lowered_current, counter_carrier, "current"),
+        (lowered_step, step_carrier, "step"),
+        (lowered_end, counter_carrier, "end"),
     ] {
         if context.local_type_by_id.get(&operand).copied() != Some(expected) {
             return Err(InfrastructureFailure::lir_transformation(format!(
@@ -831,9 +826,9 @@ fn lower_integer_range_candidate(
     statements.push(WasmLirStmt::RangeCandidate {
         candidate_dst,
         in_range_dst,
-        current: lowered_current.value,
-        step: lowered_step.value,
-        end: lowered_end.value,
+        current: lowered_current,
+        step: lowered_step,
+        end: lowered_end,
         inclusive,
         kind: WasmRangeCandidateKind::Integer(WasmIntegerRangeCandidate {
             counter_carrier,
@@ -888,9 +883,9 @@ fn lower_float_range_candidate(
     let lowered_step = lower_expression(context, step, statements)?;
     let lowered_end = lower_expression(context, end, statements)?;
     for (operand, label) in [
-        (lowered_current.value, "current"),
-        (lowered_step.value, "step"),
-        (lowered_end.value, "end"),
+        (lowered_current, "current"),
+        (lowered_step, "step"),
+        (lowered_end, "end"),
     ] {
         if context.local_type_by_id.get(&operand).copied() != Some(expected_carrier) {
             return Err(InfrastructureFailure::lir_transformation(format!(
@@ -906,9 +901,9 @@ fn lower_float_range_candidate(
     statements.push(WasmLirStmt::RangeCandidate {
         candidate_dst,
         in_range_dst,
-        current: lowered_current.value,
-        step: lowered_step.value,
-        end: lowered_end.value,
+        current: lowered_current,
+        step: lowered_step,
+        end: lowered_end,
         inclusive,
         kind: WasmRangeCandidateKind::BinaryFloat { precision, scratch },
     });
@@ -996,7 +991,7 @@ fn lower_fast_store_conversion(
     let source = lower_expression(context, source, statements)?;
     statements.push(WasmLirStmt::FastStoreConversion {
         dst: destination,
-        source: source.value,
+        source,
         conversion,
     });
     Ok(())
@@ -1046,21 +1041,11 @@ fn lower_assignment(
         })?;
 
     let lowered = lower_expression(context, value, statements)?;
-    if lowered.value == dst {
+    if lowered == dst {
         return Ok(());
     }
 
-    if lowered.prefer_move {
-        statements.push(WasmLirStmt::Move {
-            dst,
-            src: lowered.value,
-        });
-    } else {
-        statements.push(WasmLirStmt::Copy {
-            dst,
-            src: lowered.value,
-        });
-    }
+    statements.push(WasmLirStmt::Copy { dst, src: lowered });
 
     Ok(())
 }
@@ -1084,7 +1069,7 @@ fn lower_push_runtime_fragment(
     }
 
     let lowered_value = lower_expression(context, value, statements)?;
-    if !context.is_handle_local(lowered_value.value) {
+    if !context.is_handle_local(lowered_value) {
         return Err(InfrastructureFailure::lir_transformation(
             "Wasm lowering expected runtime fragment values to lower as string handles",
         ));
@@ -1092,7 +1077,7 @@ fn lower_push_runtime_fragment(
 
     statements.push(WasmLirStmt::VecPushHandle {
         vec: vec_handle,
-        handle: lowered_value.value,
+        handle: lowered_value,
     });
 
     Ok(())

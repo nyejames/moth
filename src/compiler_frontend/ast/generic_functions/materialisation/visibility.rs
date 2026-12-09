@@ -85,6 +85,7 @@ pub(super) enum StableNamespaceTypeMember {
 /// enter file visibility.
 #[derive(Clone)]
 pub(super) struct StableReceiverMethod {
+    pub(super) evaluation: crate::compiler_frontend::datatypes::CallableEvaluation,
     pub(super) visible_name: Option<String>,
     pub(super) local_path: PathId,
     pub(super) target: StableFunctionTarget,

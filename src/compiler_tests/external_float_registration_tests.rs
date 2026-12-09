@@ -106,10 +106,7 @@ impl RawFixedF64Function {
                 js: Some(ExternalJsLowering::RuntimeFunction(
                     self.js_helper.to_owned(),
                 )),
-                // A raw Wasm lowering would keep the guard too, but this fixture declares no Wasm
-                // lowering at all: the JS runtime helper is the only lowering, so HIR owns the
-                // guard for the raw Fixed F64 result.
-                wasm: None,
+                // HIR owns the finite guard for the raw Fixed F64 result.
             },
         }
     }

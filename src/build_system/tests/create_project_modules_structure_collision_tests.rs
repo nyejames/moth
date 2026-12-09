@@ -127,7 +127,7 @@ fn assert_claims_reserved_project_name(claim: impl FnOnce(&Path), reason: &str) 
     .expect("config should parse");
 
     let mut string_table = StringTable::new();
-    let failure = super::project_roots::build_project_path_resolver(
+    let failure = super::build_project_path_resolver(
         &config,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &crate::builder_surface::SourceFileKindRegistry::default(),
@@ -331,7 +331,7 @@ fn rejects_moth_file_and_folder_collision_in_same_directory() {
     .expect("config should parse");
 
     let mut string_table = StringTable::new();
-    let result = super::project_roots::build_project_path_resolver(
+    let result = super::build_project_path_resolver(
         &config,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &crate::builder_surface::SourceFileKindRegistry::default(),
@@ -369,7 +369,7 @@ fn rejects_template_file_and_folder_collision_in_same_directory() {
     .expect("config should parse");
 
     let mut string_table = StringTable::new();
-    let failure = super::project_roots::build_project_path_resolver(
+    let failure = super::build_project_path_resolver(
         &config,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &crate::builder_surface::SourceFileKindRegistry::default(),
@@ -405,7 +405,7 @@ fn allows_same_stem_in_different_directories() {
     .expect("config should parse");
 
     let mut string_table = StringTable::new();
-    super::project_roots::build_project_path_resolver(
+    super::build_project_path_resolver(
         &config,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &crate::builder_surface::SourceFileKindRegistry::default(),
@@ -437,7 +437,7 @@ fn rejects_collision_with_empty_folder() {
     .expect("config should parse");
 
     let mut string_table = StringTable::new();
-    let result = super::project_roots::build_project_path_resolver(
+    let result = super::build_project_path_resolver(
         &config,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &crate::builder_surface::SourceFileKindRegistry::default(),
@@ -475,7 +475,7 @@ fn js_file_with_same_stem_as_folder_does_not_trigger_collision() {
     .expect("config should parse");
 
     let mut string_table = StringTable::new();
-    super::project_roots::build_project_path_resolver(
+    super::build_project_path_resolver(
         &config,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &crate::builder_surface::SourceFileKindRegistry::default(),

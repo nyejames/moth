@@ -1,16 +1,16 @@
 //! JS runtime helper emission.
 //!
 //! This module emits JS helper functions that implement Moth's runtime semantics.
-//! Most helpers are hoisted `function` declarations; the optional float-power source
-//! also initialises constants in the prelude before user code runs.
+//! Most helpers are hoisted `function` declarations. Float-power tables and the F16/F32
+//! formatter view also initialise top-level constants in the prelude.
 //!
 //! The collection group is the compiler-owned JavaScript implementation of `@core/collections`.
 //! [`collection_javascript_helpers`] is consumed by both runtime emission and first-party
 //! dependency validation. The remaining prelude groups — binding, alias, computed-place, clone,
-//! error, map, string, cast, numeric, and choice — are compiler-runtime
-//! infrastructure rather than first-party package implementations. They intentionally stay out of
-//! the first-party package inventory; new package-facing JS must not be added here without an
-//! inventory source.
+//! error, map, string, cast and numeric — provide compiler-runtime infrastructure. The emitter
+//! writes choice and assertion helpers on demand after user functions, alongside Core package
+//! helpers. JavaScript hoists their function declarations. Package-facing JS added here must
+//! have an inventory source.
 //!
 //! The top-level [`JsEmitter::emit_runtime_prelude`] only owns:
 //! - helper emission order
@@ -139,33 +139,6 @@ impl NumericRuntimeHelperUsage {
             || self.fast_binary32_power
             || self.fast_binary64_power
     }
-
-    pub(crate) fn any(self) -> bool {
-        self.number_integer_ops
-            || self.big_integer_ops
-            || self.number_decimal_ops
-            || self.number_round_half_even
-            || self.binary16_ops
-            || self.binary32_ops
-            || self.binary64_ops
-            || self.uses_float_formatter()
-            || self.validate_float
-            || self.numeric_trap
-            || self.fast_number_integer_wrap
-            || self.fast_number_integer_division
-            || self.fast_number_integer_remainder
-            || self.fast_number_integer_power
-            || self.fast_big_integer_division
-            || self.fast_big_integer_remainder
-            || self.fast_big_integer_power
-            || self.fast_binary16_ops
-            || self.fast_binary32_ops
-            || self.fast_binary64_ops
-            || self.fast_integer_wrap
-            || self.fast_float_to_integer
-            || self.fast_float_conversion
-            || self.fast_bigint_to_float
-    }
 }
 
 impl<'hir> JsEmitter<'hir> {
@@ -181,7 +154,7 @@ impl<'hir> JsEmitter<'hir> {
     ///   alias helpers           — binding-mode transitions for borrow and value assignment
     ///   computed-place helpers  — closures capturing base reference + key for field/index access
     ///   clone helpers           — deep value copy for explicit `copy` semantics
-    ///   error helpers           — normalises file paths, constructs canonical error records
+    ///   error helpers           — canonical error records, carriers and field accessors
     ///   collection helpers      — guarded get/push/remove/length for ordered collections
     ///   map helpers             — guarded get/set/remove and infallible contains/clear/length for ordered maps
     ///   string helpers          — generic value-to-string conversion
@@ -190,10 +163,9 @@ impl<'hir> JsEmitter<'hir> {
     ///                             arithmetic plus the shared Dec half-even kernel and its fallible
     ///                             family; a positive-scale total Dec multiply still consumes the
     ///                             kernel, while other total scalar operations emit no helper
-    ///   choice helpers          — structural equality for nominal choice carriers
     ///
-    /// Most groups use hoisted JS `function` declarations. Binary-float power also initialises
-    /// top-level constants, so the complete prelude must precede emitted user functions and start.
+    /// Most groups use hoisted JS `function` declarations. Float-power tables and the F16/F32
+    /// formatter view initialise top-level constants here before the optional start invocation.
     pub(crate) fn emit_runtime_prelude(
         &mut self,
         emitted_code_uses_maps: bool,
@@ -210,11 +182,6 @@ impl<'hir> JsEmitter<'hir> {
         }
         self.emit_runtime_string_helpers(emitted_code_uses_maps);
         let mut emitted_helpers = self.emit_runtime_cast_helpers();
-        if emitted_code_uses_numeric_helpers.any() {
-            self.emit_runtime_numeric_helpers(
-                emitted_code_uses_numeric_helpers,
-                &mut emitted_helpers,
-            );
-        }
+        self.emit_runtime_numeric_helpers(emitted_code_uses_numeric_helpers, &mut emitted_helpers);
     }
 }

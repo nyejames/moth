@@ -14,7 +14,9 @@ use crate::builder_surface::external_import_providers::provider::{
     ResolvedExternalImport, RuntimeAssetIdentity,
 };
 use crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::{
+    ExternalImportResolutionTable, ExternalImportSourceOwner,
+};
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::external_packages::{
     ExternalFunctionId, ExternalPackageId, ExternalPackageRegistry, ExternalTypeId,
@@ -26,7 +28,7 @@ use crate::compiler_frontend::paths::resource_identity::{
 use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -265,19 +267,21 @@ fn resolution_table_import(package_id: u32) -> ResolvedExternalImport {
 fn resolution_table_replacing_same_source_prefix_updates_collected_package() {
     let mut table = ExternalImportResolutionTable::new();
 
-    table.insert("src/main.moth", "helper.js", resolution_table_import(1));
-    table.insert("src/main.moth", "helper.js", resolution_table_import(2));
+    let source = Path::new("/project/src/main.moth");
+    let owner = ExternalImportSourceOwner::MainProject;
+    table.insert(owner, source, "helper.js", resolution_table_import(1));
+    table.insert(owner, source, "helper.js", resolution_table_import(2));
 
-    let source_files = ["src/main.moth".to_owned()];
-    let result = table
-        .resolved_imports_for_source_files(&source_files)
+    let source_files = [source];
+    let imports = table.for_owner(owner);
+    let result = imports
+        .package_ids_for_paths(&source_files)
         .collect::<Vec<_>>();
 
-    assert_eq!(result.len(), 1);
-    assert_eq!(result[0].package_id, ExternalPackageId(2));
+    assert_eq!(result, [ExternalPackageId(2)]);
 
-    let retrieved = table
-        .get("src/main.moth", "helper.js")
+    let retrieved = imports
+        .get(source, "helper.js")
         .expect("replacement should keep exact lookup available");
     assert_eq!(retrieved.package_id, ExternalPackageId(2));
     assert_eq!(retrieved.exported_types, vec![ExternalTypeId(2)]);
@@ -292,25 +296,19 @@ fn resolution_table_collects_different_packages_from_different_source_files() {
     let mut table = ExternalImportResolutionTable::new();
 
     // Same module-relative prefix in different owning modules may resolve to distinct packages.
-    table.insert("src/@entry.moth", "lib.js", resolution_table_import(1));
-    table.insert(
-        "src/feature/@entry.moth",
-        "lib.js",
-        resolution_table_import(2),
-    );
+    let owner = ExternalImportSourceOwner::MainProject;
+    let entry = Path::new("/project/src/@entry.moth");
+    let feature = Path::new("/project/src/feature/@entry.moth");
+    table.insert(owner, entry, "lib.js", resolution_table_import(1));
+    table.insert(owner, feature, "lib.js", resolution_table_import(2));
 
-    let source_files = [
-        "src/@entry.moth".to_owned(),
-        "src/feature/@entry.moth".to_owned(),
-    ];
-    let result = table
-        .resolved_imports_for_source_files(&source_files)
-        .collect::<Vec<_>>();
+    let source_files = [entry, feature];
+    let package_ids: Vec<_> = table
+        .for_owner(owner)
+        .package_ids_for_paths(&source_files)
+        .collect();
 
-    assert_eq!(result.len(), 2);
-    let package_ids: Vec<_> = result.iter().map(|r| r.package_id).collect();
-    assert!(package_ids.contains(&ExternalPackageId(1)));
-    assert!(package_ids.contains(&ExternalPackageId(2)));
+    assert_eq!(package_ids, [ExternalPackageId(1), ExternalPackageId(2)]);
 }
 
 // ------------------------------

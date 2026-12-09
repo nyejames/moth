@@ -21,6 +21,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::names_de
     InvalidDeclarationCode, InvalidDeclarationView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::definitions::StructTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
@@ -63,6 +64,8 @@ fn empty_receiver_entry(
         receiver,
         source_file,
         receiver_mutable: false,
+        evaluation: CallableEvaluation::Runtime,
+        imported_origin: None,
         value_carried: true,
         signature: FunctionSignature {
             parameters: vec![],

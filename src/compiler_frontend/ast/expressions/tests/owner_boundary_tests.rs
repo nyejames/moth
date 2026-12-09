@@ -4,6 +4,7 @@ use super::scratch::tests::{constant, seed};
 use super::*;
 use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallArgument};
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleExpressionHandling;
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -38,8 +39,9 @@ fn foreign_call_receiver_and_arguments_are_rejected_before_mutation() {
 
     assert!(matches!(
         second.method_call_with_typed_arguments(
-            first_root,
+            (first_root, CallAccessMode::Shared),
             method,
+            CallableEvaluation::Runtime,
             vec![CallArgument::positional(
                 second_root,
                 CallAccessMode::Shared,
@@ -54,8 +56,9 @@ fn foreign_call_receiver_and_arguments_are_rejected_before_mutation() {
 
     assert!(matches!(
         second.method_call_with_typed_arguments(
-            second_root,
+            (second_root, CallAccessMode::Shared),
             method,
+            CallableEvaluation::Runtime,
             vec![CallArgument::positional(
                 first_root,
                 CallAccessMode::Shared,
@@ -75,8 +78,9 @@ fn foreign_call_receiver_and_arguments_are_rejected_before_mutation() {
     )];
     assert!(matches!(
         second.method_call_with_typed_arguments(
-            second_root,
+            (second_root, CallAccessMode::Shared),
             method,
+            CallableEvaluation::Runtime,
             first.own_slice(&raw_arguments),
             vec![builtin_type_ids::BOOL; 2],
             None,

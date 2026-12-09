@@ -1587,8 +1587,8 @@ pub(crate) struct ReturnContinuation {
 ///      source signature captured at retention.
 #[derive(Debug)]
 pub(crate) enum DeferredMultiBindValue {
-    /// A retained source call; its signature supplies the ordered result slots.
-    Call(DeferredCall),
+    /// A bare call or terminal const method chain; its signature supplies the ordered result slots.
+    Call(Box<DeferredNumericExpression>),
     /// A retained catch-protected source call, rebuilt by the ordinary handler completion.
     ///
     /// `success_slot_count` is the authored callee's success-slot count captured from the parsed

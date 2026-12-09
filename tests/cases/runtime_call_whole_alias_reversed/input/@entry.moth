@@ -1,0 +1,13 @@
+replace |target ~I32| -> I32:
+    ~target = 9
+    return 0
+;
+
+observe |target ~I32, number I32| -> I32:
+    return target + number
+;
+
+slot ~= 2
+alias ~= slot
+result = observe(number = replace(~alias), target = ~alias)
+~[:[result]]

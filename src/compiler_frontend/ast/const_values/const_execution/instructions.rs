@@ -356,6 +356,7 @@ impl BodyCompiler<'_> {
                 )?,
                 span: block.span,
             }]),
+            ValueBlock::LexicalScope(block) if block.folded_result => return Ok(None),
             ValueBlock::LexicalScope(block) => self.nested_body(&block.body, branch_context)?,
             ValueBlock::Catch(_) => return Ok(None),
         };

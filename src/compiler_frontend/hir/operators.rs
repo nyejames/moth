@@ -19,6 +19,5 @@ pub enum HirBinOp {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HirUnaryOp {
-    Neg,
     Not,
 }

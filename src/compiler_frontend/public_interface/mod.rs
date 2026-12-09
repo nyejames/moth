@@ -1,4 +1,4 @@
-//! The one aggregate pre-HIR public-semantic handoff for a compiled module.
+//! Public-semantic projection and publication for a compiled module.
 //!
 //! WHAT: owns the [`PublicInterfaceDraftBuilder`] and the [`PublicInterfaceDraft`] it produces.
 //! The draft is the sole pre-HIR public-semantic handoff that crosses the semantic compilation
@@ -25,13 +25,9 @@
 //! These intermediates are consumed before the draft boundary: the draft stores only `Public*`
 //! semantic leaf types, stable export bindings and exact exported-name diagnostic spans.
 //! The transient projection indexes and the seed are destructured and dropped before the draft.
-//! No `DefinedPublic*` aggregate surface crosses orchestration.
 //!
-//! WHY: the compiler design overview and the recovery plan require one aggregate producer
-//! boundary with a declaration-centric shape instead of parallel `DefinedPublic*` fields that
-//! every later phase would have to rejoin. Keeping the projections behind one builder
-//! preserves their proven, total projection logic while ensuring only one draft crosses
-//! orchestration. Reusable evidence is the final step: it consumes the already-finalized
+//! WHY: the compiler design overview requires one declaration-centric producer boundary,
+//! so later phases do not have to rejoin parallel aggregates. Reusable evidence is the final step: it consumes the already-finalized
 //! receiver-method surface attached to each struct or choice declaration record, so the
 //! evidence projection never iterates [`crate::compiler_frontend::ast::ReceiverMethodCatalog`] and never reconstructs a
 //! receiver-method origin. Stable receiver origins have one construction owner in
@@ -54,10 +50,14 @@
 //! - [`trait_projection`] owns the direct trait-requirement projection producing final
 //!   [`PublicTraitSemantics`] per binding.
 //! - [`evidence_projection`] owns the reusable evidence projection.
-//! - [`local_finalization`] owns the post-borrow-validation completed-phase join.
+//! - [`local_finalization`] joins borrow results into the completed local interface.
+//! - [`dependency_bindings`] owns provider registration and resolved dependency inputs.
+//! - [`interface_view`] indexes provider facts for binding.
+//! - [`interface_closure`] closes the local interface over referenced provider facts.
+//! - [`interface_validation`] validates the interface for publication.
 //!
 //! Boundary: the draft is private to compiler/build orchestration and never reaches backends.
-//! It is not the final `PublicSemanticInterface`.
+//! Local finalization consumes it, then closure produces the published `PublicSemanticInterface`.
 
 mod dependency_bindings;
 mod direct_projection;

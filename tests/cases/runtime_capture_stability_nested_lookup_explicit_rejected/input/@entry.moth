@@ -1,0 +1,8 @@
+Bucket = |scores {String = {{I32}}}|
+
+bucket ~= Bucket({"k" = {{1}}})
+row = bucket.scores.get("k")!
+item = row.get(0)!
+scores ~= bucket.scores
+~scores.clear()
+~[:[item.length()]]

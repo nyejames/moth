@@ -1,12 +1,13 @@
 //! Type resolution for constants and nominal declarations.
 //!
 //! WHAT: parses constant values and resolves struct field types in header dependency order.
-//! WHY: headers are already dependency-sorted; constants are parsed linearly. Struct defaults
-//! can reference constants, so constants are resolved before struct fields.
+//! WHY: most constants consume the Stage 3 order directly. Typed const receiver calls can reveal
+//! a further dependency, so their declaration walk retains the initializer through publication.
 
 use super::builder::{
     AstModuleEnvironmentBuilder, DeclarationPassLanes, field_definitions_from_declarations,
 };
+use super::const_declaration_schedule::{ConstDeclarationSchedule, DeclarationStep};
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, Declaration, DeclarationShell, DeclarationValue, NodeKind,
@@ -25,6 +26,7 @@ use crate::compiler_frontend::ast::generic_functions::GenericFunctionBody;
 use crate::compiler_frontend::ast::module_ast::emission::emitter::enclosing_callable_contract;
 use crate::compiler_frontend::ast::module_ast::environment::constant_resolution::{
     ConstantHeaderInput, ConstantResolutionSession, ConstantResolutionSessionInput,
+    ResolvedConstantHeader,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     ContextKind, EnclosingCallableOwner,
@@ -1110,7 +1112,20 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
         let mut aliases_left = aliases_waiting_for_constants.len();
 
-        for &declaration_id in &declaration_lanes.ordered {
+        let early_signatures = Rc::clone(&self.early_const_function_signatures);
+        let mut schedule =
+            ConstDeclarationSchedule::new(declaration_lanes, sorted_headers, &early_signatures)?;
+        let mut pending_constants = FxHashMap::default();
+        if schedule.enabled() {
+            let type_prerequisites = self.prepare_const_signature_shapes(
+                declaration_lanes,
+                sorted_headers,
+                trait_environment,
+                string_table,
+            )?;
+            schedule.require(&type_prerequisites);
+        }
+        while let Some((declaration_id, step)) = schedule.next()? {
             let header = declaration_lanes.header(declaration_id, sorted_headers)?;
             match &header.kind {
                 HeaderKind::TypeAlias { .. }
@@ -1123,6 +1138,15 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         self.resolve_one_type_alias(header, string_table)?;
                     }
 
+                    if schedule.enabled() {
+                        self.publish_const_signature_shapes_after(
+                            header.declaration_path,
+                            declaration_lanes,
+                            sorted_headers,
+                            trait_environment,
+                            string_table,
+                        )?;
+                    }
                     aliases_left -= 1;
                     if scope == ConstantWalkScope::UntilAliasesPublished && aliases_left == 0 {
                         break;
@@ -1145,19 +1169,30 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 HeaderKind::Function { signature, .. }
                     if signature.evaluation == CallableEvaluation::Const =>
                 {
-                    // Only const callables resolve here: their bodies and any constant that
-                    // calls them must prepare before the ordinary signature pass. Ordinary
-                    // signatures keep their established post-constant timing because their
-                    // defaults may read module constants.
-                    self.resolve_one_function_signature(
-                        declaration_id,
-                        header,
-                        trait_environment,
-                        string_table,
-                    )?;
-                    // Receiver methods are forbidden inside const bodies, but their rows make
-                    // the body diagnostic name that rule instead of an unknown member. Resolve
-                    // only those rows early so ordinary defaults keep post-constant timing.
+                    if schedule.enabled() {
+                        if step == DeclarationStep::Resolve {
+                            let dependencies = self.prepare_const_parameter_defaults(
+                                declaration_id,
+                                header,
+                                trait_environment,
+                                string_table,
+                            )?;
+                            schedule.resume_after(
+                                declaration_id,
+                                DeclarationStep::FinishDefaults,
+                                &dependencies,
+                            );
+                            continue;
+                        }
+                        self.publish_const_parameter_defaults(header, string_table)?;
+                    } else {
+                        self.resolve_one_function_signature(
+                            declaration_id,
+                            header,
+                            trait_environment,
+                            string_table,
+                        )?;
+                    }
                     self.resolve_receiver_method_signatures(
                         declaration_lanes,
                         sorted_headers,
@@ -1165,6 +1200,17 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         string_table,
                     )?;
                     self.prepare_const_function_body(header, sorted_headers, string_table)?;
+                    if schedule.enabled() {
+                        let executables = self.const_function_executables.borrow();
+                        let executable =
+                            executables.get(&header.declaration_path).ok_or_else(|| {
+                                InfrastructureFailure::internal(
+                                    CompilerStage::AstConstruction,
+                                    "Prepared const declaration has no executable.",
+                                )
+                            })?;
+                        schedule.require(&executable.callees);
+                    }
                 }
                 HeaderKind::Constant { .. }
                     if !self.resolved_module_constants.contains(declaration_id) =>
@@ -1180,7 +1226,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         })?;
                     let visibility = self.header_visibility(header)?;
 
-                    let declaration = session.resolve_constant_header(
+                    let receiver_methods = if self.has_const_functions {
+                        Some(self.const_body_receiver_catalog(sorted_headers, string_table)?)
+                    } else {
+                        None
+                    };
+                    let resolved = session.resolve_constant_header(
                         header,
                         ConstantHeaderInput {
                             top_level_declarations: Rc::clone(&self.declaration_table),
@@ -1192,6 +1243,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             choice_variant_shells_by_path: Rc::clone(
                                 &self.choice_variant_shells_by_path,
                             ),
+                            receiver_methods,
+                            defer_const_calls: schedule.enabled(),
                             file_visibility: &visibility,
                             source_file_scope,
                             type_environment: &mut self.type_environment,
@@ -1200,11 +1253,36 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             warnings: &mut self.warnings,
                             path_fork: self.path_fork,
                         },
+                        pending_constants.remove(&declaration_id),
                         string_table,
                     )?;
 
-                    self.replace_declaration(declaration_id, declaration)?;
-                    self.publish_resolved_module_constant(declaration_id);
+                    match resolved {
+                        ResolvedConstantHeader::Ready(declaration) => {
+                            self.replace_declaration(declaration_id, declaration)?;
+                            self.publish_resolved_module_constant(declaration_id);
+                            if schedule.enabled() {
+                                self.publish_const_signature_shapes_after(
+                                    header.declaration_path,
+                                    declaration_lanes,
+                                    sorted_headers,
+                                    trait_environment,
+                                    string_table,
+                                )?;
+                            }
+                        }
+                        ResolvedConstantHeader::Pending {
+                            declaration,
+                            dependencies,
+                        } => {
+                            pending_constants.insert(declaration_id, declaration);
+                            schedule.resume_after(
+                                declaration_id,
+                                DeclarationStep::PublishConstant,
+                                &dependencies,
+                            );
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -1216,9 +1294,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     /// Resolve receiver-method signatures needed to classify const-body receiver calls.
     ///
     /// WHY: the whole-module receiver catalog is built after ordinary signatures, but const bodies
-    ///      prepare earlier. Receiver methods are always forbidden in a const body, so their exact
-    ///      types only need to make the call resolvable; a diagnostic from a default that depends
-    ///      on a not-yet-published constant defers that row to the ordinary signature pass.
+    ///      prepare earlier. A method default can depend on a constant still waiting for its
+    ///      ordered position, so its signature is retried after that constant publishes.
     ///
     /// The function lane is scanned once per module. Later const bodies retry only the deferred
     /// rows, because every other receiver signature is already resolvable.
@@ -1276,9 +1353,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let HeaderKind::Function { signature, .. } = &header.kind else {
                 continue;
             };
-            if signature.parameters.first().is_some_and(|parameter| {
-                self.path_fork.component(parameter.id) == Some(receiver_name)
-            }) {
+            if signature.evaluation == CallableEvaluation::Runtime
+                && signature.parameters.first().is_some_and(|parameter| {
+                    self.path_fork.component(parameter.id) == Some(receiver_name)
+                })
+            {
                 self.deferred_receiver_methods.push(declaration_id);
             }
         }
@@ -1318,10 +1397,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             )
             .into());
         };
-        self.early_const_function_signatures.borrow_mut().insert(
-            header.declaration_path.to_owned(),
-            resolved_signature.clone(),
-        );
+        self.early_const_function_signatures
+            .borrow_mut()
+            .signatures
+            .insert(
+                header.declaration_path.to_owned(),
+                resolved_signature.clone(),
+            );
 
         let visibility = self.header_visibility(header)?;
         let source_file_scope = self
@@ -1334,8 +1416,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 )
             })?;
         // The whole-module receiver catalog is built after every signature resolves. A const
-        // body prepared here still needs the methods whose signatures are already known so a
-        // forbidden receiver call reports the const-body rule rather than an unknown method.
+        // body prepared here still needs the methods whose signatures are already known.
         // Source nominal files and the receiver signatures needed for classification are
         // registered before this walk, so a catalog diagnostic here is an authored declaration
         // error. Reporting it now preserves the true source diagnostic instead of turning a

@@ -593,10 +593,9 @@ impl DiagnosticDraft {
         }
 
         let mut label_updates = Vec::new();
-        let mut primary_label_update = None;
         let mut substitution_updates = Vec::new();
         if let Some(extra) = self.extra.as_deref() {
-            for (index, label) in extra.labels.iter().enumerate() {
+            for (index, label) in extra.label_drafts().enumerate() {
                 if label.pending_types == 0 {
                     continue;
                 }
@@ -607,17 +606,6 @@ impl DiagnosticDraft {
                     }
                 }
                 label_updates.push((index, data));
-            }
-            if let Some(label) = &extra.primary_label
-                && label.pending_types != 0
-            {
-                let mut data = label.data;
-                for (slot, word) in data.iter_mut().enumerate() {
-                    if is_marked(label.pending_types, slot) {
-                        *word = captured_word(rewrite, *word)?;
-                    }
-                }
-                primary_label_update = Some(data);
             }
             for (index, entry) in extra.substitutions.iter().enumerate() {
                 if let DraftType::Pending(word) = entry.concrete {
@@ -630,18 +618,13 @@ impl DiagnosticDraft {
         self.core.facts = facts;
         self.core.pending_facts = 0;
         if let Some(extra) = self.extra.as_deref_mut() {
-            for (index, data) in label_updates {
-                let label = &mut extra.labels[index];
-                label.data = data;
-                label.pending_types = 0;
-            }
-            if let Some(data) = primary_label_update {
-                let label = extra
-                    .primary_label
-                    .as_mut()
-                    .expect("a primary label update names the captured label");
-                label.data = data;
-                label.pending_types = 0;
+            let mut updates = label_updates.into_iter().peekable();
+            for (index, label) in extra.label_drafts_mut().enumerate() {
+                if updates.peek().is_some_and(|(updated, _)| *updated == index) {
+                    let (_, data) = updates.next().expect("the update was just checked");
+                    label.data = data;
+                    label.pending_types = 0;
+                }
             }
             for (index, word) in substitution_updates {
                 extra.substitutions[index].concrete = DraftType::Captured(word);
@@ -663,14 +646,7 @@ impl DiagnosticDraft {
         );
         if let Some(extra) = self.extra.as_deref() {
             assert!(
-                extra.labels.iter().all(|label| label.pending_types == 0),
-                "type-display rebasing needs `capture_types` to run first"
-            );
-            assert!(
-                extra
-                    .primary_label
-                    .as_ref()
-                    .is_none_or(|label| label.pending_types == 0),
+                extra.label_drafts().all(|label| label.pending_types == 0),
                 "type-display rebasing needs `capture_types` to run first"
             );
             assert!(
@@ -689,14 +665,7 @@ impl DiagnosticDraft {
         }
 
         if let Some(extra) = self.extra.as_deref() {
-            for label in &extra.labels {
-                for (slot, &word) in label.data.iter().enumerate() {
-                    if is_marked(label.type_words, slot) {
-                        rebased_type_word(word, base)?;
-                    }
-                }
-            }
-            if let Some(label) = &extra.primary_label {
+            for label in extra.label_drafts() {
                 for (slot, &word) in label.data.iter().enumerate() {
                     if is_marked(label.type_words, slot) {
                         rebased_type_word(word, base)?;
@@ -722,15 +691,7 @@ impl DiagnosticDraft {
         }
 
         if let Some(extra) = self.extra.as_deref_mut() {
-            for label in &mut extra.labels {
-                for (slot, word) in label.data.iter_mut().enumerate() {
-                    if is_marked(label.type_words, slot) {
-                        *word = rebased_type_word(*word, base)
-                            .expect("type-display rebase preflight checked every label");
-                    }
-                }
-            }
-            if let Some(label) = &mut extra.primary_label {
+            for label in extra.label_drafts_mut() {
                 for (slot, word) in label.data.iter_mut().enumerate() {
                     if is_marked(label.type_words, slot) {
                         *word = rebased_type_word(*word, base)
@@ -825,58 +786,5 @@ impl DiagnosticDraft {
             extra.remap_ids(remap)?;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::validate_preparation_draft_spans;
-    use crate::compiler_frontend::compiler_messages::CommonSyntaxMistakeReason;
-    use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
-    use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
-
-    fn span(source: SourceId) -> SourceSpan {
-        let mut extended = ExtendedSpanBuilder::new();
-        SourceSpan::new(
-            source,
-            LocalSpan::exact(0, 1, &mut extended).expect("test span is representable"),
-        )
-    }
-
-    #[test]
-    fn accepts_primary_and_label_spans_from_the_preparation_source() {
-        let source = SourceId::from_index(1);
-        let diagnostic = token_lexical::common_syntax_mistake(
-            CommonSyntaxMistakeReason::EqualityOperator,
-            Some(span(source)),
-        )
-        .with_label(Some(span(source)), None);
-
-        validate_preparation_draft_spans(&diagnostic, source)
-            .expect("same-source preparation spans are accepted");
-    }
-
-    #[test]
-    fn rejects_primary_and_label_spans_from_another_source() {
-        let source = SourceId::from_index(1);
-        let foreign_source = SourceId::from_index(2);
-        let foreign_primary = token_lexical::common_syntax_mistake(
-            CommonSyntaxMistakeReason::EqualityOperator,
-            Some(span(foreign_source)),
-        );
-        assert!(
-            validate_preparation_draft_spans(&foreign_primary, source).is_err(),
-            "foreign primary spans are rejected",
-        );
-
-        let foreign_label = token_lexical::common_syntax_mistake(
-            CommonSyntaxMistakeReason::EqualityOperator,
-            Some(span(source)),
-        )
-        .with_label(Some(span(foreign_source)), None);
-        assert!(
-            validate_preparation_draft_spans(&foreign_label, source).is_err(),
-            "foreign label spans are rejected",
-        );
     }
 }

@@ -969,9 +969,35 @@ fn parses_relational_match_patterns() {
 }
 
 #[test]
+fn parses_exhaustive_nested_match_before_outer_arm() {
+    for next_arm in [
+        "else => io.line([: [\"other\"]])",
+        "else\n        => io.line([: [\"other\"]])",
+        "2 => io.line([: [\"two\"]])\n    else => io.line([: [\"other\"]])",
+    ] {
+        let source = format!(
+            "value = 1\noptional I32? = 42\nif value is:\n    1 =>\n        if optional is:\n        none => io.line([: [\"none\"]])\n        |item| => io.line([: [item]])\n    ;\n    {next_arm}\n;\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let NodeKind::Match { arms, default, .. } = &start_function_body(&ast)[2].kind else {
+            panic!("expected outer match");
+        };
+        assert_eq!(arms.len(), if next_arm.starts_with("else") { 1 } else { 2 });
+        assert!(default.is_some());
+        assert!(matches!(arms[0].body[0].kind, NodeKind::Match { .. }));
+    }
+
+    let _ = parse_single_file_ast(
+        "choose |value I32, optional I32?| -> I32:\n    if value is:\n        1 =>\n            return if optional is:\n                none => then 0\n                |item| => then item\n            ;\n\n        2 => return 2\n        else => return 0\n    ;\n;\n",
+    );
+}
+
+#[test]
 fn rejects_semicolon_between_match_arms() {
     let sources = [
         "value = 1\nif value is:\n    1 => io.line([: [\"one\"]]);\n    2 => io.line([: [\"two\"]])\n    else => io.line([: [\"other\"]])\n;\n",
+        "value = 1\noptional I32? = 42\nif value is:\n    1 =>\n        if optional is:\n        none => io.line([: [\"none\"]]);\n        |item| => io.line([: [item]])\n    ;\n    else => io.line([: [\"other\"]])\n;\n",
+        "value = 1\noptional I32? = 42\nif value is:\n    1 =>\n        if optional is:\n        none => io.line([: [\"none\"]])\n        |item| => io.line([: [item]])\n    ;\n    else\n;\n",
         // A nested inline scope is legal inside an arm, so the line-initial `;` after it is still
         // the match-arm delimiter error and not a scope-layout error.
         "value = 1\nif value is:\n    1 => if true: io.line([: [\"one\"]]);\n    ;\n    2 => io.line([: [\"two\"]])\n    else => io.line([: [\"other\"]])\n;\n",

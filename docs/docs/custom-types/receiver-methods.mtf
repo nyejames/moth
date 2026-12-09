@@ -110,12 +110,15 @@ receiver and the usual `#` marker:
     }
 ]
 
-The receiver and arguments must be available at compile time. The receiver
-evaluates once before explicit arguments and has the same shared access
-contract as a const parameter. The method can return one or more success
-values.
+The receiver and explicit arguments must be available at compile time. The
+compiler evaluates the shared receiver once, evaluates explicit arguments in
+written order, including named arguments, then revalidates the receiver
+before entering the method. A later argument that invalidates the receiver
+causes a const access diagnostic, not a catchable error. The method returns
+through the ordinary const call rules, including ordered success slots.
 
-Mutable and generic const methods remain outside that contract.
-Anonymous types cannot declare const methods. See
+A value carries its type's usable const methods without a separate binding
+for the type name. Mutable and generic const methods remain outside this
+contract. Anonymous types cannot declare const methods. See
 @../functions/#function-declarations (Function declarations) for const callable
 eligibility and @../progress (Progress) for current implementation support.

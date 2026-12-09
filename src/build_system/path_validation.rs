@@ -8,6 +8,11 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use std::path::{Path, PathBuf};
 
+/// Default a blank command entry path and preserve every nonblank spelling.
+pub(crate) fn normalize_entry_path(path: &str) -> &str {
+    if path.trim().is_empty() { "." } else { path }
+}
+
 pub(crate) fn check_if_valid_path(path: &str) -> Result<PathBuf, InfrastructureFailure> {
     // If it contains Unix-style slashes, convert them on Windows before existence checks.
     let path = if cfg!(windows) && path.contains('/') {
@@ -28,3 +33,7 @@ pub(crate) fn check_if_valid_path(path: &str) -> Result<PathBuf, InfrastructureF
 
     Ok(path.to_path_buf())
 }
+
+#[cfg(test)]
+#[path = "tests/path_validation_tests.rs"]
+mod tests;

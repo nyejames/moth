@@ -3,6 +3,7 @@
 //! WHAT: converts structured diagnostics into escaped HTML cards for the dev-server error page.
 //! WHY: the dev-server needs clickable source links and readable diagnostic output.
 
+use crate::compiler_frontend::ast::templates::styles::escape_html::push_escaped_html_text;
 use crate::compiler_frontend::compiler_errors::{
     CompilationOutcome, CompilationResult, InfrastructureClass, InfrastructureErrors,
 };
@@ -15,9 +16,9 @@ use crate::compiler_frontend::compiler_messages::render::infrastructure::{
 };
 use crate::compiler_frontend::compiler_messages::render::subject::DiagnosticSubject;
 use crate::compiler_frontend::compiler_messages::render::{
-    DiagnosticRenderContext, ResolvedDiagnosticLabel, display_column_number, display_gutter_width,
-    display_line_number, expand_tabs_for_display, file_href_from_path, primary_caret_padding,
-    primary_underline_length, relative_display_path_from_root,
+    DiagnosticRenderContext, ResolvedDiagnosticLabel, display_gutter_width,
+    expand_tabs_for_display, file_href_from_path, primary_caret_padding, primary_underline_length,
+    relative_display_path_from_root,
 };
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 
@@ -44,22 +45,21 @@ fn render_source_frame(
 
     let relative_path =
         relative_display_path_from_root(primary_position.path.as_path(), project_root);
-    let escaped_relative_path = escape_html(&relative_path);
-    let line = display_line_number(i32::try_from(primary_position.start.line).unwrap_or(i32::MAX));
-    let column =
-        display_column_number(i32::try_from(primary_position.start.column).unwrap_or(i32::MAX));
+    let escaped_relative_path = escaped_html_text(&relative_path);
+    let line = primary_position.display_line();
+    let column = primary_position.display_column();
     let source_line = primary_position.line;
     let line_label = line.to_string();
     let gutter_width = display_gutter_width(line);
     let gutter_padding = " ".repeat(gutter_width.saturating_sub(line_label.len()));
     let empty_line_label = " ".repeat(line_label.len());
-    let escaped_line = escape_html(&expand_tabs_for_display(source_line));
+    let escaped_line = escaped_html_text(&expand_tabs_for_display(source_line));
 
     let link = primary_position.host_path.and_then(file_href_from_path);
     let location = match link {
         Some(href) => format!(
             r#"<a class="source-location" href="{}">--> {}:{}:{}</a>"#,
-            escape_html(&href),
+            escaped_html_text(&href),
             escaped_relative_path,
             line,
             column,
@@ -80,7 +80,7 @@ fn render_source_frame(
     let underlines = "^".repeat(underline_length);
     let primary_label = subject
         .primary_label_text(context)
-        .map(|label| format!(" {}", escape_html(&label)))
+        .map(|label| format!(" {}", escaped_html_text(&label)))
         .unwrap_or_default();
 
     format!(
@@ -150,25 +150,25 @@ fn render_infrastructure_card(errors: &InfrastructureErrors) -> String {
         let class = error.kind.class();
         body.push_str(&format!(
             r#"<p class="infrastructure-introduction">{}</p>"#,
-            escape_html(class.introduction())
+            escaped_html_text(class.introduction())
         ));
         if class == InfrastructureClass::CompilerBug {
             body.push_str(&format!(r#"<p><a href="{ISSUE_URL}">{ISSUE_URL}</a></p>"#));
         }
         body.push_str(&format!(
             r#"<p>Details:</p><p class="diagnostic-message">{}</p>"#,
-            escape_html(&error.message)
+            escaped_html_text(&error.message)
         ));
         if let Some(host_path) = error.host_path.as_deref() {
             body.push_str(&format!(
                 r#"<p class="source-path">{}</p>"#,
-                escape_html(&portable_path_text(host_path))
+                escaped_html_text(&portable_path_text(host_path))
             ));
         }
         for guidance in format_error_guidance_lines(error) {
             body.push_str(&format!(
                 r#"<p class="guidance">Hint: {}</p>"#,
-                escape_html(&guidance)
+                escaped_html_text(&guidance)
             ));
         }
         body.push_str("</section>");
@@ -190,7 +190,7 @@ fn render_diagnostic_card(
     // visibly in the browser card. Terse/terminal output still shows codes.
     let data_code = format!(
         r#" data-diagnostic-code="{}""#,
-        escape_html(descriptor.code)
+        escaped_html_text(descriptor.code)
     );
 
     let source_frame = render_source_frame(&subject, project_root, context);
@@ -202,14 +202,14 @@ fn render_diagnostic_card(
     if !rendered_payload.message.is_empty() {
         body.push_str(&format!(
             r#"<p class="diagnostic-message">{}</p>"#,
-            escape_html(&rendered_payload.message)
+            escaped_html_text(&rendered_payload.message)
         ));
     }
 
     for guidance in &rendered_payload.guidance {
         body.push_str(&format!(
             r#"<p class="guidance">Hint: {}</p>"#,
-            escape_html(guidance)
+            escaped_html_text(guidance)
         ));
     }
 
@@ -225,7 +225,7 @@ fn render_diagnostic_card(
         message,
     } in subject.resolved_labels(context, project_root)
     {
-        let escaped_message = escape_html(&message);
+        let escaped_message = escaped_html_text(&message);
         let rendered_label = match (path.as_deref(), line, column) {
             (None, None, None) => format!("info: - {escaped_message}"),
             (Some(label_path), Some(label_line), Some(label_column)) => {
@@ -233,7 +233,10 @@ fn render_diagnostic_card(
                     .as_deref()
                     .is_none_or(|primary_path| primary_path != label_path);
                 let location = if include_path && !label_path.is_empty() {
-                    format!("{}:{label_line}:{label_column}", escape_html(label_path))
+                    format!(
+                        "{}:{label_line}:{label_column}",
+                        escaped_html_text(label_path)
+                    )
                 } else {
                     format!("{label_line}:{label_column}")
                 };
@@ -253,21 +256,12 @@ fn render_diagnostic_card(
     }
     format!(
         r#"<article class="diagnostic"{data_code}><div class="diagnostic-head"><span class="{badge_class}">{severity_visual} {severity_label}</span><span class="kind">{title}</span></div>{body}</article>"#,
-        title = escape_html(descriptor.title),
+        title = escaped_html_text(descriptor.title),
     )
 }
 
-fn escape_html(input: &str) -> String {
-    let mut escaped = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#39;"),
-            _ => escaped.push(ch),
-        }
-    }
+fn escaped_html_text(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    push_escaped_html_text(&mut escaped, text);
     escaped
 }

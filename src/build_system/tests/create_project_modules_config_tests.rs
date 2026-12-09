@@ -439,8 +439,6 @@ fn loads_canonical_config_file_from_project_root() {
 
 #[test]
 fn applies_grouped_project_record_to_config_fields() {
-    // The grouped `project #= (...)` record validates against the project schema root and
-    // applies its compiler-owned fields; supported extra metadata remains available to `@project`.
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();
 
@@ -448,7 +446,7 @@ fn applies_grouped_project_record_to_config_fields() {
 
     fs::write(
         &config_path,
-        "project #= (\n    name = \"docs\",\n    version = \"1.2.3\",\n    custom_channel = \"alpha\",\n)\n",
+        "project #= (\n    name = \"docs\",\n    version = \"1.2.3\",\n    author = \"Ada\",\n)\n",
     )
     .expect("should write config");
 
@@ -458,13 +456,13 @@ fn applies_grouped_project_record_to_config_fields() {
         .expect("a grouped project record should parse and apply");
 
     assert_eq!(config.project_name, "docs");
-    assert_eq!(config.version, Some("1.2.3".to_owned()));
+    assert_eq!(config.version.as_deref(), Some("1.2.3"));
+    assert_eq!(config.author.as_deref(), Some("Ada"));
 }
 
 #[test]
-fn grouped_project_record_accepts_declare_first_helper_records() {
-    // Record-valued helpers must fold into the grouped project record without becoming
-    // UnknownKey on the closed file-root schema.
+fn grouped_project_record_accepts_a_field_from_an_earlier_helper_record() {
+    // Project settings can use fields from private helper records in the same source.
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();
 
@@ -472,7 +470,7 @@ fn grouped_project_record_accepts_declare_first_helper_records() {
 
     fs::write(
         &config_path,
-        "project_metadata #= (\n    channel = \"alpha\",\n)\nproject #= (\n    name = \"docs\",\n    metadata = project_metadata,\n)\n",
+        "project_metadata #= (\n    channel = \"alpha\",\n)\nproject #= (\n    name = \"docs\",\n    author = project_metadata.channel,\n)\n",
     )
     .expect("should write config");
 
@@ -482,6 +480,7 @@ fn grouped_project_record_accepts_declare_first_helper_records() {
         .expect("a declare-first helper record should fold into the grouped project record");
 
     assert_eq!(config.project_name, "docs");
+    assert_eq!(config.author.as_deref(), Some("alpha"));
 }
 
 #[test]
@@ -929,7 +928,7 @@ fn project_local_package_folder_does_not_register_source_metadata() {
 
     let mut string_table = StringTable::new();
     let _path_fork = PathInternerFork::empty();
-    let resolver = super::project_roots::build_project_path_resolver(
+    let resolver = super::build_project_path_resolver(
         &config,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &crate::builder_surface::SourceFileKindRegistry::default(),
@@ -968,7 +967,7 @@ fn ordinary_package_folder_does_not_collide_with_source_packages() {
 
     let mut string_table = StringTable::new();
     let _path_fork = PathInternerFork::empty();
-    let result = super::project_roots::build_project_path_resolver(
+    let result = super::build_project_path_resolver(
         &config,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &crate::builder_surface::SourceFileKindRegistry::default(),
@@ -1454,7 +1453,7 @@ fn project_local_lib_directory_is_ignored_as_source_package_root() {
     let config = Config::new(root.clone());
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
-    let resolver = super::project_roots::build_project_path_resolver(
+    let resolver = super::build_project_path_resolver(
         &config,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &crate::builder_surface::SourceFileKindRegistry::default(),
@@ -1521,7 +1520,7 @@ fn builder_package_prefix_is_independent_of_ordinary_lib_directory() {
         )
         .expect("test source root should register");
 
-    let result = super::project_roots::build_project_path_resolver(
+    let result = super::build_project_path_resolver(
         &config,
         &builder_frontend_surface,
         &crate::builder_surface::SourceFileKindRegistry::default(),

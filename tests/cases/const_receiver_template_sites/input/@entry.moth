@@ -1,0 +1,38 @@
+Counter = |count I32|
+Container = |counter Counter|
+
+score #|this Counter| -> I32:
+    sum ~= 0
+    loop 0 to this.count:
+        ~sum += 1
+    ;
+    return sum
+;
+
+present #|this Counter| -> I32?:
+    return this.count
+;
+
+positive #|this Counter| -> Bool:
+    return this.count > 0
+;
+
+echo #|this Counter, label String| -> String:
+    return label
+;
+
+fail #|| -> Bool:
+    assert(false, "unselected call executed")
+    return true
+;
+
+-- Each selected template site owns a fresh attempt. This work limit allows one score call.
+tens #= Counter(10)
+box #= Container(tens)
+wrapper #= [:a[tens.score()]b[box.counter.score()]c[Counter(10).score()]=[$slot]]
+captured #String = [:item[if Counter(2).present() is |item|:[item]][loop Counter(0).positive():never]]
+guard #Bool = (Counter(0).score() > 0) and fail()
+result #String = [wrapper:ok]
+argument #String = tens.echo([:v[Counter(2).score()]])
+
+~[:[result] [captured] [guard] [argument]]

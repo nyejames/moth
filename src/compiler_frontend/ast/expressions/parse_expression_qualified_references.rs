@@ -96,6 +96,7 @@ pub(crate) fn try_parse_qualified_reference_primary(
     allow_boundary_catch: bool,
     expected_result_evidence_allowed: bool,
     route_argument_context: Option<RouteArgumentContext>,
+    template_head_item: bool,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<bool, ExpressionParseError> {
@@ -149,6 +150,7 @@ pub(crate) fn try_parse_qualified_reference_primary(
                 allow_boundary_catch,
                 expected_result_evidence_allowed,
                 route_argument_context,
+                template_head_item,
                 string_table,
                 path_fork,
             )?;

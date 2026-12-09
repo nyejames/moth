@@ -1,56 +1,60 @@
 //! Build-owned external import resolution table.
 //!
-//! Provider preparation looks up an import prefix in its importing source's namespace. Runtime
-//! inventory borrows the same canonical package records through that source index, without copying
-//! exported symbols or diagnostics. Package deduplication and compatibility belong to the frontend
-//! runtime-import projection, not this availability table.
+//! Binding and runtime availability use the admitted consumer path within its compilation
+//! boundary. Canonical package metadata also serves demand from calls through public interfaces.
 
 use super::provider::ResolvedExternalImport;
 use crate::compiler_frontend::external_packages::ExternalPackageId;
+use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
+use crate::compiler_frontend::source::{SourceDatabase, SourceId};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
-/// Provider import prefixes are scoped to their importing source and owning module root.
+/// A registered package and the project can admit the same physical source independently.
+#[derive(Clone, Copy, Default)]
+pub(crate) enum ExternalImportSourceOwner<'a> {
+    #[default]
+    MainProject,
+    RegisteredPackage(&'a StablePackageIdentity),
+}
+
+type ExternalImportsBySource = HashMap<PathBuf, HashMap<String, ExternalPackageId>>;
+
 #[derive(Clone, Debug, Default)]
 pub struct ExternalImportResolutionTable {
-    entries_by_source_file: HashMap<String, HashMap<String, ExternalPackageId>>,
+    project_sources: ExternalImportsBySource,
+    package_sources: HashMap<StablePackageIdentity, ExternalImportsBySource>,
     resolved_by_package_id: HashMap<ExternalPackageId, ResolvedExternalImport>,
 }
 
 impl ExternalImportResolutionTable {
-    /// Creates an empty resolution table.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Records a provider resolution result for one source file and import prefix.
-    pub fn insert(
+    /// Records availability for one admitted consumer and its checked import prefix.
+    pub(crate) fn insert(
         &mut self,
-        source_file_logical_path: impl Into<String>,
-        import_prefix: impl Into<String>,
+        owner: ExternalImportSourceOwner<'_>,
+        canonical_source: &Path,
+        import_prefix: &str,
         result: ResolvedExternalImport,
     ) {
+        let sources = match owner {
+            ExternalImportSourceOwner::MainProject => &mut self.project_sources,
+            ExternalImportSourceOwner::RegisteredPackage(package) => {
+                self.package_sources.entry(package.clone()).or_default()
+            }
+        };
         let package_id = result.package_id;
-        self.entries_by_source_file
-            .entry(source_file_logical_path.into())
+        sources
+            .entry(canonical_source.to_path_buf())
             .or_default()
-            .insert(import_prefix.into(), package_id);
+            .insert(import_prefix.to_owned(), package_id);
         self.resolved_by_package_id.insert(package_id, result);
     }
 
-    /// Looks up a previously resolved provider result.
-    pub fn get(
-        &self,
-        source_file_logical_path: &str,
-        import_prefix: &str,
-    ) -> Option<&ResolvedExternalImport> {
-        let package_id = self
-            .entries_by_source_file
-            .get(source_file_logical_path)?
-            .get(import_prefix)?;
-        self.resolved_by_package_id.get(package_id)
-    }
-
-    /// Borrows the canonical runtime metadata for a provider-created package.
+    /// Borrow canonical runtime metadata for a package reached through executable demand.
     pub(crate) fn get_by_package_id(
         &self,
         package_id: ExternalPackageId,
@@ -58,18 +62,72 @@ impl ExternalImportResolutionTable {
         self.resolved_by_package_id.get(&package_id)
     }
 
-    /// Borrow source-owned availability, leaving package deduplication to the candidate owner.
-    ///
-    /// Several prefixes may refer to the same canonical record. The iterator allocates nothing
-    /// and its incidental prefix order is not runtime publication order.
-    pub(crate) fn resolved_imports_for_source_files<'a>(
-        &'a self,
-        source_file_logical_paths: &'a [String],
-    ) -> impl Iterator<Item = &'a ResolvedExternalImport> + 'a {
-        source_file_logical_paths
+    pub(crate) fn for_owner(
+        &self,
+        owner: ExternalImportSourceOwner<'_>,
+    ) -> ExternalImportSourceResolutions<'_> {
+        let sources = match owner {
+            ExternalImportSourceOwner::MainProject => Some(&self.project_sources),
+            ExternalImportSourceOwner::RegisteredPackage(package) => {
+                self.package_sources.get(package)
+            }
+        };
+        ExternalImportSourceResolutions {
+            scope: sources.map(|sources| ExternalImportSourceScope {
+                sources,
+                resolved_by_package_id: &self.resolved_by_package_id,
+            }),
+        }
+    }
+}
+
+/// A boundary's availability view. Direct compiler services with no Stage 0 provider work use
+/// the empty view.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ExternalImportSourceResolutions<'a> {
+    scope: Option<ExternalImportSourceScope<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct ExternalImportSourceScope<'a> {
+    sources: &'a ExternalImportsBySource,
+    resolved_by_package_id: &'a HashMap<ExternalPackageId, ResolvedExternalImport>,
+}
+
+impl<'a> ExternalImportSourceResolutions<'a> {
+    /// The binding phase receives final source IDs, which may differ from traversal IDs.
+    pub(crate) fn get_for_source(
+        self,
+        source_files: &SourceDatabase,
+        source: SourceId,
+        import_prefix: &str,
+    ) -> Option<&'a ResolvedExternalImport> {
+        let source = source_files.get(source)?.canonical_os_path.as_deref()?;
+        self.get(source, import_prefix)
+    }
+
+    pub(crate) fn get(
+        self,
+        canonical_source: &Path,
+        import_prefix: &str,
+    ) -> Option<&'a ResolvedExternalImport> {
+        let scope = self.scope?;
+        let package_id = scope.sources.get(canonical_source)?.get(import_prefix)?;
+        scope.resolved_by_package_id.get(package_id)
+    }
+
+    /// Returns source-owned availability. Candidate projection deduplicates the package IDs and
+    /// defines publication order.
+    pub(crate) fn package_ids_for_paths<'paths>(
+        self,
+        canonical_sources: &'paths [&'paths Path],
+    ) -> impl Iterator<Item = ExternalPackageId> + 'paths
+    where
+        'a: 'paths,
+    {
+        canonical_sources
             .iter()
-            .filter_map(|source_file| self.entries_by_source_file.get(source_file))
-            .flat_map(|prefixes| prefixes.values())
-            .filter_map(|package_id| self.resolved_by_package_id.get(package_id))
+            .filter_map(move |source| self.scope?.sources.get(*source))
+            .flat_map(|prefixes| prefixes.values().copied())
     }
 }

@@ -1,0 +1,9 @@
+$safe_math
+active || -> String:
+    $fast_math
+    if true:
+        insert #= [$in title:[1 + 2]]
+    ;
+    return "selected"
+;
+~[:[active()]]

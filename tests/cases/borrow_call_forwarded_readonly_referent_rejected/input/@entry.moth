@@ -1,0 +1,11 @@
+Box = |items {I32}|
+f |right ~Box|:
+    ~right.items.push(5)
+;
+g |b ~Box|:
+    f(~b)
+;
+audit_items = {0}
+audit_box ~= Box(audit_items)
+g(~audit_box)
+io.line([:[audit_items.length()]])

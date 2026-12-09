@@ -1,0 +1,12 @@
+run |flag Bool| -> I32:
+    child ~= {1}
+    outer ~{{I32}} = {{0}}
+    if flag:
+        writer ~= outer
+        ~writer.push(child)
+    ;
+    ~child.push(2)
+    seen = outer.get(1) catch then {0}
+    return child.length() * 10 + seen.length()
+;
+~[:[run(true)] / [run(false)]]

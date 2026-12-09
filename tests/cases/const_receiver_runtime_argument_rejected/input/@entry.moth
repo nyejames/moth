@@ -1,0 +1,9 @@
+Point = |x I32|
+
+plus #|this Point, amount I32| -> I32:
+    return this.x + amount
+;
+
+runtime_value = 3
+result = Point(7).plus(runtime_value)
+io.line(result)

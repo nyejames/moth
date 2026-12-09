@@ -24,7 +24,9 @@ use super::project_module_graph::ProjectModuleGraph;
 use super::source_package_discovery::{
     SourcePackageBoundaryIndexes, build_source_package_boundary_indexes,
 };
-use super::source_tree_index::{SourceTreeIndex, SourceTreeProjectContext};
+use super::source_tree_index::{
+    ProjectSourcePackageFacts, SourceTreeIndex, SourceTreeProjectContext,
+};
 
 /// Canonical directory-project root plus the canonical project module graph built from the
 /// single Stage 0 source-tree traversal.
@@ -42,31 +44,6 @@ pub(super) struct ProjectPathResolverSetup {
     /// facade route prepass can publish content-derived routes first, so the indexes travel to the
     /// caller instead of being consumed here.
     pub(super) source_package_boundary_indexes: SourcePackageBoundaryIndexes,
-}
-
-/// Build only the resolver for callers that don't need the directory module inventory.
-#[cfg(test)]
-pub(super) fn build_project_path_resolver(
-    config: &Config,
-    builder_source_packages: &SourcePackageRegistry,
-    source_file_kinds: &SourceFileKindRegistry,
-    string_table: &mut StringTable,
-) -> Result<ProjectPathResolver, PreparedFailure> {
-    // Test-only resolver construction defaults to no external import providers; tests that
-    // exercise provider-owned indexing call `build_project_path_resolver_with_index` directly.
-    let external_import_providers = ExternalImportProviderRegistry::default();
-    build_project_path_resolver_with_index(
-        config,
-        SourceTreeProjectContext {
-            validated_output_settings: None,
-            config_source: None,
-        },
-        builder_source_packages,
-        source_file_kinds,
-        &external_import_providers,
-        string_table,
-    )
-    .map(|setup| setup.resolver)
 }
 
 /// Build the canonical path resolver for a directory project.
@@ -101,7 +78,7 @@ pub(super) fn build_project_path_resolver_with_index(
         project_root.clone(),
         project_context,
         config,
-        builder_source_packages,
+        ProjectSourcePackageFacts::Prepared(&prepared_source_package_roots),
         source_file_kinds,
         external_import_providers,
         string_table,

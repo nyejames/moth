@@ -15,25 +15,71 @@ Moth doesn't allow a visible name to be redeclared.
 - A declaration can't reuse a value name that stays visible.
 - A declaration can't collide with a visible type, alias, dependency binding, builtin or reserved name.
 - Function parameters and loop bindings follow the same rule.
-- A nested child scope can't shadow a name from its parent scope.
+- A nested child scope can't redeclare a name already visible from its parent scope.
 - Assignment to an existing mutable binding is not a redeclaration.
 - Separate scopes may reuse a name when neither declaration is visible from the other.
 
-[codeblock, $code "moth":
-    first {
-        -> I32
-    :
-        value = 1
-        return value
-    }
+### Reuse across scopes
 
-    second {
-        -> I32
+An ordinary local name becomes visible after its initialiser, as specified by
+@#bindings (Bindings). A later parent declaration does not reserve its name
+inside an earlier child scope. Sibling scopes can also reuse a name:
+
+[codeblock, $code "moth":
+    reuse_name {
+        ready Bool -> I32
     :
-        value = 2
+        if ready {
+            value I32 = 1
+            io.line([: [value]])
+        else:
+            value I32 = 2
+            io.line([: [value]])
+        }
+        value I32 = 3
         return value
     }
 ]
 
+Each branch owns its value binding. Neither is visible in the sibling branch
+or after the conditional. The parent declaration is therefore legal. Moving
+that parent declaration before the conditional would make both child
+declarations invalid.
+
+### File-visible names
+
+File-visible declaration names and dependency bindings are reserved throughout
+their file, independent of declaration or clause position. A local binding or
+parameter cannot reuse one of those names. This differs from the
+position-dependent visibility of ordinary locals:
+
+[codeblock, $code "moth":
+    read_answer {
+        -> I32
+    :
+        answer I32 = 1  -- Invalid: the file declares answer below.
+        return answer
+    }
+
+    answer #I32 = 2
+]
+
+Reservation prevents a conflicting declaration. It does not make every value
+read legal. Same-file constant forward reads remain invalid under
+@../constants/#constant-folding (Constant folding). Runtime statements at an
+entry root follow ordinary local binding order.
+
 Dependency, module public-surface and namespace collisions add more specific rules, but they build
 on the same no-shadowing principle.
+
+### Collision diagnostics
+
+A redeclaration diagnostic points at the new binding name and labels the
+conflicting authored declaration or dependency alias, including one later in
+the file. A builtin or reserved name without an authored declaration is
+identified by its owning category instead.
+
+The diagnostic should suggest a distinct name. When the source is an attempted
+update of an already visible mutable binding, it can instead explain the
+required explicit write syntax. Renaming a binding does not make an otherwise
+invalid forward read legal.

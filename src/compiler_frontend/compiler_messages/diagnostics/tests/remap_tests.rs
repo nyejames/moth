@@ -43,7 +43,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
     missing_closing_delimiter, unexpected_token_from_tag,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    self, SharedMutableConflictView, multiple_mutable_borrows, use_of_uninitialized_local,
+    self, ReadOnlyAccess, SharedMutableConflictView, multiple_mutable_borrows,
+    use_of_uninitialized_local,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::{
     ForeignSiteDraft, ForeignSlot, SiteRef,
@@ -598,6 +599,23 @@ fn place_words_remap_by_tag() {
         DiagnosticPlace::Local(dest_alpha),
         None,
         None,
+        Some(exact_span(4, 1)),
+    );
+    assert_renders_like_direct(remapped, direct, &type_environment, context);
+
+    // The same optional place word names the permission source in a read-only diagnostic.
+    let mut remapped = types_borrows_targets::read_only_mutable_access(
+        DiagnosticPlace::Path(source_path),
+        ReadOnlyAccess::RetainedReference,
+        Some(DiagnosticPlace::Local(alpha)),
+        Some(exact_span(4, 1)),
+    );
+    remapped.remap_string_ids(&domain.string_remap);
+    remapped.remap_path_ids(&domain.path_remap);
+    let direct = types_borrows_targets::read_only_mutable_access(
+        DiagnosticPlace::Path(dest_path),
+        ReadOnlyAccess::RetainedReference,
+        Some(DiagnosticPlace::Local(dest_alpha)),
         Some(exact_span(4, 1)),
     );
     assert_renders_like_direct(remapped, direct, &type_environment, context);

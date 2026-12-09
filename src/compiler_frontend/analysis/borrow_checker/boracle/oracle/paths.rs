@@ -134,6 +134,7 @@ pub(crate) fn execute_bounded(
             EventExecutionResult::Complete => {
                 enumerated_executions += 1;
                 match conflicts::find_interval_conflict(
+                    problem,
                     frame.trace.entries(),
                     &frame.state.capabilities,
                 ) {

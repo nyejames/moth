@@ -5,4 +5,5 @@ mode = "success"
 warnings = "forbid"
 rendered_output_contains = [
     "exported-first=a exported-nested=3",
+    "exported-copy=3",
 ]

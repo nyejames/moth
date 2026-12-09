@@ -12,6 +12,7 @@ use super::{FoldedMothTemplate, MothTemplateCompilationRequest, compile_moth_tem
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::InvalidNumberLiteralView;
+use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::compiler_messages::render::dev_server::render_compilation_result_html;
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, OwnedFoldedStringPiece};
 use crate::compiler_frontend::headers::parse_file_headers::{
@@ -133,9 +134,50 @@ fn standalone_preparation_diagnostic_retains_source_snapshot_context() {
 }
 
 #[test]
+fn standalone_routed_package_call_is_rejected_at_binding() {
+    // Same occurrence as the registered-package project service's successful intro.mtf.
+    let source_code = "[@builder/test/routepkg/forms decorate(\"label\")]\n";
+    let source_path = Path::new("/templates/intro.mtf");
+    let failure = compile_moth_template_source(
+        MothTemplateCompilationRequest {
+            source_path,
+            source_code: Some(source_code.to_owned()),
+            style_directives: &StyleDirectiveRegistry::built_ins(),
+            file_value_resolution: None,
+        },
+        &mut StringTable::new(),
+    )
+    .err()
+    .expect("the standalone template service has no source package bindings");
+
+    let mut accumulator = BoundaryAccumulator::new();
+    let install = failure.append_to_boundary(&mut accumulator);
+    let reports = accumulator
+        .finish(install)
+        .expect("the missing binding must remain an ordinary diagnostic");
+    let mut diagnostics = reports.iter();
+    let (report, view) = diagnostics.next().expect("a missing dependency diagnostic");
+    assert_eq!(view.descriptor().code, "MOTH-IMPORT-0005");
+    assert_eq!(view.reason_key(), None);
+    assert!(view.durable_labels().next().is_none());
+    assert!(diagnostics.next().is_none());
+    let site = DiagnosticRenderContext::for_report(report)
+        .site_position(view.primary_site())
+        .expect("the unresolved binding must retain its authored occurrence");
+    assert_eq!(site.host_path, Some(source_path));
+    assert_eq!((site.start.line, site.start.column), (0, 30));
+    assert_eq!((site.end.line, site.end.column), (0, 38));
+    assert_eq!(
+        &source_code[site.byte_range.start as usize..site.byte_range.end as usize],
+        "decorate"
+    );
+}
+
+#[test]
 fn float_interpolation_renders_the_exact_f64_sum() {
     // Untyped decimal literals materialise at the exact default precision, so the interpolated
     // text is decided by the F64 digits.
+    // Interpolation leaves the plain-text fast path and folds through Ast::new.
     let source_code = "[:[0.1 + 0.2]]";
     let style_directives = StyleDirectiveRegistry::built_ins();
 

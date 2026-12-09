@@ -97,6 +97,18 @@ fn hidden_directories_are_unwatched_but_underscore_files_stay_watched() {
         !fingerprints.contains_key(&root.join("_private/hidden.moth")),
         "polling must not fingerprint hidden directories"
     );
+
+    let private = root.join("_private");
+    assert!(!scope.watches_path(&private));
+    fs::remove_dir_all(&private).expect("should remove hidden directory");
+    assert!(
+        scope.watches_path(&private),
+        "a removed path has no terminal directory classification"
+    );
+    assert!(
+        !scope.watches_path(&private.join("hidden.moth")),
+        "a missing path still excludes hidden ancestors"
+    );
 }
 
 #[test]

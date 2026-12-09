@@ -1,0 +1,8 @@
+Leaf = |items {I32}|
+Pair = |left Leaf, right Leaf|
+frozen = {7}
+x ~= Leaf({1})
+p ~= Pair(x, x)
+~p.left.items = frozen
+~p.right.items.push(1)
+io.line([: [frozen.length()]])

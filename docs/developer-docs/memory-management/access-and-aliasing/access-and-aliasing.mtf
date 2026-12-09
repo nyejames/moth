@@ -344,6 +344,45 @@ Fresh-rvalue materialisation applies only to ordinary mutable parameters. It doe
 - Fresh-rvalue handling applies only to ordinary mutable parameters.
 - Source receiver mutability remains separate from ownership.
 
+A whole mutable argument such as `~values` uses two-phase reservation in a
+runtime call. This language rule covers slots and alias-backed names, whether
+passed to a function or used as a receiver. It includes builtin methods such
+as `push`, `set`, `clear` and `remove`.
+
+1. **Reservation.** At the argument's written position, Moth checks
+   initialisation and mutable permission, then reserves the original wrapper.
+   A slot stays a slot and an alias stays an alias. The reservation grants no
+   access authority. It blocks overlapping writes, replacements and other
+   mutable acquisitions or reservations.
+2. **Activation.** After all arguments finish evaluating, Moth activates
+   exclusive access at dispatch. Any overlapping shared access that the call
+   or later code still needs conflicts with activation. Later arguments can
+   read overlapping places if their shared access ends before dispatch.
+
+If argument evaluation abandons the call, Moth drops the reservation without
+activating it. A projected mutable argument such as `~holder.items` doesn't
+use a reservation. It captures its cell and holds it exclusively from its
+written position.
+
+The `get` result supplies the addition and its shared access ends before
+`push` dispatches, so Moth accepts this call:
+
+[codeblock, $code "moth":
+    values ~= [1]
+    ~values.push(values.get(0)! + 1)
+]
+
+Writing the read first has the same effect:
+
+[codeblock, $code "moth":
+    values ~= [1]
+    v = values.get(0)! + 1
+    ~values.push(v)
+]
+
+By contrast, `observe(~slot, replace(~slot))` rejects at `replace`. The
+reservation already blocks the nested call's overlapping mutable acquisition.
+
 ## Collections, maps and stored values
 
 Existing values stored in aggregates retain shared reference semantics by default. `copy` creates independent storage. At a proven final use, the compiler may realise the same source operation as an ownership transfer without changing source meaning.

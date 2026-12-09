@@ -163,7 +163,7 @@ fn validate_runtime_tir_view_node(
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => {}
         // A retained position is pending compiler construction data with no payload and no
         // children: body-root completion replaces it before the runtime template is published.
-        TemplateIrNodeKind::RetainedNumericIntake(_) => {}
+        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => {}
     }
 
     Ok(())
@@ -291,7 +291,9 @@ fn tir_view_subtree_first_escaped_insert(
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => Ok(None),
         // A retained position holds no insert helper: its value is installed by body-root
         // completion, and this scan runs on published runtime templates.
-        TemplateIrNodeKind::RetainedNumericIntake(_) => Ok(None),
+        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => {
+            Ok(None)
+        }
     }
 }
 

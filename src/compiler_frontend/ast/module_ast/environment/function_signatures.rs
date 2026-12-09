@@ -7,27 +7,33 @@
 
 use super::builder::{AstModuleEnvironmentBuilder, CachedReceiverCatalog, DeclarationPassLanes};
 use crate::compiler_frontend::ast::ast_nodes::{DeclarationShell, DeclarationValue};
+use crate::compiler_frontend::ast::const_values::required_calls::required_const_callees;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
 use std::sync::Arc;
 
 use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionBody, GenericFunctionTemplate,
 };
-use crate::compiler_frontend::ast::module_ast::scope_context::ReceiverMethodCatalog;
+use crate::compiler_frontend::ast::module_ast::scope_context::{
+    ReceiverMethodCatalog, ScopeContext,
+};
 use crate::compiler_frontend::ast::receiver_methods::{
     BuildReceiverMethodCatalogInput, ReceiverMethodCatalogError, ReceiverMethodEntry,
-    build_receiver_method_catalog,
+    build_receiver_method_catalog, validate_source_receiver_method_declaration,
 };
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionSignature, ParameterContract, SignatureTypeFallbackPolicy,
-    function_signature_from_syntax_with_unresolved_types,
+    FunctionSignature, ParameterContract, SignatureDefaultMode, SignatureTypeFallbackPolicy,
+    fold_signature_default, function_signature_from_syntax_with_unresolved_types,
+    parse_signature_default_expression, signature_member_error_with_span,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, intern_resolved_function_signature, resolve_function_signature,
-    validate_generic_parameters_used,
+    resolve_parsed_type_annotation, validate_generic_parameters_used,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
@@ -54,11 +60,23 @@ use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::style_directives::source_constraints_from_annotations;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::tokenizer::tokens::SourceTokens;
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
+
+/// All parameter-default ranges are bounded within the header's one canonical source owner.
+fn signature_cursor(owner: &Arc<SourceTokens>) -> Result<AstCursor<'_>, InfrastructureFailure> {
+    let range = owner.full_range().map_err(|error| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            format!("Invalid function signature source range: {error:?}"),
+        )
+    })?;
+    AstCursor::from_source_tokens(owner, range)
+}
 
 impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     /// Resolves function signatures after struct declarations are available.
@@ -96,6 +114,23 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         header: &Header,
         trait_environment: &TraitEnvironment,
         string_table: &mut StringTable,
+    ) -> Result<(), ExpressionParseError> {
+        self.resolve_signature_contract(
+            declaration_id,
+            header,
+            trait_environment,
+            string_table,
+            SignatureDefaultMode::FoldNow,
+        )
+    }
+
+    fn resolve_signature_contract(
+        &mut self,
+        declaration_id: DeclarationId,
+        header: &Header,
+        trait_environment: &TraitEnvironment,
+        string_table: &mut StringTable,
+        default_mode: SignatureDefaultMode,
     ) -> Result<(), ExpressionParseError> {
         if self
             .resolved_function_signatures_by_path
@@ -166,7 +201,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let signature_context = self
             .environment_header_scope(header, string_table)
             .with_file_visibility(Arc::clone(&visibility))
-            .with_early_const_function_signatures(Rc::clone(&self.early_const_function_signatures))
             .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants));
         let unresolved_signature = {
             let owner_tokens = self.token_owner(header.tokens.source()).ok_or_else(|| {
@@ -175,25 +209,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     "function header has no prepared source token owner",
                 )
             })?;
-            // Live parser state stays on the canonical source owner. The transient
-            // cursor spans the full canonical source so nested default ranges stay
-            // inside its bounds for this signature parse only. `from_source_tokens`
-            // retains the canonical owner for later bounded expression handoffs.
-            let full = owner_tokens.full_range().map_err(|error| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!("function header source range could not be constructed: {error:?}"),
-                )
-            })?;
-            let source_owner =
-                AstCursor::from_source_tokens(&owner_tokens, full).map_err(|error| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        format!(
-                            "function header source range is outside its source owner: {error:?}"
-                        ),
-                    )
-                })?;
+            let source_owner = signature_cursor(&owner_tokens)?;
             let mut compatibility_cache = TypeCompatibilityCache::new();
             let mut type_interner =
                 AstTypeInterner::new(&mut self.type_environment, &mut compatibility_cache);
@@ -206,6 +222,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 &mut self.context.const_values,
                 string_table,
                 SignatureTypeFallbackPolicy::StrictCapacity,
+                default_mode,
                 self.path_fork,
             )?;
             for warning in signature_context.take_emitted_warnings() {
@@ -365,9 +382,405 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if resolved_signature.receiver.is_some() {
             self.resolved_receiver_signature_count += 1;
         }
+        if default_mode == SignatureDefaultMode::DeferParameterDefaults {
+            let mut early = self.early_const_function_signatures.borrow_mut();
+            for parameter in &signature.parameters {
+                if parameter.default_range.is_some() {
+                    early.pending_defaults.insert(parameter.id, None);
+                }
+            }
+            if let Some(receiver) = resolved_signature.receiver.as_ref()
+                && let Some(name) = self.path_fork.component(header.declaration_path)
+            {
+                early.pending_receivers.remove(&(receiver.clone(), name));
+            }
+            early
+                .signatures
+                .insert(header.declaration_path, resolved_signature.clone());
+        }
         self.resolved_function_signatures_by_path
             .insert(header.declaration_path.to_owned(), resolved_signature);
 
+        Ok(())
+    }
+
+    /// Publish each const callable's type contract as soon as its named types and capacities
+    /// are known. Defaults and bodies have separate declaration-time prerequisites.
+    pub(super) fn prepare_const_signature_shapes(
+        &mut self,
+        lanes: &DeclarationPassLanes,
+        headers: &[Header],
+        traits: &TraitEnvironment,
+        strings: &mut StringTable,
+    ) -> Result<Vec<PathId>, ExpressionParseError> {
+        self.const_shapes_waiting_for_type_dependency.clear();
+        self.early_const_function_signatures
+            .borrow_mut()
+            .pending_receivers
+            .clear();
+        for &id in &lanes.functions {
+            let header = lanes.header(id, headers)?;
+            let HeaderKind::Function { signature, .. } = &header.kind else {
+                continue;
+            };
+            if signature.evaluation != CallableEvaluation::Const
+                || self
+                    .resolved_function_signatures_by_path
+                    .contains_key(&header.declaration_path)
+            {
+                continue;
+            }
+            let dependencies = self.unresolved_const_signature_type_dependencies(header)?;
+            if dependencies.is_empty() {
+                self.resolve_signature_contract(
+                    id,
+                    header,
+                    traits,
+                    strings,
+                    SignatureDefaultMode::DeferParameterDefaults,
+                )?;
+            } else {
+                self.record_pending_const_receiver(header, signature, traits, strings)?;
+                for path in dependencies {
+                    self.const_shapes_waiting_for_type_dependency
+                        .entry(path)
+                        .or_default()
+                        .push(id);
+                }
+            }
+        }
+        self.const_body_receiver_catalog(headers, strings)?;
+        let mut ordered = Vec::new();
+        if !self.const_shapes_waiting_for_type_dependency.is_empty() {
+            for &id in &lanes.ordered {
+                let path = lanes.header(id, headers)?.declaration_path;
+                if self
+                    .const_shapes_waiting_for_type_dependency
+                    .contains_key(&path)
+                {
+                    ordered.push(path);
+                }
+            }
+        }
+        Ok(ordered)
+    }
+
+    /// Resolve only the receiver identity while the rest of the signature awaits type
+    /// prerequisites. Reuse normal nominal/type-alias resolution and the same-file check.
+    fn record_pending_const_receiver(
+        &mut self,
+        header: &Header,
+        signature: &FunctionSignatureSyntax,
+        traits: &TraitEnvironment,
+        strings: &mut StringTable,
+    ) -> Result<(), ExpressionParseError> {
+        if !self
+            .module_symbols
+            .receiver_method_paths
+            .contains(&header.declaration_path)
+        {
+            return Ok(());
+        }
+        let HeaderKind::Function {
+            generic_parameters, ..
+        } = &header.kind
+        else {
+            return Ok(());
+        };
+        let Some(parameter) = signature.parameters.first() else {
+            return Ok(());
+        };
+        use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
+        if !generic_parameters.is_empty()
+            || parameter.value_mode.is_mutable()
+            || !matches!(parameter.contract,
+                crate::compiler_frontend::declaration_syntax::type_syntax::ParsedParameterContractSyntax::Value)
+            || !matches!(
+                parameter.type_annotation,
+                ParsedTypeRef::Named { .. } | ParsedTypeRef::Qualified { .. }
+            )
+        {
+            return Ok(());
+        }
+        let visibility = self.header_visibility(header)?;
+        let receiver = {
+            let (mut context, _) =
+                self.type_resolution_context_with_path_fork(&visibility, None, Some(traits));
+            // An unresolved or invalid receiver still belongs to ordinary signature validation.
+            resolve_parsed_type_annotation(
+                &parameter.type_annotation,
+                parameter.span,
+                &mut context,
+                strings,
+                None,
+            )
+            .ok()
+            .and_then(|annotation| annotation.type_id)
+            .and_then(|ty| context.type_environment.receiver_key_for_type_id(ty))
+        };
+        let Some(receiver @ (ReceiverKey::Struct(_) | ReceiverKey::Choice(_))) = receiver else {
+            return Ok(());
+        };
+        if validate_source_receiver_method_declaration(
+            &receiver,
+            &self.header_source_path(header),
+            &self.struct_source_by_path,
+            &self.choice_source_by_path,
+            parameter.span,
+        )
+        .is_err()
+        {
+            return Ok(());
+        }
+        if let Some(name) = self.path_fork.component(header.declaration_path) {
+            self.early_const_function_signatures
+                .borrow_mut()
+                .pending_receivers
+                .insert(
+                    (receiver, name),
+                    (header.declaration_path, header.name_span),
+                );
+        }
+        Ok(())
+    }
+
+    fn unresolved_const_signature_type_dependencies(
+        &self,
+        header: &Header,
+    ) -> Result<FxHashSet<PathId>, ExpressionParseError> {
+        let visibility = self.header_visibility(header)?;
+        let mut dependencies = FxHashSet::default();
+        for reference in &header.capacity_references {
+            if let Some(path) = visibility
+                .visible_source_names
+                .get(&reference.name)
+                .map(|binding| *binding.local_path())
+                && self.context.const_values.value_for_path(&path).is_none()
+                && self
+                    .declaration_table
+                    .get_by_path(&path)
+                    .is_some_and(|declaration| {
+                        matches!(declaration.value, DeclarationValue::PendingConstant)
+                    })
+            {
+                dependencies.insert(path);
+            }
+        }
+        for hint in &header.local_ordering_hints {
+            let path = hint.path();
+            if self.module_symbols.type_alias_paths.contains(&path)
+                && !self.resolved_type_aliases_by_path.contains_key(&path)
+            {
+                dependencies.insert(path);
+            }
+        }
+        Ok(dependencies)
+    }
+
+    /// Reconsider only the signatures that depended on the just-published type prerequisite.
+    pub(super) fn publish_const_signature_shapes_after(
+        &mut self,
+        path: PathId,
+        lanes: &DeclarationPassLanes,
+        headers: &[Header],
+        traits: &TraitEnvironment,
+        strings: &mut StringTable,
+    ) -> Result<(), ExpressionParseError> {
+        let Some(waiting) = self.const_shapes_waiting_for_type_dependency.remove(&path) else {
+            return Ok(());
+        };
+        for id in waiting {
+            let header = lanes.header(id, headers)?;
+            if self
+                .unresolved_const_signature_type_dependencies(header)?
+                .is_empty()
+            {
+                self.resolve_signature_contract(
+                    id,
+                    header,
+                    traits,
+                    strings,
+                    SignatureDefaultMode::DeferParameterDefaults,
+                )?;
+            }
+        }
+        self.const_body_receiver_catalog(headers, strings)?;
+        Ok(())
+    }
+
+    fn const_parameter_default_scope(
+        &self,
+        header: &Header,
+        strings: &mut StringTable,
+    ) -> Result<ScopeContext, ExpressionParseError> {
+        let visibility = self.header_visibility(header)?;
+        let mut scope = self
+            .environment_header_scope(header, strings)
+            .with_file_visibility(visibility)
+            .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants));
+        scope.defer_required_const_calls();
+        Ok(scope)
+    }
+
+    /// Parse each authored default once, retaining its normalized expression until the exact
+    /// callees selected during expression typing have completed.
+    pub(super) fn prepare_const_parameter_defaults(
+        &mut self,
+        id: DeclarationId,
+        header: &Header,
+        traits: &TraitEnvironment,
+        strings: &mut StringTable,
+    ) -> Result<Vec<PathId>, ExpressionParseError> {
+        self.resolve_signature_contract(
+            id,
+            header,
+            traits,
+            strings,
+            SignatureDefaultMode::DeferParameterDefaults,
+        )?;
+        let HeaderKind::Function { signature, .. } = &header.kind else {
+            return Ok(Vec::new());
+        };
+        if !signature
+            .parameters
+            .iter()
+            .any(|param| param.default_range.is_some())
+        {
+            return Ok(Vec::new());
+        }
+        let scope = self.const_parameter_default_scope(header, strings)?;
+        let owner = self.token_owner(header.tokens.source()).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Const parameter default has no source token owner.",
+            )
+        })?;
+        let cursor = signature_cursor(&owner)?;
+        let mut compatibility = TypeCompatibilityCache::new();
+        let mut interner = AstTypeInterner::new(&mut self.type_environment, &mut compatibility);
+        let mut dependencies = Vec::new();
+        let parameters = &self.resolved_function_signatures_by_path[&header.declaration_path]
+            .signature
+            .parameters;
+        for (member, parameter) in signature.parameters.iter().zip(parameters) {
+            let Some(pending) = self
+                .early_const_function_signatures
+                .borrow()
+                .pending_defaults
+                .get(&member.id)
+                .copied()
+            else {
+                continue;
+            };
+            let expression = if let Some(root) = pending {
+                root
+            } else {
+                let root = parse_signature_default_expression(
+                    member,
+                    &cursor,
+                    parameter.type_id,
+                    Some(TypeMismatchContext::Declaration),
+                    &scope,
+                    &mut interner,
+                    &mut self.context.expression_builder,
+                    &mut self.context.const_values,
+                    strings,
+                    self.path_fork,
+                )?
+                .id();
+                self.early_const_function_signatures
+                    .borrow_mut()
+                    .pending_defaults
+                    .insert(member.id, Some(root));
+                root
+            };
+            dependencies.extend(required_const_callees(
+                expression,
+                &self.context.expression_builder,
+                &scope,
+            )?);
+        }
+        for warning in scope.take_emitted_warnings() {
+            self.warnings.push(warning);
+        }
+        Ok(dependencies)
+    }
+
+    /// Publish folded parameter defaults once, preserving the same declaring scope and
+    /// normalization as ordinary callable defaults.
+    pub(super) fn publish_const_parameter_defaults(
+        &mut self,
+        header: &Header,
+        strings: &mut StringTable,
+    ) -> Result<(), ExpressionParseError> {
+        let HeaderKind::Function { signature, .. } = &header.kind else {
+            return Ok(());
+        };
+        if !signature
+            .parameters
+            .iter()
+            .any(|param| param.default_range.is_some())
+        {
+            return Ok(());
+        }
+        let scope = self.const_parameter_default_scope(header, strings)?;
+        let mut compatibility = TypeCompatibilityCache::new();
+        let interner = AstTypeInterner::new(&mut self.type_environment, &mut compatibility);
+        let resolved = self
+            .resolved_function_signatures_by_path
+            .get_mut(&header.declaration_path)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Const default has no callable signature.",
+                )
+            })?;
+        for (member, parameter) in signature
+            .parameters
+            .iter()
+            .zip(&mut resolved.signature.parameters)
+        {
+            let Some(root) = self
+                .early_const_function_signatures
+                .borrow_mut()
+                .pending_defaults
+                .remove(&member.id)
+            else {
+                continue;
+            };
+            let root = root.ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Const parameter default has not been typed.",
+                )
+            })?;
+            let typed = self.context.expression_builder.own(root);
+            let folded = complete_required_const_calls(
+                &scope,
+                typed,
+                interner.environment(),
+                &mut self.context.expression_builder,
+                &mut self.context.const_values,
+                strings,
+                self.path_fork,
+            )
+            .map_err(|error| signature_member_error_with_span(error.into(), member))?;
+            parameter.default = Some(
+                fold_signature_default(
+                    folded,
+                    &scope,
+                    &interner,
+                    &mut self.context.expression_builder,
+                    &mut self.context.const_values,
+                    strings,
+                )
+                .map_err(|error| signature_member_error_with_span(error, member))?,
+            );
+        }
+        self.early_const_function_signatures
+            .borrow_mut()
+            .signatures
+            .insert(header.declaration_path, resolved.clone());
         Ok(())
     }
 
@@ -377,7 +790,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     /// The first call resolves every deferred receiver-method signature (a one-time scan of the
     /// function lane); later calls retry only rows a not-yet-published constant deferred.
     ///
-    /// WHY: every const body needs the method rows to name the const-body member restriction.
+    /// WHY: const body typing needs the resolved method rows to distinguish const and runtime dispatch.
     ///      Rebuilding the whole catalogue per const body repeats a scan of all headers and a
     ///      signature clone per method, which dominates const-heavy modules with many methods.
     ///      A receiver signature is the only input that can add a row after the catalogue is
@@ -433,10 +846,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             ReceiverMethodCatalogError::Infrastructure(error) => ExpressionParseError::from(*error),
         })?;
 
-        for function_path in self
-            .projected_imported_receiver_methods_by_local_path
-            .keys()
-        {
+        for (function_path, origin) in &self.projected_imported_receiver_methods_by_local_path {
             let Some(resolved) = self.resolved_function_signatures_by_path.get(function_path)
             else {
                 return Err(InfrastructureFailure::internal(
@@ -467,25 +877,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     .parameters
                     .first()
                     .is_some_and(|parameter| parameter.value_mode.is_mutable()),
+                evaluation: resolved.evaluation,
+                imported_origin: Some(origin.clone()),
                 value_carried: true,
                 signature: resolved.signature.clone(),
             };
 
-            catalog
-                .by_receiver_and_name
-                .entry((receiver.clone(), method_name))
-                .or_default()
-                .push(entry.clone());
-            catalog
-                .by_method_name
-                .entry(method_name)
-                .or_default()
-                .push(entry.clone());
-            if catalog
-                .by_function_path
-                .insert(*function_path, entry)
-                .is_some()
-            {
+            if !catalog.insert_unique(method_name, entry) {
                 return Err(
                     InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
                         "Imported receiver method path {function_path:?} collides with an existing receiver method"
@@ -757,15 +1155,6 @@ fn validate_const_function_declaration(
     if !generic_parameters.is_empty() {
         return Err(names_declarations::invalid_declaration(
             InvalidDeclarationReason::ConstFunctionCannotBeGeneric,
-            function_name,
-            header.name_span,
-        )
-        .into());
-    }
-
-    if resolved_signature.receiver.is_some() {
-        return Err(names_declarations::invalid_declaration(
-            InvalidDeclarationReason::ConstFunctionCannotBeReceiverMethod,
             function_name,
             header.name_span,
         )

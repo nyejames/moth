@@ -4,7 +4,11 @@
 //! WHY: last-use-aware transfer refinement must remain conservative when future-use facts differ across paths.
 
 use super::*;
-use crate::compiler_frontend::analysis::borrow_checker::state::FunctionLayoutInputs;
+use crate::compiler_frontend::analysis::borrow_checker::state::layout::FunctionLayoutInputs;
+use crate::compiler_frontend::analysis::borrow_checker::state::{
+    layout::{FunctionLayout, FutureUseKind},
+    roots::RootSet,
+};
 use crate::compiler_frontend::hir::ids::{HirNodeId, LocalId};
 use rustc_hash::FxHashMap;
 
@@ -31,6 +35,7 @@ fn path_dependent_future_use_falls_back_to_borrow() {
 
     let layout = FunctionLayout::new(FunctionLayoutInputs {
         local_ids: vec![LocalId(0)],
+        local_index_by_id: [(LocalId(0), 0)].into_iter().collect(),
         local_mutable: vec![true],
         local_has_in_place_mutation_surface: vec![true],
         local_first_write_order: vec![0],

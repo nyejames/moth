@@ -6,7 +6,7 @@
 //! WHY: syntax preparation must complete before provider interfaces exist, so callers prepare
 //! retained syntax first and bind it later without retokenizing or reparsing source.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::arena::{HeaderStats, TokenStats};
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -535,7 +535,7 @@ fn collect_source_build_config_contracts(
 pub(in crate::compiler_frontend) fn bind_module_headers(
     prepared: PreparedHeaderSyntax,
     external_package_registry: &ExternalPackageRegistry,
-    external_dependency_resolution_table: &ExternalImportResolutionTable,
+    external_imports: ExternalImportSourceResolutions<'_>,
     source_provider_dependencies: &crate::compiler_frontend::public_interface::SourceProviderDependencySet<
         '_,
     >,
@@ -570,7 +570,7 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
             source_files,
             external_package_registry,
             source_provider_dependencies,
-            external_dependency_resolution_table,
+            external_imports,
             string_table,
             path_fork,
         )
@@ -587,7 +587,7 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
     let binding_environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &module_symbols,
         external_package_registry,
-        external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies,
         source_files,
         string_table,

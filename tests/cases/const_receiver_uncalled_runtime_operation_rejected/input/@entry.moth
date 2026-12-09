@@ -1,0 +1,6 @@
+Point = |x I32|
+
+read #|this Point| -> I32:
+    io.line(this.x)
+    return this.x
+;

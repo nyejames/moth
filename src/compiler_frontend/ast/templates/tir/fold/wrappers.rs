@@ -536,7 +536,7 @@ pub(super) fn fold_tir_aggregate_wrapper(
         return Ok(());
     }
 
-    output_state.provenance.merge(&wrapper_state.provenance);
+    output_state.merge_provenance(&wrapper_state.provenance)?;
 
     if !wrapper_state.emitted_output {
         return Ok(());

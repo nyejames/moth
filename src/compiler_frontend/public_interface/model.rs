@@ -17,6 +17,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::external_packages::CanonicalBindingSymbolIdentity;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_call_summary::{PublicCallParameterAccess, PublicCallSummary};
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, OriginDeclarationId, OriginFunctionId, PublicExportRoute,
@@ -25,6 +26,7 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
+use std::sync::Arc;
 
 // ===========================================================================
 //  Public semantic leaf vocabulary
@@ -339,7 +341,7 @@ pub(crate) struct PublicFunctionSemantics {
 
 /// The explicit callable category for one exported receiver method.
 ///
-/// WHAT: distinguishes a directly defined concrete-local receiver method, which receives exactly
+/// WHAT: distinguishes a directly defined non-generic method, whose runtime body receives exactly
 /// one concrete summary after borrow validation, from a generic-template receiver method, which
 /// is a declaration contract whose generated concrete summaries belong to sidecars. The generic
 /// variant carries the method's own generic parameter surfaces and bounds, as a generic free
@@ -350,8 +352,7 @@ pub(crate) struct PublicFunctionSemantics {
 /// nominal alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PublicReceiverMethodCategory {
-    /// A directly defined non-generic receiver method. Receives exactly one concrete summary
-    /// after borrow validation.
+    /// A directly defined non-generic receiver method. Only runtime methods have a borrow summary.
     ConcreteLocal,
     /// A generic-template receiver method. Never receives a base concrete summary.
     GenericTemplate(PublicGenericTemplateDescriptor),
@@ -364,8 +365,17 @@ pub(crate) struct PublicReceiverMethodSemantics {
     pub(crate) method_origin: OriginFunctionId,
     /// The callable category: concrete-local or generic-template.
     pub(crate) category: PublicReceiverMethodCategory,
+    pub(crate) evaluation: CallableEvaluation,
     pub(crate) parameters: Vec<PublicParameterTypeSlot>,
     pub(crate) return_contract: PublicCallableReturnContract,
+}
+
+impl PublicReceiverMethodSemantics {
+    /// Concrete runtime methods have both a local HIR body and a published borrow summary.
+    pub(crate) fn has_concrete_runtime_body(&self) -> bool {
+        self.evaluation.has_runtime_body()
+            && matches!(self.category, PublicReceiverMethodCategory::ConcreteLocal)
+    }
 }
 
 /// The semantic facts for one exported nominal struct: generic parameters/bounds, fields and
@@ -448,8 +458,8 @@ impl PublicTraitSemantics {
 /// WHAT: carries exactly one stable [`OriginDeclarationId`], the aggregate
 /// [`SyntheticInterfaceProvenance`] of all public semantic values owned by that declaration and
 /// its closed [`PublicDeclarationSemantics`]. The builder produces one record per stable origin in
-/// the deterministic export-binding order, with receiver methods deterministically attached to
-/// their owning struct or choice record.
+/// deterministic export-binding order, with receiver methods attached to their owning struct or
+/// choice record. Closure sorts the completed interface by declaration origin.
 ///
 /// Empty provenance means the declaration is portable. Provenance is a separate semantic fact from
 /// declaration/source identity: it is cloned unchanged when an imported declaration record is
@@ -518,7 +528,7 @@ pub(crate) struct PublicEvidenceRecord {
 /// diagnostic spans and donor-owned re-export origins are retained here.
 /// Folded constant values are owned by each constant declaration record. Reusable evidence is a
 /// separate collection, not a declaration variant. Concrete callable borrow summaries never enter
-/// the pre-HIR draft: [`finalize_after_borrow_validation`](Self::finalize_after_borrow_validation)
+/// the pre-HIR draft: [`finalize_after_borrow_validation_with_allowed_origins`](Self::finalize_after_borrow_validation_with_allowed_origins)
 /// consumes the draft and returns the completed [`LocalPublicInterface`] phase.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PublicInterfaceDraft {
@@ -580,7 +590,7 @@ pub(crate) struct ConcreteCallSummaryRecord {
 ///
 /// WHY: separating the pre-HIR draft from the completed phase removes same-type temporal mutation:
 /// the draft is built before borrow validation and carries only direct declaration facts, while
-/// this type is produced exactly once by [`PublicInterfaceDraft::finalize_after_borrow_validation`]
+/// this type is produced exactly once by [`PublicInterfaceDraft::finalize_after_borrow_validation_with_allowed_origins`]
 /// and carries exactly one summary record per concrete-local callable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LocalPublicInterface {
@@ -588,6 +598,7 @@ pub(crate) struct LocalPublicInterface {
     /// Exactly one record per concrete-local public callable, in stable-origin order. Generic
     /// declarations and private callables never appear here.
     pub(crate) concrete_call_summaries: Vec<ConcreteCallSummaryRecord>,
+    pub(crate) ordered_call_descriptors: Vec<OrderedCallDescriptorRecord>,
 }
 
 /// Immutable semantic surface published to modules in later graph waves.
@@ -604,12 +615,29 @@ pub(crate) struct PublicSemanticInterface {
     pub(crate) export_bindings: Vec<ExportBinding>,
     pub(crate) export_diagnostic_provenance: Vec<PublicExportDiagnosticProvenance>,
     pub(crate) binding_exports: Vec<PublicBindingExport>,
+    /// Sorted by declaration origin; `declaration` uses binary search.
     pub(crate) declarations: Vec<PublicDeclarationRecord>,
+    /// Sorted by canonical evidence identity.
     pub(crate) reusable_evidence: Vec<PublicEvidenceRecord>,
+    /// Sorted by callable origin.
     pub(crate) concrete_call_summaries: Vec<ConcreteCallSummaryRecord>,
+    /// Qualified-only structural publications, sorted by callable origin for binary search.
+    pub(crate) ordered_call_descriptors: Vec<OrderedCallDescriptorRecord>,
 }
 
+pub(crate) type OrderedCallDescriptorRecord = (OriginFunctionId, Arc<OrderedDescriptor>);
+
 impl PublicSemanticInterface {
+    pub(crate) fn ordered_call_descriptor(
+        &self,
+        origin: &OriginFunctionId,
+    ) -> Option<&Arc<OrderedDescriptor>> {
+        self.ordered_call_descriptors
+            .binary_search_by(|(key, _)| key.cmp(origin))
+            .ok()
+            .map(|index| &self.ordered_call_descriptors[index].1)
+    }
+
     pub(crate) fn declaration(
         &self,
         origin: &OriginDeclarationId,

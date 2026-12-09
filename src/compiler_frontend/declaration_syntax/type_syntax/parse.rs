@@ -328,12 +328,17 @@ fn parse_type_atom(
                     }
                 }
 
-                return Ok(ParsedTypeRef::Qualified { path, span });
+                return Ok(ParsedTypeRef::Qualified {
+                    path,
+                    span,
+                    local_binding: None,
+                });
             }
 
             Ok(ParsedTypeRef::Named {
                 name: type_name,
                 span,
+                local_binding: None,
             })
         }
         TokenTag::COLON if matches!(context, TypeAnnotationContext::DeclarationTarget) => Err(
@@ -659,7 +664,7 @@ fn parameter_contract_head(
     parsed_type: &ParsedTypeRef,
     string_table: &StringTable,
 ) -> Option<(ParameterContractKind, Option<SourceSpan>)> {
-    let ParsedTypeRef::Named { name, span } = parsed_type else {
+    let ParsedTypeRef::Named { name, span, .. } = parsed_type else {
         return None;
     };
     ParameterContractKind::from_spelling(string_table.resolve(*name)).map(|kind| (kind, *span))
@@ -961,6 +966,7 @@ fn parsed_capacity(
                 return Ok(Some(ParsedCollectionCapacity::BareConstant {
                     name,
                     span: token_span,
+                    local_binding: None,
                 }));
             }
             _ => {}

@@ -4,30 +4,40 @@
 //!       propagates exact base and generated call summaries through materialised sidecars, plus
 //!       the exact-summary installation each pass depends on. Immutable semantic failure facts
 //!       join the same queue; only private no-slot functions infer an escaping builtin-failure bit.
-//! WHY: validated HIR owns executable call topology, so convergence reads it rather than becoming
-//!       a second dependency owner. Reaching this fixed point mutates base and generated HIR
-//!       summaries and reruns borrow analysis, which is compiler semantics: the build system's
-//!       generated store never performs either.
-//! Function boundary diagnostics run only after this fixed point. An explicit Error! slot consumes
+//! WHY: validated HIR owns executable call topology, and the generated store never analyses it.
+//!       Allocation and failure facts settle before diagnostic transfer; subsequent mutation
+//!       widening reuses those transfer facts rather than checking borrows again.
+//! Failure boundary diagnostics run before lane installation. An explicit Error! slot consumes
 //! implicit builtin failure, a custom error slot requires local handling, and exported no-slot
 //! functions may not publish an inferred contract.
 
+mod allocation;
+
+use super::failure_validation::{FailureValidationInput, ModuleFailureValidation, capture_failure};
+use super::materialisation::SelectedGeneratedFailureFacts;
 use crate::compiler_frontend::CompilerFrontend;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
+#[cfg(feature = "detailed_timers")]
+use crate::compiler_frontend::analysis::borrow_checker::{BorrowTiming, BorrowTimingOwner};
 use crate::compiler_frontend::analysis::numeric_proofs::analyse_numeric_proofs;
+use crate::compiler_frontend::ast::expressions::failure_classification::{
+    EquationPredicate, FailurePredicateEvaluation, PredicateNode, predicate_reachability,
+};
 use crate::compiler_frontend::ast::expressions::failure_facts::{
     WitnessCandidates, retain_bounded_witness_hops, select_failure_witness,
 };
 use crate::compiler_frontend::ast::generic_functions::{
-    ModuleMaterialisationPreparedBuilder, StableFunctionTarget,
+    ModuleMaterialisationPreparation, ModuleMaterialisationPreparedBuilder, StableFunctionTarget,
 };
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::invalid_fallible_handling;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::{
+    custom_catch_mixed_failure, invalid_fallible_handling,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::invalid_trait_conformance;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
-use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{
     BuiltinFailureOriginKind, BuiltinFailureWitness, DiagnosticBag, InvalidFallibleHandlingReason,
     InvalidTraitConformanceReason, PreparedFailure,
@@ -40,30 +50,37 @@ use crate::compiler_frontend::hir::constraint_verification::{
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::failure_facts::{
     HirBuiltinFailureBoundary, HirBuiltinFailureContributor, HirBuiltinFailureSource,
-    HirFunctionFailureFacts,
+    HirDeferredCustomCatchCheck, HirFunctionFailureFacts,
 };
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::private_failure_lane::{
-    PrivateFailureLaneInstallation, install_private_failure_lanes,
+    PrivateFailureLaneReceipt, install_private_failure_lanes,
 };
 use crate::compiler_frontend::hir::reachability::{
     HirModuleLinkFacts, collect_module_function_link_facts,
     collect_reachability_from_function_link_facts,
 };
+use crate::compiler_frontend::hir::statements::HirStatementKind;
+use crate::compiler_frontend::hir::utils::for_each_terminator_target;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::module_compilation::artefact::Module;
 use crate::compiler_frontend::module_compilation::context::ModuleCompilationContext;
 use crate::compiler_frontend::module_compilation::external_imports::{
     collect_external_import_candidates_for_packages, collect_external_import_package_ids,
 };
-use crate::compiler_frontend::public_call_summary::validate_public_call_summary_transition;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_call_summary::{
-    PublicCallSummary, PublicCallSummaryTransition,
+    PublicCallMutationEffect, PublicCallSummary, PublicCallSummaryTransition, allocation_error,
+    validate_public_call_summary_transition_with_ordered,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
 };
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
+use allocation::{
+    AllocationGraph, CommittedInputLayouts, preflight_allocation_input_with_ordered,
+    reset_final_call_metadata, stabilize_final_call_metadata,
+};
 
 use crate::compiler_frontend::hir::ids::FunctionId;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -71,8 +88,18 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crate::compiler_frontend::module_compilation::generated::transaction::GeneratedFunctionTransaction;
-use crate::compiler_frontend::module_compilation::stages::check_borrows;
+use crate::compiler_frontend::module_compilation::stages::{
+    check_borrows, refresh_call_mutation_effects,
+};
 use crate::timed_stage_attributed;
+
+/// Authored obligations use the same convergence barrier as selected failure checks.
+pub(in crate::compiler_frontend::module_compilation) struct DeferredAuthoredFailureValidation<'a> {
+    pub(in crate::compiler_frontend::module_compilation) validation: ModuleFailureValidation,
+    pub(in crate::compiler_frontend::module_compilation) selected: SelectedGeneratedFailureFacts,
+    pub(in crate::compiler_frontend::module_compilation) requester:
+        &'a ModuleMaterialisationPreparation,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum ConvergenceNode {
@@ -132,6 +159,28 @@ impl ConvergenceModel {
             base_public_origins,
             Some(base_private_identities),
         )
+    }
+
+    fn for_active_transaction(
+        base: &HirModule,
+        base_link_facts: &HirModuleLinkFacts,
+        transaction: &GeneratedFunctionTransaction<'_>,
+        base_public_origins: &FxHashSet<OriginFunctionId>,
+        base_private_identities: &FxHashSet<ModulePrivateExecutableIdentity>,
+    ) -> Self {
+        let mut model = Self::from_link_facts_for_base_callees(
+            base_link_facts,
+            transaction.completed_link_facts(),
+            base_public_origins,
+            base_private_identities,
+        );
+        model.include_failure_dependencies(
+            base,
+            transaction,
+            base_public_origins,
+            base_private_identities,
+        );
+        model
     }
 
     fn build<'a>(
@@ -238,6 +287,20 @@ impl ConvergenceModel {
         (0..self.nodes.len()).map(ConvergenceNodeId)
     }
 
+    fn generated_nodes(
+        &self,
+    ) -> impl Iterator<Item = (ConvergenceNodeId, &GeneratedFunctionIdentity)> {
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, record)| match &record.node {
+                ConvergenceNode::BaseModule => None,
+                ConvergenceNode::Generated(identity) => {
+                    Some((ConvergenceNodeId(index), identity.as_ref()))
+                }
+            })
+    }
+
     pub(crate) fn generated_callees(
         &self,
         node: ConvergenceNodeId,
@@ -300,34 +363,28 @@ impl ConvergenceModel {
             .collect()
     }
 
-    /// Keep every summary-dependent failure check in the existing dependency model.
-    ///
-    /// WHAT: adds each node's runtime failure contributors and deferred catch candidates as
-    ///       summary dependencies, including work that has no runtime call edge; assertion-message
-    ///       calls tolerate an absent summary and are projected only when one exists.
-    /// WHY: a runtime contributor's activity is decided by its callee's exact summary, so summary
-    ///      availability must hold before convergence and the caller must be rescheduled when the
-    ///      summary changes. A dependency edge alone does not imply execution or escaping failure.
-    fn include_deferred_validation_dependencies(
+    /// Include failure dependencies not yet linked in the runtime CFG. In particular, the
+    /// installer follows a newly routed catch immediately and needs current lane decisions for
+    /// any statement calls it encounters there.
+    fn include_failure_dependencies(
         &mut self,
         base: &HirModule,
-        transaction: &mut GeneratedFunctionTransaction<'_>,
+        transaction: &GeneratedFunctionTransaction<'_>,
         base_public_origins: &FxHashSet<OriginFunctionId>,
         base_private_identities: &FxHashSet<ModulePrivateExecutableIdentity>,
     ) {
         for index in 0..self.nodes.len() {
-            let mut targets = match &self.nodes[index].node {
-                ConvergenceNode::BaseModule => deferred_validation_call_targets(base),
-                ConvergenceNode::Generated(identity) => deferred_validation_call_targets(
-                    &transaction.sidecar_mut(identity).module.executable.hir,
-                ),
+            let hir = match &self.nodes[index].node {
+                ConvergenceNode::BaseModule => base,
+                ConvergenceNode::Generated(identity) => {
+                    &transaction.sidecar(identity).module.executable.hir
+                }
             };
-            // Exact summary availability is independent of whether HIR lowered the call. A
-            // retained runtime contributor or deferred catch candidate cannot diagnose around an
-            // absent summary, so its generated target must have one installed even when HIR
-            // omitted the call as skipped evidence. Assertion-only calls keep the existing
-            // tolerance: an absent summary diagnoses after convergence instead of inventing a
-            // false executable dependency.
+            let mut targets = deferred_validation_call_targets(hir);
+            append_latent_handler_calls(hir, &mut targets);
+            // Retained contributors and latent statement calls must resolve even if there is
+            // no runtime edge yet. Assertion-only calls may lack a summary and diagnose at the
+            // boundary instead of forcing an executable dependency.
             targets.retain(|target| {
                 let CallTarget::Generated(identity) = &target.target else {
                     return true;
@@ -338,7 +395,7 @@ impl ConvergenceModel {
                 if matches!(target.summary_requirement, SummaryRequirement::Required) {
                     crate::compiler_bug!(
                         CompilerStage::ProjectBuildAssembly,
-                        "retained failure contributor has no materialised generated summary for {identity:?}"
+                        "required failure-lane dependency has no materialised generated summary for {identity:?}"
                     );
                 }
                 false
@@ -366,6 +423,34 @@ impl ConvergenceModel {
             callers.dedup();
         }
     }
+}
+
+/// Local targets are scoped to this HIR. Stable targets keep their HIR spelling so a summary
+/// change can look up the same key in the base and every sidecar.
+fn direct_callers_by_target(
+    link_facts: &HirModuleLinkFacts,
+    is_active_public_origin: impl Fn(&OriginFunctionId) -> bool,
+) -> FxHashMap<CallTarget, Vec<FunctionId>> {
+    let mut callers_by_target = FxHashMap::<_, Vec<_>>::default();
+    for (caller, target) in link_facts.direct_call_edges() {
+        match &target {
+            CallTarget::CrossModule(origin) if !is_active_public_origin(origin) => continue,
+            CallTarget::External(_) => continue,
+            CallTarget::Local(_)
+            | CallTarget::CrossModule(_)
+            | CallTarget::ModulePrivate(_)
+            | CallTarget::Generated(_) => {}
+        }
+        let callers = callers_by_target.entry(target).or_default();
+        if callers.last() != Some(&caller) {
+            callers.push(caller);
+        }
+    }
+    for callers in callers_by_target.values_mut() {
+        callers.sort_unstable_by_key(|caller| caller.0);
+        callers.dedup();
+    }
+    callers_by_target
 }
 
 /// Whether convergence must find a materialised summary for one collected call target.
@@ -414,7 +499,70 @@ fn deferred_validation_call_targets(hir: &HirModule) -> Vec<DeferredValidationTa
             push(contributor, SummaryRequirement::Tolerated);
         }
     }
+    for facts in hir.function_failure_facts.values() {
+        let required = predicate_reachability(
+            &facts.predicates,
+            facts
+                .contributors
+                .iter()
+                .chain(
+                    facts
+                        .deferred_custom_catches
+                        .iter()
+                        .flat_map(|check| &check.candidates),
+                )
+                .map(|contributor| contributor.condition),
+        );
+        targets.extend(facts.predicates.iter().zip(required).filter_map(
+            |(predicate, required)| {
+                let PredicateNode::Call { target, .. } = predicate else {
+                    return None;
+                };
+                Some(DeferredValidationTarget {
+                    target: target.clone(),
+                    summary_requirement: if required {
+                        SummaryRequirement::Required
+                    } else {
+                        SummaryRequirement::Tolerated
+                    },
+                })
+            },
+        ));
+    }
     targets
+}
+
+fn append_latent_handler_calls(hir: &HirModule, targets: &mut Vec<DeferredValidationTarget>) {
+    // Protected-call edges are not linked until lane installation. Overlapping handlers share
+    // one walk, and only statement calls need their lane contract before the rewrite.
+    let mut pending = hir
+        .catch_handlers
+        .iter()
+        .map(|record| record.handler.block)
+        .collect::<Vec<_>>();
+    let mut visited = FxHashSet::default();
+    while let Some(block_id) = pending.pop() {
+        if !visited.insert(block_id) {
+            continue;
+        }
+        let block = hir.block(block_id).unwrap_or_else(|| {
+            crate::compiler_bug!(
+                CompilerStage::ProjectBuildAssembly,
+                "latent catch handler reaches unknown HIR block {block_id:?}"
+            )
+        });
+        for statement in &block.statements {
+            if let HirStatementKind::Call { target, .. } = &statement.kind
+                && !matches!(target, CallTarget::Local(_) | CallTarget::External(_))
+            {
+                targets.push(DeferredValidationTarget {
+                    target: target.clone(),
+                    summary_requirement: SummaryRequirement::Required,
+                });
+            }
+        }
+        for_each_terminator_target(&block.terminator, |target| pending.push(target));
+    }
 }
 
 fn add_model_edges(
@@ -480,8 +628,17 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
     bootstrap_borrow_analysis: BorrowCheckReport,
     type_environment: &mut TypeEnvironment,
     warnings: &mut DiagnosticBag,
+    base_projection: &crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext<'_>,
+    mut authored_failure_validation: Option<DeferredAuthoredFailureValidation<'_>>,
     #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
 ) -> Result<BorrowCheckReport, PreparedFailure> {
+    #[cfg(feature = "detailed_timers")]
+    let borrow_timing =
+        BorrowTiming::when_detailed(BorrowTimingOwner::BaseConverge, timing_context);
+    #[cfg(feature = "detailed_timers")]
+    let generated_borrow_timing = borrow_timing.map(BorrowTiming::for_generated_recheck);
+    let projection_registry = std::sync::Arc::clone(compiler.external_package_registry);
+    let known = generated_transaction.known_functions();
     let base_public_origins = hir_module
         .function_ids_by_origin
         .keys()
@@ -492,14 +649,9 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
         .keys()
         .cloned()
         .collect::<FxHashSet<_>>();
-    let mut convergence_model = ConvergenceModel::from_link_facts_for_base_callees(
-        function_link_facts,
-        generated_transaction.completed_link_facts(),
-        &base_public_origins,
-        &base_private_identities,
-    );
-    convergence_model.include_deferred_validation_dependencies(
+    let mut convergence_model = ConvergenceModel::for_active_transaction(
         hir_module,
+        function_link_facts,
         generated_transaction,
         &base_public_origins,
         &base_private_identities,
@@ -512,9 +664,173 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
     }
 
     let mut borrow_analysis = bootstrap_borrow_analysis;
-    while let Some(node_id) = convergence_queue.pop_front() {
+    let mut phase = ConvergencePhase::Failure;
+    let mut first_visits = convergence_model.node_count();
+    loop {
+        let Some(node_id) = convergence_queue.pop_front() else {
+            if matches!(phase, ConvergencePhase::Diagnostics) {
+                break;
+            }
+            validate_convergence_failure_boundaries(
+                compiler,
+                hir_module,
+                generated_transaction,
+                &borrow_analysis,
+                type_environment,
+                warnings,
+                &convergence_model,
+            )?;
+            if let Some(authored) = authored_failure_validation.take() {
+                authored.validation.validate(
+                    authored.selected,
+                    generated_transaction,
+                    hir_module,
+                    type_environment,
+                    warnings,
+                    FailureValidationInput {
+                        context,
+                        compiler,
+                        base_requester: Some(authored.requester),
+                    },
+                )?;
+            }
+            let receipts = install_convergence_lanes(
+                compiler,
+                hir_module,
+                generated_transaction,
+                &borrow_analysis,
+                type_environment,
+                &convergence_model,
+                #[cfg(feature = "timers")]
+                timing_context,
+            )?;
+            // Capture old executable edges before replacing any block-indexed link facts.
+            let links_changed = receipts
+                .iter()
+                .any(|receipt| receipt.link_facts_need_refresh);
+            let old_edges = links_changed.then(|| {
+                AllocationGraph::new(
+                    hir_module,
+                    function_link_facts,
+                    generated_transaction,
+                    &convergence_model,
+                )
+            });
+            if receipts[0].link_facts_need_refresh {
+                *function_link_facts = collect_module_function_link_facts(hir_module)
+                    .map_err(PreparedFailure::from)?;
+            }
+            for (node, identity) in convergence_model.generated_nodes() {
+                if receipts[node.index()].link_facts_need_refresh {
+                    let module = &mut generated_transaction.sidecar_mut(identity).module;
+                    module.link_facts.functions =
+                        collect_module_function_link_facts(&module.executable.hir)
+                            .map_err(PreparedFailure::from)?;
+                }
+            }
+            if receipts
+                .iter()
+                .any(|receipt| !receipt.newly_executable_handlers.is_empty())
+            {
+                convergence_model = ConvergenceModel::for_active_transaction(
+                    hir_module,
+                    function_link_facts,
+                    generated_transaction,
+                    &base_public_origins,
+                    &base_private_identities,
+                );
+            }
+            let edges = AllocationGraph::new(
+                hir_module,
+                function_link_facts,
+                generated_transaction,
+                &convergence_model,
+            );
+            {
+                #[cfg(feature = "detailed_timers")]
+                crate::timing_scope_attributed!(
+                    _graph_reset,
+                    crate::timing::TimingMetric::FrontendBorrowGraphReset,
+                    timing_context,
+                );
+                reset_final_call_metadata(
+                    hir_module,
+                    generated_transaction,
+                    &mut borrow_analysis,
+                    &convergence_model,
+                    old_edges.as_ref().unwrap_or(&edges),
+                    &edges,
+                    &receipts,
+                );
+            }
+            for (index, receipt) in receipts.iter().enumerate() {
+                if receipt.newly_executable_handlers.is_empty() {
+                    continue;
+                }
+                // A routed handler can expose Invoke/NeverCall targets that did not need
+                // an installed contract in the earlier failure-inference graph.
+                let owner = ConvergenceNodeId(index);
+                let inputs = direct_convergence_summaries(
+                    &convergence_model,
+                    owner,
+                    generated_transaction,
+                    hir_module,
+                    &borrow_analysis,
+                )
+                .map_err(PreparedFailure::from)?;
+                let (hir, types, projection) =
+                    match convergence_model.node(owner).expect("receipt owner") {
+                        ConvergenceNode::BaseModule => {
+                            (&mut *hir_module, &*type_environment, Some(base_projection))
+                        }
+                        ConvergenceNode::Generated(identity) => {
+                            let module = &mut generated_transaction.sidecar_mut(identity).module;
+                            (
+                                &mut module.executable.hir,
+                                &module.executable.type_environment,
+                                None,
+                            )
+                        }
+                    };
+                install_convergence_summaries_with_ordered(
+                    hir,
+                    &inputs.generated,
+                    &inputs.active_public,
+                    &inputs.module_private,
+                    &inputs.ordered,
+                    Some(CommittedInputLayouts {
+                        known,
+                        types,
+                        base_projection: projection,
+                        registry: &projection_registry,
+                    }),
+                )
+                .map_err(PreparedFailure::from)?;
+            }
+            stabilize_final_call_metadata(
+                compiler,
+                hir_module,
+                type_environment,
+                generated_transaction,
+                &mut borrow_analysis,
+                warnings,
+                &convergence_model,
+                &edges,
+                base_projection,
+                #[cfg(feature = "timers")]
+                timing_context,
+            )?;
+            phase = ConvergencePhase::Diagnostics;
+            first_visits = convergence_model.node_count();
+            for node_id in convergence_model.all_node_ids() {
+                enqueue_convergence_node(node_id, &mut convergence_queue, &mut queued_nodes);
+            }
+            continue;
+        };
         queued_nodes[node_id.index()] = false;
-        let node = convergence_model.node(node_id).cloned().unwrap_or_else(|| {
+        let first_visit = first_visits != 0;
+        first_visits = first_visits.saturating_sub(1);
+        let node = convergence_model.node(node_id).unwrap_or_else(|| {
             crate::compiler_bug!(
                 CompilerStage::ProjectBuildAssembly,
                 "convergence queue received unknown node {node_id:?}"
@@ -531,30 +847,54 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
 
         match node {
             ConvergenceNode::BaseModule => {
-                let summaries_changed = install_convergence_summaries(
+                let input_changes = install_convergence_summaries_with_ordered(
                     hir_module,
                     &direct_summaries.generated,
                     &direct_summaries.active_public,
                     &direct_summaries.module_private,
-                );
-                // The transition check needs only the previous summaries, not the whole report.
-                let previous_summaries = borrow_analysis.analysis.public_call_summaries.clone();
-                // The current report already analysed this exact HIR and summary set.
-                if summaries_changed {
+                    &direct_summaries.ordered,
+                    Some(CommittedInputLayouts {
+                        known,
+                        types: type_environment,
+                        base_projection: Some(base_projection),
+                        registry: &projection_registry,
+                    }),
+                )
+                .map_err(PreparedFailure::from)?;
+                let Some(visit) = BorrowVisit::select(phase, first_visit, &input_changes) else {
+                    continue;
+                };
+                if let BorrowVisit::Check = visit {
+                    increment_convergence_counter(
+                        FrontendCounter::ConvergenceInitialBaseBorrowPasses,
+                    );
+                } else if matches!(visit, BorrowVisit::RefreshMutation) {
                     increment_convergence_counter(FrontendCounter::ConvergenceBaseBorrowPasses);
-                    borrow_analysis = timed_stage_attributed!(
-                        crate::timing::TimingMetric::FrontendBorrowConverge,
-                        timing_context,
-                        check_borrows(compiler, hir_module, type_environment, warnings, None)
-                    )?;
                 }
-                // A reused bootstrap report still carries unset failure bits, so inference runs
-                // whether or not borrow analysis was repeated.
-                infer_builtin_failure_summaries(hir_module, &mut borrow_analysis);
-                let summary_changes = base_summary_changes(
+                let previous_summaries = timed_stage_attributed!(
+                    crate::timing::TimingMetric::FrontendBorrowConverge,
+                    timing_context,
+                    visit.update(
+                        compiler,
+                        hir_module,
+                        type_environment,
+                        warnings,
+                        None,
+                        &mut borrow_analysis,
+                        base_projection,
+                        true,
+                        #[cfg(feature = "detailed_timers")]
+                        borrow_timing,
+                    )
+                )?;
+                let Some(previous_summaries) = previous_summaries else {
+                    continue;
+                };
+                let summary_changes = base_summary_changes_with_ordered(
                     hir_module,
                     &previous_summaries,
                     &borrow_analysis.analysis.public_call_summaries,
+                    |id| borrow_analysis.metadata.ordered_descriptor(id),
                 )
                 .map_err(PreparedFailure::from)?;
                 if !summary_changes.is_empty() {
@@ -567,45 +907,72 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                 }
             }
             ConvergenceNode::Generated(identity) => {
-                let identity = *identity;
+                let identity = identity.as_ref();
                 let source_identity_handle = FrozenIdentityHandle::for_domain(
                     identity.declaration().module_origin().package().clone(),
                 );
                 let summary = {
                     let (sidecar, sidecar_warnings) =
-                        generated_transaction.sidecar_and_warnings_mut(&identity);
-                    let summaries_changed = install_convergence_summaries(
+                        generated_transaction.sidecar_and_warnings_mut(identity);
+                    let input_changes = install_convergence_summaries_with_ordered(
                         &mut sidecar.module.executable.hir,
                         &direct_summaries.generated,
                         &direct_summaries.active_public,
                         &direct_summaries.module_private,
-                    );
-                    // Materialisation or an earlier visit already analysed this exact HIR and
-                    // summary set.
-                    if summaries_changed {
+                        &direct_summaries.ordered,
+                        Some(CommittedInputLayouts {
+                            known,
+                            types: &sidecar.module.executable.type_environment,
+                            base_projection: None,
+                            registry: &projection_registry,
+                        }),
+                    )
+                    .map_err(PreparedFailure::from)?;
+                    let Some(visit) = BorrowVisit::select(phase, first_visit, &input_changes)
+                    else {
+                        continue;
+                    };
+                    if matches!(visit, BorrowVisit::Check | BorrowVisit::RefreshMutation) {
                         increment_convergence_counter(
                             FrontendCounter::ConvergenceGeneratedSidecarBorrowPasses,
                         );
-                        sidecar.module.executable.borrow_analysis = timed_stage_attributed!(
-                            crate::timing::TimingMetric::FrontendGeneratedBorrowRecheck,
-                            timing_context,
-                            check_borrows(
+                    }
+                    let executable = &mut sidecar.module.executable;
+                    timed_stage_attributed!(
+                        crate::timing::TimingMetric::FrontendGeneratedBorrowRecheck,
+                        timing_context,
+                        crate::compiler_frontend::ast::generic_functions::with_registered_type_projection(
+                            &executable.type_environment,
+                            &projection_registry,
+                            |projection| visit.update(
                                 compiler,
-                                &sidecar.module.executable.hir,
-                                &sidecar.module.executable.type_environment,
+                                &executable.hir,
+                                &executable.type_environment,
                                 sidecar_warnings,
                                 Some(&source_identity_handle),
-                            )
-                        )?;
+                                &mut executable.borrow_analysis,
+                                projection,
+                                false,
+                                #[cfg(feature = "detailed_timers")]
+                                generated_borrow_timing,
+                            ),
+                        )
+                    )?;
+                    let summary = generated_root_summary(identity, &sidecar.module);
+                    if (first_visit
+                        && matches!(visit, BorrowVisit::InferFailure)
+                        && !summary.escapes_builtin_failure)
+                        || (matches!(visit, BorrowVisit::Check)
+                            && summary.parameters.iter().all(|parameter| {
+                                parameter.mutation == PublicCallMutationEffect::NoWrite
+                            }))
+                    {
+                        // The first failure/diagnostic visit can only set its own component.
+                        continue;
                     }
-                    // Materialisation reports carry unset failure bits, so inference always runs.
-                    infer_builtin_failure_summaries(
-                        &sidecar.module.executable.hir,
-                        &mut sidecar.module.executable.borrow_analysis,
-                    );
-                    exact_generated_sidecar_summary(&identity, &sidecar.module)
+                    summary.clone()
                 };
-                if update_generated_summary(generated_transaction, &identity, summary)
+                if update_generated_summary(generated_transaction, identity, summary)
                     .map_err(PreparedFailure::from)?
                 {
                     enqueue_convergence_callers(
@@ -619,14 +986,7 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
         }
     }
 
-    validate_builtin_failure_boundaries(
-        compiler,
-        hir_module,
-        &borrow_analysis,
-        type_environment,
-        warnings,
-        None,
-    )?;
+    settle_failure_facts(hir_module, &borrow_analysis);
     for node_id in convergence_model.generated_node_ids() {
         let Some(ConvergenceNode::Generated(identity)) = convergence_model.node(node_id) else {
             crate::compiler_bug!(
@@ -634,77 +994,15 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                 "generated convergence node has no generated identity"
             );
         };
-        let (sidecar, sidecar_warnings) = generated_transaction.sidecar_and_warnings_mut(identity);
-        let source_owner = FrozenIdentityHandle::for_domain(
-            identity.declaration().module_origin().package().clone(),
-        );
-        validate_builtin_failure_boundaries(
-            compiler,
-            &sidecar.module.executable.hir,
-            &sidecar.module.executable.borrow_analysis,
-            &sidecar.module.executable.type_environment,
-            sidecar_warnings,
-            Some(&source_owner),
-        )?;
-    }
-    discard_validated_failure_captures(hir_module);
-    // Unchanged base HIR keeps the link facts the service collected before convergence.
-    // The refresh re-runs borrow analysis over the installed lanes, so it is borrow convergence.
-    let refreshed = timed_stage_attributed!(
-        crate::timing::TimingMetric::FrontendBorrowConverge,
-        timing_context,
-        refresh_private_failure_lanes(
-            compiler,
-            hir_module,
-            &borrow_analysis,
-            type_environment,
-            warnings,
-            None,
-        )
-    )?;
-    if let Some(report) = refreshed {
-        *function_link_facts =
-            collect_module_function_link_facts(hir_module).map_err(PreparedFailure::from)?;
-        borrow_analysis = report;
-    }
-    for node_id in convergence_model.generated_node_ids() {
-        let Some(ConvergenceNode::Generated(identity)) = convergence_model.node(node_id) else {
-            crate::compiler_bug!(
-                CompilerStage::ProjectBuildAssembly,
-                "generated convergence node has no generated identity"
-            );
-        };
-        let identity = identity.clone();
-        let source_owner = FrozenIdentityHandle::for_domain(
-            identity.declaration().module_origin().package().clone(),
-        );
-        let (sidecar, sidecar_warnings) = generated_transaction.sidecar_and_warnings_mut(&identity);
-        discard_validated_failure_captures(&mut sidecar.module.executable.hir);
-        let refreshed = timed_stage_attributed!(
-            crate::timing::TimingMetric::FrontendGeneratedBorrowRecheck,
-            timing_context,
-            refresh_private_failure_lanes(
-                compiler,
-                &mut sidecar.module.executable.hir,
-                &sidecar.module.executable.borrow_analysis,
-                &mut sidecar.module.executable.type_environment,
-                sidecar_warnings,
-                Some(&source_owner),
-            )
-        )?;
-        // Unchanged sidecar HIR keeps the link facts materialisation collected from it.
-        if let Some(report) = refreshed {
-            sidecar.module.link_facts.functions =
-                collect_module_function_link_facts(&sidecar.module.executable.hir)
-                    .map_err(PreparedFailure::from)?;
-            sidecar.module.executable.borrow_analysis = report;
-        }
+        let executable = &mut generated_transaction
+            .sidecar_mut(identity)
+            .module
+            .executable;
+        settle_failure_facts(&mut executable.hir, &executable.borrow_analysis);
     }
 
-    // Phase B runs on the final lane-delivered HIR, after every refresh/rewrite above and before
-    // any pruning or exact-summary installation. It is the only writer of the three constraint
-    // bits; a later `check_borrows` would re-seed them false, so no pass below may rebuild a
-    // summary.
+    // Phase B owns the proof bits. Run it only after allocation, diagnostic transfer, and
+    // mutation effects are settled, and do not rebuild a summary afterwards.
     crate::compiler_frontend::module_compilation::generated::constraint_convergence::
         converge_constraint_summaries(
             hir_module,
@@ -823,12 +1121,27 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
     Ok(borrow_analysis)
 }
 
-/// Drop source-validation captures after convergence has checked them; runtime contributors remain.
-fn discard_validated_failure_captures(hir: &mut HirModule) {
-    for facts in hir.function_failure_facts.values_mut() {
-        facts.assertion_message_calls.clear();
-        facts.deferred_custom_catches.clear();
+/// Discard closed routes and keep the ordered executable witnesses for the settled world.
+fn settle_failure_facts(hir: &mut HirModule, report: &BorrowCheckReport) {
+    let mut functions = std::mem::take(&mut hir.function_failure_facts);
+    for facts in functions.values_mut() {
+        let mut evaluation = FailurePredicateEvaluation::new(&facts.predicates, &[]);
+        facts.contributors.retain_mut(|contributor| {
+            let live = failure_condition_holds(
+                hir,
+                report,
+                &mut evaluation,
+                contributor.condition,
+                SummaryRequirement::Required,
+            );
+            contributor.condition = EquationPredicate::Always;
+            live
+        });
+        facts.assertion_message_calls = Vec::new();
+        facts.deferred_custom_catches = Vec::new();
+        facts.predicates = Vec::new();
     }
+    hir.function_failure_facts = functions;
 }
 
 fn retain_live_call_summaries(hir: &mut HirModule, link_facts: &HirModuleLinkFacts) {
@@ -855,6 +1168,19 @@ fn retain_live_call_summaries(hir: &mut HirModule, link_facts: &HirModuleLinkFac
         .retain(|identity, _| live_private.contains(identity));
     hir.generated_call_summaries
         .retain(|identity, _| live_generated.contains(identity));
+    let live_ordered = |target: &CallTarget| match target {
+        CallTarget::CrossModule(origin) => live_imported.contains(origin),
+        CallTarget::ModulePrivate(identity) => live_private.contains(identity),
+        CallTarget::Generated(identity) => live_generated.contains(identity.as_ref()),
+        CallTarget::Local(_) | CallTarget::External(_) => false,
+    };
+    hir.ordered_call_descriptors
+        .retain(|target, _| live_ordered(target));
+    hir.ordered_formal_abis
+        .retain(|target, _| live_ordered(target));
+    hir.ordered_void_helpers.retain(|identity, _| {
+        live_generated.contains(identity) || hir.function_ids_by_generated.contains_key(identity)
+    });
 }
 
 fn reachable_generated_sidecars(
@@ -893,22 +1219,106 @@ fn reachable_generated_sidecars(
     reachable
 }
 
-/// Install private failure lanes and re-run analysis of the rewritten HIR.
-///
-/// Returns `None` when installation left the HIR unchanged, so the converged report stands.
-fn refresh_private_failure_lanes(
+fn validate_convergence_failure_boundaries(
+    compiler: &mut CompilerFrontend<'_>,
+    hir: &HirModule,
+    transaction: &mut GeneratedFunctionTransaction<'_>,
+    report: &BorrowCheckReport,
+    type_environment: &TypeEnvironment,
+    warnings: &mut DiagnosticBag,
+    model: &ConvergenceModel,
+) -> Result<(), PreparedFailure> {
+    validate_builtin_failure_boundaries(compiler, hir, report, type_environment, warnings, None)?;
+    for (_, identity) in model.generated_nodes() {
+        let source_owner = FrozenIdentityHandle::for_domain(
+            identity.declaration().module_origin().package().clone(),
+        );
+        let (sidecar, sidecar_warnings) = transaction.sidecar_and_warnings_mut(identity);
+        let executable = &sidecar.module.executable;
+        validate_builtin_failure_boundaries(
+            compiler,
+            &executable.hir,
+            &executable.borrow_analysis,
+            &executable.type_environment,
+            sidecar_warnings,
+            Some(&source_owner),
+        )?;
+    }
+    Ok(())
+}
+
+/// Install lanes only after source obligations are closed, retaining each exact receipt.
+fn install_convergence_lanes(
+    compiler: &mut CompilerFrontend<'_>,
+    hir: &mut HirModule,
+    transaction: &mut GeneratedFunctionTransaction<'_>,
+    report: &BorrowCheckReport,
+    type_environment: &mut TypeEnvironment,
+    model: &ConvergenceModel,
+    #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
+) -> Result<Vec<PrivateFailureLaneReceipt>, PreparedFailure> {
+    let mut receipts = Vec::with_capacity(model.node_count());
+    receipts.push(install_validated_failure_lanes(
+        compiler,
+        hir,
+        report,
+        type_environment,
+        None,
+        #[cfg(feature = "timers")]
+        timing_context,
+    )?);
+    for (_, identity) in model.generated_nodes() {
+        let source_owner = FrozenIdentityHandle::for_domain(
+            identity.declaration().module_origin().package().clone(),
+        );
+        let sidecar = transaction.sidecar_mut(identity);
+        let executable = &mut sidecar.module.executable;
+        receipts.push(install_validated_failure_lanes(
+            compiler,
+            &mut executable.hir,
+            &executable.borrow_analysis,
+            &mut executable.type_environment,
+            Some(&source_owner),
+            #[cfg(feature = "timers")]
+            timing_context,
+        )?);
+    }
+    Ok(receipts)
+}
+
+fn install_validated_failure_lanes(
     compiler: &mut CompilerFrontend<'_>,
     hir: &mut HirModule,
     report: &BorrowCheckReport,
     type_environment: &mut TypeEnvironment,
-    warnings: &mut DiagnosticBag,
     source_owner: Option<&FrozenIdentityHandle>,
-) -> Result<Option<BorrowCheckReport>, PreparedFailure> {
-    let installation = install_private_failure_lanes(
-        hir,
-        report,
-        type_environment,
-        compiler.external_package_registry.as_ref(),
+    #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
+) -> Result<PrivateFailureLaneReceipt, PreparedFailure> {
+    timed_stage_attributed!(
+        if source_owner.is_some() {
+            crate::timing::TimingMetric::FrontendGeneratedBorrowRecheck
+        } else {
+            crate::timing::TimingMetric::FrontendBorrowConverge
+        },
+        timing_context,
+        {
+            #[cfg(feature = "detailed_timers")]
+            crate::timing_scope_attributed!(
+                _lane_install,
+                if source_owner.is_some() {
+                    crate::timing::TimingMetric::FrontendGeneratedBorrowLaneInstall
+                } else {
+                    crate::timing::TimingMetric::FrontendBorrowConvergeLaneInstall
+                },
+                timing_context,
+            );
+            install_private_failure_lanes(
+                hir,
+                report,
+                type_environment,
+                compiler.external_package_registry.as_ref(),
+            )
+        }
     )
     .map_err(|failure| match failure {
         HirConstructionFailure::Diagnosed(mut diagnostic) => {
@@ -923,13 +1333,80 @@ fn refresh_private_failure_lanes(
             )
         }
         HirConstructionFailure::Infrastructure(error) => PreparedFailure::from(error),
-    })?;
-    if installation == PrivateFailureLaneInstallation::Unchanged {
-        return Ok(None);
+    })
+}
+
+#[derive(Clone, Copy)]
+enum ConvergencePhase {
+    Failure,
+    Diagnostics,
+}
+
+#[derive(Clone, Copy)]
+enum BorrowVisit {
+    InferFailure,
+    Check,
+    RefreshMutation,
+}
+
+impl BorrowVisit {
+    fn select(
+        phase: ConvergencePhase,
+        first_visit: bool,
+        changes: &CallInputChanges,
+    ) -> Option<Self> {
+        match phase {
+            ConvergencePhase::Failure if first_visit || changes.failure => Some(Self::InferFailure),
+            ConvergencePhase::Diagnostics if first_visit => Some(Self::Check),
+            ConvergencePhase::Diagnostics if changes.mutation => Some(Self::RefreshMutation),
+            _ => None,
+        }
     }
-    let mut refreshed = check_borrows(compiler, hir, type_environment, warnings, source_owner)?;
-    infer_builtin_failure_summaries(hir, &mut refreshed);
-    Ok(Some(refreshed))
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "convergence shares the same update for base and generated reports"
+    )]
+    fn update(
+        self,
+        compiler: &mut CompilerFrontend<'_>,
+        hir: &HirModule,
+        types: &TypeEnvironment,
+        warnings: &mut DiagnosticBag,
+        owner: Option<&FrozenIdentityHandle>,
+        report: &mut BorrowCheckReport,
+        projection: &CanonicalTypeProjectionContext<'_>,
+        compare_base_summaries: bool,
+        #[cfg(feature = "detailed_timers")] timing: Option<BorrowTiming>,
+    ) -> Result<Option<FxHashMap<FunctionId, PublicCallSummary>>, PreparedFailure> {
+        let previous =
+            compare_base_summaries.then(|| report.analysis.public_call_summaries.clone());
+        match self {
+            Self::InferFailure => infer_builtin_failure_summaries(hir, report),
+            Self::Check => check_borrows(
+                compiler,
+                hir,
+                types,
+                warnings,
+                owner,
+                report,
+                projection,
+                #[cfg(feature = "detailed_timers")]
+                timing,
+            )?,
+            Self::RefreshMutation => refresh_call_mutation_effects(
+                compiler,
+                hir,
+                types,
+                warnings,
+                owner,
+                report,
+                #[cfg(feature = "detailed_timers")]
+                timing,
+            )?,
+        }
+        Ok(previous)
+    }
 }
 
 /// Stable base identities whose exact summaries widened during one borrow pass.
@@ -950,6 +1427,7 @@ pub(crate) struct DirectConvergenceSummaries {
     pub(crate) generated: Vec<(GeneratedFunctionIdentity, PublicCallSummary)>,
     pub(crate) active_public: Vec<(OriginFunctionId, PublicCallSummary)>,
     pub(crate) module_private: Vec<(ModulePrivateExecutableIdentity, PublicCallSummary)>,
+    ordered: FxHashMap<CallTarget, Arc<OrderedDescriptor>>,
 }
 
 pub(crate) fn direct_convergence_summaries(
@@ -965,21 +1443,25 @@ pub(crate) fn direct_convergence_summaries(
             "convergence model is missing generated callees for node {node_id:?}"
         )
     });
+    let mut ordered = FxHashMap::default();
     let generated_summaries = generated_callees
         .iter()
         .map(|identity| {
-            transaction
-                .summary(identity)
-                .cloned()
-                .ok_or_else(|| {
-                    crate::compiler_bug!(
-                        CompilerStage::ProjectBuildAssembly,
-                        "convergence node {node_id:?} has no exact generated summary for {identity:?}"
-                    )
-                })
-                .map(|summary| (identity.clone(), summary))
+            let record = transaction.summary_record(identity).unwrap_or_else(|| {
+                crate::compiler_bug!(
+                    CompilerStage::ProjectBuildAssembly,
+                    "convergence node {node_id:?} has no exact generated summary for {identity:?}"
+                )
+            });
+            if let Some(descriptor) = record.ordered_descriptor() {
+                ordered.insert(
+                    CallTarget::Generated(Box::new(identity.clone())),
+                    descriptor.clone(),
+                );
+            }
+            (identity.clone(), record.summary.clone())
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
 
     let active_public_callees = model.active_public_callees(node_id).unwrap_or_else(|| {
         crate::compiler_bug!(
@@ -1000,6 +1482,12 @@ pub(crate) fn direct_convergence_summaries(
                         "active base public origin {origin:?} has no HIR function identity"
                     )
                 });
+            if let Some(descriptor) = base_borrow_analysis
+                .metadata
+                .ordered_descriptor(function_id)
+            {
+                ordered.insert(CallTarget::CrossModule(origin.clone()), descriptor.clone());
+            }
             let summary = base_borrow_analysis
                 .analysis
                 .public_call_summaries
@@ -1034,6 +1522,15 @@ pub(crate) fn direct_convergence_summaries(
                         "active base private identity {identity:?} has no HIR function identity"
                     )
                 });
+            if let Some(descriptor) = base_borrow_analysis
+                .metadata
+                .ordered_descriptor(function_id)
+            {
+                ordered.insert(
+                    CallTarget::ModulePrivate(identity.clone()),
+                    descriptor.clone(),
+                );
+            }
             let summary = base_borrow_analysis
                 .analysis
                 .public_call_summaries
@@ -1053,65 +1550,202 @@ pub(crate) fn direct_convergence_summaries(
         generated: generated_summaries,
         active_public: active_public_summaries,
         module_private: private_summaries,
+        ordered,
     })
 }
 
-/// Install one node's exact direct-call summaries, reporting whether any summary changed.
-///
-/// WHY: borrow analysis is a pure function of the HIR and these summaries, so the queue may
-///      reuse the node's current report when installation changed nothing.
-pub(crate) fn install_convergence_summaries(
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CallInputChanges {
+    #[cfg(test)]
+    allocation: bool,
+    failure: bool,
+    mutation: bool,
+}
+
+#[cfg(test)]
+impl CallInputChanges {
+    fn allocations_changed(&self) -> bool {
+        self.allocation
+    }
+}
+
+/// Install exact inputs for the two analyses that consume the call contract. Escape bits are
+/// installed too, but only failure inference reads them before lane delivery is rewritten.
+#[cfg(test)]
+fn install_convergence_summaries(
     hir: &mut HirModule,
     generated_summaries: &[(GeneratedFunctionIdentity, PublicCallSummary)],
     active_public_summaries: &[(OriginFunctionId, PublicCallSummary)],
     private_summaries: &[(ModulePrivateExecutableIdentity, PublicCallSummary)],
-) -> bool {
-    let generated_unchanged = hir.generated_call_summaries.len() == generated_summaries.len()
-        && generated_summaries
-            .iter()
-            .all(|(identity, summary)| hir.generated_call_summaries.get(identity) == Some(summary));
-    if !generated_unchanged {
-        hir.generated_call_summaries.clear();
-        for (identity, summary) in generated_summaries {
-            hir.generated_call_summaries
-                .insert(identity.clone(), summary.clone());
+) -> Result<CallInputChanges, InfrastructureFailure> {
+    install_convergence_summaries_with_ordered(
+        hir,
+        generated_summaries,
+        active_public_summaries,
+        private_summaries,
+        &FxHashMap::default(),
+        None,
+    )
+}
+
+fn install_convergence_summaries_with_ordered(
+    hir: &mut HirModule,
+    generated_summaries: &[(GeneratedFunctionIdentity, PublicCallSummary)],
+    active_public_summaries: &[(OriginFunctionId, PublicCallSummary)],
+    private_summaries: &[(ModulePrivateExecutableIdentity, PublicCallSummary)],
+    ordered: &FxHashMap<CallTarget, Arc<OrderedDescriptor>>,
+    committed: Option<CommittedInputLayouts<'_>>,
+) -> Result<CallInputChanges, InfrastructureFailure> {
+    // Resolve all retained copies before writing any input in this delivery.
+    let check_revision = !ordered.is_empty() || !hir.ordered_call_descriptors.is_empty();
+    let validate = |previous: Option<&PublicCallSummary>,
+                    summary: &PublicCallSummary,
+                    target: &dyn Fn() -> CallTarget| {
+        if !check_revision {
+            return preflight_allocation_input_with_ordered(previous, summary, None, || {
+                hir.call_result_contracts.get(&target())
+            });
+        }
+        let target = target();
+        let expected = ordered.get(&target);
+        if expected.is_some_and(|descriptor| !descriptor.provider.matches_target(&target)) {
+            return Err(allocation_error(
+                "ordered descriptor belongs to a different stable provider",
+            ));
+        }
+        allocation::preflight_ordered_revision(
+            hir.ordered_call_descriptors.get(&target),
+            expected,
+        )?;
+        if let Some(descriptor) = expected {
+            let layouts = committed
+                .as_ref()
+                .ok_or_else(|| allocation_error("ordered input has no receiver layout owner"))?;
+            layouts.preflight(hir, &target, previous, summary, descriptor)
+        } else {
+            preflight_allocation_input_with_ordered(previous, summary, None, || {
+                hir.call_result_contracts.get(&target)
+            })
+        }
+    };
+    preflight_call_inputs(
+        &hir.generated_call_summaries,
+        generated_summaries,
+        |previous, summary, identity| {
+            validate(previous, summary, &|| {
+                CallTarget::Generated(Box::new(identity.clone()))
+            })
+        },
+    )?;
+    preflight_call_inputs(
+        &hir.imported_call_summaries,
+        active_public_summaries,
+        |previous, summary, origin| {
+            validate(previous, summary, &|| {
+                CallTarget::CrossModule(origin.clone())
+            })
+        },
+    )?;
+    preflight_call_inputs(
+        &hir.module_private_call_summaries,
+        private_summaries,
+        |previous, summary, identity| {
+            validate(previous, summary, &|| {
+                CallTarget::ModulePrivate(identity.clone())
+            })
+        },
+    )?;
+    for (target, descriptor) in ordered {
+        if !hir.ordered_call_descriptors.contains_key(target) {
+            hir.ordered_call_descriptors
+                .insert(target.clone(), descriptor.clone());
         }
     }
-    let mut changed = !generated_unchanged;
+    let mut changes = CallInputChanges::default();
+    // Keep latent and validation-only inputs until link pruning. The lists contain only
+    // direct generated dependencies and active-base origins; fixed provider leaves stay put.
+    install_call_inputs(
+        &mut hir.generated_call_summaries,
+        generated_summaries,
+        &mut changes,
+    );
+    install_call_inputs(
+        &mut hir.imported_call_summaries,
+        active_public_summaries,
+        &mut changes,
+    );
+    install_call_inputs(
+        &mut hir.module_private_call_summaries,
+        private_summaries,
+        &mut changes,
+    );
+    Ok(changes)
+}
 
-    // Active-base public calls are represented as CrossModule targets in generated HIR. Update
-    // only those stable origins; provider and cross-boundary imports remain fixed bootstrap
-    // leaves in the same imported-summary map.
-    for (origin, summary) in active_public_summaries {
-        changed |= hir
-            .imported_call_summaries
-            .insert(origin.clone(), summary.clone())
-            .as_ref()
-            != Some(summary);
+fn preflight_call_inputs<K: Eq + std::hash::Hash>(
+    installed: &FxHashMap<K, PublicCallSummary>,
+    incoming: &[(K, PublicCallSummary)],
+    validate: impl Fn(
+        Option<&PublicCallSummary>,
+        &PublicCallSummary,
+        &K,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    for (target, summary) in incoming {
+        // An uninstalled input is pending at the destination, not already validated there.
+        validate(installed.get(target), summary, target)?;
     }
+    Ok(())
+}
 
-    // Provider-private summaries remain fixed bootstrap leaves. Active-base private identities
-    // receive exact replacements, while no complete private map is rebuilt or retained.
-    for (identity, summary) in private_summaries {
-        changed |= hir
-            .module_private_call_summaries
-            .insert(identity.clone(), summary.clone())
-            .as_ref()
-            != Some(summary);
+fn install_call_inputs<K: Clone + Eq + std::hash::Hash>(
+    installed: &mut FxHashMap<K, PublicCallSummary>,
+    incoming: &[(K, PublicCallSummary)],
+    changes: &mut CallInputChanges,
+) {
+    for (target, summary) in incoming {
+        let Some(previous) = installed.get_mut(target) else {
+            installed.insert(target.clone(), summary.clone());
+            #[cfg(test)]
+            {
+                changes.allocation = true;
+            }
+            changes.failure |= summary.escapes_builtin_failure;
+            changes.mutation = true;
+            continue;
+        };
+        #[cfg(test)]
+        {
+            changes.allocation |= !previous
+                .return_alias
+                .same_allocation_transfer_as(&summary.return_alias);
+        }
+        // Retain the distinction between a pending seed and a proved bottom contract.
+        if previous.return_alias != summary.return_alias {
+            previous.return_alias.clone_from(&summary.return_alias);
+        }
+        if previous.parameters != summary.parameters {
+            changes.mutation = true;
+            previous.parameters.clone_from(&summary.parameters);
+        }
+        changes.failure |= previous.escapes_builtin_failure != summary.escapes_builtin_failure;
+        previous.escapes_builtin_failure = summary.escapes_builtin_failure;
+        previous.uses_fast_semantics = summary.uses_fast_semantics;
+        previous.may_trap = summary.may_trap;
+        previous.may_fail = summary.may_fail;
     }
-    changed
 }
 
 /// Resolve a semantic pending-call contributor against its retained summary.
 ///
 /// A missing summary is left to each caller's contract: a required summary is a compiler bug,
 /// while a deferred assertion message diagnoses when it cannot prove non-fallibility.
-fn retained_call_summary<'a>(
-    hir: &'a HirModule,
-    report: &'a BorrowCheckReport,
+fn retained_call_failure(
+    hir: &HirModule,
+    report: &BorrowCheckReport,
     target: &CallTarget,
-) -> Option<&'a PublicCallSummary> {
-    match target {
+) -> Option<bool> {
+    let summary = match target {
         CallTarget::Local(function) => report.analysis.public_call_summaries.get(function),
         CallTarget::CrossModule(origin) => hir.imported_call_summaries.get(origin),
         CallTarget::ModulePrivate(identity) => hir.module_private_call_summaries.get(identity),
@@ -1122,22 +1756,17 @@ fn retained_call_summary<'a>(
                 "external call cannot contribute an implicit builtin failure"
             );
         }
-    }
+    }?;
+    Some(summary.escapes_builtin_failure)
 }
 
-fn call_escapes_builtin_failure(
-    hir: &HirModule,
-    report: &BorrowCheckReport,
-    target: &CallTarget,
-) -> bool {
-    retained_call_summary(hir, report, target)
-        .unwrap_or_else(|| {
-            crate::compiler_bug!(
-                CompilerStage::ProjectBuildAssembly,
-                "implicit builtin failure contributor has no exact call summary for {target:?}"
-            )
-        })
-        .escapes_builtin_failure
+fn require_call_failure(target: &CallTarget, failure: Option<bool>) -> bool {
+    failure.unwrap_or_else(|| {
+        crate::compiler_bug!(
+            CompilerStage::ProjectBuildAssembly,
+            "implicit builtin failure contributor has no exact call summary for {target:?}"
+        )
+    })
 }
 
 fn active_builtin_failure_contributor<'a>(
@@ -1146,10 +1775,13 @@ fn active_builtin_failure_contributor<'a>(
     function: FunctionId,
 ) -> Option<&'a HirBuiltinFailureContributor> {
     let facts = function_failure_facts(hir, function);
+    let mut evaluation = FailurePredicateEvaluation::new(&facts.predicates, &[]);
     let contributors = facts
         .contributors
         .iter()
-        .filter(|contributor| builtin_failure_contributor_is_active(hir, report, contributor))
+        .filter(|contributor| {
+            builtin_failure_contributor_is_active(hir, report, &mut evaluation, contributor)
+        })
         .map(Ok::<_, std::convert::Infallible>);
     select_failure_witness(contributors, HirBuiltinFailureContributor::witness_site)
         .unwrap_or_else(|never| match never {})
@@ -1166,13 +1798,41 @@ fn function_failure_facts(hir: &HirModule, function: FunctionId) -> &HirFunction
         })
 }
 
-/// Arithmetic and cast contributors are active once validated; calls are active while their
-/// exact summary escapes builtin failure.
+fn failure_condition_holds(
+    hir: &HirModule,
+    report: &BorrowCheckReport,
+    evaluation: &mut FailurePredicateEvaluation<'_, CallTarget>,
+    condition: EquationPredicate,
+    requirement: SummaryRequirement,
+) -> bool {
+    evaluation
+        .evaluate(condition, |target, _| {
+            let failure = retained_call_failure(hir, report, target);
+            let active = match requirement {
+                SummaryRequirement::Required => require_call_failure(target, failure),
+                SummaryRequirement::Tolerated => failure.unwrap_or(true),
+            };
+            Ok::<_, std::convert::Infallible>(active)
+        })
+        .unwrap_or_else(|never| match never {})
+}
+
+/// First require the producer's authored route and then its own exact failure.
 fn builtin_failure_contributor_is_active(
     hir: &HirModule,
     report: &BorrowCheckReport,
+    evaluation: &mut FailurePredicateEvaluation<'_, CallTarget>,
     contributor: &HirBuiltinFailureContributor,
 ) -> bool {
+    if !failure_condition_holds(
+        hir,
+        report,
+        evaluation,
+        contributor.condition,
+        SummaryRequirement::Required,
+    ) {
+        return false;
+    }
     match &contributor.source {
         HirBuiltinFailureSource::NumericOperation => {
             if contributor.codes.is_empty()
@@ -1215,7 +1875,9 @@ fn builtin_failure_contributor_is_active(
             }
             true
         }
-        HirBuiltinFailureSource::Call(target) => call_escapes_builtin_failure(hir, report, target),
+        HirBuiltinFailureSource::Call(target) => {
+            require_call_failure(target, retained_call_failure(hir, report, target))
+        }
     }
 }
 
@@ -1244,7 +1906,7 @@ fn builtin_failure_witness_search<'a>(
         origin: BuiltinFailureOriginKind::Operation,
         elided_call_hops: 0,
     };
-    let mut stack: Vec<WitnessCandidates<'a, HirBuiltinFailureContributor>> = Vec::new();
+    let mut stack = Vec::new();
     let mut hops: Vec<Option<SourceSpan>> = Vec::new();
     let mut next = Some(contributor);
     loop {
@@ -1284,18 +1946,21 @@ fn builtin_failure_witness_search<'a>(
             if entered.insert(callee) {
                 hops.push(contributor.span);
                 let facts = function_failure_facts(hir, callee);
-                stack.push(WitnessCandidates::new(&facts.contributors));
+                stack.push((
+                    WitnessCandidates::new(&facts.contributors),
+                    FailurePredicateEvaluation::new(&facts.predicates, &[]),
+                ));
             }
         }
 
-        let Some(candidates) = stack.last_mut() else {
+        let Some((candidates, evaluation)) = stack.last_mut() else {
             break;
         };
         next = candidates
             .next_candidate(
                 |candidate| {
                     Ok::<_, std::convert::Infallible>(builtin_failure_contributor_is_active(
-                        hir, report, candidate,
+                        hir, report, evaluation, candidate,
                     ))
                 },
                 HirBuiltinFailureContributor::witness_site,
@@ -1403,13 +2068,13 @@ fn builtin_failure_reason_witness(witness: &BuiltinFailureWitness) -> Box<Builti
     })
 }
 
-pub(crate) fn builtin_failure_diagnostic(
-    hir: &HirModule,
-    report: &BorrowCheckReport,
-    function: FunctionId,
+/// Check source obligations against the exact failure decisions for their call sites.
+fn deferred_builtin_failure_diagnostic(
+    catches: &[HirDeferredCustomCatchCheck],
+    assertion_message_calls: &[HirBuiltinFailureContributor],
+    mut call_failure: impl FnMut(&HirBuiltinFailureContributor, SummaryRequirement) -> Option<bool>,
 ) -> Option<DiagnosticDraft> {
-    let facts = function_failure_facts(hir, function);
-    for check in &facts.deferred_custom_catches {
+    for check in catches {
         let mut eligible = false;
         for candidate in &check.candidates {
             let HirBuiltinFailureSource::Call(target) = &candidate.source else {
@@ -1418,30 +2083,20 @@ pub(crate) fn builtin_failure_diagnostic(
                     "deferred custom catch contributor is not a private call"
                 );
             };
-            if call_escapes_builtin_failure(hir, report, target) {
+            if require_call_failure(
+                target,
+                call_failure(candidate, SummaryRequirement::Required),
+            ) {
                 eligible = true;
                 if check.eligibility_only {
                     break;
                 }
-                let reason = InvalidFallibleHandlingReason::CustomErrorMixedWithImplicitFailure {
-                    error_type_id: check.error_type_id,
-                    typed_producer_span: check.typed_producer_span,
-                    implicit_producer_span: candidate.span,
-                };
-                let mut draft = invalid_fallible_handling(reason, check.catch_span);
-                if let Some(span) = check.typed_producer_span {
-                    draft = draft.with_label(
-                        Some(span),
-                        Some(LabelDraftMessage::TypedFailureProducer {
-                            error_type_id: check.error_type_id,
-                        }),
-                    );
-                }
-                if let Some(span) = candidate.span {
-                    draft = draft
-                        .with_label(Some(span), Some(LabelDraftMessage::ImplicitFailureProducer));
-                }
-                return Some(draft);
+                return Some(custom_catch_mixed_failure(
+                    check.catch_span,
+                    check.error_type_id,
+                    check.typed_producer_span,
+                    candidate.span,
+                ));
             }
         }
         if check.eligibility_only && !eligible {
@@ -1451,21 +2106,53 @@ pub(crate) fn builtin_failure_diagnostic(
             ));
         }
     }
-    for contributor in &facts.assertion_message_calls {
-        let HirBuiltinFailureSource::Call(target) = &contributor.source else {
+    for contributor in assertion_message_calls {
+        if !matches!(&contributor.source, HirBuiltinFailureSource::Call(_)) {
             crate::compiler_bug!(
                 CompilerStage::ProjectBuildAssembly,
                 "deferred assertion message contributor is not a call"
             );
-        };
-        if retained_call_summary(hir, report, target)
-            .is_none_or(|summary| summary.escapes_builtin_failure)
-        {
+        }
+        if call_failure(contributor, SummaryRequirement::Tolerated).unwrap_or(true) {
             return Some(invalid_fallible_handling(
                 InvalidFallibleHandlingReason::AssertionMessageCannotEscape,
                 contributor.span,
             ));
         }
+    }
+    None
+}
+
+pub(crate) fn builtin_failure_diagnostic(
+    hir: &HirModule,
+    report: &BorrowCheckReport,
+    function: FunctionId,
+) -> Option<DiagnosticDraft> {
+    let facts = function_failure_facts(hir, function);
+    let mut required = FailurePredicateEvaluation::new(&facts.predicates, &[]);
+    let mut tolerated = FailurePredicateEvaluation::new(&facts.predicates, &[]);
+    if let Some(diagnostic) = deferred_builtin_failure_diagnostic(
+        &facts.deferred_custom_catches,
+        &facts.assertion_message_calls,
+        |contributor, requirement| {
+            let evaluation = match requirement {
+                SummaryRequirement::Required => &mut required,
+                SummaryRequirement::Tolerated => &mut tolerated,
+            };
+            if !failure_condition_holds(hir, report, evaluation, contributor.condition, requirement)
+            {
+                return Some(false);
+            }
+            let HirBuiltinFailureSource::Call(target) = &contributor.source else {
+                crate::compiler_bug!(
+                    CompilerStage::ProjectBuildAssembly,
+                    "deferred failure candidate is not a call"
+                );
+            };
+            retained_call_failure(hir, report, target)
+        },
+    ) {
+        return Some(diagnostic);
     }
     let contributor = active_builtin_failure_contributor(hir, report, function)?;
     // Evidence was selected before lowering. Discharge its promise only against the closed
@@ -1539,32 +2226,34 @@ fn validate_builtin_failure_boundaries(
     source_owner: Option<&FrozenIdentityHandle>,
 ) -> Result<(), PreparedFailure> {
     for function in &hir.functions {
-        let Some(mut diagnostic) = builtin_failure_diagnostic(hir, report, function.id) else {
+        let Some(diagnostic) = builtin_failure_diagnostic(hir, report, function.id) else {
             continue;
         };
-        if let Some(owner) = source_owner {
-            for warning in warnings.iter_mut() {
-                warning.attach_frozen_identity_handle_if_missing(owner.clone());
-            }
-            diagnostic.attach_frozen_identity_handle_if_missing(owner.clone());
-        }
-        warnings.push(diagnostic);
-        let batch = PreparedDiagnosticBatch::capture_with_required_paths(
-            std::mem::take(warnings),
-            compiler.string_table.take_for_handoff(),
+        return Err(capture_failure(
+            diagnostic,
+            warnings,
             Some(type_environment),
-            || Some(Arc::new(compiler.path_fork.shared_table())),
-        )
-        .map_err(PreparedFailure::from)?;
-        return Err(PreparedFailure::Diagnosed(batch));
+            source_owner,
+            compiler,
+        ));
     }
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn base_summary_changes(
     hir: &HirModule,
     previous: &FxHashMap<FunctionId, PublicCallSummary>,
     next: &FxHashMap<FunctionId, PublicCallSummary>,
+) -> Result<BaseSummaryChanges, InfrastructureFailure> {
+    base_summary_changes_with_ordered(hir, previous, next, |_| None)
+}
+
+fn base_summary_changes_with_ordered<'a>(
+    hir: &HirModule,
+    previous: &FxHashMap<FunctionId, PublicCallSummary>,
+    next: &FxHashMap<FunctionId, PublicCallSummary>,
+    expected: impl Fn(FunctionId) -> Option<&'a Arc<OrderedDescriptor>>,
 ) -> Result<BaseSummaryChanges, InfrastructureFailure> {
     let mut widened_functions = FxHashSet::default();
     for function in &hir.functions {
@@ -1582,8 +2271,11 @@ pub(crate) fn base_summary_changes(
                 function.id
             )
         });
-        if validate_public_call_summary_transition(previous_summary, next_summary)?
-            == PublicCallSummaryTransition::Widened
+        if validate_public_call_summary_transition_with_ordered(
+            previous_summary,
+            next_summary,
+            expected(function.id),
+        )? == PublicCallSummaryTransition::Widened
         {
             widened_functions.insert(function.id);
         }
@@ -1593,20 +2285,14 @@ pub(crate) fn base_summary_changes(
         public: hir
             .function_ids_by_origin
             .iter()
-            .filter_map(|(origin, function_id)| {
-                widened_functions
-                    .contains(function_id)
-                    .then_some(origin.clone())
-            })
+            .filter(|(_, function_id)| widened_functions.contains(*function_id))
+            .map(|(origin, _)| origin.clone())
             .collect(),
         module_private: hir
             .function_ids_by_private_origin
             .iter()
-            .filter_map(|(identity, function_id)| {
-                widened_functions
-                    .contains(function_id)
-                    .then_some(identity.clone())
-            })
+            .filter(|(_, function_id)| widened_functions.contains(*function_id))
+            .map(|(identity, _)| identity.clone())
             .collect(),
     };
     changes.public.sort_unstable();
@@ -1693,7 +2379,11 @@ pub(crate) fn update_generated_summary(
         )
     });
     add_frontend_counter(FrontendCounter::ConvergenceSummaryComparisons, 1);
-    let transition = validate_public_call_summary_transition(current, &summary)?;
+    let transition = validate_public_call_summary_transition_with_ordered(
+        current,
+        &summary,
+        transaction.ordered_descriptor(identity),
+    )?;
     if transition != PublicCallSummaryTransition::Widened {
         return Ok(false);
     }
@@ -1707,10 +2397,10 @@ fn increment_convergence_counter(counter: FrontendCounter) {
     add_frontend_counter(counter, 1);
 }
 
-pub(crate) fn exact_generated_sidecar_summary(
+pub(super) fn generated_root_summary<'a>(
     identity: &GeneratedFunctionIdentity,
-    module: &Module,
-) -> PublicCallSummary {
+    module: &'a Module,
+) -> &'a PublicCallSummary {
     let function_id = module
         .executable
         .hir
@@ -1735,7 +2425,6 @@ pub(crate) fn exact_generated_sidecar_summary(
         .analysis
         .public_call_summaries
         .get(&function_id)
-        .cloned()
         .unwrap_or_else(|| {
             crate::compiler_bug!(
                 CompilerStage::ProjectBuildAssembly,
@@ -1781,11 +2470,16 @@ pub(in crate::compiler_frontend) fn install_exact_concrete_call_summaries(
                 )
             });
         add_frontend_counter(FrontendCounter::ConvergenceSummaryComparisons, 1);
-        let transition = validate_public_call_summary_transition(&contract.summary, exact_summary)?;
+        let expected = borrow_analysis.metadata.ordered_descriptor(function_id);
+        let transition = validate_public_call_summary_transition_with_ordered(
+            &contract.summary,
+            exact_summary,
+            expected,
+        )?;
         if transition == PublicCallSummaryTransition::Widened {
             add_frontend_counter(FrontendCounter::ConvergenceSummaryChanges, 1);
             let local_path = contract.local_path;
-            context.update_callable_summary(&local_path, exact_summary);
+            context.update_callable_summary(&local_path, exact_summary, expected);
         }
     }
     Ok(())

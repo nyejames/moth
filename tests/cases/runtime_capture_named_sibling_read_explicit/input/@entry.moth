@@ -1,0 +1,16 @@
+Pair = |left {I32}, right {I32}|
+
+peek |value {I32}| -> I32:
+    return value.length()
+;
+
+put |value ~{I32}, number I32|:
+    ~value.push(number)
+;
+
+pair ~= Pair({1}, {2})
+right = pair.right
+pinned ~= pair.left
+number = peek(right)
+put(~pinned, number)
+~[:[pair.left.length()],[right.length()]]

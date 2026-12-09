@@ -1805,6 +1805,13 @@ contract = "language.generics.fallible_error_slot_inference"
 role = "boundary"
 
 [[case]]
+id = "generic_builtin_error_constructor_runtime"
+path = "generic_builtin_error_constructor_runtime"
+tags = ["integration","generics","functions","results"]
+contract = "language.generics.builtin_error_constructor"
+role = "primary"
+
+[[case]]
 id = "generic_fallible_body_specialization_rejected"
 path = "generic_fallible_body_specialization_rejected"
 tags = ["integration","generics","functions","results","diagnostics"]
@@ -3247,6 +3254,13 @@ contract = "language.config.unknown_key_rejected"
 role = "primary"
 
 [[case]]
+id = "config_project_unknown_field_rejected"
+path = "config_project_unknown_field_rejected"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.project_unknown_field_rejected"
+role = "primary"
+
+[[case]]
 id = "config_constant_key_success"
 path = "config_constant_key_success"
 tags = ["integration", "config"]
@@ -4519,7 +4533,7 @@ role = "backend"
 id = "hashmap_alias_struct_field_param_return"
 path = "hashmap_alias_struct_field_param_return"
 tags = ["integration", "js-backend", "hashmaps"]
-contract = "language.maps.alias_struct_field_param_return_acceptance"
+contract = "language.maps.alias_struct_field_param_return_blocks_mutation"
 role = "primary"
 
 [[case]]
@@ -5283,6 +5297,76 @@ id = "map_remove_returns_owned_value"
 path = "map_remove_returns_owned_value"
 tags = ["integration", "borrows", "hashmaps"]
 contract = "language.maps.remove_returns_owned_value_outlives_mutation"
+role = "primary"
+
+[[case]]
+id = "empty_family_remove_keeps_error_lane"
+path = "empty_family_remove_keeps_error_lane"
+tags = ["integration", "borrows", "collections", "hashmaps"]
+contract = "language.collections.empty_remove_keeps_error_lane"
+role = "primary"
+
+[[case]]
+id = "map_remove_blocks_live_lookup_on_success"
+path = "map_remove_blocks_live_lookup_on_success"
+tags = ["integration", "borrows", "diagnostics", "hashmaps"]
+contract = "language.maps.remove_blocks_live_lookup_on_success"
+role = "primary"
+
+[[case]]
+id = "collection_remove_blocks_live_lookup_on_success"
+path = "collection_remove_blocks_live_lookup_on_success"
+tags = ["integration", "borrows", "diagnostics", "collections"]
+contract = "language.collections.remove_blocks_live_lookup_on_success"
+role = "primary"
+
+[[case]]
+id = "remove_allows_lookup_last_use_before_mutation"
+path = "remove_allows_lookup_last_use_before_mutation"
+tags = ["integration", "borrows", "collections", "hashmaps"]
+contract = "language.collections.remove_allows_lookup_last_use_before_mutation"
+role = "primary"
+
+[[case]]
+id = "remove_allows_lookup_use_only_on_failure"
+path = "remove_allows_lookup_use_only_on_failure"
+tags = ["integration", "borrows", "collections", "hashmaps"]
+contract = "language.collections.remove_allows_lookup_use_only_on_failure"
+role = "primary"
+
+[[case]]
+id = "map_remove_after_aliased_refill_rejected"
+path = "map_remove_after_aliased_refill_rejected"
+tags = ["integration", "borrows", "diagnostics", "hashmaps"]
+contract = "language.maps.remove_after_aliased_refill_checks_success"
+role = "primary"
+
+[[case]]
+id = "map_get_after_aliased_refill_rejected"
+path = "map_get_after_aliased_refill_rejected"
+tags = ["integration", "borrows", "diagnostics", "hashmaps"]
+contract = "language.maps.get_after_aliased_refill_checks_success"
+role = "primary"
+
+[[case]]
+id = "map_remove_after_copied_refill_rejected"
+path = "map_remove_after_copied_refill_rejected"
+tags = ["integration", "borrows", "diagnostics", "hashmaps"]
+contract = "language.maps.remove_after_shared_copy_refill_checks_success"
+role = "primary"
+
+[[case]]
+id = "map_get_after_copied_refill_rejected"
+path = "map_get_after_copied_refill_rejected"
+tags = ["integration", "borrows", "diagnostics", "hashmaps"]
+contract = "language.maps.get_after_shared_copy_refill_checks_success"
+role = "primary"
+
+[[case]]
+id = "map_remove_after_returned_copy_refill_rejected"
+path = "map_remove_after_returned_copy_refill_rejected"
+tags = ["integration", "borrows", "diagnostics", "hashmaps"]
+contract = "language.maps.remove_after_returned_copy_refill_checks_success"
 role = "primary"
 
 [[case]]
@@ -6135,7 +6219,7 @@ role = "primary"
 [[case]]
 id = "receiver_method_nonlocal_imported_type_rejected"
 path = "receiver_method_nonlocal_imported_type_rejected"
-tags = ["integration", "receivers", "receiver-methods", "dependencies", "diagnostics"]
+tags = ["const", "integration", "receivers", "receiver-methods", "dependencies", "diagnostics"]
 contract = "language.generics.nonlocal_receiver_method_rejected"
 role = "boundary"
 
@@ -7232,6 +7316,13 @@ contract = "language.templates.escaped_insert_helper_standalone_rejected"
 role = "boundary"
 
 [[case]]
+id = "template_stored_insert_nested_runtime_rejected"
+path = "template_stored_insert_nested_runtime_rejected"
+tags = ["integration", "templates", "diagnostics", "modules"]
+contract = "language.templates.escaped_insert_helper_standalone_rejected"
+role = "boundary"
+
+[[case]]
 id = "template_runtime_helper_binding_escape_rejected"
 path = "template_runtime_helper_binding_escape_rejected"
 tags = ["integration","templates","diagnostics"]
@@ -7713,6 +7804,83 @@ path = "template_stored_named_insert_success"
 tags = ["integration", "templates", "slots", "const-folding"]
 contract = "language.templates.stored_named_insert_acceptance"
 role = "primary"
+
+[[case]]
+id = "template_stored_insert_direct_composition"
+path = "template_stored_insert_direct_composition"
+tags = ["integration", "templates", "slots", "const-folding", "modules"]
+contract = "language.templates.stored_named_insert_acceptance"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_collection_runtime_rejected"
+path = "template_stored_insert_collection_runtime_rejected"
+tags = ["integration", "templates", "slots", "collections", "const-folding", "diagnostics"]
+contract = "language.templates.stored_insert_collection_stays_compile_time"
+role = "primary"
+
+[[case]]
+id = "template_stored_insert_collection_projection_rejected"
+path = "template_stored_insert_collection_projection_rejected"
+tags = ["integration", "templates", "slots", "collections", "modules", "diagnostics"]
+contract = "language.templates.stored_insert_collection_stays_compile_time"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_collection_const_shape_success"
+path = "template_stored_insert_collection_const_shape_success"
+tags = ["integration", "templates", "slots", "collections", "const-folding"]
+contract = "language.templates.stored_insert_collection_stays_compile_time"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_project_dependency_namespace_rejected"
+path = "template_stored_insert_project_dependency_namespace_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "primary"
+
+[[case]]
+id = "template_stored_insert_project_dependency_record_rejected"
+path = "template_stored_insert_project_dependency_record_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_project_dependency_copy_rejected"
+path = "template_stored_insert_project_dependency_copy_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_project_dependency_field_rejected"
+path = "template_stored_insert_project_dependency_field_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_folded_selector_export_rejected"
+path = "template_stored_insert_folded_selector_export_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_folded_selector_executable_rejected"
+path = "template_stored_insert_folded_selector_executable_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_unconsumed_project_dependency_allowed"
+path = "template_stored_insert_unconsumed_project_dependency_allowed"
+tags = ["integration", "templates", "slots", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
 
 [[case]]
 id = "template_slot_defaults_per_occurrence_const"
@@ -9185,6 +9353,13 @@ contract = "language.structs.default_pending_constructor"
 role = "primary"
 
 [[case]]
+id = "struct_default_supplied_const_body_success"
+path = "struct_default_supplied_const_body_success"
+tags = ["integration", "structs", "functions", "const"]
+contract = "language.structs.supplied_slot_skips_pending_default_in_const_body"
+role = "primary"
+
+[[case]]
 id = "struct_nominal_type_mismatch_rejected"
 path = "struct_nominal_type_mismatch_rejected"
 tags = ["integration", "structs", "diagnostics", "type-checking"]
@@ -9348,7 +9523,7 @@ role = "primary"
 [[case]]
 id = "receiver_direct_selection_method_alias_rejected"
 path = "receiver_direct_selection_method_alias_rejected"
-tags = ["integration", "receiver-methods", "dependencies", "aliases"]
+tags = ["const", "integration", "receiver-methods", "dependencies", "aliases"]
 contract = "language.structs.receiver_method_alias_dependency_rejected"
 role = "primary"
 
@@ -12819,6 +12994,41 @@ contract = "language.constants.const_record_not_runtime_value_rejected"
 role = "boundary"
 
 [[case]]
+id = "const_record_projected_copy_anonymous_rejected"
+path = "const_record_projected_copy_anonymous_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
+id = "const_record_projected_copy_nominal_rejected"
+path = "const_record_projected_copy_nominal_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
+id = "const_record_imported_generic_copy_rejected"
+path = "const_record_imported_generic_copy_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
+id = "const_record_imported_nominal_copy_rejected"
+path = "const_record_imported_nominal_copy_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
+id = "const_record_whole_copy_rejected"
+path = "const_record_whole_copy_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
 id = "web_canvas_namespace_binding"
 path = "web_canvas_namespace_binding"
 tags = ["integration", "external-imports", "web-canvas", "positive", "js-backend"]
@@ -14261,6 +14471,55 @@ contract = "language.results.single_custom_error_catch_recovery"
 role = "primary"
 
 [[case]]
+id = "mutable_slot_read_only_field_rejected"
+path = "mutable_slot_read_only_field_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.bindings.slot_place_assignment_requires_writable_place"
+role = "primary"
+
+[[case]]
+id = "implicit_failure_builtin_catch_field_mutable_slot_rejected"
+path = "implicit_failure_builtin_catch_field_mutable_slot_rejected"
+tags = ["integration", "language", "borrows", "numeric", "results", "diagnostics", "js-backend"]
+contract = "language.results.builtin_catch_field_is_read_only"
+role = "primary"
+
+[[case]]
+id = "implicit_failure_custom_catch_field_mutable_slot_rejected"
+path = "implicit_failure_custom_catch_field_mutable_slot_rejected"
+tags = ["integration", "language", "borrows", "results", "diagnostics", "js-backend"]
+contract = "language.results.custom_catch_field_is_read_only"
+role = "primary"
+
+[[case]]
+id = "implicit_failure_saved_catch_field_mutable_slot_rejected"
+path = "implicit_failure_saved_catch_field_mutable_slot_rejected"
+tags = ["integration", "language", "borrows", "results", "diagnostics", "js-backend"]
+contract = "language.results.saved_catch_alias_preserves_read_only_permission"
+role = "primary"
+
+[[case]]
+id = "implicit_failure_catch_field_copy_replacement"
+path = "implicit_failure_catch_field_copy_replacement"
+tags = ["integration", "language", "borrows", "results", "runtime", "js-backend"]
+contract = "language.bindings.catch_field_copy_allows_slot_replacement"
+role = "primary"
+
+[[case]]
+id = "implicit_failure_read_only_operand_write_through"
+path = "implicit_failure_read_only_operand_write_through"
+tags = ["integration", "language", "borrows", "results", "runtime", "js-backend"]
+contract = "language.bindings.write_through_accepts_read_only_operand"
+role = "primary"
+
+[[case]]
+id = "implicit_failure_catch_read_only_result_transport"
+path = "implicit_failure_catch_read_only_result_transport"
+tags = ["integration", "language", "borrows", "results", "runtime", "js-backend"]
+contract = "language.results.catch_transport_preserves_then_results"
+role = "primary"
+
+[[case]]
 id = "implicit_failure_custom_mixed_rejected"
 path = "implicit_failure_custom_mixed_rejected"
 tags = ["integration", "language", "numeric", "results", "diagnostics", "js-backend"]
@@ -15513,10 +15772,10 @@ contract = "language.constants.anonymous_const_record_return_rejected"
 role = "primary"
 
 [[case]]
-id = "anonymous_const_record_receiver_rejected"
-path = "anonymous_const_record_receiver_rejected"
-tags = ["const-records"]
-contract = "language.constants.anonymous_const_record_receiver_rejected"
+id = "nominal_const_record_runtime_method_rejected"
+path = "nominal_const_record_runtime_method_rejected"
+tags = ["const", "const-records"]
+contract = "language.constants.nominal_const_record_runtime_method_rejected"
 role = "primary"
 
 [[case]]
@@ -15564,6 +15823,20 @@ id = "project_globals_explicit_binding"
 path = "project_globals_explicit_binding"
 tags = ["integration", "configuration", "dependencies"]
 contract = "language.configuration.explicit_project_globals_binding"
+role = "primary"
+
+[[case]]
+id = "project_globals_default_optional_fields"
+path = "project_globals_default_optional_fields"
+tags = ["integration", "configuration", "dependencies"]
+contract = "language.configuration.project_globals_default_optional_fields"
+role = "primary"
+
+[[case]]
+id = "project_globals_optional_input_values"
+path = "project_globals_optional_input_values"
+tags = ["integration", "configuration", "dependencies"]
+contract = "language.configuration.project_globals_optional_input_values"
 role = "primary"
 
 [[case]]
@@ -16620,6 +16893,34 @@ id = "implicit_failure_generic_infallible_catch_rejected"
 path = "implicit_failure_generic_infallible_catch_rejected"
 tags = ["integration", "results", "diagnostics", "generics"]
 contract = "language.results.generic_infallible_catch_rejected"
+role = "primary"
+
+[[case]]
+id = "implicit_failure_dormant_generated_catch_rejected"
+path = "implicit_failure_dormant_generated_catch_rejected"
+tags = ["integration", "results", "diagnostics", "generics", "html-wasm"]
+contract = "language.results.dormant_handler_does_not_widen_private_failure"
+role = "primary"
+
+[[case]]
+id = "implicit_failure_inactive_generic_catch_rejected"
+path = "implicit_failure_inactive_generic_catch_rejected"
+tags = ["integration", "results", "diagnostics", "generics", "static-if", "html-wasm"]
+contract = "language.results.inactive_generic_catch_rejected"
+role = "primary"
+
+[[case]]
+id = "implicit_failure_inactive_catch_in_assertion_validation_rejected"
+path = "implicit_failure_inactive_catch_in_assertion_validation_rejected"
+tags = ["integration", "results", "diagnostics", "generics", "assertions", "static-if"]
+contract = "language.results.inactive_catch_in_assertion_validation_rejected"
+role = "boundary"
+
+[[case]]
+id = "implicit_failure_inactive_generic_catch_omits_runtime_work"
+path = "implicit_failure_inactive_generic_catch_omits_runtime_work"
+tags = ["integration", "results", "generics", "static-if", "js-backend", "html-wasm"]
+contract = "language.results.inactive_generic_catch_omits_runtime_work"
 role = "primary"
 
 [[case]]
@@ -18062,6 +18363,307 @@ id = "runtime_call_disjoint_result_fields"
 path = "runtime_call_disjoint_result_fields"
 tags = ["integration", "borrows", "functions", "runtime"]
 contract = "language.memory.retained_field_replacement_and_disjoint_access"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_copy_separate_exits"
+path = "runtime_call_copy_separate_exits"
+tags = ["integration", "borrows", "functions", "control-flow", "runtime"]
+contract = "language.borrows.call_result_copy_preserves_conditional_sharing"
+role = "primary"
+
+[[case]]
+id = "runtime_call_copy_separate_exits_rejected"
+path = "runtime_call_copy_separate_exits_rejected"
+tags = ["integration", "borrows", "functions", "control-flow", "diagnostics"]
+contract = "language.borrows.call_result_copy_preserves_conditional_sharing"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_copy_joined_value"
+path = "runtime_call_copy_joined_value"
+tags = ["integration", "borrows", "functions", "control-flow", "runtime"]
+contract = "language.borrows.call_result_copy_preserves_conditional_sharing"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_copy_joined_value_rejected"
+path = "runtime_call_copy_joined_value_rejected"
+tags = ["integration", "borrows", "functions", "control-flow", "diagnostics"]
+contract = "language.borrows.call_result_copy_preserves_conditional_sharing"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_copy_generated_forward"
+path = "runtime_call_copy_generated_forward"
+tags = ["integration", "borrows", "functions", "generics", "dependencies", "runtime"]
+contract = "language.borrows.call_result_copy_preserves_conditional_sharing"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_copy_generated_forward_rejected"
+path = "runtime_call_copy_generated_forward_rejected"
+tags = ["integration", "borrows", "functions", "generics", "dependencies", "diagnostics"]
+contract = "language.borrows.call_result_copy_preserves_conditional_sharing"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_copy_generated_forward_distinct_children"
+path = "runtime_call_copy_generated_forward_distinct_children"
+tags = ["integration", "borrows", "functions", "generics", "dependencies", "runtime"]
+contract = "language.borrows.call_result_copy_preserves_conditional_sharing"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_store_success_lane"
+path = "runtime_call_store_success_lane"
+tags = ["integration", "borrows", "functions", "control-flow", "runtime"]
+contract = "language.borrows.call_store_effects_follow_return_lane"
+role = "primary"
+
+[[case]]
+id = "runtime_call_store_success_lane_rejected"
+path = "runtime_call_store_success_lane_rejected"
+tags = ["integration", "borrows", "functions", "control-flow", "diagnostics"]
+contract = "language.borrows.call_store_effects_follow_return_lane"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_store_failure_lane"
+path = "runtime_call_store_failure_lane"
+tags = ["integration", "borrows", "functions", "control-flow", "runtime"]
+contract = "language.borrows.call_store_effects_follow_return_lane"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_store_failure_lane_rejected"
+path = "runtime_call_store_failure_lane_rejected"
+tags = ["integration", "borrows", "functions", "control-flow", "diagnostics"]
+contract = "language.borrows.call_store_effects_follow_return_lane"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_recursive_option_holder_write"
+path = "runtime_call_recursive_option_holder_write"
+tags = ["integration", "borrows", "functions", "control-flow", "runtime"]
+contract = "language.borrows.recursive_call_summaries_converge_monotonically"
+role = "primary"
+
+[[case]]
+id = "runtime_call_recursive_option_holder_write_rejected"
+path = "runtime_call_recursive_option_holder_write_rejected"
+tags = ["integration", "borrows", "functions", "control-flow", "diagnostics"]
+contract = "language.borrows.recursive_call_summaries_converge_monotonically"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_mutual_recursive_holder_write"
+path = "runtime_call_mutual_recursive_holder_write"
+tags = ["integration", "borrows", "functions", "control-flow", "runtime"]
+contract = "language.borrows.recursive_call_summaries_converge_monotonically"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_assigned_alias_store_rejected"
+path = "runtime_call_assigned_alias_store_rejected"
+tags = ["integration", "borrows", "functions", "diagnostics"]
+contract = "language.borrows.call_store_effects_follow_assigned_aliases"
+role = "primary"
+
+[[case]]
+id = "runtime_call_caller_cell_replacement"
+path = "runtime_call_caller_cell_replacement"
+tags = ["integration", "borrows", "functions", "control-flow", "runtime"]
+contract = "language.borrows.call_store_effects_replace_mutable_actual_cells"
+role = "primary"
+
+[[case]]
+id = "runtime_call_caller_cell_replacement_rejected"
+path = "runtime_call_caller_cell_replacement_rejected"
+tags = ["integration", "borrows", "functions", "control-flow", "diagnostics"]
+contract = "language.borrows.call_store_effects_replace_mutable_actual_cells"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_escape_rejected"
+path = "runtime_call_binding_escape_rejected"
+tags = ["integration", "borrows", "functions", "diagnostics"]
+contract = "language.borrows.call_binding_effects_preserve_escaped_cell_identity"
+role = "primary"
+
+[[case]]
+id = "runtime_binding_escape_inlined_rejected"
+path = "runtime_binding_escape_inlined_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.borrows.call_binding_effects_preserve_escaped_cell_identity"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_escape_disjoint"
+path = "runtime_call_binding_escape_disjoint"
+tags = ["integration", "borrows", "functions", "runtime"]
+contract = "language.borrows.call_binding_effects_preserve_escaped_cell_identity"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_forward_rejected"
+path = "runtime_call_binding_forward_rejected"
+tags = ["integration", "borrows", "functions", "diagnostics"]
+contract = "language.borrows.call_binding_effects_compose_in_execution_order"
+role = "primary"
+
+[[case]]
+id = "runtime_binding_forward_inlined_rejected"
+path = "runtime_binding_forward_inlined_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.borrows.call_binding_effects_compose_in_execution_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_forward_disjoint"
+path = "runtime_call_binding_forward_disjoint"
+tags = ["integration", "borrows", "functions", "runtime"]
+contract = "language.borrows.call_binding_effects_compose_in_execution_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_mixed_exit_rejected"
+path = "runtime_call_binding_mixed_exit_rejected"
+tags = ["integration", "borrows", "functions", "control-flow", "diagnostics"]
+contract = "language.borrows.call_binding_effects_preserve_mixed_exit_stores"
+role = "primary"
+
+[[case]]
+id = "runtime_binding_mixed_exit_inlined_rejected"
+path = "runtime_binding_mixed_exit_inlined_rejected"
+tags = ["integration", "borrows", "functions", "control-flow", "diagnostics"]
+contract = "language.borrows.call_binding_effects_preserve_mixed_exit_stores"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_mixed_exit_disjoint"
+path = "runtime_call_binding_mixed_exit_disjoint"
+tags = ["integration", "borrows", "functions", "control-flow", "runtime"]
+contract = "language.borrows.call_binding_effects_preserve_mixed_exit_stores"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_escape_late_prelude_rejected"
+path = "runtime_call_binding_escape_late_prelude_rejected"
+tags = ["integration", "borrows", "functions", "diagnostics"]
+contract = "language.borrows.call_binding_effects_preserve_escaped_cell_identity"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_escape_late_prelude_disjoint"
+path = "runtime_call_binding_escape_late_prelude_disjoint"
+tags = ["integration", "borrows", "functions", "runtime"]
+contract = "language.borrows.call_binding_effects_preserve_escaped_cell_identity"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_escape_outer_failure_rejected"
+path = "runtime_call_binding_escape_outer_failure_rejected"
+tags = ["integration", "borrows", "functions", "diagnostics"]
+contract = "language.borrows.call_binding_effects_preserve_escaped_cell_identity"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_escape_outer_failure_disjoint"
+path = "runtime_call_binding_escape_outer_failure_disjoint"
+tags = ["integration", "borrows", "functions", "runtime"]
+contract = "language.borrows.call_binding_effects_preserve_escaped_cell_identity"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_escape_later_operand_failure_abandons"
+path = "runtime_call_binding_escape_later_operand_failure_abandons"
+tags = ["integration", "borrows", "functions", "runtime"]
+contract = "language.borrows.call_binding_effects_preserve_escaped_cell_identity"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_forward_late_prelude_rejected"
+path = "runtime_call_binding_forward_late_prelude_rejected"
+tags = ["integration", "borrows", "functions", "diagnostics"]
+contract = "language.borrows.call_binding_effects_compose_in_execution_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_forward_late_prelude_disjoint"
+path = "runtime_call_binding_forward_late_prelude_disjoint"
+tags = ["integration", "borrows", "functions", "runtime"]
+contract = "language.borrows.call_binding_effects_compose_in_execution_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_forward_outer_failure_rejected"
+path = "runtime_call_binding_forward_outer_failure_rejected"
+tags = ["integration", "borrows", "functions", "diagnostics"]
+contract = "language.borrows.call_binding_effects_compose_in_execution_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_forward_outer_failure_disjoint"
+path = "runtime_call_binding_forward_outer_failure_disjoint"
+tags = ["integration", "borrows", "functions", "runtime"]
+contract = "language.borrows.call_binding_effects_compose_in_execution_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_forward_later_operand_failure_abandons"
+path = "runtime_call_binding_forward_later_operand_failure_abandons"
+tags = ["integration", "borrows", "functions", "runtime"]
+contract = "language.borrows.call_binding_effects_compose_in_execution_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_mixed_exit_late_prelude_rejected"
+path = "runtime_call_binding_mixed_exit_late_prelude_rejected"
+tags = ["integration", "borrows", "functions", "control-flow", "diagnostics"]
+contract = "language.borrows.call_binding_effects_preserve_mixed_exit_stores"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_mixed_exit_late_prelude_disjoint"
+path = "runtime_call_binding_mixed_exit_late_prelude_disjoint"
+tags = ["integration", "borrows", "functions", "control-flow", "runtime"]
+contract = "language.borrows.call_binding_effects_preserve_mixed_exit_stores"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_mixed_exit_outer_failure_rejected"
+path = "runtime_call_binding_mixed_exit_outer_failure_rejected"
+tags = ["integration", "borrows", "functions", "control-flow", "diagnostics"]
+contract = "language.borrows.call_binding_effects_preserve_mixed_exit_stores"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_mixed_exit_outer_failure_disjoint"
+path = "runtime_call_binding_mixed_exit_outer_failure_disjoint"
+tags = ["integration", "borrows", "functions", "control-flow", "runtime"]
+contract = "language.borrows.call_binding_effects_preserve_mixed_exit_stores"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_binding_mixed_exit_later_operand_failure_abandons"
+path = "runtime_call_binding_mixed_exit_later_operand_failure_abandons"
+tags = ["integration", "borrows", "functions", "control-flow", "runtime"]
+contract = "language.borrows.call_binding_effects_preserve_mixed_exit_stores"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_callee_local_binding_mutable"
+path = "runtime_call_callee_local_binding_mutable"
+tags = ["integration", "borrows", "functions", "runtime"]
+contract = "language.borrows.callee_local_bindings_do_not_restrict_call_results"
+role = "primary"
+
+[[case]]
+id = "runtime_call_generated_forward_permission_rejected"
+path = "runtime_call_generated_forward_permission_rejected"
+tags = ["integration", "borrows", "functions", "generics", "dependencies", "diagnostics"]
+contract = "language.borrows.call_results_retain_typed_field_provenance"
 role = "boundary"
 
 [[case]]
@@ -20452,6 +21054,13 @@ contract = "language.entry.explicit_single_file_facade_selection_is_not_an_entry
 role = "primary"
 
 [[case]]
+id = "single_file_project_globals_reserved"
+path = "single_file_project_globals_reserved"
+tags = ["integration", "project-structure", "diagnostics", "single-file"]
+contract = "language.configuration.single_file_project_globals_reserved"
+role = "primary"
+
+[[case]]
 id = "single_file_selected_entry_export_directive_rejected"
 path = "single_file_selected_entry_export_directive_rejected"
 tags = ["integration", "html", "single-file", "diagnostics", "root-roles"]
@@ -20477,13 +21086,6 @@ id = "const_function_generic_rejected"
 path = "const_function_generic_rejected"
 tags = ["integration", "functions", "const", "diagnostics"]
 contract = "language.functions.const_function_rejects_generic_parameters"
-role = "primary"
-
-[[case]]
-id = "const_function_receiver_rejected"
-path = "const_function_receiver_rejected"
-tags = ["integration", "functions", "const", "diagnostics"]
-contract = "language.functions.const_function_rejects_receiver_methods"
 role = "primary"
 
 [[case]]
@@ -20631,6 +21233,146 @@ id = "const_function_imported_success"
 path = "const_function_imported_success"
 tags = ["integration", "functions", "const", "imports"]
 contract = "language.functions.imported_const_function_retains_compile_time_classification"
+role = "primary"
+
+[[case]]
+id = "const_function_folded_graph_import_success"
+path = "const_function_folded_graph_import_success"
+tags = ["integration", "functions", "const", "imports", "collections"]
+contract = "language.functions.const_folded_graph_import_preserves_sharing"
+role = "primary"
+
+[[case]]
+id = "const_runtime_shared_fields_alias_rejected"
+path = "const_runtime_shared_fields_alias_rejected"
+tags = ["integration", "const", "borrows", "structs", "diagnostics"]
+contract = "language.functions.const_folded_shared_fields_conflict_at_runtime"
+role = "primary"
+
+[[case]]
+id = "const_runtime_shared_ordered_slots_rejected"
+path = "const_runtime_shared_ordered_slots_rejected"
+tags = ["integration", "const", "borrows", "collections", "diagnostics"]
+contract = "language.functions.const_folded_shared_result_slots_conflict_at_runtime"
+role = "primary"
+
+[[case]]
+id = "const_runtime_shared_graph_copy_success"
+path = "const_runtime_shared_graph_copy_success"
+tags = ["integration", "const", "borrows", "collections"]
+contract = "language.functions.const_folded_runtime_copy_detaches_shared_graph"
+role = "primary"
+
+[[case]]
+id = "const_runtime_shared_graph_copy_success_release"
+path = "const_runtime_shared_graph_copy_success_release"
+tags = ["integration", "const", "borrows", "collections", "release"]
+contract = "language.functions.const_folded_runtime_copy_detaches_shared_graph"
+role = "boundary"
+
+[[case]]
+id = "const_runtime_shared_graph_identity_success"
+path = "const_runtime_shared_graph_identity_success"
+tags = ["integration", "const", "borrows", "collections", "structs"]
+contract = "language.functions.const_folded_runtime_identity_is_local_to_one_materialisation"
+role = "primary"
+
+[[case]]
+id = "const_runtime_shared_graph_identity_success_release"
+path = "const_runtime_shared_graph_identity_success_release"
+tags = ["integration", "const", "borrows", "collections", "structs", "release"]
+contract = "language.functions.const_folded_runtime_identity_is_local_to_one_materialisation"
+role = "boundary"
+
+[[case]]
+id = "const_runtime_folded_join_h1_rejected"
+path = "const_runtime_folded_join_h1_rejected"
+tags = ["integration", "const", "borrows", "control-flow", "diagnostics"]
+contract = "language.functions.const_folded_join_preserves_forwarded_alias_conflict"
+role = "primary"
+
+[[case]]
+id = "const_runtime_folded_join_h3_success"
+path = "const_runtime_folded_join_h3_success"
+tags = ["integration", "const", "borrows", "control-flow"]
+contract = "language.functions.const_folded_join_allows_mutation_without_live_observer"
+role = "primary"
+
+[[case]]
+id = "const_runtime_folded_join_h3_success_release"
+path = "const_runtime_folded_join_h3_success_release"
+tags = ["integration", "const", "borrows", "control-flow", "release"]
+contract = "language.functions.const_folded_join_allows_mutation_without_live_observer"
+role = "boundary"
+
+[[case]]
+id = "const_runtime_generated_identity_shared_rejected"
+path = "const_runtime_generated_identity_shared_rejected"
+tags = ["integration", "const", "borrows", "generics", "control-flow", "diagnostics"]
+contract = "language.functions.const_folded_join_preserves_shared_alias_through_generated_identity"
+role = "primary"
+
+[[case]]
+id = "const_runtime_generated_identity_disjoint_success"
+path = "const_runtime_generated_identity_disjoint_success"
+tags = ["integration", "const", "borrows", "generics", "control-flow"]
+contract = "language.functions.const_folded_join_preserves_distinct_allocations_through_generated_identity"
+role = "primary"
+
+[[case]]
+id = "const_runtime_generated_identity_disjoint_success_release"
+path = "const_runtime_generated_identity_disjoint_success_release"
+tags = ["integration", "const", "borrows", "generics", "control-flow", "release"]
+contract = "language.functions.const_folded_join_preserves_distinct_allocations_through_generated_identity"
+role = "boundary"
+
+[[case]]
+id = "const_runtime_graph_guard_effect_rejected"
+path = "const_runtime_graph_guard_effect_rejected"
+tags = ["integration", "const", "control-flow", "diagnostics"]
+contract = "compiler.hir.folded_graph_match_guard_does_not_admit_runtime_effects"
+role = "primary"
+
+[[case]]
+id = "const_runtime_scalar_slots_wasm_success"
+path = "const_runtime_scalar_slots_wasm_success"
+tags = ["integration", "backend", "wasm", "const"]
+contract = "backend.html_wasm.const_folded_scalar_slots_render_in_order"
+role = "primary"
+
+[[case]]
+id = "const_runtime_scalar_slots_wasm_success_release"
+path = "const_runtime_scalar_slots_wasm_success_release"
+tags = ["integration", "backend", "wasm", "const", "release"]
+contract = "backend.html_wasm.const_folded_scalar_slots_render_in_order"
+role = "boundary"
+
+[[case]]
+id = "const_runtime_graph_wasm_rejected"
+path = "const_runtime_graph_wasm_rejected"
+tags = ["integration", "backend", "wasm", "const", "collections", "diagnostics"]
+contract = "backend.html_wasm.const_folded_graph_reports_unsupported_collection_at_runtime_occurrence"
+role = "primary"
+
+[[case]]
+id = "const_runtime_graph_wasm_rejected_release"
+path = "const_runtime_graph_wasm_rejected_release"
+tags = ["integration", "backend", "wasm", "const", "collections", "diagnostics", "release"]
+contract = "backend.html_wasm.const_folded_graph_reports_unsupported_collection_at_runtime_occurrence"
+role = "boundary"
+
+[[case]]
+id = "match_guard_prelude_cfg_sibling_rejected"
+path = "match_guard_prelude_cfg_sibling_rejected"
+tags = ["adversarial", "compiler-diagnostic", "hir", "match", "results"]
+contract = "compiler.hir.match_guard_cfg_sibling_retains_inline_admission"
+role = "adversarial"
+
+[[case]]
+id = "const_runtime_graph_guard_choice_success"
+path = "const_runtime_graph_guard_choice_success"
+tags = ["integration", "const", "hir", "match", "choices"]
+contract = "language.functions.const_folded_graph_guard_definitions_are_arm_local"
 role = "primary"
 
 [[case]]
@@ -21335,6 +22077,13 @@ contract = "language.functions.const_alias_remove_mutation_matches_runtime"
 role = "primary"
 
 [[case]]
+id = "runtime_remove_retained_owner_rejected"
+path = "runtime_remove_retained_owner_rejected"
+tags = ["integration", "borrow", "collections", "diagnostics"]
+contract = "language.collections.remove_retains_shared_children_in_other_holders"
+role = "primary"
+
+[[case]]
 id = "const_function_repeated_handler_success"
 path = "const_function_repeated_handler_success"
 tags = ["integration", "functions", "const", "runtime"]
@@ -21361,6 +22110,13 @@ path = "catch_inside_call_argument_rejected"
 tags = ["integration", "functions", "diagnostics", "results"]
 contract = "language.results.catch_requires_receiving_site"
 role = "primary"
+
+[[case]]
+id = "template_runtime_fragment_head_catch_rejected"
+path = "template_runtime_fragment_head_catch_rejected"
+tags = ["integration", "templates", "diagnostics", "results"]
+contract = "language.results.catch_requires_receiving_site"
+role = "boundary"
 
 [[case]]
 id = "collection_literal_semicolon_in_function_body_rejected"
@@ -22034,6 +22790,13 @@ path = "source_constraints_safe_math_direct_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints"]
 contract = "language.directives.safe_math_rejects_direct_fast_use"
 role = "primary"
+
+[[case]]
+id = "template_stored_insert_active_fast_math_rejected"
+path = "template_stored_insert_active_fast_math_rejected"
+tags = ["integration", "templates", "directives", "diagnostics", "constraints"]
+contract = "language.directives.safe_math_rejects_direct_fast_use"
+role = "boundary"
 
 [[case]]
 id = "source_constraints_safe_math_fast_range_ordinal_rejected"
@@ -23261,10 +24024,17 @@ contract = "language.functions.call_shared_place_operands_read_where_written"
 role = "boundary"
 
 [[case]]
-id = "runtime_call_shared_sibling_place_operand_rejected"
-path = "runtime_call_shared_sibling_place_operand_rejected"
+id = "runtime_call_mutable_place_operands"
+path = "runtime_call_mutable_place_operands"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "primary"
+
+[[case]]
+id = "runtime_call_mutable_named_projection_rejected"
+path = "runtime_call_mutable_named_projection_rejected"
 tags = ["integration", "functions", "borrows", "diagnostics"]
-contract = "language.borrows.root_granular_projection_conflicts"
+contract = "language.functions.call_mutable_projections_keep_authored_places"
 role = "boundary"
 
 [[case]]
@@ -23272,4 +24042,1544 @@ id = "yield_identifier_success"
 path = "yield_identifier_success"
 tags = ["integration", "bindings", "runtime"]
 contract = "language.names.yield_is_an_ordinary_identifier"
+role = "primary"
+
+[[case]]
+id = "runtime_call_mutable_receiver_capture_rejected"
+path = "runtime_call_mutable_receiver_capture_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_mutable_alias_fallible_capture_rejected"
+path = "runtime_call_mutable_alias_fallible_capture_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_mutable_capture_disjoint_sibling"
+path = "runtime_call_mutable_capture_disjoint_sibling"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_generated_gate_staged_members"
+path = "runtime_call_generated_gate_staged_members"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_mutable_capture_shared_sibling_rejected"
+path = "runtime_call_mutable_capture_shared_sibling_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_scalar_sibling"
+path = "runtime_capture_scalar_sibling"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_respects_direct_place_access"
+role = "primary"
+
+[[case]]
+id = "runtime_capture_scalar_overlap_rejected"
+path = "runtime_capture_scalar_overlap_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_respects_direct_place_access"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_scalar_overlap_explicit_rejected"
+path = "runtime_capture_scalar_overlap_explicit_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_respects_direct_place_access"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_scalar_ancestor_rejected"
+path = "runtime_capture_scalar_ancestor_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_respects_direct_place_access"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_scalar_ancestor_explicit_rejected"
+path = "runtime_capture_scalar_ancestor_explicit_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_respects_direct_place_access"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_ambiguous_disjoint_receiver"
+path = "runtime_capture_ambiguous_disjoint_receiver"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_checks_all_possible_targets"
+role = "primary"
+
+[[case]]
+id = "runtime_capture_ambiguous_disjoint_explicit"
+path = "runtime_capture_ambiguous_disjoint_explicit"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_checks_all_possible_targets"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_ambiguous_shared_receiver_rejected"
+path = "runtime_capture_ambiguous_shared_receiver_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_checks_all_possible_targets"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_ambiguous_shared_explicit_rejected"
+path = "runtime_capture_ambiguous_shared_explicit_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_checks_all_possible_targets"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_stability_ended_receiver"
+path = "runtime_capture_stability_ended_receiver"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "primary"
+
+[[case]]
+id = "runtime_capture_stability_ended_explicit"
+path = "runtime_capture_stability_ended_explicit"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_stability_disjoint_map_receiver"
+path = "runtime_capture_stability_disjoint_map_receiver"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_stability_live_receiver_rejected"
+path = "runtime_capture_stability_live_receiver_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_stability_live_explicit_rejected"
+path = "runtime_capture_stability_live_explicit_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_stability_live_scalar_receiver_rejected"
+path = "runtime_capture_stability_live_scalar_receiver_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_root_scalar_overlap_rejected"
+path = "runtime_call_root_scalar_overlap_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_root_scalar_overlap_explicit_rejected"
+path = "runtime_call_root_scalar_overlap_explicit_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_root_scalar_overlap_reversed"
+path = "runtime_call_root_scalar_overlap_reversed"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_root_scalar_overlap_disjoint"
+path = "runtime_call_root_scalar_overlap_disjoint"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_root_overlap_rejected"
+path = "runtime_call_root_overlap_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_root_overlap_explicit_alias_rejected"
+path = "runtime_call_root_overlap_explicit_alias_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_root_pure_overlap_rejected"
+path = "runtime_call_root_pure_overlap_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_whole_alias_overlap_rejected"
+path = "runtime_call_whole_alias_overlap_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_whole_alias_reversed"
+path = "runtime_call_whole_alias_reversed"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_whole_entry_roles"
+path = "runtime_call_whole_entry_roles"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_whole_acquire_live_observer"
+path = "runtime_call_whole_acquire_live_observer"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_whole_acquire_after_last_read"
+path = "runtime_call_whole_acquire_after_last_read"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_whole_observer_after_dispatch_rejected"
+path = "runtime_call_whole_observer_after_dispatch_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_whole_then_plain_rejected"
+path = "runtime_call_whole_then_plain_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_whole_abort_rejected"
+path = "runtime_call_whole_abort_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_projected_abort_rejected"
+path = "runtime_call_projected_abort_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_shared_abort_rejected"
+path = "runtime_call_shared_abort_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_abandon_outer"
+path = "runtime_call_abandon_outer"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_abandon_private_lane"
+path = "runtime_call_abandon_private_lane"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_abandon_whole_after_read"
+path = "runtime_call_abandon_whole_after_read"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_receive_after_release"
+path = "runtime_call_receive_after_release"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_whole_then_copy"
+path = "runtime_call_whole_then_copy"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_copy_operands_follow_authored_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_projected_then_copy_rejected"
+path = "runtime_call_projected_then_copy_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_copy_operands_follow_authored_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_projected_then_copy_explicit_rejected"
+path = "runtime_call_projected_then_copy_explicit_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_copy_operands_follow_authored_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_copy_then_whole"
+path = "runtime_call_copy_then_whole"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_copy_operands_follow_authored_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_copy_then_whole_positional"
+path = "runtime_call_copy_then_whole_positional"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_copy_operands_follow_authored_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_pure_early_with_prelude"
+path = "runtime_call_pure_early_with_prelude"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_copy_operands_follow_authored_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_pure_late_comparison_rejected"
+path = "runtime_call_pure_late_comparison_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_copy_operands_follow_authored_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_pure_late_with_prelude_rejected"
+path = "runtime_call_pure_late_with_prelude_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_copy_operands_follow_authored_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_pure_read_before_abandon_rejected"
+path = "runtime_call_pure_read_before_abandon_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.call_copy_operands_follow_authored_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_pure_read_disjoint_before_abandon"
+path = "runtime_call_pure_read_disjoint_before_abandon"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_copy_operands_follow_authored_order"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_never_call_rejected"
+path = "runtime_call_never_call_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.never_return_contract"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_never_disjoint"
+path = "runtime_call_never_disjoint"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.never_return_contract"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_scalar_after_store"
+path = "runtime_capture_scalar_after_store"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_respects_direct_place_access"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_scalar_after_store_explicit"
+path = "runtime_capture_scalar_after_store_explicit"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_respects_direct_place_access"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_named_sibling_read"
+path = "runtime_capture_named_sibling_read"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_respects_direct_place_access"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_named_sibling_read_explicit"
+path = "runtime_capture_named_sibling_read_explicit"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_respects_direct_place_access"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_stability_forwarded_rejected"
+path = "runtime_capture_stability_forwarded_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_stability_forwarded_explicit_rejected"
+path = "runtime_capture_stability_forwarded_explicit_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_stability_nested_lookup_rejected"
+path = "runtime_capture_stability_nested_lookup_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_stability_nested_lookup_explicit_rejected"
+path = "runtime_capture_stability_nested_lookup_explicit_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_stability_assigned_alias_rejected"
+path = "runtime_capture_stability_assigned_alias_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_stability_assigned_alias_explicit_rejected"
+path = "runtime_capture_stability_assigned_alias_explicit_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_stability_overwritten_slot"
+path = "runtime_capture_stability_overwritten_slot"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_stability_overwritten_slot_explicit"
+path = "runtime_capture_stability_overwritten_slot_explicit"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_aggregate_item_live_explicit_rejected"
+path = "runtime_capture_aggregate_item_live_explicit_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_aggregate_item_after_score_replace_explicit_rejected"
+path = "runtime_capture_aggregate_item_after_score_replace_explicit_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_aggregate_count_only_explicit"
+path = "runtime_capture_aggregate_count_only_explicit"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_aggregate_replace_field_explicit"
+path = "runtime_capture_aggregate_replace_field_explicit"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_jump_carrier_rejected"
+path = "runtime_capture_jump_carrier_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_jump_carrier_explicit_rejected"
+path = "runtime_capture_jump_carrier_explicit_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_jump_carrier_unused"
+path = "runtime_capture_jump_carrier_unused"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_activation_lookup_carried_rejected"
+path = "runtime_capture_activation_lookup_carried_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_activation_lookup_completed"
+path = "runtime_capture_activation_lookup_completed"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_lookup_carried_in_generic_wrapper_rejected"
+path = "runtime_capture_lookup_carried_in_generic_wrapper_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.functions.capture_preserves_lookup_stability"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_rebound_rejected"
+path = "runtime_capture_rebound_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.bindings.mutable_projected_alias_rebound_holder_while_writer_live"
+role = "boundary"
+
+[[case]]
+id = "runtime_capture_rebound_end"
+path = "runtime_capture_rebound_end"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.bindings.mutable_projected_alias_rebound_holder_while_writer_live"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_shared_sibling_place_operand"
+path = "runtime_call_shared_sibling_place_operand"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.borrows.sibling_projection_call_operands_are_disjoint"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_typed_retained_result_loop"
+path = "runtime_call_typed_retained_result_loop"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.borrows.call_results_retain_typed_field_provenance"
+role = "primary"
+
+[[case]]
+id = "runtime_call_typed_retained_result_permission_rejected"
+path = "runtime_call_typed_retained_result_permission_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.borrows.call_results_retain_typed_field_provenance"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_fresh_result_loop"
+path = "runtime_call_fresh_result_loop"
+tags = ["integration", "functions", "borrows", "control-flow", "runtime"]
+contract = "language.borrows.call_results_retain_typed_field_provenance"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_fresh_result_loop_rejected"
+path = "runtime_call_fresh_result_loop_rejected"
+tags = ["integration", "functions", "borrows", "control-flow", "diagnostics"]
+contract = "language.borrows.call_results_retain_typed_field_provenance"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_opaque_option_retained_result_rejected"
+path = "runtime_call_opaque_option_retained_result_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.borrows.opaque_call_results_retain_possible_option_payloads"
+role = "primary"
+
+[[case]]
+id = "runtime_call_opaque_option_fresh_result"
+path = "runtime_call_opaque_option_fresh_result"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.borrows.opaque_call_results_retain_possible_option_payloads"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_opaque_projected_store_result_rejected"
+path = "runtime_call_opaque_projected_store_result_rejected"
+tags = ["integration", "functions", "borrows", "diagnostics"]
+contract = "language.borrows.opaque_call_results_retain_projected_stores"
+role = "primary"
+
+[[case]]
+id = "borrow_aggregate_item_live"
+path = "borrow_aggregate_item_live"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.aggregate_field_retains_receiver_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_aggregate_count_only"
+path = "borrow_aggregate_count_only"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.aggregate_sibling_read_ignores_receiver_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_aggregate_replace_field"
+path = "borrow_aggregate_replace_field"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.aggregate_field_replacement_ends_receiver_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_aggregate_item_after_score_replace"
+path = "borrow_aggregate_item_after_score_replace"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.aggregate_field_retains_replaced_source_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_aggregate_count_after_score_replace"
+path = "borrow_aggregate_count_after_score_replace"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.aggregate_sibling_and_replaced_source_ignore_old_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_nested_lookup_live"
+path = "borrow_nested_lookup_live"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.nested_lookup_retains_outer_receiver_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_nested_lookup_last_use"
+path = "borrow_nested_lookup_last_use"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.nested_lookup_final_use_allows_outer_receiver_mutation"
+role = "primary"
+
+[[case]]
+id = "borrow_identity_lookup_live"
+path = "borrow_identity_lookup_live"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.identity_result_retains_lookup_receiver_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_identity_lookup_last_use"
+path = "borrow_identity_lookup_last_use"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.unused_identity_result_allows_receiver_mutation"
+role = "primary"
+
+[[case]]
+id = "borrow_write_through_lookup_live"
+path = "borrow_write_through_lookup_live"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.alias_store_retains_lookup_receiver_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_write_through_lookup_last_use"
+path = "borrow_write_through_lookup_last_use"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.stored_lookup_final_use_allows_receiver_mutation"
+role = "primary"
+
+[[case]]
+id = "borrow_lookup_read_before_replace"
+path = "borrow_lookup_read_before_replace"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.lookup_read_before_replacement_keeps_dependency_live"
+role = "primary"
+
+[[case]]
+id = "borrow_lookup_replace_before_read"
+path = "borrow_lookup_replace_before_read"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.lookup_replacement_before_read_ends_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_lookup_via_writer"
+path = "borrow_lookup_via_writer"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.lookup_and_read_through_live_writer"
+role = "primary"
+
+[[case]]
+id = "borrow_lookup_via_writer_parent_read"
+path = "borrow_lookup_via_writer_parent_read"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.lookup_writer_blocks_parent_read"
+role = "primary"
+
+[[case]]
+id = "borrow_scalar_sibling_alias_write"
+path = "borrow_scalar_sibling_alias_write"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.exclusive_aliases_to_disjoint_scalar_fields"
+role = "primary"
+
+[[case]]
+id = "borrow_scalar_same_cell_alias_write"
+path = "borrow_scalar_same_cell_alias_write"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.exclusive_aliases_conflict_on_same_scalar_field"
+role = "primary"
+
+[[case]]
+id = "borrow_scalar_sibling_shared_read"
+path = "borrow_scalar_sibling_shared_read"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.exclusive_scalar_field_alias_allows_sibling_read"
+role = "primary"
+
+[[case]]
+id = "borrow_scalar_same_cell_shared_read"
+path = "borrow_scalar_same_cell_shared_read"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.exclusive_scalar_field_alias_blocks_same_field_read"
+role = "primary"
+
+[[case]]
+id = "borrow_heap_sibling_push"
+path = "borrow_heap_sibling_push"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.disjoint_heap_children_allow_sibling_mutation"
+role = "primary"
+
+[[case]]
+id = "borrow_heap_shared_child_push"
+path = "borrow_heap_shared_child_push"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.shared_heap_children_conflict_on_mutation"
+role = "primary"
+
+[[case]]
+id = "borrow_branch_holders_disjoint"
+path = "borrow_branch_holders_disjoint"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.disjoint_heap_children_across_all_branch_alternatives"
+role = "primary"
+
+[[case]]
+id = "borrow_branch_holder_shared_child"
+path = "borrow_branch_holder_shared_child"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.shared_heap_child_in_one_branch_conflicts_on_mutation"
+role = "primary"
+
+[[case]]
+id = "borrow_rebound_holder_writer_live"
+path = "borrow_rebound_holder_writer_live"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.fresh_holder_read_disjoint_from_live_old_field_alias"
+role = "primary"
+
+[[case]]
+id = "borrow_rebound_holder_writer_done"
+path = "borrow_rebound_holder_writer_done"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.fresh_holder_read_after_old_field_alias_final_use"
+role = "primary"
+
+[[case]]
+id = "borrow_whole_slot_replace_live_alias"
+path = "borrow_whole_slot_replace_live_alias"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.whole_slot_replacement_conflicts_with_live_writer"
+role = "primary"
+
+[[case]]
+id = "borrow_whole_slot_replace_through_alias"
+path = "borrow_whole_slot_replace_through_alias"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.whole_slot_replacement_through_writer_updates_value"
+role = "primary"
+
+[[case]]
+id = "borrow_whole_slot_replace_copied_control"
+path = "borrow_whole_slot_replace_copied_control"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.whole_slot_replacement_does_not_affect_copy"
+role = "primary"
+
+[[case]]
+id = "borrow_whole_slot_retarget_then_replace"
+path = "borrow_whole_slot_retarget_then_replace"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.independent_slot_retargets_before_write_through"
+role = "primary"
+
+[[case]]
+id = "borrow_whole_alias_assign_then_replace"
+path = "borrow_whole_alias_assign_then_replace"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.whole_alias_assignment_keeps_original_referent"
+role = "primary"
+
+[[case]]
+id = "borrow_map_scalar_lookup_last_use"
+path = "borrow_map_scalar_lookup_last_use"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.scalar_lookup_final_use_allows_map_mutation"
+role = "primary"
+
+[[case]]
+id = "borrow_call_clear_effect_live"
+path = "borrow_call_clear_effect_live"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_clear_effect_conflicts_with_live_lookup"
+role = "primary"
+
+[[case]]
+id = "borrow_call_mutable_actual_observes"
+path = "borrow_call_mutable_actual_observes"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.mutable_actual_observes_live_lookup_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_member_forward_remove_live"
+path = "borrow_member_forward_remove_live"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.remove_observes_stored_lookup_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_call_scalar_field"
+path = "borrow_call_scalar_field"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_result_field_retains_scalar_lookup_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_call_scalar_store"
+path = "borrow_call_scalar_store"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_store_retains_scalar_lookup_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_pack_then_extract"
+path = "borrow_pack_then_extract"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.successive_calls_retain_scalar_lookup_dependency"
+role = "primary"
+
+[[case]]
+id = "borrow_loop_holder_dies"
+path = "borrow_loop_holder_dies"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.loop_local_constructor_holder_expires"
+role = "primary"
+
+[[case]]
+id = "borrow_loop_backedge_holder_rejected"
+path = "borrow_loop_backedge_holder_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.constructor_holder_survives_loop_backedge"
+role = "primary"
+
+[[case]]
+id = "borrow_inline_ctor_branch_rejected"
+path = "borrow_inline_ctor_branch_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.inline_constructor_child_survives_branch_scope"
+role = "primary"
+
+[[case]]
+id = "borrow_lexical_dynamic_rejected"
+path = "borrow_lexical_dynamic_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.dynamic_child_survives_writer_scope"
+role = "primary"
+
+[[case]]
+id = "borrow_root_alias_entry_retarget_rejected"
+path = "borrow_root_alias_entry_retarget_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.alias_entry_retarget_preserves_live_alias_conflict"
+role = "primary"
+
+[[case]]
+id = "borrow_projected_alias_entry_retarget_rejected"
+path = "borrow_projected_alias_entry_retarget_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.alias_entry_retarget_preserves_live_alias_conflict"
+role = "boundary"
+
+[[case]]
+id = "borrow_forwarded_alias_entry_retarget_rejected"
+path = "borrow_forwarded_alias_entry_retarget_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.alias_entry_retarget_preserves_live_alias_conflict"
+role = "boundary"
+
+[[case]]
+id = "borrow_generated_alias_entry_retarget_rejected"
+path = "borrow_generated_alias_entry_retarget_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.alias_entry_retarget_preserves_live_alias_conflict"
+role = "boundary"
+
+[[case]]
+id = "borrow_root_alias_entry_call_retarget_rejected"
+path = "borrow_root_alias_entry_call_retarget_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.alias_entry_retarget_preserves_live_alias_conflict"
+role = "boundary"
+
+[[case]]
+id = "borrow_projected_alias_entry_call_retarget_rejected"
+path = "borrow_projected_alias_entry_call_retarget_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.alias_entry_retarget_preserves_live_alias_conflict"
+role = "boundary"
+
+[[case]]
+id = "borrow_generated_alias_entry_call_retarget_rejected"
+path = "borrow_generated_alias_entry_call_retarget_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.alias_entry_retarget_preserves_live_alias_conflict"
+role = "boundary"
+
+[[case]]
+id = "borrow_option_tag_match_alias_entry_accepted"
+path = "borrow_option_tag_match_alias_entry_accepted"
+tags = ["integration", "language", "borrows", "optionals", "match", "js-backend"]
+contract = "language.borrows.option_match_distinguishes_tag_and_payload_access"
+role = "primary"
+
+[[case]]
+id = "borrow_option_payload_match_alias_entry_rejected"
+path = "borrow_option_payload_match_alias_entry_rejected"
+tags = ["integration", "language", "borrows", "optionals", "match", "diagnostics", "js-backend"]
+contract = "language.borrows.option_match_distinguishes_tag_and_payload_access"
+role = "boundary"
+
+[[case]]
+id = "borrow_field_update_alias_entry_accepted"
+path = "borrow_field_update_alias_entry_accepted"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.field_update_accepts_root_and_projected_alias_entries"
+role = "primary"
+
+[[case]]
+id = "borrow_call_readonly_child_mutation_rejected"
+path = "borrow_call_readonly_child_mutation_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "primary"
+
+[[case]]
+id = "borrow_call_copied_child_mutation_accepted"
+path = "borrow_call_copied_child_mutation_accepted"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_can_mutate_an_independent_copied_child"
+role = "primary"
+
+[[case]]
+id = "borrow_call_readonly_child_replacement_accepted"
+path = "borrow_call_readonly_child_replacement_accepted"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_can_replace_the_cell_holding_a_read_only_child"
+role = "primary"
+
+[[case]]
+id = "borrow_call_readonly_nested_referent_rejected"
+path = "borrow_call_readonly_nested_referent_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_call_readonly_nested_holder_rejected"
+path = "borrow_call_readonly_nested_holder_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_rejects_replacement_through_nested_read_only_holder"
+role = "primary"
+
+[[case]]
+id = "borrow_call_forwarded_readonly_referent_rejected"
+path = "borrow_call_forwarded_readonly_referent_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_generated_call_readonly_referent_rejected"
+path = "borrow_generated_call_readonly_referent_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_call_retained_shared_formal_rejected"
+path = "borrow_call_retained_shared_formal_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_call_projected_replace_retains_source_rejected"
+path = "borrow_call_projected_replace_retains_source_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_generated_projected_replace_retains_source_rejected"
+path = "borrow_generated_projected_replace_retains_source_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_call_wrapped_readonly_referent_rejected"
+path = "borrow_call_wrapped_readonly_referent_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_call_readonly_payload_replaced_from_formal_accepted"
+path = "borrow_call_readonly_payload_replaced_from_formal_accepted"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_can_replace_the_cell_holding_a_read_only_child"
+role = "boundary"
+
+[[case]]
+id = "borrow_call_readonly_payload_replaced_before_push_accepted"
+path = "borrow_call_readonly_payload_replaced_before_push_accepted"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_can_mutate_a_definite_replacement_for_a_read_only_payload"
+role = "primary"
+
+[[case]]
+id = "borrow_call_nested_writable_holder_replacement_accepted"
+path = "borrow_call_nested_writable_holder_replacement_accepted"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_can_replace_the_cell_holding_a_read_only_child"
+role = "boundary"
+
+[[case]]
+id = "borrow_call_forwarded_readonly_payload_replacement_accepted"
+path = "borrow_call_forwarded_readonly_payload_replacement_accepted"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_can_replace_the_cell_holding_a_read_only_child"
+role = "boundary"
+
+[[case]]
+id = "borrow_call_wrapped_readonly_payload_replacement_accepted"
+path = "borrow_call_wrapped_readonly_payload_replacement_accepted"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_can_replace_the_cell_holding_a_read_only_child"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_copy_local_link"
+path = "borrow_typed_boundary_copy_local_link"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "primary"
+
+[[case]]
+id = "borrow_typed_boundary_swap_mutable_temporary"
+path = "borrow_typed_boundary_swap_mutable_temporary"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_copy_other_formal_link"
+path = "borrow_typed_boundary_copy_other_formal_link"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_copy_own_formal_link"
+path = "borrow_typed_boundary_copy_own_formal_link"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_copy_struct_link"
+path = "borrow_typed_boundary_copy_struct_link"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_copy_generic_link"
+path = "borrow_typed_boundary_copy_generic_link"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_link_read_only_payload_rejected"
+path = "borrow_typed_boundary_link_read_only_payload_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_link_read_only_copy_rejected"
+path = "borrow_typed_boundary_link_read_only_copy_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_two_nested_list_results"
+path = "borrow_typed_boundary_two_nested_list_results"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_keeps_nested_collection_results_in_separate_routes"
+role = "primary"
+
+[[case]]
+id = "borrow_typed_boundary_two_nested_map_results"
+path = "borrow_typed_boundary_two_nested_map_results"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_keeps_nested_collection_results_in_separate_routes"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_two_box_list_results"
+path = "borrow_typed_boundary_two_box_list_results"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_keeps_nested_collection_results_in_separate_routes"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_two_fresh_box_list_results"
+path = "borrow_typed_boundary_two_fresh_box_list_results"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_keeps_nested_collection_results_in_separate_routes"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_two_generated_box_list_results"
+path = "borrow_typed_boundary_two_generated_box_list_results"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_keeps_nested_collection_results_in_separate_routes"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_two_generated_box_list_results_rejected"
+path = "borrow_typed_boundary_two_generated_box_list_results_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_keeps_nested_collection_results_in_separate_routes"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_readonly_collection_rejected"
+path = "borrow_entry_sibling_readonly_collection_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_readonly_scalar_rejected"
+path = "borrow_entry_sibling_readonly_scalar_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_rejects_replacement_through_nested_read_only_holder"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_scalar_write_rejected"
+path = "borrow_entry_sibling_scalar_write_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.exclusive_aliases_conflict_on_same_scalar_field"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_collection_push_rejected"
+path = "borrow_entry_sibling_collection_push_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.shared_heap_children_conflict_on_mutation"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_map_remove_rejected"
+path = "borrow_entry_sibling_map_remove_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "hashmaps", "js-backend"]
+contract = "language.maps.remove_blocks_live_lookup_on_success"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_shared_formal_copy_rejected"
+path = "borrow_entry_sibling_shared_formal_copy_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.memory.copy_preserves_internal_sharing"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_return_loan_rejected"
+path = "borrow_entry_sibling_return_loan_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.memory.stored_field_preserves_overlapping_allocation"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_generated_readonly_rejected"
+path = "borrow_entry_sibling_generated_readonly_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "generics", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_forwarded_readonly_rejected"
+path = "borrow_entry_sibling_forwarded_readonly_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_generated_return_loan_rejected"
+path = "borrow_entry_sibling_generated_return_loan_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "generics", "js-backend"]
+contract = "language.memory.stored_field_preserves_overlapping_allocation"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_imported_return_loan_rejected"
+path = "borrow_entry_sibling_imported_return_loan_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "dependencies", "js-backend"]
+contract = "language.memory.stored_field_preserves_overlapping_allocation"
+role = "boundary"
+
+[[case]]
+id = "borrow_local_sibling_readonly_collection_rejected"
+path = "borrow_local_sibling_readonly_collection_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.bindings.mutable_update_alias_immutable_referent_rejected"
+role = "boundary"
+
+[[case]]
+id = "borrow_local_sibling_copy_rejected"
+path = "borrow_local_sibling_copy_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.memory.copy_preserves_internal_sharing"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_distinct_return_loan_allowed"
+path = "borrow_entry_sibling_distinct_return_loan_allowed"
+tags = ["integration", "language", "borrows", "runtime", "functions", "js-backend"]
+contract = "language.memory.stored_field_preserves_overlapping_allocation"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_fresh_child_push_allowed"
+path = "borrow_entry_sibling_fresh_child_push_allowed"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.disjoint_heap_children_allow_sibling_mutation"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_readonly_shared_relay_allowed"
+path = "borrow_entry_readonly_shared_relay_allowed"
+tags = ["integration", "language", "borrows", "runtime", "functions", "generics", "js-backend"]
+contract = "language.borrows.mutable_operands_can_retain_read_only_shared_contents"
+role = "primary"
+
+[[case]]
+id = "borrow_entry_readonly_shared_holders_allowed"
+path = "borrow_entry_readonly_shared_holders_allowed"
+tags = ["integration", "language", "borrows", "runtime", "functions", "generics", "js-backend"]
+contract = "language.borrows.mutable_operands_can_retain_read_only_shared_contents"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_projected_write_requirement_distinct_allowed"
+path = "borrow_entry_projected_write_requirement_distinct_allowed"
+tags = ["integration", "language", "borrows", "runtime", "functions", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_deep_holder_loan_rejected"
+path = "borrow_entry_sibling_deep_holder_loan_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.borrows.shared_heap_children_conflict_on_mutation"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_projected_write_requirement_shared_rejected"
+path = "borrow_entry_projected_write_requirement_shared_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_retained_implicit_slot_shared_holder_rejected"
+path = "borrow_retained_implicit_slot_shared_holder_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_preserves_sharing_with_a_retained_implicit_slot"
+role = "primary"
+
+[[case]]
+id = "borrow_retained_implicit_slot_shared_holder_reverse_rejected"
+path = "borrow_retained_implicit_slot_shared_holder_reverse_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_preserves_sharing_with_a_retained_implicit_slot"
+role = "boundary"
+
+[[case]]
+id = "borrow_retained_implicit_slot_shared_struct_rejected"
+path = "borrow_retained_implicit_slot_shared_struct_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_preserves_sharing_with_a_retained_implicit_slot"
+role = "boundary"
+
+[[case]]
+id = "borrow_retained_implicit_slot_copied_holder_allowed"
+path = "borrow_retained_implicit_slot_copied_holder_allowed"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_sharing_with_a_retained_implicit_slot"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_exclusive_operands_rejected"
+path = "borrow_entry_sibling_exclusive_operands_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.bindings.multiple_mutable_borrows_rejected"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_exclusive_invoke_rejected"
+path = "borrow_entry_sibling_exclusive_invoke_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.bindings.multiple_mutable_borrows_rejected"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_exclusive_staged_rejected"
+path = "borrow_entry_sibling_exclusive_staged_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.bindings.multiple_mutable_borrows_rejected"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_distinct_exclusive_operands_allowed"
+path = "borrow_entry_distinct_exclusive_operands_allowed"
+tags = ["integration", "language", "borrows", "runtime", "functions", "js-backend"]
+contract = "language.borrows.disjoint_heap_children_allow_sibling_mutation"
+role = "boundary"
+
+[[case]]
+id = "runtime_call_slot_field_relay_accepted"
+path = "runtime_call_slot_field_relay_accepted"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.relay_permission_prerequisite_is_conservatively_kept"
+role = "smoke"
+
+[[case]]
+id = "const_receiver_nominal_success"
+path = "const_receiver_nominal_success"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.const_methods_accept_projected_nominal_records_and_choice_receivers"
+role = "primary"
+
+[[case]]
+id = "const_receiver_template_sites"
+path = "const_receiver_template_sites"
+tags = ["integration", "functions", "const", "receivers", "templates"]
+contract = "language.functions.const_method_template_sites_execute_selected_calls_with_independent_attempts"
+role = "primary"
+
+[[case]]
+id = "const_receiver_carried_import_success"
+path = "const_receiver_carried_import_success"
+tags = ["integration", "functions", "const", "receivers", "imports"]
+contract = "language.functions.const_methods_materialise_carried_struct_and_choice_bodies"
+role = "primary"
+
+[[case]]
+id = "const_receiver_mutable_rejected"
+path = "const_receiver_mutable_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_require_shared_receiver"
+role = "primary"
+
+[[case]]
+id = "const_receiver_generic_rejected"
+path = "const_receiver_generic_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_reject_generic_receiver_declarations"
+role = "primary"
+
+[[case]]
+id = "const_receiver_uncalled_runtime_operation_rejected"
+path = "const_receiver_uncalled_runtime_operation_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_check_eligibility_of_uncalled_bodies"
+role = "primary"
+
+[[case]]
+id = "const_receiver_runtime_receiver_rejected"
+path = "const_receiver_runtime_receiver_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_require_a_compile_time_receiver"
+role = "primary"
+
+[[case]]
+id = "const_receiver_runtime_argument_rejected"
+path = "const_receiver_runtime_argument_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_require_a_compile_time_argument"
+role = "primary"
+
+[[case]]
+id = "const_receiver_anonymous_rejected"
+path = "const_receiver_anonymous_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.anonymous_records_cannot_use_nominal_const_methods"
+role = "primary"
+
+[[case]]
+id = "const_receiver_disjoint_argument_success"
+path = "const_receiver_disjoint_argument_success"
+tags = ["integration", "functions", "const", "receivers", "borrowing"]
+contract = "language.functions.const_method_receiver_survives_disjoint_argument_mutation"
+role = "primary"
+
+[[case]]
+id = "const_receiver_stale_after_argument_rejected"
+path = "const_receiver_stale_after_argument_rejected"
+tags = ["integration", "functions", "const", "receivers", "borrowing", "diagnostics"]
+contract = "language.functions.const_methods_revalidate_held_receiver_after_argument_mutation"
+role = "primary"
+
+[[case]]
+id = "const_receiver_named_order_rejected"
+path = "const_receiver_named_order_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_method_arguments_fail_in_authored_order"
+role = "primary"
+
+[[case]]
+id = "const_function_receiver_trait_evidence_rejected"
+path = "const_function_receiver_trait_evidence_rejected"
+tags = ["integration", "functions", "const", "receivers", "traits", "diagnostics"]
+contract = "language.functions.const_methods_cannot_supply_runtime_trait_evidence"
+role = "primary"
+
+[[case]]
+id = "const_receiver_retained_result_rejected"
+path = "const_receiver_retained_result_rejected"
+tags = ["integration", "functions", "const", "receivers", "borrowing", "diagnostics"]
+contract = "language.functions.const_method_return_keeps_receiver_projection_witness"
+role = "primary"
+
+[[case]]
+id = "const_receiver_forward_dependencies"
+path = "const_receiver_forward_dependencies"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.resolved_nominal_methods_order_independent_declarations"
+role = "primary"
+
+[[case]]
+id = "const_receiver_self_cycle"
+path = "const_receiver_self_cycle"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.unused_const_method_cannot_depend_on_itself"
+role = "primary"
+
+[[case]]
+id = "const_receiver_called_cycle"
+path = "const_receiver_called_cycle"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.required_const_methods_report_an_executing_dependency_cycle"
+role = "primary"
+
+[[case]]
+id = "const_receiver_mutual_cycle"
+path = "const_receiver_mutual_cycle"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.unused_const_method_cannot_depend_on_a_recursive_free_call"
+role = "primary"
+
+[[case]]
+id = "const_receiver_private_generic_context"
+path = "const_receiver_private_generic_context"
+tags = ["integration", "functions", "const", "receivers", "generics", "imports"]
+contract = "language.functions.generic_caller_can_use_declaring_private_nominal_const_methods"
+role = "primary"
+
+[[case]]
+id = "const_receiver_same_name_order"
+path = "const_receiver_same_name_order"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.const_initializer_orders_only_the_selected_receiver_method"
+role = "primary"
+
+[[case]]
+id = "const_receiver_initializer_cycle"
+path = "const_receiver_initializer_cycle"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.const_method_and_initializer_share_one_dependency_cycle"
+role = "primary"
+
+[[case]]
+id = "const_receiver_signature_cycle"
+path = "const_receiver_signature_cycle"
+tags = ["integration", "const", "receivers", "functions"]
+contract = "language.functions.const_method_signature_capacity_cannot_depend_on_the_same_call"
+role = "primary"
+
+[[case]]
+id = "const_receiver_provider_private_constant"
+path = "const_receiver_provider_private_constant"
+tags = ["integration", "functions", "const", "receivers", "imports"]
+contract = "language.functions.provider_const_method_receiver_can_read_private_nominal_constants"
+role = "primary"
+
+[[case]]
+id = "borrow_direct_aggregate_readonly_child_rejected"
+path = "borrow_direct_aggregate_readonly_child_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.borrows.direct_aggregate_readonly_child_rejected"
+role = "primary"
+
+[[case]]
+id = "borrow_direct_aggregate_copy_and_replace_allowed"
+path = "borrow_direct_aggregate_copy_and_replace_allowed"
+tags = ["integration", "borrows", "runtime"]
+contract = "language.borrows.direct_aggregate_copy_and_replace_allowed"
 role = "primary"

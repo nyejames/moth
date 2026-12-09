@@ -117,6 +117,7 @@ unit_code! {
         UnneededMutableAccessMarker = 9,
         MutableMarkerOnNonReceiverCall = 10,
         AmbiguousGenericBoundMethod = 11,
+        ConstSignatureDependencyUnresolved = 12,
     }
 }
 

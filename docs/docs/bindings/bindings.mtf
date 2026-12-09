@@ -43,8 +43,49 @@ permitted.
 
 ### Scope
 
-A binding is visible in its scope and child scopes unless a language rule
-creates a narrower visibility boundary.
+An ordinary local binding becomes visible after its initialiser. It is visible
+in the remaining statements of its scope and their child scopes. An earlier
+statement cannot read it, and its own initialiser cannot read it.
 
-Moth does not allow a visible name to be redeclared. See the Shadowing
-section for the exact rule.
+[codeblock, $code "moth":
+    read_later {
+        -> I32
+    :
+        before I32 = count  -- Invalid: count is not visible yet.
+        count I32 = 1
+        return before
+    }
+
+    read_self {
+        -> I32
+    :
+        count I32 = count  -- Invalid: count is not visible in its initialiser.
+        return count
+    }
+]
+
+Numeric inference may use later eligible receivers, but that does not make
+names visible before their declarations. A child binding is unavailable
+outside its child scope, including after a statically selected branch.
+
+Parameters, loop bindings and pattern or handler captures keep the scope-entry
+rules of their defining construct. The ordinary-local initialiser rule does
+not replace those rules.
+
+Moth forbids redeclaring a name that is already visible. File-visible names
+have a separate reservation rule. See @#shadowing (Shadowing) for collisions,
+permitted reuse and file declarations.
+
+### Visibility diagnostics
+
+A rejected read points at the exact name use. When the compiler can identify
+a relevant authored declaration unambiguously, the diagnostic labels it and
+distinguishes a read before declaration, a self-initialiser read and a read
+outside the declaration's scope. It explains where the name becomes available.
+A matching spelling in a sibling scope alone does not justify a declaration
+label.
+
+Repairs should address that cause: declare the value before its use, compute
+the initial value without reading the new binding or keep a child-local use
+inside its scope. An out-of-scope value that must reach the parent needs an
+explicit value-producing construct or an appropriate parent binding.

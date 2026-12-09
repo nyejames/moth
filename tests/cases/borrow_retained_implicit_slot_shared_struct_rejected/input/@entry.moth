@@ -1,0 +1,12 @@
+Cell = |n I32|
+Holder = |c Cell|
+f |b ~Cell, h ~Holder|:
+    t ~= Cell(1)
+    ~h.c = t
+    ~b = t
+;
+p ~= Cell(0)
+h ~= Holder(Cell(0))
+f(~p, ~h)
+~p.n = 5
+io.line([: [h.c.n]])

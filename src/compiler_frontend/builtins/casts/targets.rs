@@ -119,6 +119,9 @@ pub(crate) enum BuiltinCastPolicyId {
     IntToChar,
     StringToBool,
     StringToChar,
+    /// Runtime view of a folded fixed collection's existing storage as a growable collection.
+    /// This policy has no source cast evidence and does not copy the allocation.
+    FoldedCollectionCapacityErasure,
 }
 
 impl BuiltinCastPolicyId {
@@ -131,8 +134,26 @@ impl BuiltinCastPolicyId {
     /// id prevents the constant folder from silently preserving a runtime cast in const-required
     /// contexts.
     pub(crate) fn is_const_foldable(self) -> bool {
-        !matches!(self, Self::StringToError | Self::ErrorToString)
+        !matches!(
+            self,
+            Self::StringToError | Self::ErrorToString | Self::FoldedCollectionCapacityErasure
+        )
     }
+}
+
+/// The only capacity coercion admitted by the folded collection view policy.
+pub(crate) fn is_folded_collection_capacity_erasure(
+    type_environment: &TypeEnvironment,
+    source: TypeId,
+    target: TypeId,
+) -> bool {
+    matches!(
+        (type_environment.collection_shape(source), type_environment.collection_shape(target)),
+        (Some(source), Some(target))
+            if source.fixed_capacity.is_some()
+                && target.fixed_capacity.is_none()
+                && source.element_type == target.element_type
+    )
 }
 
 /// Resolution of an explicit cast target as seen from a receiving-type position.

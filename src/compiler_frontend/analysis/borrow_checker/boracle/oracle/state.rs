@@ -121,7 +121,17 @@ pub(crate) enum CapabilitySource {
     /// A value relationship derived from a source place rather than a direct alias declaration.
     Provenance,
     CallArgument(CallId),
+    CallReservation(CallId),
     Loan(LoanId),
+}
+
+impl CapabilitySource {
+    pub(crate) fn invocation(self) -> Option<CallId> {
+        match self {
+            Self::CallArgument(call) | Self::CallReservation(call) => Some(call),
+            Self::Alias | Self::Provenance | Self::Loan(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +176,20 @@ impl RuntimeCapability {
             end = end.min(explicit_end);
         }
         end
+    }
+
+    pub(crate) fn conflict_end(&self) -> usize {
+        if self.call_effect_index.is_none() && self.source.invocation().is_some()
+            || matches!(self.source, CapabilitySource::CallReservation(_))
+        {
+            // A partially replayed trace can stop at an opaque inner call while an outer
+            // argument is still held. A replacement must not hide its own conflict.
+            return self
+                .call_effect_index
+                .unwrap_or(usize::MAX)
+                .min(self.explicit_end.unwrap_or(usize::MAX));
+        }
+        self.interval_end()
     }
 
     pub(crate) fn target(&self) -> RuntimeAccessTarget {
@@ -687,10 +711,8 @@ impl OracleState {
 
     pub(crate) fn extend_call_capabilities(&mut self, call: CallId, event_index: usize) {
         for capability in self.capabilities.values_mut() {
-            if !matches!(
-                capability.source,
-                CapabilitySource::CallArgument(source_call) if source_call == call
-            ) || capability.call_effect_index.is_some()
+            if capability.source.invocation() != Some(call)
+                || capability.call_effect_index.is_some()
             {
                 continue;
             }

@@ -5,7 +5,6 @@
 //! WHY: keeping this IR explicit lets the experimental Wasm backend validate and debug lowering
 //! separately from binary encoding.
 
-pub(crate) mod debug_dump;
 pub(crate) mod function;
 pub(crate) mod instructions;
 pub(crate) mod linkage;

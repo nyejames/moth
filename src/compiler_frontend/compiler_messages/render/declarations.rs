@@ -363,11 +363,6 @@ pub(crate) fn invalid_declaration_message(
                 "Const function {name_text} cannot declare generic parameters. Use a concrete signature or make it an ordinary function."
             )
         }
-        InvalidDeclarationReason::ConstFunctionCannotBeReceiverMethod => {
-            format!(
-                "Const function {name_text} cannot be a receiver method. Declare it as a free function."
-            )
-        }
         InvalidDeclarationReason::ConstFunctionUnsupportedParameter { parameter_name } => {
             format!(
                 "Const function {name_text} cannot use parameter '{}'. Const parameters must be ordinary immutable values, so remove any mutable marker or Wiring/Route contract.",
@@ -686,8 +681,6 @@ pub(crate) fn render_invalid_receiver_declaration(
     }
 }
 
-/// WHAT: renders a duplicate declaration from its compact facts.
-/// WHY: the record stores the declared name that `duplicate_declaration_message` consumes.
 pub(crate) fn render_duplicate_declaration(
     _diagnostic: &DiagnosticView<'_>,
     facts: &DuplicateDeclarationView,
@@ -737,8 +730,7 @@ pub(crate) fn render_unknown_namespace_member(
     facts: &UnknownNamespaceMemberView,
     context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
-    // Kind and role are stored for structured consumers; the source-visible
-    // message names the member and the exact namespace node.
+    // Tests assert kind and role; the message uses the names.
     let _ = (facts.namespace_kind, facts.member_role);
     let member = context.string_table.resolve(facts.member);
     let namespace = context.string_table.resolve(facts.namespace);

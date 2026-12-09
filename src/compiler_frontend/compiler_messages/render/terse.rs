@@ -14,8 +14,7 @@ use crate::compiler_frontend::compiler_messages::render::infrastructure::{
 };
 use crate::compiler_frontend::compiler_messages::render::subject::DiagnosticSubject;
 use crate::compiler_frontend::compiler_messages::render::{
-    DiagnosticRenderContext, display_column_number, display_line_number,
-    relative_display_path_from_root, terse_diagnostic_message,
+    DiagnosticRenderContext, relative_display_path_from_root, terse_diagnostic_message,
 };
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use std::fmt::Write;
@@ -109,9 +108,8 @@ pub(crate) fn format_terse_diagnostic_view(
                 position.path.as_path(),
                 &std::env::current_dir().unwrap_or_default(),
             );
-            let line = display_line_number(i32::try_from(position.start.line).unwrap_or(i32::MAX));
-            let column =
-                display_column_number(i32::try_from(position.start.column).unwrap_or(i32::MAX));
+            let line = position.display_line();
+            let column = position.display_column();
             (display_path, format!("{line}:{column}"))
         }
         None => (String::new(), String::new()),

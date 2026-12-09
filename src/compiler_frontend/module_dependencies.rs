@@ -127,6 +127,7 @@ impl ContentSourceTargets {
 /// Tracks which modules are temporarily marked (in the current DFS stack)
 /// and which have been permanently visited.
 struct DependencyTracker {
+    ordered_dependencies: Option<FxHashMap<PathId, Vec<PathId>>>,
     temp_mark: FxHashSet<PathId>,
     visited: FxHashSet<PathId>,
     stack: Vec<PathId>,
@@ -135,6 +136,7 @@ struct DependencyTracker {
 impl DependencyTracker {
     fn new(capacity: usize) -> Self {
         DependencyTracker {
+            ordered_dependencies: None,
             temp_mark: FxHashSet::with_capacity_and_hasher(capacity, Default::default()),
             visited: FxHashSet::with_capacity_and_hasher(capacity, Default::default()),
             stack: Vec::with_capacity(capacity),
@@ -542,6 +544,15 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
         let mut diagnostic_bag = DiagnosticBag::new();
         // Resolve retained hints and topologically sort the resulting dependency edges.
         let mut tracker = DependencyTracker::new(graph.len());
+        // Stage 4 can discover additional exact dependencies when a typed postfix call
+        // selects a local const method. Retain the concrete Stage 3 prerequisites for
+        // those modules so the declaration walker can prepare a newly demanded target.
+        if module_symbols.receiver_method_paths.iter().any(|path| {
+            graph.header_for_path(path).is_some_and(|header| matches!(&header.kind, HeaderKind::Function { signature, .. }
+                if signature.evaluation == crate::compiler_frontend::datatypes::CallableEvaluation::Const))
+        }) {
+            tracker.ordered_dependencies = Some(FxHashMap::default());
+        }
         let mut sorted: Vec<Header> = Vec::with_capacity(graph.len());
 
         for path in graph.ordered_paths() {
@@ -578,6 +589,7 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
             return Err(PreparedFailure::Diagnosed(batch));
         }
 
+        module_symbols.const_method_ordering_dependencies = tracker.ordered_dependencies;
         (sorted, tracker.visit_count)
     };
 
@@ -588,9 +600,7 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
     // Build the complete sorted declaration placeholder list from the topologically
     // ordered headers and append builtins.
     // WHY: declarations must be in sorted order so AST passes see dependencies before dependents.
-    module_symbols
-        .build_sorted_declarations(&sorted)
-        .map_err(PreparedFailure::from)?;
+    module_symbols.build_sorted_declarations(&sorted);
 
     add_frontend_counter(
         FrontendCounter::DependencyHeaderCount,
@@ -687,6 +697,16 @@ fn visit_node(
         // Executable body references are excluded.
         let dependency_edges =
             graph.sorted_dependency_edges_for_header(header, string_table, path_fork);
+        if let Some(dependencies) = &mut tracker.ordered_dependencies {
+            let local: Vec<_> = dependency_edges
+                .iter()
+                .filter(|edge| matches!(edge.kind, DependencyEdgeKind::GraphHeader))
+                .filter_map(|edge| edge.resolved_path)
+                .collect();
+            if !local.is_empty() {
+                dependencies.insert(resolved_path, local);
+            }
+        }
         tracker.enter(resolved_path);
         for edge in dependency_edges {
             if let Err(error) =

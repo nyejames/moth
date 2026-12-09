@@ -8,6 +8,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_eval::{
     ConstantFoldError, ConstantValueFold, FoldRequirement, FoldServices, fold_value_with_constants,
 };
@@ -20,6 +21,7 @@ use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::TemplateConstValueKind;
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrStore, TemplatePreparationMode, TemplateTirPhase, TirView, prepare_tir_view,
+    prepare_tir_view_with_source_scope,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
@@ -264,6 +266,19 @@ impl<'a> ConstValueResolver<'a> {
     }
 }
 
+/// Required argument classification can see source calls retained for scheduling. Other
+/// consumers classify already completed values with their package registry.
+pub(crate) enum ConstTemplateScope<'a> {
+    Value(Option<&'a ExternalPackageRegistry>),
+    Required(&'a ScopeContext),
+}
+
+impl<'a> From<Option<&'a ExternalPackageRegistry>> for ConstTemplateScope<'a> {
+    fn from(registry: Option<&'a ExternalPackageRegistry>) -> Self {
+        Self::Value(registry)
+    }
+}
+
 /// Classifies one template through its module-local effective TIR view.
 ///
 /// WHAT: validates the module-local reference, phase and overlay identity before
@@ -271,12 +286,12 @@ impl<'a> ConstValueResolver<'a> {
 /// WHY: AST const consumers run after composition, so missing or pre-Composed
 ///      identity is a broken phase invariant rather than permission to recover
 ///      semantics outside the exact module-local view.
-pub(crate) fn classify_template_from_effective_tir(
+pub(crate) fn classify_template_from_effective_tir<'a>(
     template: &Template,
     store: &Rc<RefCell<TemplateIrStore>>,
     expression_builder: &AstExpressionBuilder,
     const_values: &ConstValueStore,
-    external_package_registry: Option<&ExternalPackageRegistry>,
+    scope: impl Into<ConstTemplateScope<'a>>,
 ) -> Result<TemplateConstValueKind, TemplateError> {
     let reference = &template.tir_reference;
     let store = store.borrow();
@@ -287,12 +302,21 @@ pub(crate) fn classify_template_from_effective_tir(
         TemplateTirPhase::Composed,
         reference.context,
     )?;
-    let preparation = prepare_tir_view(
-        &view,
-        expression_builder,
-        const_values,
-        TemplatePreparationMode::Value,
-        external_package_registry,
-    )?;
+    let preparation = match scope.into() {
+        ConstTemplateScope::Value(registry) => prepare_tir_view(
+            &view,
+            expression_builder,
+            const_values,
+            TemplatePreparationMode::Value,
+            registry,
+        )?,
+        ConstTemplateScope::Required(scope) => prepare_tir_view_with_source_scope(
+            &view,
+            expression_builder,
+            const_values,
+            TemplatePreparationMode::ConstRequired,
+            scope,
+        )?,
+    };
     Ok(preparation.facts.final_value_kind)
 }

@@ -94,8 +94,6 @@ pub(crate) fn invalid_control_flow_statement_message(
     }
 }
 
-/// WHAT: renders an invalid control-flow statement from its compact reason code.
-/// WHY: the compact view carries the reason `invalid_control_flow_statement_message` consumes.
 pub(crate) fn render_invalid_control_flow_statement(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidControlFlowStatementView,
@@ -502,8 +500,6 @@ pub(crate) fn non_exhaustive_match_message(
     }
 }
 
-/// WHAT: renders an unreachable match arm from its compact record, which carries no facts.
-/// WHY: the message is fixed, so the record stores nothing beyond its family.
 pub(crate) fn render_unreachable_match_arm(
     _diagnostic: &DiagnosticView<'_>,
     _facts: &UnreachableMatchArmView,

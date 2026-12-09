@@ -10,6 +10,7 @@
 use super::*;
 use crate::builder_surface::external_import_providers::provider::ResolvedExternalImport;
 use crate::builder_surface::external_import_providers::provider_sources::ProviderSourceRegistrar;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::builder_surface::package_metadata::PackageSetMembership;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{imports, project_config};
@@ -27,6 +28,7 @@ use crate::compiler_frontend::utilities::portable_path_display::portable_path_te
 
 pub(super) struct ProviderBackedImportRequest<'a> {
     pub(super) consumer_canonical_path: &'a Path,
+    pub(super) source_owner: ExternalImportSourceOwner<'a>,
     pub(super) import_path: PathId,
     pub(super) source_span: Option<SourceSpan>,
     pub(super) prefix_path: PathId,
@@ -59,6 +61,7 @@ pub(super) fn resolve_provider_backed_import(
 
     let ProviderBackedImportRequest {
         consumer_canonical_path,
+        source_owner,
         import_path,
         source_span,
         prefix_path: _,
@@ -70,70 +73,6 @@ pub(super) fn resolve_provider_backed_import(
         provider_sources,
     } = request;
 
-    invoke_provider_and_record_resolution(
-        canonical_source_path,
-        consumer_canonical_path,
-        import_path,
-        source_span,
-        raw_prefix,
-        provider,
-        project_path_resolver,
-        package_set_membership,
-        path_fork,
-        provider_sources,
-        external_imports,
-        string_table,
-    )
-}
-
-/// Resolve a single-file provider import target through the filesystem.
-///
-/// WHAT: the single-file synthetic-module mode retains its filesystem-backed provider
-/// resolution, canonicalizing the normalized candidate and checking the module boundary from
-/// the resolver's root tables. This is deliberately separate from the directory index path.
-fn resolve_provider_target_via_filesystem(
-    request: &ProviderBackedImportRequest<'_>,
-    string_table: &StringTable,
-) -> Result<PathBuf, SourceDiscoveryError> {
-    let canonical_source_path = resolve_provider_prefix_to_canonical_path(
-        request.prefix_path,
-        request.source_span,
-        request.path_fork,
-        request.consumer_canonical_path,
-        request.project_path_resolver,
-        string_table,
-    )?;
-
-    // Enforce module/package boundaries for provider-backed imports.
-    check_provider_dependency_module_boundary(
-        request.consumer_canonical_path,
-        &canonical_source_path,
-        request.import_path,
-        request.source_span,
-        request.project_path_resolver,
-    )?;
-
-    Ok(canonical_source_path)
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "provider invocation keeps canonical and consumer paths, import identity, prefix, provider trait object, resolver, and mutable path/external-import/string state as separate borrows"
-)]
-fn invoke_provider_and_record_resolution(
-    canonical_source_path: PathBuf,
-    consumer_canonical_path: &Path,
-    import_path: PathId,
-    source_span: Option<SourceSpan>,
-    raw_prefix: &str,
-    provider: &std::sync::Arc<dyn ExternalImportProvider>,
-    project_path_resolver: &ProjectPathResolver,
-    package_set_membership: PackageSetMembership,
-    path_fork: &mut PathInternerFork,
-    provider_sources: &mut dyn ProviderSourceRegistrar,
-    external_imports: &mut ExternalImportDiscoveryState<'_>,
-    string_table: &mut StringTable,
-) -> Result<(), SourceDiscoveryError> {
     let cache_key = ExternalImportCacheKey {
         canonical_source_path: canonical_source_path.clone(),
         provider_kind: provider.kind(),
@@ -149,11 +88,12 @@ fn invoke_provider_and_record_resolution(
         None => None,
     };
     if let Some(cached) = cached {
-        let source_file_logical =
-            source_file_logical_path(consumer_canonical_path, project_path_resolver)?;
-        external_imports
-            .resolution_table
-            .insert(source_file_logical, raw_prefix, cached);
+        external_imports.resolution_table.insert(
+            source_owner,
+            consumer_canonical_path,
+            raw_prefix,
+            cached,
+        );
         return Ok(());
     }
 
@@ -194,14 +134,45 @@ fn invoke_provider_and_record_resolution(
         merge_runtime_asset_membership(&mut resolved, package_set_membership);
         external_imports.cache.insert(cache_key, resolved.clone());
 
-        let source_file_logical =
-            source_file_logical_path(consumer_canonical_path, project_path_resolver)?;
-        external_imports
-            .resolution_table
-            .insert(source_file_logical, raw_prefix, resolved);
+        external_imports.resolution_table.insert(
+            source_owner,
+            consumer_canonical_path,
+            raw_prefix,
+            resolved,
+        );
     }
 
     Ok(())
+}
+
+/// Resolve a single-file provider import target through the filesystem.
+///
+/// WHAT: the single-file synthetic-module mode retains its filesystem-backed provider
+/// resolution, canonicalizing the normalized candidate and checking the module boundary from
+/// the resolver's root tables. This is deliberately separate from the directory index path.
+fn resolve_provider_target_via_filesystem(
+    request: &ProviderBackedImportRequest<'_>,
+    string_table: &StringTable,
+) -> Result<PathBuf, SourceDiscoveryError> {
+    let canonical_source_path = resolve_provider_prefix_to_canonical_path(
+        request.prefix_path,
+        request.source_span,
+        request.path_fork,
+        request.consumer_canonical_path,
+        request.project_path_resolver,
+        string_table,
+    )?;
+
+    // Enforce module/package boundaries for provider-backed imports.
+    check_provider_dependency_module_boundary(
+        request.consumer_canonical_path,
+        &canonical_source_path,
+        request.import_path,
+        request.source_span,
+        request.project_path_resolver,
+    )?;
+
+    Ok(canonical_source_path)
 }
 
 /// Merge incoming boundary membership into one resolved runtime asset.
@@ -285,33 +256,6 @@ fn resolve_provider_prefix_to_canonical_path(
         .map_err(SourceDiscoveryError::from)?;
 
     Ok(canonical)
-}
-
-/// Derives the portable logical path for a canonical source file.
-///
-/// WHY: the key must match the component-joined spelling the compiler renders for the same
-/// consumer source. Replacing every `\` in the whole string would reinterpret a literal backslash
-/// in a Unix filename as a separator and could bind the import to another file's resolutions.
-fn source_file_logical_path(
-    canonical_file: &Path,
-    project_path_resolver: &ProjectPathResolver,
-) -> Result<String, SourceDiscoveryError> {
-    let logical = project_path_resolver
-        .logical_path_for_canonical_file(canonical_file)
-        .map_err(SourceDiscoveryError::from)?;
-    let mut logical_text = String::with_capacity(logical.as_os_str().len());
-    for (index, component) in logical.components().enumerate() {
-        if index > 0 {
-            logical_text.push('/');
-        }
-        let component_text = component.as_os_str().to_str().ok_or_else(|| {
-            SourceDiscoveryError::from(InfrastructureFailure::filesystem(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, &logical, format!(
-                "Source file logical path {logical:?} contains a non-UTF-8 component; Moth identity requires UTF-8 paths."
-            )))
-        })?;
-        logical_text.push_str(component_text);
-    }
-    Ok(logical_text)
 }
 
 // -------------------------

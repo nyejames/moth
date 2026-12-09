@@ -687,7 +687,6 @@ define_stable_reason_keys! {
         &InvalidDeclarationCode::TraitIncompatibilitySemicolon => "invalid_declaration.trait_incompatibility_semicolon",
         &InvalidDeclarationCode::MissingInitializerExpression => "invalid_declaration.missing_initializer_expression",
         &InvalidDeclarationCode::ConstFunctionCannotBeGeneric => "invalid_declaration.const_function_cannot_be_generic",
-        &InvalidDeclarationCode::ConstFunctionCannotBeReceiverMethod => "invalid_declaration.const_function_cannot_be_receiver_method",
         &InvalidDeclarationCode::ConstFunctionUnsupportedParameter => "invalid_declaration.const_function_unsupported_parameter",
         &InvalidDeclarationCode::ConstFunctionCannotReturnError => "invalid_declaration.const_function_cannot_return_error",
         &InvalidDeclarationCode::ConstFunctionCannotReturnNever => "invalid_declaration.const_function_cannot_return_never",
@@ -808,6 +807,7 @@ define_stable_reason_keys! {
     &InvalidReceiverCallReason::UnneededMutableAccessMarker => "invalid_receiver_call.unneeded_mutable_access_marker",
     &InvalidReceiverCallReason::MutableMarkerOnNonReceiverCall => "invalid_receiver_call.mutable_marker_on_non_receiver_call",
     &InvalidReceiverCallReason::AmbiguousGenericBoundMethod => "invalid_receiver_call.ambiguous_generic_bound_method",
+    &InvalidReceiverCallReason::ConstSignatureDependencyUnresolved => "invalid_receiver_call.const_signature_dependency_unresolved",
     },
 
     InvalidCopyTargetReason => {

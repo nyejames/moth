@@ -59,7 +59,7 @@ pub(crate) fn supports_binary_float_domain(domain: NumericScalar) -> bool {
 ///
 /// WHAT: accepts the native integer domains and `F32`/`F64` for every binary-float operator.
 ///       `IntegerDivide` has no binary-float domain.
-/// WHY: fast and ordinary arithmetic share one support surface (D5). The check deliberately
+/// WHY: fast and ordinary arithmetic share one support surface. The check deliberately
 ///      reads only operator and domain, so a fast operation never buys support that its ordinary
 ///      counterpart lacks.
 pub(crate) fn supports_numeric_operation(op: HirNumericOp) -> bool {

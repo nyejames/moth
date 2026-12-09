@@ -45,8 +45,16 @@ fn lower_relational_pattern_op(op: RelationalPatternOp) -> HirRelationalPatternO
     }
 }
 
+#[derive(Clone, Copy)]
+enum CfgMatchGuardRoute {
+    CurrentBlock,
+    GraphDefinitions,
+}
+
 struct CfgMatchGuardLowering<'a> {
     arm: &'a MatchArm,
+    guard: ExpressionView<'a>,
+    route: CfgMatchGuardRoute,
     capture_locals: &'a [LocalId],
     scrutinee_hir: HirValueId,
     scrutinee_ast: ExpressionView<'a>,
@@ -292,16 +300,19 @@ impl<'a> HirBuilder<'a> {
     ) -> Result<(), HirConstructionFailure> {
         self.validate_match_exhaustiveness_contract(exhaustiveness, default)?;
 
-        if self.match_guards_need_current_block_lowering(expressions, arms)? {
-            return self.lower_match_statement_with_cfg_guards(
-                expressions,
-                scrutinee,
-                arms,
-                default,
-                exhaustiveness,
-                span,
-                authored_span,
-            );
+        for (index, arm) in arms.iter().enumerate() {
+            if let Some((guard, route)) = self.cfg_match_guard(expressions, arm)? {
+                return self.lower_match_statement_with_cfg_guards(
+                    expressions,
+                    scrutinee,
+                    arms,
+                    default,
+                    exhaustiveness,
+                    span,
+                    authored_span,
+                    (index, guard, route),
+                );
+            }
         }
 
         self.lower_match_statement_with_inline_guards(
@@ -339,19 +350,23 @@ impl<'a> HirBuilder<'a> {
         Ok(())
     }
 
-    fn match_guards_need_current_block_lowering(
+    fn cfg_match_guard<'expr>(
         &self,
-        expressions: &ExpressionStore,
-        arms: &[MatchArm],
-    ) -> Result<bool, HirConstructionFailure> {
-        for arm in arms {
-            if let Some(id) = arm.guard
-                && self.expression_needs_current_block_lowering(expressions.view(id)?)
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        expressions: &'expr ExpressionStore,
+        arm: &MatchArm,
+    ) -> Result<Option<(ExpressionView<'expr>, CfgMatchGuardRoute)>, HirConstructionFailure> {
+        let Some(guard) = arm.guard else {
+            return Ok(None);
+        };
+        let guard = expressions.view(guard)?;
+        let route = if self.expression_needs_current_block_lowering(guard) {
+            CfgMatchGuardRoute::CurrentBlock
+        } else if self.match_guard_needs_graph_definitions(guard)? {
+            CfgMatchGuardRoute::GraphDefinitions
+        } else {
+            return Ok(None);
+        };
+        Ok(Some((guard, route)))
     }
 
     #[allow(
@@ -485,8 +500,8 @@ impl<'a> HirBuilder<'a> {
     /// Lower a match whose guards need active CFG mutation before arm selection completes.
     ///
     /// WHAT: expands the match into a sequence of tiny pattern-dispatch `Match` terminators. A
-    /// pattern hit for a CFG guard enters a guard block, evaluates the guard with the normal
-    /// current-block expression path, then branches to the arm body or the next dispatch block.
+    /// pattern hit for a CFG guard enters its guard block, then branches to the arm body or the
+    /// next dispatch block. Graph-only guards buffer and check their definitions before emission.
     /// WHY: fallible guard expressions such as `value if check()! =>` contain error edges.
     /// Those edges cannot be hidden inside the pure guard expression stored on a `Match`
     /// terminator, and evaluating the guard before pattern dispatch would run side effects for
@@ -504,6 +519,7 @@ impl<'a> HirBuilder<'a> {
         exhaustiveness: MatchExhaustiveness,
         span: &Option<SourceSpan>,
         authored_span: Option<SourceSpan>,
+        first_cfg_guard: (usize, ExpressionView<'_>, CfgMatchGuardRoute),
     ) -> Result<(), HirConstructionFailure> {
         let scrutinee_value = self.lower_expression_value_to_current_block(scrutinee)?;
         let mut dispatch_block = self.current_block_id_or_error()?;
@@ -528,12 +544,12 @@ impl<'a> HirBuilder<'a> {
         for (index, arm) in arms.iter().enumerate() {
             let arm_region = self.create_child_region(parent_region);
             let arm_body_block = self.create_block(arm_region, span, "match-arm");
-            let guard_needs_cfg = arm
-                .guard
-                .map(|id| expressions.view(id))
-                .transpose()?
-                .is_some_and(|guard| self.expression_needs_current_block_lowering(guard));
-            let guard_block = if guard_needs_cfg {
+            let cfg_guard = match index.cmp(&first_cfg_guard.0) {
+                std::cmp::Ordering::Less => None,
+                std::cmp::Ordering::Equal => Some((first_cfg_guard.1, first_cfg_guard.2)),
+                std::cmp::Ordering::Greater => self.cfg_match_guard(expressions, arm)?,
+            };
+            let guard_block = if cfg_guard.is_some() {
                 Some(self.create_block(arm_region, span, "match-guard"))
             } else {
                 None
@@ -553,7 +569,7 @@ impl<'a> HirBuilder<'a> {
             let capture_locals = self.register_match_arm_capture_locals(arm, scrutinee, span)?;
             let pattern =
                 self.lower_match_pattern(expressions, &arm.pattern, scrutinee.value_type_id()?)?;
-            let inline_guard = if guard_needs_cfg {
+            let inline_guard = if cfg_guard.is_some() {
                 None
             } else {
                 self.lower_inline_match_guard(
@@ -587,20 +603,19 @@ impl<'a> HirBuilder<'a> {
                 authored_span,
             )?;
 
-            if let Some(guard_block_id) = guard_block {
-                self.lower_cfg_match_guard(
-                    expressions,
-                    CfgMatchGuardLowering {
-                        arm,
-                        capture_locals: &capture_locals,
-                        scrutinee_hir: scrutinee_value,
-                        scrutinee_ast: scrutinee,
-                        guard_block: guard_block_id,
-                        arm_body_block,
-                        next_dispatch,
-                        span,
-                    },
-                )?;
+            if let (Some(guard_block), Some((guard, route))) = (guard_block, cfg_guard) {
+                self.lower_cfg_match_guard(CfgMatchGuardLowering {
+                    arm,
+                    guard,
+                    route,
+                    capture_locals: &capture_locals,
+                    scrutinee_hir: scrutinee_value,
+                    scrutinee_ast: scrutinee,
+                    guard_block,
+                    arm_body_block,
+                    next_dispatch,
+                    span,
+                })?;
             }
 
             self.set_current_block(arm_body_block)?;
@@ -611,7 +626,7 @@ impl<'a> HirBuilder<'a> {
                 scrutinee_value,
                 scrutinee,
                 span,
-                !guard_needs_cfg,
+                cfg_guard.is_none(),
             )?;
 
             let arm_tail_block = self.current_block_id_or_error()?;
@@ -744,11 +759,12 @@ impl<'a> HirBuilder<'a> {
 
     fn lower_cfg_match_guard(
         &mut self,
-        expressions: &ExpressionStore,
         context: CfgMatchGuardLowering<'_>,
     ) -> Result<(), HirConstructionFailure> {
         let CfgMatchGuardLowering {
             arm,
+            guard,
+            route,
             capture_locals,
             scrutinee_hir,
             scrutinee_ast,
@@ -769,15 +785,14 @@ impl<'a> HirBuilder<'a> {
                 span,
             )?;
 
-            let Some(guard) = &arm.guard else {
-                return Err(InfrastructureFailure::hir_transformation(
-                    "CFG match guard lowering reached an arm without a guard",
-                )
-                .into());
+            let guard_value = match route {
+                CfgMatchGuardRoute::CurrentBlock => {
+                    builder.lower_match_guard_value_to_current_block(guard)?
+                }
+                CfgMatchGuardRoute::GraphDefinitions => {
+                    builder.lower_graph_match_guard_value_to_current_block(guard)?
+                }
             };
-
-            let guard = expressions.view(*guard)?;
-            let guard_value = builder.lower_match_guard_value_to_current_block(guard)?;
             let guard_tail_block = builder.current_block_id_or_error()?;
             // Authored guard branch carries the guard expression span.
             builder.emit_terminator_with_span(
@@ -905,21 +920,19 @@ impl<'a> HirBuilder<'a> {
         pattern: &PatternValue,
         scrutinee_type_id: TypeId,
     ) -> Result<HirValueId, HirConstructionFailure> {
-        let value = match pattern.kind {
+        let lowered = match pattern.kind {
             PatternValueKind::Constant(value) => {
                 self.lower_const_store_expression(value, &pattern.span)?
             }
-            PatternValueKind::Runtime(id) => {
-                let lowered = self.lower_expression(expressions.view(id)?)?;
-                if !lowered.prelude.is_empty() {
-                    crate::compiler_bug!(
-                        CompilerStage::HirConstruction,
-                        "Match arm pattern lowering produced side-effect statements; only literal patterns are supported",
-                    );
-                }
-                lowered.value
-            }
+            PatternValueKind::Runtime(id) => self.lower_expression(expressions.view(id)?)?,
         };
+        if !lowered.prelude.is_empty() {
+            crate::compiler_bug!(
+                CompilerStage::HirConstruction,
+                "Match arm pattern lowering produced side-effect statements; only literal patterns are supported",
+            );
+        }
+        let value = lowered.value;
         let row = self.module.expressions.expression(value);
         if row.value_kind != ValueKind::Const {
             crate::compiler_bug!(
@@ -1037,16 +1050,21 @@ impl<'a> HirBuilder<'a> {
             .into());
         }
 
-        if self.module.expressions.expression(lowered_guard.value).ty
-            != self.type_environment.builtins().bool
-        {
-            crate::compiler_bug!(
-                CompilerStage::HirConstruction,
-                "Match arm guards must lower to Bool expressions",
-            );
-        }
+        self.assert_match_guard_bool(lowered_guard.value);
 
         Ok(lowered_guard.value)
+    }
+
+    fn lower_graph_match_guard_value_to_current_block(
+        &mut self,
+        guard: ExpressionView<'_>,
+    ) -> Result<HirValueId, HirConstructionFailure> {
+        let lowered = self.lower_graph_match_guard_non_emitting(guard)?;
+        self.assert_match_guard_bool(lowered.value);
+        for definition in lowered.prelude {
+            self.emit_statement_to_current_block(definition)?;
+        }
+        Ok(lowered.value)
     }
 
     /// Lower a match arm guard when a preceding pattern dispatch has already selected the arm.
@@ -1060,6 +1078,11 @@ impl<'a> HirBuilder<'a> {
         guard: ExpressionView<'_>,
     ) -> Result<HirValueId, HirConstructionFailure> {
         let guard_value = self.lower_expression_value_to_current_block(guard)?;
+        self.assert_match_guard_bool(guard_value);
+        Ok(guard_value)
+    }
+
+    fn assert_match_guard_bool(&self, guard_value: HirValueId) {
         if self.module.expressions.expression(guard_value).ty
             != self.type_environment.builtins().bool
         {
@@ -1068,8 +1091,6 @@ impl<'a> HirBuilder<'a> {
                 "Match arm guards must lower to Bool expressions",
             );
         }
-
-        Ok(guard_value)
     }
 
     /// Lazily create the shared merge block on the first non-terminal arm that needs it.
@@ -1093,7 +1114,9 @@ impl<'a> HirBuilder<'a> {
         parent: crate::compiler_frontend::hir::ids::RegionId,
     ) -> crate::compiler_frontend::hir::ids::RegionId {
         let region_id = self.allocate_region_id();
-        self.push_region(HirRegion::lexical(region_id, Some(parent)));
+        self.module
+            .regions
+            .push(HirRegion::lexical(region_id, Some(parent)));
         region_id
     }
 
@@ -1154,9 +1177,14 @@ impl<'a> HirBuilder<'a> {
 
         self.module.blocks.remove(index);
         self.block_index_by_id.remove(&block_id);
+        self.discard_block_call_operand_sites(block_id);
         for position in index..self.module.blocks.len() {
-            let remaining_id = self.module.blocks[position].id;
-            self.block_index_by_id.insert(remaining_id, position);
+            let remaining = &self.module.blocks[position];
+            self.block_index_by_id.insert(remaining.id, position);
+            for (local_index, local) in remaining.locals.iter().enumerate() {
+                self.local_index_by_id
+                    .insert(local.id, (position, local_index));
+            }
         }
         Ok(true)
     }
@@ -1226,6 +1254,7 @@ impl<'a> HirBuilder<'a> {
         span: &Option<SourceSpan>,
         authored_span: Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
+        self.reject_direct_match_guard_emission()?;
         self.log_terminator_emitted(block_id, &terminator, span);
         self.set_block_terminator(block_id, terminator, span)?;
         if let Some(authored_span) = authored_span {

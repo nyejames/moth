@@ -1,8 +1,21 @@
 use super::*;
+use crate::compiler_frontend::ast::ast_nodes::{DeclarationValue, MatchExhaustiveness};
 use crate::compiler_frontend::ast::const_eval::FoldServices;
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    PlaceProjection, PlaceRecord, SuccessShape,
+};
+use crate::compiler_frontend::ast::statements::match_patterns::{MatchArm, PatternValue};
+use crate::compiler_frontend::ast::statements::value_production::ProducedValues;
+use crate::compiler_frontend::ast::statements::value_production::types::{
+    ValueIfBlock, ValueLexicalScope, ValueMatchBlock,
+};
 use crate::compiler_frontend::ast::templates::tir::TemplateIrNodeId;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
+use crate::compiler_frontend::folded_value::{
+    PublicConstTemplate, PublicConstTemplateKind, PublicTemplateSlotKey,
+};
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId};
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
 fn runtime_template_handoff_from_expression(
     expressions: &AstExpressionBuilder,
@@ -340,7 +353,8 @@ fn collect_owned_node_string_slice_expressions(
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }
-        | OwnedRuntimeTemplateNode::Slot { .. } => {}
+        | OwnedRuntimeTemplateNode::Slot { .. }
+        | OwnedRuntimeTemplateNode::Provenance(_) => {}
     }
 }
 
@@ -1264,7 +1278,7 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
     let mut constants = ConstValueStore::default();
     let mut type_environment = TypeEnvironment::new();
     let option_string_type_id = type_environment.intern_option(builtin_type_ids::STRING);
-    let _path_fork = PathInternerFork::empty();
+    let path_fork = PathInternerFork::empty();
     let template_ir_store = Rc::new(RefCell::new(TemplateIrStore::new()));
     let template = registered_runtime_template(
         string_table.intern("inactive: "),
@@ -1309,14 +1323,16 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
         .expect("static-true assertion messages should normalize before discard");
     // The production finalizer calls this cleanup immediately after its authoritative type/TIR
     // validation pass. This unit test exercises the same post-validation boundary directly.
-    discard_inactive_assertion_messages(
-        std::slice::from_mut(&mut node),
+    let mut nodes = vec![node];
+    discard_nonexecutable_template_artifacts(
+        &mut nodes,
         &mut expressions,
         &mut constants,
+        &path_fork,
     )
     .expect("normalized inactive assertion messages should discard successfully");
 
-    let NodeKind::Assert { message, .. } = node.kind else {
+    let NodeKind::Assert { message, .. } = nodes[0].kind else {
         panic!("expected the test node to remain an assertion");
     };
     let normalized = expressions.view(message).expect("validated inert message");
@@ -1331,6 +1347,262 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
             == option_string_type_id
     );
     assert!(normalized.occurrence_facts().is_none());
+}
+
+fn stored_title_insert(constants: &mut ConstValueStore) -> ConstValueId {
+    constants
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::Template {
+                template: PublicConstTemplate {
+                    kind: PublicConstTemplateKind::SlotInsert(PublicTemplateSlotKey::Named(
+                        "title".into(),
+                    )),
+                    pieces: Vec::new(),
+                    conditional_child_wrappers: Vec::new(),
+                    folded_provenance: SyntheticInterfaceProvenance::empty(),
+                },
+                folded: None,
+            },
+            None,
+        )
+        .unwrap()
+}
+
+fn discard_fixture_node(kind: NodeKind) -> AstNode {
+    AstNode {
+        kind,
+        span: None,
+        scope: PathId::ROOT,
+    }
+}
+
+fn discard_fixture_then(expression: ExprId) -> AstNode {
+    discard_fixture_node(NodeKind::ThenValue(ProducedValues {
+        expressions: vec![expression],
+        span: None,
+    }))
+}
+
+#[test]
+fn nested_value_block_discard_visits_each_owned_edge_once() {
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let mut constants = ConstValueStore::default();
+    let mut paths = PathInternerFork::empty();
+    let mut strings = StringTable::new();
+    let mode = ValueMode::ImmutableOwned;
+    let bool_type = builtin_type_ids::BOOL;
+    let collection_type = TypeEnvironment::new().intern_collection(bool_type, None);
+    let target_path = paths
+        .try_intern_portable_path("target", &mut strings)
+        .unwrap();
+    let insert_path = paths
+        .try_intern_portable_path("insert", &mut strings)
+        .unwrap();
+    let artifact = stored_title_insert(&mut constants);
+    constants.bind_body_local(insert_path, artifact).unwrap();
+    let index = expressions
+        .fixed_scalar(
+            &mut constants,
+            FixedScalarValue::signed(FixedScalar::I32, 0).unwrap(),
+            None,
+            mode,
+        )
+        .unwrap();
+    let projections = expressions
+        .append_place_projections(
+            vec![PlaceProjection::Index {
+                index,
+                result_type: bool_type,
+            }],
+            None,
+        )
+        .unwrap();
+    let target = expressions
+        .append_place(
+            PlaceRecord {
+                root: target_path,
+                root_type_id: collection_type,
+                projections,
+                type_id: bool_type,
+                value_mode: ValueMode::MutableOwned,
+                span: None,
+            },
+            None,
+        )
+        .unwrap();
+    let mut boolean = |value| {
+        expressions
+            .bool(&mut constants, value, None, mode)
+            .unwrap()
+            .id()
+    };
+    let condition = boolean(true);
+    let assigned = boolean(true);
+    let produced = boolean(false);
+    let inner = expressions
+        .value_block(
+            ValueBlock::If(ValueIfBlock {
+                condition,
+                then_body: vec![
+                    discard_fixture_node(NodeKind::VariableDeclaration(Declaration {
+                        id: insert_path,
+                        type_id: builtin_type_ids::STRING,
+                        type_syntax: None,
+                        value_mode: mode,
+                        value: DeclarationValue::Absent,
+                        binding_span: None,
+                        config_contract: None,
+                    })),
+                    discard_fixture_node(NodeKind::Assignment {
+                        target,
+                        value: assigned,
+                    }),
+                    discard_fixture_then(produced),
+                ],
+                else_body: vec![discard_fixture_then(produced)],
+                then_scope: PathId::ROOT,
+                else_scope: PathId::ROOT,
+                span: None,
+                generic_request_ranges: Default::default(),
+                result_type_ids: vec![bool_type],
+            }),
+            None,
+            SuccessShape::One(bool_type),
+            mode,
+        )
+        .unwrap()
+        .id();
+    let mut outer = expressions
+        .value_block(
+            ValueBlock::LexicalScope(ValueLexicalScope {
+                body: vec![discard_fixture_then(inner)],
+                scope: PathId::ROOT,
+                result_type_ids: vec![bool_type],
+                folded_result: false,
+            }),
+            None,
+            SuccessShape::One(bool_type),
+            mode,
+        )
+        .unwrap()
+        .id();
+    let original = outer;
+    let mut scratch = ArtifactDiscardScratch::new(&constants, &paths);
+    scratch.visited_reads = Some(Vec::new());
+
+    discard_nonexecutable_template_artifacts_in_expression(
+        &mut outer,
+        &mut expressions,
+        &mut constants,
+        &mut scratch,
+    )
+    .expect("stored declaration is pruned before inspecting executable reads");
+
+    assert_eq!(
+        scratch.visited_reads.as_deref(),
+        Some(
+            &[
+                original,
+                inner,
+                assigned,
+                index.id(),
+                produced,
+                produced,
+                condition,
+            ][..]
+        )
+    );
+    let ExpressionOperationView::ValueBlock(ValueBlock::LexicalScope(outer)) =
+        expressions.view(outer).unwrap().operation()
+    else {
+        panic!("outer value block");
+    };
+    let NodeKind::ThenValue(result) = &outer.body[0].kind else {
+        panic!("outer result");
+    };
+    let ExpressionOperationView::ValueBlock(ValueBlock::If(inner)) =
+        expressions.view(result.expressions[0]).unwrap().operation()
+    else {
+        panic!("inner value block");
+    };
+    assert!(matches!(inner.then_body.as_slice(), [
+        AstNode { kind: NodeKind::Assignment { target: retained, .. }, .. },
+        AstNode { kind: NodeKind::ThenValue(_), .. },
+    ] if *retained == target));
+    assert_eq!(inner.condition, condition);
+}
+
+#[test]
+fn value_match_discard_reports_pattern_and_body_before_scrutinee() {
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let mut constants = ConstValueStore::default();
+    let paths = PathInternerFork::empty();
+    let mut strings = StringTable::new();
+    let mode = ValueMode::ImmutableOwned;
+    let artifact = stored_title_insert(&mut constants);
+    let mut spans = ExtendedSpanBuilder::new();
+    let mut test_span = |start| {
+        Some(SourceSpan::new(
+            SourceId::COMPILATION_ROOT,
+            LocalSpan::exact(start, 1, &mut spans).unwrap(),
+        ))
+    };
+    let pattern_span = test_span(0);
+    let scrutinee_span = test_span(2);
+    let body_span = test_span(4);
+    let string_type = builtin_type_ids::STRING;
+    let scrutinee = expressions
+        .constant(artifact, string_type, scrutinee_span, mode)
+        .unwrap()
+        .id();
+    let body_read = expressions
+        .constant(artifact, string_type, body_span, mode)
+        .unwrap()
+        .id();
+    let portable_pattern = constants
+        .insert_resolved(
+            string_type,
+            ConstValuePayload::String(ConstStringValue::Text(strings.intern("portable"))),
+            None,
+        )
+        .unwrap();
+    for (pattern_value, expected) in [(artifact, pattern_span), (portable_pattern, body_span)] {
+        let mut expression = expressions
+            .value_block(
+                ValueBlock::Match(ValueMatchBlock {
+                    scrutinee,
+                    arms: vec![MatchArm {
+                        pattern: MatchPattern::Literal(PatternValue {
+                            kind: PatternValueKind::Constant(pattern_value),
+                            type_id: string_type,
+                            span: pattern_span,
+                        }),
+                        guard: None,
+                        body: vec![discard_fixture_then(body_read)],
+                    }],
+                    default: Some(vec![discard_fixture_then(body_read)]),
+                    exhaustiveness: MatchExhaustiveness::HasDefault,
+                    span: None,
+                    result_type_ids: vec![string_type],
+                }),
+                None,
+                SuccessShape::One(string_type),
+                mode,
+            )
+            .unwrap()
+            .id();
+        let mut scratch = ArtifactDiscardScratch::new(&constants, &paths);
+        assert_eq!(
+            helper_rejection_primary_span(discard_nonexecutable_template_artifacts_in_expression(
+                &mut expression,
+                &mut expressions,
+                &mut constants,
+                &mut scratch,
+            )),
+            expected
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -117,8 +117,7 @@ fn compiles_one_authored_source_to_folded_declarations_and_key_spans() {
     let _path_fork = PathInternerFork::empty();
     let surface = BuilderSurface::with_mandatory_core();
     let style_directives = StyleDirectiveRegistry::built_ins();
-    let source_code =
-        "project #= (\n    name = \"docs\",\n    entry_root = \"src\",\n)\nhtml #= ()\n";
+    let source_code = "project #= (\n    name = \"docs\",\n    author = \"Docs\",\n)\nhtml #= ()\n";
 
     let outcome = compile_config_source(
         ConfigCompilationRequest {
@@ -185,8 +184,8 @@ fn compiles_one_authored_source_to_folded_declarations_and_key_spans() {
                 &PublicFoldedValue::String(OwnedFoldedString::Text("docs".to_owned())),
             ),
             (
-                "entry_root",
-                &PublicFoldedValue::String(OwnedFoldedString::Text("src".to_owned())),
+                "author",
+                &PublicFoldedValue::String(OwnedFoldedString::Text("Docs".to_owned())),
             ),
         ]
     );
@@ -201,7 +200,7 @@ fn compiles_one_authored_source_to_folded_declarations_and_key_spans() {
                 &source_code[range.start() as usize..range.end() as usize]
             })
             .collect::<Vec<_>>(),
-        ["\"docs\"", "\"src\""]
+        ["\"docs\"", "\"Docs\""]
     );
 }
 
@@ -1152,78 +1151,55 @@ fn declaration_config_optional_absence_folds_to_option_none() {
     ));
 }
 #[test]
-fn declaration_config_open_metadata_supports_all_primitive_and_optional_contracts() {
+fn declaration_config_keeps_private_input_contract_types() {
     let inputs = crate::compiler_frontend::build_config::BuildConfigInputSet::new();
     let globals = crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new();
     let (compiled, string_table) = compile_project_source(
-        "$config\ncustom_string #String = \"text\"\n\
-         $config\ncustom_int #I32 = 7\n\
-         $config\ncustom_float #F64 = 1.25\n\
-         $config\ncustom_bool #Bool = true\n\
-         $config\ncustom_char #Char = 'c'\n\
-         $config\ncustom_string_optional #String? = none\n\
-         $config\ncustom_int_optional #I32? = 9\n\
-         project #= (\n\
-             name = \"docs\",\n\
-             custom_string = custom_string,\n\
-             custom_int = custom_int,\n\
-             custom_float = custom_float,\n\
-             custom_bool = custom_bool,\n\
-             custom_char = custom_char,\n\
-             custom_string_optional = custom_string_optional,\n\
-             custom_int_optional = custom_int_optional,\n\
-         )\n",
+        "$config\nlabel #String = \"text\"\n\
+         $config\ncount #I32 = 7\n\
+         $config\nratio #F64 = 1.25\n\
+         $config\nready #Bool = true\n\
+         $config\nmarker #Char = 'c'\n\
+         $config\noptional_label #String? = none\n\
+         $config\noptional_count #I32? = 9\n",
         &inputs,
         &globals,
     )
-    .expect("open project metadata should accept primitive and optional contracts");
-    let project = compiled
-        .declarations
-        .iter()
-        .find(|declaration| string_table.resolve(declaration.name) == "project")
-        .expect("the project declaration should be present");
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("the project declaration should fold to a record");
-    };
+    .expect("private inputs accept primitive and optional contracts");
 
-    let field_value = |name: &str| {
-        fields
+    let input_value = |name: &str| {
+        &compiled
+            .declarations
             .iter()
-            .find(|field| field.name == name)
-            .map(|field| &field.value)
-            .unwrap_or_else(|| panic!("project field '{name}' should be present"))
+            .find(|declaration| string_table.resolve(declaration.name) == name)
+            .unwrap_or_else(|| panic!("input '{name}' should be present"))
+            .value
     };
 
     assert!(matches!(
-        field_value("custom_string"),
+        input_value("label"),
         PublicFoldedValue::String(OwnedFoldedString::Text(value)) if value == "text"
     ));
     assert_eq!(
-        field_value("custom_int"),
+        input_value("count"),
         &PublicFoldedValue::FixedScalar(
             FixedScalarValue::signed(FixedScalar::I32, 7).expect("I32 literal in range")
         )
     );
     assert_eq!(
-        field_value("custom_float"),
+        input_value("ratio"),
         &PublicFoldedValue::FixedScalar(
             FixedScalarValue::binary_float(FixedScalar::F64, 1.25).expect("1.25 is exact at F64")
         )
     );
-    assert!(matches!(
-        field_value("custom_bool"),
-        PublicFoldedValue::Bool(true)
-    ));
-    assert!(matches!(
-        field_value("custom_char"),
-        PublicFoldedValue::Char('c')
-    ));
-    assert!(matches!(
-        field_value("custom_string_optional"),
-        PublicFoldedValue::OptionNone
-    ));
+    assert_eq!(input_value("ready"), &PublicFoldedValue::Bool(true));
+    assert_eq!(input_value("marker"), &PublicFoldedValue::Char('c'));
     assert_eq!(
-        field_value("custom_int_optional"),
+        input_value("optional_label"),
+        &PublicFoldedValue::OptionNone
+    );
+    assert_eq!(
+        input_value("optional_count"),
         &PublicFoldedValue::OptionSome(Box::new(PublicFoldedValue::FixedScalar(
             FixedScalarValue::signed(FixedScalar::I32, 9).expect("I32 literal in range")
         )))

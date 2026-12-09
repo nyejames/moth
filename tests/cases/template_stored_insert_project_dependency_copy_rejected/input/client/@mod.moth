@@ -1,0 +1,7 @@
+@helpers as helpers
+card #= [:<h1>[$slot title]</h1><p>[$slot]</p>]
+folded #= [card:[helpers.project_text]body]
+$export
+show || -> String:
+    return copy folded
+;

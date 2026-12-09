@@ -6,6 +6,7 @@
 //!      interval semantics directly.
 
 use super::OracleLimitReason;
+use super::conflicts;
 use super::execute::{
     AccessExecutionResult, EventExecutionResult, OracleExecutionContext, execute_access,
     finish_definition_transition, oracle_error, require_call, require_origin, require_place,
@@ -59,8 +60,13 @@ pub(super) fn execute_call_argument<'a>(
             index, call
         )));
     }
+    let carries_into_activation = argument.access == AccessKind::Shared
+        && effect
+            .arguments
+            .iter()
+            .any(|argument| argument.reserve_then_activate);
 
-    let result = execute_access(context, event, argument.use_id, Some(call))?;
+    let result = execute_access(context, event, argument.use_id)?;
     let problem = context.problem;
     let state = &mut *context.state;
     let trace = &mut *context.trace;
@@ -95,10 +101,34 @@ pub(super) fn execute_call_argument<'a>(
                 BTreeSet::from([argument.place]),
                 trace_index,
                 event.id,
-                CapabilitySource::CallArgument(call),
+                if argument.reserve_then_activate {
+                    CapabilitySource::CallReservation(call)
+                } else {
+                    CapabilitySource::CallArgument(call)
+                },
             )?;
             trace.record_issue(trace_index, capability_id);
             trace.record_exercise(trace_index, capability_id);
+            if carries_into_activation {
+                let carried = conflicts::carried_shared_targets(
+                    problem,
+                    state,
+                    argument.place,
+                    capability_id,
+                    trace_index,
+                );
+                for target in carried {
+                    let id = state.issue_capability(
+                        AccessKind::Shared,
+                        target,
+                        BTreeSet::from([argument.place]),
+                        trace_index,
+                        event.id,
+                        CapabilitySource::CallArgument(call),
+                    )?;
+                    trace.record_issue(trace_index, id);
+                }
+            }
             Ok(EventExecutionResult::Continue)
         }
     }
@@ -112,11 +142,34 @@ pub(super) fn execute_call_effect<'a>(
     let problem = context.problem;
     let trace_index = context.trace_index;
     let bounds = context.bounds;
-    require_call(problem, effect.call, "call effect")?;
+    let call = require_call(problem, effect.call, "call effect")?;
     verify_granular_arguments(problem, effect)?;
     context
         .state
         .extend_call_capabilities(effect.call, trace_index);
+    let activates = effect
+        .arguments
+        .iter()
+        .any(|argument| argument.reserve_then_activate);
+    if activates {
+        context
+            .trace
+            .activate_call_reservations(trace_index, &context.state.capabilities);
+    }
+    if (call.opaque_stores || activates)
+        && let Ok(Some(witness)) = conflicts::find_interval_conflict(
+            problem,
+            context.trace.entries(),
+            &context.state.capabilities,
+        )
+    {
+        return Ok(EventExecutionResult::RuntimeConflict(witness));
+    }
+    if call.opaque_stores {
+        return Ok(EventExecutionResult::Inconclusive(
+            OracleLimitReason::OpaqueCallStores { call: effect.call },
+        ));
+    }
 
     // Capture every incoming provenance relationship before any destination is replaced.
     let mut argument_targets = BTreeMap::new();

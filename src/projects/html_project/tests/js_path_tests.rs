@@ -629,7 +629,7 @@ fn fallible_bootstrap_failure_records_details_once_without_publishing_applicatio
                         .contains("typeof globalThis.__moth_record_entry_failure === \"function\"")
                 );
                 assert!(caller.contains(
-                    "globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error), moth_error.__moth_location ?? null);"
+                    "globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error));"
                 ));
                 assert!(!caller.contains(".message"));
                 assert!(!caller.contains(".code"));
@@ -657,16 +657,15 @@ let error_code_reads = 0;
 function __moth_error_code(error) { return error.code; }
 function __moth_error_message(error) { return error.message; }
 globalThis.__moth_record_startup_fault = () => { throw new Error("Returned Error is not a startup fault"); };
-globalThis.__moth_record_entry_failure = (code, message, location) => {
+globalThis.__moth_record_entry_failure = (...details) => {
+    const [code, message] = details;
     if (process.exitCode !== undefined) throw new Error("Entry recording must precede host status");
     events.push("entry-failure:" + code);
-    if (message !== "<application-error>" || location !== source_location) throw new Error("Entry details lost");
+    if (message !== "<application-error>" || details.length !== 2) throw new Error("Incorrect entry details");
 };
-const source_location = { file: "page.moth", line: 2, column: 3, function: "start" };
 const failure = {
     get message() { error_message_reads++; return "<application-error>"; },
     get code() { error_code_reads++; return 0; },
-    __moth_location: source_location,
 };
 function start_entry() {
     events.push("start");

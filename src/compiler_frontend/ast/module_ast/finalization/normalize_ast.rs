@@ -10,7 +10,7 @@ use super::template_helpers::{
 };
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, LoopBindings, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstValuePayload, ConstValueStore, ConstValueStoreError,
+    ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore, ConstValueStoreError,
 };
 use crate::compiler_frontend::ast::expressions::assertion_message_effects::{
     assert_message_escape_diagnostic, assertion_condition_is_statically_true,
@@ -21,7 +21,8 @@ use crate::compiler_frontend::ast::expressions::expression_rewrite::{
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, CompletedOperation, ExprId, ExpressionConstructionFailure,
-    ExpressionOperationView, OccurrenceFacts, OwnedCompletedExpressionInput, PlaceProjectionView,
+    ExpressionOperationView, ExpressionView, OccurrenceFacts, OwnedCompletedExpressionInput,
+    PlaceProjectionView,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::expressions::failure_classification::collect_expression_failure_facts;
@@ -29,6 +30,7 @@ use crate::compiler_frontend::ast::expressions::failure_facts::ImplicitFailureSo
 use crate::compiler_frontend::ast::module_ast::environment::ResolvedPublicTypeRootKind;
 use crate::compiler_frontend::ast::module_ast::scope_context::ReceiverMethodEntry;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
+use crate::compiler_frontend::ast::statements::match_patterns::{MatchPattern, PatternValueKind};
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::{
@@ -52,7 +54,8 @@ use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
-use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -244,78 +247,59 @@ impl AstFinalizer<'_, '_> {
         // violation, and the set classifies catalog signatures that join no root entry.
         let root_receiver_paths = unique_root_receiver_paths(&root_table.receiver_methods)?;
 
-        // Ordinary receiver roots join one emitted signature. Generic and imported signatures
-        // already carry canonical folded defaults and retain their existing contract.
-        for root_entry in &mut root_table.receiver_methods {
-            // Imported receiver contracts have no consumer-emitted declaration node to
-            // synchronize against.
-            if self
-                .environment
-                .lookups
-                .imported_functions_by_local_path
-                .contains_key(&root_entry.function_path)
-            {
-                continue;
-            }
-            if generic_function_templates_by_path.contains_key(&root_entry.function_path) {
-                // Generic receiver method: must have no emitted node.
-                if normalized_function_signatures_by_path.contains_key(&root_entry.function_path) {
-                    return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                        "public default synchronization: a generic receiver method at {:?} has an emitted declaration node; generic functions must not emit an ordinary declaration",
-                        root_entry.function_path
-                    ))
-                    .into());
+        // Imported, const and generic signatures retain the defaults folded at their
+        // declaration boundary. Local const and generic declarations also own no runtime node.
+        let uses_retained_defaults =
+            |entry: &ReceiverMethodEntry| -> Result<bool, InfrastructureFailure> {
+                let path = entry.function_path;
+                if entry.imported_origin.is_some()
+                    || self
+                        .environment
+                        .lookups
+                        .imported_functions_by_local_path
+                        .contains_key(&path)
+                {
+                    return Ok(true);
                 }
-            } else {
-                // Non-generic receiver method: must have exactly one emitted node.
+                if entry.evaluation != CallableEvaluation::Const
+                    && !generic_function_templates_by_path.contains_key(&path)
+                {
+                    return Ok(false);
+                }
+                if normalized_function_signatures_by_path.contains_key(&path) {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        format!(
+                            "public default synchronization: a const or generic receiver method at {path:?} has an emitted runtime declaration"
+                        ),
+                    ));
+                }
+                Ok(true)
+            };
+
+        for entry in &mut root_table.receiver_methods {
+            if !uses_retained_defaults(entry)? {
                 let normalized = normalized_function_signatures_by_path
-                    .get(&root_entry.function_path)
+                    .get(&entry.function_path)
                     .copied()
                     .ok_or_else(|| {
                         InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                            "public default synchronization: a non-generic receiver method at {:?} has no emitted declaration node; only generic functions may omit an emitted node",
-                            root_entry.function_path
+                            "public default synchronization: a concrete runtime receiver method at {:?} has no emitted declaration",
+                            entry.function_path
                         ))
                     })?;
-                root_entry.signature = normalized.clone();
+                entry.signature = normalized.clone();
             }
         }
-
-        // Private generic methods have no emitted declaration, even when they have no root.
-        // Check that declaration-identity invariant without cloning their folded defaults.
-        for catalog_entry in self
+        for entry in self
             .environment
             .lookups
             .receiver_methods
             .by_function_path
             .values()
         {
-            // Public receiver identities were checked by the root join above.
-            if root_receiver_paths.contains(&catalog_entry.function_path) {
-                continue;
-            }
-
-            // Imported receiver contracts keep the provider's normalized defaults.
-            if self
-                .environment
-                .lookups
-                .imported_functions_by_local_path
-                .contains_key(&catalog_entry.function_path)
-            {
-                continue;
-            }
-
-            // Ordinary receiver methods joined their emitted declaration above.
-            if !generic_function_templates_by_path.contains_key(&catalog_entry.function_path) {
-                continue;
-            }
-
-            if normalized_function_signatures_by_path.contains_key(&catalog_entry.function_path) {
-                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                    "public default synchronization: a generic receiver method at {:?} has an emitted declaration node; generic functions must not emit an ordinary declaration",
-                    catalog_entry.function_path
-                ))
-                .into());
+            if !root_receiver_paths.contains(&entry.function_path) {
+                uses_retained_defaults(entry)?;
             }
         }
 
@@ -473,7 +457,7 @@ fn normalize_ast_node_templates(
         NodeKind::ReturnError(value) => normalize_expression_templates(value, context),
 
         NodeKind::NeverCall(call) => {
-            if let Some(receiver) = &mut call.receiver {
+            if let Some((receiver, _)) = &mut call.receiver {
                 normalize_expression_templates(receiver, context)?;
             }
             for argument in &mut call.arguments {
@@ -636,8 +620,13 @@ fn normalize_declaration_templates(
 ) -> Result<(), TemplateNormalizationError> {
     match &mut node.kind {
         NodeKind::VariableDeclaration(declaration) => {
+            let helper_policy = if is_stored_insert_declaration(declaration, context.const_values) {
+                HelperArtifactPolicy::AllowNestedHelperContent
+            } else {
+                HelperArtifactPolicy::RejectFinalHelperValue
+            };
             if let Some(initializer) = declaration.value.initializer_mut() {
-                normalize_expression_templates(initializer, context)?;
+                normalize_expression_templates_with_context(initializer, context, helper_policy)?;
             }
             Ok(())
         }
@@ -727,60 +716,190 @@ fn normalize_loop_bindings(
     Ok(())
 }
 
-#[derive(Default)]
-struct AssertionDiscardScratch {
-    pending: Vec<AssertionDiscardFrame>,
+struct ArtifactDiscardScratch<'a> {
+    path_fork: &'a PathInternerFork,
+    stored_insert_artifacts: FxHashSet<ConstValueId>,
+    pending: Vec<ArtifactDiscardFrame>,
     results: Vec<(ExprId, ExprId)>,
+    #[cfg(test)]
+    visited_reads: Option<Vec<ExprId>>,
 }
 
-enum AssertionDiscardFrame {
+impl<'a> ArtifactDiscardScratch<'a> {
+    fn new(constants: &ConstValueStore, path_fork: &'a PathInternerFork) -> Self {
+        Self {
+            path_fork,
+            stored_insert_artifacts: constants.stored_insert_artifacts(),
+            pending: Vec::new(),
+            results: Vec::new(),
+            #[cfg(test)]
+            visited_reads: None,
+        }
+    }
+
+    /// A surviving folded read needs ordinary values. An exact const-record selection consumes
+    /// the field without materialising its record, so the caller can skip traversing its base.
+    fn validate_folded_read(
+        &mut self,
+        expression: ExpressionView<'_>,
+        constants: &ConstValueStore,
+    ) -> Result<bool, TemplateNormalizationError> {
+        #[cfg(test)]
+        if let Some(visited) = &mut self.visited_reads {
+            visited.push(expression.id());
+        }
+        if self.stored_insert_artifacts.is_empty() {
+            return Ok(false);
+        }
+        let operation = expression.operation();
+        let value = match operation {
+            ExpressionOperationView::Constant(id) => Some(id),
+            ExpressionOperationView::Reference(path) => constants.value_for_path(&path),
+            ExpressionOperationView::Copy(place) => {
+                let root = constants.value_for_path(&place.metadata().root);
+                root.filter(|&id| {
+                    place.projections().next().is_none()
+                        || constants.metadata(id).is_some_and(|metadata| {
+                            metadata.const_record_state != ConstRecordState::ConstRecord
+                        })
+                })
+            }
+            ExpressionOperationView::FieldAccess { .. } => {
+                constants.selected_const_record_field(expression, self.path_fork)
+            }
+            _ => None,
+        };
+        if let Some(value) = value {
+            validate_executable_constant(value, expression.span(), &self.stored_insert_artifacts)?;
+        }
+        Ok(value.is_some() && matches!(operation, ExpressionOperationView::FieldAccess { .. }))
+    }
+}
+
+fn validate_executable_constant(
+    value: ConstValueId,
+    span: Option<SourceSpan>,
+    artifacts: &FxHashSet<ConstValueId>,
+) -> Result<(), TemplateNormalizationError> {
+    if artifacts.contains(&value) {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::HelperOutsideWrapperSlot,
+            span,
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn validate_executable_pattern(
+    pattern: &MatchPattern,
+    artifacts: &FxHashSet<ConstValueId>,
+) -> Result<(), TemplateNormalizationError> {
+    if let MatchPattern::Literal(value)
+    | MatchPattern::OptionValue { value, .. }
+    | MatchPattern::Relational { value, .. } = pattern
+        && let PatternValueKind::Constant(id) = value.kind
+    {
+        validate_executable_constant(id, value.span, artifacts)?;
+    }
+    Ok(())
+}
+
+enum ArtifactDiscardFrame {
     Visit(ExprId),
     Finish {
         original: ExprId,
-        expression: ExprId,
+        child_count: usize,
+    },
+    FinishValueBlock {
+        original: ExprId,
+        block: Box<ValueBlock>,
+        changed: bool,
         child_count: usize,
     },
 }
 
-/// Discards compile-time-inactive assertion messages after final AST type validation.
+fn is_stored_insert_declaration(declaration: &Declaration, constants: &ConstValueStore) -> bool {
+    constants
+        .value_for_path(&declaration.id)
+        .is_some_and(|value| constants.is_slot_insert_template(value))
+}
+
+fn retain_executable_nodes(
+    nodes: &mut Vec<AstNode>,
+    constants: &ConstValueStore,
+    stored_insert_artifacts: &FxHashSet<ConstValueId>,
+) -> bool {
+    if stored_insert_artifacts.is_empty() {
+        return false;
+    }
+    let original_len = nodes.len();
+    nodes.retain(|node| {
+        !matches!(
+            &node.kind,
+            NodeKind::VariableDeclaration(declaration)
+                if constants.value_for_path(&declaration.id)
+                    .is_some_and(|value| stored_insert_artifacts.contains(&value))
+        )
+    });
+    nodes.len() != original_len
+}
+
+/// Discards compile-time-only declarations and inactive assertion messages after validation.
 ///
-/// WHAT: walks the normalized AST and replaces only messages whose assertion condition is the
-///       literal `true` with the canonical typed `none` expression.
+/// Stored inserts have already contributed to slot routing and remain in the constant store.
+/// They and their containing constants keep their authored nodes until static selection and type
+/// validation finish. The executable tree then rejects any surviving runtime read of them. An
+/// inactive assertion message is replaced with the canonical typed `none` expression.
 /// WHY: normalized authored messages must remain visible to the authoritative finalized-TIR and
 ///       TypeId validation pass. This AST-owned cleanup runs after that pass and before const
 ///       facts, HIR, generated requests, link facts, target facts, or backend work can observe
 ///       the completed AST.
-pub(super) fn discard_inactive_assertion_messages(
-    ast: &mut [AstNode],
+pub(super) fn discard_nonexecutable_template_artifacts(
+    ast: &mut Vec<AstNode>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
+    path_fork: &PathInternerFork,
 ) -> Result<(), TemplateNormalizationError> {
-    let mut scratch = AssertionDiscardScratch::default();
-    discard_inactive_assertion_messages_in_nodes(
+    let mut scratch = ArtifactDiscardScratch::new(const_values, path_fork);
+    discard_nonexecutable_template_artifacts_in_nodes(
         ast,
         expression_builder,
         const_values,
         &mut scratch,
-    )
+    )?;
+    Ok(())
 }
 
-fn discard_inactive_assertion_messages_in_nodes(
-    ast: &mut [AstNode],
+fn discard_nonexecutable_template_artifacts_in_nodes(
+    ast: &mut Vec<AstNode>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
-    scratch: &mut AssertionDiscardScratch,
-) -> Result<(), TemplateNormalizationError> {
+    scratch: &mut ArtifactDiscardScratch<'_>,
+) -> Result<bool, TemplateNormalizationError> {
+    let mut changed = retain_executable_nodes(ast, const_values, &scratch.stored_insert_artifacts);
     for node in ast {
-        discard_statement_assertions(node, expression_builder, const_values)?;
+        changed |= discard_statement_artifacts(
+            node,
+            expression_builder,
+            const_values,
+            &scratch.stored_insert_artifacts,
+        )?;
+        if matches!(node.kind, NodeKind::StructDefinition(..)) {
+            // Field defaults are instantiated at construction; the declaration is not a read.
+            continue;
+        }
         let mut result = Ok(());
         node.visit_expression_ids_mut(&mut |expression| {
             if result.is_ok() {
-                result = discard_inactive_assertion_messages_in_expression(
+                let original = *expression;
+                result = discard_nonexecutable_template_artifacts_in_expression(
                     expression,
                     expression_builder,
                     const_values,
                     scratch,
                 );
+                changed |= *expression != original;
             }
         });
         result?;
@@ -801,7 +920,7 @@ fn discard_inactive_assertion_messages_in_nodes(
                 let mut replacements = Vec::with_capacity(indices.len());
                 for index in indices {
                     let mut replacement = index;
-                    discard_inactive_assertion_messages_in_expression(
+                    discard_nonexecutable_template_artifacts_in_expression(
                         &mut replacement,
                         expression_builder,
                         const_values,
@@ -810,28 +929,36 @@ fn discard_inactive_assertion_messages_in_nodes(
                     replacements.push((index, replacement));
                 }
                 let replacements = expression_builder.own_slice(&replacements);
-                *place = rewrite_place_indices(expression_builder, *place, replacements)?;
+                let replacement = rewrite_place_indices(expression_builder, *place, replacements)?;
+                changed |= replacement != *place;
+                *place = replacement;
                 Ok(())
             })();
         });
         place_result?;
     }
-    Ok(())
+    Ok(changed)
 }
 
-fn discard_statement_assertions(
+fn discard_statement_artifacts(
     node: &mut AstNode,
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
-) -> Result<(), TemplateNormalizationError> {
+    stored_insert_artifacts: &FxHashSet<ConstValueId>,
+) -> Result<bool, TemplateNormalizationError> {
+    let mut changed = false;
     if let NodeKind::Assert { condition, message } = &mut node.kind
         && assertion_condition_is_statically_true(expressions.view(*condition)?, constants)
     {
+        let original = *message;
         replace_inactive_assertion_message(message, expressions, constants)?;
+        changed = *message != original;
     }
-    let mut visit_body = |body: &mut [AstNode]| -> Result<(), TemplateNormalizationError> {
+    let mut visit_body = |body: &mut Vec<AstNode>| -> Result<(), TemplateNormalizationError> {
+        changed |= retain_executable_nodes(body, constants, stored_insert_artifacts);
         for node in body {
-            discard_statement_assertions(node, expressions, constants)?;
+            changed |=
+                discard_statement_artifacts(node, expressions, constants, stored_insert_artifacts)?;
         }
         Ok(())
     };
@@ -850,6 +977,7 @@ fn discard_statement_assertions(
         }
         NodeKind::Match { arms, default, .. } => {
             for arm in arms {
+                validate_executable_pattern(&arm.pattern, stored_insert_artifacts)?;
                 visit_body(&mut arm.body)?;
             }
             if let Some(body) = default {
@@ -858,42 +986,43 @@ fn discard_statement_assertions(
         }
         _ => {}
     }
-    Ok(())
+    Ok(changed)
 }
 
-fn discard_inactive_assertion_messages_in_expression(
+fn discard_nonexecutable_template_artifacts_in_expression(
     expression: &mut ExprId,
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
-    scratch: &mut AssertionDiscardScratch,
+    scratch: &mut ArtifactDiscardScratch<'_>,
 ) -> Result<(), TemplateNormalizationError> {
     // Value-body walks reuse scratch without consuming the enclosing expression's prefix.
     let pending_base = scratch.pending.len();
     let root = expressions.view(*expression)?;
     match root.operation() {
         ExpressionOperationView::Constant(_) | ExpressionOperationView::Reference(_) => {
+            scratch.validate_folded_read(root, constants)?;
             return Ok(());
         }
         ExpressionOperationView::Copy(_) => {
+            scratch.validate_folded_read(root, constants)?;
             root.visit_children(|child| {
                 scratch
                     .pending
-                    .push(AssertionDiscardFrame::Visit(child.id()));
+                    .push(ArtifactDiscardFrame::Visit(child.id()));
             });
             let child_count = scratch.pending.len() - pending_base;
             if child_count == 0 {
                 return Ok(());
             }
-            scratch.pending.push(AssertionDiscardFrame::Finish {
+            scratch.pending.push(ArtifactDiscardFrame::Finish {
                 original: *expression,
-                expression: *expression,
                 child_count,
             });
             scratch.pending[pending_base..].reverse();
         }
         _ => scratch
             .pending
-            .push(AssertionDiscardFrame::Visit(*expression)),
+            .push(ArtifactDiscardFrame::Visit(*expression)),
     }
     while scratch.pending.len() > pending_base {
         let frame = scratch
@@ -901,54 +1030,97 @@ fn discard_inactive_assertion_messages_in_expression(
             .pop()
             .expect("active scratch suffix is non-empty");
         match frame {
-            AssertionDiscardFrame::Visit(original) => {
-                let needs_block_visit = match expressions.view(original)?.operation() {
+            ArtifactDiscardFrame::Visit(original) => {
+                let view = expressions.view(original)?;
+                if scratch.validate_folded_read(view, constants)? {
+                    scratch.results.push((original, original));
+                    continue;
+                }
+                match view.operation() {
                     ExpressionOperationView::Constant(_)
                     | ExpressionOperationView::Reference(_) => {
                         scratch.results.push((original, original));
                         continue;
                     }
-                    ExpressionOperationView::Copy(_) => false,
-                    _ => true,
-                };
-                let mut normalized = original;
-                if needs_block_visit {
-                    discard_inactive_assertion_messages_in_block(
-                        &mut normalized,
-                        expressions,
-                        constants,
-                        scratch,
-                    )?;
+                    ExpressionOperationView::ValueBlock(block) => {
+                        let mut block = Box::new(block.clone());
+                        let changed = discard_value_block_body_artifacts(
+                            &mut block,
+                            expressions,
+                            constants,
+                            scratch,
+                        )?;
+                        // The statement walk owns body roots and assignment indices. The
+                        // expression stack visits only the controlling edges after those bodies.
+                        let start = scratch.pending.len();
+                        visit_value_block_controlling_expressions_mut(&mut block, |id| {
+                            scratch.pending.push(ArtifactDiscardFrame::Visit(*id));
+                        });
+                        let child_count = scratch.pending.len() - start;
+                        scratch
+                            .pending
+                            .push(ArtifactDiscardFrame::FinishValueBlock {
+                                original,
+                                block,
+                                changed,
+                                child_count,
+                            });
+                        scratch.pending[start..].reverse();
+                        continue;
+                    }
+                    _ => {}
                 }
                 let pending = &mut scratch.pending;
                 let start = pending.len();
-                expressions
-                    .view(normalized)?
-                    .visit_children(|child| pending.push(AssertionDiscardFrame::Visit(child.id())));
+                view.visit_children(|child| pending.push(ArtifactDiscardFrame::Visit(child.id())));
                 let child_count = pending.len() - start;
                 if child_count == 0 {
-                    scratch.results.push((original, normalized));
+                    scratch.results.push((original, original));
                     continue;
                 }
-                pending.push(AssertionDiscardFrame::Finish {
+                pending.push(ArtifactDiscardFrame::Finish {
                     original,
-                    expression: normalized,
                     child_count,
                 });
                 pending[start..].reverse();
             }
-            AssertionDiscardFrame::Finish {
+            ArtifactDiscardFrame::Finish {
                 original,
-                expression: normalized,
                 child_count,
             } => {
                 let start = scratch.results.len() - child_count;
-                let normalized = expressions.own(normalized);
+                let owned = expressions.own(original);
                 let replacements = expressions.own_slice(&scratch.results[start..]);
-                let replacement =
-                    rewrite_expression_children(expressions, normalized, replacements)?;
+                let replacement = rewrite_expression_children(expressions, owned, replacements)?;
                 scratch.results.truncate(start);
                 scratch.results.push((original, replacement.id()));
+            }
+            ArtifactDiscardFrame::FinishValueBlock {
+                original,
+                mut block,
+                mut changed,
+                child_count,
+            } => {
+                let start = scratch.results.len() - child_count;
+                let mut replacements = scratch.results.drain(start..);
+                visit_value_block_controlling_expressions_mut(&mut block, |id| {
+                    let (_, replacement) = replacements
+                        .next()
+                        .expect("each controlling edge schedules one expression result");
+                    changed |= *id != replacement;
+                    *id = replacement;
+                });
+                drop(replacements);
+                let replacement = if changed {
+                    let input = replacement_input(
+                        expressions.view(original)?,
+                        CompletedOperation::ValueBlock(*block),
+                    );
+                    promote_replacement(expressions, input)?.id()
+                } else {
+                    original
+                };
+                scratch.results.push((original, replacement));
             }
         }
     }
@@ -958,57 +1130,67 @@ fn discard_inactive_assertion_messages_in_expression(
     Ok(())
 }
 
-fn discard_inactive_assertion_messages_in_block(
-    expression: &mut ExprId,
+fn discard_value_block_body_artifacts(
+    block: &mut ValueBlock,
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
-    scratch: &mut AssertionDiscardScratch,
-) -> Result<(), TemplateNormalizationError> {
-    let block = match expressions.view(*expression)?.operation() {
-        ExpressionOperationView::ValueBlock(block) => Some(block.clone()),
-        _ => None,
-    };
-    if let Some(mut block) = block {
-        let mut old_ids = Vec::new();
-        block.visit_expression_ids(&mut |id| old_ids.push(id));
-        let mut old_places = Vec::new();
-        block.visit_place_ids(&mut |id| old_places.push(id));
-        let mut bodies = |nodes: &mut [AstNode]| {
-            discard_inactive_assertion_messages_in_nodes(nodes, expressions, constants, scratch)
-        };
-        match &mut block {
-            ValueBlock::If(value) => {
-                bodies(&mut value.then_body)?;
-                bodies(&mut value.else_body)?;
-            }
-            ValueBlock::LexicalScope(value) => bodies(&mut value.body)?,
-            ValueBlock::Match(value) => {
-                for arm in &mut value.arms {
-                    bodies(&mut arm.body)?;
-                }
-                if let Some(body) = &mut value.default {
-                    bodies(body)?;
-                }
-            }
-            ValueBlock::Catch(value) => {
-                if let FallibleHandling::Handler { body, .. } = &mut value.handler {
-                    bodies(body)?;
-                }
-            }
-        }
-        let mut new_ids = Vec::new();
-        block.visit_expression_ids(&mut |id| new_ids.push(id));
-        let mut new_places = Vec::new();
-        block.visit_place_ids(&mut |id| new_places.push(id));
-        if old_ids != new_ids || old_places != new_places {
-            let input = replacement_input(
-                expressions.view(*expression)?,
-                CompletedOperation::ValueBlock(block),
-            );
-            *expression = promote_replacement(expressions, input)?.id();
+    scratch: &mut ArtifactDiscardScratch<'_>,
+) -> Result<bool, TemplateNormalizationError> {
+    if let ValueBlock::Match(value) = &*block {
+        for arm in &value.arms {
+            validate_executable_pattern(&arm.pattern, &scratch.stored_insert_artifacts)?;
         }
     }
-    Ok(())
+    let mut changed = false;
+    let mut discard_body = |nodes: &mut Vec<AstNode>| -> Result<(), TemplateNormalizationError> {
+        changed |= discard_nonexecutable_template_artifacts_in_nodes(
+            nodes,
+            expressions,
+            constants,
+            scratch,
+        )?;
+        Ok(())
+    };
+    match block {
+        ValueBlock::If(value) => {
+            discard_body(&mut value.then_body)?;
+            discard_body(&mut value.else_body)?;
+        }
+        ValueBlock::LexicalScope(value) => discard_body(&mut value.body)?,
+        ValueBlock::Match(value) => {
+            for arm in &mut value.arms {
+                discard_body(&mut arm.body)?;
+            }
+            if let Some(body) = &mut value.default {
+                discard_body(body)?;
+            }
+        }
+        ValueBlock::Catch(value) => match &mut value.handler {
+            FallibleHandling::Handler { body, .. } => discard_body(body)?,
+            FallibleHandling::Propagate => {}
+        },
+    }
+    Ok(changed)
+}
+
+fn visit_value_block_controlling_expressions_mut(
+    block: &mut ValueBlock,
+    mut visit: impl FnMut(&mut ExprId),
+) {
+    match block {
+        ValueBlock::If(value) => visit(&mut value.condition),
+        ValueBlock::LexicalScope(_) => {}
+        ValueBlock::Match(value) => {
+            visit(&mut value.scrutinee);
+            for arm in &mut value.arms {
+                arm.pattern.visit_expression_ids_mut(&mut visit);
+                if let Some(guard) = &mut arm.guard {
+                    visit(guard);
+                }
+            }
+        }
+        ValueBlock::Catch(value) => visit(&mut value.handled_value),
+    }
 }
 
 fn replace_inactive_assertion_message(
@@ -1271,6 +1453,7 @@ fn normalize_expression_template_node(
         _ => None,
     };
     if let Some(mut template) = template {
+        let authored_reference = template.tir_reference;
         normalize_template_for_hir(&mut template, context)?;
         let finalized = finalize_template_value(
             &template,
@@ -1305,6 +1488,15 @@ fn normalize_expression_template_node(
                         helper_span,
                     )
                     .into());
+                }
+                // Stored helpers still need their validated view until the authored AST check
+                // finishes, even though no helper declaration will become executable.
+                if template.tir_reference != authored_reference {
+                    let input = replacement_input(
+                        context.expression_builder.view(*expression)?,
+                        CompletedOperation::Template(template),
+                    );
+                    *expression = promote_replacement(context.expression_builder, input)?.id();
                 }
                 return Ok(true);
             }

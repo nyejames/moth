@@ -1,4 +1,4 @@
-# Boracle call-summary and deferred exclusive-access research plan
+# Boracle call summaries and projected reservation research
 
 Status: proposed, inactive
 
@@ -38,7 +38,7 @@ This package explores:
 - result-to-result relationships
 - success and error outcome effects
 - recursive summary fixed points
-- deferred activation of exclusive call arguments
+- replay of accepted call-access timing and research into projected two-phase reservation
 
 The work remains borrow-level. Complete retention, detached stored results, outlives constraints and public lifetime summaries belong to lifetime analysis.
 
@@ -81,9 +81,9 @@ lifetime analysis. This matrix records deferred investigation, not activation.
 5. The first richer summary is Boracle-owned and experimental. It does not immediately change `PublicSemanticInterface`.
 6. Multiple results are represented per result slot. One function-wide alias union is not accepted as the final model.
 7. Outcome-sensitive effects use explicit HIR exits. They do not invent exception semantics.
-8. Deferred exclusive access activates at the call-effect boundary, not at an inferred first mutation inside the callee.
-9. Reservation is allowed only when argument evaluation order and call metadata are known.
-10. Unknown or external boundaries remain conservative unless their closed metadata explicitly supports the rule.
+8. Model the accepted runtime timing from authored argument and dispatch events, not from an inferred first mutation inside the callee.
+9. Keep any projected two-phase reservation candidate separate from accepted call-access timing.
+10. Unknown or external boundaries stay conservative under their closed metadata.
 11. Optional transfer remains a separate later decision.
 12. Recursive solving uses a small monotone finite lattice and deterministic SCC convergence.
 13. No arbitrary Boolean or arithmetic predicate solver is added.
@@ -103,12 +103,6 @@ pub(crate) struct BorrowCallSummary {
 pub(crate) struct ParameterBorrowEffect {
     pub(crate) access: AccessKind,
     pub(crate) may_mutate: bool,
-    pub(crate) activation: AccessActivation,
-}
-
-pub(crate) enum AccessActivation {
-    Immediate,
-    AtCallEffect,
 }
 
 pub(crate) enum ResultSource {
@@ -124,6 +118,9 @@ pub(crate) enum ResultSource {
     Unknown(UnknownSummaryReason),
 }
 ```
+
+Argument form and authored call events determine access timing. Don't encode
+it as a per-parameter choice in the summary.
 
 Outcome keys should use semantic exits already present in HIR:
 
@@ -145,7 +142,7 @@ Do not add option or choice predicates until current HIR proves they need separa
 - projection and result-to-result relations
 - outcome-sensitive borrow effects
 - local and generated recursive SCC reference solving
-- deferred exclusive call activation
+- replay of accepted access timing and separate investigation of projected reservations
 - same-call overlap rules
 - source and normalized fixtures
 - operational-oracle comparison
@@ -327,63 +324,71 @@ Statically resolved calls identify the edges for recursive summary convergence. 
 - [ ] Run `just validate`.
 - [ ] Commit SCC solving.
 
-## Phase 4: investigate deferred exclusive call activation
+## Phase 4: inactive research goal: projected two-phase reservation
 
-### Summary and reasoning
+The [accepted runtime language rule](../../../developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf#calls-and-receiver-methods)
+uses two-phase reservation for whole mutable arguments and receivers. They
+reserve against competing mutation at their written positions and activate
+exclusive access at dispatch. Projected mutable arguments and receivers hold
+their captured cells exclusively from their written positions. Reproduce
+this baseline in future Boracle replay before comparing alternatives.
 
-Current call argument loans can make an exclusive first argument block later shared argument evaluation. Investigate a broader reservation rule for direct calls with known argument order and effects. An opaque callback carries no direct-callee proof for this experiment.
+**Question:** Can whole and projected places use the same reservation rule
+for direct calls with known argument order and effects? BC-06 does not
+implement projected two-phase reservation. An opaque callback supplies no
+direct-callee proof for this experiment. Boracle implementation remains inactive.
 
-Proposed experiment:
+Any candidate must preserve captured location identity, mutation permissions,
+receiver stability and authored evaluation order. Evaluate the base and
+selector once at the written position. Don't let activation resolve a
+projection again or grant permission the captured place lacked. If later
+argument evaluation abandons the call, cancel the reservation without
+activating it. Keep mutable alias declarations outside calls under their
+ordinary rules.
 
-```text
-exclusive argument evaluation
-    -> reserve exclusive capability
+### Cases to compare
 
-later argument evaluation
-    -> compatible shared reads may proceed
-    -> overlapping mutation or another exclusive reservation remains invalid
+- Overlapping writes and competing reservations, including writes inside nested calls.
+- Parent replacement and structural edits that could remove or move the captured cell.
+- Distinct fields or elements that reach the same shared child.
+- Equal, distinct or changing dynamic indices.
+- Whole and projected mutable receivers, including compiler-known methods.
+- Later temporary reads that end before dispatch versus shared access that survives into the call.
+- Later argument failure that abandons the call, and unknown external effects.
 
-call effect starts
-    -> activate exclusive capability
-```
+Compare candidates with the accepted baseline. Measure compile-time cost
+and diagnostic quality, including whether an error points to the competing
+access or the dispatch that activates it. Use independent operational replay
+where supported. Feed the results into
+[exclusive access when exercised](#related-exploration-universal-runtime-access)
+and the companion
+[stability investigation](./group-aware-place-and-stability-effects-research.md#projected-two-phase-reservation).
 
-### Work
+## Related exploration: universal runtime access
 
-- [ ] Add `deferred-exclusive-call` as a named experiment.
-- [ ] Add reserved and active capability phases.
-- [ ] Reserve at the argument event.
-- [ ] Activate at the call-effect event.
-- [ ] End reservation without activation when later argument evaluation exits through failure.
-- [ ] Allow only shared reads that preserve the reserved value.
-- [ ] Reject:
-  - [ ] replacement of the reserved place
-  - [ ] overlapping exclusive access
-  - [ ] another incompatible reservation
-  - [ ] unknown external argument effect
-- [ ] Keep mutable alias declarations outside calls under ordinary immediate rules.
-- [ ] Do not infer activation from callee internals.
-- [ ] Add source cases for method-like builtin calls where current syntax supports them.
-- [ ] Compare every acceptance delta with the operational oracle.
+The owner approved this inquiry, not a change to ordinary Moth. Keep it
+inactive until BC-06, const publication and the Boracle representations
+for cells, projections and ordered effects stabilise. Phase 4 asks about
+reservation within one call. The broader question asks whether Moth could
+require exclusivity when code exercises a mutable capability rather than
+throughout the capability's lifetime.
 
-### Required tests
+Start with non-escaping local storage. Test whether a mutable alias can
+stay dormant, then activate exclusively at a known access without an
+overlapping conflicting use. Generalise only on evidence. Ask what happens
+if suspension, re-entry or callbacks let other code run before activation
+or while access stays active. Treat escaping references, concurrency and
+calls with unknown effects conservatively unless the analysis can prove
+the necessary isolation and compatibility.
 
-- [ ] exclusive receiver plus later shared length read
-- [ ] exclusive first argument plus later shared read
-- [ ] two mutable arguments
-- [ ] shared then mutable argument
-- [ ] disjoint field arguments
-- [ ] later argument failure before call effect
-- [ ] copy as later argument
-- [ ] unknown external boundary
-- [ ] exact activation witness
-
-### Phase gate
-
-- [ ] Audit reservation compatibility rules.
-- [ ] Audit failure paths that never activate.
-- [ ] Review experiment isolation.
-- [ ] Run `just boracle`.
-- [ ] Commit deferred activation experiment.
+Separate better proofs under today's rules from programs that need a new
+access contract. Prefer one consistent rule over context-dependent
+borrowing modes or new directives. Keep ordinary reference rules unchanged
+and test alternatives as named Boracle experiments. The operational oracle
+must model each experimental contract independently of the static solver.
+Bounded runs can find counterexamples but can't prove universal safety.
+The [group-aware stability research](./group-aware-place-and-stability-effects-research.md#8-universal-runtime-access-and-stability)
+owns the related questions about invalidation, isolation and evaluation.
 
 ## Phase 5: public-boundary review, documentation and closeout
 
@@ -399,7 +404,7 @@ Finish with a clear decision about which borrow summary facts belong in the futu
   - [ ] result-to-result relations
   - [ ] outcome-sensitive borrow effects
   - [ ] recursion convergence
-  - [ ] deferred activation
+  - [ ] accepted call-access replay and findings on projected reservation
 - [ ] Compare the borrow-level facts with the accepted complete lifetime-summary contract.
 - [ ] Decide which facts should later cross modules through stable semantic identities.
 - [ ] Do not migrate public interfaces unless the architecture review explicitly accepts the shape.
@@ -431,7 +436,7 @@ This package is complete only when:
 - Boracle can model result slots independently
 - outcome-specific borrow effects stay on their exact CFG edges
 - recursive local and generated summaries converge deterministically
-- deferred exclusive activation is explicit and experiment-only until accepted
+- replay distinguishes accepted whole reservations from immediate projected exclusivity, and projected reservation candidates don't change ordinary reference rules
 - the build system never owns summary solving
 - borrow facts remain separate from complete lifetime summaries
 - every acceptance delta has operational evidence
