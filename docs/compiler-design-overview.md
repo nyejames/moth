@@ -560,6 +560,56 @@ Catch eligibility is occurrence-local safety syntax, not evidence that an expres
 
 Handler types and fallback constraints are validated before failure analysis, even when a protected operation later proves infallible. A missing provisional summary is not proof of no failure and cannot justify removing a handler. Pruning waits for the relevant source/generated summaries and private failure-lane installation to converge; HIR revalidation and affected borrow, numeric-proof and link analyses precede publication.
 
+#### Declaration readiness and validation order
+
+Semantic readiness is specific to the fact a consumer needs. A nominal identity,
+exact member type, alias target, callable signature, executable const body,
+default value and constant value can become ready at different times. Readiness
+does not imply that the enclosing declaration has completed all validation.
+Existing semantic owners publish exact facts and retain unfinished work locally.
+Pending capacities and defaults never masquerade as completed types or values.
+
+Extend the existing declaration completion scheduler where a consumer needs a
+missing fact. Retain the semantic reason and authored occurrence before dependency
+deduplication. Use existing declaration, member and parameter identities. A
+supplied slot needs its exact type and access contract. Omission additionally
+needs that slot's completed default. A selected receiver call needs its selected
+signature's prerequisites, without demanding unrelated receiver signatures or
+defaults. Early availability never grants a source use that visibility or
+same-file source-order rules forbid.
+
+A waiting consumer retains its completed semantic work and resumes only after
+its required facts complete. It preserves receiver acquisition, argument routing
+and authored operand order without restarting the body parser. A failed required
+prerequisite terminates its existing fail-fast owner. It never resumes the
+consumer against an unavailable or provisional substitute. Cycle detection follows
+the unfinished facts actually required, with authored dependency labels. An
+active declaration alone does not prove a cycle between its independent facts.
+The existing prohibition on recursive executable const bodies still applies.
+
+Keep validation checkpoints that establish facts for downstream readers. Exact
+alias completeness precedes trait resolution. All authored declarations, bodies
+and defaults receive their required validation before successful publication,
+including unused defaults and uncalled const bodies. Full validation uses the
+existing deterministic traversal and owners. Readiness alone cannot mark it done.
+
+Diagnostics preserve meaningful dependency and local validation order. A consumer
+checks its own contract and prerequisites in the order defined by its semantic
+owner. Argument labels precede the operands they admit, and a failed prerequisite
+precedes dependent work. Historical precedence between independent compiler
+phases is not a compatibility contract. For example, trait validation may report
+an unknown type before an unrelated invalid constant that an older readiness
+prefix happened to visit first. Fixing that error must expose the independent
+failure. Changed order remains deterministic and is recorded in focused tests.
+
+Remove duplicate readiness work when its consumers migrate. Preserve one writer
+for each fact, existing affected-consumer wakeups and publication boundaries.
+This contract needs no universal query engine, parallel readiness registry or
+diagnostic buffering to reproduce historical phase precedence. It does not
+broaden ordinary-body recovery or change provider ordering, failure lanes or
+source and diagnostic lifetimes. No pending semantic work crosses a boundary
+that promises a completed immutable artefact.
+
 #### Ordinary-body diagnostic recovery
 
 Each ordinary concrete function body, including a concrete receiver method, is fail-fast. Its first primary error is reported with useful related labels and the rest of the body is abandoned. Body-local nested constructs belong to their containing body and are not separate recovery roots.

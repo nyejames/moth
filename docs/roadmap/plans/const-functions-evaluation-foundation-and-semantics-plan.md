@@ -12,7 +12,7 @@
 
 **Status:** Paused during Phase 5. Foundation Phases A-C, Phases 0-4 and const live-execution checkpoints C1-C5 are complete. C4 preserves shared allocation identity through runtime publication and supported folded imports. C5 verified the integrated path at unchanged limits.
 **Approved C1 decisions:** Retain read-only stored referents and publish owned graphs that preserve observable allocation sharing. Fresh runtime materialisation uses ordinary runtime receiving and access rules.
-**Current work:** Phase 5 continuation is paused. The shared frontend preparation investigation is the next priority and will settle the relevant ownership and dependency design before this work resumes. The copy/freeze depth correction (`7a116f67a`) and arena accounting correction (`4e5bff17a`) preserve the existing C5 limits. Both [replacement 20,000-iteration workloads](../../../benchmarks/const-execution/README.md) produced `660026` from release JavaScript at 16 MiB. The archived inputs and their invocation remain unavailable. The historical C5 measurements below describe the original projects. The Phase 5 worktree implements local and imported immutable const receiver methods together. The fixed-capacity signature dependency described in Phase 5 keeps the phase open. The [accepted runtime checker](./production-borrow-checker-bc06-redesign.md#resume-point) on `014c2fad4` supports this work. Its generated-relay performance targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Phase 5 includes neither optimisation. `just validate-full` remains the merge-readiness gate.
+**Current work:** Phase 5 continuation is paused. Verify and close the retained preparation slice, integrate the required foundation capabilities, then complete the coordinated syntax cutover. Required preparation resumes immediately afterward and owns the selected-signature/default readiness work. Remaining const phases follow that checkpoint through the [roadmap](../roadmap.md). The copy/freeze depth correction (`7a116f67a`) and arena accounting correction (`4e5bff17a`) preserve the existing C5 limits. Both [replacement 20,000-iteration workloads](../../../benchmarks/const-execution/README.md) produced `660026` from release JavaScript at 16 MiB. The archived inputs and their invocation remain unavailable. The historical C5 measurements below describe the original projects. The Phase 5 worktree implements local and imported immutable const receiver methods together. The fixed-capacity signature dependency described in Phase 5 keeps the phase open. The [accepted runtime checker](./production-borrow-checker-bc06-redesign.md#resume-point) on `014c2fad4` supports this work. Its generated-relay performance targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Phase 5 includes neither optimisation. `just validate-full` remains the merge-readiness gate.
 
 ## Global constraints
 
@@ -27,7 +27,7 @@
 - Prefer small direct Rust changes and deletion over wrappers, registries, compatibility layers, caches or speculative generality.
 - Preserve benchmark and test ownership. Benchmark fixtures never substitute for correctness tests.
 - Do not edit generated documentation or benchmark history directly.
-- The shared frontend preparation investigation now precedes this paused plan. Resume Phase 5 through the roadmap after its relevant design and investigation checkpoint.
+- Required foundation integration precedes syntax, but remaining const feature phases do not gate the cutover. Resume Phase 5 closeout after the required post-syntax preparation checkpoint. Keep selected-signature and default readiness with that owner rather than implementing another path here.
 
 ## Review focus
 
@@ -1067,7 +1067,7 @@ These results predate generational access validation. The [C5 checkpoint](#c5-ch
 
 ## Phase 5: Support immutable const receiver methods
 
-**Status:** Paused by the owner. Preserve the implementation and recorded evidence below while the shared frontend preparation investigation addresses the remaining signature dependency and wider parser/AST coordination.
+**Status:** Paused by the owner. Preserve the implementation and recorded evidence below through the coordinated syntax cutover. Required post-syntax preparation owns the remaining signature dependency and shared readiness changes. Reconcile its delivered evidence here before closing Phase 5 or implementing any remaining receiver obligation.
 
 **Purpose:** Allow the existing const marker on eligible immutable source receiver methods and evaluate receiver calls through the one prepared executable/frame machine.
 
