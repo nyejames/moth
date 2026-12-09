@@ -10,10 +10,10 @@
 
 **Spec and permanent authorities:** `docs/compiler-design-overview.md` (Stage 4, typed expression ownership, result slots and const execution), `docs/docs/functions/function-declarations.mtf`, `docs/docs/functions/returns-and-multiple-values.mtf`, `docs/docs/custom-types/receiver-methods.mtf`, `docs/docs/constants/constant-folding.mtf`, `docs/docs/directives/constraints.mtf`, `docs/docs/loops/collection-loops.mtf`, `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf`, the canonical pattern references and `docs/docs/design-scope/deferred-and-outside-scope.mtf`. The accepted decisions below supersede the old V1 restrictions only for the features explicitly approved here. Transfer enduring decisions into their canonical owners as implementation lands.
 
-**Status:** Foundation Phases A-C, Phases 0-4 and const live-execution checkpoints C1-C3 are complete. C4 publication and C5 integration remain open.
-**Current slice:** C4's store transaction landed in `4f976cca92`. The [ordinary borrow checker](./production-borrow-checker-bc06-redesign.md#resume-point) still gates shared runtime lowering and Phase 5.
+**Status:** On this branch, Foundation Phases A-C, Phases 0-4 and const live-execution checkpoints C1-C3 are complete. C4 publication and C5 integration await reconciliation with the later preparation branch evidence.
+**Current slice:** Integrate and verify the existing C4/C5 publication and production provenance/access capabilities on the syntax activation tree. C4's store checkpoint below records this branch's earlier state, not the later branch's delivered result.
 **Approved C1 decisions:** Retain read-only stored referents and publish owned graphs that preserve observable allocation sharing. Fresh runtime materialisation uses ordinary runtime receiving and access rules.
-**Next action:** Finish the ordinary borrow checker's required controls before enabling shared runtime lowering. The [C4 checkpoint](#c4-integrate-required-evaluation-and-close-publication) records the store and import results.
+**Next action:** Complete the required foundation integration checkpoint, then hand off to the coordinated syntax cutover. Resume remaining const feature work after the required post-syntax preparation checkpoint in the [roadmap](../roadmap.md). The [C4 checkpoint](#c4-integrate-required-evaluation-and-close-publication) retains the earlier store and import observations.
 
 The recorded source witnesses, current implementation names and completed checkpoint observations below describe their measured Alpha trees. Preserve that evidence. The accepted [Custom Type contract](../../docs/custom-types/custom-type-declarations.mtf) and [constant value contract](../../docs/constants/constant-custom-values.mtf) now define the destination for the later coordinated cutover. This foundation still owns C4/C5 publication, immutable const methods and the stepped-loop investigation. Unified nominal types, hidden identities, aggregate materialisation consumers and new pattern syntax remain separately gated consumers of those capabilities.
 
@@ -30,7 +30,7 @@ The recorded source witnesses, current implementation names and completed checkp
 - Prefer small direct Rust changes and deletion over wrappers, registries, compatibility layers, caches or speculative generality.
 - Preserve benchmark and test ownership. Benchmark fixtures never substitute for correctness tests.
 - Do not edit generated documentation or benchmark history directly.
-- This is the first sequenced roadmap plan. Complete Foundation Phases A-C before other queued compiler work; later feature phases may pause at validated phase boundaries.
+- Before syntax, integrate and verify only the required profile-independent const publication and production access capabilities. Fresh selected-signature, readiness and default work resumes after the cutover through required preparation. Remaining immutable const methods, stepped-loop investigation and final feature integration follow that checkpoint. Preserve the roadmap's sequence and the semantic safety gates at each handoff.
 
 ## Review focus
 

@@ -34,7 +34,7 @@ Phase 0 published the accepted design on `moth-new-syntax`. Compiler implementat
 
 ### 1.1 Capability prerequisites
 
-Before source cutover, deliver and integrate:
+Before source cutover, deliver and verify on the integrated tree:
 
 1. Hard removal of Wire and Route, preserving surviving ordinary call/constructor controls.
 2. Profile-independent semantic construction and required const evaluation, with no runtime const-function bodies.
@@ -42,9 +42,11 @@ Before source cutover, deliver and integrate:
 4. Production provenance/borrow facts for binding cells, aggregate slots, referenced allocations and projections, including field-sensitive conflicts and retained result relationships.
 5. Compact typed expressions, retained numeric origins and ordinary nominal construction. Pending inference recipes never enter HIR or public interfaces.
 
-Verify these with supported named aggregates, collections and native result slots. An imported/re-exported named aggregate must exercise the entire graph handoff. Pair an overlapping borrow rejection with a valid disjoint/last-use case through calls and joins. Confirm the place vocabulary can express payload/option selection dependencies. New hidden-type transport, selective mutable captures and predicate loops are outputs of this plan, not activation witnesses.
+Verify these with supported named aggregates, collections and native result slots. Use imported and re-exported const callables returning named aggregates to check public nominal identity, consumer-local execution and sharing-aware runtime materialisation. Check owned folded-graph transport separately through supported exported collection values, preserving shared children and distinct equal allocations. Pair an overlapping borrow rejection with a valid disjoint/last-use case through calls and joins. Confirm the place vocabulary can express payload/option selection dependencies.
 
-Freeze tests alone do not establish public/runtime graph support. At inspection, public folded values still form recursive trees and production provenance remains gated. Recheck the integrated owners instead of treating a merged branch or a research checker as delivery. Foundation fixes stay with their existing owners.
+Whole exported nominal constant values retain their existing rejection until Phase 4 delivers unified materialisation and public transport. That path and new hidden-type transport, selective mutable captures and predicate loops are outputs of this plan, not activation witnesses. A callable evaluated in the consumer does not prove donor-side folded nominal-value transport.
+
+Freeze tests alone do not establish public/runtime graph support. The earlier inspection found recursive public value trees and gated production provenance. Later foundation evidence belongs to its measured branch until integrated and verified here. Recheck the actual owners rather than treating a merged branch or a research checker as delivery. Foundation fixes stay with their existing owners.
 
 ### 1.2 Execution boundaries
 
@@ -653,6 +655,7 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 - [ ] Apply section 4.5 rather than blanket anonymous escape rejection. Preserve private named-type/project-policy checks. Validate identities, selectors, graph references and exact types before atomically publishing reconstructed roots/defaults.
 - [ ] Distinguish consumer work/depth/memory exhaustion from malformed trusted contracts. The former uses the ordinary source/default/use-site const diagnostic. The latter uses the existing infrastructure lane. Replace any blanket import diagnostic-to-infrastructure adapter inherited from tree-only transport.
 - [ ] Update existing semantic fingerprints and supported rebuild controls for member order, defaults, hidden origins and methods. Verify CT-03/04/05 across named-parent transport and two constant import/re-export routes after producer-local state is released.
+- [ ] Before the coordinated source cutover closes, verify whole exported nominal constant values through direct import and re-export. Preserve nominal identity, shared versus distinct equal children, independent materialisations, retained readonly access and atomic failure. These controls establish the nominal folded-value transport that the activation witnesses intentionally do not claim.
 
 #### Task 4C: Qualify generic materialisation and methods
 
