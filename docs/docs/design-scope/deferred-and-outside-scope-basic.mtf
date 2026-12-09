@@ -19,8 +19,10 @@ nominal wrappers, narrow named function references and checked proof-budget
 blocks. Default-variant syntax for inline anonymous fields may be revisited if
 real usage demonstrates a need. V1 requires an explicit variant selection.
 
-Bracket default construction, String composition and spreading are reopened
-for review before the syntax migration. Channel readiness also needs a distinct
+The bracket direction now uses element-preserving collections, compositional
+bodies, explicit `...` spreading and an empty colon body that supplies no
+contribution. String equivalence with character collections and remaining
+source details are still being explored before the syntax migration. Channel readiness also needs a distinct
 source form. `select` is the leading candidate, but its spelling is undecided
 and parser work is blocked. Readiness semantics remain accepted.
 

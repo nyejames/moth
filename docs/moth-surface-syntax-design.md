@@ -1,10 +1,10 @@
 # Moth Final Surface Syntax
 
-**Accepted surface with bracket composition and readiness syntax reopened | Updated 9 December 2026**
+**Accepted surface and bracket direction with remaining design questions | Updated 9 December 2026**
 
 This record describes the final language surface for the coordinated syntax migration. The canonical topic references linked below own each feature's complete semantics. [Unified Bracket Construction](unified-bracket-construction-design.md) owns construction, splicing, slots and wrappers. Examples here use the accepted target grammar and are independent unless a later example explicitly uses an earlier declaration.
 
-Bracket default construction, String composition and explicit spreading are under renewed design review. Their existing examples remain the comparison baseline, not permission to implement a reopened rule. Channel readiness also needs a distinct source form. Its opener is undecided, with `select` the leading candidate. These choices must be resolved before their source grammar is implemented.
+The approved bracket checkpoint selects element-preserving ordinary collections, compositional template bodies, explicit `...` spreading and a colon that supplies no contribution by itself. String equivalence with character collections and remaining source details are still being explored. Existing bracket examples remain a superseded comparison baseline until the detailed references and acceptance cases are reconciled. The checkpoint does not activate implementation. Channel readiness also needs a distinct source form. Its opener is undecided, with `select` the leading candidate. These choices must be resolved before their source grammar is implemented.
 
 The public source cutover follows hard removal of Wire and Route, completed profile-independent const publication and production provenance/access prerequisites. It starts after the integrated syntax branch becomes the primary development branch. Closure execution, Channels and physical memory delivery retain their own capability gates. Publishing this design does not claim compiler support.
 

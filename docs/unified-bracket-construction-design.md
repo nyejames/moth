@@ -1,6 +1,6 @@
 # Unified Bracket Construction for Moth
 
-**Status:** Design review reopened for default construction, String composition and spreading. The rules and examples below preserve the previous comparison baseline. They are not implementation authority for those reopened choices. The syntax migration also follows hard removal of Wire and Route and the settled const publication and access contracts in section 15. Closure execution follows the coordinated syntax migration.
+**Status:** Approved decision checkpoint for element-preserving collections, compositional template bodies, empty-wrapper presence and explicit `...` spreading. String identity and remaining source details are still open. The detailed construction rules and examples in Parts I-III remain a superseded comparison baseline until fully reconciled. This checkpoint does not activate implementation. The syntax migration also follows hard removal of Wire and Route and the settled const publication and access contracts in section 15. Closure execution follows the coordinated syntax migration.
 
 **Date:** Updated 9 December 2026. The earlier bracket review is dated 25 November. Surrounding syntax follows the confirmed surface decisions and explicitly marked open choices.
 
@@ -14,11 +14,22 @@ Unify String templates, collection literals and map literals around square brack
 
 The motivating uses are binary data, ordinary sequence construction and package-defined UI trees. A package can choose its component representation and explicitly render it to String. The compiler does not privilege a component system.
 
-### Reopened construction questions
+### Approved construction checkpoint
 
-The current exploration considers making ordinary `[a, b]` an element-preserving collection construction and requiring an explicit template composition context, such as a colon body, for concatenation. Explicit spreading is also under review. No replacement has been approved. String bodies, typed sequence bodies, wrapper heads, slot routing, empty forms and direct entry fragments must be considered together. A String can represent ordered text while remaining one element of a collection of Strings. Its sequence model alone does not decide when construction expands it.
+The approved direction is Version 2, with compositional template bodies. These decisions override conflicting baseline rules below:
 
-Preserve evaluation order, contextual typing boundaries, nominal identities, capacity proofs, wrapper and slot contracts, source origins and access guarantees while comparing alternatives. Update this record, canonical references and the coordinator's acceptance cases together after approval. Do not implement the previous implicit-splicing rules or a candidate replacement while this review is open.
+- Ordinary `[a, b]` constructs a collection with one element per unspread item. String items remain separate Strings, and collection items retain their nesting. A String receiver does not turn an ordinary collection head into concatenation.
+- A colon selects template composition. In a body receiving `[T]`, a contribution of type `T` appends one element and a contribution of type `[T]` composes its elements. Resolve those roles from declared types and receiving contracts before generic specialisation. A `T` contribution remains one element when `T` later becomes a collection or String.
+- The colon supplies no contribution by itself. `[wrapper:]` leaves the default slot absent, so its ordinary default remains available. `[wrapper:[""]]` explicitly supplies an empty String and suppresses that default. Empty output and absent contribution remain distinct.
+- Explicit `...` spreading expands exactly one collection level in source order. For example, `[...first, ...second]` expands the two collections, while `[first, second]` stores two collection values. Spreading does not recursively flatten or perform an implicit deep copy.
+- Route each whole contribution to its slot before expansion. A spread does not turn its elements into separate positional arguments or choose destinations by its resulting length.
+- Evaluate each contribution once at its authored position. Expansion observes membership and element values there, before later effects. Preserve ordinary access, sharing, lifetime and failure rules, along with capacity proofs and repeated-slot evaluation guarantees.
+
+### Decisions still open
+
+String type identity is actively being explored. Keeping a distinct `String`, using `[Char]` or introducing a possible `[Utf8]` model are alternatives, not approved changes. This checkpoint also leaves the default type of an unconstrained colon template and remaining body shorthand or open-wrapper application details undecided. The empty-wrapper rule does not settle those broader questions.
+
+Reconcile the detailed design, canonical references and coordinator acceptance cases together after those choices close. Preserve nominal identities, wrapper and slot contracts, source origins and access guarantees. Neither the superseded baseline nor this bounded checkpoint authorises implementation or a full corpus migration.
 
 ## Surrounding source syntax
 
@@ -30,7 +41,7 @@ Preserve evaluation order, contextual typing boundaries, nominal identities, cap
 - Pipes bind contextual pattern, loop and catch captures. Exclusive ranges use `to` and inclusive ranges use `through`, leaving `&` unassigned. Hard naming follows structural classification. Ordinary constants use snake_case. Every runtime anonymous literal node requires an established receiving type recursively. Const anonymous literals can still create identities that later materialise at runtime.
 - Bracket template controls retain their own heads. Empty statement `loop { ... }` does not enable `[loop: ...]`. Braces in raw text and embedded languages retain their literal meaning.
 
-Parts I to III specify construction and its coordinated Moth/MON cutover. Section 34 records implementation checks and deliberately separate features.
+Parts I to III retain the previous detailed construction and Moth/MON cutover baseline for reconciliation with the approved checkpoint. Section 34 records open decisions and implementation checks.
 
 ## Part I - Language rules and worked examples
 
@@ -746,9 +757,9 @@ Run the current `AGENTS.md`-routed format, lint, architecture, test, documentati
 
 ### 34. Open design/implementation edges
 
-Sections 2-5 preserve the previous construction baseline for review, including whitespace-only bodies, direct plain nested heads and independent String/map output. Default construction, String composition and spreading must be settled before implementation. Retain the bounds, positional routing, declaration-owned slot types and directive obligations in sections 8 and 10-12 when revising affected source rules.
+The opening checkpoint approves element-preserving collection heads, compositional bodies, the empty-wrapper presence rule and explicit `...` spreading. Sections 1-33 still contain superseded construction rules and examples, including the earlier all-String head default and implicit head splicing. Reconcile them rather than treating either a local example or an old acceptance row as current authority. String identity, the default type of an unconstrained colon template and remaining body shorthand or open-wrapper application details remain open. Retain the bounds, positional routing, declaration-owned slot types and directive obligations in sections 8 and 10-12 when revising affected source rules.
 
-After explicit design approval, reconcile these checks with the selected source rules before implementation:
+After the remaining decisions receive explicit approval, reconcile these checks with the selected source rules before implementation:
 
 - Exercise empty and whitespace-only bodies with no receiver, a String receiver and a sequence receiver. Preserve String formatting and the distinction between selected empty output and structurally absent output.
 - Prove the nesting and routing roles with grouped plain heads, independent String/map children, incompatible mixed row/scalar contributions, wrapper arguments and directive operands. Retain one owner of the resolved contribution role.
@@ -762,7 +773,7 @@ Any further semantic choice that materially changes a worked example, public con
 
 ### 35. Activation and completion
 
-Activation requires explicit closure of the reopened construction review, completed hard removal and the settled foundation in section 15. Update the canonical references and acceptance cases together, then verify the approved source decisions using the reconciled checks in section 34 before enabling the affected grammar. Implementation completes only when gates A-E and section 26 pass, all old grammar/chain-only paths are deleted, permanent docs carry the accepted semantics and the roadmap and progress updates in sections 31-32 are complete. Review the resulting diff using the code-review guide, separating deletion, consolidation, justified specialisation and deferred opportunities. No new runtime template system, implicit component effect or general parser is permitted as a shortcut.
+Activation requires explicit closure of the remaining construction decisions, reconciliation of this detailed baseline and an explicit implementation go-ahead. This checkpoint grants none of those gates by itself. Completed hard removal and the settled foundation in section 15 remain prerequisites. Update the canonical references and acceptance cases together, then verify the approved source decisions using the reconciled checks in section 34 before enabling the affected grammar. Implementation completes only when gates A-E and section 26 pass, all old grammar/chain-only paths are deleted, permanent docs carry the accepted semantics and the roadmap and progress updates in sections 31-32 are complete. Review the resulting diff using the code-review guide, separating deletion, consolidation, justified specialisation and deferred opportunities. No new runtime template system, implicit component effect or general parser is permitted as a shortcut.
 
 ## Reference baseline and source anchors
 

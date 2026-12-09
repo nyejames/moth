@@ -146,7 +146,7 @@ compiler needn't provide a "coming later" diagnostic.
 
 Current open questions include:
 
-- bracket default construction, String composition and explicit spreading, reopened before the coordinated syntax cutover. Existing examples remain a comparison baseline until approval
+- remaining bracket source details, including unconstrained colon defaults and body shorthand or open-wrapper application, plus the exploration of String equivalence with character collections. Element-preserving collections, compositional bodies, explicit `...` spread and empty-wrapper absence are approved. Existing detailed examples remain a superseded comparison baseline pending reconciliation
 - channel readiness source syntax, with `select` the leading candidate and any inclusion of `if` still undecided. Its parser implementation and keyword reservation are blocked, while readiness semantics stay accepted
 
 - default-variant syntax for inline anonymous fields, to revisit only if real usage shows useful demand

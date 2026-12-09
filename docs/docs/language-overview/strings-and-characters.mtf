@@ -1,3 +1,9 @@
+The approved bracket direction separates element-preserving collection
+expressions from colon-delimited template composition. The concatenation
+examples below still show the superseded baseline pending reconciliation.
+String equivalence with character collections is being explored, with no
+approved change to its existing type identity.
+
 Moth has two string source forms and one character form. Both string forms share one semantic `String` type at ordinary typed boundaries.
 
 [codeblock, $code "moth":

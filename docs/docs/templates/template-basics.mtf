@@ -1,6 +1,7 @@
-Bracket default construction, String composition and spreading are under
-renewed design review. The examples below preserve the previous comparison
-baseline until a replacement is approved. See @../design-scope (Design scope).
+Element-preserving ordinary collections, compositional template bodies,
+explicit `...` spreading and empty-wrapper absence are approved. Remaining
+source details are under review. The examples below preserve the superseded
+comparison baseline pending reconciliation. See @../design-scope (Design scope).
 
 Square brackets construct text or sequences and can compose contributions
 through slots, wrappers and control flow. Non-whitespace raw body text establishes
