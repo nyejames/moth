@@ -74,8 +74,8 @@ never receives a runtime body.
 - Every argument must be a compile-time constant.
 - Const functions admit immutable ordinary-value parameters and one or more
   ordinary success slots. Zero success slots, mutable parameters, fallible
-  return channels, Never contracts and recursive dependency cycles are rejected.
-  Generic const declarations are rejected.
+  return channels and Never contracts are rejected. Generic const declarations
+  and recursive executable const bodies are rejected.
 - A non-generic struct or choice can declare a const method with a shared
   `this T` parameter. A caller can use the methods carried by an imported value.
   The receiver is evaluated once, followed by explicit arguments in source order.
@@ -95,10 +95,34 @@ never receives a runtime body.
   `return`, or through `break` or `continue` when it is inside a loop.
 - A call in an ordinary function is folded during compilation. A call that
   cannot be evaluated is a source error rather than a runtime fallback.
-- Invalid const operations, unresolved runtime arguments and nonterminating
-  dependency cycles report the source call site.
+- Invalid const operations and unresolved runtime arguments report the source
+  call site. Dependency cycles report the source uses and declarations that
+  require one another.
 - A const function with no calls is still type-checked and checked for static
   eligibility, but its parameterised body does not execute.
+
+#### Const dependency cycles
+
+The declared callable types, executable body and parameter defaults have
+separate prerequisites. A call with a supplied argument needs the parameter's
+type and the callable body, but not that slot's default value. Completing a
+default may therefore call back into its own function with the argument
+supplied, provided the required type and value dependencies are acyclic.
+@#parameters-and-defaults (Parameters and defaults) defines this case and the
+paired rejection when the argument is omitted.
+
+Direct and mutual recursion between executable const bodies remain invalid.
+Cycles that require the same unfinished type, constant or default value again
+are also invalid. Merely revisiting an enclosing declaration while completing
+a different independent part does not establish such a cycle. Interpreter
+work or memory limits do not permit these rejected forms.
+
+A recursive-body diagnostic points at the exact call that closes the cycle and
+labels the participating callable declarations or calls. It explains the
+recursive chain and guides the author towards an acyclic helper arrangement
+or an admitted loop. Default and type prerequisite cycles instead identify
+the required values or types, following the diagnostic contract in
+@#parameters-and-defaults (Parameters and defaults).
 
 #### References inside const functions
 

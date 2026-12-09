@@ -964,7 +964,12 @@ fn binds_each_supported_type_capacity_occurrence_before_edge_deduplication() {
     ) -> &ParsedTypeRef {
         let ParsedTypeRef::Collection {
             element,
-            fixed_capacity: Some(ParsedCollectionCapacity::BareConstant { local_binding, .. }),
+            fixed_capacity:
+                Some(ParsedCollectionCapacity::BareConstant {
+                    span: Some(_),
+                    local_binding,
+                    ..
+                }),
             ..
         } = annotation
         else {
@@ -980,7 +985,7 @@ fn binds_each_supported_type_capacity_occurrence_before_edge_deduplication() {
     let inner = capacity_element(target, Some(rows));
     assert!(matches!(
         capacity_element(inner, Some(cols)),
-        ParsedTypeRef::Named { local_binding: Some(path), .. } if *path == row
+        ParsedTypeRef::Named { span: Some(_), local_binding: Some(path), .. } if *path == row
     ));
 
     let HeaderKind::Struct { fields, .. } = &header("Panel").kind else {
@@ -1007,7 +1012,8 @@ fn binds_each_supported_type_capacity_occurrence_before_edge_deduplication() {
     capacity_element(&arguments[0], None);
     assert!(matches!(
         field,
-        ParsedTypeRef::Named { local_binding: Some(path), .. } if *path == grid.declaration_path
+        ParsedTypeRef::Named { span: Some(_), local_binding: Some(path), .. }
+            if *path == grid.declaration_path
     ));
     // Two eligible occurrences of the same constant must both bind, not only the first.
     capacity_element(resized, Some(cols));

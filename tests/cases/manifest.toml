@@ -9353,6 +9353,13 @@ contract = "language.structs.default_pending_constructor"
 role = "primary"
 
 [[case]]
+id = "struct_default_supplied_const_body_success"
+path = "struct_default_supplied_const_body_success"
+tags = ["integration", "structs", "functions", "const"]
+contract = "language.structs.supplied_slot_skips_pending_default_in_const_body"
+role = "primary"
+
+[[case]]
 id = "struct_nominal_type_mismatch_rejected"
 path = "struct_nominal_type_mismatch_rejected"
 tags = ["integration", "structs", "diagnostics", "type-checking"]

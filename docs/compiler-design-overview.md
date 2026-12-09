@@ -514,7 +514,7 @@ The config outcome returns its live source-local span owner on success and diagn
 
 ### Stage 3: local declaration ordering
 
-Stage 3 topologically orders retained local declaration shells, diagnoses cycles and preserves source order among independent declarations. Stage 0 has already ordered providers. Stage 3 appends builtins and the dormant entry-root start after declarations.
+Stage 3 orders retained local declaration prerequisites and preserves source order among independent declarations. It rejects cycles in the facts actually required. Collapsing a callable's contract, body and defaults into one declaration node must not reject an otherwise acyclic completion. Stage 0 has already ordered providers. Stage 3 appends builtins and the dormant entry-root start after declarations.
 
 Same-file constants retain source-order semantics and reject forward references. Cross-file constants use header-provided local edges. Cross-module constants are already folded interface facts. Directive retention changes none of these rules.
 
@@ -522,9 +522,9 @@ A qualified reference in a constant initialiser or synthetic `.mtf` content cont
 
 A concrete required edge with no local declaration is a graph diagnostic. A conservative symbol-shaped hint that cannot be identified as local may reach AST for a precise type/expression diagnostic. Unresolved hints do not all become missing-header errors.
 
-AST consumes the resulting declaration order linearly. Local nominal identities are registered before alias targets resolve. Completed member shells follow the alias targets and capacity constants they require. An alias that folds a module constant is published at its own ordered position, never provisionally.
+AST consumes the resulting declaration order and retains completed work when exact const prerequisites require later completion. A dependent fact resumes when its particular prerequisites are ready. Local nominal identities are registered before alias targets resolve. Completed member shells follow the alias targets and capacity constants they require. An alias that folds a module constant is published only after its ordered prerequisites complete, never provisionally.
 
-Stage 3 does not order modules or body-local declarations, inspect executable body references or copy dependency symbols into its graph. The dormant entry root is not a dependency participant. Missing local edges belong in header preparation. Missing providers belong in Stage 0.
+Stage 3 does not order modules or body-local declarations, scan executable bodies or copy dependency symbols into its graph. Ordinary runtime body references do not become declaration-ordering edges. Exact required const prerequisites come from their owning semantic producers and use retained completion work. The dormant entry root is not a dependency participant. Missing structurally knowable local edges belong in preparation. Missing providers belong in Stage 0.
 
 ### Stage 4: AST semantics
 
@@ -560,6 +560,56 @@ Catch eligibility is occurrence-local safety syntax, not evidence that an expres
 
 Handler types and fallback constraints are validated before failure analysis, even when a protected operation later proves infallible. A missing provisional summary is not proof of no failure and cannot justify removing a handler. Pruning waits for the relevant source/generated summaries and private failure-lane installation to converge; HIR revalidation and affected borrow, numeric-proof and link analyses precede publication.
 
+#### Declaration readiness and validation order
+
+Semantic readiness is specific to the fact a consumer needs. A nominal identity,
+exact member type, alias target, callable signature, executable const body,
+default value and constant value can become ready at different times. Readiness
+does not imply that the enclosing declaration has completed all validation.
+Existing semantic owners publish exact facts and retain unfinished work locally.
+Pending capacities and defaults never masquerade as completed types or values.
+
+Extend the existing declaration completion scheduler where a consumer needs a
+missing fact. Retain the semantic reason and authored occurrence before dependency
+deduplication. Use existing declaration, member and parameter identities. A
+supplied slot needs its exact type and access contract. Omission additionally
+needs that slot's completed default. A selected receiver call needs its selected
+signature's prerequisites, without demanding unrelated receiver signatures or
+defaults. Early availability never grants a source use that visibility or
+same-file source-order rules forbid.
+
+A waiting consumer retains its completed semantic work and resumes only after
+its required facts complete. It preserves receiver acquisition, argument routing
+and authored operand order without restarting the body parser. A failed required
+prerequisite terminates its existing fail-fast owner. It never resumes the
+consumer against an unavailable or provisional substitute. Cycle detection follows
+the unfinished facts actually required, with authored dependency labels. An
+active declaration alone does not prove a cycle between its independent facts.
+The existing prohibition on recursive executable const bodies still applies.
+
+Keep validation checkpoints that establish facts for downstream readers. Exact
+alias completeness precedes trait resolution. All authored declarations, bodies
+and defaults receive their required validation before successful publication,
+including unused defaults and uncalled const bodies. Full validation uses the
+existing deterministic traversal and owners. Readiness alone cannot mark it done.
+
+Diagnostics preserve meaningful dependency and local validation order. A consumer
+checks its own contract and prerequisites in the order defined by its semantic
+owner. Argument labels precede the operands they admit, and a failed prerequisite
+precedes dependent work. Historical precedence between independent compiler
+phases is not a compatibility contract. For example, trait validation may report
+an unknown type before an unrelated invalid constant that an older readiness
+prefix happened to visit first. Fixing that error must expose the independent
+failure. Changed order remains deterministic and is recorded in focused tests.
+
+Remove duplicate readiness work when its consumers migrate. Preserve one writer
+for each fact, existing affected-consumer wakeups and publication boundaries.
+This contract needs no universal query engine, parallel readiness registry or
+diagnostic buffering to reproduce historical phase precedence. It does not
+broaden ordinary-body recovery or change provider ordering, failure lanes or
+source and diagnostic lifetimes. No pending semantic work crosses a boundary
+that promises a completed immutable artefact.
+
 #### Ordinary-body diagnostic recovery
 
 Each ordinary concrete function body, including a concrete receiver method, is fail-fast. Its first primary error is reported with useful related labels and the rest of the body is abandoned. Body-local nested constructs belong to their containing body and are not separate recovery roots.
@@ -579,6 +629,8 @@ Broader AST or statement recovery is deferred separately. It would need its own 
 #### Dependencies and visibility
 
 AST validates uses through bound file visibility. It never rebuilds dependencies or top-level visibility. One collision policy covers declarations, dependency clauses, aliases, prelude symbols and builtins, with no silent shadowing.
+
+Ordinary local occurrence binding follows activation after the initialiser, as specified in [Bindings](docs/bindings/bindings.mtf) and [Shadowing](docs/bindings/shadowing.mtf). Retain the selected identity or enough lexical scope and position to preserve that visibility. A later mutation of a parent frame cannot make a later declaration visible to an earlier occurrence. Complete file-visible name reservation remains separate from local activation and value availability.
 
 A top-level lookup that cannot work from sorted declarations and bound visibility reveals a missing preparation, binding, ordering or graph fact. It does not justify another discovery pass.
 
@@ -963,6 +1015,8 @@ fold before HIR exists: constants, TIR, template composition and selected static
 consume their results. Invalid required execution reports a source diagnostic and has no runtime
 fallback. The executor owns no parser, type system, second value domain or second template engine;
 numeric, cast, collection and template semantics retain their established owners.
+
+Callable type/access contracts, executable bodies and parameter defaults have distinct completion prerequisites. A supplied argument needs its slot contract and execution needs the callee body, while omission also requires the relevant default. A default may call a function that calls the original function with that argument supplied when these required facts are acyclic. Every authored default still receives validation and required folding before final publication. Recursive const executable call graphs and genuine prerequisite cycles remain rejected. A cycle diagnostic names the required fact that closes the cycle and shows a bounded authored dependency chain, including an omitted argument or capacity reference where it creates the edge. Re-entering a declaration alone is not proof of a cycle.
 
 The accepted const access contract lives in `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf` > `Const execution: generational access validation`. The interpreter preserves real reference relationships, including projected places, shared aggregate children, binding cells and allocation identity. Its attempt-local storage distinguishes live reference handles from immutable value IDs. A checked mutation clock (or equivalent generation facts) tracks successful overlapping writes. Mutable aliases may coexist, while subsequent use of an invalidated immutable reference is a non-catchable source diagnostic. Static type, eligibility and mutation permissions remain authoritative. No runtime HIR, static borrow or lifetime proof, affine transfer, REC or physical planning is required for const bodies. Unexecuted bodies and paths receive normal static checks but no dynamic access verdict.
 
