@@ -100,6 +100,38 @@ Control headers precede their body braces and use ordinary logical-line continua
 
 These requirements constrain future style decisions without choosing a line width, indentation width, blank-line policy or comment-reflow policy now.
 
+### Nested callable layout
+
+Expand a callback signature that contains another callback parameter so each callable's inputs and results can be read separately. A short leaf signature may stay inline. In an expanded head, put each parameter on its own line and the owning return arrow on a separate line at the same indentation. Indent each nested head one level and align its closing brace with the parameter that introduces it. Keep any retention annotation after that signature's closing brace.
+
+```moth
+with_reader {
+    action {
+        read {-> String},
+        -> String
+    },
+    -> String
+:
+    return action({:
+        return "ready"
+    })
+}
+
+message = with_reader({read:
+    return read()
+})
+```
+
+The three arrows belong to `read`, `action` and `with_reader` respectively. Only the named function and closure bodies have implementation colons. Commas remain explicit when wrapping, since head newlines do not separate members. Apply the same layout to callback parameters, callback fields and trait requirements. Preserve the existing indentation difference between binary branches and match arms.
+
+### Callback API readability
+
+Prefer callbacks that supply one clear operation. Repeatedly passing callbacks into other callbacks is a reason to review the API: explicit stages or a named domain type may make state, results and lifetimes easier to follow. Finite nesting remains useful when it expresses a real call-bounded capability, so nesting depth alone is not a reason for a warning or a new wrapper abstraction.
+
+Move substantial callback work into an ordinary named helper when that clarifies its responsibility. Keep a small contextual closure that calls the helper with explicit arguments where needed. The [closure contract](docs/closures/closures.mtf) still requires an immediate receiving signature. This guidance adds neither standalone closure bindings nor named functions as callback values.
+
+The formatter changes layout, not API structure. It never extracts helpers, invents types or rewrites nested callbacks into another abstraction. Those choices belong to the author.
+
 ### Compiler infrastructure reuse
 
 The formatter should share the compiler's lexical definitions and source-context recognition, particularly the distinction between code, quoted content and template bodies. It should avoid a separate Moth grammar, a competing source scanner or independent interpretation of template structure.
