@@ -602,6 +602,12 @@ fn parse_curly_entry(
     }
 }
 
+struct LiteralSite {
+    opening_span: SourceSpan,
+    mismatch_context: TypeMismatchContext,
+    value_mode: ValueMode,
+}
+
 /// Type and shape state for one side of a literal (a collection element, or a map key or value).
 ///
 /// WHAT: `known_type` is the side's concrete type once fixed, from explicit context or the first
@@ -1169,17 +1175,17 @@ fn parse_collection_literal(
     mismatch_context: TypeMismatchContext,
     retain: bool,
 ) -> CollectionParseResult<CurlyLiteral> {
-    let collection_span = Some(token_stream.current_span());
+    let site = LiteralSite {
+        opening_span: token_stream.current_span(),
+        mismatch_context,
+        value_mode: *value_mode,
+    };
 
-    let (known_element, fixed_capacity) = match collection_context {
+    let known_element = match collection_context {
         ExpectedCollectionContext::Explicit {
-            element_type_id,
-            fixed_capacity: capacity,
-            ..
-        } => (Some(element_type_id), capacity),
-        ExpectedCollectionContext::CapacityOnlyShorthand {
-            fixed_capacity: capacity,
-        } => (None, Some(capacity)),
+            element_type_id, ..
+        } => Some(element_type_id),
+        ExpectedCollectionContext::CapacityOnlyShorthand { .. } => None,
     };
 
     // The current token is an open curly brace; skip to the first value.
@@ -1207,14 +1213,42 @@ fn parse_collection_literal(
 
     require_closing_curly(token_stream, consumed_close_curly, string_table)?;
 
+    finish_collection_literal(
+        build,
+        Some(collection_context),
+        context,
+        type_interner,
+        expression_builder,
+        site,
+    )
+}
+
+fn finish_collection_literal(
+    build: CollectionBuild,
+    collection_context: Option<ExpectedCollectionContext>,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    site: LiteralSite,
+) -> CollectionParseResult<CurlyLiteral> {
+    let fixed_capacity = match collection_context {
+        Some(ExpectedCollectionContext::Explicit { fixed_capacity, .. }) => fixed_capacity,
+        Some(ExpectedCollectionContext::CapacityOnlyShorthand { fixed_capacity }) => {
+            Some(fixed_capacity)
+        }
+        None => None,
+    };
+
+    // The closer fixes the entry count. Deferred completion resolves element types
+    // and builds the typed expression without checking the count again.
     if matches!(
         collection_context,
-        ExpectedCollectionContext::CapacityOnlyShorthand { .. }
+        Some(ExpectedCollectionContext::CapacityOnlyShorthand { .. })
     ) && build.entries.is_empty()
     {
         return Err(calls_data::invalid_collection_type(
             InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous,
-            collection_span,
+            Some(site.opening_span),
         )
         .into());
     }
@@ -1227,7 +1261,7 @@ fn parse_collection_literal(
                 capacity,
                 length: build.entries.len(),
             },
-            collection_span,
+            Some(site.opening_span),
         )
         .into());
     }
@@ -1243,10 +1277,10 @@ fn parse_collection_literal(
                 shape,
                 element_shape,
                 elements: build.entries.into_deferred(),
-                collection_context: Some(collection_context),
-                mismatch_context,
-                span: collection_span,
-                value_mode: *value_mode,
+                collection_context,
+                mismatch_context: site.mismatch_context,
+                span: Some(site.opening_span),
+                value_mode: site.value_mode,
             }),
         )));
     }
@@ -1257,9 +1291,9 @@ fn parse_collection_literal(
     Ok(CurlyLiteral::Ready(build_collection_expression(
         items,
         element_type_id,
-        Some(collection_context),
-        collection_span,
-        *value_mode,
+        collection_context,
+        Some(site.opening_span),
+        site.value_mode,
         type_interner,
         expression_builder,
     )?))
@@ -1567,7 +1601,11 @@ fn parse_map_literal(
     mismatch_context: TypeMismatchContext,
     retain: bool,
 ) -> CollectionParseResult<CurlyLiteral> {
-    let map_span = Some(token_stream.current_span());
+    let site = LiteralSite {
+        opening_span: token_stream.current_span(),
+        mismatch_context,
+        value_mode: *value_mode,
+    };
     let key_type_id = map_context.key_type_id;
     let value_type_id = map_context.value_type_id;
 
@@ -1602,6 +1640,24 @@ fn parse_map_literal(
 
     require_closing_curly(token_stream, consumed_close_curly, string_table)?;
 
+    finish_map_literal(
+        build,
+        Some(map_context),
+        context,
+        type_interner,
+        expression_builder,
+        site,
+    )
+}
+
+fn finish_map_literal(
+    build: MapBuild,
+    map_context: Option<ExpectedMapContext>,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    site: LiteralSite,
+) -> CollectionParseResult<CurlyLiteral> {
     if build.key.shape.is_some() || build.value.shape.is_some() {
         let key_shape = side_shape_or_concrete(&build.key, context)?;
         let value_shape = side_shape_or_concrete(&build.value, context)?;
@@ -1615,22 +1671,24 @@ fn parse_map_literal(
                 key_shape,
                 value_shape,
                 entries: build.entries.into_deferred(),
-                map_context: Some(map_context),
-                mismatch_context,
-                span: map_span,
-                value_mode: *value_mode,
+                map_context,
+                mismatch_context: site.mismatch_context,
+                span: Some(site.opening_span),
+                value_mode: site.value_mode,
             },
         ))));
     }
 
+    let key_type_id = known_side_type(&build.key)?;
+    let value_type_id = known_side_type(&build.value)?;
     let entries = build.entries.into_ready()?;
     Ok(CurlyLiteral::Ready(build_map_expression(
         entries,
         key_type_id,
         value_type_id,
-        Some(map_context),
-        map_span,
-        *value_mode,
+        map_context,
+        Some(site.opening_span),
+        site.value_mode,
         type_interner,
         expression_builder,
     )?))
@@ -1830,7 +1888,11 @@ fn parse_inferred_curly_literal(
     mismatch_context: TypeMismatchContext,
     retain: bool,
 ) -> CollectionParseResult<CurlyLiteral> {
-    let literal_span = Some(token_stream.current_span());
+    let site = LiteralSite {
+        opening_span: token_stream.current_span(),
+        mismatch_context,
+        value_mode: *value_mode,
+    };
 
     // Collection delimiters own intervening newlines; normalize them before the bounded
     // expression parser sees the first entry as a possible scope closer.
@@ -1840,7 +1902,10 @@ fn parse_inferred_curly_literal(
     // Empty inferred `{}` keeps existing collection ambiguity behavior.
     if token_stream.current_tag() == TokenTag::CLOSE_CURLY {
         token_stream.advance();
-        return Err(types_borrows_targets::empty_collection_type_ambiguity(literal_span).into());
+        return Err(types_borrows_targets::empty_collection_type_ambiguity(Some(
+            site.opening_span,
+        ))
+        .into());
     }
     reject_missing_map_key_expression(token_stream)?;
 
@@ -1902,40 +1967,14 @@ fn parse_inferred_curly_literal(
             )?;
             require_closing_curly(token_stream, consumed_close_curly, string_table)?;
 
-            if build.key.shape.is_some() || build.value.shape.is_some() {
-                let key_shape = side_shape_or_concrete(&build.key, context)?;
-                let value_shape = side_shape_or_concrete(&build.value, context)?;
-                let shape = context.numeric_state_mut().intern_shape(KnownShape::Map {
-                    key: key_shape,
-                    value: value_shape,
-                })?;
-                return Ok(CurlyLiteral::Retained(DeferredExpression::Map(Box::new(
-                    DeferredMapLiteral {
-                        shape,
-                        key_shape,
-                        value_shape,
-                        entries: build.entries.into_deferred(),
-                        map_context: None,
-                        mismatch_context,
-                        span: literal_span,
-                        value_mode: *value_mode,
-                    },
-                ))));
-            }
-
-            let key_type_id = known_side_type(&build.key)?;
-            let value_type_id = known_side_type(&build.value)?;
-            let entries = build.entries.into_ready()?;
-            Ok(CurlyLiteral::Ready(build_map_expression(
-                entries,
-                key_type_id,
-                value_type_id,
+            finish_map_literal(
+                build,
                 None,
-                literal_span,
-                *value_mode,
+                context,
                 type_interner,
                 expression_builder,
-            )?))
+                site,
+            )
         }
 
         // First expression is followed by `,` or `}`  =>  collection literal.
@@ -1970,38 +2009,14 @@ fn parse_inferred_curly_literal(
             )?;
             require_closing_curly(token_stream, consumed_close_curly, string_table)?;
 
-            if let Some(element_shape) = build.element.shape {
-                let shape = context
-                    .numeric_state_mut()
-                    .intern_shape(KnownShape::Collection {
-                        element: element_shape,
-                        fixed_capacity: None,
-                    })?;
-                return Ok(CurlyLiteral::Retained(DeferredExpression::Collection(
-                    Box::new(DeferredCollectionLiteral {
-                        shape,
-                        element_shape,
-                        elements: build.entries.into_deferred(),
-                        collection_context: None,
-                        mismatch_context,
-                        span: literal_span,
-                        value_mode: *value_mode,
-                    }),
-                )));
-            }
-
-            let element_type_id = known_side_type(&build.element)?;
-            let items = build.entries.into_ready()?;
-
-            Ok(CurlyLiteral::Ready(build_collection_expression(
-                items,
-                element_type_id,
+            finish_collection_literal(
+                build,
                 None,
-                literal_span,
-                *value_mode,
+                context,
                 type_interner,
                 expression_builder,
-            )?))
+                site,
+            )
         }
 
         _ => {

@@ -300,8 +300,7 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
     // Route loose content to positional slots first, then to the default slot.
     // Keep the closest positional slot receiving the next authored chunk.
     let loose_chunks = collect_loose_tir_contributions(loose_nodes, store, string_table)?;
-    let ordered_positional_slots = schema.ordered_positional_slots();
-    let mut next_positional_index = 0;
+    let mut positional_slots = schema.positional_slots.iter();
 
     for chunk in loose_chunks {
         // Formatting whitespace around explicit inserts is not an authored loose
@@ -315,9 +314,8 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
             continue;
         }
 
-        if let Some(slot_index) = ordered_positional_slots.get(next_positional_index) {
-            next_positional_index += 1;
-            contributions.extend_positional_nodes(*slot_index, chunk.nodes);
+        if let Some(&slot_index) = positional_slots.next() {
+            contributions.extend_positional_nodes(slot_index, chunk.nodes);
             continue;
         }
 

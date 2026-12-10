@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Phase 1 verified on `feature/wiring-official-handoff` | Phase 2 next, not started | None for Phase 2. | Start with current construction and template owners under the existing grammar. Keep new-grammar-only work with Phase 4. |
+| Phase 2 verified on `feature/wiring-official-handoff` | Phase 3 next, not started | No blocker identified at the Phase 2 checkpoint. | Recheck publication, operand capture and runtime handoff on the actual tree before the grammar cutover. |
 
 ## Mandate and ownership
 
@@ -83,11 +83,13 @@ Nye designated `moth-new-syntax` primary development after the Phase 0 checkpoin
 
 ## Phase 2. Simplify live construction and template owners
 
-- [ ] Trace inferred/typed collections and maps through `ast/expressions/parse_expression_dispatch.rs`, `builtins/expression_parsing.rs`, `ast/statements/collections.rs` and `type_coercion/parse_context.rs`. Reuse `LiteralSide`, entry records, numeric completion and final typed builders. Consolidate only equivalent handling, preserving exact key/value types, duplicate timing, authored evaluation and optional wrapping. Ordinary flat literals allocate no TIR nodes or slot plans.
-- [ ] Trace `ast/templates/{create_template_node,template_head_parser/head_parser}.rs`, `ast/templates/tir/slot_composition/{head_chain,contributions,schema}.rs` and `ast/templates/tir/{slot_layout,contribution_shape,slot_plan}.rs`. Remove proven duplicate walks/copies while preserving the current router. Const-required preparation and completed-value preparation have different obligations. Reuse an outcome only for the same mode and effective view, including overlays and inactive authored validation.
-- [ ] Run the existing collection/slot owner tests and `aggregate_late_u64_map_keys_runtime`, `template_head_insert_before_head_receiver`, `template_slot_defaults_multiple_named_inserts` and `template_supplied_presence_only_laziness`. Compare output, whitespace, errors, occurrence order and affected baseline costs. A review that finds no useful simplification leaves live code unchanged.
+- [x] Trace inferred/typed collections and maps through `ast/expressions/parse_expression_dispatch.rs`, `builtins/expression_parsing.rs`, `ast/statements/collections.rs` and `type_coercion/parse_context.rs`. Reuse `LiteralSide`, entry records, numeric completion and final typed builders. Consolidate only equivalent handling, preserving exact key/value types, duplicate timing, authored evaluation and optional wrapping. Ordinary flat literals allocate no TIR nodes or slot plans.
+- [x] Trace `ast/templates/{create_template_node,template_head_parser/head_parser}.rs`, `ast/templates/tir/slot_composition/{head_chain,contributions,schema}.rs` and `ast/templates/tir/{slot_layout,contribution_shape,slot_plan}.rs`. Remove proven duplicate walks/copies while preserving the current router. Const-required preparation and completed-value preparation have different obligations. Reuse an outcome only for the same mode and effective view, including overlays and inactive authored validation.
+- [x] Run the existing collection/slot owner tests and `aggregate_late_u64_map_keys_runtime`, `template_head_insert_before_head_receiver`, `template_slot_defaults_multiple_named_inserts` and `template_supplied_presence_only_laziness`. Compare output, whitespace, errors, occurrence order and affected baseline costs. A review that finds no useful simplification leaves live code unchanged.
 
 **Close phase 2.** Keep future-only work with phase 4, review test overlap and complete all eight audits and the Slice review.
+
+The [Phase 2 evidence](../evidence/syntax-phase-2-construction.md) records the shared ready/retained finishers, borrowed positional order, focused checks and matched outputs. See [audit coverage](../audit-log.md#audited-areas) and [closed reports](../completed_audits_log.md#closed-reports).
 
 ## Phase 3. Verify publication, operand capture and runtime handoff
 

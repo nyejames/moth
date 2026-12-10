@@ -6,6 +6,16 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Map progress row misidentifies the float-key rejection
+
+- Found: Syntax Phase 2 Documentation audit. `docs/docs/progress/@entry.moth` describes the float-key fixtures as target rejections. `moth check tests/cases/hashmap_unsupported_f64_key_rejected/input/@entry.moth --terse` instead reports the frontend `MOTH-SYNTAX-0016-MAP` at `1:5`, before target validation.
+- Keep frontend-invalid key types distinct from backend refusal of an otherwise legal map when revising the progress wording.
+
+### The compiler design still shows the retired runtime-fragment spelling once
+
+- Found: Syntax Phase 2 Documentation audit. The stored `$in` paragraph in `docs/compiler-design-overview.md` names `~[...]`, while the surrounding AST finalisation contract and final surface design specify the preceding source `$runtime` directive.
+- Align the design paragraph with final syntax; retain the separate Alpha support account until cutover.
+
 ### Const freeze comment conflates access and result type validation
 
 - Found: Syntax Phase 0 Comments audit at `c62a51bbd` (AUD-0091). `freeze_live_values` in `src/compiler_frontend/ast/const_values/const_execution/values.rs` checks live access before staging, but validates ordered result types during staging, before publication.
