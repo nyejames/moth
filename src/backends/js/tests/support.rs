@@ -38,7 +38,7 @@ use crate::compiler_frontend::hir::functions::{
     HirFunction, HirFunctionOrigin, HirFunctionReturnContract,
 };
 use crate::compiler_frontend::hir::ids::{
-    BlockId, ChoiceId, FunctionId, HirNodeId, HirValueId, LocalId, RegionId,
+    BlockId, FunctionId, HirNodeId, HirValueId, LocalId, RegionId,
 };
 use crate::compiler_frontend::hir::module::{HirChoice, HirModule};
 use crate::compiler_frontend::hir::numeric::{
@@ -334,7 +334,6 @@ pub(super) fn build_module(
         .insert(function_id, Default::default());
     module.regions = vec![HirRegion::lexical(RegionId(0), None)];
     module.choices = vec![HirChoice {
-        id: ChoiceId(0),
         frontend_type_id: TypeId(0),
         variants: vec![],
     }];

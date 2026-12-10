@@ -514,7 +514,7 @@ template comment, valid only as a template-body child. Presentation roles previe
             [: Deferred]
             [: No closure execution coverage.]
             [: No target implements closures.]
-            [$md: The current compiler and integration tests still cover the retired Wire and Route design on HTML-JS. HTML-Wasm supports Wire reads and forwarding and rejects reachable Route formation. The compiler will remove both contracts first, leaving a period with neither facility. The general syntax migration comes next, followed by the accepted @../closures/ (Closures V1 design).]
+            [$md: The former Wire and Route parameter contracts have been removed from all targets. Both spellings are ordinary names. The coordinated syntax migration is still pending. Implementation of the accepted @../closures/ (Closures V1 design) follows that migration.]
         ]
 
         [data:

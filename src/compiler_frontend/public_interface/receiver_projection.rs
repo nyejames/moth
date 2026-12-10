@@ -20,7 +20,6 @@ use super::type_projection::{
     ProjectedReceiverMethodSignature, RootIndex, origin_category_mismatch_error,
     project_callable_return_contract, project_defaults_provenance,
     project_exported_generic_parameter_surfaces, project_folded_default, project_parameter_access,
-    project_parameter_contract,
 };
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::ast::{
@@ -374,11 +373,6 @@ pub(crate) fn project_receiver_method_signatures(
                     type_identity,
                     access,
                     folded_default,
-                    contract: project_parameter_contract(
-                        declaration.contract,
-                        type_environment,
-                        canonical_context,
-                    )?,
                 })
             })
             .collect::<Result<Vec<_>, InfrastructureFailure>>()?;

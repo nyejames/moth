@@ -9,10 +9,10 @@
 
 use super::model::{
     PublicCallableReturnContract, PublicDeclarationSemantics, PublicEvidenceRecord,
-    PublicFunctionCategory, PublicGenericParameterSurface, PublicParameterContract,
-    PublicParameterTypeSlot, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
-    PublicSemanticInterface, PublicTraitParameterContract, PublicTraitReceiverAccess,
-    PublicTraitRequirementSurface, PublicTraitReturnContract, TraitSurfaceTypeIdentity,
+    PublicFunctionCategory, PublicGenericParameterSurface, PublicParameterTypeSlot,
+    PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicSemanticInterface,
+    PublicTraitReceiverAccess, PublicTraitRequirementSurface, PublicTraitReturnContract,
+    TraitSurfaceTypeIdentity,
 };
 use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastTarget,
@@ -622,11 +622,6 @@ fn validate_evidence_method_shape(
             PublicCallParameterAccess::Mutable => required.value_mode.is_mutable(),
         };
         if !access_matches
-            || !trait_parameter_contract_matches(
-                &required.contract,
-                &receiver.type_identity,
-                &actual.contract,
-            )
             || !trait_surface_type_matches(
                 &required.type_identity,
                 &receiver.type_identity,
@@ -707,29 +702,6 @@ fn trait_surface_type_matches(
         TraitSurfaceTypeIdentity::Concrete(required) => actual == required.as_ref(),
     }
 }
-fn trait_parameter_contract_matches(
-    required: &PublicTraitParameterContract,
-    receiver: &CanonicalTypeIdentity,
-    actual: &PublicParameterContract,
-) -> bool {
-    match (required, actual) {
-        (PublicTraitParameterContract::Value, PublicParameterContract::Value)
-        | (PublicTraitParameterContract::Wire, PublicParameterContract::Wire) => true,
-        (
-            PublicTraitParameterContract::Route { input: required },
-            PublicParameterContract::Route { input: actual },
-        ) => match (required, actual) {
-            (None, None) => true,
-            (Some(TraitSurfaceTypeIdentity::SelfType), Some(actual)) => actual == receiver,
-            (Some(TraitSurfaceTypeIdentity::Concrete(required)), Some(actual)) => {
-                required.as_ref() == actual
-            }
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
 fn evidence_shape_error(
     evidence_identity: &CanonicalEvidenceIdentity,
     requirement: &PublicTraitRequirementSurface,
@@ -926,10 +898,11 @@ fn validate_const_receiver_contract(
             method.method_origin
         )));
     }
-    if !method.parameters.iter().all(|parameter| {
-        parameter.access == PublicCallParameterAccess::Shared
-            && parameter.contract == PublicParameterContract::Value
-    }) {
+    if !method
+        .parameters
+        .iter()
+        .all(|parameter| parameter.access == PublicCallParameterAccess::Shared)
+    {
         return Err(publication_error(format!(
             "const method {:?} requires shared value parameters",
             method.method_origin
@@ -1591,9 +1564,7 @@ fn visit_callable_type_identities(
     visitor: &mut impl FnMut(&CanonicalTypeIdentity),
 ) {
     for parameter in parameters {
-        for identity in parameter.semantic_type_identities() {
-            identity.visit(visitor);
-        }
+        parameter.type_identity.visit(visitor);
         if let Some(default) = &parameter.folded_default {
             default.visit_type_identities(visitor);
         }

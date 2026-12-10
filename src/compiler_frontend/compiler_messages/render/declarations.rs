@@ -133,7 +133,6 @@ fn reserved_name_owner_label(reserved_by: ReservedNameOwner) -> &'static str {
         ReservedNameOwner::BuiltinType => "builtin type",
         ReservedNameOwner::Keyword => "keyword",
         ReservedNameOwner::CoreTrait => "core trait",
-        ReservedNameOwner::ParameterContract => "compiler-owned parameter contract",
     }
 }
 
@@ -365,7 +364,7 @@ pub(crate) fn invalid_declaration_message(
         }
         InvalidDeclarationReason::ConstFunctionUnsupportedParameter { parameter_name } => {
             format!(
-                "Const function {name_text} cannot use parameter '{}'. Const parameters must be ordinary immutable values, so remove any mutable marker or Wiring/Route contract.",
+                "Const function {name_text} cannot use mutable parameter '{}'. Remove the parameter's mutable marker or make it an ordinary function.",
                 string_table.resolve(parameter_name)
             )
         }

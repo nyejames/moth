@@ -97,11 +97,10 @@ pub(crate) use model::{
     ConcreteCallSummaryRecord, PublicCallableReturnContract, PublicChoiceSemantics,
     PublicConstantSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
     PublicEvidenceRecord, PublicFunctionCategory, PublicFunctionSemantics,
-    PublicGenericParameterSurface, PublicInterfaceDraft, PublicParameterContract,
-    PublicParameterTypeSlot, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
-    PublicSemanticInterface, PublicStructSemantics, PublicTraitParameterContract,
-    PublicTraitReceiverAccess, PublicTraitRequirementSurface, PublicTraitReturnContract,
-    TraitSurfaceTypeIdentity,
+    PublicGenericParameterSurface, PublicInterfaceDraft, PublicParameterTypeSlot,
+    PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicSemanticInterface,
+    PublicStructSemantics, PublicTraitReceiverAccess, PublicTraitRequirementSurface,
+    PublicTraitReturnContract, TraitSurfaceTypeIdentity,
 };
 pub(crate) use receiver_projection::CallableSeed;
 

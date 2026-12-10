@@ -19,7 +19,6 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, OwnedExpr,
 };
-use crate::compiler_frontend::ast::statements::functions::ParameterContract;
 use crate::compiler_frontend::ast::{
     AstTypeInterner, ContextKind, ScopeContext, TopLevelDeclarationTable,
 };
@@ -29,12 +28,13 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_da
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::CompileTimeEvaluationErrorView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
-    UnexpectedTokenShape, UnexpectedTokenView,
+    InvalidExpressionView, UnexpectedTokenShape, UnexpectedTokenView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::TypeMismatchView;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, DiagnosticBag, DiagnosticDraft, DiagnosticToken,
+    InvalidExpressionReason,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
@@ -67,28 +67,24 @@ type OwnedTestArguments = (
     crate::compiler_frontend::ast::const_values::store::ConstValueStore,
 );
 fn parse_args(source: &str) -> Vec<CallArgument<OwnedExpr>> {
-    parse_owned_args_with_receiving_context(
+    parse_owned_args_with_syntax(
         source,
-        super::CallArgumentReceivingContext::existing_call(super::CallArgumentSyntax::Supported {
-            callee_name: None,
-        }),
         None,
+        super::CallArgumentSyntax::Supported { callee_name: None },
     )
     .expect("call arguments should parse")
     .0
 }
-fn parse_args_with_receiving_context(
+fn parse_args_with_syntax(
     source: &str,
-    receiving_context: super::CallArgumentReceivingContext,
-    expectations: Option<&[ParameterExpectation]>,
+    argument_syntax: super::CallArgumentSyntax,
 ) -> Result<Vec<CallArgument<OwnedExpr>>, ExpressionParseError> {
-    parse_owned_args_with_receiving_context(source, receiving_context, expectations)
-        .map(|owned| owned.0)
+    parse_owned_args_with_syntax(source, None, argument_syntax).map(|owned| owned.0)
 }
-fn parse_owned_args_with_receiving_context(
+fn parse_owned_args_with_syntax(
     source: &str,
-    receiving_context: super::CallArgumentReceivingContext,
     expectations: Option<&[ParameterExpectation]>,
+    argument_syntax: super::CallArgumentSyntax,
 ) -> Result<OwnedTestArguments, ExpressionParseError> {
     let mut span_builder = ExtendedSpanBuilder::new();
     let mut string_table = StringTable::new();
@@ -137,16 +133,15 @@ fn parse_owned_args_with_receiving_context(
     let mut type_environment = TypeEnvironment::new();
     let mut compatibility_cache = TypeCompatibilityCache::new();
     let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
-    super::parse_call_arguments_with_receiving_context(
+    super::parse_call_arguments_ready(
         &mut token_stream,
         &context,
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
-        receiving_context,
         expectations,
-        super::CallArgumentSyntaxContext::Ordinary,
+        argument_syntax,
         &mut path_fork,
     )
     .map(|arguments| (arguments, expression_builder, const_values))
@@ -202,7 +197,6 @@ fn parse_args_with_parameter_names(
             expected_type: ExpectedParameterType::UnknownExternal,
             access_mode: ExpectedAccessMode::Shared,
             default_value: None,
-            contract: ParameterContract::Value,
         })
         .collect::<Vec<_>>();
 
@@ -214,14 +208,14 @@ fn parse_args_with_parameter_names(
     let mut type_environment = TypeEnvironment::new();
     let mut compatibility_cache = TypeCompatibilityCache::new();
     let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
-    super::parse_call_arguments_typed_with_expectations(
+    super::parse_call_arguments_ready(
         &mut token_stream,
         &context,
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
-        &expectations,
+        Some(&expectations),
         super::CallArgumentSyntax::Supported { callee_name: None },
         &mut path_fork,
     )
@@ -243,18 +237,15 @@ fn parse_raw_call_args_for_test(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<Vec<CallArgument<OwnedExpr>>, ExpressionParseError> {
-    super::parse_call_arguments_with_receiving_context(
+    super::parse_call_arguments_ready(
         token_stream,
         context,
         type_interner,
         expression_builder,
         const_values,
         string_table,
-        super::CallArgumentReceivingContext::existing_call(super::CallArgumentSyntax::Supported {
-            callee_name: None,
-        }),
         None,
-        super::CallArgumentSyntaxContext::Ordinary,
+        super::CallArgumentSyntax::Supported { callee_name: None },
         path_fork,
     )
 }
@@ -405,19 +396,12 @@ fn parses_mixed_positional_then_named() {
 }
 
 #[test]
-fn named_only_receiving_context_keeps_labels_without_signature_slots() {
-    let diagnostics =
-        super::CallArgumentDiagnosticContext::from_syntax(super::CallArgumentSyntax::Supported {
-            callee_name: None,
-        });
-    let receiving_context = super::CallArgumentReceivingContext::with_policies(
-        diagnostics,
-        super::CallArgumentNamingPolicy::NamedOnly,
-        super::CallArgumentValuePolicy::Ordinary,
-    );
-    let args =
-        parse_args_with_receiving_context("record(first = 1, second = 2)", receiving_context, None)
-            .expect("named-only arguments should parse");
+fn named_only_syntax_keeps_labels_without_signature_slots() {
+    let args = parse_args_with_syntax(
+        "record(first = 1, second = 2)",
+        super::CallArgumentSyntax::AnonymousConstRecord,
+    )
+    .expect("named-only arguments should parse");
 
     assert_eq!(args.len(), 2);
     assert!(args.iter().all(|argument| argument.target_param.is_some()));
@@ -429,46 +413,32 @@ fn named_only_receiving_context_keeps_labels_without_signature_slots() {
 }
 
 #[test]
-fn named_only_receiving_context_rejects_positional_arguments() {
-    let diagnostics =
-        super::CallArgumentDiagnosticContext::from_syntax(super::CallArgumentSyntax::Supported {
-            callee_name: None,
-        });
-    let receiving_context = super::CallArgumentReceivingContext::with_policies(
-        diagnostics,
-        super::CallArgumentNamingPolicy::NamedOnly,
-        super::CallArgumentValuePolicy::Ordinary,
-    );
-    let error = parse_args_with_receiving_context("record(1)", receiving_context, None)
-        .expect_err("named-only arguments must reject positional values");
+fn named_only_syntax_rejects_positional_arguments() {
+    let error =
+        parse_args_with_syntax("record(1)", super::CallArgumentSyntax::AnonymousConstRecord)
+            .expect_err("named-only arguments must reject positional values");
 
     let ExpressionParseError::Diagnostic(diagnostic) = error else {
         panic!("expected a user diagnostic for positional named-only input");
     };
     let compact = compact_bag_for_test(DiagnosticBag::from(diagnostic), None);
     let diagnostic = compact.first().expect("the diagnostic is retained");
-    assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0002");
-    assert!(matches!(
-        diagnostic
-            .family_view::<UnexpectedTokenView>()
-            .expect("the diagnostic is unexpected-token"),
-        facts if matches!(facts.shape, UnexpectedTokenShape::Token(_))
-    ));
+    let facts = diagnostic
+        .family_view::<InvalidExpressionView>()
+        .expect("the diagnostic is an invalid expression");
+    assert_eq!(
+        facts.reason,
+        InvalidExpressionReason::AnonymousRecordFieldNotNamed
+    );
 }
 
 #[test]
 fn positional_only_without_signature_rejects_named_arguments() {
-    let diagnostics =
-        super::CallArgumentDiagnosticContext::from_syntax(super::CallArgumentSyntax::Supported {
-            callee_name: None,
-        });
-    let receiving_context = super::CallArgumentReceivingContext::with_policies(
-        diagnostics,
-        super::CallArgumentNamingPolicy::PositionalOnly,
-        super::CallArgumentValuePolicy::Ordinary,
-    );
-    let error = parse_args_with_receiving_context("directive(name = 1)", receiving_context, None)
-        .expect_err("positional-only receivers must reject named arguments without a signature");
+    let error = parse_args_with_syntax(
+        "host_call(name = 1)",
+        super::CallArgumentSyntax::UnsupportedCall { callee_name: None },
+    )
+    .expect_err("positional-only receivers must reject named arguments without a signature");
 
     let ExpressionParseError::Diagnostic(diagnostic) = error else {
         panic!("expected a user diagnostic for a named positional-only argument");
@@ -485,18 +455,12 @@ fn positional_only_without_signature_rejects_named_arguments() {
 }
 
 #[test]
-fn const_required_receiving_context_reuses_expression_const_classification() {
-    let diagnostics =
-        super::CallArgumentDiagnosticContext::from_syntax(super::CallArgumentSyntax::Supported {
-            callee_name: None,
-        });
-    let receiving_context = super::CallArgumentReceivingContext::with_policies(
-        diagnostics,
-        super::CallArgumentNamingPolicy::NamedOnly,
-        super::CallArgumentValuePolicy::ConstRequired,
-    );
-    let args = parse_args_with_receiving_context("record(value = 1 + 2)", receiving_context, None)
-        .expect("constant arguments should parse");
+fn anonymous_const_record_arguments_reuse_expression_const_classification() {
+    let args = parse_args_with_syntax(
+        "record(value = 1 + 2)",
+        super::CallArgumentSyntax::AnonymousConstRecord,
+    )
+    .expect("constant arguments should parse");
 
     assert_eq!(args.len(), 1);
     assert!(args[0].target_param.is_some());
@@ -504,19 +468,12 @@ fn const_required_receiving_context_reuses_expression_const_classification() {
 }
 
 #[test]
-fn const_required_receiving_context_rejects_non_constant_values() {
-    let diagnostics =
-        super::CallArgumentDiagnosticContext::from_syntax(super::CallArgumentSyntax::Supported {
-            callee_name: None,
-        });
-    let receiving_context = super::CallArgumentReceivingContext::with_policies(
-        diagnostics,
-        super::CallArgumentNamingPolicy::NamedOnly,
-        super::CallArgumentValuePolicy::ConstRequired,
-    );
-    let error =
-        parse_args_with_receiving_context("record(value = {1 = 2})", receiving_context, None)
-            .expect_err("const-required arguments must reject map literals");
+fn anonymous_const_record_arguments_reject_non_constant_values() {
+    let error = parse_args_with_syntax(
+        "record(value = {1 = 2})",
+        super::CallArgumentSyntax::AnonymousConstRecord,
+    )
+    .expect_err("const-required arguments must reject map literals");
 
     let ExpressionParseError::Diagnostic(diagnostic) = error else {
         panic!("expected a user diagnostic for a non-constant argument");
@@ -596,7 +553,6 @@ fn final_validation_consumes_retained_slots_for_defaults_and_access_policy() {
             expected_type: ExpectedParameterType::Known(i32_type_id),
             access_mode: ExpectedAccessMode::Mutable,
             default_value: None,
-            contract: ParameterContract::Value,
         },
         ParameterExpectation {
             name: Some(string_table.intern("second")),
@@ -605,27 +561,25 @@ fn final_validation_consumes_retained_slots_for_defaults_and_access_policy() {
             default_value: Some(ParameterDefault::Folded(const_values.insert_resolved(i32_type_id, crate::compiler_frontend::ast::const_values::store::ConstValuePayload::FixedScalar(
                 FixedScalarValue::signed(FixedScalar::I32, 2).expect("2 is an I32 value"),
             ), None).expect("fixture default"))),
-            contract: ParameterContract::Value,
         },
         ParameterExpectation {
             name: Some(string_table.intern("third")),
             expected_type: ExpectedParameterType::Known(i32_type_id),
             access_mode: ExpectedAccessMode::Shared,
             default_value: None,
-            contract: ParameterContract::Value,
         },
     ];
 
     let mut compatibility_cache = TypeCompatibilityCache::new();
     let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
-    let arguments = super::parse_call_arguments_typed_with_expectations(
+    let arguments = super::parse_call_arguments_ready(
         &mut token_stream,
         &context,
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
-        &expectations,
+        Some(&expectations),
         super::CallArgumentSyntax::Supported { callee_name: None },
         &mut path_fork,
     )
@@ -692,14 +646,11 @@ fn whole_numeric_call_arguments_use_f64_parameter_destinations() {
         )),
         access_mode: ExpectedAccessMode::Shared,
         default_value: None,
-        contract: ParameterContract::Value,
     }];
-    let (arguments, expression_builder, const_values) = parse_owned_args_with_receiving_context(
+    let (arguments, expression_builder, const_values) = parse_owned_args_with_syntax(
         "identity(18_446_744_073_709_551_615)",
-        super::CallArgumentReceivingContext::existing_call(super::CallArgumentSyntax::Supported {
-            callee_name: None,
-        }),
         Some(&expectation),
+        super::CallArgumentSyntax::Supported { callee_name: None },
     )
     .expect("an F64 parameter should receive an out-of-I32-range whole literal");
     let expected = FixedScalarValue::binary_float(FixedScalar::F64, 18_446_744_073_709_551_615_f64)

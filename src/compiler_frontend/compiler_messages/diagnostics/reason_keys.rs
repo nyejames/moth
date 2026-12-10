@@ -17,8 +17,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
     InvalidFunctionSignatureCode, InvalidGenericInstantiationCode, InvalidGenericParameterCode,
-    InvalidParameterContractCode, InvalidReceiverDeclarationCode, InvalidThisUsageCode,
-    InvalidTraitConformanceCode,
+    InvalidReceiverDeclarationCode, InvalidThisUsageCode, InvalidTraitConformanceCode,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
     InvalidExternalModuleCode, InvalidImportPathCode,
@@ -219,7 +218,6 @@ define_stable_reason_keys! {
     },
 
     UnsupportedBackendFeatureReason => {
-    &UnsupportedBackendFeatureReason::ConstructorRoutes => "unsupported_backend_feature.constructor_routes",
     &UnsupportedBackendFeatureReason::HashmapConstruction => "unsupported_backend_feature.hashmap_construction",
     &UnsupportedBackendFeatureReason::HashmapOperation => "unsupported_backend_feature.hashmap_operation",
     &UnsupportedBackendFeatureReason::RuntimeCasts => "unsupported_backend_feature.runtime_casts",
@@ -282,21 +280,6 @@ define_stable_reason_keys! {
     &GenericApplicationErrorReason::EmptyArgumentList => "invalid_generic_application.empty_argument_list",
     &GenericApplicationErrorReason::MissingArgumentAfterComma => "invalid_generic_application.missing_argument_after_comma",
     &GenericApplicationErrorReason::NestedApplication => "invalid_generic_application.nested_application",
-    },
-    InvalidParameterContractReason => {
-        @delegate(reason => InvalidParameterContractCode::of(reason).stable_reason_key());
-    },
-    InvalidParameterContractCode => {
-        &InvalidParameterContractCode::MissingSpecification => "invalid_parameter_contract.missing_specification",
-        &InvalidParameterContractCode::InvalidPosition => "invalid_parameter_contract.invalid_position",
-        &InvalidParameterContractCode::WireArrowNotAllowed => "invalid_parameter_contract.wire_arrow_not_allowed",
-        &InvalidParameterContractCode::RouteOutputMissing => "invalid_parameter_contract.route_output_missing",
-        &InvalidParameterContractCode::RouteRepeatedArrow => "invalid_parameter_contract.route_repeated_arrow",
-        &InvalidParameterContractCode::NestedContract => "invalid_parameter_contract.nested_contract",
-        &InvalidParameterContractCode::MutableParameter => "invalid_parameter_contract.mutable_parameter",
-        &InvalidParameterContractCode::ParameterDefault => "invalid_parameter_contract.parameter_default",
-        &InvalidParameterContractCode::ReceiverContract => "invalid_parameter_contract.receiver_contract",
-        &InvalidParameterContractCode::MultipleSpecificationTypes => "invalid_parameter_contract.multiple_specification_types",
     },
 
     InvalidDependencyClauseReason => {
@@ -734,7 +717,6 @@ define_stable_reason_keys! {
         &InvalidTraitConformanceCode::ReceiverMutabilityMismatch => "invalid_trait_conformance.receiver_mutability_mismatch",
         &InvalidTraitConformanceCode::ParameterCountMismatch => "invalid_trait_conformance.parameter_count_mismatch",
         &InvalidTraitConformanceCode::ParameterModeMismatch => "invalid_trait_conformance.parameter_mode_mismatch",
-        &InvalidTraitConformanceCode::ParameterContractMismatch => "invalid_trait_conformance.parameter_contract_mismatch",
         &InvalidTraitConformanceCode::ParameterTypeMismatch => "invalid_trait_conformance.parameter_type_mismatch",
         &InvalidTraitConformanceCode::ReturnCountMismatch => "invalid_trait_conformance.return_count_mismatch",
         &InvalidTraitConformanceCode::ReturnTypeMismatch => "invalid_trait_conformance.return_type_mismatch",
@@ -976,9 +958,6 @@ define_stable_reason_keys! {
     &IncompatibleChoiceComparisonCode::PayloadEqualityNotSupported => "incompatible_choice_comparison.payload_equality_not_supported",
     },
 
-    InvalidRouteOutputReason => {
-    &InvalidRouteOutputReason::NotChoiceOrGeneric => "invalid_route_output.not_choice_or_generic",
-    },
 
     InvalidCallShapeReason => {
         @delegate(reason => InvalidCallShapeCode::of(reason).stable_reason_key());
@@ -990,12 +969,6 @@ define_stable_reason_keys! {
         &InvalidCallShapeCode::NamedArgumentNotFound => "invalid_call_shape.named_argument_not_found",
         &InvalidCallShapeCode::PositionalAfterNamed => "invalid_call_shape.positional_after_named",
         &InvalidCallShapeCode::NamedArgumentsNotSupported => "invalid_call_shape.named_arguments_not_supported",
-        &InvalidCallShapeCode::WireArgumentOrigin => "invalid_call_shape.wire_argument_origin",
-        &InvalidCallShapeCode::WireArgumentMutableMarker => "invalid_call_shape.wire_argument_mutable_marker",
-        &InvalidCallShapeCode::RouteArgumentNotDirect => "invalid_call_shape.route_argument_not_direct",
-        &InvalidCallShapeCode::RouteForwardingContractMismatch => "invalid_call_shape.route_forwarding_contract_mismatch",
-        &InvalidCallShapeCode::RouteParameterRead => "invalid_call_shape.route_parameter_read",
-        &InvalidCallShapeCode::RouteInputFieldMismatch => "invalid_call_shape.route_input_field_mismatch",
         &InvalidCallShapeCode::MutableAccessRequired => "invalid_call_shape.mutable_access_required",
         &InvalidCallShapeCode::MutableAccessNotAllowed => "invalid_call_shape.mutable_access_not_allowed",
         &InvalidCallShapeCode::MutableAccessOnNonPlace => "invalid_call_shape.mutable_access_on_non_place",

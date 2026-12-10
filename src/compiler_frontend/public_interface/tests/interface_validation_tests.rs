@@ -132,8 +132,6 @@ fn evidence_interface(requirement_names: &[&str]) -> PublicSemanticInterface {
                 type_identity: CanonicalTypeIdentity::SourceNominal(target_origin.clone()),
                 access: PublicCallParameterAccess::Shared,
                 folded_default: None,
-                contract:
-                    crate::compiler_frontend::public_interface::PublicParameterContract::Value,
             }],
             return_contract: PublicCallableReturnContract::Returns {
                 success: Vec::new(),
@@ -819,12 +817,6 @@ fn validates_const_receiver_contracts_without_runtime_summaries() {
         "shared value parameters",
     );
     reject(
-        |methods| {
-            methods[0].parameters[0].contract = super::super::model::PublicParameterContract::Wire
-        },
-        "shared value parameters",
-    );
-    reject(
         |methods| methods[0].return_contract = PublicCallableReturnContract::Never,
         "success results",
     );
@@ -893,7 +885,6 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
         },
         access: PublicCallParameterAccess::Shared,
         folded_default: None,
-        contract: super::super::model::PublicParameterContract::Value,
     });
     function.return_contract = PublicCallableReturnContract::Returns {
         success: vec![PublicReturnTypeSlot {
@@ -1038,7 +1029,6 @@ fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
             type_identity,
             access: PublicCallParameterAccess::Shared,
             folded_default: None,
-            contract: super::super::model::PublicParameterContract::Value,
         }),
     );
     function.return_contract = PublicCallableReturnContract::Returns {
@@ -1223,7 +1213,6 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
                 type_identity: CanonicalTypeIdentity::SourceNominal(origin),
                 access: PublicCallParameterAccess::Mutable,
                 folded_default: None,
-                contract: super::super::model::PublicParameterContract::Value,
             }),
         );
     let new_direct = |allocation, fields| {
@@ -1496,7 +1485,6 @@ fn unpublished_error_channel_requires_the_private_builtin_failure_reservation() 
         type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
         access: PublicCallParameterAccess::Shared,
         folded_default: None,
-        contract: super::super::model::PublicParameterContract::Value,
     });
     let mut interface = evidence_interface(&[]);
     interface.declarations.push(declaration);
@@ -1920,8 +1908,6 @@ fn rejects_reusable_evidence_method_on_another_receiver() {
                     type_identity: CanonicalTypeIdentity::SourceNominal(other_origin),
                     access: PublicCallParameterAccess::Shared,
                     folded_default: None,
-                    contract:
-                        crate::compiler_frontend::public_interface::PublicParameterContract::Value,
                 }],
                 return_contract: PublicCallableReturnContract::Returns {
                     success: Vec::new(),

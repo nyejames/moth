@@ -570,10 +570,6 @@ fn invalid_trait_conformance_message(
             "'{target}' cannot conform{trait_text} because parameter {parameter_index} of '{}' has a different value mode.",
             reason_name()
         ),
-        Shape::ParameterContractMismatch { parameter_index } => format!(
-            "'{target}' cannot conform{trait_text} because parameter {parameter_index} of '{}' uses a different parameter contract; a Wire, Route or value parameter must match the trait requirement exactly.",
-            reason_name()
-        ),
         Shape::ParameterTypeMismatch {
             parameter_index,
             expected_type,

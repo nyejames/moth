@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Queued first on the redesign branch | Baseline | None specific to this retirement. | Verify the live pre-removal corpus and classify its contracts. |
+| Phase 1 reviewed locally on `feature/syntax-activation` | Hard removal and ordinary controls delivered | Phase 2 and integration are held pending confirmation of the final canonical syntax head and manager reconciliation. | Stop at the [Phase 1 checkpoint](../evidence/wiring-removal-baseline.md#phase-1-removal-checkpoint). Resume only after the manager verifies the non-destructive handoff. |
 
 ## Contract
 

@@ -12,9 +12,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
     InvalidLoopHeaderCode, InvalidLoopHeaderView, InvalidMatchArmView,
     InvalidStandaloneStatementView, InvalidStatementPositionView,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
-    InvalidParameterContractView, InvalidThisUsageView,
-};
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::InvalidThisUsageView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::InvalidTypeAnnotationView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::UnknownDirectiveView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::ExpectedTokenView;
@@ -27,11 +25,10 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{
     ChoiceVariantSeparatorGap, CommonSyntaxMistakeReason, CompilerStage, InvalidLoopHeaderReason,
-    InvalidMatchArmReason, InvalidParameterContractReason, InvalidScopeLayoutReason,
-    InvalidStandaloneStatementReason, InvalidStatementPositionReason, InvalidStringEscapeReason,
-    InvalidThisUsageReason, InvalidTypeAnnotationReason, MissingWhitespace,
-    OperatorOperandPosition, ParameterContractKind, SourceScopeConstruct, SymbolicSpacingConstruct,
-    SymbolicSpacingError,
+    InvalidMatchArmReason, InvalidScopeLayoutReason, InvalidStandaloneStatementReason,
+    InvalidStatementPositionReason, InvalidStringEscapeReason, InvalidThisUsageReason,
+    InvalidTypeAnnotationReason, MissingWhitespace, OperatorOperandPosition, SourceScopeConstruct,
+    SymbolicSpacingConstruct, SymbolicSpacingError,
 };
 use crate::compiler_frontend::style_directives::DirectiveOccurrence;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
@@ -64,81 +61,6 @@ pub(crate) fn render_invalid_expression(
     }
 }
 
-pub(crate) fn invalid_parameter_contract_message(reason: InvalidParameterContractReason) -> String {
-    let contract_name = |contract: ParameterContractKind| contract.spelling();
-
-    match reason {
-        InvalidParameterContractReason::MissingSpecification { contract } => {
-            format!(
-                "`{}` parameter contracts require an `of` specification.",
-                contract_name(contract)
-            )
-        }
-        InvalidParameterContractReason::InvalidPosition { contract } => {
-            format!(
-                "`{}` parameter contracts are only valid on function parameters.",
-                contract_name(contract)
-            )
-        }
-        InvalidParameterContractReason::WireArrowNotAllowed => {
-            "`Wire` parameter contracts do not accept an `->` input specification.".to_owned()
-        }
-        InvalidParameterContractReason::RouteOutputMissing => {
-            "`Route` parameter contracts require an output type after `->`.".to_owned()
-        }
-        InvalidParameterContractReason::RouteRepeatedArrow => {
-            "`Route` parameter contracts accept only one `->` input/output separator.".to_owned()
-        }
-        InvalidParameterContractReason::NestedContract { outer, inner } => {
-            format!(
-                "A `{}` parameter contract cannot contain a nested `{}` contract.",
-                contract_name(outer),
-                contract_name(inner)
-            )
-        }
-        InvalidParameterContractReason::MutableParameter { contract } => {
-            format!(
-                "A `{}` parameter contract cannot use the `~` mutable marker.",
-                contract_name(contract)
-            )
-        }
-        InvalidParameterContractReason::ParameterDefault { contract } => {
-            format!(
-                "A `{}` parameter contract cannot have a default value.",
-                contract_name(contract)
-            )
-        }
-        InvalidParameterContractReason::ReceiverContract { contract } => {
-            format!(
-                "A receiver parameter cannot carry a `{}` contract.",
-                contract_name(contract)
-            )
-        }
-        InvalidParameterContractReason::MultipleSpecificationTypes { contract } => {
-            format!(
-                "A `{}` parameter contract accepts one type specification.",
-                contract_name(contract)
-            )
-        }
-    }
-}
-
-/// WHAT: renders an invalid parameter contract from its reason code and optional kinds.
-/// WHY: the code determines which contract facts the reason requires.
-pub(crate) fn render_invalid_parameter_contract(
-    _diagnostic: &DiagnosticView<'_>,
-    facts: &InvalidParameterContractView,
-    _context: DiagnosticRenderContext<'_>,
-) -> RenderedPayload {
-    let reason = facts
-        .code
-        .to_reason(facts.contract, facts.nested_contract)
-        .expect("a parameter-contract code stores its required kinds");
-    RenderedPayload {
-        message: invalid_parameter_contract_message(reason),
-        guidance: Vec::new(),
-    }
-}
 pub(crate) fn invalid_string_escape_message(reason: InvalidStringEscapeReason) -> String {
     match reason {
         InvalidStringEscapeReason::UnsupportedEscape { escaped } => format!(

@@ -1290,7 +1290,6 @@ impl<'hir> RuntimeFeatureUseCollector<'hir> {
             | HirExpressionKind::Collection(_)
             | HirExpressionKind::Range { .. }
             | HirExpressionKind::VariantConstruct { .. }
-            | HirExpressionKind::RouteConstruct { .. }
             | HirExpressionKind::VariantPayloadGet { .. } => {}
         }
 

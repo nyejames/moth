@@ -96,9 +96,7 @@ impl ScopeContext {
             ScopeDeclarationRef::Shared(declaration) => {
                 declaration.id == *path && self.is_explicit_compile_time_constant(declaration)
             }
-            ScopeDeclarationRef::PendingNumeric { .. } | ScopeDeclarationRef::RouteParameter(_) => {
-                false
-            }
+            ScopeDeclarationRef::PendingNumeric { .. } => false,
         };
         is_explicit
             .then(|| const_values.value_for_path(path))

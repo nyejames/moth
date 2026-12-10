@@ -677,41 +677,25 @@ fn typed_constant_retains_local_ordering_hint_for_declared_type() {
 }
 
 #[test]
-fn struct_fields_retain_local_ordering_hints_for_named_field_types() {
-    // WHY: struct fields whose types are user-defined names retain conservative hints that Stage 3
-    // resolves so the named type is sorted before the struct that depends on it.
+fn choice_payload_retains_source_owned_ordering_hint_for_later_wire_type() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let file_path = PathBuf::from("src/@entry.moth");
-    // WHY: `parse_single_file_headers_with_table` discards the `PathInternerFork` that owns the
-    // retained `PathId`s, so this fixture prepares through the fork-owning helper instead. The
-    // fixture selects the file as its own legacy combined root, whose headers keep the root
-    // `PathId`, so struct identity must be resolved structurally rather than by comparing against
-    // `PathId::ROOT`.
+    // Keep the path fork that owns the hint and declaration IDs.
     let (output, _span_builder) = prepare_single_file_with_fork(
-        "Point = |x I32, y I32|\nSpan = |start Point, end Point|\n",
+        "Route :: Closed, Open |line Wire|;\nWire = |label String|\n",
         &file_path,
         &file_path,
         &mut string_table,
         &mut path_fork,
     );
 
-    // Select the Span struct by its authored field-type spelling, and the Point struct by its
-    // declaration-name component, so both identities come from the same fork's path table.
-    let span_header = output
+    let route_header = output
         .headers
         .iter()
-        .find(|header| {
-            let HeaderKind::Struct { fields, .. } = &header.kind else {
-                return false;
-            };
-            fields.iter().any(|field| {
-                matches!(&field.type_annotation, ParsedTypeRef::Named { name, .. }
-                    if string_table.resolve(*name) == "Point")
-            })
-        })
-        .expect("expected Span struct header");
-    let point_path = output
+        .find(|header| matches!(header.kind, HeaderKind::Choice { .. }))
+        .expect("expected Route choice header");
+    let wire_path = output
         .headers
         .iter()
         .find_map(|header| {
@@ -719,16 +703,16 @@ fn struct_fields_retain_local_ordering_hints_for_named_field_types() {
                 return None;
             }
             let name = path_fork.component(header.declaration_path)?;
-            (string_table.resolve(name) == "Point").then_some(header.declaration_path)
+            (string_table.resolve(name) == "Wire").then_some(header.declaration_path)
         })
-        .expect("expected Point struct header");
+        .expect("expected Wire struct header");
 
     assert!(
-        span_header.local_ordering_hints.iter().any(|dep| {
+        route_header.local_ordering_hints.iter().any(|dep| {
             dep.origin() == LocalDeclarationOrderingHintOrigin::SourceOwned
-                && dep.path() == point_path
+                && dep.path() == wire_path
         }),
-        "Span must retain a same-file ordering hint targeting the Point struct declaration path"
+        "Route must retain a source-owned ordering hint to the later Wire declaration"
     );
 }
 

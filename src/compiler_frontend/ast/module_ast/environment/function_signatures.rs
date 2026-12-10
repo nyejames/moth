@@ -26,9 +26,9 @@ use crate::compiler_frontend::ast::receiver_methods::{
     build_receiver_method_catalog, validate_source_receiver_method_declaration,
 };
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionSignature, ParameterContract, SignatureDefaultMode, SignatureTypeFallbackPolicy,
-    fold_signature_default, function_signature_from_syntax_with_unresolved_types,
-    parse_signature_default_expression, signature_member_error_with_span,
+    FunctionSignature, SignatureDefaultMode, SignatureTypeFallbackPolicy, fold_signature_default,
+    function_signature_from_syntax_with_unresolved_types, parse_signature_default_expression,
+    signature_member_error_with_span,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::{
@@ -493,8 +493,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
         if !generic_parameters.is_empty()
             || parameter.value_mode.is_mutable()
-            || !matches!(parameter.contract,
-                crate::compiler_frontend::declaration_syntax::type_syntax::ParsedParameterContractSyntax::Value)
             || !matches!(
                 parameter.type_annotation,
                 ParsedTypeRef::Named { .. } | ParsedTypeRef::Qualified { .. }
@@ -1018,14 +1016,12 @@ fn collect_type_parameter_ids_from_signature_type_ids(
     used_parameters: &mut FxHashSet<TypeParameterId>,
 ) {
     for parameter in &signature.parameters {
-        for type_id in parameter.semantic_type_ids() {
-            collect_type_parameter_ids_from_type_id(
-                type_id,
-                type_environment,
-                canonical_by_local,
-                used_parameters,
-            );
-        }
+        collect_type_parameter_ids_from_type_id(
+            parameter.type_id,
+            type_environment,
+            canonical_by_local,
+            used_parameters,
+        );
     }
 
     // A Never contract names no return type, so it contributes no generic parameter uses.
@@ -1162,8 +1158,7 @@ fn validate_const_function_declaration(
     }
 
     for (index, parameter) in resolved_signature.signature.parameters.iter().enumerate() {
-        let unsupported_contract = parameter.contract != ParameterContract::Value;
-        if !parameter.value_mode.is_mutable() && !unsupported_contract {
+        if !parameter.value_mode.is_mutable() {
             continue;
         }
         let Some(parameter_name) = signature

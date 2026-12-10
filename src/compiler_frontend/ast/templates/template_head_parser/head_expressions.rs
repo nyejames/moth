@@ -79,9 +79,7 @@ fn is_unresolved_constant_placeholder_reference(
             ScopeDeclarationRef::Shared(declaration) => {
                 context.is_unresolved_constant_placeholder(declaration)
             }
-            ScopeDeclarationRef::PendingNumeric { .. } | ScopeDeclarationRef::RouteParameter(_) => {
-                false
-            }
+            ScopeDeclarationRef::PendingNumeric { .. } => false,
         })
 }
 

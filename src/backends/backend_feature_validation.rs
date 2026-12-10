@@ -82,13 +82,6 @@ pub fn validate_hir_backend_feature_support(
 
     match input.target {
         BackendTarget::Wasm => {
-            // Route recipes have no Wasm representation and must be rejected before lowering.
-            validate_wasm_constructor_routes(
-                input.hir,
-                reachability.backend_selection().blocks(),
-                input.target,
-                string_table,
-            )?;
             // Keep the fixed-value type-shape check ahead of the remaining Wasm operation gates.
             validate_fixed_width_scalar_values(
                 input.hir,
@@ -409,28 +402,6 @@ fn validate_wasm_cross_module_calls(
         span,
     );
 
-    Err(diagnostic)
-}
-
-/// Rejects reachable route recipes before a target-specific lowerer sees them.
-fn validate_wasm_constructor_routes(
-    hir: &HirModule,
-    reachable_blocks: &FxHashSet<BlockId>,
-    target: BackendTarget,
-    string_table: &mut DiagnosticStringBuilder,
-) -> Result<(), DiagnosticDraft> {
-    let Some(occurrence) = first_reachable_constructor_route(hir, reachable_blocks) else {
-        return Ok(());
-    };
-    let backend_name = string_table.intern(match target {
-        BackendTarget::Wasm => "Wasm",
-        BackendTarget::Js => "JavaScript",
-    });
-    let diagnostic = types_borrows_targets::unsupported_backend_feature(
-        backend_name,
-        UnsupportedBackendFeatureReason::ConstructorRoutes,
-        occurrence.span,
-    );
     Err(diagnostic)
 }
 
@@ -1431,8 +1402,7 @@ fn search_expression(
             | HirExpressionKind::StringLiteral(_)
             | HirExpressionKind::StructuralString { .. }
             | HirExpressionKind::Cast { .. }
-            | HirExpressionKind::MapLiteral(_)
-            | HirExpressionKind::RouteConstruct { .. } => {}
+            | HirExpressionKind::MapLiteral(_) => {}
         }
         next = expressions.push_child_values_in_source_order(current, &mut pending, |child| child);
     }
@@ -1488,7 +1458,6 @@ impl ReachableTypeOccurrences {
 
 struct TypeOccurrenceSearch<'predicate, IsUnsupported> {
     is_unsupported: &'predicate mut IsUnsupported,
-    reject_constructor_routes: bool,
     spanless_fallback: Option<ReachableTypeOccurrence>,
     unsupported_count: usize,
 }
@@ -1497,10 +1466,9 @@ impl<'predicate, IsUnsupported> TypeOccurrenceSearch<'predicate, IsUnsupported>
 where
     IsUnsupported: FnMut(TypeId) -> bool,
 {
-    fn new(is_unsupported: &'predicate mut IsUnsupported, reject_constructor_routes: bool) -> Self {
+    fn new(is_unsupported: &'predicate mut IsUnsupported) -> Self {
         TypeOccurrenceSearch {
             is_unsupported,
-            reject_constructor_routes,
             spanless_fallback: None,
             unsupported_count: 0,
         }
@@ -1553,19 +1521,7 @@ fn first_unsupported_module_occurrence<IsUnsupported>(
 where
     IsUnsupported: FnMut(TypeId) -> bool,
 {
-    first_unsupported_module_occurrence_with_routes(module, reachable_blocks, is_unsupported, false)
-}
-
-fn first_unsupported_module_occurrence_with_routes<IsUnsupported>(
-    module: &HirModule,
-    reachable_blocks: &FxHashSet<BlockId>,
-    is_unsupported: &mut IsUnsupported,
-    reject_constructor_routes: bool,
-) -> ReachableTypeOccurrences
-where
-    IsUnsupported: FnMut(TypeId) -> bool,
-{
-    let mut search = TypeOccurrenceSearch::new(is_unsupported, reject_constructor_routes);
+    let mut search = TypeOccurrenceSearch::new(is_unsupported);
     let mut authored = None;
 
     'blocks: for block in &module.blocks {
@@ -1605,21 +1561,6 @@ where
     search.finish(authored)
 }
 
-/// Finds the first reachable route formation for Wasm's target-specific route gate.
-fn first_reachable_constructor_route(
-    module: &HirModule,
-    reachable_blocks: &FxHashSet<BlockId>,
-) -> Option<ReachableTypeOccurrence> {
-    let mut no_unsupported_types = |_| false;
-    first_unsupported_module_occurrence_with_routes(
-        module,
-        reachable_blocks,
-        &mut no_unsupported_types,
-        true,
-    )
-    .preferred()
-}
-
 /// Finds a reachable function whose return type a type-shape gate rejects.
 ///
 /// WHAT: scans reachable functions in module order after block occurrences.
@@ -1634,7 +1575,7 @@ fn first_unsupported_function_signature_occurrence<IsUnsupported>(
 where
     IsUnsupported: FnMut(TypeId) -> bool,
 {
-    let mut search = TypeOccurrenceSearch::new(is_unsupported, false);
+    let mut search = TypeOccurrenceSearch::new(is_unsupported);
     let mut authored = None;
 
     for function in &module.functions {
@@ -1943,15 +1884,6 @@ where
     let expressions = &module.expressions;
     while let Some(current) = next.take().or_else(|| pending.pop()) {
         let expression = expressions.expression(current);
-        if search.reject_constructor_routes
-            && matches!(expression.kind, HirExpressionKind::RouteConstruct { .. })
-        {
-            // Spanless routes yield no occurrence: skip their children, keep scanning siblings.
-            if let Some(occurrence) = search.record(expression.span) {
-                return Some(occurrence);
-            }
-            continue;
-        }
         if let Some(occurrence) = search.check(expression.ty, expression.span) {
             return Some(occurrence);
         }

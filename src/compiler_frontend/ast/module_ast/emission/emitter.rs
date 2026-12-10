@@ -120,11 +120,6 @@ pub(in crate::compiler_frontend::ast) fn enclosing_callable_contract(
         success_types,
         authored_success_slot_count,
         error_type,
-        parameter_contracts: signature
-            .parameters
-            .iter()
-            .map(|parameter| (parameter.id, parameter.contract))
-            .collect(),
     })
 }
 

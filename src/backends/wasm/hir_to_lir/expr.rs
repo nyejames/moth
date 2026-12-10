@@ -142,10 +142,6 @@ pub(crate) fn lower_expression(
                 }
             }
         }
-        HirExpressionKind::RouteConstruct { .. } => crate::compiler_bug!(
-            CompilerStage::BackendLowering,
-            "Wasm constructor route reached expression lowering after backend feature validation"
-        ),
         HirExpressionKind::Bool(value) => {
             let dst = context.alloc_temp(WasmAbiType::I32);
             statements.push(WasmLirStmt::ConstI32 {

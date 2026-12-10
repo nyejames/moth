@@ -7,7 +7,7 @@
 use super::environment::TopLevelDeclarationTable;
 use super::scope_context::{
     ContextKind, EarlyConstFunctionSignatures, EnclosingCallableContract, EnclosingCallableOwner,
-    ScopeContext, ValueDeclarationRef,
+    ScopeContext, ScopeDeclarationRef,
 };
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
 use crate::compiler_frontend::ast::statements::value_production::{
@@ -112,8 +112,7 @@ fn add_var_keeps_the_installed_visibility_gate_unchanged() {
         "the context gate must remain the file-level set"
     );
     let reference = context
-        .get_value_reference(&variable_name, None)
-        .expect("ordinary local lookup must be valid")
+        .get_reference(&variable_name)
         .expect("a body-local declaration must resolve through its frame");
     assert_eq!(
         reference
@@ -175,8 +174,7 @@ fn add_compile_time_var_keeps_the_installed_visibility_gate_unchanged() {
         "add_compile_time_var must not write a body-local declaration into the visibility gate"
     );
     let reference = context
-        .get_value_reference(&constant_name, None)
-        .expect("compile-time local lookup must be valid")
+        .get_reference(&constant_name)
         .expect("compile-time local must resolve after insertion");
     assert!(
         context.is_explicit_compile_time_constant(
@@ -261,7 +259,6 @@ fn child_contexts_preserve_callable_identity_independently_of_scope_kind() {
             success_types: vec![string_type_id],
             authored_success_slot_count: 1,
             error_type: Some(string_type_id),
-            parameter_contracts: Vec::new(),
         });
         context.enclosing_callable = Some(Rc::clone(&contract));
         context.expected_result_type_ids = vec![builtin_type_ids::BOOL];
@@ -590,8 +587,7 @@ fn same_frame_duplicate_lookup_returns_latest_declaration() {
     );
 
     let resolved = context
-        .get_value_reference(&name, None)
-        .expect("ordinary value lookup must be valid")
+        .get_reference(&name)
         .expect("same-frame name must resolve");
     assert_eq!(
         resolved
@@ -1026,13 +1022,12 @@ fn pending_numeric_binding_is_visible_without_a_ready_declaration() {
     let binding = insert_pending_binding(&context, name, &mut path_fork);
 
     let reference = context
-        .get_value_reference(&name, None)
-        .expect("ordinary pending lookup must be valid")
+        .get_reference(&name)
         .expect("a pending numeric binding must stay visible to lookup, never read as unknown");
     assert!(
         matches!(
             &reference,
-            ValueDeclarationRef::PendingNumeric {
+            ScopeDeclarationRef::PendingNumeric {
                 binding: found,
                 ..
             } if *found == binding
@@ -1090,8 +1085,7 @@ fn pending_numeric_binding_upgrades_in_place_and_keeps_its_name() {
     assert!(upgraded, "the pending slot must upgrade in place");
 
     let reference = context
-        .get_value_reference(&name, None)
-        .expect("ordinary value lookup must be valid")
+        .get_reference(&name)
         .expect("the upgraded name must keep resolving");
     assert_eq!(
         reference

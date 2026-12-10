@@ -220,9 +220,7 @@ pub(in crate::compiler_frontend::ast::statements::value_production) fn unsupport
         return Ok(None);
     }
 
-    let Some(scrutinee_reference) =
-        context.get_value_reference(&scrutinee_name, Some(token_stream.current_span()))?
-    else {
+    let Some(scrutinee_reference) = context.get_reference(&scrutinee_name) else {
         return Ok(None);
     };
     let Some(scrutinee_type_id) = scrutinee_reference

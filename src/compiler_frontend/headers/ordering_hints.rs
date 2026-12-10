@@ -7,9 +7,7 @@
 //! Binding canonicalizes or drops dependency-spelled hints; Stage 3 resolves retained local hints
 //! into sortable graph edges.
 
-use crate::compiler_frontend::builtins::error_type::{
-    is_reserved_builtin_symbol, is_reserved_parameter_contract_symbol,
-};
+use crate::compiler_frontend::builtins::error_type::is_reserved_builtin_symbol;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{CapacityResource, CompilerStage};
@@ -109,9 +107,7 @@ pub(super) fn collect_named_type_ordering_hint(
             span,
             ..
         } => {
-            if is_reserved_builtin_symbol(string_table.resolve(type_name))
-                || is_reserved_parameter_contract_symbol(string_table.resolve(type_name))
-            {
+            if is_reserved_builtin_symbol(string_table.resolve(type_name)) {
                 return Ok(());
             }
 

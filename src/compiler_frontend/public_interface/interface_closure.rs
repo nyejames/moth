@@ -467,9 +467,7 @@ impl ClosureWork {
 
     fn enqueue_function_dependencies(&mut self, function: &PublicFunctionSemantics) {
         for parameter in &function.parameters {
-            for identity in parameter.semantic_type_identities() {
-                self.enqueue_type(identity);
-            }
+            self.enqueue_type(&parameter.type_identity);
             if let Some(default) = &parameter.folded_default {
                 self.enqueue_folded_value(default);
             }
@@ -515,9 +513,7 @@ impl ClosureWork {
 
     fn enqueue_receiver_method_dependencies(&mut self, method: &PublicReceiverMethodSemantics) {
         for parameter in &method.parameters {
-            for identity in parameter.semantic_type_identities() {
-                self.enqueue_type(identity);
-            }
+            self.enqueue_type(&parameter.type_identity);
             if let Some(default) = &parameter.folded_default {
                 self.enqueue_folded_value(default);
             }

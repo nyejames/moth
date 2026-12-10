@@ -307,7 +307,6 @@ pub enum InvalidConstAccessReason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnsupportedBackendFeatureReason {
-    ConstructorRoutes,
     HashmapConstruction,
     HashmapOperation,
     RuntimeCasts,
@@ -339,7 +338,6 @@ pub enum UnsupportedBackendFeatureReason {
 impl UnsupportedBackendFeatureReason {
     pub(crate) fn feature_name(self) -> &'static str {
         match self {
-            Self::ConstructorRoutes => "constructor routes",
             Self::HashmapConstruction => "hashmap construction",
             Self::HashmapOperation => "hashmap operation",
             Self::RuntimeCasts => "runtime casts",
@@ -670,67 +668,6 @@ pub enum PublicGenericOwnerKind {
     ReceiverMethod,
     Struct,
     Choice,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ParameterContractKind {
-    Wire,
-    Route,
-}
-
-impl ParameterContractKind {
-    /// Every authored parameter-contract kind, in spelling order.
-    pub const ALL: [ParameterContractKind; 2] =
-        [ParameterContractKind::Wire, ParameterContractKind::Route];
-
-    /// The one compiler-owned head spelling for this contract kind.
-    ///
-    /// WHAT: the single definition of the `Wire` and `Route` literals used by the contract
-    ///       parser, the reserved-name registry, declaration validation and diagnostics.
-    /// WHY: the spelling is syntax with one owner; copies drift and let one site accept a name
-    ///      the others reject.
-    pub const fn spelling(self) -> &'static str {
-        match self {
-            ParameterContractKind::Wire => "Wire",
-            ParameterContractKind::Route => "Route",
-        }
-    }
-
-    /// The contract kind for one authored head spelling, if it is compiler-owned.
-    pub fn from_spelling(spelling: &str) -> Option<ParameterContractKind> {
-        ParameterContractKind::ALL
-            .into_iter()
-            .find(|kind| kind.spelling() == spelling)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InvalidParameterContractReason {
-    MissingSpecification {
-        contract: ParameterContractKind,
-    },
-    InvalidPosition {
-        contract: ParameterContractKind,
-    },
-    WireArrowNotAllowed,
-    RouteOutputMissing,
-    RouteRepeatedArrow,
-    NestedContract {
-        outer: ParameterContractKind,
-        inner: ParameterContractKind,
-    },
-    MutableParameter {
-        contract: ParameterContractKind,
-    },
-    ParameterDefault {
-        contract: ParameterContractKind,
-    },
-    ReceiverContract {
-        contract: ParameterContractKind,
-    },
-    MultipleSpecificationTypes {
-        contract: ParameterContractKind,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1309,7 +1246,6 @@ pub enum ReservedNameOwner {
     BuiltinType,
     Keyword,
     CoreTrait,
-    ParameterContract,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1438,10 +1374,6 @@ pub enum InvalidTraitConformanceReason {
         found: usize,
     },
     ParameterModeMismatch {
-        requirement_name: StringId,
-        parameter_index: usize,
-    },
-    ParameterContractMismatch {
         requirement_name: StringId,
         parameter_index: usize,
     },
@@ -2036,13 +1968,6 @@ pub enum IncompatibleChoiceComparisonReason {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InvalidRouteOutputReason {
-    /// The signature's resolved `Route` output is neither a choice type nor a generic parameter,
-    /// so no variant could ever satisfy the future-input contract.
-    NotChoiceOrGeneric,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidCallShapeReason {
     MissingArgument {
@@ -2073,12 +1998,6 @@ pub enum InvalidCallShapeReason {
     PositionalAfterNamed,
 
     NamedArgumentsNotSupported,
-    WireArgumentOrigin,
-    WireArgumentMutableMarker,
-    RouteArgumentNotDirect,
-    RouteForwardingContractMismatch,
-    RouteParameterRead,
-    RouteInputFieldMismatch,
 
     MutableAccessRequired {
         parameter_name: Option<StringId>,

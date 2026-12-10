@@ -13,9 +13,8 @@ use super::sidecar_build::{GeneratedSidecarRequest, emit_materialised_sidecar};
 use super::stable_types::{
     ConstFunctionArtefact, GeneratedFoldedValueMaterialiser, GeneratedValueMaterialisationServices,
     GenericTemplateArtefact, MaterialisationNominalSource, StableFunctionReturnContract,
-    StableFunctionSignature, StableFunctionTarget, StableParameterContract,
-    const_store_error_into_prepared_failure, generated_file_value_resolution_services,
-    import_canonical_folded_value,
+    StableFunctionSignature, StableFunctionTarget, const_store_error_into_prepared_failure,
+    generated_file_value_resolution_services, import_canonical_folded_value,
 };
 use super::{GenericMaterialisationPurpose, MaterialisedGenericBody, ModuleMaterialisationInput};
 use crate::builder_surface::PackageOrigin;
@@ -31,7 +30,7 @@ use crate::compiler_frontend::ast::module_ast::environment::{
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::ReceiverMethodEntry;
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionParameter, FunctionSignature, MaterialisedFunctionSignature, ParameterContract,
+    FunctionParameter, FunctionSignature, MaterialisedFunctionSignature,
 };
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, intern_resolved_function_signature,
@@ -1734,33 +1733,6 @@ impl StableFunctionSignature {
                     Some(context.type_environment),
                 )
             })?;
-            let contract = match &parameter.contract {
-                StableParameterContract::Value => ParameterContract::Value,
-                StableParameterContract::Wire => ParameterContract::Wire,
-                StableParameterContract::Route { input } => ParameterContract::Route {
-                    input: input
-                        .as_ref()
-                        .map(|input| {
-                            intern_materialisation_type_blueprint(
-                                input,
-                                context.generic_parameter_type_ids,
-                                context.nominal_source,
-                                context.type_environment,
-                                context.external_package_registry,
-                                context.string_table,
-                                context.path_fork,
-                            )
-                            .map_err(|error| {
-                                const_store_error_into_prepared_failure(
-                                    error,
-                                    context.string_table,
-                                    Some(context.type_environment),
-                                )
-                            })
-                        })
-                        .transpose()?,
-                },
-            };
             let name = context.string_table.intern(&parameter.name);
             let parameter_path = context
                 .path_fork
@@ -1810,7 +1782,6 @@ impl StableFunctionSignature {
                 value_mode: parameter.value_mode,
                 default,
                 binding_span: parameter_span,
-                contract,
             });
         }
         let return_contract = match &self.return_contract {

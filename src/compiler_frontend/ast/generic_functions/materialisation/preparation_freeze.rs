@@ -12,8 +12,8 @@ use super::stable_types::{
     ConstFunctionArtefact, GenericTemplateArtefact, MaterialisationNominalSource,
     StableCallableBinding, StableDeclarationBinding, StableFunctionParameter,
     StableFunctionReturnContract, StableFunctionSignature, StableFunctionTarget,
-    StableGenericCallableContract, StableGenericParameter, StableNominalBinding,
-    StableParameterContract, StableReceiverKey, StableReturns,
+    StableGenericCallableContract, StableGenericParameter, StableNominalBinding, StableReceiverKey,
+    StableReturns,
 };
 use super::visibility::{
     StableExternalSymbol, StableFileVisibility, StableNamespaceBinding, StableReceiverMethod,
@@ -31,7 +31,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
     ConstFunctionExecutables, Stage0ResolutionFacts,
 };
 use crate::compiler_frontend::ast::receiver_methods::ReceiverMethodCatalog;
-use crate::compiler_frontend::ast::statements::functions::{FunctionSignature, ParameterContract};
+use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, ResolvedTypeAlias,
 };
@@ -1643,17 +1643,6 @@ impl ModuleMaterialisationCapture {
                         .transpose()?,
                     parameter_type: self
                         .materialisation_type_blueprint(parameter.type_id, parameter_slots)?,
-                    contract: match parameter.contract {
-                        ParameterContract::Value => StableParameterContract::Value,
-                        ParameterContract::Wire => StableParameterContract::Wire,
-                        ParameterContract::Route { input } => StableParameterContract::Route {
-                            input: input
-                                .map(|type_id| {
-                                    self.materialisation_type_blueprint(type_id, parameter_slots)
-                                })
-                                .transpose()?,
-                        },
-                    },
                     span: parameter.binding_span,
                 })
             })

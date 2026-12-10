@@ -1,0 +1,5 @@
+Message :: Done,;
+
+receive |value Route of String -> Message| -> String:
+    return "ready"
+;

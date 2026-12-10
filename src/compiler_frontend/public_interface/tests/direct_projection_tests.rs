@@ -520,8 +520,6 @@ fn builder_attaches_const_receiver_without_a_runtime_origin() {
             value_mode: ValueMode::ImmutableOwned,
             default: None,
             binding_span: None,
-            contract:
-                crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
         }],
         return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
             [struct_type_id],
@@ -812,7 +810,6 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
         value_mode: ValueMode::MutableReference,
         default: None,
         binding_span: None,
-        contract: crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
     };
     let method_signature = FunctionSignature {
         parameters: vec![receiver],
@@ -1124,19 +1121,21 @@ fn free_function_retains_folded_parameter_defaults_in_authored_order() {
         field_declaration_no_default("subject", string_id, &mut string_table, &mut path_fork),
     ];
 
-    let signature = FunctionSignature { parameters: parameters
-        .into_iter()
-        .map(|declaration| {
-            crate::compiler_frontend::ast::statements::functions::FunctionParameter {
-                id: declaration.id,
-                type_id: declaration.type_id,
-                value_mode: declaration.value_mode,
-                default: declaration.value.default(),
-                binding_span: declaration.binding_span,
-                contract: crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
-            }
-        })
-        .collect(), return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),  };
+    let signature = FunctionSignature {
+        parameters: parameters
+            .into_iter()
+            .map(|declaration| {
+                crate::compiler_frontend::ast::statements::functions::FunctionParameter {
+                    id: declaration.id,
+                    type_id: declaration.type_id,
+                    value_mode: declaration.value_mode,
+                    default: declaration.value.default(),
+                    binding_span: declaration.binding_span,
+                }
+            })
+            .collect(),
+        return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),
+    };
 
     let root = function_root("render", signature, &mut string_table, &mut path_fork);
     let root_table = ResolvedPublicTypeRootTable {
@@ -1484,8 +1483,6 @@ fn receiver_method_retains_folded_parameter_defaults() {
                 value_mode: ValueMode::ImmutableOwned,
                 default: None,
                 binding_span: None,
-                contract:
-                    crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
             },
             FunctionParameter {
                 id: path("label", &mut string_table, &mut path_fork),
@@ -1493,8 +1490,6 @@ fn receiver_method_retains_folded_parameter_defaults() {
                 value_mode: ValueMode::ImmutableOwned,
                 default: Some(fallback_default),
                 binding_span: None,
-                contract:
-                    crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
             },
         ],
         return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),

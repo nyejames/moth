@@ -229,11 +229,6 @@ fn visit_construction_children<T>(
             variant_index,
             fields,
             ..
-        }
-        | HirExpressionKind::RouteConstruct {
-            variant_index,
-            fields,
-            ..
         } => expressions
             .variant_fields(*fields)
             .iter()

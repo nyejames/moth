@@ -4,5 +4,5 @@ PrivateData = |
 
 $export
 render |data PrivateData| -> String:
-    return data.value
+    return "private"
 ;

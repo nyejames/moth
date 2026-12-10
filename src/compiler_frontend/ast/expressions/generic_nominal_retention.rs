@@ -28,19 +28,18 @@ use crate::compiler_frontend::ast::numeric_known_shape::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, TypeDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 use crate::compiler_frontend::value_mode::ValueMode;
 
 /// The constructor-specific facts a retained generic nominal call finishes with.
 ///
-/// WHAT: structs retain declared field views; choices retain their selected variant and payload
-///       views with the construction tag and const policy.
+/// WHAT: structs retain declared field views; choices retain payload views with the selected
+///       variant's name, tag and span.
 /// WHY: body-root completion consumes the same per-call views the parser used rather than building
 ///      a second view list from the nominal declaration.
 #[derive(Debug, Clone)]
@@ -51,12 +50,11 @@ pub(crate) enum GenericNominalConstructor {
         enforce_const_record: bool,
     },
     Choice {
-        variant: ChoiceVariantDefinition,
+        variant_name: StringId,
         payload_field_views: Vec<ConstructorField>,
         variant_index: usize,
         variant_span: Option<SourceSpan>,
         enforce_constant_context: bool,
-        route_future_input: Option<bool>,
     },
 }
 
@@ -158,56 +156,31 @@ pub(crate) fn complete_deferred_generic_nominal_call<
             string_table,
         ),
         GenericNominalConstructor::Choice {
-            variant,
+            variant_name,
             payload_field_views,
             variant_index,
             variant_span,
             enforce_constant_context,
-            route_future_input,
-        } => {
-            let ChoiceVariantPayloadDefinition::Record { fields } = &variant.payload else {
-                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                    "a retained generic choice constructor's selected variant was not a payload variant",
-                )
-                .into());
-            };
-            if payload_field_views.len() != fields.len() {
-                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                    "a retained generic choice constructor's payload views changed before completion",
-                )
-                .into());
-            }
-            if route_future_input == Some(true) && fields.is_empty() {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "a retained generic route constructor lost its future-input payload field",
-                )
-                .into());
-            }
-            let capture_field_count = fields.len() - usize::from(route_future_input == Some(true));
-            complete_generic_choice_instance(
-                GenericChoiceCompletion {
-                    nominal_path: &nominal_path,
-                    diagnostic_name,
-                    template_fields: &fields[..capture_field_count],
-                    payload_field_views: &payload_field_views[..capture_field_count],
-                    variant_index,
-                    variant_name: variant.name,
-                    constructor_span: call_span,
-                    variant_span,
-                    enforce_constant_context,
-                    route_future_input,
-                    seed,
-                    arguments: completed_arguments,
-                },
-                context,
-                type_interner,
-                expression_builder,
-                const_values,
-                path_fork,
-                string_table,
-            )
-        }
+        } => complete_generic_choice_instance(
+            GenericChoiceCompletion {
+                nominal_path: &nominal_path,
+                diagnostic_name,
+                payload_field_views: &payload_field_views,
+                variant_index,
+                variant_name,
+                constructor_span: call_span,
+                variant_span,
+                enforce_constant_context,
+                seed,
+                arguments: completed_arguments,
+            },
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            path_fork,
+            string_table,
+        ),
     }
 }
 

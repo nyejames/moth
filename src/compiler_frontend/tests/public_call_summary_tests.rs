@@ -18,8 +18,8 @@ use crate::compiler_frontend::hir::structs::{HirField, HirStruct};
 use crate::compiler_frontend::public_interface::{
     ConcreteCallSummaryRecord, LocalPublicInterface, PublicCallableReturnContract,
     PublicDeclarationRecord, PublicDeclarationSemantics, PublicFunctionCategory,
-    PublicFunctionSemantics, PublicInterfaceDraft, PublicParameterContract,
-    PublicParameterTypeSlot, PublicSemanticInterface, SourceProviderDependencySet,
+    PublicFunctionSemantics, PublicInterfaceDraft, PublicParameterTypeSlot,
+    PublicSemanticInterface, SourceProviderDependencySet,
 };
 use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, OriginDeclarationId, OriginFunctionId, OriginTypeCategory, OriginTypeId,
@@ -559,7 +559,6 @@ fn typed_shallow_validation_rejects_an_invalid_edge_before_an_unavailable_provid
                     type_identity,
                     access: shared,
                     folded_default: None,
-                    contract: PublicParameterContract::Value,
                 })
                 .collect(),
                 return_contract: PublicCallableReturnContract::Never,
