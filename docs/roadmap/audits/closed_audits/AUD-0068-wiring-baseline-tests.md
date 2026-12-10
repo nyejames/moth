@@ -13,7 +13,7 @@ Reconciled all 97 grouped fixture IDs with manifest, directories, saved `tests -
 
 ## Authorities and current work
 
-[Tests checklist](../../audit-kinds/tests.md), [testing guide](../../../developer-docs/style-guide/testing.mtf), [removal plan](../../plans/remove-wiring.md) and [baseline](../../evidence/wiring-removal-baseline.md).
+[Tests checklist](../../audit-kinds/tests.md), [testing guide](../../../developer-docs/style-guide/testing.mtf) and [baseline](../../evidence/wiring-removal-baseline.md).
 
 ## Findings
 

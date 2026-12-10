@@ -9,7 +9,7 @@
 
 ## What was inspected
 
-The [progress matrix](../../../docs/progress/@entry.moth), [removal plan](../../plans/remove-wiring.md) and durable [baseline](../../evidence/wiring-removal-baseline.md). Used the [Documentation checklist](../../audit-kinds/documentation.md) and the earlier [AUD-0071](./AUD-0071-wiring-baseline-documentation.md), comparing status to declaration parsing, ordinary choice lowering, Wasm reachability and host rejection.
+The [progress matrix](../../../docs/progress/@entry.moth), [removal checkpoint](../../evidence/wiring-removal-baseline.md#phase-1-removal-checkpoint) and durable [baseline](../../evidence/wiring-removal-baseline.md). Used the [Documentation checklist](../../audit-kinds/documentation.md) and the earlier [AUD-0071](./AUD-0071-wiring-baseline-documentation.md), comparing status to declaration parsing, ordinary choice lowering, Wasm reachability and host rejection.
 
 ## Checked and clean
 

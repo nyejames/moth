@@ -9,7 +9,7 @@
 
 ## What was inspected
 
-Ordinary call-argument routing and name lookup, callable signature projection, retained numeric and generic choice completion and the removal of the Wasm-only route scan. Used the [Performance checklist](../../audit-kinds/performance.md), [compiler stage handoffs](../../../compiler-design-overview.md), the [removal plan](../../plans/remove-wiring.md) and the matching [Phase 0 probe](./AUD-0066-wiring-baseline-performance.md).
+Ordinary call-argument routing and name lookup, callable signature projection, retained numeric and generic choice completion and the removal of the Wasm-only route scan. Used the [Performance checklist](../../audit-kinds/performance.md), [compiler stage handoffs](../../../compiler-design-overview.md), the [removal checkpoint](../../evidence/wiring-removal-baseline.md#phase-1-removal-checkpoint) and the matching [Phase 0 probe](./AUD-0066-wiring-baseline-performance.md).
 
 ## Checked and clean
 

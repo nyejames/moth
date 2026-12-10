@@ -45,8 +45,8 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::call_arguments::{
     CallArgumentSyntax, ParsedCallArguments, expected_type_for_resolved_parameter,
-    parse_call_arguments_ready, parse_call_arguments_typed_with_numeric_retention,
-    parse_call_arguments_without_expectations, parse_generic_call_arguments_typed,
+    parse_call_arguments_typed_with_numeric_retention, parse_call_arguments_without_expectations,
+    parse_generic_call_arguments_typed, parse_source_receiver_arguments_ready,
 };
 use crate::compiler_frontend::ast::expressions::call_validation::{
     ExpectedParameterType, expectations_from_source_parameters, generic_template_expectations,
@@ -2510,15 +2510,15 @@ fn parse_retained_postfix_steps(
             let (method_path, signature, generic_request, arguments) = if let Some(template) =
                 generic_template
             {
-                let raw_arguments = parse_call_arguments_ready(
+                let raw_arguments = parse_source_receiver_arguments_ready(
                     token_stream,
                     scope_context,
                     type_interner,
                     expression_builder,
                     const_values,
                     string_table,
-                    Some(&initial_expectations),
-                    argument_syntax,
+                    &initial_expectations,
+                    member_name,
                     path_fork,
                 )?;
                 let instantiation =

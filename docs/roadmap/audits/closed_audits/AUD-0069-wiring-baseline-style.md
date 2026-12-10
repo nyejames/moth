@@ -13,7 +13,7 @@ The complete grouped ledger and owner map, sampled fixture and Rust consumer pat
 
 ## Authorities and current work
 
-[Style checklist](../../audit-kinds/style.md), [style guide](../../../developer-docs/style-guide/style-guide.mtf), [removal plan](../../plans/remove-wiring.md) and [baseline](../../evidence/wiring-removal-baseline.md).
+[Style checklist](../../audit-kinds/style.md), [style guide](../../../developer-docs/style-guide/style-guide.mtf) and [baseline](../../evidence/wiring-removal-baseline.md).
 
 ## Findings
 

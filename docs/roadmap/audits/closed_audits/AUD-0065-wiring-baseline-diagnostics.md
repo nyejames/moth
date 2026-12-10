@@ -13,7 +13,7 @@ Ordinary and former Route payload-constructor negatives, authored and generated 
 
 ## Authorities and current work
 
-[Diagnostics checklist](../../audit-kinds/diagnostics.md), [data-layout design](../../../compiler-data-layout-design.md), [removal plan](../../plans/remove-wiring.md) and [baseline](../../evidence/wiring-removal-baseline.md).
+[Diagnostics checklist](../../audit-kinds/diagnostics.md), [data-layout design](../../../compiler-data-layout-design.md) and [baseline](../../evidence/wiring-removal-baseline.md).
 
 ## Findings
 

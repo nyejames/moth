@@ -13,7 +13,7 @@ Historical evidence and fixture revision, current baseline commands and runnable
 
 ## Authorities and current work
 
-[Documentation checklist](../../audit-kinds/documentation.md), [roadmap](../../roadmap.md), [removal plan](../../plans/remove-wiring.md), [syntax plan](../../plans/moth-new-syntax-implementation-plan.md) and [baseline](../../evidence/wiring-removal-baseline.md).
+[Documentation checklist](../../audit-kinds/documentation.md), [roadmap](../../roadmap.md), [syntax plan](../../plans/moth-new-syntax-implementation-plan.md) and [baseline](../../evidence/wiring-removal-baseline.md).
 
 ## Findings
 

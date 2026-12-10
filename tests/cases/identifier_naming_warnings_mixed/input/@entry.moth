@@ -1,8 +1,8 @@
 SITE_TITLE #= "Moth"
 
-badFunc |value I32|:
-    BadLocal = value
-    io.line([: [BadLocal]])
+badFunc |Wire I32, Route String|:
+    BadLocal = Wire
+    io.line([:former parameter names [BadLocal]/[Route]])
 ;
 
 person_record = |
@@ -11,4 +11,4 @@ person_record = |
 
 status_value :: Ok, not_ok;
 
-badFunc(3)
+badFunc(3, "five")

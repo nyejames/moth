@@ -13,7 +13,7 @@ Comments and their callers for contextual name/type recognition, choice and call
 
 ## Authorities and current work
 
-[Comments checklist](../../audit-kinds/comments.md), [compiler architecture](../../../compiler-design-overview.md), [removal plan](../../plans/remove-wiring.md) and [baseline](../../evidence/wiring-removal-baseline.md).
+[Comments checklist](../../audit-kinds/comments.md), [compiler architecture](../../../compiler-design-overview.md) and [baseline](../../evidence/wiring-removal-baseline.md).
 
 ## Findings
 

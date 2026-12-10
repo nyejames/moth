@@ -11,7 +11,7 @@
 
 The declaration and type parser, ordinary call-shape and borrow rejection, public export privacy, generated Wasm source attribution, host ABI refusal and the retired `compiler_messages` schema, reason keys and renderers.
 
-Authorities: [diagnostic data layout](../../../compiler-data-layout-design.md), [Diagnostics checklist](../../audit-kinds/diagnostics.md) and the [removal plan](../../plans/remove-wiring.md). Compared the Phase 0 report [AUD-0065](./AUD-0065-wiring-baseline-diagnostics.md).
+Authorities: [diagnostic data layout](../../../compiler-data-layout-design.md), [Diagnostics checklist](../../audit-kinds/diagnostics.md) and the [removal checkpoint](../../evidence/wiring-removal-baseline.md#phase-1-removal-checkpoint). Compared the Phase 0 report [AUD-0065](./AUD-0065-wiring-baseline-diagnostics.md).
 
 ## Checked and clean
 

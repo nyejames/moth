@@ -1,6 +1,6 @@
 # Behaviour to carry across Wiring removal
 
-The current compiler was exercised on 26 November 2026 with `moth tests --tag wiring --terse`. All 102 registered target expectations passed: 97 HTML expectations (27 successes and 70 rejections) and five additional HTML-Wasm expectations (two successes and three rejections). This records the behaviour before retirement. The fixtures, diagnostics and exact output remain available in the [tested tree](https://github.com/nyejames/moth/tree/a6d40d7d3e07f49756fadf6ad2034772b48eebc9/tests/cases). Refresh this evidence at removal if affected code or fixtures have changed.
+On 26 November 2026, the pre-removal compiler passed all 102 expectations selected by `moth tests --tag wiring --terse`: 97 HTML (27 successes and 70 rejections) and five HTML-Wasm (two successes and three rejections). The fixtures, diagnostics and exact output remain available in the [tested tree](https://github.com/nyejames/moth/tree/a6d40d7d3e07f49756fadf6ad2034772b48eebc9/tests/cases).
 
 | Witness in the tested tree | Disposition |
 |---|---|
@@ -11,7 +11,7 @@ The current compiler was exercised on 26 November 2026 with `moth tests --tag wi
 | `wiring_route_wasm_rejected`, `wiring_route_wasm_generated_rejected` and `wiring_route_wasm_unreachable_accepted` | Retire the Route-specific target check. Preserve the requirement that reachable unsupported operations get a target diagnostic, generated code participates and dead code adds no target demand. Use supported ordinary target tests during the gap. |
 | `src/builder/tests/host_requirements_tests.rs` | The old host cases distinguish language validity from an unsupported ABI. After removal, keep independent host-ABI coverage using a still-legal Moth type that the ABI rejects. Add callback-specific host rejection when callback declarations are legal. |
 
-At the implementation checkpoint, reconcile the full `wiring_*` manifest inventory, Rust-hosted source and changed neighbouring tests against these dispositions. Mark an old case as retired, moved to a surviving owner, or represented by a future closure witness. Record exact case IDs, backend verdicts and any new observation here when the table alone would lose coverage. The old restrictions on argument origin, partial constructors and reserved names are intentionally retired. Package export routes, URL routes and ordinary argument routing keep their own coverage.
+The retirement ledger below reconciles the original `wiring_*` manifest inventory with its surviving tests and future closure witnesses. The old argument-origin, partial-constructor and reserved-name rules were intentionally retired. Package export routes, URL routes and ordinary argument routing keep their own coverage.
 
 ## Live retirement baseline
 
@@ -65,7 +65,7 @@ Every suffix below denotes one registered `wiring_<suffix>` case at the baseline
 
 Independent audit and QA confirmed 21 carry, 22 move and 54 retire dispositions with no omitted or duplicated case. Findings corrected the evidence and Phase 1 acceptance criteria, not the compiler. The separate Slice reviewer traced the ordinary missing field to call-shape validation, checked the imported generated target and dormant counterparts, and reran the shared-first whole-place borrow rejection (1/1). The two canonical signature assertions remain explicit Phase 1 work: passing a scratch render does not prove stable identity or its visibility. No production code, registered fixture, source syntax or target support changed.
 
-See the [audit log](../audit-log.md) and [closed reports](../completed_audits_log.md#closed-reports) for the eight scoped reviews. Resume the removal plan with fresh discovery against the reviewed checkpoint. Syntax activation remains gated on completed removal.
+The [audit log](../audit-log.md) and [closed reports](../completed_audits_log.md#closed-reports) record the eight Phase 0 reviews. The plan required fresh discovery before Phase 1 and kept syntax activation gated on verified removal.
 
 ## Phase 1 removal checkpoint
 
@@ -86,4 +86,27 @@ The new and existing controls also preserve ordinary host-export rejection of un
 
 The matched frontend probes found no sampled regression and do not establish an attributable speedup. See [AUD-0073](../audits/closed_audits/AUD-0073-wiring-removal-performance.md) for the limits. All eight scoped reviews are in the [audit log](../audit-log.md#audited-areas) and [closed reports](../completed_audits_log.md#closed-reports). Independent reviewers verified the corrective changes and separately approved the Phase 1 Slice. The possible pre-existing runtime constructor operand-order issue is recorded in the [bug queue](../../bug-reports.md), not changed here.
 
-**Stop at Phase 1.** Phase 2 replay, integration and release gates were not run. Preserve the separate syntax activation ledger and the future callback witnesses above. Confirm the final canonical design head and have the manager reconcile the handoff before starting another slice. `String` and the current Alpha grammar did not change in this checkpoint; the future `String` alias of `[Char]` is not part of removal.
+Phase 1 stopped at the local handoff. It did not run the Phase 2 replay or integration gate. Neither `String` nor the Alpha grammar changed in the removal checkpoint. The [official-worktree verification](#phase-2-official-worktree-verification) records the later gate.
+
+## Phase 2 official-worktree verification
+
+The official handoff merged the reviewed removal `da4c9143ac731f5cc238e4f17443db778da7b53c` with the design head `72f793bd2cb076e2a685b1d72a956a94ec79bc8c` at `7c180cdb3bbe4ec8f6d3f6189e2051618aaad765`. The integrated renderer kept the mutable const parameter rejection at `input/@entry.moth:1:15` with `MOTH-RULE-0043` and the same typed reason. It named the mutable parameter rather than suggesting removal of a retired contract. `b34c4107072f6d1eb2cd1fec83d2df57bef05122` corrected the stale fixture fragment and asserted that reason without widening the match.
+
+On that clean revision, `just fmt-check`, `just clippy`, `just validate-common` and `just test-honesty-audit` passed on Darwin arm64 with Rust 1.99.0 and Node 24.21.0. The common gate ran the workspace tests, 4,161/4,161 integration expectations and the docs check. The honesty audit reported zero hard findings. The no-pruning sequence did not invoke `cache-maintain`.
+
+The Phase 2 checkpoint containing this section was tested over `b34c4107072f6d1eb2cd1fec83d2df57bef05122`. All 97 former case IDs reconcile: 21 carried as closure witnesses, 22 moved to ordinary owners and 54 retired. No former case ID, tag or active implementation remains. Historical names and unrelated URL, export and argument routes are not compatibility paths.
+
+Phase 2 retained required parameter expectations at both ready generic receiver entry points, updated the shared-first borrow fixture's project name and exercised `Wire` and `Route` as value parameters in `identifier_naming_warnings_mixed`. The latter checks the ordinary Alpha naming warnings and both runtime values. It does not activate hard casing errors or closure syntax.
+
+| Command | Result |
+|---|---|
+| `cargo test --locked --quiet -p moth --lib <filter> -- --format terse` | 155 passed across call arguments, declaration ordering, signature import and sidecar visibility, malformed choice HIR, ABI, target validation, highlighting and MON parity. |
+| `cargo test --locked --quiet -p moth --lib --features show_hir hir_display_tests -- --format terse` | 6 passed. |
+| `cargo test --locked --quiet -p moth --lib --features boracle borrow_problem -- --format terse` | 53 passed. |
+| `cargo build --locked --quiet -p moth-cli --bin moth` and `target/debug/moth tests --case <id> --terse` | Build passed. 42/42 backend expectations in 35 cases, including the moved name, choice, access, trait, privacy and reached/dormant target controls. |
+| `target/debug/moth build docs --release` | Built 95 files. The generated progress row confirms ordinary names, no Wire or Route contract on any target, pending syntax migration and deferred closures. |
+| `just fmt-check`, `just clippy`, `just validate-common`, `just test-honesty-audit` | All passed again after the Phase 2 corrections. Common validation included 8,687 Moth library tests, the other workspace package tests, 4,161/4,161 integration expectations and a clean docs check. Honesty reported zero hard findings and 307 suite advisories. |
+
+[Eight scoped Phase 2 audits](../audit-log.md#audited-areas) and independent correction reviews covered the retirement boundary. The [performance report](../audits/closed_audits/AUD-0080-wiring-phase-2-performance.md) records the three matched frontend probes and their limits. The existing named-constructor operand-order lead remains in the [bug queue](../../bug-reports.md#named-runtime-constructor-operands-may-evaluate-in-field-order). It predates retirement.
+
+This is a feature-branch checkpoint, not merge readiness. No full feature matrix, cross-platform run, `just validate-full` or cache maintenance ran. The syntax activation tree still needs its own G1 replay and const/access gates. The coordinated syntax migration and closure implementation remain separate work.

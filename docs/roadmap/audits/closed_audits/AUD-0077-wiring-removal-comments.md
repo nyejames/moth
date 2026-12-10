@@ -9,7 +9,7 @@
 
 ## What was inspected
 
-Local intent in changed declaration and generic argument parsing, import type projection, HIR choice layout, reachable target validation and host ABI. Used the [Comments checklist](../../audit-kinds/comments.md), [style guide](../../../developer-docs/style-guide/style-guide.mtf), [removal plan](../../plans/remove-wiring.md) and [AUD-0070](./AUD-0070-wiring-baseline-comments.md).
+Local intent in changed declaration and generic argument parsing, import type projection, HIR choice layout, reachable target validation and host ABI. Used the [Comments checklist](../../audit-kinds/comments.md), [style guide](../../../developer-docs/style-guide/style-guide.mtf), the [removal checkpoint](../../evidence/wiring-removal-baseline.md#phase-1-removal-checkpoint) and [AUD-0070](./AUD-0070-wiring-baseline-comments.md).
 
 ## Findings
 

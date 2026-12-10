@@ -13,7 +13,7 @@ The baseline map against contextual declaration and name checks, Stage 3 orderin
 
 ## Authorities and current work
 
-[Redundancy checklist](../../audit-kinds/redundancy.md), [compiler architecture](../../../compiler-design-overview.md), [removal plan](../../plans/remove-wiring.md) and [baseline](../../evidence/wiring-removal-baseline.md).
+[Redundancy checklist](../../audit-kinds/redundancy.md), [compiler architecture](../../../compiler-design-overview.md) and [baseline](../../evidence/wiring-removal-baseline.md).
 
 ## Findings
 

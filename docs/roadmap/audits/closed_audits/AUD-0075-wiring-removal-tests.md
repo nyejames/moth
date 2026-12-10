@@ -9,7 +9,7 @@
 
 ## What was inspected
 
-All retired manifest IDs and dispositions, the new and changed expectations and the Rust observers for signature identity and visibility, HIR, borrow and ABI. Used the [Tests checklist](../../audit-kinds/tests.md), [testing standards](../../../developer-docs/style-guide/testing.mtf), [removal plan](../../plans/remove-wiring.md) and prior [AUD-0068](./AUD-0068-wiring-baseline-tests.md).
+All retired manifest IDs and dispositions, the new and changed expectations and the Rust observers for signature identity and visibility, HIR, borrow and ABI. Used the [Tests checklist](../../audit-kinds/tests.md), [testing standards](../../../developer-docs/style-guide/testing.mtf), the [removal checkpoint](../../evidence/wiring-removal-baseline.md#phase-1-removal-checkpoint) and prior [AUD-0068](./AUD-0068-wiring-baseline-tests.md).
 
 ## Findings
 

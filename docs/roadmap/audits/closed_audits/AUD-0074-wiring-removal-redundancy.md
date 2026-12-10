@@ -9,7 +9,7 @@
 
 ## What was inspected
 
-Declaration and name ownership, AST call and constructor parsing, ordinary signature facts through public and generated interfaces and the executable AST/HIR/target path. Used the [Redundancy checklist](../../audit-kinds/redundancy.md), [compiler stage handoffs](../../../compiler-design-overview.md), [removal plan](../../plans/remove-wiring.md) and [AUD-0067](./AUD-0067-wiring-baseline-redundancy.md).
+Declaration and name ownership, AST call and constructor parsing, ordinary signature facts through public and generated interfaces and the executable AST/HIR/target path. Used the [Redundancy checklist](../../audit-kinds/redundancy.md), [compiler stage handoffs](../../../compiler-design-overview.md), the [removal checkpoint](../../evidence/wiring-removal-baseline.md#phase-1-removal-checkpoint) and [AUD-0067](./AUD-0067-wiring-baseline-redundancy.md).
 
 ## Findings
 

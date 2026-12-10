@@ -1,3 +1,3 @@
 project #= (
-    name = "wiring_wire_mutable_alias_conflict_rejected")
+    name = "borrow_shared_first_whole_place_argument_rejected")
 html #= ()

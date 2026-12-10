@@ -192,7 +192,7 @@ impl<E> ParsedCallArguments<E> {
     clippy::too_many_arguments,
     reason = "argument parsing keeps the token stream, scope, mutable interner/string/path state, syntax contexts, and optional expectations as separate borrows"
 )]
-pub(crate) fn parse_call_arguments_ready(
+pub(in crate::compiler_frontend::ast::expressions) fn parse_call_arguments_ready(
     token_stream: &mut AstCursor,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
@@ -227,6 +227,37 @@ pub(crate) fn parse_call_arguments_ready(
             .into(),
         ),
     }
+}
+
+/// Parse ready source receiver arguments with the declared slots needed for instantiation.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "receiver argument parsing keeps the token stream, scope, type interner, expression builder, const store, string table, expectations, member name, and path fork as separate borrows"
+)]
+pub(in crate::compiler_frontend::ast) fn parse_source_receiver_arguments_ready(
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    expectations: &[ParameterExpectation],
+    member_name: StringId,
+    path_fork: &mut PathInternerFork,
+) -> Result<Vec<CallArgument<OwnedExpr>>, ExpressionParseError> {
+    parse_call_arguments_ready(
+        token_stream,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        Some(expectations),
+        CallArgumentSyntax::Supported {
+            callee_name: Some(member_name),
+        },
+        path_fork,
+    )
 }
 
 /// Parses a call's argument list while retaining numeric-dependent arguments.

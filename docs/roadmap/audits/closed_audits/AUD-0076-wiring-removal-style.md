@@ -9,7 +9,7 @@
 
 ## What was inspected
 
-Changed Rust call, signature, type-projection and generated paths against the [Style checklist](../../audit-kinds/style.md), [style guide](../../../developer-docs/style-guide/style-guide.mtf), [removal plan](../../plans/remove-wiring.md) and [AUD-0069](./AUD-0069-wiring-baseline-style.md).
+Changed Rust call, signature, type-projection and generated paths against the [Style checklist](../../audit-kinds/style.md), [style guide](../../../developer-docs/style-guide/style-guide.mtf), the [removal checkpoint](../../evidence/wiring-removal-baseline.md#phase-1-removal-checkpoint) and [AUD-0069](./AUD-0069-wiring-baseline-style.md).
 
 ## Findings
 

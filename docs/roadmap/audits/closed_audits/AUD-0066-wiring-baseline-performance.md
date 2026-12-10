@@ -13,7 +13,7 @@ All 36 probe captures across six fixture inputs, toolchain pin, Cargo features a
 
 ## Authorities and current work
 
-[Performance checklist](../../audit-kinds/performance.md), [validation guide](../../../developer-docs/style-guide/validation.mtf), [removal plan](../../plans/remove-wiring.md) and [baseline](../../evidence/wiring-removal-baseline.md).
+[Performance checklist](../../audit-kinds/performance.md), [validation guide](../../../developer-docs/style-guide/validation.mtf) and [baseline](../../evidence/wiring-removal-baseline.md).
 
 ## Findings
 
