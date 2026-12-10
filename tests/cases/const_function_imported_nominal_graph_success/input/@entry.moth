@@ -1,0 +1,17 @@
+@graphs direct_parts, reexported_parts
+
+observe_parts || -> String:
+    direct ~= direct_parts()
+    relayed ~= reexported_parts(true)
+    distinct ~= reexported_parts(false)
+
+    ~direct.first.push(2)
+    untouched = relayed.second.length()
+    ~relayed.first.push(2)
+    ~relayed.first.push(3)
+    ~distinct.first.push(2)
+
+    return [:direct=[direct.second.length()] reexported=[relayed.second.length()] distinct=[distinct.second.length()] untouched=[untouched]]
+;
+
+~[:[observe_parts()]]

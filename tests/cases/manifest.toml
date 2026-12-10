@@ -21215,6 +21215,13 @@ contract = "language.functions.const_facade_private_helper_executes"
 role = "primary"
 
 [[case]]
+id = "const_function_imported_nominal_graph_success"
+path = "const_function_imported_nominal_graph_success"
+tags = ["integration", "functions", "const", "imports", "facade", "collections"]
+contract = "language.functions.const_imported_named_results_preserve_runtime_graph_identity"
+role = "primary"
+
+[[case]]
 id = "const_function_source_package_shared_constant_success"
 path = "const_function_source_package_shared_constant_success"
 tags = ["integration", "functions", "const", "imports", "packages"]
@@ -21544,6 +21551,13 @@ contract = "language.functions.const_function_executes_bounded_collection_loop"
 role = "primary"
 
 [[case]]
+id = "const_collection_loop_captured_length_parity"
+path = "const_collection_loop_captured_length_parity"
+tags = ["integration", "functions", "const", "runtime"]
+contract = "language.loops.unstepped_count_only_collection_loop_uses_captured_length"
+role = "primary"
+
+[[case]]
 id = "const_function_loop_control_success"
 path = "const_function_loop_control_success"
 tags = ["integration", "functions", "const", "constant-evaluation"]
@@ -21668,6 +21682,27 @@ path = "const_function_float_range_break_success"
 tags = ["integration", "functions", "const", "constant-evaluation"]
 contract = "language.functions.const_function_float_range_break_skips_no_progress"
 role = "primary"
+
+[[case]]
+id = "const_function_empty_range_zero_step_rejected"
+path = "const_function_empty_range_zero_step_rejected"
+tags = ["integration", "functions", "const", "diagnostics"]
+contract = "language.functions.const_function_range_checks_zero_step_before_emptiness"
+role = "primary"
+
+[[case]]
+id = "const_range_start_before_end_rejected"
+path = "const_range_start_before_end_rejected"
+tags = ["integration", "functions", "const", "diagnostics"]
+contract = "language.loops.const_range_operands_evaluate_in_source_order"
+role = "primary"
+
+[[case]]
+id = "const_range_end_before_step_rejected"
+path = "const_range_end_before_step_rejected"
+tags = ["integration", "functions", "const", "diagnostics"]
+contract = "language.loops.const_range_operands_evaluate_in_source_order"
+role = "boundary"
 
 [[case]]
 id = "const_function_deep_call_chain_success"
