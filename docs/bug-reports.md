@@ -6,6 +6,11 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Const freeze comment conflates access and result type validation
+
+- Found: Syntax Phase 0 Comments audit at `c62a51bbd` (AUD-0091). `freeze_live_values` in `src/compiler_frontend/ast/const_values/const_execution/values.rs` checks live access before staging, but validates ordered result types during staging, before publication.
+- Verify: `shared_result_validator_refuses_invalid_live_and_staged_slots_without_publishing` exercises the valid-access, mistyped-result path. Correct the comment in a separate const-execution change; no behavior failure was found.
+
 ### Named runtime constructor operands may evaluate in field order
 
 - Found: static review of Wire/Route removal against `7bb3381051`. Not reproduced at runtime; the trace predates the removal.

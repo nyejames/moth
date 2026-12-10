@@ -962,6 +962,8 @@ read-only source and case-contract survey except for the runs recorded above.
 
 For G1, see the [official-worktree retirement verification](wiring-removal-baseline.md#phase-2-official-worktree-verification). The row above describes the earlier preparation tree. The syntax coordinator still verifies the surviving controls on the actual activation tree.
 
+The [Phase 0 activation baseline](syntax-activation-baseline.md) records the later actual-tree replays and which checks remain cutover or post-syntax obligations.
+
 ### Witnesses for the syntax migration ledger
 
 The [semantic rules catalogue](frontend-preparation-semantic-rules.md) records
