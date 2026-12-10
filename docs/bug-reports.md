@@ -6,6 +6,27 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Scaffold prompts treat end of input as an answer
+
+- Found: read-only CLI scaffold review on `4c29a006`. Confirmed by source trace; no process-level test was run.
+- Where: `TerminalPrompt::ask` and `confirm` in `crates/moth-cli/src/scaffold/prompt.rs`, and the existing-directory menu in `scaffold/target.rs`.
+- Observed: both prompt methods discard the byte count returned by `read_line`. End of input looks like an empty line, so the menu can keep prompting and other questions can accept defaults without an answer. The test double errors when its input runs out, masking the difference.
+- Verify: check that the real CLI exits promptly when input closes at the menu, and distinguishes end of input from pressing Enter where a default is offered. Separately, consider reporting an invalid yes/no answer rather than silently treating a typo as No.
+
+### “Create a new child folder” can reuse an existing empty folder
+
+- Found: read-only CLI scaffold review on `4c29a006`. Confirmed by source trace.
+- Where: the existing-directory menu in `crates/moth-cli/src/scaffold/target.rs`.
+- Observed: after validating the folder name, the menu returns the joined child path. An existing empty child does not trigger the non-empty directory warning, so it is reused without confirmation despite the menu promising a new folder.
+- Verify: exercise the child-folder option with an existing empty child. Require an explicit reuse choice or reject the existing name.
+
+### Scaffold summaries do not explain why `.gitignore` was skipped
+
+- Found: read-only CLI scaffold review on `4c29a006`. Confirmed by source trace.
+- Where: `crates/moth-cli/src/scaffold/files.rs` and the summary in `scaffold/mod.rs`.
+- Observed: declining creation, declining an append, and already having the default rules all print `Skipped: .gitignore`. A user cannot tell whether generated output is already ignored or still needs rules.
+- Verify: use real scaffold outcomes to test that the summary distinguishes rules already present from rules the user declined to add.
+
 ### Duplicate-declaration label wording resolves the primary site per label
 
 - Found: frontend preparation merge QA pass, 2026-12. Read from source; not measured.
