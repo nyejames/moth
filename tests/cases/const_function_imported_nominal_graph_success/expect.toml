@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "direct=2 reexported=3 distinct=1 untouched=1"

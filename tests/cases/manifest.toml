@@ -21173,6 +21173,13 @@ contract = "language.functions.const_facade_private_helper_executes"
 role = "primary"
 
 [[case]]
+id = "const_function_imported_nominal_graph_success"
+path = "const_function_imported_nominal_graph_success"
+tags = ["integration", "functions", "const", "imports", "facade", "collections"]
+contract = "language.functions.const_imported_named_results_preserve_runtime_graph_identity"
+role = "primary"
+
+[[case]]
 id = "const_function_source_package_shared_constant_success"
 path = "const_function_source_package_shared_constant_success"
 tags = ["integration", "functions", "const", "imports", "packages"]
