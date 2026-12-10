@@ -21642,6 +21642,20 @@ contract = "language.functions.const_function_range_checks_zero_step_before_empt
 role = "primary"
 
 [[case]]
+id = "const_range_start_before_end_rejected"
+path = "const_range_start_before_end_rejected"
+tags = ["integration", "functions", "const", "diagnostics"]
+contract = "language.loops.const_range_operands_evaluate_in_source_order"
+role = "primary"
+
+[[case]]
+id = "const_range_end_before_step_rejected"
+path = "const_range_end_before_step_rejected"
+tags = ["integration", "functions", "const", "diagnostics"]
+contract = "language.loops.const_range_operands_evaluate_in_source_order"
+role = "boundary"
+
+[[case]]
 id = "const_function_deep_call_chain_success"
 path = "const_function_deep_call_chain_success"
 tags = ["integration", "functions", "const", "constant-evaluation"]
