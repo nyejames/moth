@@ -8,6 +8,7 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- Wiring retirement Phase 0: [AUD-0065 Diagnostics](./audits/closed_audits/AUD-0065-wiring-baseline-diagnostics.md), [AUD-0066 Performance](./audits/closed_audits/AUD-0066-wiring-baseline-performance.md), [AUD-0067 Redundancy](./audits/closed_audits/AUD-0067-wiring-baseline-redundancy.md), [AUD-0068 Tests](./audits/closed_audits/AUD-0068-wiring-baseline-tests.md), [AUD-0069 Style](./audits/closed_audits/AUD-0069-wiring-baseline-style.md), [AUD-0070 Comments](./audits/closed_audits/AUD-0070-wiring-baseline-comments.md) and [AUD-0071 Documentation](./audits/closed_audits/AUD-0071-wiring-baseline-documentation.md). Corrected the pre-removal owner and coverage map, clarified probe and baseline scope, and independently verified ordinary diagnostic controls and the Slice handoff. No production code or registered fixture changed.
 - [AUD-0044: Stage 0 source discovery comments](./audits/closed_audits/AUD-0044-stage0-discovery-comments.md)
 - [AUD-0049: Source database performance](./audits/closed_audits/AUD-0049-source-database-performance.md)
 - [AUD-0050: Source database comments](./audits/closed_audits/AUD-0050-source-database-comments.md)

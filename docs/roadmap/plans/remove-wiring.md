@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Queued first on the redesign branch | Baseline | None specific to this retirement. | Verify the live pre-removal corpus and classify its contracts. |
+| Active on `feature/syntax-activation` | Phase 0 pre-removal baseline | Hard removal is not yet delivered. | Use the reviewed [baseline](../evidence/wiring-removal-baseline.md#live-retirement-baseline) to start Phase 1 after the checkpoint handoff. |
 
 ## Contract
 
