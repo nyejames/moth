@@ -77,7 +77,9 @@ fn check_tagged_version(root: &Path, tag: &str) -> Result<Version<'static>, Stri
     let tagged_revision = git_output(root, &["rev-parse", "--verify", &reference])?;
     let head = git_output(root, &["rev-parse", "--verify", "HEAD"])?;
     if tagged_revision.trim() != head.trim() {
-        return Err(format!("Release tag {tag} does not identify the checked-out HEAD"));
+        return Err(format!(
+            "Release tag {tag} does not identify the checked-out HEAD"
+        ));
     }
 
     // Release CI fetches all tags. Exclude the tag being checked, not other
@@ -108,11 +110,16 @@ fn prerelease_version(input: &str) -> Result<Version<'_>, String> {
         .map_err(|diagnostic| format!("Invalid ObVer identifier {input:?}: {diagnostic:?}"))?;
     let canonical = version.to_string();
     if canonical != input {
-        return Err(format!("Noncanonical ObVer identifier {input:?}; use {canonical}"));
+        return Err(format!(
+            "Noncanonical ObVer identifier {input:?}; use {canonical}"
+        ));
     }
 
     // Moth is not yet ready to promise a stable public compatibility contract.
-    if !matches!(version.label(), Some("alpha" | "beta" | "rc" | "pre_release")) {
+    if !matches!(
+        version.label(),
+        Some("alpha" | "beta" | "rc" | "pre_release")
+    ) {
         return Err("Moth releases require an alpha, beta, rc or pre_release label".into());
     }
     if version.month().is_some() || version.micro() != 0 {
@@ -124,7 +131,9 @@ fn prerelease_version(input: &str) -> Result<Version<'_>, String> {
 fn require_matching_tag(version: Version<'_>, tag: &str) -> Result<(), String> {
     let expected = format!("v{version}");
     if tag != expected {
-        return Err(format!("Release tag {tag:?} must match VERSION ({expected})"));
+        return Err(format!(
+            "Release tag {tag:?} must match VERSION ({expected})"
+        ));
     }
     Ok(())
 }
@@ -157,7 +166,9 @@ fn check_history<'a>(
 
     let expected_minor = match latest {
         Some(previous) if version.year() < previous.year() => {
-            return Err(format!("Release year precedes the latest prerelease {previous}"));
+            return Err(format!(
+                "Release year precedes the latest prerelease {previous}"
+            ));
         }
         Some(previous) if version.year() == previous.year() => previous.minor() + 1,
         _ => 0,

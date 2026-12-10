@@ -85,7 +85,10 @@ fn prerelease_sequence_uses_numeric_order_and_resets_only_in_a_later_year() {
     ];
     for valid in ["2026.11-rc", "2027.0-alpha"] {
         let version = prerelease_version(valid).expect("valid identifier");
-        assert!(check_history(version, tags.into_iter(), None).is_ok(), "{valid}");
+        assert!(
+            check_history(version, tags.into_iter(), None).is_ok(),
+            "{valid}"
+        );
     }
     for invalid in [
         "2025.0-alpha",
@@ -95,7 +98,10 @@ fn prerelease_sequence_uses_numeric_order_and_resets_only_in_a_later_year() {
         "2027.1-alpha",
     ] {
         let version = prerelease_version(invalid).expect("valid identifier");
-        assert!(check_history(version, tags.into_iter(), None).is_err(), "{invalid}");
+        assert!(
+            check_history(version, tags.into_iter(), None).is_err(),
+            "{invalid}"
+        );
     }
 
     let first = prerelease_version("2026.0-alpha").expect("valid identifier");
@@ -127,16 +133,15 @@ fn release_requires_a_clean_unchanged_revision_and_tagged_head() {
     let root = directory.path();
     git_output(root, &["init"]).expect("git repository should initialise");
     git_output(root, &["config", "user.name", "Release test"]).expect("configure git name");
-    git_output(root, &["config", "user.email", "test@example.com"])
-        .expect("configure git email");
+    git_output(root, &["config", "user.email", "test@example.com"]).expect("configure git email");
     git_output(root, &["config", "commit.gpgsign", "false"]).expect("disable commit signing");
     fs::write(root.join("VERSION"), format!("{}\n", moth::RELEASE_VERSION))
         .expect("write pinned version");
     git_output(root, &["add", "VERSION"]).expect("stage version");
     git_output(root, &["commit", "-m", "initial"]).expect("commit version");
 
-    let revision = git_output(root, &["rev-parse", "--verify", "HEAD"])
-        .expect("capture original revision");
+    let revision =
+        git_output(root, &["rev-parse", "--verify", "HEAD"]).expect("capture original revision");
     let revision = revision.trim();
     require_clean_revision(root, revision).expect("clean revision should pass");
     let tag = format!("v{}", moth::RELEASE_VERSION);
