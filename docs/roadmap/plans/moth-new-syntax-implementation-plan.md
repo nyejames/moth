@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Phase 2 verified on `feature/wiring-official-handoff` | Phase 3 next, not started | No blocker identified at the Phase 2 checkpoint. | Recheck publication, operand capture and runtime handoff on the actual tree before the grammar cutover. |
+| Phase 3 verified on `feature/wiring-official-handoff` | Phase 4 next, not started | No blocker for the local Phase 3 checkpoint. Whole nominal runtime imports and folded maps remain separate cutover obligations. | Begin the coordinated grammar and corpus work in Phase 4 order. |
 
 ## Mandate and ownership
 
@@ -93,11 +93,13 @@ The [Phase 2 evidence](../evidence/syntax-phase-2-construction.md) records the s
 
 ## Phase 3. Verify publication, operand capture and runtime handoff
 
-- [ ] Recheck foundation evidence on the actual tree. Trace local/imported folded graphs and const calls through the completed value store, `folded_value.rs`, `public_interface/interface_closure.rs` and consumer-local reconstruction. Prove shared/distinct identity, resource pieces, read permissions and atomic group publication. Keep unsupported whole-import operations rejected until their representation can preserve those facts.
-- [ ] Run `runtime_call_copy_operand_order`. Inspect `hir/hir_expression/calls.rs::lower_operands_in_authored_order` and aggregate lowering in `hir/hir_expression.rs` for an early copy/read followed by mutation or a failing operand. Save operands at their authored semantic point. Do not defer an earlier read beside a later prelude or hide a copy to avoid a real access conflict.
-- [ ] Trace `ast/templates/tir/handoff_materialization.rs`, `ast/templates/runtime_handoff.rs`, `hir/hir_expression/templates/` and `ast/templates/tir/public_const_rebuild.rs`. HIR receives exact typed operations and owned runtime output, never TIR or donor-local IDs. Check debug/release HIR and diagnosis through `profile_parity_tests`, supported local/imported controls and reachable/unreachable target refusals. Reconfirm current Wasm aggregate capabilities rather than copying a stale support claim.
+- [x] Recheck foundation evidence on the actual tree. Trace local/imported folded graphs and const calls through the completed value store, `folded_value.rs`, `public_interface/interface_closure.rs` and consumer-local reconstruction. Prove shared/distinct identity, resource pieces, read permissions and atomic group publication. Keep unsupported whole-import operations rejected until their representation can preserve those facts.
+- [x] Run `runtime_call_copy_operand_order`. Inspect `hir/hir_expression/calls.rs::lower_operands_in_authored_order` and aggregate lowering in `hir/hir_expression.rs` for an early copy/read followed by mutation or a failing operand. Save operands at their authored semantic point. Do not defer an earlier read beside a later prelude or hide a copy to avoid a real access conflict.
+- [x] Trace `ast/templates/tir/handoff_materialization.rs`, `ast/templates/runtime_handoff.rs`, `hir/hir_expression/templates/` and `ast/templates/tir/public_const_rebuild.rs`. HIR receives exact typed operations and owned runtime output, never TIR or donor-local IDs. Check debug/release HIR and diagnosis through `profile_parity_tests`, supported local/imported controls and reachable/unreachable target refusals. Reconfirm current Wasm aggregate capabilities rather than copying a stale support claim.
 
 **Close phase 3.** Classify each prerequisite as delivered, blocked or unnecessary with an executable witness. No syntax change establishes missing access, publication or topology legality. Complete all eight audits and the Slice review.
+
+The [Phase 3 evidence](../evidence/syntax-phase-3-publication-and-operands.md) records the matched operand corrections, publication and handoff controls, all eight audit outcomes and the independent Slice acceptance. This is a local feature checkpoint, not a canonical integration gate.
 
 ## Phase 4. Switch the language and corpus together
 

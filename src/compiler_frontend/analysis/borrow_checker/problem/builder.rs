@@ -2425,7 +2425,9 @@ impl<'a> FunctionProblemBuilder<'a> {
             .and_then(|local| self.module.side_table.local_origin_kind(local))
         {
             Some(HirLocalOriginKind::CompilerFreshMutableArg) => AccessKind::Exclusive,
-            Some(HirLocalOriginKind::CompilerTemp) => AccessKind::Shared,
+            Some(
+                HirLocalOriginKind::CompilerTemp | HirLocalOriginKind::CompilerAggregateOperandPin,
+            ) => AccessKind::Shared,
             Some(HirLocalOriginKind::User) | None => {
                 if binding.mutable {
                     AccessKind::Exclusive

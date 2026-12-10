@@ -1,0 +1,40 @@
+stamp |trace ~I32, digit I32| -> I32:
+    ~trace = trace * 10 + digit
+    return digit
+;
+
+fail |trace ~I32| -> I32, Error!:
+    ~trace = trace * 10 + 2
+    return! Error("expected")
+;
+
+list_probe |trace ~I32| -> I32, Error!:
+    list = {stamp(~trace, 1), fail(~trace)!, stamp(~trace, 3)}
+    return list.length()
+;
+
+map_probe |trace ~I32| -> I32, Error!:
+    map = {stamp(~trace, 1) = fail(~trace)!, stamp(~trace, 3) = stamp(~trace, 4)}
+    return map.length
+;
+
+Triple = |first I32, second I32, third I32|
+
+named_probe |trace ~I32| -> I32, Error!:
+    record = Triple(second = stamp(~trace, 1), third = fail(~trace)!, first = stamp(~trace, 3))
+    return record.first
+;
+
+list_trace ~= 0
+list_size = list_probe(~list_trace) catch:
+    then -1
+;
+map_trace ~= 0
+map_size = map_probe(~map_trace) catch:
+    then -1
+;
+named_trace ~= 0
+named_value = named_probe(~named_trace) catch:
+    then -1
+;
+~[:list=[list_trace]/[list_size] map=[map_trace]/[map_size] named=[named_trace]/[named_value]]

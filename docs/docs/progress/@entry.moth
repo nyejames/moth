@@ -256,7 +256,7 @@ template comment, valid only as a template-body child. Presentation roles previe
         [data:
             [: Field-only Custom Types (Alpha structs)]
             [: Supported]
-            [: Broad parser, constructor, default, receiver, cross-file, borrow and diagnostics coverage.]
+            [: Broad parser, constructor, default, receiver, cross-file, borrow and diagnostics coverage. Runtime tests distinguish the written order of named operands from field layout.]
             [: JS / HTML]
             [: Source-authored receiver methods are statically resolved and belong to the same file as their nominal receiver type. External packages do not expose receiver methods.]
         ]
@@ -264,7 +264,7 @@ template comment, valid only as a template-body child. Presentation roles previe
         [data:
             [: Variant-bearing Custom Types (Alpha choices)]
             [: Supported]
-            [: Broad declaration, constructor, dependency, return, assignment, match, payload, JS carrier-shape and structural equality coverage. Targeted adversarial traces observe every loop variant, small/large nested-handler outcomes and successful/caught-error choice results.]
+            [: Broad declaration, constructor, dependency, return, assignment, match, payload, JS carrier-shape and equality coverage. Runtime tests distinguish the written order of named payload operands from payload layout. Adversarial traces exercise every loop variant, nested handlers and successful/caught choice results.]
             [: JS / HTML]
             [: Unit and record-payload variants work in the Alpha choice representation. Payload captures remain immutable. The accepted unified representation, common fields, selective alias captures, payload mutation and common-field equality are pending. Payload dot access and flow narrowing are outside Custom Types V1. Nested patterns and recursive types retain their separate deferred design.]
         ]

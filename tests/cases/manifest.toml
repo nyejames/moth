@@ -18170,6 +18170,48 @@ contract = "language.maps.late_u64_duplicate_key_rejected"
 role = "primary"
 
 [[case]]
+id = "runtime_named_constructor_operand_order"
+path = "runtime_named_constructor_operand_order"
+tags = ["integration", "choices", "structs", "runtime"]
+contract = "language.construction.named_operands_follow_authored_order"
+role = "primary"
+
+[[case]]
+id = "runtime_aggregate_operand_capture"
+path = "runtime_aggregate_operand_capture"
+tags = ["integration", "collections", "hashmaps", "borrows", "runtime"]
+contract = "language.construction.aggregate_operands_are_captured_before_later_effects"
+role = "primary"
+
+[[case]]
+id = "runtime_aggregate_operand_failure"
+path = "runtime_aggregate_operand_failure"
+tags = ["integration", "collections", "hashmaps", "catch", "runtime"]
+contract = "language.construction.aggregate_failure_preserves_earlier_effects"
+role = "primary"
+
+[[case]]
+id = "runtime_aggregate_operand_retained_alias_rejected"
+path = "runtime_aggregate_operand_retained_alias_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.construction.aggregate_operands_are_captured_before_later_effects"
+role = "boundary"
+
+[[case]]
+id = "runtime_aggregate_operand_readonly_rejected"
+path = "runtime_aggregate_operand_readonly_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.construction.aggregate_operands_are_captured_before_later_effects"
+role = "boundary"
+
+[[case]]
+id = "runtime_aggregate_copy_operand_live_writer_rejected"
+path = "runtime_aggregate_copy_operand_live_writer_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.construction.aggregate_operands_are_captured_before_later_effects"
+role = "boundary"
+
+[[case]]
 id = "aggregate_bound_integer_decimal_mixed_reverse_rejected"
 path = "aggregate_bound_integer_decimal_mixed_reverse_rejected"
 tags = ["integration", "numeric", "inference", "collections", "diagnostics"]

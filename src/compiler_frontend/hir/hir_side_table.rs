@@ -51,6 +51,9 @@ pub(crate) enum HirLocalOriginKind {
     /// A temporary variable created by the compiler during lowering (e.g., for complex expressions).
     CompilerTemp,
 
+    /// A shared construction-operand pin that preserves incoming permission when stored.
+    CompilerAggregateOperandPin,
+
     /// A special mutable argument created for internal bookkeeping.
     CompilerFreshMutableArg,
 }
@@ -923,7 +926,7 @@ impl HirSideTable {
         );
     }
 
-    /// Records the authored place text that diagnostics show for a call-operand capture.
+    /// Records the authored place text that diagnostics show for an operand capture.
     pub(crate) fn bind_operand_capture_display(&mut self, local_id: LocalId, display: PathId) {
         self.operand_capture_displays.insert(local_id, display);
     }

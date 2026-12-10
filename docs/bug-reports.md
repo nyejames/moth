@@ -16,16 +16,23 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Found: Syntax Phase 2 Documentation audit. The stored `$in` paragraph in `docs/compiler-design-overview.md` names `~[...]`, while the surrounding AST finalisation contract and final surface design specify the preceding source `$runtime` directive.
 - Align the design paragraph with final syntax; retain the separate Alpha support account until cutover.
 
+### Template handoff validation repeats the slot-application boundary walk
+
+- Found: Syntax Phase 3 Redundancy audit by source trace; no cost measurement. `src/compiler_frontend/ast/module_ast/finalization/normalize_ast.rs` validates slot-application handoffs and then the general runtime handoffs. `src/compiler_frontend/ast/templates/tir/handoff_materialization.rs` rechecks the exact runtime view and root in both walks.
+- Check whether the runtime handoff can reuse the validated slot facts without weakening either boundary. Keep this out of operand lowering.
+
+### AST handoff comment assigns output policy ownership to HIR
+
+- Found: Syntax Phase 3 Comments audit by source trace. The comment in `src/compiler_frontend/ast/module_ast/finalization/normalize_ast.rs` above runtime output preparation calls the policy HIR-owned even though AST/TIR prepares the typed output and HIR consumes it.
+
+### Alpha collection progress overstates the HTML-Wasm refusal
+
+- Found: Syntax Phase 3 Documentation audit by source trace. `docs/docs/progress/@entry.moth` says HTML-Wasm rejects collection lowering. Backend validation has a narrow empty Alpha String collection exception. Document the exact supported case independently of the verified rejection of nonempty folded collections.
+
 ### Const freeze comment conflates access and result type validation
 
 - Found: Syntax Phase 0 Comments audit at `c62a51bbd` (AUD-0091). `freeze_live_values` in `src/compiler_frontend/ast/const_values/const_execution/values.rs` checks live access before staging, but validates ordered result types during staging, before publication.
 - Verify: `shared_result_validator_refuses_invalid_live_and_staged_slots_without_publishing` exercises the valid-access, mistyped-result path. Correct the comment in a separate const-execution change; no behavior failure was found.
-
-### Named runtime constructor operands may evaluate in field order
-
-- Found: static review of Wire/Route removal against `7bb3381051`. Not reproduced at runtime; the trace predates the removal.
-- Where: `lower_choice_expression` and `lower_struct_expression` in `src/compiler_frontend/hir/hir_expression.rs` iterate resolved field slots. AST construction retains each argument's authored ordinal, but these runtime lowerers do not read it.
-- Investigate: pass two observable helper calls to named fields in reverse declaration order. Assert the effect order and the values stored in each field separately. The construction reference requires source order, independent of slot routing. Verify both choices and field-only types before changing the shared runtime lowering.
 
 ### Scaffold prompts treat end of input as an answer
 

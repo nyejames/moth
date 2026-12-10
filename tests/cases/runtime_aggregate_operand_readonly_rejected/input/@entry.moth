@@ -1,0 +1,14 @@
+Holder = |items {I32}|
+Retained = |items {I32}, token I32|
+
+token || -> I32:
+    return 0
+;
+
+marshal |holder Holder| -> I32:
+    retained ~= Retained(holder.items, token())
+    ~retained.items.push(2)
+    return retained.items.length()
+;
+
+~[:[marshal(Holder({1}))]]

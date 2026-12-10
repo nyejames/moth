@@ -27,27 +27,23 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::ids::TypeId as FrontendTypeId;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::external_packages::ExternalFunctionId;
-use crate::compiler_frontend::hir::expression_store::{HirConstructionFailure, HirProjection};
-use crate::compiler_frontend::hir::expressions::{
-    HirExpressionKind, HirMapOp, HirVariantCarrier, HirVariantField, OPTION_SOME_VARIANT_INDEX,
-    ValueKind,
-};
+use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
+use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp, ValueKind};
 use crate::compiler_frontend::hir::functions::HirFunctionReturnContract;
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
 use crate::compiler_frontend::hir::hir_side_table::{
     CallOperandCallee, CallOperandDispatch, CallOperandStage, CallOperandStageKind,
-    HirLocalOriginKind,
 };
-use crate::compiler_frontend::hir::ids::{HirNodeId, HirValueId, LocalId};
-use crate::compiler_frontend::hir::places::HirPlace;
+use crate::compiler_frontend::hir::ids::{HirNodeId, HirValueId};
 use crate::compiler_frontend::hir::statements::{
     CallOperandKey, CallOperandSiteId, HirLocalDestination, HirStatement, HirStatementKind,
-    HirWriteTarget,
 };
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathId;
 
-use super::{LoweredExpression, LoweredResults};
+use super::{
+    LoweredExpression, LoweredResults, OperandPin, authored_operand_order_key,
+    restore_operand_slot_order,
+};
 
 pub(super) type CallReceiver<'a> = (ExpressionView<'a>, CallAccessMode);
 
@@ -105,13 +101,6 @@ impl<'a> CallOperand<'a> {
             Self::Stored(argument) => argument.metadata().authored_ordinal,
             Self::Never(_, argument) => argument.authored_ordinal,
             Self::Receiver(_) => None,
-        }
-    }
-
-    fn authored_order_key(self, slot: usize) -> (bool, usize) {
-        match self.authored_ordinal() {
-            Some(ordinal) => (false, ordinal.get() as usize),
-            None => (true, slot),
         }
     }
 
@@ -188,7 +177,7 @@ impl<'a> HirBuilder<'a> {
             receiver,
             span,
         )?;
-        self.flush_pending_call_prelude(&mut prelude)?;
+        self.flush_expression_prelude(&mut prelude)?;
 
         let result_type = self.lower_call_result_type(result_type_ids)?;
         let result_local = self.allocate_temp_local(result_type, None)?;
@@ -431,7 +420,9 @@ impl<'a> HirBuilder<'a> {
         let offset = usize::from(receiver.is_some());
         let arity = args.len() + offset;
         let receiver = receiver.map(|receiver| (0, CallOperand::Receiver(receiver)));
-        let order_key = |(slot, arg): (usize, CallOperand<'source>)| arg.authored_order_key(slot);
+        let order_key = |(slot, arg): (usize, CallOperand<'source>)| {
+            authored_operand_order_key(slot, arg.authored_ordinal())
+        };
         let mut draft = CallOperandSiteDraft {
             callee: Some(callee),
             arity,
@@ -458,13 +449,7 @@ impl<'a> HirBuilder<'a> {
         );
         let mut lowered = self.lower_operand_sequence(operands, &mut draft, span)?;
         // Return to ABI slot order without evaluating any operand again.
-        for position in 0..ordered.len() {
-            while ordered[position].0 != position {
-                let slot = ordered[position].0;
-                ordered.swap(position, slot);
-                lowered.values.swap(position + offset, slot + offset);
-            }
-        }
+        restore_operand_slot_order(&mut ordered, &mut lowered.values[offset..]);
         Ok(lowered)
     }
 
@@ -491,7 +476,7 @@ impl<'a> HirBuilder<'a> {
                         draft,
                     )?;
                     pending_start = values.len();
-                    self.flush_pending_call_prelude(&mut prelude)?;
+                    self.flush_expression_prelude(&mut prelude)?;
                     self.lower_expression_value_to_current_block(expression)?
                 } else {
                     let lowered = self.lower_expression(expression)?;
@@ -528,7 +513,7 @@ impl<'a> HirBuilder<'a> {
                     let ty = self.module.expressions.expression(value).ty;
                     let local =
                         self.allocate_fresh_mutable_call_arg_local(ty, None, *span, slot)?;
-                    let (statement, presentation) = self.define_call_operand(
+                    let (statement, presentation) = self.define_operand(
                         &mut prelude,
                         value,
                         local,
@@ -587,27 +572,13 @@ impl<'a> HirBuilder<'a> {
                         Stage::ProjectedPin
                     });
                 }
-                CallPassingMode::Shared
-                    if !place.projections.is_empty()
-                        || self
-                            .side_table
-                            .local_origin_kind(place.root)
-                            .is_none_or(|kind| kind == HirLocalOriginKind::User) =>
-                {
+                CallPassingMode::Shared if self.load_needs_operand_pin(place) => {
                     return Some(Stage::SharedPin);
                 }
                 CallPassingMode::Shared | CallPassingMode::FreshMutableValue => {}
             }
         }
-        match value.kind {
-            HirExpressionKind::FixedScalar(_)
-            | HirExpressionKind::Number(_)
-            | HirExpressionKind::Bool(_)
-            | HirExpressionKind::Char(_)
-            | HirExpressionKind::StringLiteral(_)
-            | HirExpressionKind::Load(_) => None,
-            _ => Some(Stage::Value),
-        }
+        Self::operand_has_deferred_evaluation(&value.kind).then_some(Stage::Value)
     }
 
     fn drain_pending_call_operands<'source>(
@@ -651,31 +622,23 @@ impl<'a> HirBuilder<'a> {
                     let HirExpressionKind::Load(place) = value.kind else {
                         unreachable!("Pinning requires a load");
                     };
-                    let (ty, span) = (value.ty, value.span.or(source_span));
-                    let display = self.place_display_path(place)?;
-                    let mutable = kind == Stage::ProjectedPin;
-                    let local = self.allocate_operand_capture_local(ty, span, display, mutable)?;
-                    let reload_kind = if mutable {
-                        ValueKind::Place
+                    let span = value.span.or(source_span);
+                    let pin = if kind == Stage::ProjectedPin {
+                        OperandPin::MutableCall
                     } else {
-                        ValueKind::RValue
+                        OperandPin::SharedCall
                     };
-                    let (id, captured) =
-                        self.define_call_operand(prelude, load, local, span, span, reload_kind)?;
+                    let (id, captured) = self.pin_operand(prelude, load, place, span, pin)?;
                     (id, self.rewrap_option_some(*operand, load, captured)?)
                 }
                 Stage::Value => {
-                    let value = self.module.expressions.expression(*operand);
-                    let (ty, span) = (value.ty, value.span.or(source_span));
-                    let local = self.allocate_temp_local(ty, span)?;
-                    self.define_call_operand(
-                        prelude,
-                        *operand,
-                        local,
-                        span,
-                        span,
-                        ValueKind::RValue,
-                    )?
+                    let span = self
+                        .module
+                        .expressions
+                        .expression(*operand)
+                        .span
+                        .or(source_span);
+                    self.stage_operand_value(prelude, *operand, span)?
                 }
                 Stage::FreshMutableValue => unreachable!("Fresh operands are already staged"),
             };
@@ -716,133 +679,6 @@ impl<'a> HirBuilder<'a> {
                 kind,
                 presentation,
             })
-    }
-
-    /// Rebuilds `operand` around `captured` when `payload` sat under an implicit `some`.
-    fn rewrap_option_some(
-        &mut self,
-        operand: HirValueId,
-        payload: HirValueId,
-        captured: HirValueId,
-    ) -> Result<HirValueId, HirConstructionFailure> {
-        if operand == payload {
-            return Ok(captured);
-        }
-        let wrapper = self.module.expressions.expression(operand);
-        let (ty, span, region) = (wrapper.ty, wrapper.span, wrapper.region);
-        let HirExpressionKind::VariantConstruct { fields, .. } = wrapper.kind else {
-            return Err(InfrastructureFailure::hir_transformation(
-                "captured call operand payload lost its option wrapper",
-            )
-            .into());
-        };
-        let name = self.module.expressions.variant_fields(fields)[0].name;
-        let fields = self.module.expressions.append_variant_fields(
-            &[HirVariantField {
-                name,
-                value: captured,
-            }],
-            span,
-        )?;
-        self.make_expression(
-            &span,
-            HirExpressionKind::VariantConstruct {
-                carrier: HirVariantCarrier::Option,
-                variant_index: OPTION_SOME_VARIANT_INDEX,
-                fields,
-            },
-            ty,
-            ValueKind::RValue,
-            region,
-        )
-    }
-
-    /// Interns `root.field.field` for diagnostics. The text stops at the first index, whose
-    /// operand has no authored spelling here, so the source root is still named.
-    fn place_display_path(&mut self, place: HirPlace) -> Result<PathId, HirConstructionFailure> {
-        let side_table = &self.side_table;
-        let component = |path: Option<PathId>| path.and_then(|path| self.path_fork.component(path));
-        let mut text = component(side_table.local_name_path(place.root))
-            .map(|name| self.string_table.resolve(name).to_owned())
-            .unwrap_or_default();
-        for projection in self.module.expressions.projections(place.projections) {
-            let HirProjection::Field(field) = projection else {
-                break;
-            };
-            if let Some(name) = component(side_table.field_name_path(*field)) {
-                text.push('.');
-                text.push_str(self.string_table.resolve(name));
-            }
-        }
-        let text = self.string_table.intern(&text);
-        self.path_fork
-            .try_intern_child(PathId::ROOT, text)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::HirConstruction,
-                    "path table exhausted while naming a call-operand capture",
-                )
-                .into()
-            })
-    }
-
-    /// The value under the `some` that argument validation inserts for an option parameter.
-    /// The wrapper is a value tree, so its payload is still read only where the call runs.
-    fn unwrap_option_some(&self, operand: HirValueId) -> HirValueId {
-        let expressions = &self.module.expressions;
-        match expressions.expression(operand).kind {
-            HirExpressionKind::VariantConstruct {
-                carrier: HirVariantCarrier::Option,
-                variant_index: OPTION_SOME_VARIANT_INDEX,
-                fields,
-            } => match expressions.variant_fields(fields) {
-                [field] => field.value,
-                _ => operand,
-            },
-            _ => operand,
-        }
-    }
-
-    fn define_call_operand(
-        &mut self,
-        prelude: &mut Vec<HirStatement>,
-        value: HirValueId,
-        local: LocalId,
-        span: Option<SourceSpan>,
-        ast_span: Option<SourceSpan>,
-        value_kind: ValueKind,
-    ) -> Result<(HirNodeId, HirValueId), HirConstructionFailure> {
-        let definition = HirStatement {
-            id: self.allocate_node_id(),
-            kind: HirStatementKind::Write {
-                target: HirWriteTarget::DefineLocal(local),
-                value,
-            },
-            span,
-        };
-        let id = definition.id;
-        self.side_table.map_statement(ast_span, &definition);
-        prelude.push(definition);
-
-        let presentation = self.make_expression(
-            &span,
-            HirExpressionKind::Load(HirPlace::local(local)),
-            self.module.expressions.expression(value).ty,
-            value_kind,
-            self.current_region_or_error()?,
-        )?;
-        Ok((id, presentation))
-    }
-
-    pub(crate) fn flush_pending_call_prelude(
-        &mut self,
-        prelude: &mut Vec<HirStatement>,
-    ) -> Result<(), HirConstructionFailure> {
-        for statement in prelude.drain(..) {
-            self.emit_statement_to_current_block(statement)?;
-        }
-
-        Ok(())
     }
 }
 

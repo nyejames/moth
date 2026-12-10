@@ -72,7 +72,7 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan, SpanResolutionSources};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 mod metadata;
@@ -255,9 +255,9 @@ pub(crate) use hir_builder_test_support::{
     validate_module_for_tests,
 };
 
-struct MatchGuardGraphPrelude {
+struct MatchGuardPurePrelude {
     span: Option<SourceSpan>,
-    definitions: Vec<HirNodeId>,
+    definitions: FxHashSet<HirNodeId>,
 }
 
 // -------------------
@@ -355,7 +355,7 @@ pub struct HirBuilder<'a> {
     current_function: Option<FunctionId>,
     current_block: Option<BlockId>,
     current_region: Option<RegionId>,
-    match_guard_graph_prelude: Option<MatchGuardGraphPrelude>,
+    match_guard_pure_prelude: Option<MatchGuardPurePrelude>,
     pub(super) loop_targets: Vec<LoopTargets>,
     // Lexical prefixes define destinations; emitted prefixes also include starts buffered
     // in statements that were lowered before the enclosing call needed to materialise.
@@ -578,7 +578,7 @@ impl<'a> HirBuilder<'a> {
             current_function: None,
             current_block: None,
             current_region: None,
-            match_guard_graph_prelude: None,
+            match_guard_pure_prelude: None,
             loop_targets: vec![],
             open_call_operand_sites: CallOperandSites::default(),
             block_call_operand_sites: FxHashMap::default(),
@@ -1379,44 +1379,44 @@ impl<'a> HirBuilder<'a> {
         result
     }
 
-    /// Lower a graph-only match guard without publishing statements or terminators.
-    pub(super) fn lower_graph_match_guard_non_emitting(
+    /// Lower a pure match guard with deferred definitions but no new control flow.
+    pub(super) fn lower_pure_match_guard_non_emitting(
         &mut self,
         guard: ExpressionView<'_>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
         // Only guards that do not need nested CFG lowering reach this boundary.
-        debug_assert!(self.match_guard_graph_prelude.is_none());
-        self.match_guard_graph_prelude = Some(MatchGuardGraphPrelude {
+        debug_assert!(self.match_guard_pure_prelude.is_none());
+        self.match_guard_pure_prelude = Some(MatchGuardPurePrelude {
             span: guard.span(),
-            definitions: Vec::new(),
+            definitions: FxHashSet::default(),
         });
         let lowered = self.lower_expression(guard);
-        let prelude = self
-            .match_guard_graph_prelude
+        let mut prelude = self
+            .match_guard_pure_prelude
             .take()
-            .expect("graph-only guard owns its lowering boundary");
+            .expect("pure guard owns its lowering boundary");
         let lowered = lowered?;
-        // Graph definitions are registered in the same dependency and evaluation order as
-        // the buffered prelude. An unrelated statement cannot acquire a registered ID.
+        // A sibling can be lowered before we discover that earlier operands need
+        // definitions. The buffered prelude owns execution order; reject foreign IDs.
         if !lowered
             .prelude
             .iter()
-            .map(|statement| statement.id)
-            .eq(prelude.definitions)
+            .all(|statement| prelude.definitions.remove(&statement.id))
+            || !prelude.definitions.is_empty()
         {
             return Err(Self::side_effecting_match_guard(prelude.span));
         }
         Ok(lowered)
     }
 
-    pub(super) fn record_match_guard_graph_definition(&mut self, id: HirNodeId) {
-        if let Some(prelude) = &mut self.match_guard_graph_prelude {
-            prelude.definitions.push(id);
+    pub(super) fn record_match_guard_pure_definition(&mut self, id: HirNodeId) {
+        if let Some(prelude) = &mut self.match_guard_pure_prelude {
+            prelude.definitions.insert(id);
         }
     }
 
     pub(super) fn reject_direct_match_guard_emission(&self) -> Result<(), HirConstructionFailure> {
-        if let Some(prelude) = &self.match_guard_graph_prelude {
+        if let Some(prelude) = &self.match_guard_pure_prelude {
             return Err(Self::side_effecting_match_guard(prelude.span));
         }
         Ok(())

@@ -405,7 +405,7 @@ fn validate_access_in_scope<const SCOPED: bool>(
                 },
                 borrow_access_kind(kind),
                 Some(describe(candidate)),
-                None,
+                diagnostics.local_source_span(check.layout.local_ids[candidate]),
                 check.span,
             ));
         }

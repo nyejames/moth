@@ -291,7 +291,7 @@ struct AssignmentAcquisition {
     source: usize,
     projected: bool,
     isolated_projection: bool,
-    writable: bool,
+    exclusive: bool,
     capture_payload: bool,
     resolved: PlaceResolution,
 }
@@ -368,7 +368,7 @@ fn plan_assignment(
             }
         }
         // Scratch can carry a shared link but its synthetic mutability grants no authority.
-        let writable = view.local_mutable[local]
+        let exclusive = view.local_mutable[local]
             && !is_compiler_owned_scratch_local(transfer, view.local_ids[local]);
         let heap = if projected {
             layer::is_heap_value(transfer, value)?
@@ -380,14 +380,14 @@ fn plan_assignment(
             && (heap || state.has_value_alternatives());
         // Loading the terminal value consumes its holder; keep the route proof in the plan.
         let isolated_projection = projected && layer::isolated_projected_binding(state, &resolved);
-        if capture_payload || writable && heap {
+        if capture_payload || exclusive && heap {
             state.load_place_content(&mut resolved, view.local_mutable, !heap);
         }
         plan.acquisition = Some(AssignmentAcquisition {
             source,
             projected,
             isolated_projection,
-            writable,
+            exclusive,
             capture_payload,
             resolved,
         });
@@ -460,7 +460,7 @@ fn check_assignment(
         let resolved = &acquisition.resolved;
         check.span = transfer.expressions.expression(value).span;
         check.actor_index_hint = Some(acquisition.source);
-        if acquisition.writable {
+        if acquisition.exclusive {
             check_cell_permission(&check, resolved)?;
             let roots = plan
                 .rhs_roots
@@ -592,16 +592,23 @@ fn publish_assignment(
             source,
             projected,
             isolated_projection,
-            writable,
+            exclusive,
             capture_payload,
             resolved,
         } = acquisition;
+        // A shared aggregate pin masks its own wrapper permission, not the source route's.
+        let forward_permission = exclusive
+            || values
+                .context
+                .diagnostics
+                .local_origin_kind(values.view.local_ids[local])
+                == Some(HirLocalOriginKind::CompilerAggregateOperandPin);
         if projected {
             let (binding, payload) = capture_projected_binding(
                 state,
                 values.view.local_mutable,
                 resolved,
-                writable,
+                forward_permission,
                 capture_payload,
                 isolated_projection,
             );
@@ -619,7 +626,7 @@ fn publish_assignment(
             (
                 Some(BindingSpec::Link {
                     source: WrapperId::current(source),
-                    writable,
+                    writable: forward_permission,
                 }),
                 payload,
             )

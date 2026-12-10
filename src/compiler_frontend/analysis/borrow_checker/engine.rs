@@ -386,6 +386,7 @@ impl<'a> BorrowChecker<'a> {
             choices: &self.module.choices,
             expressions: &self.module.expressions,
             call_operands: schedule,
+            retention_ports: None,
             scoped_operand_holders: (schedule.is_some() && !self.scoped_operand_holders.is_empty())
                 .then_some(&self.scoped_operand_holders),
             type_environment: self.type_environment,

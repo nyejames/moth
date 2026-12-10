@@ -74,6 +74,7 @@ fn pending_arguments_execute_without_settling_optional_transfer_or_a_lane() {
         choices: &module.choices,
         expressions: &module.expressions,
         call_operands: Some(&schedule),
+        retention_ports: None,
         scoped_operand_holders: None,
         type_environment: &types,
         typed_call_cache: Default::default(),
