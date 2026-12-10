@@ -1,0 +1,497 @@
+==================
+Construction empties retain their delimiter and body roles
+==================
+empty String = []
+lookup [String = I32] = [=]
+blank [I32] = [:   ]
+no_body String = [:]
+---
+
+(source_file
+  (binding name: (identifier)
+    type: (type_annotation (type_name (builtin_type)))
+    value: (construction))
+  (binding name: (identifier)
+    type: (type_annotation (map_type key: (type_name (builtin_type)) operator: (map_separator) value: (type_name (builtin_type))))
+    value: (construction))
+  (binding name: (identifier)
+    type: (type_annotation (collection_type element: (type_name (builtin_type))))
+    value: (construction body: (template_body (template_text))))
+  (binding name: (identifier)
+    type: (type_annotation (type_name (builtin_type)))
+    value: (construction)))
+
+==================
+Construction rows and live children have different parents without resolving types
+==================
+rows [[I32]] = [[1, 2], [3]]
+words [String] = [:
+    [:Hello]
+    ["[literal]"]
+]
+---
+
+(source_file
+  (binding name: (identifier)
+    type: (type_annotation (collection_type element: (collection_type element: (type_name (builtin_type)))))
+    value: (construction head: (construction_head
+      (construction head: (construction_head (number) (number)))
+      (construction head: (construction_head (number))))))
+  (binding name: (identifier)
+    type: (type_annotation (collection_type element: (type_name (builtin_type))))
+    value: (construction body: (template_body
+      (template_text)
+      (construction body: (template_body (template_text)))
+      (template_text)
+      (construction head: (construction_head (string)))
+      (template_text)))))
+
+==================
+Construction map and body delimiters are local to their owner
+==================
+output = [["key" = [:inner: value]], render(label = "[:not a body]"):outer [name]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction
+      head: (construction_head
+        (construction
+          head: (map_entries (map_entry key: (string) operator: (map_separator)
+            value: (construction body: (template_body (template_text))))))
+        (call callee: (identifier) arguments: (arguments
+          (named_argument name: (identifier) operator: (field_separator) value: (string)))))
+      body: (template_body (template_text)
+        (construction head: (construction_head (identifier)))))))
+
+==================
+Construction cannot mix ordered entries into a map
+:error
+==================
+invalid = ["key" = 1, 2]
+---
+
+==================
+Construction cannot mix keyed entries into an ordered head
+:error
+==================
+invalid = [2, "key" = 1]
+---
+
+==================
+Construction map cannot open a template body
+:error
+==================
+invalid = ["key" = 1:body]
+---
+
+==================
+Construction slots, insert, presence guard and wrappers retain syntactic roles
+==================
+card #= [:
+    [$slot 1]
+    [$supplied title, $html:<h2>[$slot title = "Default"]</h2>]
+    [$before "<li>", $after "</li>":[$slot][$fresh: child]]
+]
+article = [card, "Lead":[$in title, $md: **Heading**]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (template_text)
+      (construction head: (construction_head (slot_directive target: (number))))
+      (template_text)
+      (construction
+        head: (construction_head (supplied_directive target: (identifier)) formatter: (formatter_directive))
+        body: (template_body (template_text)
+          (construction head: (construction_head (slot_directive target: (identifier) default: (string))))
+          (template_text)))
+      (template_text)
+      (construction
+        head: (construction_head (before_directive operand: (string)) (after_directive operand: (string)))
+        body: (template_body
+          (construction head: (construction_head (slot_directive)))
+          (construction head: (construction_head (fresh_directive)) body: (template_body (template_text)))))
+      (template_text))))
+  (binding name: (identifier)
+    value: (construction head: (construction_head (identifier) (string))
+      body: (template_body
+        (construction head: (construction_head (insert_directive target: (identifier)) formatter: (formatter_directive))
+          body: (template_body (template_text)))))))
+
+==================
+Construction slot keys and defaults allow line breaks without splitting the head
+==================
+card #= [:
+    [$slot
+      true_colors
+      =
+      "Default"]
+    [$supplied
+      true_colors:present]
+]
+article = [card:[$in
+  true_colors:chosen]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (template_text)
+      (construction head: (construction_head (slot_directive target: (identifier) default: (string))))
+      (template_text)
+      (construction head: (construction_head (supplied_directive target: (identifier)))
+        body: (template_body (template_text)))
+      (template_text))))
+  (binding name: (identifier)
+    value: (construction head: (construction_head (identifier))
+      body: (template_body
+        (construction head: (construction_head (insert_directive target: (identifier)))
+          body: (template_body (template_text)))))))
+
+==================
+Construction default slots and Unicode keys retain their own fields
+==================
+card #= [:[$slot="Fallback"][$slot
+= "Fallback"][$slot _name][$slot _é][$slot trueé][$supplied _name:present]]
+article = [card:[$in _name:chosen]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (construction head: (construction_head (slot_directive default: (string))))
+      (construction head: (construction_head (slot_directive default: (string))))
+      (construction head: (construction_head (slot_directive target: (identifier))))
+      (construction head: (construction_head (slot_directive target: (identifier))))
+      (construction head: (construction_head (slot_directive target: (identifier))))
+      (construction head: (construction_head (supplied_directive target: (identifier)))
+        body: (template_body (template_text))))))
+  (binding name: (identifier)
+    value: (construction head: (construction_head (identifier))
+      body: (template_body
+        (construction head: (construction_head (insert_directive target: (identifier)))
+          body: (template_body (template_text)))))))
+
+==================
+Construction multiline default needs layout after equals
+==================
+slot = [:[$slot
+="bad"]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (construction head: (construction_head (slot_directive))
+        (ERROR (identifier)))))))
+
+==================
+Construction punctuation does not extend a reserved word into a slot key
+==================
+wildcard = [:[$slot _—]]
+boolean = [:[$slot true—]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (construction head: (construction_head (slot_directive))
+        (ERROR (UNEXPECTED 8212))))))
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (construction (ERROR) head: (construction_head (boolean))
+        (ERROR (UNEXPECTED 8212)))))))
+
+==================
+Construction wildcard is not a slot, insert or presence target
+==================
+slot = [:[$slot _]]
+insert = [:[$in _:body]]
+guard = [:[$supplied _:body]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (construction
+        head: (construction_head (slot_directive))
+        (ERROR (UNEXPECTED ']'))))))
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (construction
+        (ERROR (UNEXPECTED ':'))
+        body: (template_body (template_text))))))
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (construction
+        head: (construction_head (supplied_directive))
+        (ERROR (UNEXPECTED ':'))
+        body: (template_body (template_text)))))))
+
+==================
+Construction slot rejects a Boolean token as a target
+==================
+value = [:[$slot true]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (construction
+        head: (construction_head (slot_directive))
+        (ERROR (identifier)))))))
+
+==================
+Construction insert rejects a Boolean token as a target
+==================
+value = [:[$in true:body]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (construction
+        (ERROR)
+        head: (construction_head (boolean))
+        body: (template_body (template_text)))))))
+
+==================
+Construction guard rejects a Boolean token as a target
+==================
+value = [:[$supplied true:body]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (construction
+        head: (construction_head (supplied_directive))
+        (ERROR (identifier))
+        body: (template_body (template_text)))))))
+
+==================
+Construction slot cannot open a body
+:error
+==================
+value = [:[$slot title:body]]
+---
+
+==================
+Construction slot target is not a string operand
+:error
+==================
+value = [:[$slot "title"]]
+---
+
+==================
+Construction insert target is not positional
+:error
+==================
+value = [:[$in 1:body]]
+---
+
+==================
+Construction guard requires a body separator
+:error
+==================
+value = [:[$supplied title]]
+---
+
+==================
+Construction guard cannot take a default
+:error
+==================
+value = [:[$supplied title = "Default":body]]
+---
+
+==================
+Construction guard cannot share its head with a wrapper
+:error
+==================
+value = [:[$supplied title, card:body]]
+---
+
+==================
+Construction guard cannot select literal mode alongside a second formatter
+:error
+==================
+value = [:[$supplied title, $md, $code:[body]]]
+---
+
+==================
+Construction guard cannot be an ordinary value
+:error
+==================
+value = render([$supplied title:body])
+---
+
+==================
+Construction before requires an operand
+:error
+==================
+value = [$before:[child]]
+---
+
+==================
+Construction after requires a comma before the directive
+:error
+==================
+value = [$before "<p>" $after "</p>":[child]]
+---
+
+==================
+Construction fresh cannot take an operand
+:error
+==================
+value = [:[$fresh "child":body]]
+---
+
+==================
+Construction controls reuse shared conditions and loop headers
+==================
+visible = [card, if show:Visible]
+hello = [if maybe_name is |name|:Hello [name]]
+indexed = [loop items by 2 |item, index|:[index]: [item]]
+countdown = [loop 10 to 0 by -2 |value|:[value]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction
+      head: (construction_head (identifier) (if_header condition: (identifier)))
+      body: (template_body (template_text))))
+  (binding name: (identifier)
+    value: (construction
+      head: (construction_head (if_header condition: (option_condition value: (identifier) name: (identifier))))
+      body: (template_body (template_text) (construction head: (construction_head (identifier))))))
+  (binding name: (identifier)
+    value: (construction
+      head: (construction_head (loop_header source: (identifier) step: (number) bindings: (loop_bindings item: (identifier) index: (identifier))))
+      body: (template_body
+        (construction head: (construction_head (identifier)))
+        (template_text)
+        (construction head: (construction_head (identifier))))))
+  (binding name: (identifier)
+    value: (construction
+      head: (construction_head (loop_header start: (number) end: (number) step: (number) bindings: (loop_bindings item: (identifier))))
+      body: (template_body (construction head: (construction_head (identifier)))))))
+
+==================
+Construction control suffix requires a comma after a head item
+:error
+==================
+value = [card if show:Visible]
+---
+
+==================
+Construction nested condition does not treat raw control words as syntax
+==================
+value = [loop items |item|:else break continue [if show:[item]]]
+raw = [:-- {brace}; \ `ticks`
+end [name]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction
+      head: (construction_head (loop_header source: (identifier) bindings: (loop_bindings item: (identifier))))
+      body: (template_body (template_text)
+        (construction head: (construction_head (if_header condition: (identifier)))
+          body: (template_body (construction head: (construction_head (identifier))))))))
+  (binding name: (identifier)
+    value: (construction body: (template_body (template_text)
+      (construction head: (construction_head (identifier)))))))
+
+==================
+Construction code modes keep literal brackets in quotes and comments
+==================
+known = [codeblock, $code "rust": let values = [1, 2];
+let bracket = "["; // ]
+]
+generic = [$code:[literal]]
+computed = [$code choose(format = [:rust]):[literal]]
+plain = [$in sample, $code "text", if show:[literal]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction
+      head: (construction_head (identifier) formatter: (code_directive operand: (string)))
+      body: (listing_body (listing_text)
+        (listing_brackets (listing_body (listing_text))) (listing_text)
+        (listing_brackets (listing_body (listing_text))) (listing_text))))
+  (binding name: (identifier)
+    value: (construction head: (construction_head formatter: (code_directive))
+      body: (listing_body (listing_brackets (listing_body (listing_text))))))
+  (binding name: (identifier)
+    value: (construction head: (construction_head formatter: (code_directive
+      operand: (call callee: (identifier) arguments: (arguments
+        (named_argument name: (identifier) operator: (field_separator)
+          value: (construction body: (template_body (template_text))))))))
+      body: (listing_body (listing_brackets (listing_body (listing_text))))))
+  (binding name: (identifier)
+    value: (construction head: (construction_head
+      (insert_directive target: (identifier)) formatter: (code_directive operand: (string)) (if_header condition: (identifier)))
+      body: (listing_body (listing_brackets (listing_body (listing_text)))))))
+
+==================
+Construction code cannot compete with an ordinary formatter
+:error
+==================
+value = [codeblock, $code "rust", $md:[literal]]
+---
+
+==================
+Construction note is opaque but does not consume later live children
+==================
+value = [:Run [$note: [old_command]] tests [name]]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (template_text)
+      (construction head: (construction_head (note_directive))
+        body: (note_body (note_text) (note_brackets (note_body (note_text)))))
+      (template_text)
+      (construction head: (construction_head (identifier)))))))
+
+==================
+Construction note cannot take an operand
+:error
+==================
+value = [:Run [$note "title": [old_command]] tests]
+---
+
+==================
+Construction note cannot occupy an argument position
+:error
+==================
+value = render([$note: [old_command]])
+---
+
+==================
+Construction documentation operands preserve implicit and explicit styles and quoted text
+==================
+$doc [: **Greeting** [name]]
+greeting #= "hi"
+$doc [$html:<em>Other</em>]
+other #= "bye"
+$doc "[literal]"
+literal #= "text"
+---
+
+(source_file
+  (annotated_declaration
+    (documentation operand: (construction body: (template_body (template_text)
+      (construction head: (construction_head (identifier))))))
+    target: (binding name: (identifier) value: (string)))
+  (annotated_declaration
+    (documentation operand: (construction head: (construction_head formatter: (formatter_directive))
+      body: (template_body (template_text))))
+    target: (binding name: (identifier) value: (string)))
+  (annotated_declaration
+    (documentation operand: (string))
+    target: (binding name: (identifier) value: (string))))

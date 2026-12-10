@@ -1,0 +1,363 @@
+==================
+Expressions: calls, members, grouping, and named entries
+==================
+result = service.render((input + 2), options = (body = [:body: text],))
+grouped = (render(title = "Moth"))
+mutable = use(copy (widget.title), it = ~widget.items)
+ordinary = widget.items.push(7)
+changed = ~widget.items.push(7)
+
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (call
+      callee: (member receiver: (identifier) name: (identifier))
+      arguments: (arguments
+        (grouped_expression value: (binary_expression left: (identifier) operator: (symbolic_operator) right: (number)))
+        (named_argument name: (identifier) operator: (field_separator)
+          value: (record (record_fields (record_field name: (identifier) operator: (field_separator)
+            value: (construction body: (template_body (template_text))))))))))
+  (binding name: (identifier)
+    value: (grouped_expression value: (call
+      callee: (identifier)
+      arguments: (arguments (named_argument name: (identifier) operator: (field_separator) value: (string))))))
+  (binding name: (identifier)
+    value: (call callee: (identifier) arguments: (arguments
+      (copy_expression operand: (grouped_expression value: (member receiver: (identifier) name: (identifier))))
+      (named_argument name: (identifier) operator: (field_separator)
+        value: (exclusive_access operand: (member receiver: (identifier) name: (identifier)))))))
+  (binding name: (identifier)
+    value: (call callee: (member
+      receiver: (member receiver: (identifier) name: (identifier))
+      name: (identifier))
+      arguments: (arguments (number))))
+  (binding name: (identifier)
+    value: (call callee: (member
+      receiver: (exclusive_access operand: (member receiver: (identifier) name: (identifier)))
+      name: (identifier))
+      arguments: (arguments (number)))))
+
+==================
+Expressions: signed literals and operator precedence
+==================
+base = -2
+prec = 1 + 2 * 3
+power = -base ^ 2 ^ 3
+linear = 7 - 3 - -2
+words = not ready and left is not right or count >= 2
+prefix = left is noteworthy
+
+---
+
+(source_file
+  (binding (identifier) (number))
+  (binding (identifier)
+    (binary_expression (number) (symbolic_operator) (binary_expression (number) (symbolic_operator) (number))))
+  (binding (identifier)
+    (binary_expression (unary_expression (identifier)) (symbolic_operator)
+      (binary_expression (number) (symbolic_operator) (number))))
+  (binding (identifier)
+    (binary_expression
+      (binary_expression (number) (symbolic_operator) (number)) (symbolic_operator) (number)))
+  (binding (identifier)
+    (binary_expression
+      (binary_expression (unary_expression (identifier))
+        (binary_expression (identifier) (comparison_operator) (identifier)))
+      (binary_expression (identifier) (symbolic_operator) (number))))
+  (binding (identifier) (binary_expression (identifier) (identifier))))
+
+==================
+Expressions: qualified choice and path roles
+==================
+choice = WindowEvent::Resized (1280, height = 1080)
+unit = WindowEvent::Opened
+logo = @images/logo..svg
+quoted = @docs/"my file.md"
+qualified_file = @"v 1.0"\"app..min.js"
+home = @/
+label = @child/forms	button("go").label
+
+---
+
+(source_file
+  (binding (identifier) (choice_expression (identifier) (identifier)
+    (arguments (number) (named_argument (identifier) (field_separator) (number)))))
+  (binding (identifier) (choice_expression (identifier) (identifier)))
+  (binding (identifier) (file_path))
+  (binding (identifier) (file_path))
+  (binding (identifier) (file_path))
+  (binding (identifier) (site_root_url))
+  (binding (identifier) (member
+    (call (qualified_reference (provider_path) (identifier)) (arguments (string)))
+    (identifier))))
+
+==================
+Expressions: distinguish extended providers, file values, and member delimiters
+==================
+selected = @drawing.js draw().output
+file = @drawing.js
+compared = @drawing.js is expected
+joined = @drawing.js + suffix
+quoted = @"drawing.js".length()
+spaced = @drawing.js .length()
+
+---
+
+(source_file
+  (binding (identifier)
+    (member
+      (call (qualified_reference (provider_path) (identifier)) (arguments))
+      (identifier)))
+  (binding (identifier) (file_path))
+  (binding (identifier)
+    (binary_expression (file_path) (identifier)))
+  (binding (identifier)
+    (binary_expression (file_path) (symbolic_operator) (identifier)))
+  (binding (identifier) (call (member (file_path) (identifier)) (arguments)))
+  (binding (identifier) (call (member (file_path) (identifier)) (arguments))))
+
+==================
+Expressions: reject a trailing dot inside an unquoted file path
+:error
+==================
+bad = @icons/logo.svg. length()
+next = 3
+
+---
+
+==================
+Expressions: catch, cast and propagation boundaries
+==================
+result I32 = cast left + read(bias) * right catch |err| then fallback(err)
+recovered = left + parse(text) catch then 0
+value = parse(text)!
+selected = find_user(id)?.name
+unwrapped = lookup(id)!?
+bumped = ((reader.read(pending)))! + 1
+handler = (lookup(read()?)) catch then 0
+
+---
+
+(source_file
+  (binding (identifier) (type_annotation (type_name (builtin_type)))
+    (catch_expression
+      (cast_expression
+        (binary_expression (identifier) (symbolic_operator)
+          (binary_expression (call (identifier) (arguments (identifier))) (symbolic_operator) (identifier))))
+      (identifier)
+      (call (identifier) (arguments (identifier)))))
+  (binding (identifier)
+    (catch_expression (binary_expression (identifier) (symbolic_operator) (call (identifier) (arguments (identifier)))) (number)))
+  (binding (identifier) (error_propagation (call (identifier) (arguments (identifier)))))
+  (binding (identifier) (member (option_propagation (call (identifier) (arguments (identifier)))) (identifier)))
+  (binding (identifier) (option_propagation (error_propagation (call (identifier) (arguments (identifier))))))
+  (binding (identifier)
+    (binary_expression
+      (error_propagation (grouped_expression (grouped_expression
+        (call (member (identifier) (identifier)) (arguments (identifier))))))
+      (symbolic_operator) (number)))
+  (binding (identifier)
+    (catch_expression
+      (grouped_expression (call (identifier) (arguments (option_propagation (call (identifier) (arguments))))))
+      (number))))
+
+==================
+Expressions: reject unspaced subtraction
+==================
+bad = 1-2
+next = 3
+
+---
+
+(source_file
+  (binding (identifier) (ERROR (number)) (number))
+  (binding (identifier) (number)))
+
+==================
+Expressions: reject spaced unary minus
+:error
+==================
+bad = - 2
+next = 3
+
+---
+
+==================
+Expressions: reject positional argument after named
+:error
+==================
+bad = call(x = 3, 2)
+next = 3
+
+---
+
+==================
+Expressions: reject symbolic equality and retired cast spelling
+:error
+==================
+bad = one == two
+wrong I32 = cast! text
+next = 3
+
+---
+
+==================
+Expressions: reject contextual and spaced source choice qualifiers
+:error
+==================
+bad = ::Opened
+wrong = WindowEvent ::Opened
+fail = WindowEvent:: Opened
+next = 3
+
+---
+
+==================
+Expressions: reject choice payload after a line break or comment
+:error
+==================
+bad = WindowEvent::Resized
+(1280)
+wrong = WindowEvent::Resized -- payload must stay on its head's line
+(640)
+next = 3
+
+---
+
+==================
+Expressions: reject dependency selection on a later line
+:error
+==================
+bad = @child/forms
+button("go")
+wrong = @child/forms -- the comment ends the line
+button("no")
+next = 3
+
+---
+
+==================
+Expressions: reject a non-bare site-root URL and missing provider name
+:error
+==================
+bad = @/assets/logo.svg
+wrong = @core/math
+next = 3
+
+---
+
+==================
+Expressions: reject tuples and copy of a call
+:error
+==================
+bad = (item,)
+copied = copy make_value()
+next = 3
+
+---
+
+==================
+Expressions: reject inline recovery on another line
+:error
+==================
+bad = cast text catch
+then 0
+next = 3
+
+---
+
+==================
+Expressions: reject catch after direct propagation
+:error
+==================
+bad = read()! catch then 0
+wrong = find()? catch then 0
+next = 3
+
+---
+
+==================
+Expressions: reject forbidden quoted path characters
+:error
+==================
+bad = @docs/"bad*.md"
+
+---
+
+==================
+Expressions: require a non-leading dot for a file extension
+:error
+==================
+bad = @docs/.hidden
+
+---
+
+==================
+Expressions: reject propagation of a grouped cast
+==================
+bad I32 = (cast text)!
+next = 3
+
+---
+
+(source_file
+  (binding (identifier) (type_annotation (type_name (builtin_type)))
+    (grouped_expression (cast_expression (identifier))))
+  (ERROR)
+  (binding (identifier) (number)))
+
+==================
+Expressions: reject catch after grouped error propagation
+==================
+bad = ((read()!)) catch then 0
+next = 3
+
+---
+
+(source_file
+  (binding (identifier) (grouped_expression (grouped_expression
+    (error_propagation (call (identifier) (arguments))))))
+  (ERROR (number))
+  (binding (identifier) (number)))
+
+==================
+Expressions: reject catch after grouped option propagation
+==================
+bad = ((find()?)) catch then 0
+next = 3
+
+---
+
+(source_file
+  (binding (identifier) (grouped_expression (grouped_expression
+    (option_propagation (call (identifier) (arguments))))))
+  (ERROR (number))
+  (binding (identifier) (number)))
+
+==================
+Expressions: reject a mutable call without a receiver
+==================
+bad = ~call()
+next = 3
+
+---
+
+(source_file
+  (binding (identifier) (exclusive_access (identifier)))
+  (MISSING _statement_break)
+  (ERROR (record))
+  (binding (identifier) (number)))
+
+==================
+Expressions: reject catch inside an argument
+==================
+bad = consume(read() catch then 0)
+next = 3
+
+---
+
+(source_file
+  (binding (identifier)
+    (call (identifier) (arguments (call (identifier) (arguments)) (ERROR (identifier) (number)))))
+  (binding (identifier) (number)))

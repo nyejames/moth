@@ -1,0 +1,921 @@
+==================
+Numeric and option matches retain guards and bodyless final fallbacks
+==================
+inspect || {
+    if score is { -- arm list starts on the next line
+        case < 0 if warn: report([: case false: }])
+        case -1: count()
+        case >= 90 if qualified: reward()
+        else:
+    }
+    if maybe_name is {
+        case none if warn: missing()
+        case |name| if valid(name): use(name)
+        else:
+    }
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (match_expression
+        subject: (identifier)
+        (comment)
+        arm: (match_arm
+          pattern: (relational_pattern operator: (symbolic_operator) value: (number))
+          guard: (identifier)
+          body: (match_arm_body
+            (call
+              callee: (identifier)
+              arguments: (arguments (construction body: (template_body (template_text)))))))
+        arm: (match_arm
+          pattern: (number)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          pattern: (relational_pattern operator: (symbolic_operator) value: (number))
+          guard: (identifier)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        alternative: (match_else_arm))
+      (match_expression
+        subject: (identifier)
+        arm: (match_arm
+          pattern: (none)
+          guard: (identifier)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          pattern: (option_pattern name: (identifier))
+          guard: (call callee: (identifier) arguments: (arguments (identifier)))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments (identifier)))))
+        alternative: (match_else_arm))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Qualified and renamed payload patterns retain nested arm and construction colons
+==================
+inspect || {
+    if event is {
+        case WindowEvent::Opened if ready: open()
+        case WindowEvent::Resized(width, height as rows) if allowed([: [rows]: rows]):
+            if rows is {
+                case 0: ignore()
+                else: render(width, rows) }
+        case Closed: close()
+        else:
+    }
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (match_expression
+        subject: (identifier)
+        arm: (match_arm
+          pattern: (variant_pattern type: (identifier) variant: (identifier))
+          guard: (identifier)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          pattern: (variant_pattern
+            type: (identifier)
+            variant: (identifier)
+            payload: (pattern_payload
+              (payload_capture field: (identifier))
+              (payload_capture field: (identifier) name: (identifier))))
+          guard: (call
+            callee: (identifier)
+            arguments: (arguments
+              (construction
+                body: (template_body
+                  (template_text)
+                  (construction head: (construction_head (identifier)))
+                  (template_text)))))
+          body: (match_arm_body
+            (match_expression
+              subject: (identifier)
+              arm: (match_arm
+                pattern: (number)
+                body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+              alternative: (match_else_arm
+                body: (match_arm_body
+                  (call callee: (identifier) arguments: (arguments (identifier) (identifier))))))))
+        arm: (match_arm
+          pattern: (variant_pattern variant: (identifier))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        alternative: (match_else_arm))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+A continued return comparison survives a missing colon and the next case
+==================
+check |enabled Bool| -> Bool {
+    if enabled is {
+        case true:
+            return enabled
+                is true
+        case false
+            return false
+        case false: return false
+    }
+    return enabled
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature
+      name: (identifier)
+      parameters: (parameters (parameter name: (identifier) type: (type_name (builtin_type))))
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (statement_block
+      (match_expression
+        subject: (identifier)
+        arm: (match_arm
+          pattern: (boolean)
+          body: (match_arm_body
+            (return_statement value: (binary_expression left: (identifier) right: (boolean)))))
+        (ERROR (boolean) (identifier))
+        arm: (match_arm pattern: (boolean) body: (match_arm_body (return_statement value: (boolean)))))
+      (return_statement value: (identifier)))))
+
+==================
+Legacy fat arrows cannot introduce case bodies
+==================
+check || {
+    if score is {
+        case 0 => ignore()
+        case 1: accept()
+    }
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (match_expression
+        subject: (identifier)
+        (ERROR (ERROR (number) (symbolic_operator)) (identifier))
+        arm: (match_arm
+          pattern: (number)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments)))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+A fallback does not satisfy the mandatory case
+==================
+check || {
+    if score is {
+        else: ignore()
+    }
+    done()
+}
+next = true
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block (ERROR (identifier) (ERROR (identifier)))))
+  (call callee: (identifier) arguments: (arguments))
+  (ERROR)
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A case body cannot be empty
+==================
+check || {
+    if score is {
+        case 0:
+        case 1: accept()
+    }
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (match_expression
+        subject: (identifier)
+        (ERROR (number))
+        arm: (match_arm
+          pattern: (number)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments)))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+The first case cannot share the opener line
+==================
+check || {
+    if score is { case 0: ignore()
+        case 1: accept()
+    }
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (match_expression
+        subject: (identifier)
+        (ERROR (number) (identifier))
+        arm: (match_arm
+          pattern: (number)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments)))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+A later case cannot share a body statement line
+==================
+check || {
+    if score is {
+        case 0: ignore() case 1: reject()
+        case 2: accept()
+    }
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (match_expression
+        subject: (identifier)
+        (ERROR
+          (match_arm
+            pattern: (number)
+            body: (match_arm_body (call callee: (identifier) arguments: (arguments)))))
+        arm: (match_arm
+          pattern: (number)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          pattern: (number)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments)))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Underscore is neither a case pattern nor a fallback body
+==================
+check || {
+    if score is {
+        case _: ignore()
+        case 1: accept()
+        else: _ }
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (match_expression
+        subject: (identifier)
+        (ERROR (ERROR) (identifier))
+        arm: (match_arm
+          pattern: (number)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        alternative: (match_else_arm)
+        (ERROR (UNEXPECTED ' ')))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Payload patterns reject assignments, wildcards and recursive patterns
+==================
+check || {
+    if response is {
+        case Pending(retry, message = text): ignore()
+        case Pending(retry, _): ignore()
+        case Pending(retry, Message(text)): ignore()
+        case Complete: accept()
+    }
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (match_expression
+        subject: (identifier)
+        arm: (match_arm
+          pattern: (variant_pattern
+            variant: (identifier)
+            payload: (pattern_payload
+              (payload_capture field: (identifier))
+              (payload_capture field: (identifier))
+              (ERROR (field_separator) (identifier))))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          pattern: (variant_pattern
+            variant: (identifier)
+            payload: (pattern_payload (payload_capture field: (identifier)) (ERROR (UNEXPECTED ')'))))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        (ERROR
+          (ERROR
+            (variant_pattern
+              variant: (identifier)
+              payload: (pattern_payload
+                (payload_capture field: (identifier))
+                (payload_capture field: (identifier))
+                (ERROR (identifier)))))
+          (identifier))
+        arm: (match_arm
+          pattern: (variant_pattern variant: (identifier))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments)))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Qualified patterns require adjacency on both sides of the separator
+==================
+check || {
+    if status is {
+        case Status ::Waiting: ignore()
+        case Status:: Waiting: ignore()
+        case Status:: -- not adjacent
+            Busy: ignore()
+        case Status::Ready: accept()
+    }
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (match_expression
+        subject: (identifier)
+        arm: (match_arm
+          (ERROR (identifier))
+          pattern: (variant_pattern variant: (identifier))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          (ERROR (identifier))
+          pattern: (variant_pattern variant: (identifier))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          (ERROR (identifier))
+          (comment)
+          pattern: (variant_pattern variant: (identifier))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          pattern: (variant_pattern type: (identifier) variant: (identifier))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments)))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Inline and multiline producers feed closed receivers
+==================
+results || -> String {
+    label = if ready then "ready" else "waiting"
+    separator #= if true then ":" else "-"
+    ~label = if maybe_name is |name| then name else "guest"
+    start, end = if ready then 1, 2 else 0, 1
+    total, description = if ready {
+        then 1, "ready"
+    else
+        warn()
+        then 0, "waiting"
+    }
+    ~total, message = if event is {
+        case Opened: then 1, "open"
+        case Resized(width, height):
+            then width, [: [width] x [height]]
+        else: then 0, "closed"
+    }
+    return if status is Status::Ready then message else description
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature
+      name: (identifier)
+      parameters: (parameters)
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (statement_block
+      (binding
+        name: (identifier)
+        value: (if_expression
+          header: (if_header condition: (identifier))
+          consequence: (then_statement value: (string))
+          alternative: (inline_else_clause value: (string))))
+      (binding
+        name: (identifier)
+        value: (if_expression
+          header: (if_header condition: (boolean))
+          consequence: (then_statement value: (string))
+          alternative: (inline_else_clause value: (string))))
+      (assignment
+        target: (exclusive_access operand: (identifier))
+        value: (if_expression
+          header: (if_header condition: (option_condition value: (identifier) name: (identifier)))
+          consequence: (then_statement value: (identifier))
+          alternative: (inline_else_clause value: (string))))
+      (multi_binding
+        target: (binding_target name: (identifier))
+        target: (binding_target name: (identifier))
+        value: (if_expression
+          header: (if_header condition: (identifier))
+          consequence: (then_statement value: (number) value: (number))
+          alternative: (inline_else_clause value: (number) value: (number))))
+      (multi_binding
+        target: (binding_target name: (identifier))
+        target: (binding_target name: (identifier))
+        value: (if_expression
+          header: (if_header condition: (identifier))
+          body: (statement_block
+            (then_statement value: (number) value: (string))
+            alternative: (else_clause
+              (call callee: (identifier) arguments: (arguments))
+              (then_statement value: (number) value: (string))))))
+      (multi_binding
+        target: (exclusive_access operand: (identifier))
+        target: (binding_target name: (identifier))
+        value: (match_expression
+          subject: (identifier)
+          arm: (match_arm
+            pattern: (variant_pattern variant: (identifier))
+            body: (match_arm_body (then_statement value: (number) value: (string))))
+          arm: (match_arm
+            pattern: (variant_pattern
+              variant: (identifier)
+              payload: (pattern_payload
+                (payload_capture field: (identifier))
+                (payload_capture field: (identifier))))
+            body: (match_arm_body
+              (then_statement
+                value: (identifier)
+                value: (construction
+                  body: (template_body
+                    (template_text)
+                    (construction head: (construction_head (identifier)))
+                    (template_text)
+                    (construction head: (construction_head (identifier))))))))
+          alternative: (match_else_arm
+            body: (match_arm_body (then_statement value: (number) value: (string))))))
+      (return_statement
+        value: (if_expression
+          header: (if_header
+            condition: (choice_condition
+              value: (identifier)
+              pattern: (variant_pattern type: (identifier) variant: (identifier))))
+          consequence: (then_statement value: (identifier))
+          alternative: (inline_else_clause value: (identifier)))))))
+
+==================
+Bare equality stays ordinary in a value-producing if
+==================
+compare |left String?, right String?| -> String {
+    return if left is right then "yes" else "no"
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature
+      name: (identifier)
+      parameters: (parameters
+        (parameter name: (identifier) type: (optional_type type: (type_name (builtin_type))))
+        (parameter name: (identifier) type: (optional_type type: (type_name (builtin_type)))))
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (statement_block
+      (return_statement
+        value: (if_expression
+          header: (if_header condition: (binary_expression left: (identifier) right: (identifier)))
+          consequence: (then_statement value: (string))
+          alternative: (inline_else_clause value: (string)))))))
+
+==================
+Option and payload predicates produce values in inline and block branches
+==================
+label || -> String {
+    guest = if maybe_name is |name| {
+        then name
+    else
+        then "guest"
+    }
+    ~guest = if response is Pending(retry, message as text) then text else guest
+    return if response is Response::Pending(retry, message) {
+        then message
+    else
+        then guest
+    }
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature
+      name: (identifier)
+      parameters: (parameters)
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (statement_block
+      (binding
+        name: (identifier)
+        value: (if_expression
+          header: (if_header condition: (option_condition value: (identifier) name: (identifier)))
+          body: (statement_block
+            (then_statement value: (identifier))
+            alternative: (else_clause (then_statement value: (string))))))
+      (assignment
+        target: (exclusive_access operand: (identifier))
+        value: (if_expression
+          header: (if_header
+            condition: (choice_condition
+              value: (identifier)
+              pattern: (variant_pattern
+                variant: (identifier)
+                payload: (pattern_payload
+                  (payload_capture field: (identifier))
+                  (payload_capture field: (identifier) name: (identifier))))))
+          consequence: (then_statement value: (identifier))
+          alternative: (inline_else_clause value: (identifier))))
+      (return_statement
+        value: (if_expression
+          header: (if_header
+            condition: (choice_condition
+              value: (identifier)
+              pattern: (variant_pattern
+                type: (identifier)
+                variant: (identifier)
+                payload: (pattern_payload
+                  (payload_capture field: (identifier))
+                  (payload_capture field: (identifier))))))
+          body: (statement_block
+            (then_statement value: (identifier))
+            alternative: (else_clause (then_statement value: (identifier)))))))))
+
+==================
+A call argument is not a producing receiver
+==================
+check || {
+    use(if ready then 1 else 0)
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (call
+        callee: (identifier)
+        arguments: (arguments (identifier) (ERROR (identifier) (number) (number))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+A template interpolation is not a producing receiver
+==================
+label = [: result: [(if ready then 1 else 0)]]
+next = true
+---
+
+(source_file
+  (binding
+    name: (identifier)
+    value: (construction
+      body: (template_body
+        (template_text)
+        (construction
+          head: (construction_head
+            (grouped_expression value: (identifier) (ERROR (identifier) (number) (number))))))))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A parameter default is not a producing receiver
+==================
+check |value I32 = if ready then 1 else 0| {}
+next = true
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature
+      name: (identifier)
+      parameters: (parameters
+        (parameter
+          name: (identifier)
+          type: (type_name (builtin_type))
+          (ERROR (identifier) (identifier) (number))
+          default: (number))))
+    body: (statement_block))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A then operand is not a producing receiver
+==================
+check || {
+    take() catch { then if ready then 1 else 0 }
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (catch_expression
+        protected: (call callee: (identifier) arguments: (arguments))
+        handler: (catch_body
+          (ERROR (then_statement value: (identifier)) (identifier))
+          (then_statement value: (number))
+          (ERROR (number))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+An inline producer is not a standalone statement
+==================
+check || {
+    if ready then 1 else 0
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (ERROR (if_header condition: (identifier)))
+      (then_statement value: (number))
+      (ERROR (number))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+An inline producer requires an alternative
+==================
+label = if ready then "yes"
+next = true
+---
+
+(source_file
+  (ERROR
+    (identifier)
+    (field_separator)
+    (if_header condition: (identifier))
+    (then_statement value: (string)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A block predicate producer requires an alternative
+==================
+label = if maybe_name is |name| {
+    then name
+}
+next = true
+---
+
+(source_file
+  (binding
+    name: (identifier)
+    value: (if_expression
+      header: (if_header condition: (option_condition value: (identifier) name: (identifier)))
+      body: (statement_block
+        (then_statement value: (identifier))
+        alternative: (else_clause (MISSING "else")))))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+An inline producer cannot continue its alternative on the next line
+==================
+label = if ready then "yes"
+else "no"
+next = true
+---
+
+(source_file
+  (ERROR
+    (identifier)
+    (field_separator)
+    (if_header condition: (identifier))
+    (then_statement (ERROR (string)) value: (string)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A block producer alternative must start on its own line
+==================
+label = if ready { then "yes" else
+    then "no"
+}
+next = true
+---
+
+(source_file
+  (binding
+    name: (identifier)
+    value: (if_expression
+      header: (if_header condition: (identifier))
+      body: (statement_block
+        (then_statement value: (string))
+        (ERROR)
+        (then_statement value: (string))
+        alternative: (else_clause (MISSING "else")))))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A producing match cannot have a bodyless fallback
+==================
+label = if score is {
+    case 0: then "zero"
+    else:
+}
+next = true
+---
+
+(source_file
+  (binding
+    name: (identifier)
+    value: (match_expression
+      subject: (identifier)
+      arm: (match_arm pattern: (number) body: (match_arm_body (then_statement value: (string))))
+      (ERROR)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A construction colon cannot complete an arm guard header
+==================
+check || {
+    if score is {
+        case 0 if allowed([: guard: text])
+        case 1: accept()
+    }
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (match_expression
+        subject: (identifier)
+        (ERROR
+          (number)
+          (call
+            callee: (identifier)
+            arguments: (arguments (construction body: (template_body (template_text))))))
+        arm: (match_arm
+          pattern: (number)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments)))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+An error return is not a producing receiver
+==================
+check || -> Error! {
+    return! if ready then Error("bad") else Error("fallback")
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature
+      name: (identifier)
+      parameters: (parameters)
+      returns: (return_contract error: (error_return_slot type: (type_name (builtin_type)))))
+    body: (statement_block
+      (ERROR (return_statement value: (identifier)) (identifier))
+      (then_statement
+        (ERROR (call callee: (identifier) arguments: (arguments (string))))
+        value: (call callee: (identifier) arguments: (arguments (string))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+A producer cannot occupy a later return slot
+==================
+check || -> I32, I32 {
+    return 1, if ready then 2 else 3
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature
+      name: (identifier)
+      parameters: (parameters)
+      returns: (return_contract success: (type_name (builtin_type)) success: (type_name (builtin_type))))
+    body: (statement_block
+      (ERROR (return_statement value: (number) value: (identifier)) (identifier))
+      (then_statement value: (number))
+      (ERROR (number))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Simple assignment receives a producer but compound assignment does not
+==================
+check || {
+    ~count += if ready then 1 else 0
+    ~count = if ready then 1 else 0
+    done()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (ERROR
+        (assignment target: (exclusive_access operand: (identifier))
+          operator: (assignment_operator) value: (identifier))
+        (identifier))
+      (then_statement value: (number))
+      (ERROR (number))
+      (assignment target: (exclusive_access operand: (identifier))
+        value: (if_expression
+          header: (if_header condition: (identifier))
+          consequence: (then_statement value: (number))
+          alternative: (inline_else_clause value: (number))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Relational patterns and qualified variants retain their own lexical boundaries
+==================
+check || {
+    if score is {
+        case < none: ignore()
+        case < 0: accept()
+        else:
+    }
+    if letter is {
+        case >= 'A': accept()
+        else:
+    }
+    if status is {
+        case Status::if: ignore()
+        case Status::true: ignore()
+        case Status::false: ignore()
+        case Status::none: ignore()
+        case Status::ifReady: accept()
+        case Status::trueValue: accept()
+        case Status::trueé: accept()
+        else:
+    }
+    done()
+}
+next = true
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (match_expression
+        subject: (identifier)
+        arm: (match_arm
+          (ERROR (symbolic_operator))
+          pattern: (none)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          pattern: (relational_pattern operator: (symbolic_operator) value: (number))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        alternative: (match_else_arm))
+      (match_expression
+        subject: (identifier)
+        arm: (match_arm
+          pattern: (relational_pattern operator: (symbolic_operator) value: (character))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        alternative: (match_else_arm))
+      (match_expression
+        subject: (identifier)
+        arm: (match_arm
+          (ERROR (identifier))
+          pattern: (variant_pattern variant: (identifier))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          (ERROR (identifier))
+          pattern: (boolean)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          (ERROR (identifier))
+          pattern: (boolean)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          (ERROR (identifier))
+          pattern: (none)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          pattern: (variant_pattern type: (identifier) variant: (identifier))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          pattern: (variant_pattern type: (identifier) variant: (identifier))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        arm: (match_arm
+          pattern: (variant_pattern type: (identifier) variant: (identifier))
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
+        alternative: (match_else_arm))
+      (call callee: (identifier) arguments: (arguments))))
+  (binding name: (identifier) value: (boolean)))

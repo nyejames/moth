@@ -1,0 +1,445 @@
+==================
+Unified bracket annotations do not classify value constructions
+==================
+text String = [42]
+codes [Byte] = [42]
+scores [String = I32] = ["Priya" = 10]
+N #I32 = 4
+rows ~[N [Type?]] = []
+sample [3 Byte] = [42]
+---
+
+(source_file
+  (binding name: (identifier)
+    type: (type_annotation (type_name (builtin_type)))
+    value: (construction head: (construction_head (number))))
+  (binding name: (identifier)
+    type: (type_annotation (collection_type element: (type_name (builtin_type))))
+    value: (construction head: (construction_head (number))))
+  (binding name: (identifier)
+    type: (type_annotation
+      (map_type key: (type_name (builtin_type)) operator: (map_separator) value: (type_name (builtin_type))))
+    value: (construction
+      head: (map_entries (map_entry key: (string) operator: (map_separator) value: (number)))))
+  (binding name: (identifier) type: (type_annotation (type_name (builtin_type))) value: (number))
+  (binding name: (identifier)
+    type: (type_annotation
+      (fixed_collection_type capacity: (identifier)
+        element: (collection_type element: (optional_type type: (type_name (identifier))))))
+    value: (construction))
+  (binding name: (identifier)
+    type: (type_annotation (fixed_collection_type capacity: (number) element: (type_name (builtin_type))))
+    value: (construction head: (construction_head (number)))))
+
+==================
+Typed parameter defaults and return channels belong to the signature
+==================
+load |path String
+    , fallback String? = none,
+    bytes ~[Byte],
+| -> String?, Error! {}
+stop |message String| -> ! { abort(message) }
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier)
+      parameters: (parameters
+        (parameter name: (identifier) type: (type_name (builtin_type)))
+        (parameter name: (identifier) type: (optional_type type: (type_name (builtin_type))) default: (none))
+        (parameter name: (identifier) type: (collection_type element: (type_name (builtin_type)))))
+      returns: (return_contract
+        success: (optional_type type: (type_name (builtin_type)))
+        error: (error_return_slot type: (type_name (builtin_type)))))
+    body: (statement_block))
+  (function_definition
+    signature: (function_signature name: (identifier)
+      parameters: (parameters (parameter name: (identifier) type: (type_name (builtin_type))))
+      returns: (return_contract never: (never_return)))
+    body: (statement_block (call callee: (identifier) arguments: (arguments (identifier))))))
+
+==================
+Typed defaults accept cast recovery without consuming the next member
+==================
+sample |count I32 = cast "42" catch then 0, label String| {}
+Counter = |count I32 = cast "42" catch then 0, step I32|
+Reading = { Sample |count I32 = cast "42" catch then 0, label String| }
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier)
+      parameters: (parameters
+        (parameter name: (identifier) type: (type_name (builtin_type))
+          default: (catch_expression protected: (cast_expression operand: (string)) fallback: (number)))
+        (parameter name: (identifier) type: (type_name (builtin_type)))))
+    body: (statement_block))
+  (struct_declaration name: (identifier) fields: (field_list
+    (field_declaration name: (identifier) type: (type_name (builtin_type))
+      default: (catch_expression protected: (cast_expression operand: (string)) fallback: (number)))
+    (field_declaration name: (identifier) type: (type_name (builtin_type)))))
+  (choice_declaration name: (identifier)
+    variant: (choice_variant name: (identifier) fields: (field_list
+      (field_declaration name: (identifier) type: (type_name (builtin_type))
+        default: (catch_expression protected: (cast_expression operand: (string)) fallback: (number)))
+      (field_declaration name: (identifier) type: (type_name (builtin_type)))))))
+
+==================
+A non-cast catch is not a typed default
+:error
+==================
+sample |count I32 = parse_count() catch then 0| {}
+---
+
+==================
+Nominal fields and nonempty choices use distinct delimiters
+==================
+Counter = |
+    step I32,
+    value ~I32 = 0,
+|
+DoorEvent = { Opened }
+WindowEvent = {
+    Closed,
+    Resized | width I32, height I32 = 720 |,
+}
+counter = Counter(1)
+opened = DoorEvent::Opened
+resized = WindowEvent::Resized(1280)
+---
+
+(source_file
+  (struct_declaration name: (identifier) fields: (field_list
+    (field_declaration name: (identifier) type: (type_name (builtin_type)))
+    (field_declaration name: (identifier) type: (type_name (builtin_type)) default: (number))))
+  (choice_declaration name: (identifier) variant: (choice_variant name: (identifier)))
+  (choice_declaration name: (identifier)
+    variant: (choice_variant name: (identifier))
+    variant: (choice_variant name: (identifier) fields: (field_list
+      (field_declaration name: (identifier) type: (type_name (builtin_type)))
+      (field_declaration name: (identifier) type: (type_name (builtin_type)) default: (number)))))
+  (binding name: (identifier) value: (call callee: (identifier) arguments: (arguments (number))))
+  (binding name: (identifier) value: (choice_expression type: (identifier) variant: (identifier)))
+  (binding name: (identifier)
+    value: (choice_expression type: (identifier) variant: (identifier) arguments: (arguments (number)))))
+
+==================
+Generic parameters and type applications occupy different declaration slots
+==================
+Pair type A, B = | first A, second B |
+StringIntPair as Pair of String, I32
+Maybe type T = { Some | value T |, Missing }
+report |item Pair of String, I32, count I32 = 1| { inspect(item, count) }
+---
+
+(source_file
+  (struct_declaration name: (identifier)
+    generics: (generic_parameters (generic_parameter name: (identifier)) (generic_parameter name: (identifier)))
+    fields: (field_list
+      (field_declaration name: (identifier) type: (type_name (identifier)))
+      (field_declaration name: (identifier) type: (type_name (identifier)))))
+  (type_alias name: (identifier)
+    type: (generic_type constructor: (type_name (identifier))
+      argument: (type_name (builtin_type)) argument: (type_name (builtin_type))))
+  (choice_declaration name: (identifier)
+    generics: (generic_parameters (generic_parameter name: (identifier)))
+    variant: (choice_variant name: (identifier)
+      fields: (field_list (field_declaration name: (identifier) type: (type_name (identifier)))))
+    variant: (choice_variant name: (identifier)))
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters
+      (parameter name: (identifier)
+        type: (generic_type constructor: (type_name (identifier))
+          argument: (type_name (builtin_type)) argument: (type_name (builtin_type))))
+      (parameter name: (identifier) type: (type_name (builtin_type)) default: (number))))
+    body: (statement_block (call callee: (identifier) arguments: (arguments (identifier) (identifier))))))
+
+==================
+Trait declarations, bounds and conformance have distinct roles
+==================
+DISPLAY_TEXT must {
+    display |This| -> String
+}
+TRACKED must {}
+RESETTABLE must { reset |~This| }
+Label = | text String |
+display |this Label| -> String {}
+Label must DISPLAY_TEXT,
+    TRACKED
+render type Item is DISPLAY_TEXT and TRACKED |item Item| -> String {}
+DISPLAY_LIMIT #= 8
+---
+
+(source_file
+  (trait_declaration name: (identifier)
+    requirement: (trait_requirement name: (identifier)
+      parameters: (parameters receiver: (trait_receiver type: (trait_self_type)))
+      returns: (return_contract success: (type_name (builtin_type)))))
+  (trait_declaration name: (identifier))
+  (trait_declaration name: (identifier)
+    requirement: (trait_requirement name: (identifier)
+      parameters: (parameters receiver: (trait_receiver type: (trait_self_type)))))
+  (struct_declaration name: (identifier)
+    fields: (field_list (field_declaration name: (identifier) type: (type_name (builtin_type)))))
+  (function_definition
+    signature: (method_signature name: (identifier)
+      parameters: (parameters receiver: (receiver_parameter type: (type_name (identifier))))
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (statement_block))
+  (trait_conformance type: (type_name)
+    trait: (trait_reference (identifier)) trait: (trait_reference (identifier)))
+  (function_definition
+    signature: (function_signature name: (identifier)
+      generics: (generic_parameters (generic_parameter name: (identifier)
+        bound: (trait_reference (identifier)) bound: (trait_reference (identifier))))
+      parameters: (parameters (parameter name: (identifier) type: (type_name (identifier))))
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (statement_block))
+  (binding name: (identifier) value: (number)))
+
+==================
+A method receiver is this but trait requirements use This
+==================
+COMPARE must {
+    same |This, other This| -> Bool
+    mirror |~This| -> This
+}
+same |this Label, other Label| -> Bool {}
+---
+
+(source_file
+  (trait_declaration name: (identifier)
+    requirement: (trait_requirement name: (identifier)
+      parameters: (parameters
+        receiver: (trait_receiver type: (trait_self_type))
+        (parameter name: (identifier) type: (trait_self_type)))
+      returns: (return_contract success: (type_name (builtin_type))))
+    requirement: (trait_requirement name: (identifier)
+      parameters: (parameters receiver: (trait_receiver type: (trait_self_type)))
+      returns: (return_contract success: (trait_self_type))))
+  (function_definition
+    signature: (method_signature name: (identifier)
+      parameters: (parameters
+        receiver: (receiver_parameter type: (type_name (identifier)))
+        (parameter name: (identifier) type: (type_name (identifier))))
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (statement_block)))
+
+==================
+Missing parameter types recover before a following declaration
+==================
+bad |value| {}
+keep |count I32| {}
+healthy = true
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters
+      (ERROR (identifier))))
+    body: (statement_block))
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters
+      (parameter name: (identifier) type: (type_name (builtin_type)))))
+    body: (statement_block))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Missing field types do not become inferred declarations
+==================
+Broken = | field |
+Sound = | count I32 |
+healthy = true
+---
+
+(source_file
+  (struct_declaration name: (identifier) fields: (field_list
+    (ERROR (identifier))))
+  (struct_declaration name: (identifier) fields: (field_list
+    (field_declaration name: (identifier) type: (type_name (builtin_type)))))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A fixed type cannot omit its element type
+==================
+bad [8] = [1]
+good [8 I32] = [1]
+---
+
+(source_file
+  (binding name: (identifier) (ERROR (number)) value: (construction head: (construction_head (number))))
+  (binding name: (identifier)
+    type: (type_annotation (fixed_collection_type capacity: (number) element: (type_name (builtin_type))))
+    value: (construction head: (construction_head (number)))))
+
+==================
+A braced choice cannot omit all variant names
+==================
+Empty = {}
+Single = { Present }
+healthy = true
+---
+
+(source_file
+  (choice_declaration name: (identifier) variant: (choice_variant name: (MISSING identifier)))
+  (choice_declaration name: (identifier) variant: (choice_variant name: (identifier)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Legacy curly collection annotations cannot replace square brackets
+==================
+bad {I32} = [1, 2]
+good [I32] = [1, 2]
+---
+
+(source_file
+  (ERROR (region_statement name: (identifier) body: (statement_block (identifier))))
+  (construction head: (construction_head (number) (number)))
+  (binding name: (identifier)
+    type: (type_annotation (collection_type element: (type_name (builtin_type))))
+    value: (construction head: (construction_head (number) (number)))))
+
+==================
+A braced variant uses pipes, not constructor argument parentheses
+==================
+Wrong = { Some(value I32), Missing }
+Right = { Some | value I32 |, Missing }
+healthy = true
+---
+
+(source_file
+  (choice_declaration name: (identifier)
+    (ERROR (identifier))
+    variant: (choice_variant name: (identifier))
+    (ERROR (identifier))
+    variant: (choice_variant name: (identifier)))
+  (choice_declaration name: (identifier)
+    variant: (choice_variant name: (identifier) fields: (field_list
+      (field_declaration name: (identifier) type: (type_name (builtin_type)))))
+    variant: (choice_variant name: (identifier)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A trait requirement cannot use a source method receiver
+==================
+COMPARE must {
+    same |this Label|
+    mirror |This| -> This
+}
+healthy = true
+---
+
+(source_file
+  (trait_declaration name: (identifier)
+    (ERROR (identifier) (identifier) (identifier))
+    requirement: (trait_requirement name: (identifier)
+      parameters: (parameters receiver: (trait_receiver type: (trait_self_type)))
+      returns: (return_contract success: (trait_self_type))))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A callable trailing comma cannot touch the closing pipe
+==================
+bad |value I32,| {}
+healthy = true
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier)
+      parameters: (parameters
+        (ERROR (parameter name: (identifier) type: (type_name (builtin_type))))))
+    body: (statement_block))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Field names cannot be receivers and choice payloads cannot be mutable
+==================
+Reserved = | this I32 |
+Wrong = { Some | value ~I32 | }
+healthy = true
+---
+
+(source_file
+  (struct_declaration name: (identifier) fields: (field_list (ERROR (identifier) (identifier) (identifier))))
+  (choice_declaration name: (identifier)
+    variant: (choice_variant name: (identifier))
+    (ERROR (identifier) (identifier)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A bare generic return type owns its argument commas
+==================
+bad || -> Box of I32, Box of String {}
+healthy = true
+---
+
+(source_file
+  (ERROR
+    (function_signature name: (identifier)
+      parameters: (parameters)
+      returns: (return_contract
+        success: (generic_type constructor: (type_name (identifier))
+          argument: (type_name (builtin_type))
+          argument: (type_name (identifier)))))
+    (identifier))
+  (region_statement name: (identifier) body: (statement_block))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Declaration words do not cut off longer identifiers
+==================
+go |this_index I32| {}
+x asset = 1
+y typed = 1
+z mustard = 1
+Holder = | field [CAP office] |
+KINDS must { accepts |This, value ThisKind| -> ThisKind }
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier)
+      parameters: (parameters (parameter name: (identifier) type: (type_name (builtin_type)))))
+    body: (statement_block))
+  (binding name: (identifier) type: (type_annotation (type_name (identifier))) value: (number))
+  (binding name: (identifier) type: (type_annotation (type_name (identifier))) value: (number))
+  (binding name: (identifier) type: (type_annotation (type_name (identifier))) value: (number))
+  (struct_declaration name: (identifier) fields: (field_list
+    (field_declaration name: (identifier)
+      type: (fixed_collection_type capacity: (identifier) element: (type_name (identifier))))))
+  (trait_declaration name: (identifier)
+    requirement: (trait_requirement name: (identifier)
+      parameters: (parameters
+        receiver: (trait_receiver type: (trait_self_type))
+        (parameter name: (identifier) type: (type_name (identifier))))
+      returns: (return_contract success: (type_name (identifier))))))
+
+==================
+A generic argument starts after a complete of keyword
+==================
+x Box office = 1
+adjacent Box of[I32] = []
+fixed Box of[3 I32] = []
+mapped Box of[String = I32] = []
+healthy = true
+---
+
+(source_file
+  (binding name: (identifier)
+    type: (type_annotation (type_name (identifier)))
+    (ERROR (identifier))
+    value: (number))
+  (binding name: (identifier)
+    type: (type_annotation (generic_type constructor: (type_name (identifier))
+      argument: (collection_type element: (type_name (builtin_type)))))
+    value: (construction))
+  (binding name: (identifier)
+    type: (type_annotation (generic_type constructor: (type_name (identifier))
+      argument: (fixed_collection_type capacity: (number) element: (type_name (builtin_type)))))
+    value: (construction))
+  (binding name: (identifier)
+    type: (type_annotation (generic_type constructor: (type_name (identifier))
+      argument: (map_type key: (type_name (builtin_type)) operator: (map_separator) value: (type_name (builtin_type)))))
+    value: (construction))
+  (binding name: (identifier) value: (boolean)))
