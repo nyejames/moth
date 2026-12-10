@@ -36,7 +36,7 @@ pub(crate) fn print_diagnostic_view(
         }
     }
 
-    say!(Reset descriptor.title);
+    say!(Reset subject.title());
     say!(Dark "  [", descriptor.code, "]");
 
     let primary_position = subject.primary_position(context);

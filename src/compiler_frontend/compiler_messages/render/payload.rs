@@ -176,14 +176,14 @@ fn type_mismatch_guidance(
 }
 
 /// WHAT: guarantees every terse record carries a non-empty message.
-/// WHY: rows without message facts render empty prose, so the descriptor title supplies context.
+/// WHY: rows without message facts render empty prose, so the title supplies context.
 pub(crate) fn terse_diagnostic_message(
     subject: &DiagnosticSubject<'_>,
     context: DiagnosticRenderContext<'_>,
 ) -> String {
     let rendered = subject.payload(context);
     if rendered.message.is_empty() {
-        subject.descriptor().title.to_owned()
+        subject.title().to_owned()
     } else {
         rendered.message
     }

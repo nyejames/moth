@@ -1708,6 +1708,37 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
 }
 
 #[test]
+fn const_loop_step_diagnostics_use_a_heading_shared_by_statements_and_templates() {
+    for (reason, title) in [
+        (
+            InvalidTemplateStructureReason::TemplateLoopStepIsZero,
+            "Invalid compile-time loop step",
+        ),
+        (
+            InvalidTemplateStructureReason::TemplateLoopStepNoProgress,
+            "Invalid compile-time loop step",
+        ),
+        (
+            InvalidTemplateStructureReason::TemplateLoopStepNotConst,
+            "Invalid template structure",
+        ),
+    ] {
+        let prepared = PreparedDiagnosticBatch::capture_from_bag(
+            DiagnosticBag::from(templates::invalid_template_structure(reason, None)),
+            StringTable::new(),
+            None,
+            None,
+        );
+        let failure = finish_prepared_batch(prepared, StringTable::new());
+        let html = dev_server::render_compilation_result_html(&failure, Path::new("/tmp"));
+        assert!(
+            html.contains(&format!(r#"<span class="kind">{title}</span>"#)),
+            "wrong heading for {reason:?}: {html}"
+        );
+    }
+}
+
+#[test]
 fn direct_config_import_diagnostic_names_the_config_and_preserves_the_extensionless_alias() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();

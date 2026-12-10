@@ -256,7 +256,7 @@ fn render_diagnostic_card(
     }
     format!(
         r#"<article class="diagnostic"{data_code}><div class="diagnostic-head"><span class="{badge_class}">{severity_visual} {severity_label}</span><span class="kind">{title}</span></div>{body}</article>"#,
-        title = escaped_html_text(descriptor.title),
+        title = escaped_html_text(subject.title()),
     )
 }
 

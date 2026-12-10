@@ -11,6 +11,9 @@ use super::context::{
 };
 use super::payload::RenderedPayload;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::DUPLICATE_DECLARATION;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::{
+    InvalidTemplateStructureCode, InvalidTemplateStructureView,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
@@ -38,6 +41,19 @@ impl<'a> DiagnosticSubject<'a> {
 
     pub(crate) fn descriptor(&self) -> DiagnosticDescriptor {
         self.view.family().descriptor()
+    }
+
+    pub(crate) fn title(&self) -> &'static str {
+        // Both const statement loops and templates use these step diagnostics.
+        match self.view.family_view::<InvalidTemplateStructureView>() {
+            Some(InvalidTemplateStructureView {
+                reason:
+                    InvalidTemplateStructureCode::TemplateLoopStepIsZero
+                    | InvalidTemplateStructureCode::TemplateLoopStepNoProgress,
+                ..
+            }) => "Invalid compile-time loop step",
+            _ => self.descriptor().title,
+        }
     }
 
     /// The primary source position, resolved through the primary site's identity handle.
