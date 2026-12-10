@@ -49,7 +49,8 @@ use crate::compiler_frontend::ast::statements::value_production::types::{
 };
 use crate::compiler_frontend::ast::templates::template::TemplateConstValueKind;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
-    ConstRangeCursor, TemplateBindingValue, const_iteration_index,
+    ConstRangeCursor, ConstRangeOperands, TemplateBindingValue, const_iteration_index,
+    const_range_operand_value,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
     RequiredCallSiteRewriter, TemplateEmission, TirCallExecution, TirSiteInputs,
@@ -692,25 +693,42 @@ impl ConstInterpreter<'_> {
         frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
-        let evaluated_range = self.evaluated_range_spec(range, bindings)?;
-        if self.state.outcome.is_some() {
+        // Evaluate the authored slots before checking the bounds or step. A control
+        // transfer from any slot skips the remaining slots and the loop.
+        let Some(start) = self.evaluate_range_bound(range.start, bindings)? else {
             return Ok(());
-        }
+        };
+        let Some(end) = self.evaluate_range_bound(range.end, bindings)? else {
+            return Ok(());
+        };
+        let step = if let Some(expression) = range.step {
+            let Some(value) = self.evaluate_range_bound(expression, bindings)? else {
+                return Ok(());
+            };
+            Some((expression, value))
+        } else {
+            None
+        };
         let step_span = range
             .step
             .map(|step| self.builder.view(step))
             .transpose()?
             .and_then(|step| step.span())
             .or(span);
-        let cursor = ConstRangeCursor::new_lenient(
-            &evaluated_range,
-            self.builder,
-            self.constants,
-            MAX_LOOP_ITERATIONS,
-            span,
-            step_span,
-        )
-        .map_err(template_error)?;
+        let operand = |expression, value| {
+            let span = self.builder.view(expression)?.span();
+            const_range_operand_value(value, self.constants, span).map_err(template_error)
+        };
+        let operands = ConstRangeOperands {
+            start: operand(range.start, start)?,
+            end: operand(range.end, end)?,
+            step: step
+                .map(|(expression, value)| operand(expression, value))
+                .transpose()?,
+        };
+        let cursor =
+            ConstRangeCursor::for_execution(range, operands, MAX_LOOP_ITERATIONS, span, step_span)
+                .map_err(template_error)?;
         frames.push(
             ExecFrame::Range {
                 cursor,
@@ -975,50 +993,25 @@ impl ConstInterpreter<'_> {
         Ok(())
     }
 
-    /// Evaluate one range bound and replace it with its constant expression.
-    fn evaluated_range_spec(
-        &mut self,
-        range: &RangeLoopSpec,
-        bindings: &mut FrameBindings,
-    ) -> Result<RangeLoopSpec, ConstantFoldError> {
-        Ok(RangeLoopSpec {
-            start: self.evaluate_range_bound(range.start, bindings)?,
-            end: self.evaluate_range_bound(range.end, bindings)?,
-            end_kind: range.end_kind,
-            step: range
-                .step
-                .map(|step| self.evaluate_range_bound(step, bindings))
-                .transpose()?,
-            domain: range.domain,
-            fast_math: range.fast_math,
-        })
-    }
-
     fn evaluate_range_bound(
         &mut self,
         expression: ExprId,
         bindings: &mut FrameBindings,
-    ) -> Result<ExprId, ConstantFoldError> {
-        if self.state.outcome.is_some() {
-            return Ok(expression);
+    ) -> Result<Option<ConstValueId>, ConstantFoldError> {
+        let view = self.builder.view(expression)?;
+        if let ExpressionOperationView::Constant(value) = view.operation() {
+            return Ok(Some(value));
         }
-        let (type_id, span, value_mode) = {
-            let view = self.builder.view(expression)?;
-            if matches!(view.operation(), ExpressionOperationView::Constant(_)) {
-                return Ok(expression);
-            }
-            let type_id = view.success_shape().single().ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::ConstantEvaluation,
-                    "range bound used before its single numeric slot was available",
-                )
-            })?;
-            (type_id, view.span(), view.value_mode())
-        };
-        let Some(value) = self.evaluate_expression(expression, bindings)? else {
-            return Ok(expression);
-        };
-        expression_with_value(self.builder, value.shape, type_id, span, value_mode)
+        if view.success_shape().single().is_none() {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "range bound used before its single numeric slot was available",
+            )
+            .into());
+        }
+        Ok(self
+            .evaluate_expression(expression, bindings)?
+            .map(|value| value.shape))
     }
 
     fn bind_range_iteration(

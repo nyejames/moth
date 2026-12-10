@@ -14,6 +14,97 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::{
     SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
 };
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
+
+#[test]
+fn const_range_reads_a_frame_bound_without_publishing_an_expression() {
+    use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, RangeEndKind, RangeLoopSpec};
+    use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
+    use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
+
+    let mut builder = AstExpressionBuilder::new().expect("builder");
+    let mut constants = ConstValueStore::default();
+    let scalar = FixedScalar::I32;
+    let ty = builtin_type_ids::fixed_scalar(scalar);
+    let [start, end] = [0, 2].map(|value| {
+        builder
+            .fixed_scalar(
+                &mut constants,
+                FixedScalarValue::signed(scalar, value).expect("I32 literal"),
+                None,
+                ValueMode::ImmutableOwned,
+            )
+            .expect("range bound literal")
+            .id()
+    });
+    let path = PathId::try_from_index(1).expect("bound path");
+    let end_ref = builder
+        .reference_with_type_id(
+            path,
+            ty,
+            None,
+            ValueMode::ImmutableOwned,
+            ConstRecordState::RuntimeValue,
+        )
+        .expect("range bound reference")
+        .id();
+    let return_value = |value| ConstInstruction {
+        kind: ConstInstructionKind::Return(vec![value]),
+        span: None,
+    };
+    let executable = returning(
+        Rc::from([
+            ConstInstruction {
+                kind: ConstInstructionKind::Bind {
+                    path,
+                    expression: end,
+                    value_mode: ValueMode::ImmutableOwned,
+                },
+                span: None,
+            },
+            ConstInstruction {
+                kind: ConstInstructionKind::Range {
+                    bindings: Box::new(LoopBindings {
+                        item: None,
+                        index: None,
+                    }),
+                    range: Box::new(RangeLoopSpec {
+                        start,
+                        end: end_ref,
+                        end_kind: RangeEndKind::Exclusive,
+                        step: None,
+                        domain: NumericScalar::Fixed(scalar),
+                        fast_math: false,
+                    }),
+                    body: Rc::from([return_value(end)]),
+                    span: None,
+                },
+                span: None,
+            },
+            return_value(start),
+        ]),
+        &[ty],
+    );
+    let before_rows = builder.len();
+    let mut budget = ExecutionBudget::new(constants.execution_meter());
+    let returned = ConstExecutionServices {
+        builder: &mut builder,
+        constants: &mut constants,
+        executables: &FxHashMap::default(),
+        scope: &empty_module_scope(),
+        string_table: &mut StringTable::new(),
+        types: &TypeEnvironment::default(),
+        path_fork: &PathInternerFork::empty(),
+    }
+    .interpreter(&mut budget, &mut ExecutionState::default())
+    .execute_body(None, &executable, FrameBindings::default())
+    .expect("execute range over a local bound");
+    assert!(matches!(
+        constants.payload(returned[0].shape),
+        Some(ConstValuePayload::FixedScalar(value)) if value.as_i64() == Some(2)
+    ));
+    assert_eq!(builder.len(), before_rows);
+}
 
 #[test]
 fn ordinary_program_const_call_reserves_its_argument_schedule_before_reading_operands() {
