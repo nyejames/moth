@@ -21509,6 +21509,13 @@ contract = "language.functions.const_function_executes_bounded_collection_loop"
 role = "primary"
 
 [[case]]
+id = "const_collection_loop_captured_length_parity"
+path = "const_collection_loop_captured_length_parity"
+tags = ["integration", "functions", "const", "runtime"]
+contract = "language.loops.unstepped_count_only_collection_loop_uses_captured_length"
+role = "primary"
+
+[[case]]
 id = "const_function_loop_control_success"
 path = "const_function_loop_control_success"
 tags = ["integration", "functions", "const", "constant-evaluation"]
