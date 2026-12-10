@@ -21628,6 +21628,13 @@ contract = "language.functions.const_function_float_range_break_skips_no_progres
 role = "primary"
 
 [[case]]
+id = "const_function_empty_range_zero_step_rejected"
+path = "const_function_empty_range_zero_step_rejected"
+tags = ["integration", "functions", "const", "diagnostics"]
+contract = "language.functions.const_function_range_checks_zero_step_before_emptiness"
+role = "primary"
+
+[[case]]
 id = "const_function_deep_call_chain_success"
 path = "const_function_deep_call_chain_success"
 tags = ["integration", "functions", "const", "constant-evaluation"]

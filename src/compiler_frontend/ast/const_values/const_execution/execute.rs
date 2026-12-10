@@ -692,17 +692,23 @@ impl ConstInterpreter<'_> {
         frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
-        let range = self.evaluated_range_spec(range, bindings)?;
+        let evaluated_range = self.evaluated_range_spec(range, bindings)?;
         if self.state.outcome.is_some() {
             return Ok(());
         }
+        let step_span = range
+            .step
+            .map(|step| self.builder.view(step))
+            .transpose()?
+            .and_then(|step| step.span())
+            .or(span);
         let cursor = ConstRangeCursor::new_lenient(
-            &range,
+            &evaluated_range,
             self.builder,
             self.constants,
             MAX_LOOP_ITERATIONS,
             span,
-            None,
+            step_span,
         )
         .map_err(template_error)?;
         frames.push(
