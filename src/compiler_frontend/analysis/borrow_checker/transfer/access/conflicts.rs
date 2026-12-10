@@ -3,261 +3,614 @@
 //! WHAT: classifies when a requested access overlaps an active borrow state.
 //! WHY: transfer logic needs one place to keep borrow-conflict rules deterministic and testable.
 
+#[cfg(test)]
+mod tests;
+
+use super::super::observations::{ObservationBoundary, mutation_checkpoint};
+use super::operand_index::{AccessReservation, ReservationIndex};
+use super::overlap::{
+    AccessFootprint, Overlap, PlaceUse, deep, graph_relation, into_footprint,
+    overlap_with_detachment, reservation_overlap,
+};
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
-use crate::compiler_frontend::analysis::borrow_checker::state::{
-    BorrowState, FunctionLayout, FutureUseKind, RootSet,
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::{
+    CellId, FieldKey, WrapperAge, WrapperId,
+};
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::places::{
+    AddressSet, PlaceResolution,
+};
+use crate::compiler_frontend::analysis::borrow_checker::state::layout::{
+    FunctionLayout, FutureUseKind,
+};
+use crate::compiler_frontend::analysis::borrow_checker::state::roots::RootSet;
+use crate::compiler_frontend::analysis::borrow_checker::state::{BorrowState, Coverage, SmallSet};
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::{
+    AccessCheckContext, BORROW_ACCESS, BorrowTransferContext, MutableAccessPolicy,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::{AccessKind, LocalMode};
 use crate::compiler_frontend::compiler_messages::{
     BorrowAccessKind, DiagnosticPlace, InvalidMutableAccessReason,
 };
-use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
+use crate::compiler_frontend::hir::hir_side_table::{CallOperandStageKind, HirLocalOriginKind};
 use crate::compiler_frontend::hir::ids::BlockId;
+use std::cell::OnceCell;
 
-use super::{
-    AccessCheckContext, AliasExclusivity, BlockTransferStats, BorrowTransferContext,
-    MutableAccessPolicy,
-};
-
-// WHAT: Validates shared-root reads against statement-local and active mutable conflicts.
-// WHY: Shared reads must be blocked when a root they access is mutably active. A read through a
-//      binding that provably derives from the exclusive alias is not a foreign access, so
-//      `active_mutable_alias_for_root` exempts those candidates.
-pub(super) fn check_shared_access(
+pub(super) fn check_access(
     check: &mut AccessCheckContext<'_, '_>,
     roots: &RootSet,
-) -> Result<(), BorrowCheckError> {
-    let preserve_cfg_future_use_activity =
-        preserves_cfg_future_use_activity(check.context, check.layout, check.actor_index_hint);
-    let alias_activity = AliasActivityContext {
-        context: check.context,
-        layout: check.layout,
-        state: check.state,
-        block_id: check.block_id,
-        current_order: check.current_order,
-        preserve_cfg_future_use_activity,
-    };
-    for root_index in roots.iter_ones() {
-        check.stats.conflicts_checked += 1;
-
-        if let Some(existing) = check.tracker.conflict(root_index, AccessKind::Shared) {
-            let place = check
-                .context
-                .diagnostics
-                .local_place(check.layout.local_ids[root_index]);
-            let existing_span = check.tracker.access_span(root_index);
-            return Err(check.context.diagnostics.shared_mutable_conflict(
-                place,
-                borrow_access_kind(existing),
-                BorrowAccessKind::Shared,
-                None,
-                existing_span,
-                check.span,
-            ));
-        }
-
-        if let Some(conflicting_index) =
-            active_mutable_alias_for_root(&alias_activity, root_index, check.actor_index_hint)
-        {
-            let place = check
-                .context
-                .diagnostics
-                .local_place(check.layout.local_ids[root_index]);
-            let conflicting_place = check
-                .context
-                .diagnostics
-                .local_place(check.layout.local_ids[conflicting_index]);
-            return Err(check.context.diagnostics.shared_mutable_conflict(
-                place,
-                BorrowAccessKind::Mutable,
-                BorrowAccessKind::Shared,
-                Some(conflicting_place),
-                None,
-                check.span,
-            ));
-        }
-
-        check
-            .tracker
-            .record(root_index, AccessKind::Shared, check.span);
-    }
-
-    Ok(())
-}
-
-// WHAT: Validates mutable accesses against overlap, mutability, and alias exclusivity.
-// WHY: Mutable access is only valid when the acting root has exclusive active ownership view.
-pub(super) fn check_mutable_access(
-    check: &mut AccessCheckContext<'_, '_>,
-    roots: &RootSet,
+    access: AccessFootprint,
+    source: Option<&PlaceResolution>,
     policy: MutableAccessPolicy,
 ) -> Result<(), BorrowCheckError> {
-    let preserve_cfg_future_use_activity =
-        preserves_cfg_future_use_activity(check.context, check.layout, check.actor_index_hint);
-    let alias_activity = AliasActivityContext {
-        context: check.context,
-        layout: check.layout,
-        state: check.state,
-        block_id: check.block_id,
-        current_order: check.current_order,
-        preserve_cfg_future_use_activity,
-    };
-
-    for root_index in roots.iter_ones() {
-        check.stats.conflicts_checked += 1;
-
-        if let Some(existing) = check.tracker.conflict(root_index, AccessKind::Mutable)
-            && !(policy.allow_prior_shared && existing == AccessKind::Shared)
-        {
-            let place = check
-                .context
-                .diagnostics
-                .local_place(check.layout.local_ids[root_index]);
-            let existing_span = check.tracker.access_span(root_index);
-            if existing == AccessKind::Mutable {
-                return Err(check.context.diagnostics.multiple_mutable_borrows(
-                    place,
-                    None,
-                    existing_span,
-                    check.span,
-                ));
-            }
-
-            return Err(check.context.diagnostics.shared_mutable_conflict(
-                place,
-                borrow_access_kind(existing),
-                BorrowAccessKind::Mutable,
-                None,
-                existing_span,
-                check.span,
-            ));
-        }
-
-        if policy.require_root_mutable && !check.layout.local_mutable[root_index] {
-            let place = check
-                .context
-                .diagnostics
-                .local_place(check.layout.local_ids[root_index]);
-            return Err(check.context.diagnostics.invalid_mutable_access(
-                place,
-                InvalidMutableAccessReason::ImmutablePlace,
-                None,
-                None,
-                check.span,
-            ));
-        }
-
-        let direct_alias_only = policy.alias_exclusivity == AliasExclusivity::Direct;
-        let actor_index = check.actor_index_hint.unwrap_or(root_index);
-        let alias_count = active_alias_count_for_root(
-            &alias_activity,
-            root_index,
-            actor_index,
-            policy.strict_move_exclusivity,
-            direct_alias_only,
+    validate_access(check, &access, source, policy, false)?;
+    if check.state.has_dependency_carriers() {
+        let terminal = matches!(
+            access.usage,
+            PlaceUse::Read
+                | PlaceUse::ReadDiscriminant
+                | PlaceUse::ReadEntries
+                | PlaceUse::WriteEntries
         );
-        if alias_count > 1 {
-            let conflicting_local_index = conflicting_active_local_for_root(
-                &alias_activity,
-                root_index,
-                actor_index,
-                policy.strict_move_exclusivity,
-                direct_alias_only,
-            );
-            let place = check
-                .context
-                .diagnostics
-                .local_place(check.layout.local_ids[actor_index]);
-
-            if !policy.strict_move_exclusivity
-                && conflicting_local_index.is_some_and(|index| {
-                    // CFG lowering may use mutable storage slots for iterable aliases, but the
-                    // alias remains shared access from the source program's perspective.
-                    preserve_cfg_future_use_activity
-                        && has_cfg_future_use_after_linear_expiry(
-                            check.layout,
-                            index,
-                            check.block_id,
-                            check.current_order,
-                        )
-                        && is_shared_alias_conflict(check.context, check.layout, index)
-                })
-            {
-                let conflicting_place = conflicting_local_index.map(|index| {
-                    check
-                        .context
-                        .diagnostics
-                        .local_place(check.layout.local_ids[index])
-                });
-                return Err(check.context.diagnostics.shared_mutable_conflict(
-                    place,
-                    BorrowAccessKind::Shared,
-                    BorrowAccessKind::Mutable,
-                    conflicting_place,
-                    None,
-                    check.span,
-                ));
-            }
-
-            let conflicting_place = conflicting_local_index
-                .map(|index| {
-                    check
-                        .context
-                        .diagnostics
-                        .local_place(check.layout.local_ids[index])
-                })
-                .or(Some(DiagnosticPlace::Unknown));
-            let conflicting_span = conflicting_local_index.and_then(|index| {
-                check
-                    .context
-                    .diagnostics
-                    .local_source_span(check.layout.local_ids[index])
-            });
-            return Err(check.context.diagnostics.invalid_mutable_access(
-                place,
-                InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
-                conflicting_place,
-                conflicting_span,
-                check.span,
-            ));
+        check.stats.observations.tail.observe(
+            check.state,
+            &access,
+            terminal,
+            check.actor_index_hint,
+        );
+        if let Some(checkpoint) = mutation_checkpoint(
+            check.state,
+            &access,
+            check.actor_index_hint,
+            check.span,
+            check.current_order,
+            None,
+        ) {
+            check
+                .stats
+                .observations
+                .split(ObservationBoundary::Checkpoint(checkpoint));
         }
-
-        check
-            .tracker
-            .record(root_index, AccessKind::Mutable, check.span);
     }
-
+    publish_access(check, roots, access);
     Ok(())
 }
 
-// WHAT: Probes whether optional transfer has the same exclusivity proof as mutable access.
-// WHY: A failed optimisation proof must fall back to ordinary borrowing without publishing a
-//      transfer-only source diagnostic or mutating the statement access tracker.
-pub(super) fn probe_mutable_access(
+pub(super) fn validate_call_access(
     check: &AccessCheckContext<'_, '_>,
+    access: &AccessFootprint,
+    source: Option<&PlaceResolution>,
+) -> Result<(), BorrowCheckError> {
+    validate_access(check, access, source, BORROW_ACCESS, true)
+}
+
+/// An optimisation probe may upgrade the report, not the callee's declared access.
+pub(super) fn probe_mutable_access(
+    check: &mut AccessCheckContext<'_, '_>,
     roots: &RootSet,
+    access: &mut AccessFootprint,
+    source: Option<&PlaceResolution>,
     policy: MutableAccessPolicy,
 ) -> Result<bool, BorrowCheckError> {
-    let mut tracker = check.tracker.clone();
-    let mut stats = BlockTransferStats::default();
-    let mut probe = AccessCheckContext {
-        context: check.context,
-        layout: check.layout,
-        state: check.state,
-        block_id: check.block_id,
-        tracker: &mut tracker,
-        location: check.location,
-        span: check.span,
-        stats: &mut stats,
-        actor_index_hint: check.actor_index_hint,
-        current_order: check.current_order,
-    };
-
-    match check_mutable_access(&mut probe, roots, policy) {
-        Ok(()) => Ok(true),
+    let usage = access.usage;
+    access.usage = usage.for_transfer_probe();
+    let result = validate_access(check, access, source, policy, true);
+    access.usage = usage;
+    match result {
+        Ok(()) => {
+            check.tracker.report(roots, AccessKind::Mutable);
+            Ok(true)
+        }
         Err(BorrowCheckError::Diagnostic(_)) => Ok(false),
         Err(error) => Err(error),
     }
+}
+
+pub(super) fn publish_access(
+    check: &mut AccessCheckContext<'_, '_>,
+    roots: &RootSet,
+    footprint: AccessFootprint,
+) -> Option<ReservationIndex> {
+    check.stats.conflicts_checked += 1;
+    check.tracker.report(roots, footprint.usage.kind());
+    if !check.tracker.transient_operand_reads {
+        Some(check.tracker.reserve(AccessReservation {
+            footprint,
+            actor: check.actor_index_hint,
+            span: check.span,
+            operand_order: check.tracker.operand_order,
+            whole_reservation: check.tracker.reserving_whole,
+        }))
+    } else {
+        None
+    }
+}
+
+fn validate_access(
+    check: &AccessCheckContext<'_, '_>,
+    access: &AccessFootprint,
+    source: Option<&PlaceResolution>,
+    policy: MutableAccessPolicy,
+    call_argument: bool,
+) -> Result<(), BorrowCheckError> {
+    if check.context.call_operands.is_none() {
+        return validate_access_in_scope::<false>(check, access, source, policy, call_argument);
+    }
+    validate_access_in_scope::<true>(check, access, source, policy, call_argument)
+}
+
+fn validate_access_in_scope<const SCOPED: bool>(
+    check: &AccessCheckContext<'_, '_>,
+    access: &AccessFootprint,
+    source: Option<&PlaceResolution>,
+    policy: MutableAccessPolicy,
+    call_argument: bool,
+) -> Result<(), BorrowCheckError> {
+    let actor = check.actor_index_hint;
+    let kind = access.usage.kind();
+    let mutable = kind == AccessKind::Mutable;
+    let reserving_whole = check.tracker.reserving_whole;
+    let activity = AliasActivityContext {
+        layout: check.layout,
+        block_id: check.block_id,
+        current_order: check.current_order,
+        preserve_cfg_future_use_activity: preserves_cfg_future_use_activity(
+            check.context,
+            check.layout,
+            actor,
+        ),
+    };
+    let diagnostics = &check.context.diagnostics;
+    let describe = |index: usize| diagnostics.local_place(check.layout.local_ids[index]);
+    let place = || actor.map_or(DiagnosticPlace::Unknown, describe);
+    let reject_mutation = |candidate: usize| {
+        diagnostics.invalid_mutable_access(
+            place(),
+            InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+            Some(describe(candidate)),
+            diagnostics.local_source_span(check.layout.local_ids[candidate]),
+            check.span,
+        )
+    };
+    let old_projection = OnceCell::new();
+    let derivation = source
+        .filter(|_| !policy.strict_move_exclusivity)
+        .map(|place| check.state.binding(place.route.local).derivation());
+
+    let candidate_conflicts = |local, wrapped, mode| {
+        if Some(local) == actor
+            || mode == LocalMode::UNINIT
+            || derivation.is_some_and(|roots| roots.contains(local))
+            || SCOPED
+                && check
+                    .context
+                    .is_scoped_operand_holder(check.layout.local_ids[local])
+        {
+            return false;
+        }
+        let source_alias = wrapped
+            && check.layout.local_mutable[local]
+            && !matches!(diagnostics.local_origin_kind(check.layout.local_ids[local]),
+                Some(kind) if kind != HirLocalOriginKind::User);
+        if (!mutable || reserving_whole) && !source_alias {
+            return false;
+        }
+        let active = is_local_active_for_alias_conflict(
+            &activity,
+            local,
+            wrapped,
+            source_alias,
+            policy.strict_move_exclusivity,
+        ) || source_alias && !mutable && local_alias_never_read(check.layout, local);
+        if !active && (!policy.strict_move_exclusivity || !wrapped) {
+            return false;
+        }
+        let mut resolved = check
+            .state
+            .resolve_place_path(local, &check.layout.local_mutable, []);
+        if !active && !resolved.address.cells().iter().any(|cell| {
+            matches!(cell, CellId::Slot(WrapperId { age: WrapperAge::Current, local: owner }) if *owner != local)
+        })
+        {
+            return false;
+        }
+        let slot = WrapperId::current(local);
+        let owns_slot = !wrapped && resolved.address.definite() == Some(CellId::Slot(slot));
+        let terminal_owner =
+            owns_slot && source.is_some_and(|place| place.names_terminal_slot(slot));
+        if terminal_owner && access.address.definite() == Some(CellId::Slot(slot)) {
+            return false;
+        }
+        let usage = if source_alias {
+            PlaceUse::Mutate { deep: true }
+        } else {
+            PlaceUse::Read
+        };
+        if check.layout.local_has_in_place_mutation_surface[local] {
+            check
+                .state
+                .load_place_content(&mut resolved, &check.layout.local_mutable, false);
+        }
+        if owns_slot
+            && source.and_then(PlaceResolution::projection_owner) == Some(slot)
+            && let Some(content) = &resolved.content
+            && !access.address.cells().is_empty()
+            && access.address.cells().iter().all(|cell| {
+                matches!(cell, CellId::Projected(holder, _) if
+                check.state.alloc_reaches_typed(&content.ids, *holder, true, false))
+            })
+        {
+            // A writer uses this owner's captured cell, not an independent observation.
+            return false;
+        }
+        let holder_route = if !mutable
+            && let Some(actor) = actor
+            && source.is_some_and(|source| {
+                source.route.projected
+                    || source.address.cells().iter().any(|cell| {
+                        matches!(cell, CellId::Slot(slot)
+                            if !slot.is_call_owned() && slot.local == actor)
+                    })
+            }) {
+            resolved
+                .projected_holder_route(actor)
+                .map(|isolated| (actor, isolated))
+        } else {
+            None
+        };
+        let mut candidate = into_footprint(resolved, usage);
+        if terminal_owner {
+            // Exempt this slot alternative only. The owner's content may still observe a
+            // different projected write alternative of a joined destination.
+            candidate.address = AddressSet::from_cells([], Coverage::Complete);
+        }
+        if let Some((actor, isolated)) = holder_route
+            && !holder_routes_separate(check.state, access, &candidate, actor, isolated)
+        {
+            return true;
+        }
+        let detached = access
+            .content
+            .as_ref()
+            .zip(candidate.content.as_ref())
+            .is_some_and(|(a, b)| {
+                actor.is_some_and(|actor| check.state.detached_from(actor, &b.ids))
+                    || check.state.detached_from(local, &a.ids)
+            });
+        if matches!(access.usage, PlaceUse::Replace)
+            && wrapped
+            && access.address.cells().iter().any(|cell| {
+                matches!(
+                    cell,
+                    CellId::Projected(_, FieldKey::Field(_) | FieldKey::Payload { .. })
+                )
+            })
+            && candidate.address.cells().iter().any(|cell| {
+                matches!(
+                    cell,
+                    CellId::Projected(_, FieldKey::Field(_) | FieldKey::Payload { .. })
+                )
+            })
+            && let Some(source) = source
+            && !detached
+        {
+            // A retained field route can observe a shared old child. Replacing the cell
+            // does not write that child or conflict with an independently acquired value.
+            let old = old_projection.get_or_init(|| {
+                let mut old = source.clone();
+                check
+                    .state
+                    .load_place_content(&mut old, &check.layout.local_mutable, false);
+                into_footprint(old, PlaceUse::Read)
+            });
+            if graph_relation(check.state, old, &candidate) != Overlap::No {
+                return true;
+            }
+        }
+        overlap_with_detachment(check.state, access, &candidate, detached) != Overlap::No
+    };
+    let mut conflicting = check.state.wrapper_locals().find(|&local| {
+        if !mutable && !check.layout.local_mutable[local] {
+            return false;
+        }
+        let mode = check.state.binding_mode(local);
+        let alias = mode.contains(LocalMode::ALIAS);
+        (mutable || alias) && candidate_conflicts(local, alias, mode)
+    });
+    if mutable
+        && (access.content.is_some()
+            || access
+                .address
+                .cells()
+                .iter()
+                .any(|cell| matches!(cell, CellId::Projected(..))))
+    {
+        let end = conflicting.unwrap_or(check.layout.local_count());
+        let graph_edges = check.state.has_alloc_edges();
+        let mut origins = SmallSet::Empty;
+        let mut unknown_origin = false;
+        let mut record_origin = |id| match check.state.alloc_origin_local(id) {
+            Some(local) => origins.insert(local),
+            None => unknown_origin = true,
+        };
+        if let Some(content) = &access.content {
+            content.ids.iter().copied().for_each(&mut record_origin);
+            if deep(access) && graph_edges {
+                check
+                    .state
+                    .alloc_writable_closure(&content.ids)
+                    .into_iter()
+                    .for_each(&mut record_origin);
+            }
+        }
+        for &cell in access.address.cells() {
+            if let CellId::Projected(holder, _) = cell {
+                record_origin(holder);
+            }
+        }
+        let matches_plain_origin = |local| {
+            if Some(local) == actor {
+                return false;
+            }
+            let roots = check.state.binding(local).value_roots();
+            if roots.is_empty() {
+                origins.as_slice().contains(&local)
+            } else {
+                graph_edges
+                    || unknown_origin
+                    || origins
+                        .as_slice()
+                        .iter()
+                        .any(|&origin| roots.contains(origin))
+            }
+        };
+        conflicting = (0..end)
+            .find(|&local| {
+                matches_plain_origin(local)
+                    && !check.state.has_wrapped_binding(local)
+                    && candidate_conflicts(local, false, check.state.binding_mode(local))
+            })
+            .or(conflicting);
+        if let Some(local) = check
+            .state
+            .allocation_observer_locals()
+            .filter(|&local| {
+                local < conflicting.unwrap_or(check.layout.local_count())
+                    && !check.state.has_wrapped_binding(local)
+                    && !matches_plain_origin(local)
+                    && candidate_conflicts(local, false, check.state.binding_mode(local))
+            })
+            .min()
+        {
+            conflicting = Some(local);
+        }
+    }
+    if let Some(candidate) = conflicting {
+        if !mutable
+            || (!policy.strict_move_exclusivity
+                && activity.preserve_cfg_future_use_activity
+                && has_cfg_future_use_after_linear_expiry(
+                    check.layout,
+                    candidate,
+                    check.block_id,
+                    check.current_order,
+                )
+                && is_shared_alias_conflict(check.context, check.layout, candidate))
+        {
+            return Err(diagnostics.shared_mutable_conflict(
+                place(),
+                if mutable {
+                    BorrowAccessKind::Shared
+                } else {
+                    BorrowAccessKind::Mutable
+                },
+                borrow_access_kind(kind),
+                Some(describe(candidate)),
+                None,
+                check.span,
+            ));
+        }
+        return Err(reject_mutation(candidate));
+    }
+    if SCOPED && check.state.has_held_call_operands() {
+        validate_held_access(check, access, source, call_argument)?;
+    }
+    if let Some(existing) = check.tracker.conflict(access, |existing| {
+        if check.tracker.operand_order.is_some()
+            && check.tracker.operand_order == existing.operand_order
+        {
+            return false;
+        }
+        let prior = &existing.footprint;
+        let prior_kind = prior.usage.kind();
+        if phases_compatible(
+            kind,
+            reserving_whole,
+            prior_kind,
+            existing.whole_reservation,
+        ) {
+            return false;
+        }
+        !(policy.allow_prior_shared && prior_kind != AccessKind::Mutable)
+            && reservation_overlap(check.state, access, prior, call_argument)
+    }) {
+        let prior = existing.footprint.usage.kind();
+        if mutable && prior == AccessKind::Mutable {
+            return Err(diagnostics.multiple_mutable_borrows(
+                place(),
+                existing.actor.map(describe),
+                existing.span,
+                check.span,
+            ));
+        }
+        return Err(diagnostics.shared_mutable_conflict(
+            place(),
+            borrow_access_kind(prior),
+            borrow_access_kind(kind),
+            existing.actor.map(describe),
+            existing.span,
+            check.span,
+        ));
+    }
+    Ok(())
+}
+
+fn phases_compatible(
+    kind: AccessKind,
+    whole: bool,
+    prior_kind: AccessKind,
+    prior_whole: bool,
+) -> bool {
+    whole && prior_kind != AccessKind::Mutable || prior_whole && kind != AccessKind::Mutable
+}
+
+#[cold]
+fn validate_held_access(
+    check: &AccessCheckContext<'_, '_>,
+    access: &AccessFootprint,
+    source: Option<&PlaceResolution>,
+    call_argument: bool,
+) -> Result<(), BorrowCheckError> {
+    let kind = access.usage.kind();
+    let mutable = kind == AccessKind::Mutable;
+    let actor = check.actor_index_hint;
+    let operand = check.tracker.operand_key;
+    let reserving_whole = check.tracker.reserving_whole;
+    let diagnostics = &check.context.diagnostics;
+    let describe = |index: usize| diagnostics.local_place(check.layout.local_ids[index]);
+    let place = || actor.map_or(DiagnosticPlace::Unknown, describe);
+    let existing = check
+        .state
+        .held_call_operands()
+        .filter(|held| Some(held.key) != operand)
+        .filter(|held| {
+            let Some(prior) = &held.access else {
+                return false;
+            };
+            let prior_kind = prior.usage.kind();
+            let prior_whole = !mutable
+                && check
+                    .context
+                    .call_operands
+                    .and_then(|schedule| schedule.stage_for_slot(held.key))
+                    .is_some_and(|stage| stage.kind == CallOperandStageKind::Whole);
+            if phases_compatible(kind, reserving_whole, prior_kind, prior_whole) {
+                return false;
+            }
+            let same_call = call_argument && operand.is_some_and(|key| key.site == held.key.site);
+            if reservation_overlap(check.state, access, prior, same_call) {
+                return true;
+            }
+            // The tracked pin's binding still carries the typed rebound-holder route.
+            !mutable
+                && prior_kind == AccessKind::Mutable
+                && actor.is_some_and(|actor| {
+                    source.is_some_and(|source| {
+                        source.route.projected
+                            || source.address.cells().iter().any(|cell| {
+                                matches!(cell, CellId::Slot(slot)
+                                    if !slot.is_call_owned() && slot.local == actor)
+                            })
+                    }) && check
+                        .state
+                        .held_call_operand_conflict_wrappers(held.key)
+                        .iter()
+                        .any(|&wrapper| {
+                            check
+                                .context
+                                .is_scoped_operand_holder(check.layout.local_ids[wrapper.local])
+                                && check
+                                    .state
+                                    .resolve_place_wrapper(wrapper, &check.layout.local_mutable)
+                                    .projected_holder_route(actor)
+                                    .is_some_and(|isolated| {
+                                        !holder_routes_separate(
+                                            check.state,
+                                            access,
+                                            prior,
+                                            actor,
+                                            isolated,
+                                        )
+                                    })
+                        })
+                })
+        })
+        .min_by_key(|held| (held.start_order, held.key));
+    let Some(existing) = existing else {
+        return Ok(());
+    };
+    let prior = existing
+        .access
+        .as_ref()
+        .expect("only accesses overlap")
+        .usage
+        .kind();
+    let holder = check
+        .state
+        .held_call_operand_conflict_wrappers(existing.key)
+        .first()
+        .map(|wrapper| wrapper.local)
+        .filter(|&local| {
+            check
+                .context
+                .is_scoped_operand_holder(check.layout.local_ids[local])
+        })
+        .or(existing.actor)
+        .map(describe);
+    let same_site = operand.is_some_and(|current| current.site == existing.key.site);
+    Err(if !mutable || same_site && prior == AccessKind::Shared {
+        diagnostics.shared_mutable_conflict(
+            place(),
+            borrow_access_kind(prior),
+            borrow_access_kind(kind),
+            holder,
+            existing.issue,
+            check.span,
+        )
+    } else if same_site {
+        diagnostics.multiple_mutable_borrows(place(), holder, existing.issue, check.span)
+    } else {
+        diagnostics.invalid_mutable_access(
+            place(),
+            InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+            holder,
+            existing.issue,
+            check.span,
+        )
+    })
+}
+
+/// A read through the recorded holder occurrence is conservative across a rebind unless
+/// both the old capture and the new holder prove independent slot ownership.
+fn holder_routes_separate(
+    state: &BorrowState,
+    read: &AccessFootprint,
+    writer: &AccessFootprint,
+    actor: usize,
+    isolated: bool,
+) -> bool {
+    let [CellId::Projected(holder, _)] = read.address.cells() else {
+        return false;
+    };
+    if !state.alloc_singular(*holder)
+        || read.address.coverage != Coverage::Complete
+        || writer.address.coverage != Coverage::Complete
+    {
+        return false;
+    }
+    let siblings = writer
+        .address
+        .cells()
+        .iter()
+        .all(|cell| matches!(cell, CellId::Projected(other, _) if holder == other));
+    siblings
+        || isolated
+            && state.alloc_origin_local(*holder) == Some(actor)
+            && !state.has_layer_binding(actor)
+            && writer
+                .address
+                .cells()
+                .iter()
+                .all(|cell| matches!(cell, CellId::Projected(other, _) if holder != other))
 }
 
 fn borrow_access_kind(access: AccessKind) -> BorrowAccessKind {
@@ -268,321 +621,57 @@ fn borrow_access_kind(access: AccessKind) -> BorrowAccessKind {
 }
 
 struct AliasActivityContext<'a> {
-    context: &'a BorrowTransferContext<'a>,
     layout: &'a FunctionLayout,
-    state: &'a BorrowState,
     block_id: BlockId,
     current_order: i32,
     preserve_cfg_future_use_activity: bool,
 }
 
-/// Whether the acting binding writes through `root_index` as an alias.
-///
-/// WHY: the actor's referent cells, not its value provenance, say which cell it mutates. A
-/// provenance root is an allocation the actor observes, not the cell it writes through.
-fn actor_aliases_root(
-    activity: &AliasActivityContext<'_>,
-    actor_index: usize,
-    root_index: usize,
-) -> bool {
-    let actor_state = activity.state.local_state(actor_index);
-    actor_index != root_index
-        && actor_state.is_alias_only()
-        && (actor_state.direct_alias_roots.contains(root_index)
-            || actor_state.write_target_roots.contains(root_index))
-}
-
-fn active_alias_count_for_root(
-    activity: &AliasActivityContext<'_>,
-    root_index: usize,
-    actor_index: usize,
-    strict_move_exclusivity: bool,
-    direct_alias_only: bool,
-) -> u32 {
-    let mut count = 0u32;
-    let actor_is_alias_for_root = actor_aliases_root(activity, actor_index, root_index);
-
-    for candidate_index in 0..activity.layout.local_count() {
-        if actor_is_alias_for_root && candidate_index == root_index {
-            continue;
-        }
-
-        // A definite slot whose value carries provenance omits its own cell from
-        // `effective_roots`. The acting slot still holds the written cell, so count it
-        // explicitly; otherwise one real alias would look like the only participant.
-        if candidate_index == actor_index && candidate_index == root_index {
-            count += 1;
-            continue;
-        }
-
-        if !candidate_contains_root(activity, candidate_index, root_index) {
-            continue;
-        }
-
-        if candidate_index == actor_index {
-            count += 1;
-            continue;
-        }
-
-        if !alias_observes_cell_write(activity, root_index, candidate_index, direct_alias_only) {
-            continue;
-        }
-
-        if !is_local_active_for_alias_conflict(
-            activity,
-            root_index,
-            candidate_index,
-            strict_move_exclusivity,
-        ) {
-            continue;
-        }
-
-        count += 1;
-    }
-
-    count
-}
-
-fn active_mutable_alias_for_root(
-    activity: &AliasActivityContext<'_>,
-    root_index: usize,
-    actor_index_hint: Option<usize>,
-) -> Option<usize> {
-    for candidate_index in 0..activity.layout.local_count() {
-        if Some(candidate_index) == actor_index_hint {
-            continue;
-        }
-
-        if !activity.layout.local_mutable[candidate_index] {
-            continue;
-        }
-
-        // Pure filters, so their order does not change which candidate is found. The bit tests
-        // run first: the diagnostics lookup and the liveness check cost more, and this scan
-        // visits every local on every mutable access.
-        let candidate_state = activity.state.local_state(candidate_index);
-        if !candidate_state.mode.contains(LocalMode::ALIAS) || !candidate_state.has_alias_roots() {
-            continue;
-        }
-
-        if !candidate_contains_root(activity, candidate_index, root_index) {
-            continue;
-        }
-
-        // A read through a binding that provably derives from this exclusive alias is the same
-        // access path, not a foreign one. The derivation set is a must fact, so a may-join does
-        // not exempt a candidate that only some incoming paths derived from.
-        if actor_index_hint.is_some_and(|reader| {
-            activity
-                .state
-                .local_state(reader)
-                .derived_from_roots
-                .contains(candidate_index)
-        }) {
-            continue;
-        }
-
-        if matches!(
-            activity.context
-                .diagnostics
-                .local_origin_kind(activity.layout.local_ids[candidate_index]),
-            Some(kind) if kind != HirLocalOriginKind::User
-        ) {
-            continue;
-        }
-
-        if !is_local_active_for_alias_conflict(activity, root_index, candidate_index, false)
-            && !local_alias_never_read(activity.layout, activity.state, candidate_index)
-        {
-            continue;
-        }
-
-        return Some(candidate_index);
-    }
-
-    None
-}
-
-fn conflicting_active_local_for_root(
-    activity: &AliasActivityContext<'_>,
-    root_index: usize,
-    actor_index: usize,
-    strict_move_exclusivity: bool,
-    direct_alias_only: bool,
-) -> Option<usize> {
-    let actor_is_alias_for_root = actor_aliases_root(activity, actor_index, root_index);
-
-    for candidate_index in 0..activity.layout.local_count() {
-        if actor_is_alias_for_root && candidate_index == root_index {
-            continue;
-        }
-
-        if candidate_index == actor_index {
-            continue;
-        }
-
-        // Membership is a bit test; the liveness check does several layout and diagnostics
-        // lookups per candidate. Both are pure filters, so testing membership first saves work
-        // without changing which candidate is found.
-        if !candidate_contains_root(activity, candidate_index, root_index) {
-            continue;
-        }
-
-        if !alias_observes_cell_write(activity, root_index, candidate_index, direct_alias_only) {
-            continue;
-        }
-
-        if !is_local_active_for_alias_conflict(
-            activity,
-            root_index,
-            candidate_index,
-            strict_move_exclusivity,
-        ) {
-            continue;
-        }
-
-        return Some(candidate_index);
-    }
-
-    None
-}
-
-// WHAT: Whether a candidate observes or writes the root's cell or allocation, for alias scans.
-// WHY: direct aliases of a value-backed slot keep the cell in `direct_alias_roots` while their
-//      value provenance names only older allocation roots; an alias of a projection keeps only a
-//      write target. Every form participates.
-fn candidate_contains_root(
-    activity: &AliasActivityContext<'_>,
-    candidate_index: usize,
-    root_index: usize,
-) -> bool {
-    let candidate = activity.state.local_state(candidate_index);
-    activity
-        .state
-        .effective_root_contains(candidate_index, root_index)
-        || candidate.direct_alias_roots.contains(root_index)
-        || candidate.write_target_roots.contains(root_index)
-}
-
-// WHAT: Decides whether a candidate alias observes a write to the root of this binding cell.
-// WHY: a definite-slot rebinding to a fresh value replaces the slot's value provenance. Only an
-// alias of the cell itself (a direct source alias) sees that replacement, while a slot-backed
-// value alias keeps pointing at the older allocation. An alias of a projection writes the base
-// cell but observes the field value, so it is not a direct observer either.
-fn alias_observes_cell_write(
-    activity: &AliasActivityContext<'_>,
-    root_index: usize,
-    candidate_index: usize,
-    direct_alias_only: bool,
-) -> bool {
-    !direct_alias_only
-        || activity
-            .state
-            .local_state(candidate_index)
-            .direct_alias_roots
-            .contains(root_index)
-}
-
-// WHAT: Determines whether a candidate alias can still participate in exclusivity conflicts.
-// WHY: Expired alias views should stop blocking mutable access unless strict move rules apply.
 fn is_local_active_for_alias_conflict(
     activity: &AliasActivityContext<'_>,
-    root_index: usize,
-    local_index: usize,
-    strict_move_exclusivity: bool,
+    local: usize,
+    wrapped: bool,
+    source_alias: bool,
+    strict: bool,
 ) -> bool {
-    let local_state = activity.state.local_state(local_index);
-
-    // Slot-backed holders, including a root-only transport slot with no value_roots, do not
-    // write through their own binding cell. Their linear last-use can include a mutually
-    // exclusive handler, so decide activity from this CFG point even when a compiler-temp actor
-    // uses linear expiry for source-binding aliases.
-    if !strict_move_exclusivity && !local_state.mode.contains(LocalMode::ALIAS) {
+    if !strict && !wrapped {
         return activity.layout.future_use_kind(
             activity.block_id,
-            local_index,
+            local,
             activity.current_order - 1,
         ) != FutureUseKind::None;
     }
-
-    let last_use = activity.layout.local_last_use_order[local_index];
-    if last_use >= 0 {
-        // Traversal ordinals are ordered within a block, not across CFG paths. A handler
-        // visited after its merge cannot prolong a dead alias. Include the current statement:
-        // a holder read there still excludes a simultaneous shared read through its source.
-        if !activity
-            .layout
-            .local_is_expired(local_index, activity.current_order)
-        {
-            if !local_state.has_alias_roots() || !activity.preserve_cfg_future_use_activity {
-                return true;
-            }
-
-            if activity.layout.future_use_kind(
+    let mutable = activity.layout.local_mutable[local];
+    if activity.layout.local_last_use_order[local] < 0 {
+        return mutable;
+    }
+    if !activity
+        .layout
+        .local_is_expired(local, activity.current_order)
+        && (!activity.preserve_cfg_future_use_activity
+            || activity.layout.future_use_kind(
                 activity.block_id,
-                local_index,
+                local,
                 activity.current_order - 1,
-            ) != FutureUseKind::None
-            {
-                return true;
-            }
-        }
-
-        if !local_state.has_alias_roots() {
-            return false;
-        }
-
-        // A source alias-view assignment writes through its existing referent. Read
-        // liveness treats a local assignment as a slot kill, so consult reachable
-        // assignments separately without weakening slot rebinding or optional transfers.
-        let source_mutable_alias = activity.layout.local_mutable[local_index]
-            && local_state.mode.contains(LocalMode::ALIAS)
-            && !matches!(
-                activity
-                    .context
-                    .diagnostics
-                    .local_origin_kind(activity.layout.local_ids[local_index]),
-                Some(kind) if kind != HirLocalOriginKind::User
-            );
-        if activity.preserve_cfg_future_use_activity
-            && source_mutable_alias
+            ) != FutureUseKind::None)
+    {
+        return true;
+    }
+    if activity.preserve_cfg_future_use_activity
+        && ((source_alias
             && activity
                 .layout
-                .local_has_future_assignment(activity.block_id, local_index)
-        {
-            return true;
-        }
-
-        if activity.preserve_cfg_future_use_activity
-            && has_cfg_future_use_after_linear_expiry(
+                .local_has_future_assignment(activity.block_id, local))
+            || has_cfg_future_use_after_linear_expiry(
                 activity.layout,
-                local_index,
+                local,
                 activity.block_id,
                 activity.current_order,
-            )
-        {
-            return true;
-        }
-
-        if strict_move_exclusivity {
-            return local_state.direct_alias_roots.contains(root_index)
-                || activity.layout.local_mutable[local_index];
-        }
-
-        return false;
+            ))
+    {
+        return true;
     }
-
-    if !local_state.has_alias_roots() {
-        return false;
-    }
-
-    if strict_move_exclusivity {
-        return local_state.direct_alias_roots.contains(root_index)
-            || activity.layout.local_mutable[local_index];
-    }
-
-    // Unused mutable aliases remain active until the end of the scope.
-    activity.layout.local_mutable[local_index]
+    strict && mutable
 }
 
 // WHAT: Limits CFG future-use retention to source-semantic access actors.
@@ -630,16 +719,7 @@ fn is_shared_alias_conflict(
         )
 }
 
-fn local_alias_never_read(
-    layout: &FunctionLayout,
-    state: &BorrowState,
-    local_index: usize,
-) -> bool {
-    let local_state = state.local_state(local_index);
-    if !local_state.has_alias_roots() {
-        return false;
-    }
-
+fn local_alias_never_read(layout: &FunctionLayout, local_index: usize) -> bool {
     let first_write = layout.local_first_write_order[local_index];
     let last_use = layout.local_last_use_order[local_index];
     first_write >= 0 && first_write == last_use

@@ -4,7 +4,7 @@
 //! `content #String` constant with compact directive and body-range facts.
 use super::prepare_moth_template_file;
 use crate::builder_surface::PackageOrigin;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::builder_surface::{SourceFileKind, SourceFileKindRegistry, SourcePackageRegistry};
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::{
@@ -383,7 +383,7 @@ fn ast_from_moth_template_source(source: &str) -> (Ast, StringTable, PathInterne
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &SourceProviderDependencySet::default(),
         Some(&project_path_resolver),
         &source_files,
@@ -453,6 +453,7 @@ fn empty_core_prelude_interface(package_prefix: &str) -> PublicSemanticInterface
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -537,6 +538,7 @@ fn constant_core_prelude_interface(
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -1077,7 +1079,7 @@ css_private #= "private"
         let headers = bind_module_headers(
             prepared_syntax,
             &external_package_registry,
-            &ExternalImportResolutionTable::default(),
+            ExternalImportSourceResolutions::default(),
             source_provider_dependencies,
             Some(&self.project_path_resolver),
             &self.source_files,
@@ -2049,6 +2051,7 @@ fn cross_package_constant_reexport_does_not_enter_the_flat_prelude() {
         declarations: vec![reexported_declaration],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     css_interface
         .validate_for_publication()
@@ -2124,6 +2127,7 @@ fn same_package_constant_reexport_enters_the_flat_prelude() {
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     css_interface
         .validate_for_publication()
@@ -2513,7 +2517,7 @@ fn moth_template_folded_output_matches_authored_markdown_template() {
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &SourceProviderDependencySet::default(),
         Some(&project_path_resolver),
         &crate::compiler_frontend::source::SourceDatabase::empty(),

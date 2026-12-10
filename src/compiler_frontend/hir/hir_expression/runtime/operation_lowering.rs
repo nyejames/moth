@@ -7,7 +7,6 @@
 //!      while the walk stays iterative. Child views stay bound to the AST owner, and shared
 //!      semantic nodes are not memoised.
 
-use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
     ResolvedNumericOperation, ResolvedOperation, ResolvedOperationKind,
 };
@@ -18,6 +17,7 @@ use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
 use crate::compiler_frontend::hir::ids::HirValueId;
 use crate::compiler_frontend::hir::numeric::{HirNumericOp, HirNumericOperands};
+use crate::compiler_frontend::hir::operators::HirUnaryOp;
 use crate::compiler_frontend::source::SourceSpan;
 
 impl<'a> HirBuilder<'a> {
@@ -154,11 +154,10 @@ impl<'a> HirBuilder<'a> {
         span: &Option<SourceSpan>,
     ) -> Result<HirValueId, HirConstructionFailure> {
         let region = self.current_region_or_error()?;
-        let operation = self.lower_unary_op(&Operator::Not)?;
         self.make_expression(
             span,
             HirExpressionKind::UnaryOp {
-                op: operation,
+                op: HirUnaryOp::Not,
                 operand,
             },
             expression.value_type_id()?,

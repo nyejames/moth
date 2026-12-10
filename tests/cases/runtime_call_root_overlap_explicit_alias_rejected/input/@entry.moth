@@ -1,0 +1,17 @@
+Leaf = |item I32|
+Holder = |inner Leaf|
+
+replace |holder ~Holder| -> I32:
+    ~holder = Holder(Leaf(9))
+    return 0
+;
+
+observe |target ~Holder, number I32| -> I32:
+    return target.inner.item + number
+;
+
+holder ~= Holder(Leaf(2))
+pinned ~= holder
+number = replace(~holder)
+result = observe(~pinned, number)
+~[:[result]]

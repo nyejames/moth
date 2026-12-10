@@ -43,8 +43,13 @@ pub enum ResolvedRequest {
 ///
 /// The HTTP handler passes freshly captured output bytes for each response, so authored content
 /// that happens to contain `DEV_CLIENT_MARKER` is not evidence of an earlier injection.
-pub fn inject_dev_client(html: &str, origin: &str, build_version: u64, entry: &str) -> String {
-    let snippet = dev_client_snippet(origin, build_version, Some(entry));
+pub fn inject_dev_client(
+    html: &str,
+    origin: &str,
+    build_version: u64,
+    entry: Option<&str>,
+) -> String {
+    let snippet = dev_client_snippet(origin, build_version, entry);
     let lowercase_html = html.to_ascii_lowercase();
     // Install at the start of the generated head, before even head-local classic scripts.
     // This also avoids mistaking commented-out script tags in authored head content for code.
@@ -232,11 +237,7 @@ fn hex_digit_value(byte: u8) -> Option<u8> {
     }
 }
 
-/// Resolve a request using the effective HTML routing policy from the latest successful build.
-///
-/// WHAT: decodes the raw site-local request path once, applies strict path sanitization, exact-file
-/// asset lookup, and page canonicalization.
-/// WHY: page routes and assets must remain separate so canonical redirects never affect assets.
+/// Test routing against files on disk.
 #[cfg(test)]
 pub fn resolve_request(
     request_path: &str,
@@ -255,6 +256,13 @@ pub fn resolve_request(
     )
 }
 
+/// Resolve a request using the effective HTML routing policy from the latest successful build.
+///
+/// WHAT: decodes the raw site-local request path once, applies strict path sanitization, exact-file
+/// asset lookup, and page canonicalization.
+/// WHY: page routes and assets must remain separate so canonical redirects never affect assets.
+/// Production callers must answer `file_exists` from the published artifact snapshot so routing
+/// and response bytes use the same generation.
 pub(crate) fn resolve_request_with_file_exists(
     request_path: &str,
     request_query: Option<&str>,

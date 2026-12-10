@@ -1,0 +1,23 @@
+map_probe || -> I32:
+    receiver ~{String = I32} = {"k" = 7}
+    value = receiver.get("k") catch:
+        return 0
+    ;
+    seen = value + 1
+    removed = ~receiver.remove("k") catch:
+        return 0
+    ;
+    return seen + removed
+;
+collection_probe || -> I32:
+    receiver ~= {7, 8}
+    value = receiver.get(0) catch:
+        return 0
+    ;
+    seen = value + 1
+    removed = ~receiver.remove(0) catch:
+        return 0
+    ;
+    return seen + removed
+;
+~[:[map_probe()]/[collection_probe()]]

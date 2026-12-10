@@ -5,14 +5,12 @@
 //! planning. It does not classify complete template views, slots or insert overlays.
 
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use rustc_hash::FxHashMap;
 use std::collections::HashSet;
 
 use crate::compiler_frontend::ast::const_eval::registered_external_const_eval_op;
-use crate::compiler_frontend::ast::const_values::const_execution::ConstFunctionExecutable;
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, CallView, ExpressionOperationView, ExpressionView, ResolvedCallableTarget,
+    AstExpressionBuilder, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::TemplateConstValueKind;
@@ -161,18 +159,31 @@ pub(crate) fn effective_loop_header_for_view(
 
 /// Classifies operation views without reconstructing an expression tree. All
 /// children are checked even when an earlier child is runtime-dependent.
+/// A source const call may take a named const record that the call evaluator
+/// will resolve. This does not make record references directly renderable.
 pub(crate) fn classify_expression_const_evaluable_with_nested_template(
     expression: ExpressionView<'_>,
     loop_binding_paths: &[PathId],
     external_package_registry: Option<&ExternalPackageRegistry>,
-    prepared_const_executables: Option<&FxHashMap<PathId, ConstFunctionExecutable>>,
+    source_call_evaluable: &impl Fn(PathId) -> bool,
+    source_constant_operand: &impl Fn(PathId) -> bool,
+    inside_source_call: bool,
     nested_template: &mut impl FnMut(TemplateTirReference, &[PathId]) -> Result<bool, TemplateError>,
 ) -> Result<bool, TemplateError> {
     use ExpressionOperationView as V;
-    match expression.operation() {
-        V::Constant(_) => Ok(true),
-        V::Reference(path) => Ok(loop_binding_paths.contains(&path)),
-        V::Template(template) => nested_template(template.tir_reference, loop_binding_paths),
+    let operation = expression.operation();
+    let source_call = operation
+        .source_const_call()
+        .is_some_and(|call| source_call_evaluable(call.path));
+    match operation {
+        V::Constant(_) => return Ok(true),
+        V::Reference(path) => {
+            return Ok(loop_binding_paths.contains(&path)
+                || (inside_source_call && source_constant_operand(path)));
+        }
+        V::Template(template) => {
+            return nested_template(template.tir_reference, loop_binding_paths);
+        }
         V::FieldAccess { .. }
         | V::Coerce { .. }
         | V::NumericUnary { .. }
@@ -183,73 +194,34 @@ pub(crate) fn classify_expression_const_evaluable_with_nested_template(
         | V::Struct { .. }
         | V::Choice { .. }
         | V::Collection(_)
-        | V::Range { .. } => {
-            let mut evaluable = true;
-            let mut result = Ok(());
-            expression.visit_children(|child| {
-                if result.is_ok() {
-                    match classify_expression_const_evaluable_with_nested_template(
-                        child,
-                        loop_binding_paths,
-                        external_package_registry,
-                        prepared_const_executables,
-                        nested_template,
-                    ) {
-                        Ok(value) => evaluable &= value,
-                        Err(error) => result = Err(error),
-                    }
-                }
-            });
-            result?;
-            Ok(evaluable)
-        }
-        V::Call(call)
+        | V::Range { .. } => {}
+        _ if source_call => {}
+        V::Call(_)
             if registered_external_const_eval_op(expression, external_package_registry)
-                .is_some()
-                || call_targets_prepared_const(call, prepared_const_executables) =>
-        {
-            let mut evaluable = true;
-            let mut result = Ok(());
-            expression.visit_children(|child| {
-                if result.is_ok() {
-                    match classify_expression_const_evaluable_with_nested_template(
-                        child,
-                        loop_binding_paths,
-                        external_package_registry,
-                        prepared_const_executables,
-                        nested_template,
-                    ) {
-                        Ok(value) => evaluable &= value,
-                        Err(error) => result = Err(error),
-                    }
-                }
-            });
-            result?;
-            Ok(evaluable)
-        }
-        _ => Ok(false),
+                .is_some() => {}
+        _ => return Ok(false),
     }
-}
 
-/// Whether this call resolves to a const executable that preparation already installed.
-///
-/// WHAT: a source const call is evaluable here only when its callee's executable exists.
-/// WHY: `ResolvedCall.evaluation == Const` is not enough. A const body may name a helper that the
-///      dependency order has not prepared yet, and structural contribution planning owns no
-///      executables at all. Folding such a call cannot run, so classifying it as evaluable would
-///      turn a deferred call in an inactive branch into a hard failure.
-fn call_targets_prepared_const(
-    call: CallView<'_>,
-    prepared_const_executables: Option<&FxHashMap<PathId, ConstFunctionExecutable>>,
-) -> bool {
-    let Some(executables) = prepared_const_executables else {
-        return false;
-    };
-    let ResolvedCallableTarget::Function(path) = call.metadata().target else {
-        return false;
-    };
-    // The map holds const callables only, so membership is also the call's evaluation fact.
-    executables.contains_key(&path)
+    let mut evaluable = true;
+    let mut result = Ok(());
+    expression.visit_children(|child| {
+        if result.is_ok() {
+            match classify_expression_const_evaluable_with_nested_template(
+                child,
+                loop_binding_paths,
+                external_package_registry,
+                source_call_evaluable,
+                source_constant_operand,
+                inside_source_call || source_call,
+                nested_template,
+            ) {
+                Ok(value) => evaluable &= value,
+                Err(error) => result = Err(error),
+            }
+        }
+    });
+    result?;
+    Ok(evaluable)
 }
 
 pub(crate) fn tir_node_is_const_evaluable_value(
@@ -307,7 +279,8 @@ impl StructuralConstness<'_> {
             }
             TemplateIrNodeKind::Text { .. }
             | TemplateIrNodeKind::Slot { .. }
-            | TemplateIrNodeKind::AggregateOutput => Ok(true),
+            | TemplateIrNodeKind::AggregateOutput
+            | TemplateIrNodeKind::Provenance(_) => Ok(true),
             TemplateIrNodeKind::DynamicExpression { expression, .. } => {
                 let expression = self.expressions.view(*expression)?;
                 if standalone {
@@ -400,7 +373,9 @@ impl StructuralConstness<'_> {
             expression,
             bindings,
             self.external_package_registry,
-            None,
+            &|_| false,
+            &|_| false,
+            false,
             &mut |reference: TemplateTirReference, nested_bindings: &[PathId]| {
                 if reference.context != TemplateViewContext::default() {
                     return Ok(false);

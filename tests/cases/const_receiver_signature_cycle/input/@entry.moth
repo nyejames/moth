@@ -1,0 +1,7 @@
+Point = |x I32|
+
+size #I32 = Point(2).length({})
+
+length #|this Point, xs {size I32}| -> I32:
+    return this.x
+;

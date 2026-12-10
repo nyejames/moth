@@ -1,0 +1,14 @@
+Pair = |left I32, right I32|
+
+observe |target I32, number I32| -> I32:
+    return target + number
+;
+
+replace_then_fail |target ~I32| -> I32, Error!:
+    ~target = 9
+    return! Error("later")
+;
+
+pair ~= Pair(2, 4)
+value = observe(pair.left, replace_then_fail(~pair.left)) catch then 0
+~[:[value],[pair.left]]

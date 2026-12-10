@@ -63,7 +63,7 @@ pub(crate) struct JsEmitter<'hir> {
     pub(crate) function_name_by_id: HashMap<FunctionId, String>,
     pub(crate) local_name_by_id: HashMap<LocalId, String>,
     pub(crate) field_name_by_id: HashMap<FieldId, String>,
-    pub(crate) current_function: Option<FunctionId>,
+    pub(crate) current_function: Option<&'hir HirFunction>,
     pub(crate) used_identifiers: HashSet<String>,
     pub(crate) temp_counter: usize,
     /// Set of external function IDs referenced while lowering emitted JS functions.
@@ -200,7 +200,7 @@ impl<'hir> JsEmitter<'hir> {
                 self.indent += 1;
                 self.emit_line("var moth_error = moth_result.value;");
                 self.emit_line(
-                    "globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error), moth_error.__moth_location ?? null);",
+                    "globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error));",
                 );
                 self.indent -= 1;
                 self.emit_line("}");
@@ -450,7 +450,8 @@ impl<'hir> JsEmitter<'hir> {
                     || self.expression_uses_maps(*step)
                     || self.expression_uses_maps(*end)
             }
-            HirStatementKind::LoopStepFailure { .. } => false,
+            HirStatementKind::LoopStepFailure { .. }
+            | HirStatementKind::ReserveCallOperand { .. } => false,
         }
     }
 
@@ -656,7 +657,7 @@ fn collect_statement_cast_policies(
             collect_expression_cast_policies(hir, *step, policies);
             collect_expression_cast_policies(hir, *end, policies);
         }
-        HirStatementKind::LoopStepFailure { .. } => {}
+        HirStatementKind::LoopStepFailure { .. } | HirStatementKind::ReserveCallOperand { .. } => {}
     }
 }
 

@@ -1,8 +1,8 @@
 //! Install the internal failure lane for inferred-failure private functions.
 //!
-//! After summary convergence, inferred private failures use native success and error
-//! edges. Installation preserves success slots and producer identities, routes catches
-//! and prunes unreachable handlers before final validation and analysis refresh.
+//! After failure inference, private functions use native success and error edges. Installation
+//! preserves success slots and producer identities, routes catches and prunes unreachable
+//! handlers before allocation convergence and final borrow validation.
 
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use std::collections::VecDeque;
@@ -10,14 +10,12 @@ use std::collections::VecDeque;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
-use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::datatypes::numeric_operators::numeric_failure_codes;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalPackageRegistry};
 use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
@@ -30,8 +28,7 @@ use crate::compiler_frontend::hir::hir_side_table::{HirLocalOriginKind, HirLocat
 use crate::compiler_frontend::hir::ids::{
     BlockId, FunctionId, HirNodeId, HirValueId, LocalId, RegionId,
 };
-use crate::compiler_frontend::hir::module::HirModule;
-use crate::compiler_frontend::hir::numeric::NumericFailureMode;
+use crate::compiler_frontend::hir::module::{BlockIdRemap, HirModule};
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{
     HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
@@ -43,25 +40,44 @@ use crate::compiler_frontend::hir::utils::{collect_structural_blocks, terminator
 use crate::compiler_frontend::hir::validation::validate_hir_module;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 
-/// Whether lane installation rewrote the HIR it was given.
+/// Transfer-input changes and the block-layout/link handoff for final convergence.
 ///
-/// WHY: borrow analysis and validation of unchanged HIR would only reproduce the convergence
-///      results, so the caller re-runs them only after a rewrite. Most generated sidecars and
-///      fully proven bodies have no escaping private failure and stay unchanged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PrivateFailureLaneInstallation {
-    Unchanged,
-    Rewritten,
+/// Block sites use the pre-compaction IDs (including any blocks created during installation).
+/// Function IDs and producer node IDs survive compaction.
+#[derive(Debug, Default)]
+pub(in crate::compiler_frontend) struct PrivateFailureLaneReceipt {
+    pub(in crate::compiler_frontend) outcome_changes: FxHashSet<FunctionId>,
+    pub(in crate::compiler_frontend) producer_splits: FxHashSet<(FunctionId, HirNodeId)>,
+    /// Handlers newly reachable in the structural HIR CFG, not proved executable by transfer.
+    pub(in crate::compiler_frontend) newly_executable_handlers: FxHashSet<(FunctionId, BlockId)>,
+    pub(in crate::compiler_frontend) implicit_failure_retargets: FxHashSet<(FunctionId, BlockId)>,
+    pub(in crate::compiler_frontend) block_remap: BlockIdRemap,
+    /// Existing block-indexed link facts may be stale even with no changed transfer inputs.
+    /// Retain the caller's old topology before refreshing: invalidation uses both edge sets.
+    pub(in crate::compiler_frontend) link_facts_need_refresh: bool,
+}
+
+impl PrivateFailureLaneReceipt {
+    pub(in crate::compiler_frontend) fn changed_functions(
+        &self,
+    ) -> impl Iterator<Item = FunctionId> + '_ {
+        self.outcome_changes
+            .iter()
+            .copied()
+            .chain(self.producer_splits.iter().map(|&(id, _)| id))
+            .chain(self.newly_executable_handlers.iter().map(|&(id, _)| id))
+            .chain(self.implicit_failure_retargets.iter().map(|&(id, _)| id))
+    }
 }
 
 /// Give escaping private functions one internal builtin-`Error` lane and make
 /// every call to such a function branch before its success value is used.
-pub(crate) fn install_private_failure_lanes(
+pub(in crate::compiler_frontend) fn install_private_failure_lanes(
     hir: &mut HirModule,
     report: &BorrowCheckReport,
     type_environment: &mut TypeEnvironment,
     external_packages: &ExternalPackageRegistry,
-) -> Result<PrivateFailureLaneInstallation, HirConstructionFailure> {
+) -> Result<PrivateFailureLaneReceipt, HirConstructionFailure> {
     let lane_functions = private_lane_functions(hir, report)?;
     let builtin_error = type_environment.type_id_for_canonical_identity(
         &CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error),
@@ -74,39 +90,43 @@ pub(crate) fn install_private_failure_lanes(
         .iter()
         .map(|record| (record.statement, record.handler))
         .collect::<FxHashMap<_, _>>();
-    // Draining records, installing return lanes and pruning handlers all change the HIR.
-    let mut rewritten =
-        !records.is_empty() || !handler_records.is_empty() || !lane_functions.is_empty();
-    {
-        let mut installer = LaneInstaller {
-            hir,
-            report,
-            lane_functions,
-            builtin_error,
-            catch_handlers,
-            local_types: FxHashMap::default(),
-            next_local: 0,
-            next_node: 0,
-        };
-        installer.assert_records_reference_live_calls(&records)?;
-        installer.prepare_ids()?;
-        installer.install_return_lanes()?;
-        rewritten |= installer.rewrite_bodies()?;
-        installer.retarget_implicit_conversion_failures()?;
-        rewritten |= installer.narrow_entry_return()?;
-        installer.prune_unrouted_catch_handlers(&handler_records);
-        installer.hir.compact_block_ids();
-        rewritten |= installer
-            .hir
-            .finalize_function_provenance_after_rewrites()?;
+    let records_drained = !records.is_empty() || !handler_records.is_empty();
+    let mut installer = LaneInstaller {
+        hir,
+        report,
+        lane_functions,
+        builtin_error,
+        catch_handlers,
+        local_types: FxHashMap::default(),
+        next_local: 0,
+        next_node: 0,
+        receipt: PrivateFailureLaneReceipt::default(),
+    };
+    installer.assert_records_reference_live_calls(&records)?;
+    installer.prepare_ids()?;
+    installer.record_unrouted_handler_candidates(&records, &handler_records);
+    installer.install_return_lanes()?;
+    installer.rewrite_bodies()?;
+    installer.retarget_implicit_conversion_failures()?;
+    installer
+        .hir
+        .side_table
+        .call_operands_mut()
+        .finish_implicit_failure_installation();
+    installer.narrow_entry_return()?;
+    installer.prune_unrouted_catch_handlers(&handler_records);
+    let mut receipt = installer.receipt;
+    receipt.block_remap = hir.compact_block_ids();
+    let provenance_changed = hir.finalize_function_provenance_after_rewrites()?;
+    receipt.link_facts_need_refresh = records_drained
+        || provenance_changed
+        || receipt.block_remap.renumbered()
+        || receipt.changed_functions().next().is_some();
+    if receipt.link_facts_need_refresh {
+        // Rewrites finish before analysis can consume the final base or generated body.
+        validate_hir_module(hir, type_environment, external_packages)?;
     }
-    if !rewritten {
-        return Ok(PrivateFailureLaneInstallation::Unchanged);
-    }
-
-    // Rewrites finish before analysis can consume the final base or generated body.
-    validate_hir_module(hir, type_environment, external_packages)?;
-    Ok(PrivateFailureLaneInstallation::Rewritten)
+    Ok(receipt)
 }
 
 struct LaneInstaller<'a> {
@@ -119,6 +139,7 @@ struct LaneInstaller<'a> {
     local_types: FxHashMap<LocalId, TypeId>,
     next_local: u32,
     next_node: u32,
+    receipt: PrivateFailureLaneReceipt,
 }
 
 impl LaneInstaller<'_> {
@@ -175,19 +196,18 @@ impl LaneInstaller<'_> {
                 ));
             }
             returns.set_error(Some(error_type));
+            self.receipt.outcome_changes.insert(function.id);
         }
         Ok(())
     }
 
-    /// Returns whether any producer was split.
-    fn rewrite_bodies(&mut self) -> Result<bool, HirConstructionFailure> {
+    fn rewrite_bodies(&mut self) -> Result<(), HirConstructionFailure> {
         let function_ids = self
             .hir
             .functions
             .iter()
             .map(|function| function.id)
             .collect::<Vec<_>>();
-        let mut split_any = false;
         for function_id in function_ids {
             let entry = self.function_entry(function_id)?;
             let mut pending = VecDeque::from([entry]);
@@ -198,32 +218,30 @@ impl LaneInstaller<'_> {
                 }
                 // A split replaces the terminator with its error and success edges. Following
                 // both reaches the suffix and any catch handler first routed by this split.
-                split_any |= self.rewrite_block(function_id, block_id)?;
+                self.rewrite_block(function_id, block_id)?;
                 for target in terminator_targets(&self.hir.blocks[block_id.0 as usize].terminator) {
                     pending.push_back(target);
                 }
             }
         }
-        Ok(split_any)
+        Ok(())
     }
 
-    /// Split the first internal-lane producer in this block, returning whether one existed.
-    /// Its success continuation holds the remaining statements and is rewritten when the
-    /// traversal reaches it.
+    /// Split the first internal-lane producer. Later visits rewrite its success continuation.
     fn rewrite_block(
         &mut self,
         function_id: FunctionId,
         block_id: BlockId,
-    ) -> Result<bool, HirConstructionFailure> {
+    ) -> Result<(), HirConstructionFailure> {
         let statement_count = self.hir.blocks[block_id.0 as usize].statements.len();
         for index in 0..statement_count {
             if !self.producer_at(function_id, block_id, index)? {
                 continue;
             }
             self.split_producer(function_id, block_id, index)?;
-            return Ok(true);
+            break;
         }
-        Ok(false)
+        Ok(())
     }
 
     fn producer_at(
@@ -235,23 +253,7 @@ impl LaneInstaller<'_> {
         let statement = &self.hir.blocks[block_id.0 as usize].statements[index];
         match &statement.kind {
             HirStatementKind::Call { target, .. } => self.target_uses_private_lane(target),
-            HirStatementKind::NumericOp { failure_mode, .. }
-            | HirStatementKind::FormatFloat { failure_mode, .. }
-            | HirStatementKind::ValidateFloat { failure_mode, .. } => {
-                // Only `Trap` delivery is recoverable-by-lane-installation. Fast arithmetic and
-                // fast range guards use `Fatal`, so the lane never reads their semantics.
-                Ok(self.lane_functions.contains(&function_id)
-                    && *failure_mode == NumericFailureMode::Trap
-                    && statement_has_implicit_failure(&statement.kind))
-            }
-            HirStatementKind::LoopStepFailure { semantics, .. } => {
-                // A fast guard is `Fatal`, so it is never lane-eligible; an ordinary statement
-                // guard traps and here becomes a recoverable lane producer.
-                Ok(self.lane_functions.contains(&function_id)
-                    && !semantics.is_fast()
-                    && statement_has_implicit_failure(&statement.kind))
-            }
-            _ => Ok(false),
+            kind => Ok(self.lane_functions.contains(&function_id) && kind.has_implicit_failure()),
         }
     }
 
@@ -429,6 +431,10 @@ impl LaneInstaller<'_> {
         self.hir
             .side_table
             .move_terminator_location(block_id, success);
+        self.hir
+            .side_table
+            .call_operands_mut()
+            .split_producer(statement.id, block_id, success);
         self.hir.blocks[block_id.0 as usize].terminator = HirTerminator::Invoke {
             id: statement.id,
             span: statement.span,
@@ -438,6 +444,9 @@ impl LaneInstaller<'_> {
             failure,
             error_result,
         };
+        self.receipt
+            .producer_splits
+            .insert((function_id, statement.id));
         Ok(())
     }
 
@@ -472,6 +481,39 @@ impl LaneInstaller<'_> {
         Ok(())
     }
 
+    fn record_unrouted_handler_candidates(
+        &mut self,
+        records: &[CatchProtectedCall],
+        handlers: &[CatchHandlerRecord],
+    ) {
+        if records.is_empty() || handlers.is_empty() {
+            return;
+        }
+
+        // A split can open a catch only in an owner with a pending protected call. A new
+        // edge alone is not proof: an explicit Invoke may already reach the same handler.
+        let owners = records
+            .iter()
+            .map(|record| record.owner)
+            .collect::<FxHashSet<_>>();
+        let entry_reachable = self
+            .hir
+            .functions
+            .iter()
+            .filter(|function| owners.contains(&function.id))
+            .flat_map(|function| collect_structural_blocks(self.hir, function.entry))
+            .collect::<FxHashSet<_>>();
+        self.receipt.newly_executable_handlers.extend(
+            handlers
+                .iter()
+                .filter(|record| {
+                    owners.contains(&record.owner)
+                        && !entry_reachable.contains(&record.handler.block)
+                })
+                .map(|record| (record.owner, record.handler.block)),
+        );
+    }
+
     /// Deletes catch handler subgraphs that no routed error edge reaches.
     ///
     /// WHAT: convergence may prove every protected call infallible, leaving the lowering-time
@@ -489,6 +531,9 @@ impl LaneInstaller<'_> {
             .iter()
             .flat_map(|function| collect_structural_blocks(self.hir, function.entry))
             .collect::<FxHashSet<_>>();
+        self.receipt
+            .newly_executable_handlers
+            .retain(|(_, block)| entry_reachable.contains(block));
         // Several records may share one handler, and handler subgraphs may overlap, so
         // deduplicated roots share a single visited set. The walk stops at
         // entry-reachable blocks: successors of a shared merge belong to a live CFG.
@@ -540,9 +585,11 @@ impl LaneInstaller<'_> {
                     )
                 })
                 .collect::<FxHashSet<_>>();
-            self.hir
-                .side_table
-                .retain_live_locals_and_statements(&live_locals, &live_statements);
+            self.hir.side_table.retain_live_locals_and_statements(
+                &live_locals,
+                &live_statements,
+                &remove,
+            );
         }
     }
 
@@ -578,6 +625,9 @@ impl LaneInstaller<'_> {
                 let payload = self.load(error, error_type, region)?;
                 self.hir.blocks[block_id.0 as usize].terminator =
                     HirTerminator::ReturnError(payload);
+                self.receipt
+                    .implicit_failure_retargets
+                    .insert((function_id, block_id));
             }
         }
         Ok(())
@@ -586,11 +636,9 @@ impl LaneInstaller<'_> {
     /// The AST entry always accepts builtin Error, but a dead error slot must not
     /// introduce a backend ABI or runtime requirement. Narrow only after private
     /// callees and statement-owned checks have installed their escaping edges.
-    ///
-    /// Returns whether the entry return was narrowed.
-    fn narrow_entry_return(&mut self) -> Result<bool, InfrastructureFailure> {
+    fn narrow_entry_return(&mut self) -> Result<(), InfrastructureFailure> {
         let Some(function_id) = self.hir.start_function else {
-            return Ok(false);
+            return Ok(());
         };
         let function_index = self.function_index(function_id)?;
         let entry = self.hir.functions[function_index].entry;
@@ -599,7 +647,7 @@ impl LaneInstaller<'_> {
             .ordinary()
             .is_some_and(|returns| returns.is_fallible());
         if !entry_is_fallible {
-            return Ok(false);
+            return Ok(());
         }
         let blocks = collect_structural_blocks(self.hir, entry);
         if blocks.iter().any(|block_id| {
@@ -608,7 +656,7 @@ impl LaneInstaller<'_> {
                 HirTerminator::ReturnError(_)
             )
         }) {
-            return Ok(false);
+            return Ok(());
         }
 
         if let Some(returns) = self.hir.functions[function_index]
@@ -616,8 +664,9 @@ impl LaneInstaller<'_> {
             .ordinary_mut()
         {
             returns.set_error(None);
+            self.receipt.outcome_changes.insert(function_id);
         }
-        Ok(true)
+        Ok(())
     }
 
     fn function_propagates_builtin_error(
@@ -757,31 +806,6 @@ impl LaneInstaller<'_> {
     ) -> Result<HirValueId, HirConstructionFailure> {
         self.append_expression(HirExpressionKind::Load(HirPlace::local(local)), ty, region)
     }
-}
-
-/// Arithmetic statements contain only implicit causes. Other checked statements carry a
-/// range cause or a fixed integrity-guard code, whose classification owns lane eligibility.
-fn statement_has_implicit_failure(kind: &HirStatementKind) -> bool {
-    // Semantically discharged operations have no failure edge, so they never become lane
-    // producers; the `Trap` guard in `producer_at` agrees by construction.
-    if let HirStatementKind::NumericOp { failure_mode, .. } = kind
-        && *failure_mode == NumericFailureMode::Infallible
-    {
-        return false;
-    }
-    let code = match kind {
-        // A numeric operation is a lane producer only for its shared code set. Binary-float
-        // negation and exact `Dec` arithmetic carry no codes, so their traps stay traps
-        // even inside an inferred-lane function reached through an escaping call.
-        HirStatementKind::NumericOp { op, .. } => {
-            return !numeric_failure_codes(op.operator, op.domain).is_empty();
-        }
-        HirStatementKind::LoopStepFailure { cause, .. } => cause.builtin_error_code(),
-        HirStatementKind::FormatFloat { .. } => BuiltinErrorCode::FloatFormatInvariant,
-        HirStatementKind::ValidateFloat { .. } => BuiltinErrorCode::FloatBoundaryNonFinite,
-        _ => return false,
-    };
-    code.is_implicit_failure()
 }
 
 fn private_lane_functions(

@@ -513,7 +513,9 @@ fn wasm_supports_runtime_cast(runtime_cast: &ReachableRuntimeCastUse) -> bool {
                     )
                 )
         }
-        BuiltinCastPolicyId::ByteToU8 | BuiltinCastPolicyId::U8ToByte => true,
+        BuiltinCastPolicyId::ByteToU8
+        | BuiltinCastPolicyId::U8ToByte
+        | BuiltinCastPolicyId::FoldedCollectionCapacityErasure => true,
         _ => false,
     }
 }
@@ -1266,7 +1268,7 @@ fn search_statement(
                 search_expression(hir, type_environment, *right, search);
             }
         },
-        HirStatementKind::LoopStepFailure { .. } => {}
+        HirStatementKind::LoopStepFailure { .. } | HirStatementKind::ReserveCallOperand { .. } => {}
         HirStatementKind::RangeCandidate {
             current, step, end, ..
         } => {
@@ -1686,6 +1688,7 @@ where
             .values(*args)
             .iter()
             .find_map(|arg| first_unsupported_expression_occurrence(*arg, module, search)),
+        HirStatementKind::ReserveCallOperand { .. } => None,
         HirStatementKind::Expr(value) | HirStatementKind::PushRuntimeFragment { value, .. } => {
             first_unsupported_expression_occurrence(*value, module, search)
         }

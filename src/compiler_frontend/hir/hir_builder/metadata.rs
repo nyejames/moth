@@ -9,14 +9,16 @@
 use crate::compiler_frontend::ast::Ast;
 use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, NodeKind};
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionView;
-use crate::compiler_frontend::ast::expressions::failure_facts::{
-    ImplicitFailureContributor, ImplicitFailureSource,
+use crate::compiler_frontend::ast::expressions::failure_classification::{
+    ConditionedFailureContributor, PredicateNode,
 };
+use crate::compiler_frontend::ast::expressions::failure_facts::ImplicitFailureSource;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::failure_facts::{
@@ -33,6 +35,8 @@ use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTermin
 use crate::compiler_frontend::hir::utils::{collect_reachable_blocks, for_each_terminator_target};
 use crate::compiler_frontend::module_metadata::ModuleDocFragment;
 use crate::compiler_frontend::source::{SourceSpan, SpanResolutionSources};
+use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::convert::Infallible;
 
@@ -47,17 +51,27 @@ impl<'a> HirBuilder<'a> {
         let Some(occurrence) = expression.occurrence_facts() else {
             return;
         };
-        if occurrence.provenance.is_empty() {
+        self.accumulate_block_provenance(&occurrence.provenance);
+    }
+
+    pub(crate) fn accumulate_block_provenance(
+        &mut self,
+        provenance: &SyntheticInterfaceProvenance,
+    ) {
+        if provenance.is_empty() {
             return;
         }
         let Some(function_id) = self.current_function else {
             return;
         };
-        self.module
+        let block_provenance = self
+            .module
             .function_provenance_by_block
             .entry((function_id, self.current_block))
-            .or_default()
-            .merge(&occurrence.provenance);
+            .or_default();
+        if !provenance.is_subset_of(block_provenance) {
+            block_provenance.merge(provenance);
+        }
     }
 
     pub(super) fn assign_function_origins(&mut self) -> Result<(), InfrastructureFailure> {
@@ -176,6 +190,7 @@ impl<'a> HirBuilder<'a> {
                     CanonicalBuiltinType::Error,
                 ));
 
+        let mut call_targets = FxHashMap::default();
         for node in &ast.nodes {
             let signature = match &node.kind {
                 NodeKind::Function(_, signature, _) | NodeKind::EntryStart(signature, _) => {
@@ -219,21 +234,41 @@ impl<'a> HirBuilder<'a> {
                 )
             })?;
             let constraint = constraint_evidence.remove(&function_id).unwrap_or_default();
-            let contributors = self.project_failure_contributors(&pending.body.implicit)?;
-            // Inert messages still carry private-call obligations. The module service installs
-            // canonical generated contracts for these validation-only roots before AST release;
-            // resolving their targets here creates no executable call or link dependency.
-            let assertion_message_calls =
-                self.project_failure_contributors(&pending.assertion_message_calls)?;
+            let mut predicates = Vec::with_capacity(pending.predicates.len());
+            for predicate in &pending.predicates {
+                predicates.push(match predicate {
+                    PredicateNode::Call { target, span } => PredicateNode::Call {
+                        target: self.failure_call_target(*target, &mut call_targets)?,
+                        span: *span,
+                    },
+                    PredicateNode::Either(left, right) => PredicateNode::Either(*left, *right),
+                    PredicateNode::Through(left, right) => PredicateNode::Through(*left, *right),
+                    PredicateNode::StaticArm { .. } => {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::HirConstruction,
+                            "selected function has a static failure choice",
+                        )
+                        .into());
+                    }
+                });
+            }
+            let contributors =
+                self.project_failure_contributors(&pending.contributors, &mut call_targets)?;
+            // Inert messages can validate exact generated summaries without a runtime edge.
+            let assertion_message_calls = self.project_failure_contributors(
+                &pending.assertion_message_calls,
+                &mut call_targets,
+            )?;
             let mut deferred_custom_catches =
-                Vec::with_capacity(pending.body.deferred_custom_catches.len());
-            for check in &pending.body.deferred_custom_catches {
+                Vec::with_capacity(pending.deferred_custom_catches.len());
+            for check in &pending.deferred_custom_catches {
                 deferred_custom_catches.push(HirDeferredCustomCatchCheck {
                     catch_span: check.catch_span,
                     error_type_id: check.error_type_id,
                     typed_producer_span: check.typed_producer_span,
                     eligibility_only: check.eligibility_only,
-                    candidates: self.project_failure_contributors(&check.candidates)?,
+                    candidates: self
+                        .project_failure_contributors(&check.candidates, &mut call_targets)?,
                 });
             }
             self.module.function_failure_facts.insert(
@@ -247,6 +282,7 @@ impl<'a> HirBuilder<'a> {
                         }
                         AstFunctionIdentity::Entry => None,
                     },
+                    predicates,
                     contributors,
                     assertion_message_calls,
                     deferred_custom_catches,
@@ -527,10 +563,12 @@ impl<'a> HirBuilder<'a> {
 
     fn project_failure_contributors(
         &self,
-        pending: &[ImplicitFailureContributor],
+        pending: &[ConditionedFailureContributor],
+        call_targets: &mut FxHashMap<PathId, CallTarget>,
     ) -> Result<Vec<HirBuiltinFailureContributor>, HirConstructionFailure> {
         let mut contributors = Vec::with_capacity(pending.len());
-        for contributor in pending {
+        for entry in pending {
+            let contributor = entry.origin;
             let source = match contributor.source {
                 ImplicitFailureSource::NumericOperation => {
                     HirBuiltinFailureSource::NumericOperation
@@ -546,16 +584,30 @@ impl<'a> HirBuilder<'a> {
                     arithmetic_span,
                 },
                 ImplicitFailureSource::PrivateCall(path) => {
-                    HirBuiltinFailureSource::Call(self.resolve_call_target_or_error(&path)?)
+                    HirBuiltinFailureSource::Call(self.failure_call_target(path, call_targets)?)
                 }
             };
             contributors.push(HirBuiltinFailureContributor {
+                condition: entry.condition,
                 source,
                 span: contributor.span,
                 codes: contributor.codes.to_vec(),
             });
         }
         Ok(contributors)
+    }
+
+    fn failure_call_target(
+        &self,
+        path: PathId,
+        targets: &mut FxHashMap<PathId, CallTarget>,
+    ) -> Result<CallTarget, HirConstructionFailure> {
+        if let Some(target) = targets.get(&path) {
+            return Ok(target.clone());
+        }
+        let target = self.resolve_call_target_or_error(&path)?;
+        targets.insert(path, target.clone());
+        Ok(target)
     }
 
     pub(super) fn resolve_doc_fragments(&mut self, ast: &Ast) {

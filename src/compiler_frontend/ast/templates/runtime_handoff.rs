@@ -19,6 +19,7 @@ use crate::compiler_frontend::ast::templates::template_slots::{
 };
 use crate::compiler_frontend::folded_value::OwnedFoldedString;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 /// Owned runtime slot-application plan prepared for HIR lowering.
 ///
 /// WHAT: mirrors the routed source/site shape of a runtime slot plan, replacing
@@ -58,6 +59,10 @@ pub(crate) enum OwnedRuntimeTemplateBody {
 /// after the AST has dropped its construction-only TIR data.
 #[derive(Clone, Debug)]
 pub(crate) enum OwnedRuntimeTemplateNode {
+    /// Dependencies of this render position. HIR records them in the owning block without
+    /// evaluating a value or emitting runtime work.
+    Provenance(SyntheticInterfaceProvenance),
+
     Sequence {
         children: Vec<OwnedRuntimeTemplateNode>,
         #[allow(dead_code)] // Retained for deferred source-aware handoff diagnostics.
@@ -359,6 +364,7 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
         OwnedRuntimeTemplateNode::Text { .. }
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
+        | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }
@@ -453,6 +459,7 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
         OwnedRuntimeTemplateNode::Text { .. }
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
+        | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }

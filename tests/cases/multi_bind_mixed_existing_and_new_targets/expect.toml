@@ -7,4 +7,5 @@ all-existing first=7 second=9 calls=2
 failure first=7 second=9 recovered=0
 heterogeneous label=fresh index=9
 catch-boundaries=1/2:3/4:9
-alias original=20 result=1 calls=3"""
+alias original=20 result=1 calls=3
+alias read-after=34"""

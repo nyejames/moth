@@ -546,6 +546,10 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 })
             }
 
+            TemplateIrNodeKind::Provenance(provenance) => {
+                Ok(OwnedRuntimeTemplateNode::Provenance(provenance.clone()))
+            }
+
             // An unresolved guard has no routed presence, so it never emits at runtime.
             // Composition replaces a selected guard with its body before handoff, so a guard
             // reaching this materializer can only mean the absent case.

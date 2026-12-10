@@ -426,7 +426,8 @@ fn owned_runtime_template_node_guarantees_output(
         // after HIR evaluates its condition or iterable. Even when the body
         // shape is otherwise const-renderable, the slot wrapper must stay
         // guarded by the emitted-output flag.
-        OwnedRuntimeTemplateNode::Conditional { .. }
+        OwnedRuntimeTemplateNode::Provenance(_)
+        | OwnedRuntimeTemplateNode::Conditional { .. }
         | OwnedRuntimeTemplateNode::Loop { .. }
         | OwnedRuntimeTemplateNode::ConditionalWrapper { .. } => false,
 

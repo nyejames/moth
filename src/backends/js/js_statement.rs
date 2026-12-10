@@ -9,7 +9,7 @@ use crate::backends::js::numeric_carrier::{
     JsFastStoreConversion, JsNumericCarrier, JsNumericConversion, JsNumericOperationLowering,
     binary_float_precision_bits,
 };
-use crate::backends::js::runtime::fatal_numeric_trap_throw;
+use crate::backends::js::runtime::{error_result_source, fatal_numeric_trap_throw};
 use crate::backends::js::value_use::JsValueUse;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_messages::{
@@ -153,11 +153,7 @@ impl<'hir> JsEmitter<'hir> {
             } => {
                 let error_code = cause.builtin_error_code();
                 if !semantics.is_fast() {
-                    let helper_call = format!(
-                        "__moth_error_result({:?}, {})",
-                        error_code.default_message(),
-                        error_code.as_u32(),
-                    );
+                    let helper_call = error_result_source(error_code);
                     self.emit_numeric_carrier_assignment(helper_call, *result)?;
                 } else {
                     // A fast range guard is a fatal trap: throw the canonical cause directly
@@ -196,6 +192,8 @@ impl<'hir> JsEmitter<'hir> {
                 // WHY: external values enter the same finite, rounded carrier as other binary floats.
                 self.emit_validate_float_statement(*source, *result)?;
             }
+
+            HirStatementKind::ReserveCallOperand { .. } => {}
 
             HirStatementKind::Expr(expression) => {
                 let expression = self.lower_expr(*expression)?;
@@ -813,12 +811,7 @@ impl<'hir> JsEmitter<'hir> {
                 js_cast_expression_for_policy(*policy, &source)?
             }
             HirFallibleOperation::LoopStepFailure { cause } => {
-                let code = cause.builtin_error_code();
-                format!(
-                    "__moth_error_result({:?}, {})",
-                    code.default_message(),
-                    code.as_u32()
-                )
+                error_result_source(cause.builtin_error_code())
             }
             HirFallibleOperation::FormatFloat { source } => {
                 let value = self.lower_expr(*source)?;
@@ -906,23 +899,12 @@ impl<'hir> JsEmitter<'hir> {
     ) -> Result<(), InfrastructureFailure> {
         let hir = self.hir;
         let expressions = hir.expressions.values(values);
-        let function_id = self.current_function.unwrap_or_else(|| {
+        let function = self.current_function.unwrap_or_else(|| {
             crate::compiler_bug!(
                 CompilerStage::BackendLowering,
                 "JavaScript backend: Return outside a function"
             )
         });
-        let function = self
-            .hir
-            .functions
-            .iter()
-            .find(|function| function.id == function_id)
-            .unwrap_or_else(|| {
-                crate::compiler_bug!(
-                    CompilerStage::BackendLowering,
-                    "JavaScript backend: missing current function"
-                )
-            });
         let Some(returns) = function.return_contract.ordinary() else {
             crate::compiler_bug!(
                 CompilerStage::BackendLowering,
@@ -964,23 +946,12 @@ impl<'hir> JsEmitter<'hir> {
         &mut self,
         expression: HirValueId,
     ) -> Result<(), InfrastructureFailure> {
-        let Some(function_id) = self.current_function else {
+        let Some(function) = self.current_function else {
             crate::compiler_bug!(
                 CompilerStage::BackendLowering,
                 "JavaScript backend: ReturnError emitted outside a function"
             );
         };
-        let function = self
-            .hir
-            .functions
-            .iter()
-            .find(|function| function.id == function_id)
-            .unwrap_or_else(|| {
-                crate::compiler_bug!(
-                    CompilerStage::BackendLowering,
-                    "JavaScript backend: current function {function_id:?} is missing"
-                )
-            });
         let Some(error_type) = function
             .return_contract
             .ordinary()
@@ -1278,12 +1249,17 @@ impl<'hir> JsEmitter<'hir> {
                 format!("({scrutinee_expression}).tag === \"none\"")
             }
             HirPattern::OptionValue { value } => {
-                let value_type = self.hir.expressions.expression(*value).ty;
-                let literal = self.lower_expr(*value)?;
                 let inner_type = self
                     .type_environment
                     .option_inner_type(scrutinee_type)
-                    .unwrap_or(value_type);
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::BackendLowering,
+                            "JS option value pattern requires an optional scrutinee",
+                        )
+                    })?;
+                let value_type = self.hir.expressions.expression(*value).ty;
+                let literal = self.lower_expr(*value)?;
                 let inner_equality = self.lower_typed_equality(
                     format!("({scrutinee_expression}).value"),
                     inner_type,

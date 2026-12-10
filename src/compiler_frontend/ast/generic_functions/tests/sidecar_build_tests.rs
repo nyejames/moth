@@ -119,6 +119,7 @@ fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
         .build(
             &[],
             AstEnvironmentInput {
+                declaring_const_methods: None,
                 module_symbols,
                 binding_environment: HeaderBindingEnvironment::default(),
                 source_token_owners: Default::default(),

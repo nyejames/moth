@@ -23,17 +23,24 @@ use super::super::{
 use super::test_support::{module_origin, struct_origin};
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity,
-    CanonicalTraitIdentity, CanonicalTypeIdentity, ExternalOpaqueTypeIdentity,
-    ModulePrivateNominalIdentity, StableTraitRequirementIdentity,
+    CanonicalTraitIdentity, CanonicalTypeIdentity, ExportedGenericParameterIdentity,
+    ExternalOpaqueTypeIdentity, GenericDeclarationOrigin, ModulePrivateNominalIdentity,
+    StableTraitRequirementIdentity,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::external_packages::{
     CanonicalBindingSymbolIdentity, ExternalAbiType, ExternalPackageRegistry,
     ExternalSymbolCategory, ExternalSymbolPath, ExternalTypeDef, ExternalTypeId,
 };
+use crate::compiler_frontend::public_call_summary::typed::{
+    CellPort, CellPost, Coverage, EntryPort, ExportPort, ObjectRef, OpaqueClause,
+    OpaqueDestination, OpaqueSources, OutputPort, PathAccess, PortId, Post, ScalarSource,
+    SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+    lane::{Component, Lane, Product},
+};
 use crate::compiler_frontend::public_call_summary::{
-    FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
-    PublicCallParameterSummary, PublicCallSummary, PublicCallTransferEffect,
+    CallField, CallResultPath, FunctionReturnAliasSummary, PublicCallMutationEffect,
+    PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
 };
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, ModuleRootRole, OriginDeclarationId, OriginFunctionId, OriginTraitId,
@@ -47,12 +54,43 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 fn empty_summary() -> PublicCallSummary {
     PublicCallSummary {
         parameters: Vec::new(),
-        return_alias: FunctionReturnAliasSummary::Fresh,
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            success: Lane::Returning(Product::default()),
+            ..Default::default()
+        })),
         escapes_builtin_failure: false,
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
     }
+}
+
+fn returning_post(post: Post) -> Lane {
+    Lane::Returning(
+        Product::new(vec![Component {
+            support: SupportId(0),
+            alternatives: vec![post],
+        }])
+        .unwrap(),
+    )
+}
+
+fn value(source: ValueSource) -> ValueRef {
+    ValueRef {
+        source,
+        access: PathAccess {
+            restriction: None,
+            derived_from: None,
+        },
+        dependencies: Vec::new(),
+    }
+}
+
+fn result_object() -> ObjectRef {
+    ObjectRef::Exact(ExportPort::Result(CallResultPath {
+        slot: 0,
+        path: Vec::new(),
+    }))
 }
 
 fn shared_summary(parameter_count: usize) -> PublicCallSummary {
@@ -61,14 +99,9 @@ fn shared_summary(parameter_count: usize) -> PublicCallSummary {
             .map(|_| PublicCallParameterSummary {
                 access: PublicCallParameterAccess::Shared,
                 mutation: PublicCallMutationEffect::NoWrite,
-                transfer_effect: PublicCallTransferEffect::MayConsume,
             })
             .collect(),
-        return_alias: FunctionReturnAliasSummary::Fresh,
-        escapes_builtin_failure: false,
-        uses_fast_semantics: false,
-        may_trap: false,
-        may_fail: false,
+        ..empty_summary()
     }
 }
 
@@ -91,6 +124,7 @@ fn evidence_interface(requirement_names: &[&str]) -> PublicSemanticInterface {
             target_origin.clone(),
         );
         methods.push(PublicReceiverMethodSemantics {
+            evaluation: CallableEvaluation::Runtime,
             method_origin: method_origin.clone(),
             category: PublicReceiverMethodCategory::ConcreteLocal,
             parameters: vec![PublicParameterTypeSlot {
@@ -163,6 +197,7 @@ fn evidence_interface(requirement_names: &[&str]) -> PublicSemanticInterface {
             requirement_mappings: mappings,
         }],
         concrete_call_summaries: summaries,
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -200,6 +235,7 @@ fn local_interface(
             reusable_evidence: Vec::new(),
         },
         concrete_call_summaries,
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -225,6 +261,7 @@ fn binding_interface(target: CanonicalBindingSymbolIdentity) -> PublicSemanticIn
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -324,6 +361,7 @@ fn rejects_binding_export_owned_by_another_module() {
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     let error = interface
@@ -431,6 +469,7 @@ fn rejects_nested_external_type_from_same_path_but_different_package_origin() {
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     let error = interface
@@ -504,6 +543,7 @@ fn accepts_external_type_with_same_stable_identity_and_different_local_ids() {
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     interface
@@ -610,6 +650,7 @@ fn rejects_nested_private_generic_instance_before_publication() {
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     let error = interface
@@ -673,6 +714,7 @@ fn rejects_missing_concrete_receiver_summary() {
             generic_parameters: Vec::new(),
             fields: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                evaluation: CallableEvaluation::Runtime,
                 method_origin,
                 category: PublicReceiverMethodCategory::ConcreteLocal,
                 parameters: Vec::new(),
@@ -692,6 +734,817 @@ fn rejects_missing_concrete_receiver_summary() {
     .expect_err("receiver surfaces require their concrete summary closure");
 
     assert!(error.message.contains("missing concrete call summary"));
+}
+
+#[test]
+fn validates_const_receiver_contracts_without_runtime_summaries() {
+    let mut interface = evidence_interface(&["value"]);
+    interface.reusable_evidence.clear();
+    interface.concrete_call_summaries.clear();
+    let PublicDeclarationSemantics::Struct(target) = &mut interface.declarations[0].semantics
+    else {
+        panic!("expected the receiver fixture");
+    };
+    let method = &mut target.receiver_methods[0];
+    method.evaluation = CallableEvaluation::Const;
+    method.return_contract = PublicCallableReturnContract::Returns {
+        success: vec![PublicReturnTypeSlot {
+            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+        }],
+        error: None,
+    };
+    interface
+        .validate_for_publication()
+        .expect("valid const receiver");
+
+    let reject = |mutate: fn(&mut Vec<PublicReceiverMethodSemantics>), reason: &str| {
+        let mut invalid = interface.clone();
+        let PublicDeclarationSemantics::Struct(target) = &mut invalid.declarations[0].semantics
+        else {
+            unreachable!("receiver fixture");
+        };
+        mutate(&mut target.receiver_methods);
+        for result in [
+            invalid.validate_closure_input(),
+            invalid.validate_for_publication(),
+        ] {
+            let error = result.expect_err("invalid const receiver must fail before import");
+            assert!(error.message.contains(reason), "{}", error.message);
+        }
+    };
+    reject(
+        |methods| methods.push(methods[0].clone()),
+        "duplicate receiver method",
+    );
+    reject(
+        |methods| {
+            methods[0].method_origin = OriginFunctionId::new_receiver(
+                provider_module_origin(),
+                "value".to_owned(),
+                struct_origin("Widget"),
+            );
+        },
+        "incompatible receiver",
+    );
+    reject(
+        |methods| {
+            let mut same_origin = methods[0].clone();
+            same_origin.evaluation = CallableEvaluation::Runtime;
+            methods.push(same_origin);
+        },
+        "duplicate receiver method",
+    );
+    reject(
+        |methods| {
+            methods[0].category =
+                PublicReceiverMethodCategory::GenericTemplate(PublicGenericTemplateDescriptor {
+                    generic_parameters: Vec::new(),
+                })
+        },
+        "generic const receiver",
+    );
+    reject(
+        |methods| methods[0].parameters.clear(),
+        "receiver parameter",
+    );
+    reject(
+        |methods| {
+            methods[0].parameters[0].type_identity =
+                CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)
+        },
+        "receiver parameter",
+    );
+    reject(
+        |methods| methods[0].parameters[0].access = PublicCallParameterAccess::Mutable,
+        "shared value parameters",
+    );
+    reject(
+        |methods| {
+            methods[0].parameters[0].contract = super::super::model::PublicParameterContract::Wire
+        },
+        "shared value parameters",
+    );
+    reject(
+        |methods| methods[0].return_contract = PublicCallableReturnContract::Never,
+        "success results",
+    );
+    reject(
+        |methods| {
+            methods[0].return_contract = PublicCallableReturnContract::Returns {
+                success: Vec::new(),
+                error: None,
+            }
+        },
+        "success results",
+    );
+    reject(
+        |methods| {
+            let PublicCallableReturnContract::Returns { error, .. } =
+                &mut methods[0].return_contract
+            else {
+                unreachable!("fixture has ordinary results");
+            };
+            *error = Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String));
+        },
+        "success results",
+    );
+}
+
+#[test]
+fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
+    let envelope = struct_origin("Envelope");
+    let parameter = ExportedGenericParameterIdentity::new(
+        GenericDeclarationOrigin::nominal_type(envelope.clone()).unwrap(),
+        0,
+        "T".to_owned(),
+    );
+    let layout = PublicDeclarationRecord {
+        origin: OriginDeclarationId::Type(envelope.clone()),
+        synthetic_interface_provenance: Default::default(),
+        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+            generic_parameters: vec![super::super::model::PublicGenericParameterSurface {
+                identity: parameter.clone(),
+                bounds: Vec::new(),
+            }],
+            fields: vec![PublicFieldTypeSlot {
+                name: "payload".to_owned(),
+                type_identity: CanonicalTypeIdentity::Option(Box::new(
+                    CanonicalTypeIdentity::GenericParameter(parameter),
+                )),
+                folded_default: None,
+            }],
+            receiver_methods: Vec::new(),
+        }),
+    };
+    let origin = OriginFunctionId::new_free(module_origin(), "unwrap_first".to_owned());
+    let mut declaration = function_record(origin.clone(), PublicFunctionCategory::ConcreteLocal);
+    let PublicDeclarationSemantics::Function(function) = &mut declaration.semantics else {
+        unreachable!("function declaration fixture");
+    };
+    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
+    function.parameters.push(PublicParameterTypeSlot {
+        name: None,
+        type_identity: CanonicalTypeIdentity::GenericInstance {
+            base: envelope,
+            arguments: Box::new([CanonicalTypeIdentity::Collection {
+                element: Box::new(string.clone()),
+                fixed_capacity: None,
+            }]),
+        },
+        access: PublicCallParameterAccess::Shared,
+        folded_default: None,
+        contract: super::super::model::PublicParameterContract::Value,
+    });
+    function.return_contract = PublicCallableReturnContract::Returns {
+        success: vec![PublicReturnTypeSlot {
+            type_identity: string,
+        }],
+        error: None,
+    };
+    let make_summary = |path: Vec<_>| PublicCallSummary {
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            ports: vec![EntryPort::Value {
+                parameter: 0,
+                path: path.into_boxed_slice(),
+            }],
+            support_count: 1,
+            success: returning_post(Post {
+                results: vec![(
+                    0,
+                    value(ValueSource::Allocation(ObjectRef::Entry(PortId(0)))),
+                )],
+                ..Default::default()
+            }),
+            ..Default::default()
+        })),
+        ..shared_summary(1)
+    };
+    let mut interface = PublicSemanticInterface {
+        module_origin: module_origin(),
+        export_bindings: Vec::new(),
+        export_diagnostic_provenance: Vec::new(),
+        binding_exports: Vec::new(),
+        declarations: vec![declaration, layout],
+        reusable_evidence: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
+        concrete_call_summaries: vec![ConcreteCallSummaryRecord {
+            origin,
+            summary: make_summary(vec![
+                CallField::Field(0),
+                CallField::Payload {
+                    variant: 1,
+                    field: 0,
+                },
+                CallField::Elem,
+            ]),
+        }],
+    };
+    interface
+        .validate_for_publication()
+        .expect("instantiated payload matches String");
+    for path in [
+        vec![CallField::Field(1)],
+        vec![CallField::Field(0)],
+        vec![
+            CallField::Field(0),
+            CallField::Payload {
+                variant: 0,
+                field: 0,
+            },
+        ],
+        vec![
+            CallField::Field(0),
+            CallField::Payload {
+                variant: 1,
+                field: 0,
+            },
+            CallField::MapKey,
+        ],
+        vec![
+            CallField::Field(0),
+            CallField::Payload {
+                variant: 1,
+                field: 0,
+            },
+        ],
+    ] {
+        interface.concrete_call_summaries[0].summary = make_summary(path);
+        assert!(interface.validate_for_publication().is_err());
+    }
+
+    interface.concrete_call_summaries[0].summary = make_summary(vec![CallField::Field(0)]);
+    let PublicDeclarationSemantics::Function(function) = &mut interface.declarations[0].semantics
+    else {
+        unreachable!("function declaration fixture");
+    };
+    let CanonicalTypeIdentity::GenericInstance { arguments, .. } =
+        &function.parameters[0].type_identity
+    else {
+        unreachable!("generic parameter fixture");
+    };
+    function.return_contract = PublicCallableReturnContract::Returns {
+        success: vec![PublicReturnTypeSlot {
+            type_identity: CanonicalTypeIdentity::Option(Box::new(arguments[0].clone())),
+        }],
+        error: None,
+    };
+    interface
+        .validate_for_publication()
+        .expect("compound generic leaf is exactly substituted");
+
+    interface.declarations.pop();
+    interface
+        .validate_closure_input()
+        .expect("a provider may still supply the projected layout");
+    assert!(interface.validate_for_publication().is_err());
+}
+
+#[test]
+fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
+    let provider_module = provider_module_origin();
+    let hidden = OriginTypeId::new(
+        provider_module.clone(),
+        "Hidden".to_owned(),
+        OriginTypeCategory::Struct,
+    );
+    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
+    let layout = PublicDeclarationRecord {
+        origin: OriginDeclarationId::Type(hidden.clone()),
+        synthetic_interface_provenance: Default::default(),
+        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+            generic_parameters: Vec::new(),
+            fields: vec![PublicFieldTypeSlot {
+                name: "field".to_owned(),
+                type_identity: string.clone(),
+                folded_default: None,
+            }],
+            receiver_methods: Vec::new(),
+        }),
+    };
+    let origin = OriginFunctionId::new_free(provider_module.clone(), "select".to_owned());
+    let mut declaration = function_record(origin.clone(), PublicFunctionCategory::ConcreteLocal);
+    let PublicDeclarationSemantics::Function(function) = &mut declaration.semantics else {
+        unreachable!("function declaration fixture");
+    };
+    function.parameters.extend(
+        [
+            CanonicalTypeIdentity::SourceNominal(hidden),
+            string.clone(),
+            string.clone(),
+        ]
+        .into_iter()
+        .map(|type_identity| PublicParameterTypeSlot {
+            name: None,
+            type_identity,
+            access: PublicCallParameterAccess::Shared,
+            folded_default: None,
+            contract: super::super::model::PublicParameterContract::Value,
+        }),
+    );
+    function.return_contract = PublicCallableReturnContract::Returns {
+        success: vec![PublicReturnTypeSlot {
+            type_identity: string,
+        }],
+        error: None,
+    };
+
+    // The first port requires a hidden layout but does not contribute to the result.
+    let ports = vec![
+        EntryPort::Value {
+            parameter: 0,
+            path: Box::new([CallField::Field(0)]),
+        },
+        EntryPort::Value {
+            parameter: 1,
+            path: Box::new([]),
+        },
+        EntryPort::Value {
+            parameter: 2,
+            path: Box::new([]),
+        },
+    ];
+    let returned = |port| Post {
+        results: vec![(0, value(ValueSource::Allocation(ObjectRef::Entry(port))))],
+        ..Post::default()
+    };
+    let row = |port| {
+        FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            ports: ports.clone(),
+            support_count: 1,
+            success: returning_post(returned(port)),
+            ..Default::default()
+        }))
+    };
+    let summary = PublicCallSummary {
+        return_alias: row(PortId(1)),
+        ..shared_summary(3)
+    };
+    let export = |module| {
+        ExportBinding::new(
+            module,
+            PublicExportRoute::ROOT,
+            "select".to_owned(),
+            OriginDeclarationId::Function(origin.clone()),
+        )
+    };
+    let mut provider = PublicSemanticInterface {
+        module_origin: provider_module.clone(),
+        export_bindings: vec![export(provider_module)],
+        export_diagnostic_provenance: Vec::new(),
+        binding_exports: Vec::new(),
+        declarations: vec![declaration, layout],
+        reusable_evidence: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
+        concrete_call_summaries: vec![ConcreteCallSummaryRecord {
+            origin: origin.clone(),
+            summary,
+        }],
+    };
+    let close_import = |provider: &PublicSemanticInterface| {
+        let dependencies = SourceProviderDependencySet::new(vec![SourceProviderDependency {
+            kind: crate::compiler_frontend::public_interface::ProviderDependencyKind::Authored {
+                shell: DependencyShellId::new(SourceId::from_index(0), 0),
+                route: PublicExportRoute::ROOT,
+            },
+            interface: provider,
+        }])
+        .expect("one authored provider should register");
+        PublicSemanticInterface::close_from_local(
+            local_interface(vec![export(module_origin())], Vec::new(), Vec::new()),
+            &dependencies,
+            &ExternalPackageRegistry::default(),
+        )
+    };
+
+    let imported = close_import(&provider).expect("closure supplies the hidden layout");
+    assert_eq!(
+        imported.concrete_call_summaries,
+        provider.concrete_call_summaries
+    );
+
+    provider.concrete_call_summaries[0].summary.return_alias = row(PortId(2));
+    close_import(&provider).expect("either String source is layout-valid");
+    provider.declarations.pop();
+    provider
+        .validate_closure_input()
+        .expect("the missing hidden layout can be deferred");
+    let FunctionReturnAliasSummary::Known(facts) =
+        &mut provider.concrete_call_summaries[0].summary.return_alias
+    else {
+        unreachable!("the provider row was constructed with allocation facts");
+    };
+    facts.may_retain.push(3);
+    let deferred = provider
+        .validate_closure_input()
+        .expect_err("deferring layout must not defer allocation shape validation");
+    assert!(deferred.message.contains("invalid executed retention set"));
+}
+
+#[test]
+fn ordered_writer_defers_only_hidden_provider_layouts() {
+    use crate::compiler_frontend::public_call_summary::typed::{
+        PermissionRequirement, PermissionTarget,
+        guard::Guard,
+        lane::{
+            OrderedDescriptor, OrderedFactor, OrderedFreshRecipe, OrderedOperation,
+            OrderedProvider, OrderedStream,
+        },
+    };
+    use std::sync::Arc;
+
+    let provider_module = provider_module_origin();
+    let provider_struct = |name: &str| {
+        OriginTypeId::new(
+            provider_module.clone(),
+            name.to_owned(),
+            OriginTypeCategory::Struct,
+        )
+    };
+    let holder = provider_struct("Holder");
+    let boxed = provider_struct("Boxed");
+    let local_holder = struct_origin("LocalHolder");
+    let boolean = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool);
+    let boxed_bool = CanonicalTypeIdentity::GenericInstance {
+        base: boxed.clone(),
+        arguments: Box::new([boolean.clone()]),
+    };
+    let generic = ExportedGenericParameterIdentity::new(
+        GenericDeclarationOrigin::nominal_type(boxed.clone()).unwrap(),
+        0,
+        "T".to_owned(),
+    );
+    let structure = |origin, type_identity| PublicDeclarationRecord {
+        origin: OriginDeclarationId::Type(origin),
+        synthetic_interface_provenance: Default::default(),
+        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+            generic_parameters: Vec::new(),
+            fields: vec![PublicFieldTypeSlot {
+                name: "field".to_owned(),
+                type_identity,
+                folded_default: None,
+            }],
+            receiver_methods: Vec::new(),
+        }),
+    };
+    let mut leaf = structure(
+        boxed.clone(),
+        CanonicalTypeIdentity::GenericParameter(generic.clone()),
+    );
+    let PublicDeclarationSemantics::Struct(layout) = &mut leaf.semantics else {
+        unreachable!()
+    };
+    layout
+        .generic_parameters
+        .push(super::super::model::PublicGenericParameterSurface {
+            identity: generic,
+            bounds: Vec::new(),
+        });
+    let provider = PublicSemanticInterface {
+        module_origin: provider_module,
+        export_bindings: Vec::new(),
+        export_diagnostic_provenance: Vec::new(),
+        binding_exports: Vec::new(),
+        declarations: vec![structure(holder.clone(), boxed_bool.clone()), leaf],
+        reusable_evidence: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
+        concrete_call_summaries: Vec::new(),
+    };
+
+    let origin = OriginFunctionId::new_free(module_origin(), "writer".to_owned());
+    let mut declaration = function_record(origin.clone(), PublicFunctionCategory::ConcreteLocal);
+    let PublicDeclarationSemantics::Function(function) = &mut declaration.semantics else {
+        unreachable!()
+    };
+    function
+        .parameters
+        .extend(
+            [holder, local_holder.clone()].map(|origin| PublicParameterTypeSlot {
+                name: None,
+                type_identity: CanonicalTypeIdentity::SourceNominal(origin),
+                access: PublicCallParameterAccess::Mutable,
+                folded_default: None,
+                contract: super::super::model::PublicParameterContract::Value,
+            }),
+        );
+    let new_direct = |allocation, fields| {
+        let ports = vec![
+            EntryPort::Value {
+                parameter: 0,
+                path: Box::new([]),
+            },
+            EntryPort::Edge(PortId(0), CallField::Field(0)),
+            EntryPort::Value {
+                parameter: 1,
+                path: Box::new([]),
+            },
+            EntryPort::Edge(PortId(2), CallField::Field(0)),
+        ];
+        let permissions = [PortId(1), PortId(3)].map(|port| PermissionRequirement {
+            target: PermissionTarget::Cell(port),
+            guard: Guard::default(),
+            prefix: None,
+        });
+        let recipe = Arc::new(OrderedFreshRecipe { allocation, fields });
+        let descriptor = Arc::new(OrderedDescriptor {
+            provider: OrderedProvider::Public(origin.clone()),
+            ports: ports.clone().into_boxed_slice(),
+            support_count: 1,
+            streams: Box::new([OrderedStream::Qualified {
+                support: SupportId(0),
+                operations: Box::new([
+                    OrderedOperation::Fresh(PortId(1), Arc::clone(&recipe)),
+                    OrderedOperation::Fresh(PortId(1), recipe),
+                    OrderedOperation::Scalar(PortId(3)),
+                ]),
+                permissions: Box::new(permissions.clone()),
+            }]),
+            snapshot_cells: Box::new([]),
+            result_supports: Box::new([]),
+            helpers: Box::new([]),
+        });
+        let summary = PublicCallSummary {
+            parameters: vec![
+                PublicCallParameterSummary {
+                    access: PublicCallParameterAccess::Mutable,
+                    mutation: PublicCallMutationEffect::Writes,
+                };
+                2
+            ],
+            return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                ports,
+                support_count: 1,
+                success: Lane::Ordered(Arc::new(OrderedFactor {
+                    descriptor: Arc::clone(&descriptor),
+                    stream: 0,
+                })),
+                permissions: permissions.into(),
+                ..Default::default()
+            })),
+            ..empty_summary()
+        };
+        PublicSemanticInterface {
+            module_origin: module_origin(),
+            export_bindings: vec![ExportBinding::new(
+                module_origin(),
+                PublicExportRoute::ROOT,
+                "writer".to_owned(),
+                OriginDeclarationId::Function(origin.clone()),
+            )],
+            export_diagnostic_provenance: Vec::new(),
+            binding_exports: Vec::new(),
+            declarations: vec![
+                declaration.clone(),
+                structure(local_holder.clone(), boolean.clone()),
+            ],
+            reusable_evidence: Vec::new(),
+            ordered_call_descriptors: vec![(origin.clone(), descriptor)],
+            concrete_call_summaries: vec![ConcreteCallSummaryRecord {
+                origin: origin.clone(),
+                summary,
+            }],
+        }
+    };
+    let close = |direct: &PublicSemanticInterface, provider: &PublicSemanticInterface| {
+        let dependencies = SourceProviderDependencySet::new(vec![SourceProviderDependency {
+            kind: crate::compiler_frontend::public_interface::ProviderDependencyKind::Authored {
+                shell: DependencyShellId::new(SourceId::from_index(0), 0),
+                route: PublicExportRoute::ROOT,
+            },
+            interface: provider,
+        }])
+        .unwrap();
+        let mut local = local_interface(
+            direct.export_bindings.clone(),
+            direct.declarations.clone(),
+            direct.concrete_call_summaries.clone(),
+        );
+        local.ordered_call_descriptors = direct.ordered_call_descriptors.clone();
+        PublicSemanticInterface::close_from_local(
+            local,
+            &dependencies,
+            &ExternalPackageRegistry::default(),
+        )
+    };
+
+    let direct = new_direct(boxed_bool.clone(), Box::from([boolean.clone()]));
+    direct.validate_closure_input().unwrap();
+    assert!(direct.validate_for_publication().is_err());
+    let closed =
+        close(&direct, &provider).expect("closure supplies the substituted provider layout");
+    assert!(Arc::ptr_eq(
+        direct.ordered_call_descriptor(&origin).unwrap(),
+        closed.ordered_call_descriptor(&origin).unwrap(),
+    ));
+    let boxed_origin = OriginDeclarationId::Type(boxed);
+    let mut incomplete = closed.clone();
+    incomplete
+        .declarations
+        .retain(|row| row.origin != boxed_origin);
+    incomplete.validate_closure_input().unwrap();
+    assert!(
+        incomplete
+            .validate_for_publication()
+            .unwrap_err()
+            .message
+            .contains("fresh destination has no declared struct layout")
+    );
+
+    let mut bad_shape = direct.clone();
+    let FunctionReturnAliasSummary::Known(facts) =
+        &mut bad_shape.concrete_call_summaries[0].summary.return_alias
+    else {
+        unreachable!()
+    };
+    facts.may_retain.push(0);
+    assert!(
+        bad_shape
+            .validate_closure_input()
+            .unwrap_err()
+            .message
+            .contains("cannot retain")
+    );
+    let mut stale = direct.clone();
+    stale.ordered_call_descriptors[0].1 = Arc::new((*stale.ordered_call_descriptors[0].1).clone());
+    assert!(
+        stale
+            .validate_closure_input()
+            .unwrap_err()
+            .message
+            .contains("foreign or stale")
+    );
+
+    let mut bad_route = direct.clone();
+    let PublicDeclarationSemantics::Struct(layout) = &mut bad_route.declarations[1].semantics
+    else {
+        unreachable!()
+    };
+    layout.fields.clear();
+    assert!(
+        bad_route
+            .validate_closure_input()
+            .unwrap_err()
+            .message
+            .contains("declaration route")
+    );
+    bad_route.declarations.pop();
+    assert!(
+        bad_route
+            .validate_closure_input()
+            .unwrap_err()
+            .message
+            .contains("declaration route")
+    );
+    let wrong_scalar = new_direct(
+        boxed_bool,
+        Box::from([CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Char)]),
+    );
+    assert!(
+        close(&wrong_scalar, &provider)
+            .unwrap_err()
+            .message
+            .contains("incompatible ordered fresh scalar field layout")
+    );
+
+    for imitation in [
+        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Range),
+        CanonicalTypeIdentity::Collection {
+            element: Box::new(boolean.clone()),
+            fixed_capacity: None,
+        },
+        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error),
+    ] {
+        let mut provider = provider.clone();
+        let PublicDeclarationSemantics::Struct(layout) = &mut provider.declarations[0].semantics
+        else {
+            unreachable!()
+        };
+        layout.fields[0].type_identity = imitation.clone();
+        let draft = new_direct(imitation.clone(), Box::new([]));
+        let error = close(&draft, &provider).unwrap_err();
+        if imitation == CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error) {
+            assert!(error.message.contains("omits a declared field"));
+        } else {
+            assert!(error.message.contains("no declared struct layout"));
+        }
+    }
+}
+
+#[test]
+fn scalar_result_cannot_publish_an_allocation_source() {
+    let origin = OriginFunctionId::new_free(module_origin(), "flag".to_owned());
+    let mut declaration = function_record(origin.clone(), PublicFunctionCategory::ConcreteLocal);
+    let PublicDeclarationSemantics::Function(function) = &mut declaration.semantics else {
+        unreachable!("function declaration fixture");
+    };
+    function.return_contract = PublicCallableReturnContract::Returns {
+        success: vec![PublicReturnTypeSlot {
+            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool),
+        }],
+        error: None,
+    };
+    let mut interface = evidence_interface(&[]);
+    interface.declarations.push(declaration);
+    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
+    let allocation = result_object();
+    interface
+        .concrete_call_summaries
+        .push(ConcreteCallSummaryRecord {
+            origin,
+            summary: PublicCallSummary {
+                return_alias: FunctionReturnAliasSummary::Known(Box::new(
+                    TypedCallAllocationFacts {
+                        support_count: 1,
+                        success: returning_post(Post {
+                            results: vec![(0, value(ValueSource::Allocation(allocation.clone())))],
+                            retained: vec![(allocation, Some(string))],
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                )),
+                ..empty_summary()
+            },
+        });
+    assert!(interface.validate_for_publication().is_err());
+
+    interface.concrete_call_summaries[0].summary.return_alias = empty_summary().return_alias;
+    assert!(interface.validate_for_publication().is_err());
+
+    interface.concrete_call_summaries[0].summary.return_alias =
+        FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            support_count: 1,
+            success: returning_post(Post {
+                results: vec![(0, value(ValueSource::Scalar(ScalarSource::Independent)))],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
+    interface
+        .validate_for_publication()
+        .expect("a scalar postcondition matches the declaration");
+}
+
+#[test]
+fn unpublished_error_channel_requires_the_private_builtin_failure_reservation() {
+    let origin = OriginFunctionId::new_free(module_origin(), "helper".to_owned());
+    let mut declaration = function_record(origin.clone(), PublicFunctionCategory::ConcreteLocal);
+    let PublicDeclarationSemantics::Function(function) = &mut declaration.semantics else {
+        unreachable!("function declaration fixture");
+    };
+    function.parameters.push(PublicParameterTypeSlot {
+        name: None,
+        type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+        access: PublicCallParameterAccess::Shared,
+        folded_default: None,
+        contract: super::super::model::PublicParameterContract::Value,
+    });
+    let mut interface = evidence_interface(&[]);
+    interface.declarations.push(declaration);
+    let error_facts = |field| {
+        let error = result_object();
+        FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            ports: vec![EntryPort::Value {
+                parameter: 0,
+                path: Box::new([]),
+            }],
+            support_count: 1,
+            error: returning_post(Post {
+                cells: vec![(
+                    CellPort::Edge(error.clone(), field),
+                    CellPost::Replace(vec![Some(value(ValueSource::Allocation(
+                        ObjectRef::Entry(PortId(0)),
+                    )))]),
+                )],
+                results: vec![(0, value(ValueSource::Allocation(error.clone())))],
+                retained: vec![(
+                    error,
+                    Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error)),
+                )],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }))
+    };
+    interface
+        .concrete_call_summaries
+        .push(ConcreteCallSummaryRecord {
+            origin,
+            summary: PublicCallSummary {
+                return_alias: error_facts(CallField::Field(0)),
+                ..shared_summary(1)
+            },
+        });
+    assert!(interface.validate_for_publication().is_err());
+
+    interface.concrete_call_summaries[0]
+        .summary
+        .escapes_builtin_failure = true;
+    interface
+        .validate_for_publication()
+        .expect("a private builtin Error lane need not alter the canonical authored signature");
+
+    interface.concrete_call_summaries[0].summary.return_alias = error_facts(CallField::Field(1));
+    assert!(interface.validate_for_publication().is_err());
 }
 
 #[test]
@@ -750,6 +1603,21 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
             },
         }),
     };
+    let make_summary = PublicCallSummary {
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            support_count: 1,
+            success: returning_post(Post {
+                coverage: Coverage::Unresolved(vec![OpaqueClause {
+                    access: Default::default(),
+                    destination: OpaqueDestination::Location(OutputPort::Result(0)),
+                    sources: OpaqueSources::default(),
+                }]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })),
+        ..empty_summary()
+    };
     let provider = PublicSemanticInterface {
         module_origin: provider_module.clone(),
         export_bindings: vec![
@@ -776,9 +1644,10 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
         binding_exports: Vec::new(),
         declarations: vec![hidden_record, card_record, make_record],
         reusable_evidence: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
         concrete_call_summaries: vec![ConcreteCallSummaryRecord {
             origin: make_origin.clone(),
-            summary: empty_summary(),
+            summary: make_summary.clone(),
         }],
     };
 
@@ -829,7 +1698,7 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
             .iter()
             .find(|record| record.origin == make_origin)
             .map(|record| &record.summary),
-        Some(&empty_summary())
+        Some(&make_summary)
     );
 }
 
@@ -874,6 +1743,20 @@ fn accepts_source_owned_evidence_for_canonical_core_trait() {
         }],
         error: None,
     };
+    let result = result_object();
+    interface.concrete_call_summaries[0].summary.return_alias =
+        FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            success: returning_post(Post {
+                results: vec![(0, value(ValueSource::Allocation(result.clone())))],
+                retained: vec![(
+                    result,
+                    Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
+                )],
+                ..Default::default()
+            }),
+            support_count: 1,
+            ..Default::default()
+        }));
 
     interface
         .validate_for_publication()
@@ -1029,6 +1912,7 @@ fn rejects_reusable_evidence_method_on_another_receiver() {
             generic_parameters: Vec::new(),
             fields: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                evaluation: CallableEvaluation::Runtime,
                 method_origin: other_method_origin.clone(),
                 category: PublicReceiverMethodCategory::ConcreteLocal,
                 parameters: vec![PublicParameterTypeSlot {

@@ -15,12 +15,13 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOp, OwnedExpr,
 };
-use crate::compiler_frontend::ast::field_access::reference_expression_from_declaration;
+use crate::compiler_frontend::ast::field_access::{
+    StoredInsertUse, reference_expression_from_declaration,
+};
 use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::materialize_owned_folded_string;
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     ScopeContext, Stage0ResolvedFileReferenceOutcome,
 };
-use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -68,13 +69,12 @@ fn file_reference_failure_draft(failure: ResolvedFileReferenceFailure) -> Diagno
 /// tables or calls a filesystem path resolver.
 #[allow(
     clippy::too_many_arguments,
-    reason = "file-value resolution takes the path syntax, token stream, scope, interner, builders, value mode, string table, and path fork from the parser call site"
+    reason = "file-value resolution takes the path syntax, token stream, scope, builders, value mode, string table, and path fork from the parser call site"
 )]
 pub(crate) fn resolve_file_value(
     path_syntax: PathSyntaxId,
     token_stream: &AstCursor,
     context: &ScopeContext,
-    type_interner: &AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     value_mode: &ValueMode,
@@ -185,11 +185,11 @@ pub(crate) fn resolve_file_value(
                 reference_expression_from_declaration(
                     declaration,
                     context,
-                    type_interner,
                     expression_builder,
                     const_values,
                     string_table,
                     span,
+                    StoredInsertUse::Ordinary,
                 )
             }
             _ => Err(InfrastructureFailure::internal(

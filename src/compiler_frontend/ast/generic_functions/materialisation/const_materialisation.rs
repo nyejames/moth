@@ -8,14 +8,15 @@
 //!      and stable semantic facts; this owner turns them back into executable consumer state.
 //! MUST NOT: retain or interpret provider-local expression, value or HIR identities.
 
-use super::artefact_emit::{ModuleMaterialisationContext, StableFunctionMaterialisationContext};
+use super::artefact_emit::{
+    ModuleMaterialisationContext, StableFunctionMaterialisationContext, materialised_receiver_key,
+};
 use super::nominal_blueprints::{
     intern_generated_canonical_type, materialised_nominal_declaration, materialised_struct_fields,
 };
 use super::stable_types::{
     ConstFunctionArtefact, GeneratedFoldedValueMaterialiser, GeneratedValueMaterialisationServices,
-    MaterialisationNominalSource, StableCallableBinding, StableFunctionSignature,
-    StableFunctionTarget, import_canonical_folded_value,
+    import_canonical_folded_value,
 };
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationShell, DeclarationValue};
 use crate::compiler_frontend::ast::const_values::const_execution::{
@@ -33,6 +34,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
     ConstFunctionExecutables, ContextKind, EarlyConstFunctionSignatures, EnclosingCallableOwner,
     FileValueResolutionServices, ScopeContext,
 };
+use crate::compiler_frontend::ast::receiver_methods::{ReceiverMethodCatalog, ReceiverMethodEntry};
 use crate::compiler_frontend::ast::statements::functions::{
     FunctionParameter, FunctionSignature, MaterialisedFunctionSignature,
 };
@@ -43,14 +45,14 @@ use crate::compiler_frontend::ast::type_resolution::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticBag};
-use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::TypeId;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::{CallableEvaluation, ReceiverKey};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::module_symbols::DeclarationId;
 use crate::compiler_frontend::module_compilation::ProviderMaterialisationRegistry;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
-use crate::compiler_frontend::semantic_identity::{OriginDeclarationId, OriginFunctionId};
+use crate::compiler_frontend::semantic_identity::OriginFunctionId;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -96,7 +98,7 @@ pub(crate) fn materialise_imported_const_function(
         .get(origin)
         .copied()
     {
-        return reuse_materialised_const_function(origin, entry_path, imported_local_path, target);
+        return reuse_materialised_const_function(entry_path, imported_local_path, target);
     }
     let published = registry.const_function(origin).ok_or_else(|| {
         InfrastructureFailure::internal(
@@ -106,49 +108,52 @@ pub(crate) fn materialise_imported_const_function(
     })?;
     #[cfg(test)]
     reuse_probe::record_rebase(origin);
-    // Select the entry's reachable closure in the provider's own path domain before any row is
-    // copied. A provider can retain many unrelated const bodies that this consumer cannot call.
-    let (reachable_indices, entry_position) = reachable_const_row_indices(
-        published.context.published_const_functions(),
+    let rows = published.context.published_const_functions();
+    if rows
+        .get(published.row_index)
+        .and_then(|row| row.origin.as_ref())
+        != Some(origin)
+    {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            format!("Imported const function {origin:?} has no published provider row"),
+        ));
+    }
+    let path = materialise_retained_const_function(
+        &published.context,
         published.row_index,
-        origin,
-    )?;
-    let selected = select_reachable_const_rows(
-        published.context.as_ref(),
         published.rebase_required,
-        &reachable_indices,
-        target,
-    )?;
-    let declaring = selected
-        .rebased_context
-        .as_ref()
-        .unwrap_or_else(|| published.context.as_ref());
-    let rows = &selected.rows;
-    let entry_row = &rows[entry_position];
-    install_materialised_function_signature(
-        &entry_row.signature,
         imported_local_path,
-        entry_row,
         target,
     )?;
-    let entry_path = entry_row.function_path;
-    if target
+    target
+        .materialised_const_provider_origins
+        .insert(origin.clone(), path);
+    Ok(())
+}
+
+/// Install a declaring context's const row under a requester-local path. Generic bodies can
+/// retain a private row in their own declaring context without giving it an exported origin.
+pub(crate) fn materialise_retained_const_function(
+    context: &ModuleMaterialisationContext,
+    row_index: usize,
+    rebase_required: bool,
+    local_path: PathId,
+    target: &mut ConstFunctionMaterialisationTarget<'_>,
+) -> Result<PathId, InfrastructureFailure> {
+    let (indices, entry_position) =
+        reachable_const_row_indices(context.published_const_functions(), row_index)?;
+    let selected = select_reachable_const_rows(context, rebase_required, &indices, target)?;
+    let declaring = selected.rebased_context.as_ref().unwrap_or(context);
+    let entry_path = selected.rows[entry_position].function_path;
+    if !target
         .materialised_const_function_paths
         .contains(&entry_path)
     {
-        target
-            .materialised_const_provider_origins
-            .insert(origin.clone(), entry_path);
-        return reuse_materialised_const_function(origin, entry_path, imported_local_path, target);
+        materialise_provider_const_functions(declaring, &selected.rows, target)?;
     }
-    materialise_provider_const_functions(
-        declaring,
-        rows,
-        entry_position,
-        origin,
-        imported_local_path,
-        target,
-    )
+    reuse_materialised_const_function(entry_path, local_path, target)?;
+    Ok(entry_path)
 }
 
 /// Reachable provider rows one consumer import will materialise, in the consumer's path domain.
@@ -231,25 +236,23 @@ fn reachable_const_rows_from(
 fn reachable_const_row_indices(
     rows: &[ConstFunctionArtefact],
     entry_index: usize,
-    origin: &OriginFunctionId,
 ) -> Result<(Vec<usize>, usize), InfrastructureFailure> {
-    let entry_row = rows
-        .get(entry_index)
-        .filter(|row| row.origin.as_ref() == Some(origin))
-        .ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!("Imported const function {origin:?} has no published provider row"),
-            )
-        })?;
+    let entry_row = rows.get(entry_index).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            format!("Imported const function row {entry_index} has no published provider row"),
+        )
+    })?;
     let mut reachable_paths = FxHashSet::default();
     reachable_paths.insert(entry_row.function_path);
     loop {
         let mut changed = false;
         for row in rows {
             if reachable_paths.contains(&row.function_path) {
-                for path in &row.closure {
-                    changed |= reachable_paths.insert(*path);
+                for (path, origin) in &row.callees {
+                    if origin.is_none() {
+                        changed |= reachable_paths.insert(*path);
+                    }
                 }
             }
         }
@@ -270,55 +273,12 @@ fn reachable_const_row_indices(
     let entry_position = entry_position.ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
-            format!("Imported const function {origin:?} entry row was not reachable from itself"),
-        )
-    })?;
-    Ok((indices, entry_position))
-}
-
-/// Resolve the registry that publishes `callee_origin` as a const function.
-///
-/// WHY: a referenced namespace selects every member name, and ordinary callables are not const
-///      dependencies. Returning `None` for them keeps runtime-only callees out of the compiler
-///      execution closure. A missing registry is an internal invariant break because every
-///      published const edge is created by a build that owns one.
-fn published_const_callee_registry<'a>(
-    callee_origin: &OriginFunctionId,
-    provider_materialisations: Option<&'a ProviderMaterialisationRegistry>,
-) -> Result<Option<&'a ProviderMaterialisationRegistry>, InfrastructureFailure> {
-    let registry = provider_materialisations.ok_or_else(|| {
-        InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
             format!(
-                "Published const callee {callee_origin:?} requires provider materialisations, but no registry is available"
+                "Imported const function row {entry_index} entry row was not reachable from itself"
             ),
         )
     })?;
-    Ok(registry.const_function(callee_origin).map(|_| registry))
-}
-
-fn install_imported_const_callable(
-    binding: &StableCallableBinding,
-    nominal_source: &ConstFunctionArtefact,
-    target: &mut ConstFunctionMaterialisationTarget<'_>,
-) -> Result<(), InfrastructureFailure> {
-    let StableFunctionTarget::Imported(callee_origin) = &binding.target else {
-        return Ok(());
-    };
-    // Check before installing the signature: an ordinary imported callable must not gain a
-    // const declaration shell merely because it appears in a referenced namespace.
-    let Some(registry) =
-        published_const_callee_registry(callee_origin, target.provider_materialisations)?
-    else {
-        return Ok(());
-    };
-    install_materialised_function_signature(
-        &binding.signature,
-        binding.local_path,
-        nominal_source,
-        target,
-    )?;
-    materialise_imported_const_function(callee_origin, binding.local_path, registry, target)
+    Ok((indices, entry_position))
 }
 
 /// Install one const-callable declaration shell unless the consumer already owns that path.
@@ -329,6 +289,7 @@ fn install_imported_const_callable(
 fn register_materialised_const_declaration(
     function_path: PathId,
     function_type_id: TypeId,
+    receiver: Option<ReceiverKey>,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<(), InfrastructureFailure> {
     if target
@@ -343,7 +304,7 @@ fn register_materialised_const_declaration(
         type_id: function_type_id,
         type_syntax: None,
         value_mode: ValueMode::ImmutableReference,
-        value: DeclarationValue::Shell(DeclarationShell::Function { receiver: None }),
+        value: DeclarationValue::Shell(DeclarationShell::Function { receiver }),
         binding_span: None,
         config_contract: None,
     };
@@ -385,7 +346,6 @@ fn append_materialised_declaration(
 ///       entry path recorded on the origin map is the authority for that executable. The alias
 ///       still owns its own parameter paths, so it must match a freshly materialised signature.
 fn reuse_materialised_const_function(
-    origin: &OriginFunctionId,
     entry_path: PathId,
     imported_local_path: PathId,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
@@ -395,14 +355,14 @@ fn reuse_materialised_const_function(
     }
     let mut resolved = target
         .early_const_function_signatures
-        .borrow()
+        .borrow().signatures
         .get(&entry_path)
         .cloned()
         .ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
-                    "Materialised const origin {origin:?} is missing its prepared entry signature"
+                    "Materialised const entry {entry_path:?} is missing its prepared entry signature"
                 ),
             )
         })?;
@@ -414,7 +374,7 @@ fn reuse_materialised_const_function(
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
-                    "Materialised const origin {origin:?} is missing its prepared entry declaration"
+                    "Materialised const entry {entry_path:?} is missing its prepared entry declaration"
                 ),
             )
         })?;
@@ -423,7 +383,7 @@ fn reuse_materialised_const_function(
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
-                    "Materialised const origin {origin:?} has a parameter path with no component"
+                    "Materialised const entry {entry_path:?} has a parameter path with no component"
                 ),
             )
         })?;
@@ -434,12 +394,17 @@ fn reuse_materialised_const_function(
                 InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     format!(
-                        "Materialised const origin {origin:?} cannot intern a parameter path under its imported alias"
+                        "Materialised const entry {entry_path:?} cannot intern a parameter path under its imported alias"
                     ),
                 )
             })?;
     }
-    register_materialised_const_declaration(imported_local_path, function_type_id, target)?;
+    register_materialised_const_declaration(
+        imported_local_path,
+        function_type_id,
+        resolved.receiver.clone(),
+        target,
+    )?;
     #[cfg(test)]
     reuse_probe::assert_signature_parameter_paths(
         imported_local_path,
@@ -450,6 +415,7 @@ fn reuse_materialised_const_function(
     target
         .early_const_function_signatures
         .borrow_mut()
+        .signatures
         .insert(imported_local_path, resolved);
     let executable = target
         .const_function_executables
@@ -460,7 +426,7 @@ fn reuse_materialised_const_function(
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
-                    "Materialised const origin {origin:?} is missing its prepared entry executable"
+                    "Materialised const entry {entry_path:?} is missing its prepared entry executable"
                 ),
             )
         })?;
@@ -471,21 +437,21 @@ fn reuse_materialised_const_function(
     Ok(())
 }
 
-fn install_materialised_function_signature<N: MaterialisationNominalSource>(
-    signature: &StableFunctionSignature,
-    function_path: PathId,
-    nominal_source: &N,
+fn install_materialised_function_signature(
+    row: &ConstFunctionArtefact,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<FunctionSignature, InfrastructureFailure> {
+    let function_path = row.function_path;
     let MaterialisedFunctionSignature {
         signature,
         function_type_id,
-    } = signature
+    } = row
+        .signature
         .materialise(
             &function_path,
             &mut StableFunctionMaterialisationContext {
                 generic_parameter_type_ids: &[],
-                nominal_source,
+                nominal_source: row,
                 type_environment: target.type_environment,
                 const_values: target.const_values,
                 external_package_registry: target.external_package_registry,
@@ -502,7 +468,16 @@ fn install_materialised_function_signature<N: MaterialisationNominalSource>(
                 ),
             )
         })?;
-    register_materialised_const_declaration(function_path, function_type_id, target)?;
+    let receiver = row
+        .has_receiver
+        .then(|| materialised_receiver_key(&signature, target.type_environment))
+        .transpose()?;
+    register_materialised_const_declaration(
+        function_path,
+        function_type_id,
+        receiver.clone(),
+        target,
+    )?;
     #[cfg(test)]
     reuse_probe::assert_signature_parameter_paths(
         function_path,
@@ -510,14 +485,18 @@ fn install_materialised_function_signature<N: MaterialisationNominalSource>(
         target.path_fork,
         target.string_table,
     );
-    target.early_const_function_signatures.borrow_mut().insert(
-        function_path,
-        ResolvedFunctionSignature {
-            receiver: None,
-            signature: signature.clone(),
-            evaluation: CallableEvaluation::Const,
-        },
-    );
+    target
+        .early_const_function_signatures
+        .borrow_mut()
+        .signatures
+        .insert(
+            function_path,
+            ResolvedFunctionSignature {
+                receiver,
+                signature: signature.clone(),
+                evaluation: CallableEvaluation::Const,
+            },
+        );
     Ok(signature)
 }
 
@@ -537,8 +516,7 @@ fn materialisation_module_resources(
 ///
 /// WHAT: registers each row's declaration, signature and member types, imports the closure's
 ///       dependent constants, materialises callees published by other providers, then reparses
-///       each retained body and installs its bounded executable. The imported local path aliases
-///       the entry executable so the consumer's own expression metadata finds it.
+///       each retained body and installs its bounded executable.
 /// WHY: required calls resolve executables by the call's resolved declaration path, which is the
 ///      provider path for nested helper calls and the imported local path for the facade entry.
 ///      `rows` is the entry's complete reachable closure in published order, already rebased into
@@ -546,33 +524,18 @@ fn materialisation_module_resources(
 fn materialise_provider_const_functions(
     context: &ModuleMaterialisationContext,
     rows: &[ConstFunctionArtefact],
-    entry_index: usize,
-    origin: &OriginFunctionId,
-    imported_local_path: PathId,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<(), InfrastructureFailure> {
     let closure = register_materialised_const_rows(rows, target)?;
     #[cfg(test)]
     reuse_probe::record_preparations(&closure.rows, target.path_fork, target.string_table);
     materialise_dependent_constants(&closure.rows, target)?;
-    materialise_foreign_const_callees(rows, &closure.rows, target)?;
-    install_materialised_const_executables(
-        context,
-        closure,
-        entry_index,
-        imported_local_path,
-        target,
-    )?;
-    target
-        .materialised_const_provider_origins
-        .insert(origin.clone(), rows[entry_index].function_path);
-    Ok(())
+    materialise_foreign_const_callees(&closure.rows, target)?;
+    install_materialised_const_executables(context, closure, target)
 }
 
 /// One provider row whose declaration, signature and member types the consumer now owns.
 struct MaterialisedConstRow<'rows> {
-    /// Provider-local index of the row inside the selected closure.
-    row_index: usize,
     row: &'rows ConstFunctionArtefact,
     signature: FunctionSignature,
 }
@@ -597,26 +560,17 @@ fn register_materialised_const_rows<'rows>(
     let mut materialised_rows = Vec::with_capacity(rows.len());
     let mut struct_fields = FxHashMap::default();
     let mut type_aliases = FxHashMap::default();
-    for (row_index, row) in rows.iter().enumerate() {
+    for row in rows {
         if target
             .materialised_const_function_paths
             .contains(&row.function_path)
         {
             continue;
         }
-        let signature = install_materialised_function_signature(
-            &row.signature,
-            row.function_path,
-            row,
-            target,
-        )?;
+        let signature = install_materialised_function_signature(row, target)?;
         register_materialised_type_aliases(row, &mut type_aliases, target)?;
         register_materialised_nominals(row, &mut struct_fields, target)?;
-        materialised_rows.push(MaterialisedConstRow {
-            row_index,
-            row,
-            signature,
-        });
+        materialised_rows.push(MaterialisedConstRow { row, signature });
     }
     Ok(MaterialisedProviderClosure {
         rows: materialised_rows,
@@ -818,51 +772,21 @@ fn materialise_dependent_constants(
     Ok(())
 }
 
-/// Materialise the const callees that live outside this provider closure.
-///
-/// WHAT: walks each registered row's imported callable edges and resolved function declarations,
-///       recursing into every foreign provider's own published closure.
-/// WHY: a provider body can call a const function from another module. That callee owns a separate
-///      published closure and must be installed before any body parses. Repeated imports alias the
-///      already prepared executor instead of reparsing.
+/// Materialise the exact foreign callees selected by the provider's checked body.
 fn materialise_foreign_const_callees(
-    published_rows: &[ConstFunctionArtefact],
     rows: &[MaterialisedConstRow<'_>],
     target: &mut ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<(), InfrastructureFailure> {
     for materialised in rows {
-        let row = materialised.row;
-        for binding in &row.callables {
-            install_imported_const_callable(binding, row, target)?;
-        }
-        // Imported declarations do not always own a resolved local signature in the provider
-        // environment, so their stable function origins are the authoritative executable edge.
-        for declaration in &row.declarations {
-            let OriginDeclarationId::Function(callee_origin) = &declaration.origin else {
-                continue;
-            };
-            // A reachable body can only name rows inside its own complete closure. Any provider
-            // declaration not in `published_rows` belongs to another module's publication.
-            if published_rows
-                .iter()
-                .any(|provider_row| provider_row.function_path == declaration.local_path)
-                || target
-                    .materialised_const_function_paths
-                    .contains(&declaration.local_path)
-            {
-                continue;
-            }
-            let Some(registry) =
-                published_const_callee_registry(callee_origin, target.provider_materialisations)?
-            else {
-                continue;
-            };
-            materialise_imported_const_function(
-                callee_origin,
-                declaration.local_path,
-                registry,
-                target,
-            )?;
+        for (path, origin) in &materialised.row.callees {
+            let Some(origin) = origin else { continue };
+            let registry = target.provider_materialisations.ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "A published foreign const call has no provider registry",
+                )
+            })?;
+            materialise_imported_const_function(origin, *path, registry, target)?;
         }
     }
     Ok(())
@@ -876,8 +800,6 @@ fn materialise_foreign_const_callees(
 fn install_materialised_const_executables(
     context: &ModuleMaterialisationContext,
     closure: MaterialisedProviderClosure<'_>,
-    entry_index: usize,
-    imported_local_path: PathId,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<(), InfrastructureFailure> {
     for materialised in &closure.rows {
@@ -887,20 +809,50 @@ fn install_materialised_const_executables(
         target
             .const_function_executables
             .borrow_mut()
-            .insert(function_path, executable.clone());
+            .insert(function_path, executable);
         target
             .materialised_const_function_paths
             .insert(function_path);
-        // The facade entry aliases the provider executable: consumer expression metadata resolves
-        // calls by the imported local path, not by the provider's own declaration path.
-        if materialised.row_index == entry_index {
-            target
-                .const_function_executables
-                .borrow_mut()
-                .insert(imported_local_path, executable);
-        }
     }
     Ok(())
+}
+
+/// Restore only the const methods the declaring body can reach, under rebased callable paths.
+fn materialised_const_receiver_catalog(
+    row: &ConstFunctionArtefact,
+    target: &ConstFunctionMaterialisationTarget<'_>,
+) -> Result<ReceiverMethodCatalog, InfrastructureFailure> {
+    let mut methods = ReceiverMethodCatalog::default();
+    let signatures = target.early_const_function_signatures.borrow();
+    for (path, imported_origin) in &row.callees {
+        let path = *path;
+        let Some(resolved) = signatures.signatures.get(&path) else {
+            continue;
+        };
+        let Some(receiver) = &resolved.receiver else {
+            continue;
+        };
+        let name = target.path_fork.component(path).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Materialised const method path has no name",
+            )
+        })?;
+        methods.insert_unique(
+            name,
+            ReceiverMethodEntry {
+                function_path: path,
+                receiver: receiver.clone(),
+                source_file: target.path_fork.parent(path).unwrap_or(PathId::ROOT),
+                receiver_mutable: false,
+                value_carried: true,
+                evaluation: resolved.evaluation,
+                imported_origin: imported_origin.clone(),
+                signature: resolved.signature.clone(),
+            },
+        );
+    }
+    Ok(methods)
 }
 
 /// Reparse one retained provider body against the consumer's stores and prepare its executor.
@@ -949,6 +901,7 @@ fn materialise_const_executable(
         0,
         Rc::clone(target.template_ir_store),
     )
+    .with_receiver_methods(Rc::new(materialised_const_receiver_catalog(row, target)?))
     .with_style_directives(target.style_directives)
     .with_file_visibility(Arc::new(visibility))
     .with_early_const_function_signatures(Rc::clone(target.early_const_function_signatures))

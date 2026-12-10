@@ -71,9 +71,7 @@ pub(crate) fn emit_statement(
             function.instruction(&Instruction::I32Const(*value as i32));
             function.instruction(&Instruction::LocalSet(local_index(*dst, context)?));
         }
-        WasmLirStmt::Copy { dst, src } | WasmLirStmt::Move { dst, src } => {
-            // Copy and move assign local values here; Wasm ownership-specific copy/move and
-            // handle reclamation semantics are not implemented.
+        WasmLirStmt::Copy { dst, src } => {
             function.instruction(&Instruction::LocalGet(local_index(*src, context)?));
             function.instruction(&Instruction::LocalSet(local_index(*dst, context)?));
         }

@@ -244,6 +244,7 @@ impl BlockAnalyser<'_> {
             }
             // Loop-step failures always fail and have no numeric success interval to retain.
             HirStatementKind::LoopStepFailure { .. } => self.cache = None,
+            HirStatementKind::ReserveCallOperand { .. } => {}
             // Calls, side-effect expressions, map operations, drops, float helpers and every
             // other unsupported statement conservatively drop value-specific facts.
             _ => self.cache = None,

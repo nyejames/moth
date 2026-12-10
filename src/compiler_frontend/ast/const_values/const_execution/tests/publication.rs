@@ -1,0 +1,605 @@
+//! Tests the folded publication transaction and its work and memory boundaries.
+
+use super::*;
+use crate::compiler_frontend::ast::const_values::store::ConstValueMetadata;
+use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+
+fn metadata() -> ConstValueMetadata {
+    ConstValueMetadata::resolved(builtin_type_ids::BOOL, None, ValueMode::ImmutableOwned)
+}
+
+fn assert_expansion(
+    candidate: &ConstValueCandidate<'_>,
+    roots: &[ConstValueId],
+    steps: usize,
+    count: usize,
+) {
+    for allowance in [steps, steps - 1] {
+        let meter = ConstValueStore::default().execution_meter();
+        meter.borrow_mut().limits.max_attempt_steps = allowance;
+        let mut budget = ExecutionBudget::new(meter.clone());
+        let result = expanded_occurrences(candidate, roots, &mut budget);
+        if allowance == steps {
+            assert_eq!(result.expect("exact step allowance"), count);
+        } else {
+            assert!(matches!(
+                result,
+                Err(ConstantFoldError::Budget(exhaustion))
+                    if exhaustion.unit == ConstBudgetUnit::Steps
+            ));
+        }
+        assert_eq!(budget.attempt.steps.get(), steps);
+        assert_eq!(budget.retained_memory_bytes(), 0);
+        assert_eq!(meter.borrow().retained_memory_bytes, 0);
+    }
+}
+
+#[test]
+fn expanded_occurrences_counts_an_ordinary_tree() -> Result<(), ConstantFoldError> {
+    ConstValueStore::default().stage_values(|candidate| {
+        let start = candidate.insert_value(metadata(), ConstValuePayload::Bool(true))?;
+        let end = candidate.insert_value(metadata(), ConstValuePayload::Bool(false))?;
+        let range = candidate.insert_value(metadata(), ConstValuePayload::Range { start, end })?;
+        let side = candidate.insert_value(metadata(), ConstValuePayload::Bool(true))?;
+        let root =
+            candidate.insert_value(metadata(), ConstValuePayload::Collection(vec![range, side]))?;
+        // One root reference, four child references and five distinct definitions.
+        assert_expansion(candidate, &[root], 10, 5);
+        Ok::<_, ConstantFoldError>(Some(root))
+    })?;
+    Ok(())
+}
+
+#[test]
+fn expanded_occurrences_counts_shared_edges_and_roots() -> Result<(), ConstantFoldError> {
+    ConstValueStore::default().stage_values(|candidate| {
+        let leaf = candidate.insert_value(metadata(), ConstValuePayload::Bool(true))?;
+        let child =
+            candidate.insert_value(metadata(), ConstValuePayload::Collection(vec![leaf]))?;
+        candidate.mark_shared_allocation(child)?;
+        let first = candidate.insert_shared_occurrence(metadata(), child)?;
+        let second = candidate.insert_shared_occurrence(metadata(), child)?;
+        let left = candidate.insert_value(
+            metadata(),
+            ConstValuePayload::Collection(vec![child, first]),
+        )?;
+        let right = candidate.insert_value(
+            metadata(),
+            ConstValuePayload::Collection(vec![first, second]),
+        )?;
+        let root =
+            candidate.insert_value(metadata(), ConstValuePayload::Collection(vec![left, right]))?;
+        let roots = vec![root, first, root];
+        // Three roots, seven child references and five definitions. The two diamond
+        // roots each expand to eleven occurrences; the middle root expands to two.
+        assert_expansion(candidate, &roots, 15, 24);
+        Ok::<_, ConstantFoldError>(Some(roots))
+    })?;
+    Ok(())
+}
+
+#[test]
+fn const_freeze_charges_definition_occurrence_and_owned_edge_once() -> Result<(), ConstantFoldError>
+{
+    use super::super::budget::MAX_RETAINED_VALUES;
+
+    for slots in [3, 2] {
+        let mut store = ConstValueStore::default();
+        let leaf =
+            store.insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)?;
+        let mut insert_shape = || {
+            store.insert_resolved(
+                builtin_type_ids::BOOL,
+                ConstValuePayload::OptionSome(leaf),
+                None,
+            )
+        };
+        let shape = insert_shape()?;
+        let alternate = insert_shape()?;
+        let mut budget = ExecutionBudget::new(store.execution_meter());
+        let mut storage = LiveStorage::default();
+        let live = storage.allocate(
+            shape,
+            [LiveValue::leaf(leaf, Permission::Writable)].into_iter(),
+            &mut budget,
+        )?;
+        let mut occurrence = live;
+        occurrence.shape = alternate;
+        let before_bytes = budget.retained_memory_bytes();
+        budget.retained_values = MAX_RETAINED_VALUES - slots;
+        let result = budget.with_scratch(|execution, scratch| {
+            let mut publication = PublicationBudget { execution, scratch };
+            store.stage_values_with_budget(&mut publication, |candidate, publication| {
+                let mut memo = FreezeMemo::default();
+                let roots = (|| {
+                    let definition =
+                        freeze_staged(candidate, &storage, publication, live, 0, &mut memo)?;
+                    let occurrence =
+                        freeze_staged(candidate, &storage, publication, occurrence, 0, &mut memo)?;
+                    Ok::<_, ConstantFoldError>(Some(vec![definition.root, occurrence.root]))
+                })();
+                let memo_bytes = memo.scratch_bytes;
+                drop(memo);
+                publication.execution.release_memory_bytes(memo_bytes);
+                roots
+            })
+        });
+        if slots == 3 {
+            let roots = result.expect("exact slot allowance").expect("two roots");
+            assert_eq!(store.shared_allocation(roots[1]), Some(roots[0]));
+            assert_eq!(budget.retained_values, MAX_RETAINED_VALUES);
+            assert_eq!(
+                budget.retained_memory_bytes() - before_bytes,
+                5 * std::mem::size_of::<ConstValue>()
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(ConstantFoldError::Budget(exhaustion))
+                    if exhaustion.unit == ConstBudgetUnit::RetainedValues
+            ));
+            assert_eq!(store.value_count(), 3);
+        }
+    }
+    Ok(())
+}
+
+fn store_with_prefix(count: usize) -> (ConstValueStore, Vec<ConstValueId>) {
+    let mut store = ConstValueStore::default();
+    let roots = store
+        .stage_values(|candidate| {
+            (0..count)
+                .map(|_| candidate.insert_value(metadata(), ConstValuePayload::Bool(true)))
+                .collect::<Result<Vec<_>, _>>()
+                .map(Some)
+        })
+        .expect("prefix insertion")
+        .expect("prefix roots");
+    (store, roots)
+}
+
+#[test]
+fn stage_values_budget_checks_peak_with_and_without_destination_growth() {
+    let row = std::mem::size_of::<ConstValue>();
+    let id = std::mem::size_of::<ConstValueId>();
+    // Both prefixes start with capacity four. Charge four staged row slots, one
+    // logical result row and one remap entry. The destination adds two unused
+    // slots without growth, or three unused and four overlapping old slots with it.
+    for (prefix, extra) in [(1, 2), (4, 7)] {
+        let peak = (4 + 1 + extra) * row + id;
+        for allowance in [peak, peak - 1] {
+            let (mut store, roots) = store_with_prefix(prefix);
+            let meter = store.execution_meter();
+            meter.borrow_mut().limits.max_attempt_memory_bytes = allowance;
+            let mut budget = ExecutionBudget::new(meter.clone());
+            let result = budget.with_scratch(|execution, scratch| {
+                let mut budget = PublicationBudget { execution, scratch };
+                store.stage_values_with_budget(&mut budget, |candidate, budget| {
+                    candidate.reserve_staged_row(budget)?;
+                    let staged =
+                        candidate.insert_value(metadata(), ConstValuePayload::Bool(false))?;
+                    Ok(Some(staged))
+                })
+            });
+            if allowance == peak {
+                let committed = result.expect("exact limit").expect("promoted row");
+                assert!(matches!(
+                    store.payload(committed),
+                    Some(ConstValuePayload::Bool(false))
+                ));
+                assert_eq!(store.value_count(), prefix + 1);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(ConstantFoldError::Budget(exhaustion))
+                        if exhaustion.category == ConstBudgetCategory::Memory
+                ));
+                assert_eq!(store.value_count(), prefix);
+            }
+            for root in roots {
+                assert!(matches!(
+                    store.payload(root),
+                    Some(ConstValuePayload::Bool(true))
+                ));
+            }
+            let spare = if prefix == 4 { 3 } else { 2 };
+            let retained = if allowance == peak {
+                (spare + 1) * row
+            } else {
+                0
+            };
+            assert_eq!(budget.retained_memory_bytes(), retained);
+            assert_eq!(meter.borrow().retained_memory_bytes, retained);
+        }
+    }
+}
+
+#[test]
+fn stage_values_budget_failure_in_later_slot_drops_staged_capacity() {
+    let row = std::mem::size_of::<ConstValue>();
+    let (mut store, existing) = store_with_prefix(1);
+    let meter = store.execution_meter();
+    // Four staged rows fit; growing to eight while the original four remain live does not.
+    meter.borrow_mut().limits.max_attempt_memory_bytes = 12 * row - 1;
+    let mut budget = ExecutionBudget::new(meter.clone());
+    let result = budget.with_scratch(|execution, scratch| {
+        let mut budget = PublicationBudget { execution, scratch };
+        store.stage_values_with_budget(&mut budget, |candidate, budget| {
+            for _ in 0..5 {
+                candidate.reserve_staged_row(budget)?;
+                candidate.insert_value(metadata(), ConstValuePayload::Bool(false))?;
+            }
+            Ok(Some(existing[0]))
+        })
+    });
+    assert!(matches!(
+        result,
+        Err(ConstantFoldError::Budget(exhaustion))
+            if exhaustion.category == ConstBudgetCategory::Memory
+    ));
+    assert_eq!(store.value_count(), 1);
+    assert!(matches!(
+        store.payload(existing[0]),
+        Some(ConstValuePayload::Bool(true))
+    ));
+    assert_eq!(budget.retained_memory_bytes(), 0);
+    assert_eq!(meter.borrow().retained_memory_bytes, 0);
+}
+
+#[test]
+fn promotion_reuses_accounted_spare_across_attempts() -> Result<(), ConstantFoldError> {
+    use super::super::budget::MAX_RETAINED_VALUES;
+    use crate::compiler_frontend::synthetic_interface_provenance::{
+        SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
+    };
+
+    let mut store = ConstValueStore::default();
+    let meter = store.execution_meter();
+    let row = std::mem::size_of::<ConstValue>();
+    let remap = std::mem::size_of::<ConstValueId>();
+    // No additional capacity is needed for the second result. Its aggregate
+    // peak must match the first, not duplicate some previously charged spare.
+    let peak = 8 * row + remap;
+    meter.borrow_mut().limits.max_total_memory_bytes = peak;
+    let promote = |store: &mut ConstValueStore, attempt: &mut ExecutionBudget| {
+        attempt.with_scratch(|execution, scratch| {
+            let mut budget = PublicationBudget { execution, scratch };
+            store.stage_values_with_budget(&mut budget, |candidate, budget| {
+                candidate.reserve_staged_row(budget)?;
+                Ok(Some(
+                    candidate.insert_value(metadata(), ConstValuePayload::Bool(true))?,
+                ))
+            })
+        })
+    };
+    let mut first = ExecutionBudget::new(meter.clone());
+    promote(&mut store, &mut first)?;
+    assert_eq!(first.retained_memory_bytes(), 4 * row);
+    assert_eq!(meter.borrow().retained_memory_bytes, 4 * row);
+    let mut second = ExecutionBudget::new(meter.clone());
+    meter.borrow_mut().limits.max_total_memory_bytes = peak - 1;
+    assert!(matches!(
+        promote(&mut store, &mut second),
+        Err(ConstantFoldError::Budget(_))
+    ));
+    assert_eq!(store.value_count(), 1);
+    assert_eq!(first.retained_memory_bytes(), 4 * row);
+    assert_eq!(second.retained_memory_bytes(), 0);
+    assert_eq!(meter.borrow().retained_memory_bytes, 4 * row);
+    meter.borrow_mut().limits.max_total_memory_bytes = peak;
+    promote(&mut store, &mut second)?;
+    assert_eq!(store.value_count(), 2);
+    assert_eq!(first.retained_memory_bytes(), row);
+    assert_eq!(second.retained_memory_bytes(), 3 * row);
+    assert_eq!(meter.borrow().retained_memory_bytes, 4 * row);
+    store.insert_value(metadata(), ConstValuePayload::Bool(false))?;
+    assert_eq!(meter.borrow().retained_memory_bytes, 3 * row);
+    drop(store);
+    assert_eq!(second.retained_memory_bytes(), row);
+    assert_eq!(meter.borrow().retained_memory_bytes, 2 * row);
+
+    let strings = StringTable::new();
+    let provenance = SyntheticInterfaceProvenance::single(SyntheticInterfaceMemberIdentity::new(
+        SyntheticInterfaceClass::ProjectContext,
+        "source-config",
+        "offset",
+    ));
+    let extra = provenance.owned_allocation_bytes();
+    for same_attempt in [true, false] {
+        let mut store = ConstValueStore::default();
+        let meter = store.execution_meter();
+        let mut owner = ExecutionBudget::new(meter.clone());
+        promote(&mut store, &mut owner)?;
+        owner.retain_values(1, None)?;
+        register_precharged_value(&store, &strings, 0, &mut owner)?;
+        // The raw append is a gap in the owning attempt, but a pre-existing row
+        // in a new attempt. In both cases it leaves two funded spare slots.
+        let source = store.insert_value(metadata(), ConstValuePayload::Bool(false))?;
+        let owner_counters = owner.attempt.clone();
+        let mut fresh = ExecutionBudget::new(meter.clone());
+        let budget = if same_attempt { &mut owner } else { &mut fresh };
+        let attempt_fit = if same_attempt { 4 * row } else { row } + extra;
+        let total_fit = (3 + usize::from(same_attempt)) * row + extra;
+        let set_limits = |attempt, total| {
+            let mut meter = meter.borrow_mut();
+            meter.limits.max_attempt_memory_bytes = attempt;
+            meter.limits.max_total_memory_bytes = total;
+        };
+        let append = |store: &mut ConstValueStore, budget: &mut ExecutionBudget| {
+            attach_live_provenance(store, &strings, budget, source, &provenance)
+        };
+        let ledger = |store: &ConstValueStore, budget: &ExecutionBudget| {
+            let meter = meter.borrow();
+            (
+                store.value_count(),
+                budget.charged_values,
+                budget.retained_memory_bytes(),
+                budget.retained_values,
+                owner_counters.memory_bytes.get(),
+                meter.retained_memory_bytes,
+                meter.retained_values,
+            )
+        };
+
+        let before = ledger(&store, budget);
+        for (attempt, total, short) in [
+            (attempt_fit - 1, total_fit, attempt_fit - 1),
+            (attempt_fit, total_fit - 1, total_fit - 1),
+        ] {
+            set_limits(attempt, total);
+            assert!(matches!(
+                append(&mut store, budget),
+                Err(ConstantFoldError::Budget(exhaustion))
+                    if exhaustion.unit == ConstBudgetUnit::Mib && exhaustion.limit == short as u64
+            ));
+            assert_eq!(ledger(&store, budget), before);
+        }
+
+        set_limits(attempt_fit, total_fit);
+        let fill = MAX_RETAINED_VALUES - budget.retained_values;
+        budget.retain_values(fill, None)?;
+        let before_refusal = ledger(&store, budget);
+        assert!(matches!(
+            append(&mut store, budget),
+            Err(ConstantFoldError::Budget(exhaustion))
+                if exhaustion.unit == ConstBudgetUnit::RetainedValues
+        ));
+        assert_eq!(ledger(&store, budget), before_refusal);
+        budget.release_values(fill);
+
+        let attached = append(&mut store, budget)?;
+        assert_eq!(attached.index(), 2);
+        assert_eq!(
+            store
+                .metadata(attached)
+                .unwrap()
+                .synthetic_interface_provenance,
+            provenance
+        );
+        let added_slots = 1 + usize::from(same_attempt);
+        let owner_fit = if same_attempt { attempt_fit } else { 2 * row };
+        let covered_start = if same_attempt { 0 } else { 2 };
+        let charged = ledger(&store, budget);
+        assert_eq!(
+            charged,
+            (
+                3,
+                Some((covered_start, 3)),
+                attempt_fit,
+                before.3 + added_slots,
+                owner_fit,
+                total_fit,
+                before.6 + added_slots
+            )
+        );
+        charge_new_value_text(&store, &strings, covered_start, budget)?;
+        assert_eq!(ledger(&store, budget), charged);
+        set_limits(usize::MAX, usize::MAX);
+        assert_eq!(append(&mut store, budget)?.index(), 3);
+        assert!(store.next_row_growth().is_some(), "the destination is full");
+        let full = ledger(&store, budget);
+        // Four old rows overlap eight new rows. Four of the new rows replace
+        // already charged live rows, so the active peak increment is eight rows.
+        let growth_peak = 8 * row + extra;
+        let attempt_peak = full.2 + growth_peak;
+        let total_peak = full.5 + growth_peak;
+        for (attempt, total, limit) in [
+            (attempt_peak - 1, total_peak, attempt_peak - 1),
+            (attempt_peak, total_peak - 1, total_peak - 1),
+        ] {
+            set_limits(attempt, total);
+            assert!(matches!(
+                append(&mut store, budget),
+                Err(ConstantFoldError::Budget(exhaustion))
+                    if exhaustion.unit == ConstBudgetUnit::Mib && exhaustion.limit == limit as u64
+            ));
+            assert!(store.next_row_growth().is_some());
+            assert_eq!(ledger(&store, budget), full);
+        }
+        set_limits(attempt_peak, total_peak);
+        assert_eq!(append(&mut store, budget)?.index(), 4);
+        let grown = ledger(&store, budget);
+        assert_eq!(grown.1, Some((covered_start, 5)));
+        assert_eq!(grown.2, full.2 + 4 * row + extra);
+        assert_eq!(grown.3, full.3 + 1);
+        assert_eq!(grown.4, if same_attempt { grown.2 } else { full.4 });
+        assert_eq!(grown.5, full.5 + 4 * row + extra);
+        assert_eq!(grown.6, full.6 + 1);
+        drop(store);
+        assert_eq!(budget.retained_memory_bytes(), grown.2 - 3 * row);
+        assert_eq!(meter.borrow().retained_memory_bytes, grown.5 - 3 * row);
+    }
+    Ok(())
+}
+
+#[test]
+fn staged_annotation_charges_owned_template_text_but_not_interned_text() {
+    use crate::compiler_frontend::ast::const_values::store::ConstStringValue;
+    use crate::compiler_frontend::folded_value::{
+        OwnedFoldedString, PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
+    };
+    use crate::compiler_frontend::synthetic_interface_provenance::{
+        SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
+    };
+
+    let text = "abc123".repeat(1024);
+    let mut strings = StringTable::new();
+    let interned = strings.intern(&text);
+    let provenance = SyntheticInterfaceProvenance::single(SyntheticInterfaceMemberIdentity::new(
+        SyntheticInterfaceClass::ProjectContext,
+        "source-config",
+        "title",
+    ));
+    let mut store = ConstValueStore::default();
+    let mut plain = [store
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::String(ConstStringValue::Text(interned)),
+            None,
+        )
+        .expect("interned string")];
+    let mut template = [store
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::Template {
+                template: PublicConstTemplate {
+                    kind: PublicConstTemplateKind::Wrapper,
+                    pieces: vec![PublicConstTemplatePiece::Text(OwnedFoldedString::Text(
+                        text,
+                    ))],
+                    conditional_child_wrappers: Vec::new(),
+                    folded_provenance: Default::default(),
+                },
+                folded: None,
+            },
+            None,
+        )
+        .expect("owned template")];
+    let meter = store.execution_meter();
+    meter.borrow_mut().limits.max_attempt_memory_bytes = 2048;
+    let mut budget = ExecutionBudget::new(meter.clone());
+    stage_result_provenance(&mut store, &strings, &mut budget, &mut plain, &provenance)
+        .expect("only the interned string ID is copied");
+    assert!(matches!(
+        store.payload(plain[0]),
+        Some(ConstValuePayload::String(ConstStringValue::Text(id))) if *id == interned
+    ));
+    assert_eq!(
+        store
+            .metadata(plain[0])
+            .expect("new occurrence")
+            .synthetic_interface_provenance,
+        provenance
+    );
+    let before = (
+        store.value_count(),
+        budget.retained_memory_bytes(),
+        budget.retained_values,
+    );
+    assert!(matches!(
+        stage_result_provenance(&mut store, &strings, &mut budget, &mut template, &provenance),
+        Err(ConstantFoldError::Budget(exhaustion)) if exhaustion.category == ConstBudgetCategory::Memory
+    ));
+    assert_eq!(
+        (
+            store.value_count(),
+            budget.retained_memory_bytes(),
+            budget.retained_values
+        ),
+        before
+    );
+    assert_eq!(meter.borrow().retained_memory_bytes, before.1);
+}
+
+#[test]
+fn hash_table_growth_charges_both_backings_then_releases_the_old_one() {
+    let meter = ConstValueStore::default().execution_meter();
+    let mut budget = ExecutionBudget::new(meter.clone());
+    // Four/eight buckets of (u64, u64), each with one control byte and a trailing group.
+    let small = 4 * 17 + 16;
+    let large = 8 * 17 + 16;
+    budget
+        .with_scratch(|budget, held| {
+            let mut table = FxHashMap::<u64, u64>::default();
+            for value in 0..3 {
+                budget.reserve_table_scratch(&mut table, held)?;
+                table.insert(value, value);
+                assert_eq!(budget.retained_memory_bytes(), small);
+            }
+            meter.borrow_mut().limits.max_attempt_memory_bytes = small + large - 1;
+            assert!(matches!(
+                budget.reserve_table_scratch(&mut table, held),
+                Err(ConstantFoldError::Budget(_))
+            ));
+            assert_eq!(table.capacity(), 3);
+            assert_eq!(budget.retained_memory_bytes(), small);
+            meter.borrow_mut().limits.max_attempt_memory_bytes += 1;
+            budget.reserve_table_scratch(&mut table, held)?;
+            assert_eq!(table.capacity(), 7);
+            assert_eq!(budget.retained_memory_bytes(), large);
+            assert_eq!(meter.borrow().retained_memory_bytes, large);
+            Ok(())
+        })
+        .expect("exact table growth peak");
+    assert_eq!(budget.retained_memory_bytes(), 0);
+    assert_eq!(meter.borrow().retained_memory_bytes, 0);
+}
+
+#[test]
+fn read_only_callee_bindings_release_their_backing_between_calls() {
+    let mut store = ConstValueStore::default();
+    let shape = store
+        .insert_value(metadata(), ConstValuePayload::Bool(true))
+        .expect("scalar parameter");
+    let meter = store.execution_meter();
+    let mut budget = ExecutionBudget::new(meter.clone());
+    let mut storage = LiveStorage::default();
+    let parameter = storage
+        .bind_slot(
+            LiveValue::leaf(shape, Permission::ReadOnly),
+            Permission::ReadOnly,
+            AccessSite::default(),
+            &mut budget,
+        )
+        .expect("inline read-only parameter");
+    let overlay = PathId::try_from_index(1).expect("template binding");
+    let nested_overlay = PathId::try_from_index(2).expect("nested template binding");
+    let before = budget.retained_memory_bytes();
+    for _ in 0..16 {
+        let mut bindings = FrameBindings::default();
+        bindings
+            .prepare(PathId::ROOT, &mut budget)
+            .expect("callee frame")
+            .install(parameter);
+        let retained = budget.retained_memory_bytes();
+        meter.borrow_mut().limits.max_attempt_memory_bytes = retained;
+        let previous = bindings
+            .prepare(overlay, &mut budget)
+            .expect("spare bucket")
+            .install(parameter);
+        assert!(bindings.get(&overlay).is_some());
+        let nested_previous = bindings
+            .prepare(nested_overlay, &mut budget)
+            .expect("last spare bucket")
+            .install(parameter);
+        let shadowed = bindings
+            .prepare(PathId::ROOT, &mut budget)
+            .expect("shadow an existing name in the full table")
+            .install(parameter);
+        bindings.restore(PathId::ROOT, shadowed);
+        bindings.restore(nested_overlay, nested_previous);
+        assert_eq!(budget.retained_memory_bytes(), retained);
+        bindings.restore(overlay, previous);
+        assert!(bindings.get(&overlay).is_none());
+        meter.borrow_mut().limits.max_attempt_memory_bytes =
+            retained + std::mem::size_of::<PathId>();
+        let paths = bindings
+            .sorted_paths(&mut budget)
+            .expect("only the active path fits after the overlay exits");
+        assert_eq!(&*paths, &[PathId::ROOT]);
+        drop(paths);
+        drop(bindings);
+        assert_eq!(budget.retained_memory_bytes(), before);
+        assert_eq!(meter.borrow().retained_memory_bytes, before);
+    }
+}

@@ -362,6 +362,38 @@ fn absent_local_declaration_allocates_metadata_without_initializer_work() {
 }
 
 #[test]
+fn pruning_an_empty_block_preserves_live_local_types() {
+    let mut path_fork = PathInternerFork::empty();
+    let mut string_table = StringTable::new();
+    let mut builder = setup_builder(&mut string_table, &mut path_fork);
+    let entry = builder.current_block_id_or_error().unwrap();
+    let region = builder.current_region_or_error().unwrap();
+    let unused = builder.create_block(region, &None, "unused");
+    let first = builder.create_block(region, &None, "first live block");
+    let second = builder.create_block(region, &None, "second live block");
+    builder.emit_jump_to(entry, first, &None, "enter").unwrap();
+    builder.emit_jump_to(first, second, &None, "next").unwrap();
+
+    let integer_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    builder.set_current_block(first).unwrap();
+    let integer = builder.allocate_temp_local(integer_type, None).unwrap();
+    builder.set_current_block(second).unwrap();
+    let flag = builder
+        .allocate_temp_local(builtin_type_ids::BOOL, None)
+        .unwrap();
+
+    assert!(builder.discard_unreachable_empty_block(unused).unwrap());
+    assert_eq!(
+        builder.local_type_id_or_error(integer).unwrap(),
+        integer_type
+    );
+    assert_eq!(
+        builder.local_type_id_or_error(flag).unwrap(),
+        builtin_type_ids::BOOL
+    );
+}
+
+#[test]
 fn immutable_and_mutable_place_initializers_keep_place_classification() {
     let mut path_fork = super::PathInternerFork::empty();
     let mut string_table = StringTable::new();

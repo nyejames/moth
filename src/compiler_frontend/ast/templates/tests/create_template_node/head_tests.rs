@@ -932,7 +932,7 @@ fn collect_static_tir_fragments(
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => {}
         // A retained position has no static fragment yet: its value is installed by body-root
         // numeric completion.
-        TemplateIrNodeKind::RetainedNumericIntake(_) => {}
+        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => {}
     }
 }
 
@@ -986,7 +986,7 @@ fn tir_subtree_contains_slot(
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => false,
         // A retained position is not an unresolved slot declaration.
-        TemplateIrNodeKind::RetainedNumericIntake(_) => false,
+        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => false,
     }
 }
 

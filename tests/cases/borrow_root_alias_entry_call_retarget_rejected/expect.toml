@@ -1,0 +1,12 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-BORROW-0003"]
+message_contains = ["Cannot read `dest` while mutable alias `source` is still needed later."]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-BORROW-0003"
+path = "input/@entry.moth"
+line = 8
+column = 13
+count = 1

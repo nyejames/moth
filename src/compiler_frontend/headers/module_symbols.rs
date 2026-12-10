@@ -28,7 +28,6 @@ use crate::compiler_frontend::ast::ast_nodes::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::DependencyClauseKind;
-use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
@@ -275,6 +274,9 @@ pub(crate) struct ModuleSymbols {
     // WHY: header stage needs to distinguish receiver methods from ordinary functions for
     //      namespace-record shape and direct-selection dependency routing without re-resolving signatures.
     pub(crate) receiver_method_paths: FxHashSet<PathId>,
+    /// Concrete Stage 3 prerequisites for modules whose local const methods can be demanded
+    /// during typed receiver resolution. Other modules consume the original linear order.
+    pub(crate) const_method_ordering_dependencies: Option<FxHashMap<PathId, Vec<PathId>>>,
     // Best-effort receiver type name from the parsed signature.
     // WHY: binding a struct also binds same-surface methods for that struct only. The header
     //      stage has not resolved semantic receiver types yet, but the parsed receiver name is
@@ -438,6 +440,7 @@ impl ModuleSymbols {
             struct_source_by_path: FxHashMap::default(),
             folded_defaults_by_field_path: FxHashMap::default(),
             receiver_method_paths: FxHashSet::default(),
+            const_method_ordering_dependencies: None,
             receiver_method_receiver_names: FxHashMap::default(),
             type_alias_paths: FxHashSet::default(),
             nominal_type_paths: FxHashSet::default(),
@@ -460,10 +463,7 @@ impl ModuleSymbols {
     /// WHY: declarations must be in the same topological order as the sorted headers so that
     /// all AST passes see dependencies before dependents. The order-independent maps were already
     /// built during `prepare_header_syntax`; only these ordered records require sorted input.
-    pub(crate) fn build_sorted_declarations(
-        &mut self,
-        sorted_headers: &[Header],
-    ) -> Result<(), DiagnosticDraft> {
+    pub(crate) fn build_sorted_declarations(&mut self, sorted_headers: &[Header]) {
         self.ordered_semantic_declarations.clear();
         self.compiler_owned_declarations.clear();
 
@@ -487,7 +487,6 @@ impl ModuleSymbols {
         // Append staged builtin declarations after all user-defined declarations.
         self.compiler_owned_declarations
             .append(&mut self.builtin_declarations);
-        Ok(())
     }
 }
 

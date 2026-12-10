@@ -1,0 +1,12 @@
+Box = |items {I32}|
+Outer = |inner Box|
+f |o ~Outer|:
+    ~o.inner.items = {4}
+;
+audit_items = {0}
+audit_box ~= Box(audit_items)
+audit_outer ~= Outer(audit_box)
+f(~audit_outer)
+old_item = audit_items.get(0) catch then -1
+new_item = audit_outer.inner.items.get(0) catch then -1
+~[:[old_item],[new_item]]

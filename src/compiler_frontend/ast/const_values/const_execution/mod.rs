@@ -107,7 +107,9 @@ pub(crate) enum ConstBodyPreparationError {
 ///      reparsing or re-lowering the declaration.
 #[derive(Clone, Debug)]
 pub(crate) struct ConstFunctionExecutable {
-    parameters: Vec<(PathId, TypeId)>,
+    /// Resolved source const callees in declaration traversal order, including unexecuted paths.
+    pub(crate) callees: Vec<PathId>,
+    parameters: Vec<(PathId, Option<ConstValueId>)>,
     return_slots: Vec<TypeId>,
     instructions: Rc<[ConstInstruction]>,
     /// Catch bodies compiled once during declaration preparation, keyed by their authored catch
@@ -190,10 +192,11 @@ fn executable_for_body(
             span: None,
         })?;
     Ok(ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: signature
             .parameters
             .iter()
-            .map(|parameter| (parameter.id, parameter.type_id))
+            .map(|parameter| (parameter.id, parameter.default))
             .collect(),
         return_slots: return_slots.success().to_vec(),
         instructions: compile_body(body, expressions)?,

@@ -16,7 +16,6 @@ use super::{ModuleNamespace, ModuleNamespaceSet, NamespaceEntry};
 use crate::builder_surface::package_metadata::package_paths_overlap;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{imports, token_lexical};
-use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, DiagnosticBag, PreparedFailure, SourceSpanCapacityResource,
 };
@@ -1570,8 +1569,8 @@ fn prepared_route_collision_failure_with_primary_display(
     primary_domain_display: PrimaryDomainDisplay,
 ) -> PreparedFailure {
     // A publication failure can be retained past its boundary's preparation, so it must not
-    // consume the live boundary string table. The diagnostic's path rows pair with this fresh
-    // local table and stay self-contained until the failure's turn.
+    // consume the live boundary string table. Checked capture pairs any route path with this
+    // fresh local table so the failure stays self-contained until its turn.
     let mut diagnostic_strings = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let path = try_intern_route_spelling(
@@ -1617,10 +1616,10 @@ fn prepared_route_collision_failure_with_primary_display(
             FrozenIdentityHandle::for_collision_domain(identity.clone()),
         );
     }
-    PreparedFailure::Diagnosed(PreparedDiagnosticBatch::capture_from_bag(
+    PreparedFailure::capture_diagnosed(
         DiagnosticBag::from(diagnostic),
         diagnostic_strings,
         None,
         Some(Arc::new(path_fork.shared_table())),
-    ))
+    )
 }

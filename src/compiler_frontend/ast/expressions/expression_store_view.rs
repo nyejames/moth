@@ -263,6 +263,31 @@ pub(crate) enum ExpressionOperationView<'a> {
     RuntimeSlotApplication(&'a OwnedRuntimeSlotApplicationHandoff),
     Template(&'a Template),
 }
+/// The callee and operands of a required source call. A method keeps its distinct receiver edge.
+pub(crate) struct SourceConstCall<'a> {
+    pub(crate) path: PathId,
+    pub(crate) receiver: Option<ExpressionView<'a>>,
+    pub(crate) arguments: ArgumentListView<'a>,
+}
+
+impl<'a> ExpressionOperationView<'a> {
+    pub(crate) fn source_const_call(&self) -> Option<SourceConstCall<'a>> {
+        let (receiver, call) = match self {
+            Self::Call(call) => (None, call),
+            Self::MethodCall { receiver, call } => (Some(*receiver), call),
+            _ => return None,
+        };
+        let ResolvedCallableTarget::Function(path) = call.metadata().target else {
+            return None;
+        };
+        (call.metadata().evaluation == CallableEvaluation::Const).then(|| SourceConstCall {
+            path,
+            receiver,
+            arguments: call.arguments(),
+        })
+    }
+}
+
 impl ExpressionStore {
     fn arguments_view(&self, range: ArgumentRange) -> ArgumentListView<'_> {
         ArgumentListView {

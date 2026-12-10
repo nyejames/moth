@@ -4,39 +4,243 @@
 //! WHY: separating the algorithm from the module seam keeps `mod.rs` a structural map and makes
 //!      the engine independently readable.
 
+use super::BorrowCheckError;
+use super::diagnostics::BorrowDiagnostics;
+use super::return_alias::index::SparseFunction;
+use super::return_alias::support::ProjectedSupport;
+#[cfg(test)]
+use super::state::allocation_layer::bindings::BindingTarget;
+#[cfg(test)]
+use super::state::allocation_layer::identity::WrapperId;
+use super::state::allocation_layer::identity::{AllocId, CellId};
+use super::state::layout::{FunctionLayout, OrderKey};
+use super::state::store::TypedStore;
+use super::state::{BorrowState, LocalState};
+use super::transfer::access::call_sparse::replay_sparse_call;
+use super::transfer::access::overlap::{AccessFootprint, PlaceUse};
+use super::transfer::call_publication::{
+    CapturedCallBatch, CapturedLane, apply_captured_call_batch_from,
+};
+use super::transfer::facts::{Carrier, Demand, ValueFactBuffer};
+use super::transfer::observations::{
+    ObservationBoundary, ObservationCheckpoint, ValueObservations,
+};
+use super::transfer::{
+    BlockTransferStats, BorrowTransferContext, InlineVec, InvokeTransfer, OperationView,
+    PermissionEntries, ReplayCondition, ReplayReach, ReplayState, ReplayStates, SparseExecution,
+    SparsePermissions, transfer_block,
+};
+use super::types::{
+    BorrowAnalysis, BorrowCheckReport, BorrowCheckStats, BorrowDropSite, BorrowDropSiteKind,
+    FunctionBorrowSummary, LocalMode, OptionalTransferStatus, StatementBorrowFact,
+    TerminatorBorrowFact, ValueBorrowFact,
+};
 use crate::borrow_log;
-use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
-use crate::compiler_frontend::analysis::borrow_checker::diagnostics::BorrowDiagnostics;
-use crate::compiler_frontend::analysis::borrow_checker::state::{
-    BorrowState, FunctionLayout, LocalState, RootSet,
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalTypeIdentity, CanonicalTypeProjectionContext, project_type_id_to_canonical_identity,
 };
-use crate::compiler_frontend::analysis::borrow_checker::transfer::{
-    BlockTransferStats, BorrowTransferContext, transfer_block,
-};
-use crate::compiler_frontend::analysis::borrow_checker::types::{
-    BorrowCheckReport, BorrowCheckStats, BorrowDropSite, BorrowDropSiteKind, FunctionBorrowSummary,
-    LocalMode, ValueBorrowFact,
-};
+use crate::compiler_frontend::compiler_messages::{DiagnosticPlace, InvalidMutableAccessReason};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::functions::HirFunction;
+use crate::compiler_frontend::hir::hir_side_table::CallOperandSchedule;
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirValueId, LocalId, RegionId};
 use crate::compiler_frontend::hir::module::HirModule;
+use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::hir::utils::try_for_each_terminator_target;
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::add_frontend_counter_lazy;
+use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
+use crate::compiler_frontend::public_call_summary::typed::guard::{GuardFacts, Role};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+#[cfg(feature = "detailed_timers")]
+use crate::timing::TimingMetric;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::{VecDeque, hash_map::Entry};
+use std::borrow::Cow;
+#[cfg(test)]
+use std::cell::RefCell;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, BinaryHeap, VecDeque};
+use std::rc::Rc;
 
 #[cfg(test)]
 #[path = "transfer/tests/invoke_edge_tests.rs"]
 mod invoke_edge_tests;
 
+pub(super) struct ForwardEdgeSource<'a> {
+    pub(super) function: FunctionId,
+    pub(super) block: BlockId,
+    pub(super) terminator: &'a HirTerminator,
+    pub(super) view: OperationView<'a>,
+    pub(super) order: OrderKey,
+}
+
+pub(super) struct SparseEvaluation {
+    pub exits: FxHashMap<BlockId, ReplayStates<()>>,
+    pub retained: BTreeSet<usize>,
+    pub permissions: SparsePermissions,
+}
+
+#[derive(Default)]
+struct EntrySeed<'a> {
+    aliases: &'a [(usize, usize, Role)],
+    identity: Option<(&'a SparseFunction, &'a GuardFacts)>,
+    publish_snapshots: bool,
+}
+
+impl EntrySeed<'_> {
+    const BASELINE: Self = Self {
+        aliases: &[],
+        identity: None,
+        publish_snapshots: true,
+    };
+}
+
+#[derive(Default)]
+struct FunctionObservations {
+    blocks: FxHashMap<BlockId, ValueObservations>,
+    edges: FxHashMap<(BlockId, usize), ValueObservations>,
+    diverges: FxHashSet<BlockId>,
+    reached: FxHashSet<BlockId>,
+    unreachable_invokes: FxHashMap<BlockId, [bool; 2]>,
+    carrier_origins: FxHashMap<AllocId, usize>,
+}
+
+impl FunctionObservations {
+    fn record_block(
+        &mut self,
+        block: BlockId,
+        observations: ValueObservations,
+        diverges: bool,
+    ) -> bool {
+        let divergence_changed = if diverges {
+            self.diverges.insert(block)
+        } else {
+            self.diverges.remove(&block)
+        };
+        if observations.is_empty() {
+            self.blocks.remove(&block);
+        } else {
+            self.blocks.insert(block, observations);
+        }
+        divergence_changed
+    }
+
+    fn record_origins(&mut self, observations: &ValueObservations, state: &BorrowState) {
+        for (_, boundary) in &observations.splits {
+            if let ObservationBoundary::Checkpoint(checkpoint) = boundary {
+                for candidate in &checkpoint.candidates {
+                    if let Carrier::Cell(CellId::Projected(holder, _), ..) = candidate
+                        && let Some(local) = state.alloc_origin_local(*holder)
+                    {
+                        self.carrier_origins.insert(*holder, local);
+                    }
+                }
+            }
+        }
+    }
+
+    fn solve<'s>(
+        &'s self,
+        layout: &FunctionLayout,
+    ) -> Option<(BlockId, &'s ObservationCheckpoint, &'s Carrier)> {
+        if !self
+            .blocks
+            .values()
+            .chain(self.edges.values())
+            .any(ValueObservations::has_obligations)
+        {
+            return None;
+        }
+        let executable = |block: BlockId, edge: usize| {
+            !self.diverges.contains(&block)
+                && self
+                    .unreachable_invokes
+                    .get(&block)
+                    .is_none_or(|lanes| !lanes[edge])
+        };
+        let successors = |block| {
+            layout.block_successors[&block]
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(move |&(edge, successor)| {
+                    executable(block, edge) && self.reached.contains(&successor)
+                })
+        };
+
+        let mut predecessors = FxHashMap::<BlockId, Vec<BlockId>>::default();
+        for &block in &self.reached {
+            for (_, successor) in successors(block) {
+                predecessors.entry(successor).or_default().push(block);
+            }
+        }
+        let mut pending: FxHashSet<_> = self
+            .blocks
+            .keys()
+            .copied()
+            .chain(self.edges.keys().map(|&(block, _)| block))
+            .collect();
+        let mut worklist: VecDeque<_> = pending.iter().copied().collect();
+        let mut entry_demand = FxHashMap::<BlockId, Demand>::default();
+        let mut conflict: Option<(BlockId, &ObservationCheckpoint, &Carrier)> = None;
+        while let Some(block) = worklist.pop_front() {
+            pending.remove(&block);
+            let mut check = |checkpoint: &'s ObservationCheckpoint, demand: &Demand| {
+                let offender = checkpoint
+                    .candidates
+                    .iter()
+                    .filter(|carrier| {
+                        demand.contains(*carrier) || checkpoint.pending.contains(*carrier)
+                    })
+                    .min();
+                if let Some(offender) = offender
+                    && conflict.is_none_or(|(prior_block, prior, prior_offender)| {
+                        (checkpoint.order, checkpoint.span, block.0, offender)
+                            < (prior.order, prior.span, prior_block.0, prior_offender)
+                    })
+                {
+                    conflict = Some((block, checkpoint, offender));
+                }
+            };
+            let mut demand = Demand::default();
+            for (edge, successor) in successors(block) {
+                let next = entry_demand.get(&successor);
+                if let Some(summary) = self.edges.get(&(block, edge)) {
+                    let mut edge_demand = next.cloned().unwrap_or_default();
+                    summary.backward(&mut edge_demand, &mut check);
+                    demand.extend(edge_demand);
+                } else if let Some(next) = next {
+                    demand.extend(next.iter().cloned());
+                }
+            }
+            if let Some(summary) = self.blocks.get(&block) {
+                summary.backward(&mut demand, check);
+            }
+            if !demand.is_empty() && entry_demand.get(&block) != Some(&demand) {
+                entry_demand.insert(block, demand);
+                if let Some(predecessors) = predecessors.get(&block) {
+                    for &pred in predecessors {
+                        if pending.insert(pred) {
+                            worklist.push_back(pred);
+                        }
+                    }
+                }
+            }
+        }
+        conflict
+    }
+}
+
 pub(super) struct BorrowChecker<'a> {
     pub(super) module: &'a HirModule,
     pub(super) type_environment: &'a TypeEnvironment,
+    type_projection: CanonicalTypeProjectionContext<'a>,
     pub(super) external_package_registry: &'a ExternalPackageRegistry,
     pub(super) string_table: &'a StringTable,
     pub(super) path_fork: &'a PathInternerFork,
@@ -46,10 +250,37 @@ pub(super) struct BorrowChecker<'a> {
     pub(super) region_parent_by_id: FxHashMap<RegionId, Option<RegionId>>,
     // One frontend-owned local call contract used by transfer and retained for semantic consumers.
     pub(super) public_call_summaries: FxHashMap<FunctionId, PublicCallSummary>,
+    pub(super) local_types: FxHashMap<LocalId, TypeId>,
+    scoped_operand_holders: FxHashSet<LocalId>,
+    scheduled_functions: FxHashSet<FunctionId>,
+    #[cfg(feature = "detailed_timers")]
+    pub(super) timing: Option<super::transfer::BorrowTiming>,
+    #[cfg(test)]
+    pub(super) forward_probe: Option<RefCell<ForwardProbe>>,
+    #[cfg(test)]
+    entry_alias_routes: Option<RefCell<Vec<(LocalId, BindingTarget)>>>,
 }
 
 impl<'a> BorrowChecker<'a> {
     pub(super) fn new(
+        module: &'a HirModule,
+        type_environment: &'a TypeEnvironment,
+        external_package_registry: &'a ExternalPackageRegistry,
+        path_fork: &'a PathInternerFork,
+        string_table: &'a StringTable,
+    ) -> Self {
+        Self::without_transfer_indices(
+            module,
+            type_environment,
+            external_package_registry,
+            path_fork,
+            string_table,
+        )
+        .with_local_types()
+        .with_region_parents()
+    }
+
+    pub(super) fn without_transfer_indices(
         module: &'a HirModule,
         type_environment: &'a TypeEnvironment,
         external_package_registry: &'a ExternalPackageRegistry,
@@ -63,36 +294,141 @@ impl<'a> BorrowChecker<'a> {
             .map(|(index, block)| (block.id, index))
             .collect::<FxHashMap<_, _>>();
 
-        let region_parent_by_id = module
-            .regions
-            .iter()
-            .map(|region| (region.id(), region.parent()))
-            .collect::<FxHashMap<_, _>>();
         Self {
             module,
             type_environment,
+            type_projection:
+                crate::compiler_frontend::ast::generic_functions::registered_type_projection(
+                    type_environment,
+                    external_package_registry,
+                ),
             external_package_registry,
             string_table,
             path_fork,
             diagnostics: BorrowDiagnostics::new(module, path_fork, string_table),
             block_index_by_id,
-            region_parent_by_id,
+            region_parent_by_id: FxHashMap::default(),
             public_call_summaries: FxHashMap::default(),
+            local_types: FxHashMap::default(),
+            scoped_operand_holders: super::metadata::scoped_operand_holders(module),
+            scheduled_functions: module
+                .side_table
+                .call_operands()
+                .sites()
+                .map(|(_, site)| site.owner)
+                .collect(),
+            #[cfg(feature = "detailed_timers")]
+            timing: None,
+            #[cfg(test)]
+            forward_probe: None,
+            #[cfg(test)]
+            entry_alias_routes: None,
         }
     }
 
-    pub(super) fn run(mut self) -> Result<BorrowCheckReport, BorrowCheckError> {
-        // WHAT: run the module-level borrow-analysis driver in four phases:
-        // metadata precomputation, per-function fixed-point transfer, summary finalization, then
-        // fact/report assembly.
-        // WHY: transfer needs allocation-light O(1) metadata lookups, while downstream tooling
-        //      expects one consolidated report containing both facts and summary snapshots.
-        self.build_public_call_summaries()?;
+    #[cfg(feature = "detailed_timers")]
+    pub(super) fn with_timing(mut self, timing: Option<super::transfer::BorrowTiming>) -> Self {
+        self.timing = timing;
+        self
+    }
 
+    pub(super) fn with_type_projection(
+        mut self,
+        projection: &CanonicalTypeProjectionContext<'a>,
+    ) -> Self {
+        self.type_projection = *projection;
+        self
+    }
+
+    pub(super) fn project_type(&self, ty: TypeId) -> Option<CanonicalTypeIdentity> {
+        project_type_id_to_canonical_identity(ty, self.type_environment, &self.type_projection).ok()
+    }
+
+    pub(super) fn with_local_types(mut self) -> Self {
+        self.local_types = self
+            .module
+            .blocks
+            .iter()
+            .flat_map(|block| &block.locals)
+            .map(|local| (local.id, local.ty))
+            .collect();
+        self
+    }
+
+    fn with_region_parents(mut self) -> Self {
+        self.region_parent_by_id = self
+            .module
+            .regions
+            .iter()
+            .map(|region| (region.id(), region.parent()))
+            .collect();
+        self
+    }
+
+    pub(super) fn call_operand_schedule(
+        &self,
+        function: FunctionId,
+    ) -> Option<&CallOperandSchedule> {
+        (!self.scheduled_functions.is_empty() && self.scheduled_functions.contains(&function))
+            .then(|| self.module.side_table.call_operands())
+    }
+
+    pub(super) fn transfer_context(&self, function: FunctionId) -> BorrowTransferContext<'_> {
+        let schedule = self.call_operand_schedule(function);
+        BorrowTransferContext {
+            external_package_registry: self.external_package_registry,
+            public_call_summaries: &self.public_call_summaries,
+            imported_call_summaries: &self.module.imported_call_summaries,
+            module_private_call_summaries: &self.module.module_private_call_summaries,
+            generated_call_summaries: &self.module.generated_call_summaries,
+            local_types: &self.local_types,
+            structs: &self.module.structs,
+            choices: &self.module.choices,
+            expressions: &self.module.expressions,
+            call_operands: schedule,
+            scoped_operand_holders: (schedule.is_some() && !self.scoped_operand_holders.is_empty())
+                .then_some(&self.scoped_operand_holders),
+            type_environment: self.type_environment,
+            type_projection: self.type_projection,
+            diagnostics: BorrowDiagnostics::new(self.module, self.path_fork, self.string_table),
+            typed_call_cache: Default::default(),
+            #[cfg(feature = "detailed_timers")]
+            timing: self.timing,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn run(
+        mut self,
+        summaries: FxHashMap<FunctionId, PublicCallSummary>,
+    ) -> Result<BorrowCheckReport, BorrowCheckError> {
+        self.public_call_summaries = summaries;
+        let indices = SparseFunction::build_sparse(&self)?;
+        self.run_validation(|id| indices.get(&id))
+    }
+
+    #[cfg(test)]
+    pub(super) fn run_cold(mut self) -> Result<BorrowCheckReport, BorrowCheckError> {
+        let indices = self.build_public_call_summaries()?;
+        self.run_validation(|id| indices.get(&id))
+    }
+
+    pub(super) fn run_validation<'index>(
+        mut self,
+        index: impl Fn(FunctionId) -> Option<&'index SparseFunction>,
+    ) -> Result<BorrowCheckReport, BorrowCheckError> {
+        #[cfg(feature = "detailed_timers")]
+        let _validation_timing = self.timing.map(|timing| {
+            timing.start(
+                TimingMetric::FrontendBorrowConvergeValidation,
+                TimingMetric::FrontendGeneratedBorrowValidation,
+            )
+        });
         let mut report = BorrowCheckReport::default();
 
-        for function_index in 0..self.module.functions.len() {
-            let function_stats = self.analyze_function(function_index, &mut report)?;
+        for function in &self.module.functions {
+            let function_stats =
+                self.validate_function(function, || index(function.id), &mut report)?;
             report.stats.functions_analyzed += 1;
             report.stats.blocks_analyzed += function_stats.reachable_blocks;
             report.stats.worklist_iterations += function_stats.worklist_iterations;
@@ -115,43 +451,180 @@ impl<'a> BorrowChecker<'a> {
         Ok(report)
     }
 
-    fn analyze_function(
-        &mut self,
+    fn validate_function<'index>(
+        &self,
+        function: &HirFunction,
+        index: impl FnOnce() -> Option<&'index SparseFunction>,
+        report: &mut BorrowCheckReport,
+    ) -> Result<FunctionBorrowSummary, BorrowCheckError> {
+        let reachable_blocks = self.collect_reachable_blocks(function)?;
+        let index = index();
+        if index.is_none() && !function.params.is_empty() {
+            return Err(self.diagnostics.internal_error(format!(
+                "borrow validation has no fresh entry plan for '{}'",
+                self.diagnostics.function_name(function.id)
+            )));
+        }
+        let mut layout =
+            self.build_function_layout_with_index(function, &reachable_blocks, index)?;
+        let alternatives = index.filter(|index| index.has_validation_entries());
+
+        // Stage facts only when separate presentations need to be merged.
+        let mut staged = alternatives.map(|index| {
+            layout.append_entry_anchors(
+                index
+                    .validation_parameters()
+                    .iter()
+                    .map(|&parameter| function.params[parameter]),
+            );
+            BorrowCheckReport::default()
+        });
+        let mut summary = self
+            .analyze_presentation(
+                function,
+                &reachable_blocks,
+                &layout,
+                EntrySeed::BASELINE,
+                staged.as_mut().unwrap_or(&mut *report),
+            )?
+            .expect("the canonical entry has no cross-formal authority restriction");
+        if let Some((index, mut base)) = alternatives.zip(staged) {
+            index.visit_validation_entries(function, |entry| {
+                let mut alternative = BorrowCheckReport::default();
+                let Some(work) = self.analyze_presentation(
+                    function,
+                    &reachable_blocks,
+                    &layout,
+                    EntrySeed {
+                        aliases: entry.aliases,
+                        identity: Some((index, entry.identity)),
+                        publish_snapshots: false,
+                    },
+                    &mut alternative,
+                )?
+                else {
+                    return Ok(());
+                };
+                if !entry.aliases.is_empty() {
+                    add_frontend_counter(FrontendCounter::BorrowEntryRoleAlternativeRuns, 1);
+                    add_frontend_counter(
+                        FrontendCounter::BorrowEntryRoleAlternativeBlockVisits,
+                        work.worklist_iterations,
+                    );
+                }
+                if entry.equal_alternative {
+                    add_frontend_counter(FrontendCounter::BorrowEntryIdentityAlternativeRuns, 1);
+                    add_frontend_counter(
+                        FrontendCounter::BorrowEntryIdentityAlternativeBlockVisits,
+                        work.worklist_iterations,
+                    );
+                }
+                summary.worklist_iterations += work.worklist_iterations;
+                Self::merge_presentation_stats(&mut base.stats, &alternative.stats);
+                Self::merge_entry_facts(&mut base.analysis, alternative.analysis);
+                Ok(())
+            })?;
+
+            // Only accepted facts leave the staged report; its snapshots are baseline-only.
+            Self::merge_presentation_stats(&mut report.stats, &base.stats);
+            let facts = base.analysis;
+            report
+                .analysis
+                .statement_facts
+                .extend(facts.statement_facts);
+            report
+                .analysis
+                .terminator_facts
+                .extend(facts.terminator_facts);
+            report
+                .analysis
+                .advisory_drop_sites
+                .extend(facts.advisory_drop_sites);
+            merge_value_facts(&mut report.analysis.value_facts, facts.value_facts);
+            #[cfg(any(test, feature = "show_borrow_checker"))]
+            {
+                report
+                    .analysis
+                    .block_entry_states
+                    .extend(facts.block_entry_states);
+                report
+                    .analysis
+                    .block_exit_states
+                    .extend(facts.block_exit_states);
+                report
+                    .analysis
+                    .statement_entry_states
+                    .extend(facts.statement_entry_states);
+            }
+        }
+        report
+            .analysis
+            .function_summaries
+            .insert(function.id, summary.clone());
+        Ok(summary)
+    }
+
+    fn merge_presentation_stats(base: &mut BorrowCheckStats, extra: &BorrowCheckStats) {
+        base.statements_analyzed += extra.statements_analyzed;
+        base.terminators_analyzed += extra.terminators_analyzed;
+        base.conflicts_checked += extra.conflicts_checked;
+        base.state_joins += extra.state_joins;
+    }
+
+    /// Low-level tests exercise a deliberately supplied entry and worklist schedule, not the
+    /// function-signature verdict. Source and cold entry points call `validate_function`.
+    #[cfg(test)]
+    pub(super) fn analyze_function(
+        &self,
         function_index: usize,
         report: &mut BorrowCheckReport,
     ) -> Result<FunctionBorrowSummary, BorrowCheckError> {
-        // Function analysis pipeline:
-        // 1) Build per-function local layout and visibility masks.
-        // 2) Run forward worklist transfer to fixed point.
-        // 3) Persist facts + entry/exit snapshots for reachable blocks.
         let function = &self.module.functions[function_index];
         let reachable_blocks = self.collect_reachable_blocks(function)?;
-        let reachable_block_set = reachable_blocks.iter().copied().collect::<FxHashSet<_>>();
         let layout = self.build_function_layout(function, &reachable_blocks)?;
-        let visible_locals_by_block = &layout.visible_locals_by_block;
+        Ok(self
+            .analyze_presentation(
+                function,
+                &reachable_blocks,
+                &layout,
+                EntrySeed::BASELINE,
+                report,
+            )?
+            .expect("the canonical entry has no cross-formal authority restriction"))
+    }
 
-        let transfer_context = BorrowTransferContext {
-            external_package_registry: self.external_package_registry,
-            public_call_summaries: &self.public_call_summaries,
-            imported_call_summaries: &self.module.imported_call_summaries,
-            module_private_call_summaries: &self.module.module_private_call_summaries,
-            generated_call_summaries: &self.module.generated_call_summaries,
-            expressions: &self.module.expressions,
-            diagnostics: BorrowDiagnostics::new(self.module, self.path_fork, self.string_table),
-        };
+    fn analyze_presentation(
+        &self,
+        function: &HirFunction,
+        reachable_blocks: &[BlockId],
+        layout: &FunctionLayout,
+        seed: EntrySeed<'_>,
+        report: &mut BorrowCheckReport,
+    ) -> Result<Option<FunctionBorrowSummary>, BorrowCheckError> {
+        let visible_locals_by_block = &layout.visible_locals_by_block;
+        let transfer_context = self.transfer_context(function.id);
 
         let mut in_states: FxHashMap<BlockId, BorrowState> = FxHashMap::default();
         let mut out_states: FxHashMap<BlockId, BorrowState> = FxHashMap::default();
-        let mut invoke_results_by_block =
-            FxHashMap::<BlockId, Vec<(LocalId, LocalState)>>::default();
+        let mut invoke_by_block = FxHashMap::<BlockId, InvokeTransfer>::default();
+        let mut observations = FunctionObservations::default();
         // HIR expression rows are immutable and may be shared across blocks. Keep only the
         // latest facts for each block during fixed-point iteration, then merge those surviving
         // snapshots after the state has stabilized.
         let mut final_value_facts_by_block: FxHashMap<BlockId, Vec<(HirValueId, ValueBorrowFact)>> =
             FxHashMap::default();
+        let mut value_fact_buffer = ValueFactBuffer::new(layout.local_count());
 
         // Entry state starts as UNINIT, with parameters immediately initialized.
         let mut initial_state = BorrowState::new_uninitialized(layout.local_count());
+        #[cfg(test)]
+        if let Some(probe) = &self.forward_probe {
+            initial_state = probe.borrow().entry.clone();
+        }
+        #[cfg(test)]
+        let supplied_entry = self.forward_probe.is_some();
+        #[cfg(not(test))]
+        let supplied_entry = false;
         for param in &function.params {
             let Some(param_index) = layout.index_of(*param) else {
                 return Err(self.diagnostics.internal_error(format!(
@@ -160,20 +633,58 @@ impl<'a> BorrowChecker<'a> {
                 )));
             };
 
-            initial_state.initialize_parameter(param_index);
+            if !supplied_entry {
+                initial_state.initialize_parameter(param_index);
+            }
         }
-
         if let Some(mask) = visible_locals_by_block.get(&function.entry) {
             initial_state.kill_invisible(mask);
         }
+        for &(anchor, parameter, role) in seed.aliases {
+            let local = layout
+                .index_of(function.params[parameter])
+                .expect("validated parameter");
+            initial_state.initialize_entry_alias(
+                local,
+                layout.authored_locals().len() + anchor,
+                role,
+                layout.local_mutable[local],
+            );
+            #[cfg(test)]
+            if let Some(routes) = &self.entry_alias_routes {
+                let binding = initial_state.boundary_binding(WrapperId::current(local));
+                routes.borrow_mut().extend(
+                    binding
+                        .alternatives
+                        .iter()
+                        .map(|alternative| (function.params[parameter], alternative.target)),
+                );
+            }
+        }
+        if let Some((index, facts)) = seed.identity {
+            let view = OperationView::from_layout(layout);
+            if index.seed_entry_allocations(self, function, view, &mut initial_state, facts)?
+                && !index.entry_permissions_admit(self, function, view, &initial_state)?
+            {
+                // A verified guarded boundary obligation rules out this
+                // synthetic entry before the actual caller enters the body.
+                return Ok(None);
+            }
+        }
+        #[cfg(not(any(test, feature = "show_borrow_checker")))]
+        let _ = seed.publish_snapshots;
         in_states.insert(function.entry, initial_state);
 
-        // `pending` mirrors queue membership so a block whose input grows from several
-        // predecessors before it runs is visited once with the accumulated input.
-        let mut worklist = VecDeque::new();
-        let mut pending = FxHashSet::default();
-        worklist.push_back(function.entry);
-        pending.insert(function.entry);
+        let mut worklist = ForwardWorklist::new(function.entry, &layout.block_successors);
+        let revisitable_until = worklist.revisitable_until(&layout.block_successors);
+        #[cfg(test)]
+        if let Some(probe) = &self.forward_probe {
+            let probe = probe.borrow();
+            worklist.fifo = probe.fifo.then(|| VecDeque::from([function.entry]));
+            worklist.reverse_siblings = probe.reverse_siblings;
+        }
+        #[cfg(test)]
+        let use_rank_proof = worklist.fifo.is_none();
 
         let mut summary = FunctionBorrowSummary {
             reachable_blocks: reachable_blocks.len(),
@@ -188,24 +699,52 @@ impl<'a> BorrowChecker<'a> {
             reachable_blocks.len()
         ));
 
-        // Standard forward fixed-point iteration over reachable blocks.
-        while let Some(block_id) = worklist.pop_front() {
-            // Clear before transfer so a self-loop or later back edge can queue the block again.
-            pending.remove(&block_id);
+        // Keep diagnostic priority independent of fact publication order.
+        while let Some(block_id) = worklist.pop() {
+            #[cfg(test)]
+            if let Some(probe) = &self.forward_probe {
+                probe.borrow_mut().dequeues.push(block_id);
+            }
             summary.worklist_iterations += 1;
+            let rank = worklist.ranks[&block_id];
+            let consume_states = rank >= revisitable_until.get(rank).copied().unwrap_or(0);
+            #[cfg(test)]
+            let consume_states = use_rank_proof && consume_states;
 
             // Stored inputs are already narrowed to this block's visibility: the entry state and
             // every incoming edge are narrowed before insertion or join, and joining states
             // narrowed to the same mask stays narrowed.
-            let Some(input_state) = in_states.get(&block_id) else {
-                continue;
+            let mut output_state = if consume_states {
+                let Some(state) = in_states.remove(&block_id) else {
+                    continue;
+                };
+                #[cfg(any(test, feature = "show_borrow_checker"))]
+                if seed.publish_snapshots {
+                    report
+                        .analysis
+                        .block_entry_states
+                        .insert(block_id, state.to_snapshot(layout.authored_locals()));
+                }
+                state
+            } else {
+                let Some(state) = in_states.get(&block_id) else {
+                    continue;
+                };
+                clone_validation_state(state)
             };
-            let mut output_state = input_state.clone();
 
             let block = self.block_by_id_or_error(block_id, function.id)?;
 
             // Transfer the block once and collect facts while the state is hot.
-            let block_stats = transfer_block(&transfer_context, &layout, block, &mut output_state)?;
+            let block_stats = transfer_block(
+                &transfer_context,
+                layout,
+                block,
+                &mut output_state,
+                &mut value_fact_buffer,
+                #[cfg(any(test, feature = "show_borrow_checker"))]
+                seed.publish_snapshots,
+            )?;
             self.merge_block_stats(&mut report.stats, &block_stats);
             summary.mutable_call_sites += block_stats.mutable_call_sites;
 
@@ -219,55 +758,183 @@ impl<'a> BorrowChecker<'a> {
             for (statement_id, fact) in block_stats.statement_facts {
                 report.analysis.statement_facts.insert(statement_id, fact);
             }
+            let executes_terminator = block_stats.terminator_fact.is_some();
             if let Some((terminator_block, fact)) = block_stats.terminator_fact {
                 report
                     .analysis
                     .terminator_facts
                     .insert(terminator_block, fact);
+            } else {
+                report.analysis.terminator_facts.remove(&block_id);
+                report.analysis.advisory_drop_sites.remove(&block_id);
             }
-            final_value_facts_by_block.insert(block_id, block_stats.value_facts);
-            let changed_out = match out_states.get(&block_id) {
-                Some(existing) => existing != &output_state,
-                None => true,
-            } || (!block_stats.invoke_results.is_empty()
-                && invoke_results_by_block.get(&block_id) != Some(&block_stats.invoke_results));
+            let value_facts = value_fact_buffer.drain_serialized(layout);
+            if consume_states {
+                merge_value_facts(&mut report.analysis.value_facts, value_facts);
+            } else {
+                final_value_facts_by_block.insert(block_id, value_facts.collect());
+            }
+            #[cfg(any(test, feature = "show_borrow_checker"))]
+            if consume_states && seed.publish_snapshots {
+                report
+                    .analysis
+                    .block_exit_states
+                    .insert(block_id, output_state.to_snapshot(layout.authored_locals()));
+            }
+            observations.record_origins(&block_stats.observations, &output_state);
+            let divergence_changed =
+                observations.record_block(block_id, block_stats.observations, block_stats.diverges);
+            let mut invoke = block_stats.invoke;
+            let previous_invoke = invoke_by_block.get(&block_id);
+            let has_invoke_effects = !invoke.is_empty();
+            let changed_out = consume_states
+                || out_states.get(&block_id) != Some(&output_state)
+                || divergence_changed
+                || previous_invoke.map_or(has_invoke_effects, |previous| previous != &invoke);
 
             // If output state is unchanged, successor joins cannot change either.
             if !changed_out {
                 continue;
             }
+            observations.reached.insert(block_id);
+            let unreachable = [invoke.success.unreachable, invoke.error.unreachable];
+            if unreachable.iter().any(|&lane| lane) {
+                observations
+                    .unreachable_invokes
+                    .insert(block_id, unreachable);
+            } else {
+                observations.unreachable_invokes.remove(&block_id);
+            }
+            if executes_terminator {
+                self.record_advisory_drop_sites(function, block, layout, &output_state, report)?;
+            }
 
-            try_for_each_terminator_target(&block.terminator, |successor| {
-                if !reachable_block_set.contains(&successor) {
-                    return Ok::<(), BorrowCheckError>(());
+            // Check feasibility against the common predecessor, not a state
+            // already changed by a sibling edge.
+            #[cfg(test)]
+            let reverse_delivery = self
+                .forward_probe
+                .as_ref()
+                .is_some_and(|probe| probe.borrow().reverse_delivery);
+            #[cfg(not(test))]
+            let reverse_delivery = false;
+            let successors = &layout.block_successors[&block_id];
+            let invoked = matches!(block.terminator, HirTerminator::Invoke { .. });
+            let mut feasible = InlineVec::Empty;
+            for index in 0..successors.len() {
+                let edge_index = if reverse_delivery {
+                    successors.len() - 1 - index
+                } else {
+                    index
+                };
+                let successor = successors[edge_index];
+                let edge = (block_id, edge_index);
+                #[cfg(test)]
+                if let Some(probe) = &self.forward_probe {
+                    probe.borrow_mut().deliveries.push(edge);
                 }
+                let invoke_lane = invoked.then(|| [&invoke.success, &invoke.error][edge_index]);
+                if block_stats.diverges
+                    || invoke_lane.is_some_and(|lane| lane.unreachable)
+                    || !crate::compiler_frontend::analysis::borrow_checker::transfer::access::layer::option_edge_is_possible(
+                        OperationView::from_layout(layout),
+                        &output_state,
+                        &self.module.expressions,
+                        &block.terminator,
+                        edge_index,
+                    )
+                {
+                    observations.edges.remove(&edge);
+                    #[cfg(test)]
+                    if let Some(probe) = &self.forward_probe {
+                        probe.borrow_mut().edges.remove(&edge);
+                    }
+                    continue;
+                }
+                feasible.push((edge_index, successor));
+            }
+            let mut output = Some(output_state);
+            let mut remaining = feasible.len();
+            for (edge_index, successor) in feasible {
+                let edge = (block_id, edge_index);
+                remaining -= 1;
 
-                let mut successor_input = output_state.clone();
-                apply_invoke_edge_transfer(
-                    &layout,
-                    &block.terminator,
+                let mut successor_input = if consume_states && remaining == 0 {
+                    output.take().expect("last edge owns the output")
+                } else {
+                    clone_validation_state(output.as_ref().expect("shared output"))
+                };
+                let mut lane = invoked.then_some(if edge_index == 0 {
+                    &mut invoke.success
+                } else {
+                    &mut invoke.error
+                });
+                // A single-visit block does not retain its invoke for later comparison.
+                let captured = if consume_states {
+                    lane.as_mut()
+                        .and_then(|lane| lane.captured.take())
+                        .map(Cow::Owned)
+                } else {
+                    lane.as_deref()
+                        .and_then(|lane| lane.captured.as_ref())
+                        .map(Cow::Borrowed)
+                };
+                let mut edge_observations = self.apply_forward_edge(
+                    &ForwardEdgeSource {
+                        function: function.id,
+                        block: block.id,
+                        terminator: &block.terminator,
+                        view: OperationView::from_layout(layout),
+                        order: layout.terminator_order_or_unknown(block_id),
+                    },
                     successor,
-                    &block_stats.invoke_results,
-                    &mut successor_input,
-                );
-                self.apply_jump_argument_transfer(
-                    function.id,
-                    &layout,
-                    &block.terminator,
-                    successor,
+                    transfer_context.call_operand_edge_exits(block_id, edge_index),
+                    invoked,
+                    captured,
                     &mut successor_input,
                 )?;
 
                 // Apply lexical visibility kills before join to prevent
                 // branch-local aliases from leaking into outer regions.
-                if let Some(mask) = visible_locals_by_block.get(&successor) {
+                if let Some(mask) = visible_locals_by_block.get(&successor)
+                    && successor_input.needs_visibility_narrowing(mask)
+                {
+                    let before = edge_observations.before_rekey(&successor_input);
                     successor_input.kill_invisible(mask);
+                    edge_observations.after_rekey(
+                        before,
+                        &successor_input,
+                        |slot| slot.retired(|local| !mask.contains(local)),
+                        |id| successor_input.visible_allocation(id, mask),
+                    );
+                }
+                #[cfg(test)]
+                if let Some(probe) = &self.forward_probe {
+                    probe
+                        .borrow_mut()
+                        .edges
+                        .insert(edge, successor_input.clone());
+                }
+                if !edge_observations.is_empty() {
+                    // Allocation IDs retain their diagnostic origin after rekeying.
+                    observations.record_origins(&edge_observations, &successor_input);
+                    observations.edges.insert(edge, edge_observations);
+                } else {
+                    observations.edges.remove(&edge);
                 }
 
                 // Revisit successors only when their input state grows.
                 let changed_in = match in_states.get_mut(&successor) {
                     Some(existing) => {
                         report.stats.state_joins += 1;
+                        #[cfg(feature = "benchmark_counters")]
+                        add_frontend_counter_lazy(
+                            FrontendCounter::BorrowValidationRowsJoined,
+                            || {
+                                existing.validation_row_count()
+                                    + successor_input.validation_row_count()
+                            },
+                        );
                         existing.join_in_place(&successor_input)
                     }
                     None => {
@@ -275,33 +942,60 @@ impl<'a> BorrowChecker<'a> {
                         true
                     }
                 };
-                if changed_in && pending.insert(successor) {
-                    worklist.push_back(successor);
+                if changed_in {
+                    worklist.push(successor);
                 }
+            }
+            #[cfg(test)]
+            worklist.finish_successors();
 
-                Ok::<(), BorrowCheckError>(())
-            })?;
-
-            out_states.insert(block_id, output_state);
-            if !block_stats.invoke_results.is_empty() {
-                invoke_results_by_block.insert(block_id, block_stats.invoke_results);
+            if !consume_states {
+                out_states.insert(block_id, output.expect("revisits retain the output"));
+                if has_invoke_effects {
+                    invoke_by_block.insert(block_id, invoke);
+                } else {
+                    invoke_by_block.remove(&block_id);
+                }
             }
         }
+        #[cfg(test)]
+        if let Some(probe) = &self.forward_probe {
+            let mut probe = probe.borrow_mut();
+            probe.block_observations = observations.blocks.clone();
+            probe.observations = observations
+                .edges
+                .iter()
+                .map(|(&edge, observations)| (edge, observations.clone()))
+                .collect();
+        }
 
-        // A row may be observed under different final states in different blocks or functions.
-        // Merge only the last transfer result for each reachable block; merging during worklist
-        // visits would retain transient facts from earlier iterations.
-        // A single context already has sorted roots: the layout sorts LocalIds before the root
-        // bitset is projected back to IDs. Only shared rows need the sorting merge.
-        for block_id in &reachable_blocks {
-            if let Some(value_facts) = final_value_facts_by_block.remove(block_id) {
-                for (value_id, fact) in value_facts {
-                    match report.analysis.value_facts.entry(value_id) {
-                        Entry::Occupied(mut existing) => existing.get_mut().merge(fact),
-                        Entry::Vacant(vacant) => {
-                            vacant.insert(fact);
-                        }
-                    }
+        // The verdict uses final executable edges and cannot change forward state.
+        if let Some((_, at, carrier)) = observations.solve(layout) {
+            let local = match carrier {
+                Carrier::Cell(CellId::Slot(slot), ..) | Carrier::Route(slot, ..) => {
+                    Some(slot.local)
+                }
+                Carrier::Cell(CellId::Projected(holder, _), ..) => {
+                    observations.carrier_origins.get(holder).copied()
+                }
+            };
+            let diagnostics = &transfer_context.diagnostics;
+            let name = |local: usize| diagnostics.local_place(layout.local_ids[local]);
+            return Err(diagnostics.invalid_mutable_access(
+                at.actor.map_or(DiagnosticPlace::Unknown, name),
+                InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+                local.map(name),
+                local.and_then(|local| diagnostics.local_source_span(layout.local_ids[local])),
+                at.span,
+            ));
+        }
+
+        if !final_value_facts_by_block.is_empty() {
+            // Only merge the last visit to each block. Joins across final contexts are
+            // order-independent (classification, sorted root union and transfer status).
+            for block_id in reachable_blocks {
+                if let Some(value_facts) = final_value_facts_by_block.remove(block_id) {
+                    merge_value_facts(&mut report.analysis.value_facts, value_facts);
                 }
             }
         }
@@ -309,33 +1003,103 @@ impl<'a> BorrowChecker<'a> {
         // Borrow-state snapshots support developer presentation only; downstream analyses use
         // the immutable semantic facts and fixed-point states above.
         #[cfg(any(test, feature = "show_borrow_checker"))]
-        for block_id in &reachable_blocks {
-            if let Some(state) = in_states.get(block_id) {
-                report
-                    .analysis
-                    .block_entry_states
-                    .insert(*block_id, state.to_snapshot(&layout.local_ids));
-            }
-
-            if let Some(state) = out_states.get(block_id) {
-                report
-                    .analysis
-                    .block_exit_states
-                    .insert(*block_id, state.to_snapshot(&layout.local_ids));
+        if seed.publish_snapshots {
+            for block_id in reachable_blocks {
+                if let Some(state) = in_states.get(block_id) {
+                    report
+                        .analysis
+                        .block_entry_states
+                        .insert(*block_id, state.to_snapshot(layout.authored_locals()));
+                }
+                if let Some(state) = out_states.get(block_id) {
+                    report
+                        .analysis
+                        .block_exit_states
+                        .insert(*block_id, state.to_snapshot(layout.authored_locals()));
+                }
             }
         }
 
-        self.record_advisory_drop_sites(function, &reachable_blocks, &layout, &out_states, report)?;
-
-        report
-            .analysis
-            .function_summaries
-            .insert(function.id, summary.clone());
-
-        Ok(summary)
+        Ok(Some(summary))
     }
 
-    fn finalize_public_call_summary_effects_to_fixed_point(
+    fn merge_entry_facts(base: &mut BorrowAnalysis, alt: BorrowAnalysis) {
+        for (id, fact) in alt.statement_facts {
+            match base.statement_facts.entry(id) {
+                Entry::Occupied(mut entry) => union_statement_fact(entry.get_mut(), &fact),
+                Entry::Vacant(entry) => {
+                    entry.insert(fact);
+                }
+            }
+        }
+        let mut alt_drops = alt.advisory_drop_sites;
+        for (block, fact) in alt.terminator_facts {
+            // Reaching the block is not enough: an earlier call can diverge before the
+            // drop site. Only executed terminators vote, even when they have no candidates.
+            match base.terminator_facts.entry(block) {
+                Entry::Occupied(mut entry) => {
+                    union_terminator_fact(entry.get_mut(), &fact);
+                    Self::intersect_drop_sites(
+                        base,
+                        block,
+                        alt_drops.get(&block).map(Vec::as_slice),
+                    );
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(fact);
+                    if let Some(sites) = alt_drops.remove(&block) {
+                        base.advisory_drop_sites.insert(block, sites);
+                    }
+                }
+            }
+        }
+
+        let mut alt_values = alt.value_facts;
+        let veto_missing_proof = |fact: &mut ValueBorrowFact| {
+            // Value rows don't carry a complete execution certificate for absent facts.
+            fact.optional_transfer = fact
+                .optional_transfer
+                .merge_completed_use(OptionalTransferStatus::NotAttempted);
+        };
+        for (id, fact) in &mut base.value_facts {
+            if let Some(other) = alt_values.remove(id) {
+                fact.merge(other);
+            } else {
+                veto_missing_proof(fact);
+            }
+        }
+        for (id, mut fact) in alt_values {
+            veto_missing_proof(&mut fact);
+            base.value_facts.insert(id, fact);
+        }
+    }
+
+    fn intersect_drop_sites(
+        base: &mut BorrowAnalysis,
+        block: BlockId,
+        alternative: Option<&[BorrowDropSite]>,
+    ) {
+        let Entry::Occupied(mut entry) = base.advisory_drop_sites.entry(block) else {
+            return;
+        };
+        let Some(alternative) = alternative else {
+            entry.remove();
+            return;
+        };
+        let sites = entry.get_mut();
+        sites.retain_mut(|site| {
+            let Some(other) = alternative.iter().find(|other| other.kind == site.kind) else {
+                return false;
+            };
+            site.locals.retain(|local| other.locals.contains(local));
+            !site.locals.is_empty()
+        });
+        if sites.is_empty() {
+            entry.remove();
+        }
+    }
+
+    pub(super) fn finalize_public_call_summary_effects_to_fixed_point(
         &mut self,
         report: &mut BorrowCheckReport,
     ) -> Result<(), BorrowCheckError> {
@@ -349,14 +1113,14 @@ impl<'a> BorrowChecker<'a> {
 
         for _ in 0..max_iterations {
             let mut changed = false;
-            for function_index in 0..self.module.functions.len() {
-                let function = self.module.functions[function_index].clone();
-                let reachable_blocks = self.collect_reachable_blocks(&function)?;
-                changed |= self.finalize_public_call_summary_effects(
-                    &function,
-                    &reachable_blocks,
-                    report,
-                )?;
+            let module = self.module;
+            for function in &module.functions {
+                if function.params.is_empty() {
+                    continue;
+                }
+                let reachable_blocks = self.collect_reachable_blocks(function)?;
+                changed |=
+                    self.finalize_public_call_summary_effects(function, &reachable_blocks, report)?;
             }
 
             if !changed {
@@ -372,67 +1136,44 @@ impl<'a> BorrowChecker<'a> {
     fn record_advisory_drop_sites(
         &self,
         function: &HirFunction,
-        reachable_blocks: &[BlockId],
+        block: &HirBlock,
         layout: &FunctionLayout,
-        out_states: &FxHashMap<BlockId, BorrowState>,
+        state: &BorrowState,
         report: &mut BorrowCheckReport,
     ) -> Result<(), BorrowCheckError> {
-        for block_id in reachable_blocks {
-            let Some(exit_state) = out_states.get(block_id) else {
-                continue;
-            };
-
-            let candidate_locals = self.drop_candidate_locals_from_state(exit_state, layout);
-            if candidate_locals.is_empty() {
-                continue;
+        let terminal = match block.terminator {
+            HirTerminator::Return(_) | HirTerminator::ReturnError(_) => {
+                Some(BorrowDropSiteKind::Return)
             }
-
-            let block = self.block_by_id_or_error(*block_id, function.id)?;
-            let mut block_sites = Vec::new();
-
-            match &block.terminator {
-                HirTerminator::Return(_) | HirTerminator::ReturnError(_) => {
-                    block_sites.push(BorrowDropSite {
-                        kind: BorrowDropSiteKind::Return,
-                        locals: candidate_locals.clone(),
-                    });
-                }
-                HirTerminator::Invoke { .. } => {}
-                HirTerminator::Break { .. } => {
-                    block_sites.push(BorrowDropSite {
-                        kind: BorrowDropSiteKind::Break,
-                        locals: candidate_locals.clone(),
-                    });
-                }
-                _ => {}
-            }
-
-            if self.block_has_region_exit_edge(block.id, block.region, function.id)? {
-                block_sites.push(BorrowDropSite {
+            HirTerminator::Break { .. } => Some(BorrowDropSiteKind::Break),
+            _ => None,
+        };
+        let region_exit = self.block_has_region_exit_edge(block, function.id)?;
+        if terminal.is_none() && !region_exit {
+            return Ok(());
+        }
+        let sites = &mut report.analysis.advisory_drop_sites;
+        let locals = self.drop_candidate_locals_from_state(state, layout);
+        if locals.is_empty() {
+            sites.remove(&block.id);
+            return Ok(());
+        }
+        let block_sites = match (region_exit, terminal) {
+            (true, Some(kind)) => vec![
+                BorrowDropSite {
                     kind: BorrowDropSiteKind::BlockExit,
-                    locals: candidate_locals,
-                });
-            }
-
-            if block_sites.is_empty() {
-                continue;
-            }
-
-            report
-                .analysis
-                .advisory_drop_sites
-                .entry(*block_id)
-                .or_default()
-                .extend(block_sites);
-        }
-
-        for sites in report.analysis.advisory_drop_sites.values_mut() {
-            sites.sort_by_key(|site| match site.kind {
-                BorrowDropSiteKind::BlockExit => 0u8,
-                BorrowDropSiteKind::Return => 1u8,
-                BorrowDropSiteKind::Break => 2u8,
-            });
-        }
+                    locals: locals.clone(),
+                },
+                BorrowDropSite { kind, locals },
+            ],
+            (true, None) => vec![BorrowDropSite {
+                kind: BorrowDropSiteKind::BlockExit,
+                locals,
+            }],
+            (false, Some(kind)) => vec![BorrowDropSite { kind, locals }],
+            (false, None) => unreachable!("blocks without drop sites were skipped"),
+        };
+        sites.insert(block.id, block_sites);
 
         Ok(())
     }
@@ -444,9 +1185,8 @@ impl<'a> BorrowChecker<'a> {
     ) -> Vec<LocalId> {
         let mut locals = Vec::new();
 
-        for (index, local_id) in layout.local_ids.iter().enumerate() {
-            let local_state = state.local_state(index);
-            if local_state.mode.contains(LocalMode::SLOT) {
+        for (index, local_id) in layout.authored_locals().iter().enumerate() {
+            if state.binding_mode(index).contains(LocalMode::SLOT) {
                 locals.push(*local_id);
             }
         }
@@ -458,16 +1198,14 @@ impl<'a> BorrowChecker<'a> {
 
     fn block_has_region_exit_edge(
         &self,
-        block_id: BlockId,
-        block_region: RegionId,
+        block: &HirBlock,
         function_id: FunctionId,
     ) -> Result<bool, BorrowCheckError> {
-        let block = self.block_by_id_or_error(block_id, function_id)?;
         let mut has_region_exit_edge = false;
 
         try_for_each_terminator_target(&block.terminator, |successor| {
             let successor_block = self.block_by_id_or_error(successor, function_id)?;
-            if !self.is_same_or_descendant_region(successor_block.region, block_region) {
+            if !self.is_same_or_descendant_region(successor_block.region, block.region) {
                 has_region_exit_edge = true;
             }
 
@@ -512,23 +1250,415 @@ impl<'a> BorrowChecker<'a> {
         total.conflicts_checked += block.conflicts_checked;
     }
 
+    /// Keep alternatives of the fixed support separate until boundary export.
+    pub(super) fn evaluate_sparse_support(
+        &self,
+        context: &BorrowTransferContext<'_>,
+        function: &HirFunction,
+        entry: BorrowState,
+        support: &ProjectedSupport<'_>,
+        execution: SparseExecution<'_>,
+        replay: Option<super::transfer::SparseReplayOverrides<'_>>,
+    ) -> Result<SparseEvaluation, BorrowCheckError> {
+        if let Some(entry_projection) = execution.entry {
+            self.evaluate_sparse_replay::<ReplayReach>(
+                context,
+                function,
+                entry,
+                support,
+                entry_projection,
+                execution.permissions,
+                replay,
+                execution.ordered,
+            )
+        } else {
+            self.evaluate_sparse_replay::<()>(
+                context,
+                function,
+                entry,
+                support,
+                (),
+                execution.permissions,
+                replay,
+                execution.ordered,
+            )
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_sparse_replay<R: ReplayCondition>(
+        &self,
+        context: &BorrowTransferContext<'_>,
+        function: &HirFunction,
+        mut entry: BorrowState,
+        support: &ProjectedSupport<'_>,
+        entry_projection: R::Entry<'_>,
+        permission_entries: Option<&PermissionEntries>,
+        replay: Option<super::transfer::SparseReplayOverrides<'_>>,
+        ordered: Option<&super::transfer::OrderedCapture<'_>>,
+    ) -> Result<SparseEvaluation, BorrowCheckError> {
+        use super::transfer::transfer_sparse_block;
+
+        let recurring = support.recurring_blocks();
+        let acyclic = recurring.is_empty();
+        entry.use_indexed_recurring_blocks(recurring);
+        if let Some(mask) = support.visibility(function.entry) {
+            entry.kill_invisible(mask);
+        }
+        let entry_block = support.continuation(function.entry);
+        let mut worklist = ForwardWorklist::with_ranks(entry_block, support.ranks());
+        let mut inputs = FxHashMap::<_, ReplayStates<R>>::default();
+        inputs.entry(entry_block).or_default().insert(
+            Rc::new(entry).into(),
+            !acyclic,
+            entry_projection,
+        );
+        let mut result = SparseEvaluation {
+            exits: FxHashMap::default(),
+            retained: BTreeSet::new(),
+            permissions: SparsePermissions::new(),
+        };
+        while let Some(block_id) = worklist.pop() {
+            let block = self.block_by_id_or_error(block_id, function.id)?;
+            if matches!(block.terminator, HirTerminator::Uninitialized) {
+                return Err(context
+                    .diagnostics
+                    .internal_error("Missing terminator during sparse borrow transfer"));
+            }
+            let pending = if acyclic {
+                // Every predecessor has already run in topological order.
+                inputs
+                    .remove(&block_id)
+                    .expect("queued sparse inputs")
+                    .into_pending()
+            } else {
+                inputs
+                    .get_mut(&block_id)
+                    .expect("queued sparse inputs")
+                    .take_pending()
+            };
+            for state in pending {
+                let mut view = support.block_view(block_id);
+                view.replay = replay;
+                let source = ForwardEdgeSource {
+                    function: function.id,
+                    block: block.id,
+                    terminator: &block.terminator,
+                    view: view.operations,
+                    order: view.terminator_order,
+                };
+                let transfer_terminator = view.transfer_terminator
+                    || view.scheduled_terminator
+                    || view.structural_terminator;
+                for (state, mut invoke) in transfer_sparse_block(
+                    context,
+                    view,
+                    block,
+                    state,
+                    &mut result.retained,
+                    entry_projection,
+                    permission_entries,
+                    &mut result.permissions,
+                    ordered,
+                )? {
+                    if matches!(
+                        block.terminator,
+                        HirTerminator::Return(_) | HirTerminator::ReturnError(_)
+                    ) {
+                        result.exits.entry(block_id).or_default().insert(
+                            state.state.into(),
+                            false,
+                            (),
+                        );
+                        continue;
+                    }
+                    #[cfg(test)]
+                    result.exits.entry(block_id).or_default().insert(
+                        Rc::clone(&state.state).into(),
+                        false,
+                        (),
+                    );
+                    self.transfer_sparse_successors(
+                        context,
+                        &source,
+                        transfer_terminator.then_some(&mut invoke),
+                        state,
+                        support,
+                        entry_projection,
+                        |successor, incoming| {
+                            if inputs.entry(successor).or_default().insert(
+                                incoming,
+                                !acyclic,
+                                entry_projection,
+                            ) {
+                                worklist.push(successor);
+                            }
+                        },
+                    )?;
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    #[cfg(test)]
+    pub(super) fn drive_sparse_support(
+        &self,
+        function: &HirFunction,
+        entry: BorrowState,
+        support: &ProjectedSupport<'_>,
+    ) -> Result<FxHashMap<BlockId, Rc<BorrowState>>, BorrowCheckError> {
+        Ok(self
+            .evaluate_sparse_support(
+                &self.transfer_context(function.id),
+                function,
+                entry,
+                support,
+                SparseExecution::default(),
+                None,
+            )?
+            .exits
+            .into_iter()
+            .map(|(block, states)| {
+                let mut states = states.into_iter().map(|branch| branch.state);
+                let mut joined = states.next().expect("exits are nonempty");
+                for incoming in states {
+                    Rc::make_mut(&mut joined).join_in_place(&incoming);
+                }
+                (block, joined)
+            })
+            .collect())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn transfer_sparse_successors<R: ReplayCondition>(
+        &self,
+        context: &BorrowTransferContext<'_>,
+        source: &ForwardEdgeSource<'_>,
+        terminator_effects: Option<&mut InvokeTransfer>,
+        state: ReplayState<R>,
+        support: &ProjectedSupport<'_>,
+        entry: R::Entry<'_>,
+        mut deliver: impl FnMut(BlockId, ReplayState<R>),
+    ) -> Result<(), BorrowCheckError> {
+        let terminator = source.terminator;
+        let ReplayState { state, reach } = state;
+        let jump_rebinds = terminator_effects.is_some()
+            && matches!(terminator, HirTerminator::Jump { args, .. } if !args.is_empty());
+        let mut lanes = terminator_effects
+            .filter(|_| matches!(terminator, HirTerminator::Invoke { .. }))
+            .map(|invoke| [&mut invoke.success, &mut invoke.error]);
+        let mut feasible = InlineVec::Empty;
+        let mut edge_index = 0;
+        try_for_each_terminator_target(terminator, |successor| {
+            let index = edge_index;
+            edge_index += 1;
+            if lanes
+                .as_ref()
+                .and_then(|lanes| lanes.get(index))
+                .is_some_and(|lane| lane.unreachable)
+            {
+                return Ok(());
+            }
+            if !crate::compiler_frontend::analysis::borrow_checker::transfer::access::layer::option_edge_is_possible(
+                source.view,
+                &state,
+                &self.module.expressions,
+                terminator,
+                index,
+            ) {
+                return Ok(());
+            }
+            feasible.push((index, successor));
+            Ok::<_, BorrowCheckError>(())
+        })?;
+        let mut remaining = feasible.len();
+        let mut state = Some(state);
+        let mut reach = Some(reach);
+        // Determine feasibility before moving the state into an edge, but
+        // keep the invocation's captures in place until that edge needs them.
+        for (index, successor) in feasible {
+            let mut lane = lanes
+                .as_mut()
+                .and_then(|lanes| lanes.get_mut(index))
+                .map(|lane| &mut **lane);
+            remaining -= 1;
+            let state = if remaining == 0 {
+                state.take().expect("last sparse edge owns its state")
+            } else {
+                Rc::clone(state.as_ref().expect("shared sparse output"))
+            };
+            let reach = if remaining == 0 {
+                reach.take().expect("last sparse edge owns its reach")
+            } else {
+                reach.as_ref().expect("shared sparse reach").clone()
+            };
+            let exits = context.call_operand_edge_exits(source.block, index);
+            let mut deliver = |mut incoming: Rc<BorrowState>, reach| {
+                let target = support.continuation(successor);
+                match (
+                    support.visibility(successor),
+                    support.replay_visibility(source.block, target),
+                ) {
+                    (Some(lexical), Some(mut replay)) => {
+                        replay.intersect_with(lexical);
+                        if incoming.needs_visibility_narrowing(&replay) {
+                            Rc::make_mut(&mut incoming).kill_invisible(&replay);
+                        }
+                    }
+                    (Some(visible), None) if incoming.needs_visibility_narrowing(visible) => {
+                        Rc::make_mut(&mut incoming).kill_invisible(visible);
+                    }
+                    (None, Some(visible)) if incoming.needs_visibility_narrowing(&visible) => {
+                        Rc::make_mut(&mut incoming).kill_invisible(&visible);
+                    }
+                    _ => {}
+                }
+                deliver(
+                    target,
+                    ReplayState {
+                        state: incoming,
+                        reach,
+                    },
+                );
+            };
+            if let Some(batch) = lane.as_mut().and_then(|lane| lane.sparse.take())
+                && let HirTerminator::Invoke {
+                    success_results,
+                    error_result,
+                    ..
+                } = terminator
+            {
+                let outcomes: InlineVec<_> = success_results
+                    .iter()
+                    .chain(std::iter::once(error_result))
+                    .filter_map(|&local| source.view.index_of(local))
+                    .collect();
+                replay_sparse_call::<R>(
+                    context,
+                    source.block,
+                    exits,
+                    source.view,
+                    batch,
+                    &outcomes,
+                    source.order,
+                    state,
+                    entry,
+                    None,
+                    |state, continuation| {
+                        deliver(state, reach.extend(entry, continuation));
+                    },
+                    #[cfg(feature = "detailed_timers")]
+                    self.timing,
+                )?;
+            } else {
+                let mut incoming = state;
+                let changes_outcomes = lane.as_ref().is_some_and(|lane| {
+                    let operations = source.view;
+                    lane.captured.is_some()
+                        || matches!(terminator, HirTerminator::Invoke { success_results, error_result, .. }
+                            if success_results.iter().chain(std::iter::once(error_result))
+                                .any(|&local| operations.index_of(local).is_some()))
+                });
+                if jump_rebinds || changes_outcomes {
+                    self.apply_forward_edge(
+                        source,
+                        successor,
+                        exits,
+                        lane.is_some(),
+                        lane.as_ref()
+                            .and_then(|lane| lane.captured.as_ref())
+                            .map(Cow::Borrowed),
+                        Rc::make_mut(&mut incoming),
+                    )?;
+                } else if incoming.has_call_operand_exits(exits) {
+                    Rc::make_mut(&mut incoming).close_call_operand_sites(exits);
+                }
+                deliver(incoming, reach);
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_forward_edge(
+        &self,
+        source: &ForwardEdgeSource<'_>,
+        successor: BlockId,
+        exits: &[CallOperandSiteId],
+        invoke: bool,
+        captured: Option<Cow<'_, CapturedCallBatch<CapturedLane>>>,
+        state: &mut BorrowState,
+    ) -> Result<ValueObservations, BorrowCheckError> {
+        let ForwardEdgeSource {
+            terminator,
+            view,
+            order,
+            ..
+        } = *source;
+        if invoke
+            && let HirTerminator::Invoke {
+                success_results,
+                error_result,
+                ..
+            } = terminator
+        {
+            state.close_call_operand_sites(exits);
+            let outcomes = success_results
+                .iter()
+                .chain(std::iter::once(error_result))
+                .filter_map(|&local| view.index_of(local));
+            // Schedule-only replay still retires the old outcomes if they
+            // are present in this support, but publishes no selected values.
+            let batch = captured.unwrap_or_else(|| {
+                Cow::Owned(CapturedCallBatch {
+                    post: CapturedLane::Single(Default::default()),
+                    destinations: InlineVec::Empty,
+                    member_reads: Demand::default(),
+                    checkpoints: Vec::new(),
+                    detachment: None,
+                })
+            });
+            Ok(apply_captured_call_batch_from(
+                view,
+                batch,
+                outcomes,
+                order,
+                state,
+                #[cfg(feature = "detailed_timers")]
+                self.timing,
+            )?)
+        } else {
+            self.apply_jump_argument_transfer(source, successor, exits, state)
+        }
+    }
+
     pub(super) fn apply_jump_argument_transfer(
         &self,
-        function_id: FunctionId,
-        layout: &FunctionLayout,
-        terminator: &HirTerminator,
+        source: &ForwardEdgeSource<'_>,
         successor: BlockId,
+        exits: &[CallOperandSiteId],
         successor_input: &mut BorrowState,
-    ) -> Result<(), BorrowCheckError> {
+    ) -> Result<ValueObservations, BorrowCheckError> {
+        let ForwardEdgeSource {
+            function,
+            terminator,
+            view,
+            order,
+            ..
+        } = *source;
+        let layout = view;
+        let mut observations = ValueObservations::default();
         let HirTerminator::Jump { target, args } = terminator else {
-            return Ok(());
+            successor_input.close_call_operand_sites(exits);
+            return Ok(observations);
         };
 
         if *target != successor || args.is_empty() {
-            return Ok(());
+            successor_input.close_call_operand_sites(exits);
+            return Ok(observations);
         }
 
-        let destination_states = args
+        let mut destination_states = args
             .iter()
             .map(|argument| {
                 let Some(source_index) = layout.index_of(argument.source) else {
@@ -540,33 +1670,45 @@ impl<'a> BorrowChecker<'a> {
                     ));
                 };
 
-                let source_state = successor_input.local_state(source_index);
-                let destination_state = if source_state.mode.is_definitely_uninit() {
+                if successor_input.has_dependency_carriers() {
+                    let mut resolved =
+                        successor_input.resolve_place_path(source_index, layout.local_mutable, []);
+                    if layout.local_has_in_place_mutation_surface[source_index] {
+                        successor_input.load_place_content(&mut resolved, layout.local_mutable, false);
+                    }
+                    let mut access = AccessFootprint::cells(resolved.address, PlaceUse::Read);
+                    access.content = resolved.content;
+                    observations.tail.observe(successor_input, &access, true, Some(source_index));
+                }
+                let payload = successor_input.capture_jump_value(
+                    source_index,
+                    !layout.local_has_in_place_mutation_surface[source_index],
+                    false,
+                );
+                let detached = successor_input.detached_holders(source_index).collect::<Vec<_>>();
+                let destination_state = if successor_input
+                    .binding_mode(source_index)
+                    .is_definitely_uninit()
+                {
                     LocalState::uninit(layout.local_count())
                 } else {
-                    // Jump arguments enter the destination's binding slot. Preserve the source
-                    // value's effective allocation provenance, including a plain source slot's
-                    // own root, without turning the destination into a write-through alias view.
-                    // Cell identity belongs to the source binding; a fresh jump destination is a
-                    // new binding, so it must not inherit the source's direct alias cells or write
-                    // targets. The derivation ledger travels with the transported value: a read
-                    // through the joined destination still derives from the exclusive alias the
-                    // branch produced it from. The join intersects it, so a path that did not
-                    // derive loses the exemption.
-                    let mut destination = LocalState::slot_with_value_roots(
+                    // A jump transports the selected value into an independent slot, not the
+                    // source's cell or route. Preserve its provenance and must derivation so a
+                    // read through the destination still derives from the loan on every path
+                    // that supplied that proof.
+                    let mut destination = LocalState::slot_from_value_roots(
                         successor_input.effective_roots(source_index),
-                        RootSet::empty(layout.local_count()),
                     );
                     destination.derived_from_roots =
                         successor_input.derived_roots_from_source(source_index);
                     destination
                 };
 
-                Ok(destination_state)
+                Ok((source_index, destination_state, payload, detached))
             })
             .collect::<Result<Vec<_>, BorrowCheckError>>()?;
 
-        let successor_block = self.block_by_id_or_error(successor, function_id)?;
+        let successor_block = self.block_by_id_or_error(successor, function)?;
         let destination_indices = args
             .iter()
             .map(|argument| {
@@ -596,48 +1738,250 @@ impl<'a> BorrowChecker<'a> {
             })
             .collect::<Result<Vec<_>, BorrowCheckError>>()?;
 
-        for (destination_state, destination_index) in
-            destination_states.into_iter().zip(destination_indices)
-        {
-            successor_input.update_local_state(destination_index, destination_state);
-        }
-
-        Ok(())
-    }
-}
-
-/// Retire both previous outcomes before installing the selected operation's captured results.
-fn apply_invoke_edge_transfer(
-    layout: &FunctionLayout,
-    terminator: &HirTerminator,
-    successor: BlockId,
-    operation_results: &[(LocalId, LocalState)],
-    edge_state: &mut BorrowState,
-) {
-    let HirTerminator::Invoke {
-        success,
-        success_results,
-        failure,
-        error_result,
-        ..
-    } = terminator
-    else {
-        return;
-    };
-    for local in success_results.iter().chain(std::iter::once(error_result)) {
-        if let Some(index) = layout.index_of(*local) {
-            edge_state.update_local_state(index, LocalState::uninit(layout.local_count()));
-        }
-    }
-    if successor == *success {
-        for (local, result) in operation_results {
-            if let Some(index) = layout.index_of(*local) {
-                edge_state.update_local_state(index, result.clone());
+        let retires = |local| destination_indices.contains(&local);
+        for (source, destination_state, payload, _) in &mut destination_states {
+            for &retired in &destination_indices {
+                destination_state.derived_from_roots.remove(retired);
+            }
+            if payload.is_none() && destination_state.value_roots.iter_ones().any(retires) {
+                // A root-only source also needs an override when the edge overwrites its root.
+                *payload = successor_input.capture_jump_value(
+                    *source,
+                    !layout.local_has_in_place_mutation_surface[*source],
+                    true,
+                );
             }
         }
-    } else if successor == *failure
-        && let Some(index) = layout.index_of(*error_result)
-    {
-        edge_state.update_local_state(index, LocalState::slot(layout.local_count()));
+        successor_input.close_call_operand_sites(exits);
+
+        if !successor_input.layer_is_empty()
+            || destination_states
+                .iter()
+                .any(|(_, _, payload, detached)| payload.is_some() || !detached.is_empty())
+        {
+            for &index in &destination_indices {
+                let before = observations.before_retirement(successor_input, index, true);
+                let retirement = successor_input.retire_binding_allocation(index, order);
+                successor_input.update_local_state(index, LocalState::uninit(layout.local_count()));
+                observations.after_retirement(before, successor_input, retirement);
+            }
+        }
+
+        // No destination is installed until all sources and their detachments have been captured
+        // and every old destination has been retired.
+        for ((_, destination_state, payload, mut detached), &destination_index) in
+            destination_states.into_iter().zip(&destination_indices)
+        {
+            successor_input.update_local_state(destination_index, destination_state);
+            let remap = |id| successor_input.remap_retired_alloc_id(id, order, retires);
+            for holder in &mut detached {
+                *holder = remap(*holder);
+            }
+            if let Some(mut value) = payload {
+                value.remap_allocations(remap);
+                let readonly = value.readonly();
+                let explicit_allocation = value.alternatives.is_empty() || !value.values.is_empty();
+                let store = TypedStore::receive_result(
+                    successor_input.resolve_cells(destination_index),
+                    value,
+                    destination_index,
+                    readonly,
+                );
+                let store = if explicit_allocation {
+                    store.with_explicit_slot_payload()
+                } else {
+                    store
+                };
+                observations.publish(successor_input.publish_store(&store));
+            }
+            if !detached.is_empty() {
+                successor_input.bind_detached_holders(destination_index, detached);
+            }
+        }
+        observations.prune_retired_wrappers(successor_input);
+        Ok(observations)
     }
 }
+
+fn clone_validation_state(state: &BorrowState) -> BorrowState {
+    #[cfg(feature = "benchmark_counters")]
+    add_frontend_counter_lazy(FrontendCounter::BorrowValidationRowsCloned, || {
+        state.validation_row_count()
+    });
+    state.clone()
+}
+
+struct ForwardWorklist {
+    ranks: Rc<FxHashMap<BlockId, usize>>,
+    rpo: BinaryHeap<(usize, u32)>,
+    pending: FxHashSet<BlockId>,
+    #[cfg(test)]
+    fifo: Option<VecDeque<BlockId>>,
+    #[cfg(test)]
+    reverse_siblings: bool,
+    #[cfg(test)]
+    siblings: Vec<BlockId>,
+}
+
+impl ForwardWorklist {
+    fn new(entry: BlockId, successors: &FxHashMap<BlockId, Vec<BlockId>>) -> Self {
+        Self::with_ranks(entry, Rc::new(reverse_postorder_ranks(entry, successors)))
+    }
+
+    fn with_ranks(entry: BlockId, ranks: Rc<FxHashMap<BlockId, usize>>) -> Self {
+        let rpo = BinaryHeap::from([(ranks[&entry], entry.0)]);
+        Self {
+            ranks,
+            rpo,
+            pending: [entry].into_iter().collect(),
+            #[cfg(test)]
+            fifo: None,
+            #[cfg(test)]
+            reverse_siblings: false,
+            #[cfg(test)]
+            siblings: Vec::new(),
+        }
+    }
+
+    fn revisitable_until(&self, successors: &FxHashMap<BlockId, Vec<BlockId>>) -> Vec<usize> {
+        let mut interval_ends = Vec::new();
+        for (source, targets) in successors {
+            let start = self.ranks[source];
+            for target in targets {
+                let end = self.ranks[target];
+                if start <= end {
+                    if interval_ends.is_empty() {
+                        interval_ends.resize(successors.len(), 0);
+                    }
+                    interval_ends[start] = interval_ends[start].max(end + 1);
+                }
+            }
+        }
+        // Once rank r is popped, no higher rank is pending. Outside every back-edge
+        // interval [source, target], no later dequeue at or below r can enqueue r
+        // or anything above it. Thus every contribution to r is already present.
+        let mut end = 0;
+        for interval_end in &mut interval_ends {
+            end = end.max(*interval_end);
+            *interval_end = end;
+        }
+        interval_ends
+    }
+
+    fn push(&mut self, block: BlockId) {
+        if !self.pending.insert(block) {
+            return;
+        }
+        #[cfg(test)]
+        if let Some(fifo) = &mut self.fifo {
+            if self.reverse_siblings {
+                self.siblings.push(block);
+            } else {
+                fifo.push_back(block);
+            }
+            return;
+        }
+        self.rpo.push((self.ranks[&block], block.0));
+    }
+
+    fn pop(&mut self) -> Option<BlockId> {
+        #[cfg(test)]
+        if let Some(fifo) = &mut self.fifo {
+            let block = fifo.pop_front()?;
+            self.pending.remove(&block);
+            return Some(block);
+        }
+        // Clear before transfer so a self-edge can queue this block again.
+        let (_, index) = self.rpo.pop()?;
+        let block = BlockId(index);
+        self.pending.remove(&block);
+        Some(block)
+    }
+
+    #[cfg(test)]
+    fn finish_successors(&mut self) {
+        if let Some(fifo) = &mut self.fifo {
+            fifo.extend(self.siblings.drain(..).rev());
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) struct ForwardProbe {
+    pub entry: BorrowState,
+    pub fifo: bool,
+    pub reverse_siblings: bool,
+    pub reverse_delivery: bool,
+    pub deliveries: Vec<(BlockId, usize)>,
+    pub dequeues: Vec<BlockId>,
+    pub edges: FxHashMap<(BlockId, usize), BorrowState>,
+    pub observations: FxHashMap<(BlockId, usize), ValueObservations>,
+    pub block_observations: FxHashMap<BlockId, ValueObservations>,
+}
+
+/// A larger finishing rank means earlier reverse-postorder priority.
+pub(super) fn reverse_postorder_ranks(
+    entry: BlockId,
+    successors: &FxHashMap<BlockId, Vec<BlockId>>,
+) -> FxHashMap<BlockId, usize> {
+    let mut ranks = FxHashMap::default();
+    ranks.reserve(successors.len());
+    ranks.insert(entry, 0);
+    // DFS follows successors backwards so independent successors keep their authored order
+    // when postorder is reversed.
+    let mut stack = vec![(entry, successors[&entry].iter().rev())];
+    let mut rank = 0;
+    while let Some((block, children)) = stack.last_mut() {
+        if let Some(&child) = children.next() {
+            if let Entry::Vacant(seen) = ranks.entry(child) {
+                seen.insert(0);
+                stack.push((child, successors[&child].iter().rev()));
+            }
+        } else {
+            ranks.insert(*block, rank);
+            rank += 1;
+            stack.pop();
+        }
+    }
+    ranks
+}
+
+fn union_ids(left: &mut Vec<LocalId>, right: &[LocalId]) {
+    if right.is_empty() {
+        return;
+    }
+    left.extend_from_slice(right);
+    left.sort_unstable_by_key(|local| local.0);
+    left.dedup_by_key(|local| local.0);
+}
+
+fn union_statement_fact(left: &mut StatementBorrowFact, right: &StatementBorrowFact) {
+    union_ids(&mut left.shared_roots, &right.shared_roots);
+    union_ids(&mut left.mutable_roots, &right.mutable_roots);
+    union_ids(&mut left.written_roots, &right.written_roots);
+    left.conflicts_checked += right.conflicts_checked;
+}
+
+fn union_terminator_fact(left: &mut TerminatorBorrowFact, right: &TerminatorBorrowFact) {
+    union_ids(&mut left.shared_roots, &right.shared_roots);
+    union_ids(&mut left.mutable_roots, &right.mutable_roots);
+    left.conflicts_checked += right.conflicts_checked;
+}
+
+fn merge_value_facts(
+    published: &mut FxHashMap<HirValueId, ValueBorrowFact>,
+    facts: impl IntoIterator<Item = (HirValueId, ValueBorrowFact)>,
+) {
+    for (value_id, fact) in facts {
+        match published.entry(value_id) {
+            Entry::Occupied(mut existing) => existing.get_mut().merge(fact),
+            Entry::Vacant(vacant) => {
+                vacant.insert(fact);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/borrow_checker_role_tests.rs"]
+mod role_tests;

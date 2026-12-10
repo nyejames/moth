@@ -663,6 +663,8 @@ Broader AST or statement recovery is deferred separately. It would need its own 
 
 AST validates uses through bound file visibility. It never rebuilds dependencies or top-level visibility. One collision policy covers declarations, dependency clauses, aliases, prelude symbols and builtins, with no silent shadowing.
 
+Ordinary local occurrence binding follows activation after the initialiser, as specified in [Bindings](docs/bindings/bindings.mtf) and [Shadowing](docs/bindings/shadowing.mtf). Retain the selected identity or enough lexical scope and position to preserve that visibility. A later mutation of a parent frame cannot make a later declaration visible to an earlier occurrence. Complete file-visible name reservation remains separate from local activation and value availability.
+
 A top-level lookup that cannot work from sorted declarations and bound visibility reveals a missing preparation, binding, ordering or graph fact. It does not justify another discovery pass.
 
 #### Type checking and coercion
@@ -981,7 +983,9 @@ AST finalisation:
 
 The TIR store is dropped before the completed AST leaves the stage.
 
-A stored `$in` helper keeps its compiler-owned value classification through an identifier, namespace leaf or Custom Type field projection. AST accepts it only at a permitted structural composition position and rejects a standalone runtime value before HIR. The decision follows the receiving position and resolved value, including within explicit runtime templates, rather than a broad enclosing parser-context label. Aliases and projections neither hide the helper nor grant another runtime capability.
+A stored `$in` helper keeps its classification through an identifier, namespace leaf or Custom Type field projection. A direct read in a structural composition position rebuilds the folded helper in the current TIR store for its immediate receiving template. Only the complete head value receives that permission. Ordinary arguments and operator operands do not inherit it from the surrounding template. The same rule applies in expression templates and explicit runtime `~[...]` fragments. AST finalisation retains helper-only local declarations through authored validation and static branch checks, then omits them from runtime lowering.
+
+Folded projection retains synthetic-interface dependencies at each contribution. The companion folded `String` carries the dependencies selected for its output, including selected empty output. Reusable slots and guards retain their own dependencies for later applications. HIR records an ordinary folded string read against the block that materialises it.
 
 Root-local bare `[$in name: ...]` builder contributions fold through this AST/TIR path into `ModuleCompilerMetadata`, retaining their destination, authored span and structural value. Declaration-attached `$doc` operands also fold through ordinary const expression/template evaluation. Their compiled documentation text retains the declaration's stable identity and authored span in non-HIR metadata, not a detached entry fragment. `$todo` is validated and discarded. Both `$doc` and `$todo` remain source directives, not template comments.
 
@@ -1032,7 +1036,7 @@ Direct content constants use retained local ordering edges. Actual content-depen
 
 A structural string is an ordinary `String` whose ordered pieces include Text, Resource or SiteRoot. The anchor pieces preserve identity until the builder supplies final characters. Such strings remain legal mutable values, parameters, returns, optionals, collection elements and exported constants. Their presence alone causes no rejection.
 
-One module-local folded-value owner supports the plain-text fast path and structural pieces. Bounded graph projection uses an explicit heap stack and an identity map to publish owned values and direct-template results. It preserves authored field order, provenance, repeated references and distinct equal allocations. The published graph owns its data without retaining interpreter storage or donor-local handles. Resource pieces keep their stable origins and order through that same projection. Consumers never reconstruct the string from AST expressions or TIR.
+One module-local folded-value owner supports the plain-text fast path and structural pieces. Bounded postorder projection uses a heap stack and an identity map to publish owned values and direct-template results. Ordinary trees retain the recursive representation. Projection emits a typed definition at the first authored occurrence of each shared allocation, then uses root-local references to that completed definition. It preserves field order, occurrence provenance, distinct equal allocations and the stable origins and order of resource pieces. The consumer rebuilds the graph in its own store without interpreter storage or donor-local handles. Consumers never reconstruct a folded string from AST expressions or TIR.
 
 Composition preserves pieces through assignment, copying, storage, interpolation, concatenation, slots/wrappers, export/re-export and calls/returns. Observation needs concrete characters: equality, length, search/prefix/suffix tests, parsing, String casts, hashing, compile-time map keys/duplicate checks and character-inspecting formatters or host operations.
 
@@ -1064,6 +1068,8 @@ fold before HIR exists: constants, TIR, template composition and selected static
 consume their results. Invalid required execution reports a source diagnostic and has no runtime
 fallback. The executor owns no parser, type system, second value domain or second template engine;
 numeric, cast, collection and template semantics retain their established owners.
+
+Callable type/access contracts, executable bodies and parameter defaults have distinct completion prerequisites. A supplied argument needs its slot contract and execution needs the callee body, while omission also requires the relevant default. A default may call a function that calls the original function with that argument supplied when these required facts are acyclic. Every authored default still receives validation and required folding before final publication. Recursive const executable call graphs and genuine prerequisite cycles remain rejected. A cycle diagnostic names the required fact that closes the cycle and shows a bounded authored dependency chain, including an omitted argument or capacity reference where it creates the edge. Re-entering a declaration alone is not proof of a cycle.
 
 The accepted const access contract lives in `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf` > `Const execution: generational access validation`. The interpreter preserves real reference relationships, including projected places, shared aggregate children, binding cells and allocation identity. Its attempt-local storage distinguishes live reference handles from immutable value IDs. A checked mutation clock (or equivalent generation facts) tracks successful overlapping writes. Mutable aliases may coexist, while subsequent use of an invalidated immutable reference is a non-catchable source diagnostic. Static type, eligibility and mutation permissions remain authoritative. No runtime HIR, static borrow or lifetime proof, affine transfer, REC or physical planning is required for const bodies. Unexecuted bodies and paths receive normal static checks but no dynamic access verdict.
 

@@ -160,6 +160,8 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     ///      is known — the early default the bounded inference contract forbids.
     pub(crate) retain_pending_numeric_fragment: bool,
     pub(crate) route_argument_context: Option<RouteArgumentContext>,
+    /// Only a whole template head expression can consume a stored insert.
+    pub(crate) template_head_item: bool,
     /// The receiving boundary this expression position reports for its own result.
     ///
     /// WHAT: a semantic mismatch context used only when the evaluator compares this expression's
@@ -197,6 +199,7 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
             numeric_deferral_owner: false,
             retain_pending_numeric_fragment: false,
             route_argument_context: None,
+            template_head_item: false,
             mismatch_context: TypeMismatchContext::General,
             string_table: resources.string_table,
             path_fork: resources.path_fork,

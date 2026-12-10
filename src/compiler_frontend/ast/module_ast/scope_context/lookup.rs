@@ -20,12 +20,12 @@ use crate::compiler_frontend::builtins::error_type::is_reserved_parameter_contra
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    calls_data, choices_control_flow, generics_traits_api, names_declarations,
+    calls_data, choices_control_flow, generics_traits_api, names_declarations, project_config,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason, InvalidCallShapeReason,
-    InvalidThisUsageReason, NameNamespace, ReservedNameOwner,
+    InvalidReceiverCallReason, InvalidThisUsageReason, NameNamespace, ReservedNameOwner,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
@@ -295,6 +295,14 @@ impl ScopeContext {
             )),
             None => Ok(None),
         }
+    }
+
+    /// Read an occurrence already bound in the defining header's file visibility.
+    ///
+    /// WHY: header binding proved this path against that file's visibility, so this read must not
+    ///      repeat a visibility check. Callers may only pass a path the binder already selected.
+    pub(crate) fn bound_module_declaration(&self, path: &PathId) -> Option<&Declaration> {
+        self.shared.top_level_declarations.get_by_path(path)
     }
 
     /// Source-visible spelling of a declaration, for diagnostic text.
@@ -677,6 +685,7 @@ impl ScopeContext {
             .and_then(|signatures| {
                 signatures
                     .borrow()
+                    .signatures
                     .get(&declaration.id)
                     .map(|resolved| (Cow::Owned(resolved.signature.clone()), resolved.evaluation))
             })
@@ -845,6 +854,60 @@ impl ScopeContext {
             .iter()
             .find(|entry| &entry.source_file == current_source_file)
             .or_else(|| entries.first())
+    }
+
+    /// Explain an exact receiver match held back by a declaration needed for its signature.
+    /// The ordinary lookup runs first. Pending method identities never become callable rows.
+    pub(crate) fn pending_const_receiver_diagnostic(
+        &self,
+        receiver: &ReceiverKey,
+        method_name: StringId,
+        span: Option<SourceSpan>,
+    ) -> Option<DiagnosticDraft> {
+        let preparation = self.early_const_function_signatures.as_ref()?.borrow();
+        let &(method, declaration_span) = preparation
+            .pending_receivers
+            .get(&(receiver.clone(), method_name))?;
+        if let Some(ordering) = &preparation.declaration_schedule {
+            let active = &ordering.active;
+            let active_positions: rustc_hash::FxHashMap<_, _> = active
+                .iter()
+                .enumerate()
+                .map(|(index, &(path, _))| (path, index))
+                .collect();
+            let mut seen = rustc_hash::FxHashSet::default();
+            let mut remaining = vec![method];
+            while let Some(path) = remaining.pop() {
+                if !seen.insert(path) {
+                    continue;
+                }
+                if let Some(&start) = active_positions.get(&path) {
+                    let mut diagnostic = project_config::circular_dependency(path, active[start].1);
+                    for &(_, site) in &active[start + 1..] {
+                        diagnostic = diagnostic
+                            .with_label(site, Some(LabelDraftMessage::DependencyCycleParticipant));
+                    }
+                    return Some(diagnostic.with_label(
+                        declaration_span,
+                        Some(LabelDraftMessage::DependencyCycleParticipant),
+                    ));
+                }
+                if let Some(prerequisites) = ordering.prerequisites.get(&path) {
+                    remaining.extend(prerequisites.iter().rev().copied());
+                }
+            }
+        }
+        Some(
+            calls_data::invalid_receiver_call(
+                InvalidReceiverCallReason::ConstSignatureDependencyUnresolved,
+                None,
+                Some(method_name),
+                None,
+                None,
+                span,
+            )
+            .with_label(declaration_span, None),
+        )
     }
 
     /// Returns the value-carried receiver method for `receiver` and `method_name`.

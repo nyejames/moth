@@ -1,0 +1,4 @@
+@alpha Alpha
+
+result #I32 = Alpha(5).step()
+~[:result=[result]]

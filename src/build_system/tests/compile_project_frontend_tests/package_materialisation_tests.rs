@@ -1,6 +1,7 @@
 use super::*;
 use crate::build_system::BuildProfile;
 use crate::build_system::backend_build_context::BackendBuildContext;
+use crate::build_system::build::{BuildResult, FileKind};
 use crate::build_system::create_project_modules::compiled_boundary::ProjectFrontendCompilation;
 use crate::build_system::create_project_modules::create_project_modules_tests::successful_compilation_value;
 use crate::compiler_frontend::analysis::numeric_proofs::analyse_numeric_proofs;
@@ -19,6 +20,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::report::Diagnostic
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::external_packages::CallTarget;
+use crate::compiler_frontend::folded_value::OwnedFoldedString;
 use crate::compiler_frontend::hir::failure_facts::{
     HirBuiltinFailureBoundary, HirBuiltinFailureSource,
 };
@@ -36,6 +38,138 @@ use crate::compiler_frontend::semantic_identity::{ModuleRootRole, OriginDeclarat
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
+
+fn check_only_oversized_selected_source(package: bool) {
+    use crate::compiler_frontend::source::ForcedSourceSnapshotLimitGuard;
+
+    let _limit = ForcedSourceSnapshotLimitGuard::new(64 * 1024);
+    let packages: &[RegisteredPackageFixture<'_>] = if package {
+        &[(
+            "builder/test/audit_test",
+            PackageOrigin::Builder,
+            &[("@package.moth", "$export\nvalue #= 1\n")],
+        )]
+    } else {
+        &[]
+    };
+    let entry = if package {
+        "@builder/test/audit_test value\n~[:[value]]\n"
+    } else {
+        "[:entry]\n"
+    };
+    let (temporary, roots) =
+        write_registered_packages_project(packages, entry, "src/@entry.moth", &[]);
+    let owner = if package {
+        &roots[0]
+    } else {
+        &temporary.path().join("src")
+    };
+    fs::write(
+        owner.join("orphan.moth"),
+        "first #= @small.mtf\nbody #= @large.mtf\n",
+    )
+    .expect("write check-only source");
+    fs::write(owner.join("small.mtf"), "[:small]\n").expect("write valid selected sibling");
+    fs::write(owner.join("large.mtf"), "\n".repeat(128 * 1024))
+        .expect("write oversized selected content");
+
+    let mut surface = BuilderSurface::with_mandatory_core();
+    if package {
+        surface
+            .source_packages
+            .register_filesystem_root(
+                "builder/test/audit_test",
+                roots[0].clone(),
+                PackageOrigin::Builder,
+            )
+            .expect("register package");
+    }
+    let mut config = Config::new(temporary.path().join("src"));
+    config.project_name = "docs".to_owned();
+    let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
+    let mut source_files = None;
+    let mut source_builder = None;
+    let result = compile_project_frontend_with_inputs(
+        &mut config,
+        None,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut surface,
+        &mut warning_owner,
+        &mut source_files,
+        &mut source_builder,
+        &BuildConfigInputSet::new(),
+        FrontendCompilationMode::Check,
+    );
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    let rendered = reports
+        .iter()
+        .map(|(report, diagnostic)| {
+            (
+                diagnostic.descriptor().code,
+                terse::format_terse_diagnostic_view(
+                    diagnostic,
+                    DiagnosticRenderContext::for_report(report),
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rendered.len(),
+        1,
+        "expected only the capacity diagnosis: {rendered:?}"
+    );
+    assert_eq!(rendered[0].0, "MOTH-SYNTAX-0036");
+    assert!(rendered[0].1.contains("large.mtf"), "{rendered:?}");
+}
+
+#[test]
+fn project_check_only_oversized_selected_source_is_diagnosed() {
+    check_only_oversized_selected_source(false);
+}
+
+#[test]
+fn package_check_only_oversized_selected_source_is_diagnosed() {
+    check_only_oversized_selected_source(true);
+}
+
+#[test]
+fn project_discovery_oversized_selected_source_is_diagnosed() {
+    use crate::compiler_frontend::source::ForcedSourceSnapshotLimitGuard;
+
+    let _limit = ForcedSourceSnapshotLimitGuard::new(64 * 1024);
+    let oversized = "\n".repeat(128 * 1024);
+    let result = compile_fixture_result(
+        &[
+            (
+                "@entry.moth",
+                "first #= @small.mtf\nbody #= @large.mtf\n~[:entry]\n",
+            ),
+            ("small.mtf", "[:small]\n"),
+            ("large.mtf", &oversized),
+        ],
+        false,
+    );
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    let rendered = reports
+        .iter()
+        .map(|(report, diagnostic)| {
+            (
+                diagnostic.descriptor().code,
+                terse::format_terse_diagnostic_view(
+                    diagnostic,
+                    DiagnosticRenderContext::for_report(report),
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rendered.len(),
+        1,
+        "expected only the capacity diagnosis: {rendered:?}"
+    );
+    assert_eq!(rendered[0].0, "MOTH-SYNTAX-0036");
+    assert!(rendered[0].1.contains("large.mtf"), "{rendered:?}");
+}
 
 #[test]
 fn source_package_invalid_numeric_default_retains_its_source_for_directory_and_single_file() {
@@ -744,6 +878,9 @@ fn directory_graph_retains_diagnostics_from_later_independent_source_packages() 
     )
     .expect("should write second diagnosed package");
 
+    let expected_paths = [&first_package, &second_package].map(|root| {
+        fs::canonicalize(root.join("@package.moth")).expect("should resolve package source")
+    });
     let mut config = Config::new(dir.clone());
     let style_directives = StyleDirectiveRegistry::built_ins();
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
@@ -771,33 +908,21 @@ fn directory_graph_retains_diagnostics_from_later_independent_source_packages() 
     );
     let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
 
-    let errors = reports
+    let mut diagnosed_paths = reports
         .iter_severity(DiagnosticSeverity::Error)
-        .collect::<Vec<_>>();
-    assert!(
-        errors.len() >= 2,
-        "both diagnosed source packages should retain their errors"
-    );
-    let diagnosed_paths = errors
-        .iter()
-        .filter_map(|(report, view)| {
-            DiagnosticRenderContext::for_report(report)
+        .map(|(report, view)| {
+            let position = DiagnosticRenderContext::for_report(report)
                 .site_position(view.primary_site())
-                .map(|position| position.path)
+                .expect("package diagnostic should retain its source location");
+            assert_eq!(position.path, PathBuf::from("@package.moth"));
+            position
+                .host_path
+                .expect("package diagnostic should retain its physical source")
+                .to_path_buf()
         })
         .collect::<Vec<_>>();
-    assert!(
-        diagnosed_paths
-            .iter()
-            .any(|path| path.ends_with("packages/builder/test/first/@package.moth")),
-        "first package diagnostic should be retained: {diagnosed_paths:?}"
-    );
-    assert!(
-        diagnosed_paths
-            .iter()
-            .any(|path| path.ends_with("packages/builder/test/second/@package.moth")),
-        "later independent package should still compile: {diagnosed_paths:?}"
-    );
+    diagnosed_paths.sort_unstable();
+    assert_eq!(diagnosed_paths, expected_paths);
 }
 
 #[test]
@@ -1089,9 +1214,10 @@ independent_result I32 = independent(42)
         // compiles.
         assert_eq!(counter_value("convergence_initial_base_borrow_passes"), 3.0);
         assert_eq!(counter_value("convergence_base_borrow_passes"), 2.0);
-        // Four materialisation passes, then rechecks only for `mutating_helper` and `caller`,
-        // whose direct callee summaries widen. `seed_helper` and `independent` keep their
-        // materialisation reports because convergence installs no changed summary into them.
+        // Four final diagnostic transfers, plus the two allocation refreshes with newly
+        // reachable lanes: `mutating_helper` receives `public_helper`, then `caller` receives
+        // `mutating_helper`. Installing a proved unreachable callee in place of Pending
+        // does not change allocation transfer; later mutation-only refreshes do not count.
         assert_eq!(
             counter_value("convergence_generated_sidecar_borrow_passes"),
             6.0
@@ -1638,6 +1764,48 @@ fn live_fallback_map_demand_is_visible_to_the_published_probe() {
     assert!(
         saw_map_demand,
         "a live fallback map must stay visible to the published probe"
+    );
+}
+
+#[test]
+fn folded_join_links_the_generated_identity_to_its_runtime_sidecar() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/cases/const_runtime_generated_identity_disjoint_success/input/@entry.moth"
+    ));
+    let frontend = super::super::create_project_modules_tests::successful_compilation_value(
+        compile_single_page_project(source),
+    );
+    assert!(frontend.project.diagnosed.is_empty());
+    assert!(frontend.project.blocked.is_empty());
+    let target = frontend
+        .project
+        .successful_module_views()
+        .flat_map(|module| module.link_facts.functions.direct_call_targets())
+        .find_map(|target| match target {
+            CallTarget::Generated(identity)
+                if identity.declaration().defining_name() == "identity" =>
+            {
+                Some(identity)
+            }
+            _ => None,
+        })
+        .expect("the runtime consumer must link its generated identity");
+    let sidecar = frontend
+        .project
+        .generated
+        .sidecars()
+        .find(|sidecar| &sidecar.identity == target.as_ref())
+        .expect("the generated consumer target must have a compiled sidecar");
+    assert!(
+        sidecar
+            .module
+            .executable
+            .hir
+            .function_ids_by_generated
+            .contains_key(target.as_ref()),
+        "the linked sidecar must supply the exact generated runtime target"
     );
 }
 
@@ -3171,6 +3339,92 @@ product type T |marker T, left I32, right I32| -> I32, Error!:
     assert!(
         !executable.borrow_analysis.analysis.public_call_summaries[&root].escapes_builtin_failure,
         "product must consume private failure through Error! without widening its public effect",
+    );
+}
+
+#[test]
+fn later_materialisation_admits_frozen_private_ordered_authority() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let project = tempfile::tempdir().unwrap();
+    let src = project.path().join("src");
+    let helper = src.join("helper");
+    fs::create_dir_all(&helper).unwrap();
+    fs::write(
+        project.path().join("@config.moth"),
+        "project #= (\n    name = \"ordered-private-reuse\",\n)\nhtml #= ()\n",
+    )
+    .unwrap();
+    fs::write(
+        helper.join("@mod.moth"),
+        r#"
+$export
+Leaf = |n I32|
+$export
+Pair = |left Leaf, right Leaf|
+writer |pair ~Pair| -> I32:
+    ~pair.right.n = 17
+    ~pair.left.n = 23
+    return 1
+;
+$export
+later type T |marker T, pair ~Pair| -> I32:
+    return writer(~pair)
+;
+"#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("@entry.moth"),
+        r#"
+@helper Leaf, Pair, later
+pair ~= Pair(Leaf(0), Leaf(0))
+result = later(0, ~pair)
+"#,
+    )
+    .unwrap();
+    let frontend = successful_compilation_value(compile_later_request_rejection(project.path()));
+    assert!(!frontend.has_diagnosed_or_blocked());
+    let (module, identity, writer) = frontend
+        .project
+        .successful_artefacts_in_module_id_order()
+        .find_map(|artefact| {
+            artefact
+                .module
+                .executable
+                .hir
+                .function_ids_by_private_origin
+                .iter()
+                .find(|(identity, _)| identity.defining_name() == "writer")
+                .map(|(identity, id)| (&artefact.module, identity, *id))
+        })
+        .expect("the private writer is retained from the declaring module");
+    let expected = module
+        .executable
+        .borrow_analysis
+        .metadata
+        .ordered_descriptor(writer)
+        .expect("the writer qualified independently of later materialisation");
+    let frozen = module.metadata.materialisation_context.as_ref().unwrap();
+    assert!(std::sync::Arc::ptr_eq(
+        frozen.private_callable_descriptor(identity).unwrap(),
+        expected
+    ));
+    let target = CallTarget::ModulePrivate(identity.clone());
+    let mut generated = frontend.project.generated.sidecars();
+    let hir = &generated
+        .next()
+        .expect("later is instantiated by the entry module")
+        .module
+        .executable
+        .hir;
+    assert!(generated.next().is_none());
+    assert!(std::sync::Arc::ptr_eq(
+        &hir.ordered_call_descriptors[&target],
+        expected
+    ));
+    assert_eq!(
+        &hir.module_private_call_summaries[identity],
+        frozen.private_callable_summary(identity).unwrap(),
     );
 }
 
@@ -4776,6 +5030,22 @@ fn registered_package_const_reexport_folds_under_dev_and_release() {
     }
 }
 
+// Keep this occurrence identical to the short service test's in-memory template.
+const ROUTED_CONST_SITE_TEMPLATE: &str = "[@builder/test/routepkg/forms decorate(\"label\")]\n";
+const ROUTED_CONST_SITE_PACKAGE: &str = r#"helper #|| -> I32:
+    values ~= {1}
+    view = copy values
+    ~values.push(2)
+    return view.length()
+;
+
+$export @forms
+decorate #|label String| -> String:
+    count = helper()
+    return [:decorated:[label]:[count]]
+;
+"#;
+
 #[test]
 fn routed_registered_const_call_folds_from_nested_check_only_content() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
@@ -4799,17 +5069,11 @@ fn routed_registered_const_call_folds_from_nested_check_only_content() {
          body #= @intro.mtf\n",
     )
     .expect("should write check-only consumer");
-    fs::write(
-        src.join("intro.mtf"),
-        "[@builder/test/routepkg/forms decorate(\"label\")]\n",
-    )
-    .expect("should write routed package selection");
+    fs::write(src.join("intro.mtf"), ROUTED_CONST_SITE_TEMPLATE)
+        .expect("should write routed package selection");
     fs::write(
         package_root.join("@package.moth"),
-        "$export @forms\n\
-         decorate #|label String| -> String:\n\
-             return [:decorated:[label]]\n\
-         ;\n",
+        ROUTED_CONST_SITE_PACKAGE,
     )
     .expect("should write routed package facade");
 
@@ -4860,6 +5124,235 @@ fn routed_registered_const_call_folds_from_nested_check_only_content() {
         warning_codes.contains(&"MOTH-IMPORT-0003"),
         "Check mode must compile the orphan's package-alias binding: {warning_codes:?}"
     );
+}
+
+/// Check the production assembly before delegating to the ordinary HTML backend.
+struct ConstSiteHtmlBuilder(RegisteredPackagesHtmlBuilder);
+
+impl BackendBuilder for ConstSiteHtmlBuilder {
+    type Error = std::convert::Infallible;
+
+    fn frontend_surface(&self) -> BuilderSurface {
+        self.0.frontend_surface()
+    }
+
+    fn validate_project_config(
+        &self,
+        config: &Config,
+        strings: &mut DiagnosticStringBuilder<'_>,
+    ) -> Result<(), ProjectConfigError> {
+        self.0.validate_project_config(config, strings)
+    }
+
+    fn build_backend(
+        &self,
+        compilation: ProjectCompilation,
+        config: &Config,
+        build_profile: BuildProfile,
+        flags: &[crate::compiler_frontend::Flag],
+        context: &mut BackendBuildContext<'_>,
+    ) -> Result<Project, crate::build_system::build::BackendInvocationFailure<Self::Error>> {
+        let entries = compilation.entries();
+        let [entry] = entries.as_slice() else {
+            panic!("the const-site fixture should have one entry");
+        };
+        let fragments = &entry
+            .module
+            .metadata
+            .entry
+            .as_ref()
+            .expect("the entry must retain its folded fragments")
+            .const_top_level_fragments;
+        let folded = fragments
+            .iter()
+            .map(|fragment| match &fragment.value {
+                OwnedFoldedString::Text(text) => text.trim(),
+                other => panic!("expected a textual fragment, got {other:?}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            folded,
+            [
+                "fragment=decorated:fragment:1",
+                "routed=<p>decorated:label:1</p>"
+            ],
+            "both sites must be folded before {flags:?} backend lowering"
+        );
+        assert!(
+            entry.linked_modules.is_empty()
+                && entry
+                    .reachability
+                    .reachable_cross_module_functions
+                    .is_empty()
+                && entry
+                    .reachability
+                    .reachable_module_private_functions
+                    .is_empty()
+                && entry.reachability.reachable_generated_functions.is_empty()
+                && entry
+                    .module
+                    .link_facts
+                    .functions
+                    .local_call_edges()
+                    .next()
+                    .is_none(),
+            "the const-only package calls must not become {flags:?} runtime links"
+        );
+        self.0
+            .build_backend(compilation, config, build_profile, flags, context)
+    }
+}
+
+fn build_const_site_project(
+    root: &Path,
+    package_root: &Path,
+    flags: &[crate::compiler_frontend::Flag],
+) -> CompilationResult<BuildResult> {
+    let builder = ConstSiteHtmlBuilder(RegisteredPackagesHtmlBuilder {
+        packages: vec![(
+            "builder/test/routepkg".to_owned(),
+            package_root.to_path_buf(),
+        )],
+    });
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    build_project(
+        &builder,
+        root.to_str()
+            .expect("temporary project path should be UTF-8"),
+        flags,
+        &BuildConfigInputSet::new(),
+        &mut discovery_stops,
+    )
+    .unwrap_or_else(|never| match never {})
+}
+
+#[test]
+fn registered_const_fragment_and_routed_template_fold_or_diagnose_in_both_profiles() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let valid = write_project_fixture(&[
+        (
+            "src/@entry.moth",
+            "@builder/test/routepkg/forms decorate\n\
+             body #= @intro.mtf\n\
+             [:fragment=[decorate(\"fragment\")]]\n\
+             [:routed=[body]]\n",
+        ),
+        ("src/intro.mtf", ROUTED_CONST_SITE_TEMPLATE),
+    ]);
+    // Both consumers keep their source syntax; only the provider-private acquisition changes
+    // from an independent copy to an alias invalidated by the subsequent write.
+    let stale_package = ROUTED_CONST_SITE_PACKAGE.replace("copy values", "values");
+    let [valid_package, stale_package] =
+        [ROUTED_CONST_SITE_PACKAGE, &stale_package].map(|source| {
+            let package = tempfile::tempdir().expect("should create a separate package root");
+            fs::write(package.path().join("@package.moth"), source)
+                .expect("should write the package facade");
+            package
+        });
+    let donor = stale_package
+        .path()
+        .join("@package.moth")
+        .canonicalize()
+        .unwrap();
+    let stale_fragment = write_project_fixture(&[(
+        "src/@entry.moth",
+        "@builder/test/routepkg/forms decorate\n[:fragment=[decorate(\"fragment\")]]\n",
+    )]);
+    let stale_template = write_project_fixture(&[
+        ("src/@entry.moth", "body #= @intro.mtf\n[:routed=[body]]\n"),
+        ("src/intro.mtf", ROUTED_CONST_SITE_TEMPLATE),
+    ]);
+
+    for flags in [&[][..], &[crate::compiler_frontend::Flag::Release][..]] {
+        let built = successful_compilation_value(build_const_site_project(
+            valid.path(),
+            valid_package.path(),
+            flags,
+        ));
+        let entry_page = built
+            .project
+            .entry_page_rel
+            .as_deref()
+            .expect("the const-only build must have an entry page");
+        let html = built
+            .project
+            .output_files
+            .iter()
+            .filter(|file| file.relative_output_path() == entry_page)
+            .find_map(|file| match file.file_kind() {
+                FileKind::Html(text) => Some(text),
+                _ => None,
+            })
+            .expect("the const-only entry must emit an HTML page");
+        assert_eq!(html.matches("fragment=decorated:fragment:1").count(), 1);
+        assert_eq!(html.matches("routed=<p>decorated:label:1</p>").count(), 1);
+
+        for (fixture, consumer) in [
+            (&stale_fragment, ("src/@entry.moth", 1, 12, 20)),
+            (&stale_template, ("src/intro.mtf", 0, 30, 38)),
+        ] {
+            let root = fixture
+                .path()
+                .canonicalize()
+                .expect("canonical fixture root");
+            let result = build_const_site_project(&root, stale_package.path(), flags);
+            let reports = match result {
+                Ok(CompilationOutcome::Diagnosed(reports)) => reports,
+                Ok(CompilationOutcome::Success { .. }) => panic!("stale package call folded"),
+                Err(failures) => panic!("stale package call failed infrastructure: {failures:?}"),
+            };
+            let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
+            let (report, view) = errors.next().expect("the stale const call must diagnose");
+            assert_eq!(view.descriptor().code, "MOTH-BORROW-0010");
+            assert_eq!(
+                view.reason_key(),
+                Some("invalid_const_access.invalidated_reference")
+            );
+            assert!(errors.next().is_none(), "expected only the stale access");
+
+            let context = DiagnosticRenderContext::for_report(report);
+            let site = |site| {
+                let position = context
+                    .site_position(site)
+                    .expect("authored diagnostic site");
+                let path = position.host_path.expect("retained canonical file");
+                assert_eq!(position.start.line, position.end.line);
+                (
+                    path,
+                    position.start.line,
+                    position.start.column,
+                    position.end.column,
+                )
+            };
+            let donor = donor.as_path();
+            assert_eq!(site(view.primary_site()), (donor, 4, 11, 15));
+            let labels = view
+                .durable_labels()
+                .map(|label| {
+                    let kind = match label.message {
+                        DurableLabelMessage::ConstReferenceAcquired => "acquisition",
+                        DurableLabelMessage::ConstInvalidatingWrite => "write",
+                        DurableLabelMessage::ConstCallSite => "call",
+                        other => panic!("unexpected stale-access label: {other:?}"),
+                    };
+                    assert!(label.spanned);
+                    (kind, site(label.site))
+                })
+                .collect::<Vec<_>>();
+            let (file, line, start, end) = consumer;
+            let consumer_path = root.join(file);
+            assert_eq!(
+                labels,
+                [
+                    ("acquisition", (donor, 2, 9, 10)),
+                    ("write", (donor, 3, 12, 16)),
+                    ("call", (donor, 9, 12, 18)),
+                    ("call", (consumer_path.as_path(), line, start, end)),
+                ],
+                "stale access must keep its donor and consumer sites under {flags:?}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -5,6 +5,7 @@
 //! WHY: reachability, validation, and backend passes all need terminator-target
 //!      iteration; centralising it here avoids duplicated match logic.
 
+use crate::compiler_frontend::hir::hir_side_table::CallOperandSuccessor;
 use crate::compiler_frontend::hir::ids::BlockId;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
@@ -68,32 +69,56 @@ pub fn try_for_each_terminator_target<E>(
     terminator: &HirTerminator,
     mut visit: impl FnMut(BlockId) -> Result<(), E>,
 ) -> Result<(), E> {
-    match terminator {
-        HirTerminator::Jump { target, .. } => visit(*target)?,
+    try_for_each_call_operand_successor(terminator, |_, target| visit(target))
+}
+
+/// Whether execution leaves the function rather than continuing along a CFG edge.
+pub(crate) fn is_terminal(terminator: &HirTerminator) -> bool {
+    matches!(
+        terminator,
+        HirTerminator::Return(_)
+            | HirTerminator::ReturnError(_)
+            | HirTerminator::NeverCall { .. }
+            | HirTerminator::RuntimeFailure { .. }
+            | HirTerminator::AssertFailure { .. }
+    )
+}
+
+/// Visit actual successor occurrences in ABI order, even when their destinations coincide.
+pub(crate) fn try_for_each_call_operand_successor<E>(
+    term: &HirTerminator,
+    mut visit: impl FnMut(CallOperandSuccessor, BlockId) -> Result<(), E>,
+) -> Result<(), E> {
+    use CallOperandSuccessor as Edge;
+
+    match term {
+        HirTerminator::Jump { target, .. } => visit(Edge::Jump, *target)?,
 
         HirTerminator::If {
             then_block,
             else_block,
             ..
         } => {
-            visit(*then_block)?;
-            visit(*else_block)?;
+            visit(Edge::Then, *then_block)?;
+            visit(Edge::Else, *else_block)?;
         }
 
         HirTerminator::Invoke {
             success, failure, ..
         } => {
-            visit(*success)?;
-            visit(*failure)?;
+            visit(Edge::InvokeSuccess, *success)?;
+            visit(Edge::InvokeFailure, *failure)?;
         }
 
         HirTerminator::Match { arms, .. } => {
-            for arm in arms {
-                visit(arm.body)?;
+            for (index, arm) in arms.iter().enumerate() {
+                let index = u32::try_from(index).expect("HIR match arm exceeds u32");
+                visit(Edge::MatchArm(index), arm.body)?;
             }
         }
 
-        HirTerminator::Break { target } | HirTerminator::Continue { target } => visit(*target)?,
+        HirTerminator::Break { target } => visit(Edge::Break, *target)?,
+        HirTerminator::Continue { target } => visit(Edge::Continue, *target)?,
 
         HirTerminator::Return(_)
         | HirTerminator::ReturnError(_)

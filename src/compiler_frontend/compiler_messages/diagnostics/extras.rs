@@ -121,13 +121,28 @@ impl ExtraDataDraft {
 }
 
 impl DiagnosticExtraDraft {
+    /// Visits secondary labels before the primary label, preserving capture and remap order.
+    pub(super) fn label_drafts(&self) -> impl Iterator<Item = &DraftLabel> {
+        self.label_drafts_with_role().map(|(label, _)| label)
+    }
+
+    /// Includes whether each label is primary for checks with role-specific diagnostics.
+    pub(super) fn label_drafts_with_role(&self) -> impl Iterator<Item = (&DraftLabel, bool)> {
+        self.labels
+            .iter()
+            .map(|label| (label, false))
+            .chain(self.primary_label.iter().map(|label| (label, true)))
+    }
+
+    /// Mutable counterpart to `label_drafts`, in the same order.
+    pub(super) fn label_drafts_mut(&mut self) -> impl Iterator<Item = &mut DraftLabel> {
+        self.labels.iter_mut().chain(self.primary_label.iter_mut())
+    }
+
     /// Rewrites the identity words of this extra part: label and substitution words, then string IDs.
     /// Foreign sites are not remapped, since their identity belongs to another context.
     pub(super) fn remap_ids(&mut self, remap: IdRemap<'_>) -> Result<(), FactCapacityError> {
-        for label in &mut self.labels {
-            label.remap_ids(remap)?;
-        }
-        if let Some(label) = &mut self.primary_label {
+        for label in self.label_drafts_mut() {
             label.remap_ids(remap)?;
         }
         for substitution in &mut self.substitutions {

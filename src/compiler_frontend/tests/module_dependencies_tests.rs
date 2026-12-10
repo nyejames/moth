@@ -7,13 +7,14 @@
 
 use super::*;
 use crate::builder_surface::SourceFileKind;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::compiler_errors::{CompilationOutcome, CompilationResult};
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::CircularDependencyView;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
+use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::SourceTokenOwner;
 use crate::compiler_frontend::headers::module_symbols::{PublicExportEntry, PublicExportTarget};
@@ -150,7 +151,7 @@ fn parse_module_headers(
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
         None,
         &source_files,
@@ -788,7 +789,7 @@ fn capacity_reference_same_file_forward_reference_is_rejected() {
     let result = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
         None,
         &source_files,
@@ -932,6 +933,95 @@ fn capacity_references_across_header_type_surfaces_create_dependency_edges() {
 }
 
 #[test]
+fn binds_each_supported_type_capacity_occurrence_before_edge_deduplication() {
+    let (headers, string_table, path_fork) = parse_module_headers(
+        &[(
+            "src/app.moth",
+            "rows #I32 = 2\n\
+             cols #I32 = 3\n\
+             Row = |value I32|\n\
+             Wrapper type T = |value T|\n\
+             Grid as {rows {cols Row}}\n\
+             Panel = |first Wrapper of {rows Row}, field Grid, resized {cols Row}, repeated {rows Row}, again {cols Row}|\n",
+        )],
+        "src/app.moth",
+    );
+    let header = |name| {
+        headers
+            .headers
+            .iter()
+            .find(|header| header_name(header, &string_table, &path_fork) == name)
+            .unwrap()
+    };
+    let rows = header("rows").declaration_path;
+    let cols = header("cols").declaration_path;
+    let row = header("Row").declaration_path;
+    let grid = header("Grid");
+
+    fn capacity_element(
+        annotation: &ParsedTypeRef,
+        expected_binding: Option<PathId>,
+    ) -> &ParsedTypeRef {
+        let ParsedTypeRef::Collection {
+            element,
+            fixed_capacity:
+                Some(ParsedCollectionCapacity::BareConstant {
+                    span: Some(_),
+                    local_binding,
+                    ..
+                }),
+            ..
+        } = annotation
+        else {
+            panic!("expected an authored bare-capacity collection");
+        };
+        assert_eq!(*local_binding, expected_binding);
+        element
+    }
+
+    let HeaderKind::TypeAlias { target } = &grid.kind else {
+        panic!("expected Grid alias");
+    };
+    let inner = capacity_element(target, Some(rows));
+    assert!(matches!(
+        capacity_element(inner, Some(cols)),
+        ParsedTypeRef::Named { span: Some(_), local_binding: Some(path), .. } if *path == row
+    ));
+
+    let HeaderKind::Struct { fields, .. } = &header("Panel").kind else {
+        panic!("expected Panel struct");
+    };
+    let field_index = |name: &str| -> usize {
+        fields
+            .iter()
+            .position(|field| {
+                path_fork
+                    .component(field.id)
+                    .is_some_and(|component| string_table.resolve(component) == name)
+            })
+            .unwrap_or_else(|| panic!("expected field {name}"))
+    };
+    let first = &fields[field_index("first")].type_annotation;
+    let field = &fields[field_index("field")].type_annotation;
+    let resized = &fields[field_index("resized")].type_annotation;
+    let again = &fields[field_index("again")].type_annotation;
+    let repeated = &fields[field_index("repeated")].type_annotation;
+    let ParsedTypeRef::Applied { arguments, .. } = first else {
+        panic!("expected applied type in the first field");
+    };
+    capacity_element(&arguments[0], None);
+    assert!(matches!(
+        field,
+        ParsedTypeRef::Named { span: Some(_), local_binding: Some(path), .. }
+            if *path == grid.declaration_path
+    ));
+    // Two eligible occurrences of the same constant must both bind, not only the first.
+    capacity_element(resized, Some(cols));
+    capacity_element(again, Some(cols));
+    capacity_element(repeated, Some(rows));
+}
+
+#[test]
 fn qualified_alias_target_orders_provider_declaration_before_alias() {
     let (headers, mut string_table, mut path_fork) = parse_module_headers(
         &[
@@ -951,6 +1041,12 @@ fn qualified_alias_target_orders_provider_declaration_before_alias() {
         &mut path_fork,
     )
     .expect("qualified alias target should create a sortable dependency edge");
+    assert!(matches!(
+        &sorted.headers[1].kind,
+        HeaderKind::TypeAlias {
+            target: ParsedTypeRef::Qualified { span: Some(_), local_binding: Some(path), .. },
+        } if *path == sorted.headers[0].declaration_path
+    ));
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
@@ -1636,7 +1732,7 @@ fn parse_module_headers_with_content_sources(
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
         None,
         &source_files,
@@ -1966,7 +2062,7 @@ fn nested_module_content_reference_orders_through_resolved_targets() {
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
         None,
         &source_files,

@@ -4,6 +4,7 @@
 
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::const_execution::ConstFunctionExecutable;
+use crate::compiler_frontend::ast::const_values::required_calls::required_const_callees;
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
@@ -251,6 +252,27 @@ impl<'scope> PreparationWalk<'scope> {
             expressions,
             const_values,
             prepared_const_executables,
+        }
+    }
+
+    /// A parsed template checks the declaring file's visibility. A prepared body already
+    /// resolved its references there and can execute under a different caller's scope.
+    fn source_constant_operand(&self) -> impl Fn(PathId) -> bool + use<'scope> {
+        let scope = self.source_scope;
+        let constants = self.const_values;
+        let prepared_body = self.prepared_const_executables.is_some();
+        move |path| {
+            scope.is_some_and(|scope| {
+                if prepared_body {
+                    scope
+                        .prepared_module_constant_value(&path, constants)
+                        .is_some()
+                } else {
+                    scope
+                        .resolved_module_constant_value(&path, constants)
+                        .is_some()
+                }
+            })
         }
     }
 
@@ -966,6 +988,7 @@ impl PreparationWalk<'_> {
                 // reading a payload that does not exist. A pending numeric value is a runtime
                 // body-local, so a const-required template rejects it with the reason its
                 // position's ready form would report.
+                TemplateIrNodeKind::Provenance(_) => Ok(PreparationFacts::const_value()),
                 TemplateIrNodeKind::RetainedNumericIntake(intake_role) => {
                     let mut facts = PreparationFacts::default();
                     self.record_role_runtime(
@@ -1227,7 +1250,16 @@ impl PreparationWalk<'_> {
     ) -> Result<PreparationFacts, TemplateError> {
         let expression = self.expressions.view(expression)?;
         let external_package_registry = self.external_package_registry;
-        let prepared_const_executables = self.prepared_const_executables;
+        // Const-required header construction validates the typed call and retains the site
+        // until scheduling. Value preparation and structural queries cannot authorize execution.
+        let deferred = self.mode == TemplatePreparationMode::ConstRequired
+            && self
+                .source_scope
+                .is_some_and(|scope| scope.shared.defer_required_const_calls);
+        let prepared = self.prepared_const_executables;
+        let source_call_evaluable =
+            |path| deferred || prepared.is_some_and(|rows| rows.contains_key(&path));
+        let source_constant_operand = self.source_constant_operand();
         let mut nested_facts = PreparationFacts::const_value();
         let mut visit_nested_template =
             |reference: TemplateTirReference, _nested_binding_paths: &[PathId]| {
@@ -1247,7 +1279,9 @@ impl PreparationWalk<'_> {
             expression,
             const_binding_paths,
             external_package_registry,
-            prepared_const_executables,
+            &source_call_evaluable,
+            &source_constant_operand,
+            false,
             &mut visit_nested_template,
         )?;
         nested_facts.const_evaluable &= expression_const;
@@ -1308,8 +1342,12 @@ impl PreparationWalk<'_> {
                     _ => {
                         let scrutinee_facts =
                             self.walk_expression(view, *scrutinee, loop_binding_paths, role)?;
+                        // A retained typed call supplies a concrete Option to the selected
+                        // capture. The site rewriter owns the presence test and payload.
+                        let is_const = scrutinee_facts.const_evaluable
+                            && self.has_required_call_site(*scrutinee)?;
                         selector_facts.merge(scrutinee_facts);
-                        false
+                        is_const
                     }
                 };
                 if is_const {
@@ -1339,6 +1377,16 @@ impl PreparationWalk<'_> {
         Ok((branch_binding_paths, selector_const, selector_facts))
     }
 
+    fn has_required_call_site(&self, expression: ExprId) -> Result<bool, TemplateError> {
+        let Some(scope) = self.source_scope else {
+            return Ok(false);
+        };
+        if self.prepared_const_executables.is_none() && !scope.shared.defer_required_const_calls {
+            return Ok(false);
+        }
+        Ok(!required_const_callees(expression, self.expressions, scope)?.is_empty())
+    }
+
     fn walk_loop_header(
         &mut self,
         view: &TirView<'_>,
@@ -1365,7 +1413,13 @@ impl PreparationWalk<'_> {
                     self.expressions.view(*condition)?,
                     self.const_values,
                 );
+                // A pending call has a typed Bool before it has a value. The selected
+                // fold reports a true conditional loop after the callee executes.
+                let pending_condition = condition_value.is_none()
+                    && facts.const_evaluable
+                    && self.has_required_call_site(*condition)?;
                 let diagnostic = match condition_value {
+                    None if pending_condition => None,
                     Some(false) => None,
                     Some(true) => Some(templates::invalid_template_structure(
                         InvalidTemplateStructureReason::TemplateConditionalLoopConstTrue,
@@ -1377,7 +1431,7 @@ impl PreparationWalk<'_> {
                     )),
                 };
 
-                if condition_value.is_none() {
+                if condition_value.is_none() && !pending_condition {
                     facts.const_evaluable = false;
                     self.record_role_runtime(
                         &mut facts,
@@ -1508,15 +1562,9 @@ impl PreparationWalk<'_> {
         loop_binding_paths: &[PathId],
     ) -> Vec<PathId> {
         let mut const_binding_paths = Vec::new();
-        if let Some(source_scope) = self.source_scope {
-            for operand in operands {
-                collect_source_constant_paths(
-                    *operand,
-                    source_scope,
-                    self.const_values,
-                    &mut const_binding_paths,
-                );
-            }
+        let is_constant = self.source_constant_operand();
+        for operand in operands {
+            collect_source_constant_paths(*operand, &is_constant, &mut const_binding_paths);
         }
         for inherited in loop_binding_paths {
             if !const_binding_paths.contains(inherited) {
@@ -1528,8 +1576,7 @@ impl PreparationWalk<'_> {
 }
 fn collect_source_constant_paths(
     expression: ExpressionView<'_>,
-    source_scope: &ScopeContext,
-    const_values: &ConstValueStore,
+    is_constant: &impl Fn(PathId) -> bool,
     paths: &mut Vec<PathId>,
 ) {
     match expression.operation() {
@@ -1540,16 +1587,10 @@ fn collect_source_constant_paths(
         | ExpressionOperationView::LogicalBinary { .. }
         | ExpressionOperationView::Compare { .. }
         | ExpressionOperationView::Range { .. } => {
-            expression.visit_children(|child| {
-                collect_source_constant_paths(child, source_scope, const_values, paths)
-            });
+            expression
+                .visit_children(|child| collect_source_constant_paths(child, is_constant, paths));
         }
-        ExpressionOperationView::Reference(path)
-            if source_scope
-                .resolved_module_constant_value(&path, const_values)
-                .is_some()
-                && !paths.contains(&path) =>
-        {
+        ExpressionOperationView::Reference(path) if is_constant(path) && !paths.contains(&path) => {
             paths.push(path);
         }
         _ => {}

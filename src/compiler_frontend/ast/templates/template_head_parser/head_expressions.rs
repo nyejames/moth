@@ -10,6 +10,7 @@
 //!   loop remains readable and consistent.
 
 use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::const_values::store::{ConstStringValue, ConstValuePayload};
@@ -283,6 +284,7 @@ pub(super) fn push_template_head_expression(
 
     if target.context.kind.is_constant_context()
         && !expression_is_compile_time_constant
+        && !has_deferred_required_call(expression.id(), target.expression_builder, target.context)?
         && !is_unresolved_constant_placeholder_reference(
             expression,
             target.context,
@@ -363,7 +365,6 @@ pub(super) fn push_template_head_path_expression(
         path_syntax,
         token_stream,
         context,
-        type_interner,
         expression_builder,
         const_values,
         &value_mode,

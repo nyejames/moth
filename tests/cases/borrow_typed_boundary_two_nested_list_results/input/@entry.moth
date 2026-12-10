@@ -1,0 +1,5 @@
+wrap || -> {{I32}}, {{I32}}:
+    return {{1}}, {{2}}
+;
+l1, l2 = wrap()
+~[:[l1.length() + l2.length()]]

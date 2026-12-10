@@ -318,10 +318,19 @@ impl StableFunctionSignature {
         }
     }
 }
+
+/// Authored symbols selected by retained body visibility. A member-call occurrence additionally
+/// selects private const executables for a template that has not yet been instantiated.
+#[derive(Default)]
+pub(super) struct StableBodyNames {
+    pub(super) symbols: FxHashSet<String>,
+    pub(super) member_calls: FxHashSet<String>,
+}
+
 pub(super) fn stable_body_symbol_names(
     body: &GenericFunctionBody,
     string_table: &FrozenStringTable,
-) -> Result<FxHashSet<String>, InfrastructureFailure> {
+) -> Result<StableBodyNames, InfrastructureFailure> {
     let (source_owner, token_range, token_sequence) = body.canonical_view();
     let mut cursor = crate::compiler_frontend::ast::generic_functions::templates::body_cursor(
         source_owner,
@@ -329,14 +338,24 @@ pub(super) fn stable_body_symbol_names(
         token_sequence,
         "generic body symbol closure",
     )?;
-    let mut names = FxHashSet::default();
+    let mut names = StableBodyNames::default();
+    let mut previous = None;
     while let Some(token) = cursor.advance() {
         let is_eof = token.is_eof();
         if token.tag() == TokenTag::SYMBOL
             && let Some(symbol) = token.string_id()
         {
-            names.insert(string_table.resolve(symbol).to_owned());
+            let name = string_table.resolve(symbol);
+            names.symbols.insert(name.to_owned());
+            if previous == Some(TokenTag::DOT)
+                && cursor
+                    .current()
+                    .is_some_and(|next| next.tag() == TokenTag::OPEN_PARENTHESIS)
+            {
+                names.member_calls.insert(name.to_owned());
+            }
         }
+        previous = Some(token.tag());
         if is_eof {
             break;
         }
@@ -597,6 +616,7 @@ pub(super) fn install_private_semantic_closure(
                 continue;
             }
             callable.install_requester_callable(
+                context.ordered_call_descriptors.get(&callable.target),
                 environment,
                 services,
                 nominal_source,

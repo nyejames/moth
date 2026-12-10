@@ -1,0 +1,20 @@
+guard_check || -> Bool, Error!:
+    return true
+;
+probe || -> Bool:
+    io.line("ordinary guard ran")
+    return true
+;
+judge |subject I32| -> I32, Error!:
+    out ~= 0
+    if subject is:
+        1 if guard_check()! => ~out = 2
+        2 if probe() => ~out = 3
+        else => ~out = 4
+    ;
+    return out
+;
+value = judge(2) catch:
+    then 0
+;
+~[:[value]]

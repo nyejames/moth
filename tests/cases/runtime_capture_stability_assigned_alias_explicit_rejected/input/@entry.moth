@@ -1,0 +1,10 @@
+Bucket = |scores {String = {I32}}|
+
+bucket ~= Bucket({"k" = {1}})
+dest ~= {0}
+writer ~= dest
+score = bucket.scores.get("k")!
+~writer = score
+scores ~= bucket.scores
+~scores.clear()
+~[:[writer.length()]]

@@ -5,9 +5,9 @@
 
 use crate::command_status::{CommandStatus, emit_benchmark_status};
 use crate::scaffold::{self, NewHtmlProjectOptions};
+use moth::RELEASE_VERSION;
 #[cfg(feature = "boracle")]
 use moth::projects::boracle::run_boracle;
-use moth::RELEASE_VERSION;
 use moth::projects::build_command::{BuildCommandReport, run_build_command as run_build_service};
 use moth::projects::check::{CheckCommandReport, run_check_command as run_check_service};
 use moth::projects::dev_server::{self, DevServerOptions};

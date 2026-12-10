@@ -8,6 +8,13 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- [AUD-0044: Stage 0 source discovery comments](./audits/closed_audits/AUD-0044-stage0-discovery-comments.md)
+- [AUD-0049: Source database performance](./audits/closed_audits/AUD-0049-source-database-performance.md)
+- [AUD-0050: Source database comments](./audits/closed_audits/AUD-0050-source-database-comments.md)
+- [AUD-0032: JS runtime helper comments](./audits/closed_audits/AUD-0032-js-runtime-comments.md)
+- [AUD-0040: Dev server comments](./audits/closed_audits/AUD-0040-dev-server-comments.md)
+- [AUD-0056: Public interface projection comments](./audits/closed_audits/AUD-0056-public-interface-comments.md)
+- [AUD-0048: Diagnostic rendering comments](./audits/closed_audits/AUD-0048-diagnostic-render-comments.md)
 - [AUD-0025: Numeric proof side-table style](./audits/closed_audits/AUD-0025-numeric-proofs-style.md)
 - [AUD-0024: Numeric proof side-table comments](./audits/closed_audits/AUD-0024-numeric-proofs-comments.md)
 - [AUD-0022: Numeric proof side-table redundancy](./audits/closed_audits/AUD-0022-numeric-proofs-redundancy.md)
@@ -38,6 +45,19 @@ Historical formal audit resolutions and the index of reports with no outstanding
 - [AUD-0023: Numeric proof side-table performance](./audits/closed_audits/AUD-0023-numeric-proofs-performance.md)
 
 ## Resolution records
+
+- AUD-0044 F01–F07 closed after Stage 0 ownership, traversal and failure comments were corrected. Independent review and exact noncomment comparison passed.
+
+- AUD-0049 closed after ordered registration and insertion stopped allocating unused portable sort keys. UTF-8 preflight, sorted order and native tie-breaking still have their original owners. Source and Stage 0 tests passed. No measured speedup is claimed.
+
+- AUD-0050 F01–F09 closed after source, span, line-index and frozen-context comment corrections. Independent review covered ownership and bounds. Scoped formatting and exact noncomment comparison passed.
+
+- AUD-0032 closed after correction of helper placement, prelude initialisation, console display, fast integer multiplication and binary-float negation comments. Independent source review and a line comparison confirmed that this checkpoint changes Rust comments only.
+- AUD-0040 closed after six comment corrections covering watch filtering, module ownership, serial publication, snapshot routing, attempt and artifact generations and rebuild caps. Independent source verification confirmed the operational contracts and comment-only changes. The original rejection of F07 stands.
+
+- AUD-0056 closed after correcting interface ordering, provider binding and projection comments, along with one internal missing-name message. Independent review confirmed the publication and re-export ownership. Scoped formatting and an external-package SDK build and render test passed.
+
+- AUD-0048 closed after correcting the renderer map and four stale claims, and removing redundant forwarding comments. Independent review confirmed the diff changes comments only. Scoped Rust formatting and diff checks passed.
 
 - AUD-0022, AUD-0024 and AUD-0025 were accepted and closed. Discharge and proofs
   share checked interval arithmetic without sharing proof facts. JS lowering,

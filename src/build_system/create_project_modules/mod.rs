@@ -4,8 +4,8 @@
 //!
 //! # Discovery and structure
 //! - `project_roots`            — config root interpretation and path-resolver setup
-//! - `source_discovery`         — Stage 0 source traversal, owned-input preparation and
-//!   structural provider resolution
+//! - `source_discovery`         — entry point and child map for synthetic traversal, indexed
+//!   source preparation and shared structural provider resolution
 //! - `source_tree_index`        — project and source-package boundary source-tree indexing with
 //!   root discovery and collision checks
 //! - `source_package_discovery` — source-package registration, boundary indexes and prefix checks
@@ -20,7 +20,7 @@
 //! - `resource_inputs`          — byte-free physical resource sources and watch interests
 //!
 //! # Source preparation
-//! - `source_loading`           — raw file I/O
+//! - `source_loading`           — source reads, selected-source caching and typed read failures
 //! - `source_preparation`       — retained single-pass source tokenisation and complete Moth-file
 //!   preparation
 //! - `module_preparation`       — per-module preparation scheduling, parallel file-preparation

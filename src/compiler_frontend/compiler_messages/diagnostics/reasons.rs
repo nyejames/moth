@@ -776,7 +776,7 @@ pub enum InvalidDependencyClauseReason {
     NamespaceAliasWithSelections,
     InvalidSelectionDelimiter,
     DependencyClauseNotAllowed,
-    /// The reserved `@project` namespace cannot be used as a nested dependency path.
+    /// The dependency names a path under `@project` or binds it outside its owning project.
     ProjectGlobalsPathReserved,
     /// The project package facade cannot declare a dependency on its own `@project` provider.
     ProjectGlobalsFacadeDependencyNotAllowed,
@@ -1382,7 +1382,6 @@ pub enum InvalidDeclarationReason {
     MissingInitializerExpression,
     DeclarationRequiresModuleTopLevel,
     ConstFunctionCannotBeGeneric,
-    ConstFunctionCannotBeReceiverMethod,
     ConstFunctionUnsupportedParameter { parameter_name: StringId },
     ConstFunctionCannotReturnError,
     ConstFunctionCannotReturnNever,
@@ -1568,6 +1567,7 @@ pub enum InvalidReceiverCallReason {
     /// `~` authored with no receiver call following it.
     MutableMarkerOnNonReceiverCall,
     AmbiguousGenericBoundMethod,
+    ConstSignatureDependencyUnresolved,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

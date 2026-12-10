@@ -1,0 +1,11 @@
+Leaf = |items {I32}|
+Pair = |left Leaf, right Leaf|
+f |p Pair| -> I32:
+    owned ~= copy p
+    r = owned.right.items
+    ~owned.left.items.push(1)
+    return r.length()
+;
+x = Leaf({1})
+pr = Pair(x, x)
+io.line([: [f(pr)]])

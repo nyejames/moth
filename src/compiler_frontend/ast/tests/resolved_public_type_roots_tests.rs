@@ -193,6 +193,8 @@ fn receiver_entry(
             .try_intern_portable_path("root.moth", string_table)
             .expect("test path fits"),
         receiver_mutable: false,
+        evaluation: CallableEvaluation::Runtime,
+        imported_origin: None,
         value_carried: true,
         signature,
     }

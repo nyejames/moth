@@ -1,0 +1,20 @@
+marker || -> I32:
+    return 5
+;
+
+seed |first ~I32, second ~I32, stamp I32| -> I32, Error!:
+    left ~= 2
+    right ~= 2
+    ~first = left
+    ~second = right
+    return! Error("seed")
+;
+
+first ~= 0
+second ~= 1
+status = seed(~first, ~second, marker()) catch:
+    observed = second
+    ~first = 9
+    then observed + first * 10
+;
+~[:[status]]

@@ -10,10 +10,9 @@
 
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
-use crate::compiler_frontend::hir::operators::{HirBinOp, HirUnaryOp};
+use crate::compiler_frontend::hir::operators::HirBinOp;
 
 impl<'a> HirBuilder<'a> {
     pub(super) fn lower_bin_op(&self, op: &Operator) -> Result<HirBinOp, HirConstructionFailure> {
@@ -48,21 +47,6 @@ impl<'a> HirBuilder<'a> {
                 "Range operator is lowered as HirExpressionKind::Range",
             )
             .into()),
-        }
-    }
-
-    pub(super) fn lower_unary_op(
-        &self,
-        op: &Operator,
-    ) -> Result<HirUnaryOp, HirConstructionFailure> {
-        match op {
-            Operator::Not => Ok(HirUnaryOp::Not),
-            Operator::Negate => Ok(HirUnaryOp::Neg),
-            _ => crate::compiler_bug!(
-                CompilerStage::HirConstruction,
-                "Unsupported unary operator: {:?}",
-                op,
-            ),
         }
     }
 }

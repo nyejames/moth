@@ -6,20 +6,23 @@
 //! program. The tests deliberately construct bare statement bodies so each exit fact is visible.
 
 use super::{
-    ControlFlowExitSummary, analyze_control_flow_exits,
-    analyze_control_flow_exits_with_never_targets,
+    ControlFlowExitScratch, ControlFlowExitSummary, analyze_control_flow_exits,
+    analyze_control_flow_exits_in_scratch, analyze_control_flow_exits_with_never_targets,
 };
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, DeclarationValue, LoopBindings, MatchExhaustiveness, NodeKind,
 };
 use crate::compiler_frontend::ast::const_values::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallArgument};
-use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionStore,
+};
 use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchArm, MatchPattern, PatternValue,
 };
 use crate::compiler_frontend::ast::statements::never_call::{NeverCall, NeverCallTarget};
+use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
@@ -606,6 +609,61 @@ fn value_block_break_inside_a_true_loop_exposes_the_loop_exit() {
         !loop_exits.breaks_current_loop,
         "the loop boundary consumes its own break fact"
     );
+}
+
+#[test]
+fn catch_routing_controls_break_and_tail_after_a_folded_true_loop() {
+    let (ast, path_fork, string_table) = parse_single_file_ast(
+        "probe |value I32| -> I32:
+    return value * 2
+;
+
+keep |value I32| -> I32:
+    loop true:
+        matches = probe(value) is probe(value) catch:
+            break
+        ;
+    ;
+    return value
+;
+",
+    );
+    let body = function_body_by_name(&ast, &path_fork, &string_table, "keep");
+    let NodeKind::WhileLoop(_, loop_body) = &body[0].kind else {
+        panic!("the fixture starts with its folded-true loop");
+    };
+    let initializer = ast
+        .expressions
+        .view(declaration_initializer(&loop_body[0]))
+        .expect("the fixture retains its typed initializer");
+    let ExpressionOperationView::ValueBlock(ValueBlock::Catch(catch)) = initializer.operation()
+    else {
+        panic!("the fixture initializer is a handled comparison");
+    };
+
+    for routed in [false, true] {
+        let mut scratch =
+            ControlFlowExitScratch::with_handler_routing(|_: &ExpressionStore, protected| {
+                assert_eq!(protected, catch.handled_value);
+                routed
+            });
+        let inside = analyze_control_flow_exits_in_scratch(
+            loop_body,
+            &ast.expressions,
+            Some(&ast.const_values),
+            &mut scratch,
+        );
+        let whole = analyze_control_flow_exits_in_scratch(
+            body,
+            &ast.expressions,
+            Some(&ast.const_values),
+            &mut scratch,
+        );
+        assert_eq!(inside.breaks_current_loop, routed);
+        assert_eq!(whole.returns_to_caller, routed);
+        assert!(whole.diverges, "the success path starts another iteration");
+        assert!(!whole.breaks_current_loop, "the owning loop consumes break");
+    }
 }
 
 #[test]

@@ -1,0 +1,10 @@
+Box = |items {I32}|
+Outer = |inner Box|
+f |o ~Outer|:
+    ~o.inner.items.push(1)
+;
+audit_items = {0}
+audit_box ~= Box(audit_items)
+audit_outer ~= Outer(audit_box)
+f(~audit_outer)
+io.line([:[audit_items.length()]])

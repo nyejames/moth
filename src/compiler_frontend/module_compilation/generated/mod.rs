@@ -16,6 +16,8 @@
 //! - [`materialisation`]: materialising, lowering, borrow-checking and completing one request
 //! - [`never_proofs`]: the requester's Never proof union across its generated instances
 //! - [`convergence`]: the HIR-derived call model and monotone summary propagation
+//! - [`constraint_convergence`]: final trap, failure and fast-semantics summaries after private
+//!   failure lanes are installed
 //!
 //! # What this module does NOT own
 //! - The boundary generated store, duplicate prevention and transactional publication, which stay
@@ -28,6 +30,7 @@
 pub(in crate::compiler_frontend::module_compilation) mod artefacts;
 pub(in crate::compiler_frontend::module_compilation) mod constraint_convergence;
 pub(in crate::compiler_frontend::module_compilation) mod convergence;
+pub(in crate::compiler_frontend::module_compilation) mod failure_validation;
 pub(in crate::compiler_frontend::module_compilation) mod known;
 pub(in crate::compiler_frontend::module_compilation) mod materialisation;
 pub(in crate::compiler_frontend::module_compilation) mod never_proofs;

@@ -771,8 +771,8 @@ impl ProjectModuleGraph {
     /// WHAT: names one module on the cycle in a `project_config::circular_dependency` diagnostic
     ///       carried in its own string and path tables.
     /// WHY: cycles come from authored cross-module and cross-package imports, so they are user
-    ///      diagnostics rather than compiler bugs. The local tables keep the path pairable with
-    ///      the diagnostic batch when it is appended to the build boundary.
+    ///      diagnostics rather than compiler bugs. Checked capture verifies the cycle path against
+    ///      the local tables before the build boundary receives the batch.
     fn cycle_failure(
         &self,
         remaining_providers: &[usize],
@@ -796,12 +796,12 @@ impl ProjectModuleGraph {
         };
         let mut bag = DiagnosticBag::new();
         bag.push(project_config::circular_dependency(path, None));
-        PreparedFailure::Diagnosed(PreparedDiagnosticBatch::capture_from_bag(
+        PreparedFailure::capture_diagnosed(
             bag,
             strings,
             None,
-            Some(std::sync::Arc::new(fork.snapshot_table())),
-        ))
+            Some(std::sync::Arc::new(fork.shared_table())),
+        )
     }
 
     /// A deterministic human-readable description of one module for internal graph failures.

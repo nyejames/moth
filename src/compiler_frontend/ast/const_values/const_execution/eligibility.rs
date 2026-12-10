@@ -18,7 +18,7 @@ use crate::compiler_frontend::ast::const_eval::{
     FoldRequirement, const_cast_policy, registered_external_const_eval_op,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, ResolvedCallableTarget,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
@@ -32,7 +32,6 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, CompilerStage, DiagnosticPlace, InvalidMutableAccessReason,
 };
-use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -54,7 +53,7 @@ pub(crate) fn classify_const_expression(
     operation: ExpressionOperationView<'_>,
 ) -> ConstExpressionSafety {
     match operation {
-        ExpressionOperationView::MethodCall { .. } => {
+        ExpressionOperationView::MethodCall { .. } if operation.source_const_call().is_none() => {
             ConstExpressionSafety::Unsupported(labels::RECEIVER_METHOD_CALL)
         }
         ExpressionOperationView::RuntimeTemplate(_) => {
@@ -83,6 +82,7 @@ pub(crate) fn classify_const_expression(
         | ExpressionOperationView::LogicalBinary { .. }
         | ExpressionOperationView::Compare { .. }
         | ExpressionOperationView::Range { .. }
+        | ExpressionOperationView::MethodCall { .. }
         | ExpressionOperationView::Call(_)
         | ExpressionOperationView::CollectionBuiltin { .. }
         | ExpressionOperationView::Cast { .. }
@@ -215,6 +215,7 @@ pub(crate) fn validate_const_body_expressions(
     let mut tir_roots = VecDeque::new();
     collect_instruction_expression_roots(&executable.instructions, expressions, &mut roots)?;
     let mut visited = FxHashSet::default();
+    let mut seen_callees = FxHashSet::default();
     while let Some((root, in_tir)) = roots
         .pop_front()
         .map(|root| (root, false))
@@ -242,9 +243,11 @@ pub(crate) fn validate_const_body_expressions(
                 span: view.span(),
             }));
         }
-        if let ExpressionOperationView::Call(call) = view.operation()
-            && !(call.metadata().evaluation == CallableEvaluation::Const
-                && matches!(call.metadata().target, ResolvedCallableTarget::Function(_)))
+        if let Some(call) = view.operation().source_const_call() {
+            if seen_callees.insert(call.path) {
+                executable.callees.push(call.path);
+            }
+        } else if matches!(view.operation(), ExpressionOperationView::Call(_))
             && registered_external_const_eval_op(
                 view,
                 Some(references.scope.external_package_registry.as_ref()),

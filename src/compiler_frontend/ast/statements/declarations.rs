@@ -12,6 +12,7 @@ use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::const_values::binding::{
     bound_constant_initializer, resolve_const_expression_content,
 };
+use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::{ExpressionParseError, NumericDeferral};
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
@@ -127,10 +128,17 @@ fn initializer_is_compile_time_constant(
     context: &ScopeContext,
     expression_builder: &AstExpressionBuilder,
     const_values: &ConstValueStore,
+    path_fork: &PathInternerFork,
 ) -> Result<bool, TemplateError> {
-    const_argument_kind(initializer, context, expression_builder, const_values)
-        .map(|kind| kind.is_compile_time_value())
-        .map_err(TemplateError::from)
+    const_argument_kind(
+        initializer,
+        context,
+        expression_builder,
+        const_values,
+        path_fork,
+    )
+    .map(|kind| kind.is_compile_time_value())
+    .map_err(TemplateError::from)
 }
 
 /// Body-local declaration plus syntax-origin facts that are not stored on `Declaration`.
@@ -607,17 +615,21 @@ pub fn resolve_declaration_syntax(
         // Shorthand already rejected empty literals during parsing, but immutable
         // empty fixed collections are also invalid for explicit fixed annotations.
         // Post-parse validation for token consumption and constant folding.
-        let initializer_is_compile_time_constant =
-            if declaration_syntax.binding_mode.is_compile_time() {
-                initializer_is_compile_time_constant(
-                    expression_builder.view_owned(parsed_initializer)?,
-                    context,
-                    expression_builder,
-                    const_values,
-                )?
-            } else {
-                true
-            };
+        let initializer_is_compile_time_constant = if declaration_syntax
+            .binding_mode
+            .is_compile_time()
+            && !has_deferred_required_call(parsed_initializer.id(), expression_builder, context)?
+        {
+            initializer_is_compile_time_constant(
+                expression_builder.view_owned(parsed_initializer)?,
+                context,
+                expression_builder,
+                const_values,
+                path_fork,
+            )?
+        } else {
+            true
+        };
 
         if declaration_syntax.binding_mode.is_compile_time()
             && !initializer_is_compile_time_constant
@@ -1031,14 +1043,16 @@ pub fn resolve_declaration_syntax(
         .require_single(ValueReceiverContext::Declaration)?;
 
     // Body-local compile-time constants must fully fold after parsing and coercion.
-    let initializer_is_compile_time_constant = initializer_is_compile_time_constant(
-        expression_builder.view(parsed_initializer)?,
-        context,
-        expression_builder,
-        const_values,
-    )?;
-
-    if declaration_syntax.binding_mode.is_compile_time() && !initializer_is_compile_time_constant {
+    if declaration_syntax.binding_mode.is_compile_time()
+        && !has_deferred_required_call(parsed_initializer, expression_builder, context)?
+        && !initializer_is_compile_time_constant(
+            expression_builder.view(parsed_initializer)?,
+            context,
+            expression_builder,
+            const_values,
+            path_fork,
+        )?
+    {
         return Err(choices_control_flow::compile_time_evaluation_error(
             CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
             path_fork.component(qualified_name),

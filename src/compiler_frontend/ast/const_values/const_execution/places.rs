@@ -20,8 +20,8 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValueField, ConstValueId, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOperationView, PlaceId, PlaceProjectionView,
-    SuccessShape,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, PlaceId,
+    PlaceProjectionView, SuccessShape,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
@@ -29,7 +29,10 @@ use crate::compiler_frontend::ast::statements::value_production::types::ValueBlo
 use crate::compiler_frontend::builtins::CollectionBuiltinOp;
 use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
+    ReadOnlyAccess, read_only_mutable_access,
+};
+use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticPlace};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use std::rc::Rc;
@@ -47,14 +50,18 @@ pub(super) fn unwrap_fallible_expression(
     mut expression: ExprId,
     builder: &AstExpressionBuilder,
 ) -> Result<ExprId, ConstantFoldError> {
-    loop {
-        match builder.view(expression)?.operation() {
-            ExpressionOperationView::HandleFallible { value, .. } => expression = value.id(),
-            ExpressionOperationView::ValueBlock(ValueBlock::Catch(block)) => {
-                expression = block.handled_value;
-            }
-            _ => return Ok(expression),
-        }
+    while let Some(inner) = successful_inner_expression(builder.view(expression)?) {
+        expression = inner;
+    }
+    Ok(expression)
+}
+
+/// The protected value of a fallible wrapper, excluding its failure branch.
+pub(super) fn successful_inner_expression(view: ExpressionView<'_>) -> Option<ExprId> {
+    match view.operation() {
+        ExpressionOperationView::HandleFallible { value, .. } => Some(value.id()),
+        ExpressionOperationView::ValueBlock(ValueBlock::Catch(block)) => Some(block.handled_value),
+        _ => None,
     }
 }
 
@@ -113,32 +120,34 @@ pub(super) fn fallible_handler_error_binding(
 }
 
 impl ConstInterpreter<'_> {
-    /// Builds the caught `Error` record that a handler error binding refers to.
-    fn caught_error_value(
+    /// Construct and bind the caught `Error` only after reserving its frame name.
+    fn bind_caught_error(
         &mut self,
+        path: PathId,
+        bindings: &mut FrameBindings,
         code: BuiltinErrorCode,
         message: Option<String>,
         span: Option<SourceSpan>,
-    ) -> Result<Option<ConstValueId>, ConstantFoldError> {
+    ) -> Result<(), ConstantFoldError> {
         let error_name = self.string_table.intern("Error");
         let Some(reference) = self.scope.get_reference(&error_name) else {
-            return Ok(None);
+            return Ok(());
         };
         let error_type = match reference {
             ScopeDeclarationRef::Local { declaration, .. } => declaration.type_id,
             ScopeDeclarationRef::Shared(declaration) => declaration.type_id,
-            _ => return Ok(None),
+            _ => return Ok(()),
         };
         let code_name = self.string_table.intern("code");
         let Some(code_field) = self.types.field_for(error_type, code_name, self.path_fork) else {
-            return Ok(None);
+            return Ok(());
         };
         let message_name = self.string_table.intern("message");
         let Some(message_field) = self
             .types
             .field_for(error_type, message_name, self.path_fork)
         else {
-            return Ok(None);
+            return Ok(());
         };
         let scalar = moth_lexical::numeric::fixed_scalar::FixedScalarValue::unsigned(
             moth_lexical::numeric::fixed_scalar::FixedScalar::U32,
@@ -147,6 +156,8 @@ impl ConstInterpreter<'_> {
         .ok_or_else(|| {
             unsupported_error(labels::COLLECTION_ERROR_VALUE, span, self.string_table)
         })?;
+        self.budget.span = span;
+        let entry = bindings.prepare(path, self.budget)?;
         let code_value = self.constants.insert_resolved(
             code_field.type_id,
             ConstValuePayload::FixedScalar(scalar),
@@ -161,7 +172,7 @@ impl ConstInterpreter<'_> {
             ConstValuePayload::String(ConstStringValue::Text(message)),
             span,
         )?;
-        Ok(Some(self.constants.insert_resolved(
+        let error = self.constants.insert_resolved(
             error_type,
             ConstValuePayload::Record(vec![
                 ConstValueField {
@@ -174,7 +185,15 @@ impl ConstInterpreter<'_> {
                 },
             ]),
             span,
-        )?))
+        )?;
+        let value = self.materialize_value(error, Permission::ReadOnly)?;
+        let site = self.access_site(span);
+        let binding =
+            self.state
+                .storage
+                .bind_slot(value, Permission::ReadOnly, site, self.budget)?;
+        entry.install(binding);
+        Ok(())
     }
 
     fn execute_collection_handler(
@@ -198,16 +217,8 @@ impl ConstInterpreter<'_> {
             return Ok(());
         };
         let value_count = self.constants.value_count();
-        if let Some(error_binding) = active.error_binding
-            && let Some(error) = self.caught_error_value(error_code, message, span)?
-        {
-            let value = self.materialize_value(error, Permission::ReadOnly)?;
-            let site = self.access_site(span);
-            let binding =
-                self.state
-                    .storage
-                    .bind_slot(value, Permission::ReadOnly, site, self.budget)?;
-            bindings.insert(error_binding, binding);
+        if let Some(error_binding) = active.error_binding {
+            self.bind_caught_error(error_binding, bindings, error_code, message, span)?;
         }
         // Handler execution is isolated: it cannot re-enter itself.
         let outcome = self.execute_handler_body(&handler_body, bindings)?;
@@ -399,10 +410,24 @@ impl ConstInterpreter<'_> {
         };
         let span = self.builder.view(receiver)?.span();
         let value = self.read_place(place, span)?;
-        if value.permission == Permission::ReadOnly {
-            return Err(self.mutable_access_error(root, span));
-        }
-        Ok(Some(value))
+        let restriction = match value.permission {
+            Permission::Writable => return Ok(Some(value)),
+            Permission::RetainedReadOnly => ReadOnlyAccess::RetainedReference,
+            Permission::ReadOnly
+                if bindings
+                    .get(&root)
+                    .is_some_and(|binding| binding.place().permission.is_writable()) =>
+            {
+                ReadOnlyAccess::Inherited
+            }
+            Permission::ReadOnly => return Err(self.mutable_access_error(root, span)),
+        };
+        Err(ConstantFoldError::Diagnostic(read_only_mutable_access(
+            DiagnosticPlace::Path(root),
+            restriction,
+            None,
+            span,
+        )))
     }
 
     fn evaluate_collection_remove(

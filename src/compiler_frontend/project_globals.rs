@@ -181,6 +181,7 @@ impl ProjectGlobalsInterface {
             declarations,
             reusable_evidence: Vec::new(),
             concrete_call_summaries: Vec::new(),
+            ordered_call_descriptors: Vec::new(),
         };
         interface.validate_for_publication()?;
 

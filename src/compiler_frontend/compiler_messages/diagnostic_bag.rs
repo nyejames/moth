@@ -176,13 +176,3 @@ impl From<Box<InfrastructureErrors>> for PreparedFailure {
         Self::Infrastructure(errors)
     }
 }
-impl From<DiagnosticDraft> for PreparedFailure {
-    fn from(diagnostic: DiagnosticDraft) -> Self {
-        Self::capture_diagnosed(
-            DiagnosticBag::from(diagnostic),
-            StringTable::new(),
-            None,
-            None,
-        )
-    }
-}

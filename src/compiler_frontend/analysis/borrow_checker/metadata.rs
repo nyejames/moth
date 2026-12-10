@@ -5,8 +5,14 @@
 //! WHY: HIR remains immutable during borrow validation, so signature and layout facts are cached
 //! beside the analysis rather than written back into HIR nodes.
 
+use super::diagnostics::BorrowDiagnostics;
 use super::engine::BorrowChecker;
-use super::state::{FunctionLayout, FunctionLayoutInputs, RootSet};
+use super::return_alias::index::SparseFunction;
+use super::state::{
+    layout::{FunctionLayout, FunctionLayoutInputs},
+    roots::RootSet,
+};
+use super::transfer::InlineVec;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalAccessKind};
@@ -14,23 +20,491 @@ use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
-use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
+use crate::compiler_frontend::hir::hir_side_table::{CallOperandStageKind, HirLocalOriginKind};
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirValueId, LocalId, RegionId};
+use crate::compiler_frontend::hir::module::{BlockIdRemap, HirModule};
 use crate::compiler_frontend::hir::numeric::HirNumericOperands;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{
-    HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
+    HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget, for_each_statement_result,
 };
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::hir::utils::{for_each_terminator_target, terminator_targets};
+use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::{add_frontend_counter, frontend_counters_active};
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_call_summary::{
-    FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
-    PublicCallParameterSummary, PublicCallSummary, PublicCallTransferEffect,
+    CallAllocationAdmission, FunctionReturnAliasSummary, PublicCallMutationEffect,
+    PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
+    PublicCallSummaryTransition, allocation_outcomes,
 };
+#[cfg(feature = "detailed_timers")]
+use crate::timing::TimingMetric;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
 
-#[path = "return_alias.rs"]
-mod return_alias;
+type ReturnAliasIndices = FxHashMap<FunctionId, SparseFunction>;
+
+pub(super) fn scoped_operand_holders(module: &HirModule) -> FxHashSet<LocalId> {
+    let schedule = module.side_table.call_operands();
+    let scoped_pin = |kind| {
+        matches!(
+            kind,
+            CallOperandStageKind::ProjectedPin | CallOperandStageKind::SharedPin
+        )
+    };
+    if !schedule
+        .sites()
+        .any(|(_, site)| site.stages().any(|stage| scoped_pin(stage.kind)))
+    {
+        return FxHashSet::default();
+    }
+    module
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| {
+            let HirStatementKind::Write {
+                target: HirWriteTarget::DefineLocal(local),
+                ..
+            } = statement.kind
+            else {
+                return None;
+            };
+            schedule
+                .at_stage(statement.id)
+                .is_some_and(|stage| scoped_pin(stage.kind))
+                .then_some(local)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+type ReturnAliasCallers = FxHashMap<FunctionId, Vec<usize>>;
+
+/// `FunctionId` is stable within this module; block coordinates are not.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct BorrowMetadataCache {
+    bodies: FxHashMap<FunctionId, FunctionMetadata>,
+    indices: ReturnAliasIndices,
+    callers: FxHashMap<FunctionId, BTreeSet<usize>>,
+    pending: FxHashSet<FunctionId>,
+    #[cfg(test)]
+    total_visits: FxHashMap<FunctionId, usize>,
+    unindexed: BTreeSet<usize>,
+    #[cfg(test)]
+    visits: FxHashMap<FunctionId, usize>,
+}
+
+#[derive(Debug, Clone)]
+struct FunctionMetadata {
+    position: usize,
+    #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
+    extracted: bool,
+}
+
+impl BorrowMetadataCache {
+    pub(super) fn bootstrap(module: &HirModule) -> Self {
+        let function_count = module.functions.len();
+        let mut cache = Self {
+            bodies: FxHashMap::with_capacity_and_hasher(function_count, Default::default()),
+            pending: FxHashSet::with_capacity_and_hasher(function_count, Default::default()),
+            ..Self::default()
+        };
+        for (position, function) in module.functions.iter().enumerate() {
+            cache.bodies.insert(
+                function.id,
+                FunctionMetadata {
+                    position,
+                    #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
+                    extracted: false,
+                },
+            );
+            cache.unindexed.insert(position);
+            cache.pending.insert(function.id);
+        }
+        cache
+    }
+
+    #[cfg(test)]
+    pub(super) fn from_cold_indices(module: &HirModule, indices: ReturnAliasIndices) -> Self {
+        let mut cache = Self::bootstrap(module);
+        for (position, function) in module.functions.iter().enumerate() {
+            for &callee in indices[&function.id].callees() {
+                cache.callers.entry(callee).or_default().insert(position);
+            }
+        }
+        cache.indices = indices;
+        cache.unindexed.clear();
+        cache.pending.clear();
+        cache
+    }
+
+    /// Same-epoch input delivery changes transfer rows, never the structural index.
+    pub(in crate::compiler_frontend) fn refresh_inputs(
+        &mut self,
+        functions: impl IntoIterator<Item = FunctionId>,
+    ) {
+        for id in functions {
+            assert!(
+                self.bodies.contains_key(&id),
+                "unknown metadata function {id:?}"
+            );
+            self.pending.insert(id);
+        }
+    }
+
+    /// A different scope may have indexed these callers before the stable
+    /// input settled. Only Pending rows can still choose a different schema.
+    pub(crate) fn refresh_forwarding_indices(
+        &mut self,
+        module: &HirModule,
+        summaries: &FxHashMap<FunctionId, PublicCallSummary>,
+        target: &CallTarget,
+        callers: &[FunctionId],
+    ) {
+        let pending = |id| {
+            matches!(
+                summaries[&id].return_alias,
+                FunctionReturnAliasSummary::Pending
+            )
+        };
+        let provisional: Vec<_> = callers
+            .iter()
+            .copied()
+            .filter(|id| {
+                if !pending(*id)
+                    || self
+                        .indices
+                        .get(id)
+                        .is_none_or(|index| index.ordered_descriptor().is_some())
+                {
+                    return false;
+                }
+                let function = &module.functions[self.bodies[id].position];
+                module.block(function.entry).is_some_and(|entry| {
+                    super::may_order_stable_forward(module, function, entry, |callee| {
+                        callee == target
+                    })
+                })
+            })
+            .collect();
+        self.invalidate_bodies(module, provisional, pending);
+    }
+
+    /// Drop selected indexes and their accepted local reverse closure.
+    /// The predicate may reset each body on an epoch change.
+    pub(super) fn invalidate_bodies(
+        &mut self,
+        module: &HirModule,
+        functions: impl IntoIterator<Item = FunctionId>,
+        mut invalidate: impl FnMut(FunctionId) -> bool,
+    ) {
+        let mut pending: Vec<_> = functions.into_iter().collect();
+        let mut seen = FxHashSet::default();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) || !invalidate(id) {
+                continue;
+            }
+            // Read the old reverse edges before dropping this body's outgoing edges.
+            pending.extend(
+                self.callers
+                    .get(&id)
+                    .into_iter()
+                    .flatten()
+                    .map(|&position| module.functions[position].id),
+            );
+            let body = &self.bodies[&id];
+            self.unindexed.insert(body.position);
+            self.pending.insert(id);
+            if let Some(index) = self.indices.remove(&id) {
+                remove_reverse_callers(&mut self.callers, body.position, index.callees());
+            }
+        }
+    }
+
+    /// Renumbering invalidates coordinates only. Rebuilding must prove the canonical
+    /// descriptor is unchanged before the retained summary can be used again.
+    pub(in crate::compiler_frontend) fn apply_block_remap(&mut self, remap: &BlockIdRemap) {
+        for (&id, index) in &self.indices {
+            if index.has_moved_blocks(remap) {
+                self.unindexed.insert(self.bodies[&id].position);
+            }
+        }
+    }
+
+    pub(super) fn validation_index(&self, id: FunctionId) -> Option<&SparseFunction> {
+        let body = self.bodies.get(&id)?;
+        if self.unindexed.contains(&body.position) {
+            return None;
+        }
+        self.indices.get(&id)
+    }
+
+    pub(crate) fn ordered_descriptor(&self, id: FunctionId) -> Option<&Arc<OrderedDescriptor>> {
+        // A coordinate-only remap hides the transfer index, not its stable publication.
+        // A body/metadata epoch reset removes the old index and authority together.
+        self.indices.get(&id)?.ordered_descriptor()
+    }
+
+    pub(crate) fn needs_ordered_stage(
+        &self,
+        module: &HirModule,
+        scope: &FxHashSet<FunctionId>,
+    ) -> bool {
+        scope
+            .iter()
+            .any(|&id| self.pending.contains(&id) && self.ordered_descriptor(id).is_some())
+            || self.unindexed.iter().any(|&position| {
+                let function = &module.functions[position];
+                module.block(function.entry).is_some_and(|entry| {
+                    super::may_order_stable_writes(module, function, entry, |identity| {
+                        module.ordered_void_helpers.contains_key(identity)
+                    }) || super::may_order_stable_forward(module, function, entry, |target| {
+                        let descriptor = match target {
+                            CallTarget::Local(id) => self.ordered_descriptor(*id),
+                            target => module.ordered_call_descriptors.get(target),
+                        };
+                        descriptor.is_some_and(|descriptor| descriptor.is_write_only())
+                    })
+                })
+            })
+    }
+
+    pub(crate) fn ordered_descriptors(&self) -> impl Iterator<Item = FunctionId> + '_ {
+        self.indices
+            .iter()
+            .filter_map(|(&id, index)| index.ordered_descriptor().is_some().then_some(id))
+    }
+
+    #[cfg(test)]
+    pub(in crate::compiler_frontend) fn has_same_canonical_schema(
+        &self,
+        other: &Self,
+        id: FunctionId,
+    ) -> bool {
+        self.validation_index(id)
+            .zip(other.validation_index(id))
+            .is_some_and(|(left, right)| left.same_canonical_schema(right))
+    }
+
+    #[cfg(test)]
+    pub(in crate::compiler_frontend) fn pending(&self) -> &FxHashSet<FunctionId> {
+        &self.pending
+    }
+
+    #[cfg(test)]
+    pub(in crate::compiler_frontend) fn visit_count(&self, id: FunctionId) -> usize {
+        self.total_visits.get(&id).copied().unwrap_or_default()
+    }
+
+    pub(in crate::compiler_frontend) fn work_functions<'a>(
+        &'a self,
+        module: &'a HirModule,
+    ) -> impl Iterator<Item = FunctionId> + 'a {
+        self.pending.iter().copied().chain(
+            self.unindexed
+                .iter()
+                .map(|&position| module.functions[position].id)
+                .filter(|id| !self.pending.contains(id)),
+        )
+    }
+
+    pub(in crate::compiler_frontend) fn has_work_for(&self, scope: &FxHashSet<FunctionId>) -> bool {
+        scope.iter().any(|id| {
+            self.pending.contains(id) || self.unindexed.contains(&self.bodies[id].position)
+        })
+    }
+
+    pub(super) fn has_work(&self) -> bool {
+        !self.unindexed.is_empty() || !self.pending.is_empty()
+    }
+
+    pub(super) fn solve(
+        &mut self,
+        checker: &mut BorrowChecker<'_>,
+        scope: Option<&FxHashSet<FunctionId>>,
+    ) -> Result<Vec<(FunctionId, bool)>, BorrowCheckError> {
+        self.refresh_indices(checker)?;
+        let queue = self.dependency_ready(checker.module, scope);
+        #[cfg(test)]
+        let on_visit = {
+            self.visits.clear();
+            let visits = &mut self.visits;
+            let total_visits = &mut self.total_visits;
+            move |id| {
+                *visits.entry(id).or_default() += 1;
+                *total_visits.entry(id).or_default() += 1;
+            }
+        };
+        #[cfg(not(test))]
+        let on_visit = |_| {};
+        let result = checker.stabilize_return_alias_summaries(
+            &self.indices,
+            |id| self.callers.get(&id).into_iter().flatten(),
+            scope,
+            queue,
+            on_visit,
+            #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
+            Some(&mut self.bodies),
+        );
+        if result.is_ok() {
+            if let Some(scope) = scope {
+                for id in scope {
+                    self.pending.remove(id);
+                }
+            } else {
+                self.pending.clear();
+            }
+        }
+        result
+    }
+
+    /// Local callers outside this scope can run only after the stable handoff accepts the row.
+    pub(in crate::compiler_frontend) fn notify_scoped_callers(
+        &mut self,
+        module: &HirModule,
+        scope: &FxHashSet<FunctionId>,
+        source: FunctionId,
+    ) {
+        for &caller in self.callers.get(&source).into_iter().flatten() {
+            let id = module.functions[caller].id;
+            if !scope.contains(&id) {
+                self.pending.insert(id);
+            }
+        }
+    }
+
+    fn refresh_indices(&mut self, checker: &BorrowChecker<'_>) -> Result<(), BorrowCheckError> {
+        if self.unindexed.is_empty() {
+            return Ok(());
+        }
+        // Close the dirty structural graph before extracting any scoped row. A dependency
+        // outside the semantic scope may still contribute to the caller's fixed descriptor.
+        let rebuilding = &self.unindexed;
+        #[cfg(feature = "benchmark_counters")]
+        add_frontend_counter(
+            FrontendCounter::BorrowIndexRebuildFunctions,
+            rebuilding.len(),
+        );
+        #[cfg(feature = "detailed_timers")]
+        let _rebuild_timing = checker.timing.map(|timing| {
+            timing.start(
+                TimingMetric::FrontendBorrowConvergeIndexRebuild,
+                TimingMetric::FrontendGeneratedBorrowIndexRebuild,
+            )
+        });
+        let mut remapped = ReturnAliasIndices::default();
+        for &position in rebuilding {
+            let id = checker.module.functions[position].id;
+            // Actual rewrites discarded their old descriptors at the epoch reset.
+            if let Some(index) = self.indices.remove(&id) {
+                remapped.insert(id, index);
+            }
+        }
+        let result = SparseFunction::rebuild_sparse_for(
+            checker,
+            rebuilding.iter().copied(),
+            &mut self.indices,
+            &remapped,
+        )
+        .and_then(|()| {
+            for &position in rebuilding {
+                let id = checker.module.functions[position].id;
+                if let Some(old) = remapped.get(&id) {
+                    let rebuilt = self.indices.get(&id).expect("rebuilt metadata index");
+                    if !old.same_canonical_schema(rebuilt) {
+                        return Err(checker.diagnostics.internal_error(format!(
+                            "Block remap changed the borrow metadata schema for function '{}'",
+                            checker.diagnostics.function_name(id)
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            // Do not leave a retained row paired with a mismatched descriptor.
+            for &position in rebuilding {
+                self.indices.remove(&checker.module.functions[position].id);
+            }
+            self.indices.extend(remapped);
+            return Err(error);
+        }
+        for &position in rebuilding {
+            let id = checker.module.functions[position].id;
+            if !remapped.contains_key(&id) {
+                for &callee in self.indices[&id].callees() {
+                    self.callers.entry(callee).or_default().insert(position);
+                }
+            }
+        }
+        self.unindexed.clear();
+        Ok(())
+    }
+
+    fn dependency_ready(
+        &self,
+        module: &HirModule,
+        scope: Option<&FxHashSet<FunctionId>>,
+    ) -> VecDeque<usize> {
+        let in_scope = |id: &FunctionId| scope.is_none_or(|scope| scope.contains(id));
+        let mut roots: Vec<_> = if let Some(scope) = scope {
+            scope
+                .iter()
+                .filter(|id| self.pending.contains(*id))
+                .map(|id| self.bodies[id].position)
+                .collect()
+        } else {
+            self.pending
+                .iter()
+                .map(|id| self.bodies[id].position)
+                .collect()
+        };
+        roots.sort_unstable();
+        let mut seen = FxHashSet::default();
+        let mut stack = Vec::new();
+        let mut ready = VecDeque::with_capacity(roots.len());
+        // DFS finish order puts all pending callees outside a caller's SCC first.
+        // Backedges within the SCC are handled by the existing fair requeue.
+        for root in roots
+            .into_iter()
+            .map(|position| module.functions[position].id)
+        {
+            if !seen.insert(root) {
+                continue;
+            }
+            stack.push((root, self.indices[&root].callees().iter()));
+            while let Some((id, callees)) = stack.last_mut() {
+                if let Some(&callee) = callees.next() {
+                    if in_scope(&callee) && self.pending.contains(&callee) && seen.insert(callee) {
+                        stack.push((callee, self.indices[&callee].callees().iter()));
+                    }
+                } else {
+                    ready.push_back(self.bodies[id].position);
+                    stack.pop();
+                }
+            }
+        }
+        ready
+    }
+}
+
+fn remove_reverse_callers(
+    callers: &mut FxHashMap<FunctionId, BTreeSet<usize>>,
+    position: usize,
+    callees: &[FunctionId],
+) {
+    for callee in callees {
+        let owners = callers.get_mut(callee).expect("indexed reverse edge");
+        owners.remove(&position);
+        if owners.is_empty() {
+            callers.remove(callee);
+        }
+    }
+}
 
 /// Per-block read liveness and direct-assignment facts for one function.
 ///
@@ -87,22 +561,25 @@ struct LocalLayoutFacts {
 }
 
 impl<'a> BorrowChecker<'a> {
-    pub(super) fn build_public_call_summaries(&mut self) -> Result<(), BorrowCheckError> {
+    pub(super) fn seed_public_call_summaries(
+        module: &HirModule,
+        diagnostics: &BorrowDiagnostics<'_>,
+    ) -> Result<FxHashMap<FunctionId, PublicCallSummary>, BorrowCheckError> {
         // Parameter mutability is stored on locals. Gather it once globally, then project
         // parameter-order access and transfer facts into the single retained call contract.
         let mut local_mutability_by_id = FxHashMap::default();
-        for block in &self.module.blocks {
+        for block in &module.blocks {
             for local in &block.locals {
                 local_mutability_by_id.insert(local.id, local.mutable);
             }
         }
 
-        let mut function_ids = FxHashSet::default();
+        let mut summaries = FxHashMap::default();
         let mut parameter_owner_locals = FxHashSet::default();
 
-        for function in &self.module.functions {
-            if !function_ids.insert(function.id) {
-                return Err(self.diagnostics.internal_error(
+        for function in &module.functions {
+            if summaries.contains_key(&function.id) {
+                return Err(diagnostics.internal_error(
                     format!(
                         "Borrow checker found duplicate local function id '{}' while building public call summaries",
                         function.id
@@ -115,28 +592,28 @@ impl<'a> BorrowChecker<'a> {
 
             for (position, param) in function.params.iter().enumerate() {
                 if !parameter_locals.insert(*param) {
-                    return Err(self.diagnostics.internal_error(
+                    return Err(diagnostics.internal_error(
                         format!(
                             "Borrow checker found duplicate parameter local '{}' at position {} in function '{}'",
-                            self.diagnostics.local_name(*param),
+                            diagnostics.local_name(*param),
                             position,
-                            self.diagnostics.function_name(function.id)
+                            diagnostics.function_name(function.id)
                         ),
                     ));
                 }
                 if !parameter_owner_locals.insert(*param) {
-                    return Err(self.diagnostics.internal_error(format!(
+                    return Err(diagnostics.internal_error(format!(
                         "Borrow checker found parameter local '{}' owned by more than one function",
-                        self.diagnostics.local_name(*param)
+                        diagnostics.local_name(*param)
                     )));
                 }
 
                 let Some(is_mutable) = local_mutability_by_id.get(param).copied() else {
-                    return Err(self.diagnostics.internal_error(
+                    return Err(diagnostics.internal_error(
                         format!(
                             "Borrow checker could not resolve mutability for parameter local '{}' in function '{}'",
-                            self.diagnostics.local_name(*param),
-                            self.diagnostics.function_name(function.id)
+                            diagnostics.local_name(*param),
+                            diagnostics.function_name(function.id)
                         ),
                     ));
                 };
@@ -150,15 +627,14 @@ impl<'a> BorrowChecker<'a> {
                 parameters.push(PublicCallParameterSummary {
                     access,
                     mutation: PublicCallMutationEffect::NoWrite,
-                    transfer_effect: PublicCallTransferEffect::MayConsume,
                 });
             }
 
-            self.public_call_summaries.insert(
+            summaries.insert(
                 function.id,
                 PublicCallSummary {
                     parameters,
-                    return_alias: FunctionReturnAliasSummary::Fresh,
+                    return_alias: FunctionReturnAliasSummary::Pending,
                     escapes_builtin_failure: false,
                     uses_fast_semantics: false,
                     may_trap: false,
@@ -167,126 +643,158 @@ impl<'a> BorrowChecker<'a> {
             );
         }
 
-        self.stabilize_return_alias_summaries()?;
-
-        if self.public_call_summaries.len() != self.module.functions.len() {
-            return Err(self.diagnostics.internal_error(format!(
-                "Borrow checker retained {} public call summaries for {} local functions",
-                self.public_call_summaries.len(),
-                self.module.functions.len()
-            )));
-        }
-
-        Ok(())
+        Ok(summaries)
     }
 
-    fn stabilize_return_alias_summaries(&mut self) -> Result<(), BorrowCheckError> {
-        // Return aliases form a finite monotone lattice. Recompute every function from the same
-        // retained map, then publish the whole pass so local call chains cannot depend on HIR
-        // declaration order.
-        let recursive_functions = self.recursive_return_alias_functions()?;
-        for function_id in &recursive_functions {
-            let Some(summary) = self.public_call_summaries.get_mut(function_id) else {
-                return Err(self.diagnostics.internal_error(format!(
-                    "Borrow checker is missing the public call summary for recursive function '{}'",
-                    self.diagnostics.function_name(*function_id)
-                )));
-            };
-            // A recursive return-summary cycle has no finite body summary to project through.
-            // Publish Unknown at the cycle boundary so callers cannot mistake the initial Fresh
-            // seed for a proven fresh result.
-            summary.return_alias = FunctionReturnAliasSummary::Unknown;
-        }
+    #[cfg(test)]
+    pub(super) fn build_public_call_summaries(
+        &mut self,
+    ) -> Result<ReturnAliasIndices, BorrowCheckError> {
+        self.public_call_summaries =
+            Self::seed_public_call_summaries(self.module, &self.diagnostics)?;
 
-        let parameter_count = self
-            .module
-            .functions
-            .iter()
-            .map(|function| function.params.len())
-            .sum::<usize>();
-        let max_iterations = parameter_count
-            .saturating_add(self.module.functions.len().saturating_mul(2))
-            .saturating_add(1);
-
-        for _ in 0..max_iterations {
-            let mut retained_by_function = Vec::with_capacity(self.module.functions.len());
-            for function in &self.module.functions {
-                let classified = if recursive_functions.contains(&function.id) {
-                    FunctionReturnAliasSummary::Unknown
-                } else {
-                    self.classify_function_return_alias(function)?
-                };
-                retained_by_function.push((function.id, classified.clone(), classified));
-            }
-
-            let mut changed = false;
-            for (function_id, _, retained) in &retained_by_function {
-                let Some(summary) = self.public_call_summaries.get_mut(function_id) else {
-                    return Err(self.diagnostics.internal_error(format!(
-                        "Borrow checker is missing the public call summary for function '{}'",
-                        self.diagnostics.function_name(*function_id)
-                    )));
-                };
-
-                if summary.return_alias != *retained {
-                    summary.return_alias = retained.clone();
-                    changed = true;
-                }
-            }
-
-            if !changed {
-                return Ok(());
+        let indices = SparseFunction::build_sparse(self)?;
+        let mut callers = ReturnAliasCallers::default();
+        for (position, function) in self.module.functions.iter().enumerate() {
+            for &callee in indices[&function.id].callees() {
+                callers.entry(callee).or_default().push(position);
             }
         }
-
-        Err(self
-            .diagnostics
-            .internal_error("Borrow checker could not stabilize local return-alias summaries"))
+        self.stabilize_return_alias_summaries(
+            &indices,
+            |id| callers.get(&id).into_iter().flatten(),
+            None,
+            (0..self.module.functions.len()).collect(),
+            |_| {},
+            #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
+            None,
+        )
+        .map(|_| indices)
     }
 
-    fn recursive_return_alias_functions(&self) -> Result<FxHashSet<FunctionId>, BorrowCheckError> {
-        let mut edges = FxHashMap::<FunctionId, Vec<FunctionId>>::default();
-        for function in &self.module.functions {
-            let mut callees = Vec::new();
-            let reachable_blocks = self.collect_reachable_blocks(function)?;
-            for block_id in reachable_blocks {
-                let block = self.block_by_id_or_error(block_id, function.id)?;
-
-                for statement in &block.statements {
-                    let HirStatementKind::Call {
-                        target: CallTarget::Local(callee),
-                        ..
-                    } = &statement.kind
-                    else {
-                        continue;
+    fn stabilize_return_alias_summaries<'b, I: IntoIterator<Item = &'b usize>>(
+        &mut self,
+        indices: &ReturnAliasIndices,
+        callers: impl Fn(FunctionId) -> I,
+        scope: Option<&FxHashSet<FunctionId>>,
+        mut queue: VecDeque<usize>,
+        mut on_visit: impl FnMut(FunctionId),
+        #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))] mut bodies: Option<
+            &mut FxHashMap<FunctionId, FunctionMetadata>,
+        >,
+    ) -> Result<Vec<(FunctionId, bool)>, BorrowCheckError> {
+        if queue.is_empty() {
+            return Ok(Vec::new());
+        }
+        #[cfg(feature = "benchmark_counters")]
+        let count_extractions = frontend_counters_active();
+        #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
+        let track_extractions = {
+            #[cfg(feature = "benchmark_counters")]
+            let counters = count_extractions;
+            #[cfg(not(feature = "benchmark_counters"))]
+            let counters = false;
+            #[cfg(feature = "detailed_timers")]
+            let timers = self.timing.is_some();
+            #[cfg(not(feature = "detailed_timers"))]
+            let timers = false;
+            counters || timers
+        };
+        let record_changes = scope.is_some();
+        let mut changed = FxHashMap::<FunctionId, bool>::default();
+        let mut queued = FxHashSet::default();
+        for &position in &queue {
+            queued.insert(position);
+        }
+        while let Some(position) = queue.pop_front() {
+            queued.remove(&position);
+            let function = &self.module.functions[position];
+            let previous = &self.public_call_summaries[&function.id];
+            let index = &indices[&function.id];
+            if index.awaiting_ordered_callee(self) {
+                // A local structural candidate may be indexed before its row.
+                // Its existing reverse edge will requeue it when the row settles.
+                continue;
+            }
+            on_visit(function.id);
+            let facts = {
+                #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
+                let first = track_extractions
+                    && bodies.as_deref_mut().is_some_and(|bodies| {
+                        !std::mem::replace(
+                            &mut bodies.get_mut(&function.id).expect("known body").extracted,
+                            true,
+                        )
+                    });
+                #[cfg(feature = "benchmark_counters")]
+                if count_extractions && bodies.is_some() {
+                    let counter = if first {
+                        FrontendCounter::BorrowFirstExtractions
+                    } else if matches!(previous.return_alias, FunctionReturnAliasSummary::Pending) {
+                        FrontendCounter::BorrowDirtyReextractions
+                    } else {
+                        FrontendCounter::BorrowDependencyRevisits
                     };
-                    callees.push(*callee);
+                    add_frontend_counter(counter, 1);
                 }
-                if let HirTerminator::Invoke {
-                    operation:
-                        HirFallibleOperation::Call {
-                            target: CallTarget::Local(callee),
-                            ..
-                        },
-                    ..
-                } = &block.terminator
-                {
-                    callees.push(*callee);
+                #[cfg(feature = "detailed_timers")]
+                let _extraction_timing = self.timing.map(|timing| {
+                    if first {
+                        timing.start(
+                            TimingMetric::FrontendBorrowConvergeFirstExtraction,
+                            TimingMetric::FrontendGeneratedBorrowFirstExtraction,
+                        )
+                    } else {
+                        timing.start(
+                            TimingMetric::FrontendBorrowConvergeReextraction,
+                            TimingMetric::FrontendGeneratedBorrowReextraction,
+                        )
+                    }
+                });
+                index.evaluate_canonical(self, function)?
+            };
+            let prior = previous.return_alias.facts();
+            increment_frontend_counter(FrontendCounter::BorrowAllocationPreflights);
+            let admission = CallAllocationAdmission::new_with_ordered(
+                &previous.parameters,
+                Some(&facts),
+                Some(allocation_outcomes(&function.return_contract)),
+                index.ordered_descriptor(),
+            )?;
+            let widened =
+                admission.transition(Some(previous))? == PublicCallSummaryTransition::Widened;
+            // The index already proved the ordered descriptor's cells and results.
+            // Admission matched this row's entire layout-bearing payload to it.
+            if widened && index.ordered_descriptor().is_none() {
+                facts.validate_layout_after_shape(&self.local_allocation_layout(function))?;
+            }
+            if !widened {
+                if record_changes && index.ordered_descriptor().is_some() {
+                    changed.entry(function.id).or_default();
+                }
+                continue;
+            }
+            // Settling a bottom row records admission but does not change callers' transfer.
+            let notify = prior.is_some() || admission.has_transfer();
+            let return_alias = FunctionReturnAliasSummary::Known(Box::new(facts));
+            self.public_call_summaries
+                .get_mut(&function.id)
+                .expect("prior summary")
+                .return_alias = return_alias;
+            if record_changes {
+                *changed.entry(function.id).or_default() |= notify;
+            }
+            if notify {
+                for &caller in callers(function.id) {
+                    if scope.is_none_or(|scope| scope.contains(&self.module.functions[caller].id))
+                        && queued.insert(caller)
+                    {
+                        queue.push_back(caller);
+                    }
                 }
             }
-            callees.sort_unstable_by_key(|callee| callee.0);
-            callees.dedup();
-            edges.insert(function.id, callees);
         }
-
-        let mut recursive = FxHashSet::default();
-        for function in &self.module.functions {
-            let mut visited = FxHashSet::default();
-            if reaches_function(function.id, function.id, &edges, &mut visited) {
-                recursive.insert(function.id);
-            }
-        }
-        Ok(recursive)
+        Ok(changed.into_iter().collect())
     }
 
     pub(super) fn finalize_public_call_summary_effects(
@@ -301,22 +809,65 @@ impl<'a> BorrowChecker<'a> {
         }
 
         let mut mutation_positions = FxHashSet::default();
-        let mut record_parameter_mutation = |root: &LocalId| {
+        let record_parameter_mutation = |positions: &mut FxHashSet<_>, root: &LocalId| {
             if let Some(position) = parameter_positions.get(root) {
-                mutation_positions.insert(*position);
+                positions.insert(*position);
             }
+        };
+        let value_facts = &report.analysis.value_facts;
+        let record_call = |target: &CallTarget,
+                           args: &[HirValueId],
+                           terminator,
+                           positions: &mut FxHashSet<_>| {
+            for (index, argument) in args.iter().enumerate() {
+                if self.call_argument_writes(target, index)? {
+                    let fact = value_facts.get(argument).ok_or_else(|| {
+                        if terminator {
+                            self.diagnostics.internal_error(
+                                "Missing call argument borrow fact during call-summary publication",
+                            )
+                        } else {
+                            self.diagnostics.internal_error(format!(
+                                "Borrow checker is missing value facts for argument {} while finalizing public call summary for function '{}'",
+                                index,
+                                self.diagnostics.function_name(function.id)
+                            ))
+                        }
+                    })?;
+                    for root in &fact.roots {
+                        record_parameter_mutation(positions, root);
+                    }
+                }
+            }
+            Ok::<(), BorrowCheckError>(())
+        };
+        let record_map = |receiver: &HirValueId, terminator, positions: &mut FxHashSet<_>| {
+            let fact = value_facts.get(receiver).ok_or_else(|| {
+                if terminator {
+                    self.diagnostics.internal_error(
+                        "Missing Invoke map receiver borrow fact during call-summary publication",
+                    )
+                } else {
+                    self.diagnostics.internal_error(format!(
+                        "Borrow checker is missing map receiver value facts while finalizing public call summary for function '{}'",
+                        self.diagnostics.function_name(function.id)
+                    ))
+                }
+            })?;
+            // Keys and stored values are borrowed inputs, not mutated parameters.
+            for root in &fact.roots {
+                record_parameter_mutation(positions, root);
+            }
+            Ok::<(), BorrowCheckError>(())
         };
         for block_id in reachable_blocks {
             let block = self.block_by_id_or_error(*block_id, function.id)?;
             for statement in &block.statements {
+                // A call with no reachable success lane can stop transfer inside this block.
+                // Do not ascribe effects to a syntactically present but unexecuted suffix.
                 let Some(statement_fact) = report.analysis.statement_facts.get(&statement.id)
                 else {
-                    return Err(self.diagnostics.internal_error(
-                        format!(
-                            "Borrow checker is missing statement facts while finalizing public call summary for function '{}'",
-                            self.diagnostics.function_name(function.id)
-                        ),
-                    ));
+                    break;
                 };
 
                 match &statement.kind {
@@ -329,49 +880,27 @@ impl<'a> BorrowChecker<'a> {
                         ..
                     } => {
                         for root in &statement_fact.written_roots {
-                            record_parameter_mutation(root);
+                            record_parameter_mutation(&mut mutation_positions, root);
                         }
                     }
                     HirStatementKind::Call { target, args, .. } => {
-                        for (argument_index, argument) in
-                            self.module.expressions.values(*args).iter().enumerate()
-                        {
-                            if !self.call_argument_writes(target, argument_index)? {
-                                continue;
-                            }
-
-                            let Some(argument_fact) = report.analysis.value_facts.get(argument)
-                            else {
-                                return Err(self.diagnostics.internal_error(
-                                    format!(
-                                        "Borrow checker is missing value facts for argument {} while finalizing public call summary for function '{}'",
-                                        argument_index,
-                                        self.diagnostics.function_name(function.id)
-                                    ),
-                                ));
-                            };
-                            for root in &argument_fact.roots {
-                                record_parameter_mutation(root);
-                            }
-                        }
+                        record_call(
+                            target,
+                            self.module.expressions.values(*args),
+                            false,
+                            &mut mutation_positions,
+                        )?;
                     }
                     HirStatementKind::MapOp { op, receiver, .. }
                         if op.requires_mutable_receiver() =>
                     {
-                        let Some(receiver_fact) = report.analysis.value_facts.get(receiver) else {
-                            return Err(self.diagnostics.internal_error(
-                                format!(
-                                    "Borrow checker is missing map receiver value facts while finalizing public call summary for function '{}'",
-                                    self.diagnostics.function_name(function.id)
-                                ),
-                            ));
-                        };
-                        for root in &receiver_fact.roots {
-                            record_parameter_mutation(root);
-                        }
+                        record_map(receiver, false, &mut mutation_positions)?;
                     }
                     _ => {}
                 }
+            }
+            if !report.analysis.terminator_facts.contains_key(block_id) {
+                continue;
             }
             // A terminating call mutates its arguments before divergence exactly like an ordinary
             // call. Its effects must still reach this function's public summary even though the
@@ -382,19 +911,12 @@ impl<'a> BorrowChecker<'a> {
             }
             | HirTerminator::NeverCall { target, args } = &block.terminator
             {
-                for (index, argument) in self.module.expressions.values(*args).iter().enumerate() {
-                    if !self.call_argument_writes(target, index)? {
-                        continue;
-                    }
-                    let Some(fact) = report.analysis.value_facts.get(argument) else {
-                        return Err(self.diagnostics.internal_error(
-                            "Missing call argument borrow fact during call-summary publication",
-                        ));
-                    };
-                    for root in &fact.roots {
-                        record_parameter_mutation(root);
-                    }
-                }
+                record_call(
+                    target,
+                    self.module.expressions.values(*args),
+                    true,
+                    &mut mutation_positions,
+                )?;
             }
             if let HirTerminator::Invoke {
                 operation: HirFallibleOperation::MapOp { op, receiver, .. },
@@ -402,15 +924,7 @@ impl<'a> BorrowChecker<'a> {
             } = &block.terminator
                 && op.requires_mutable_receiver()
             {
-                let Some(fact) = report.analysis.value_facts.get(receiver) else {
-                    return Err(self.diagnostics.internal_error(
-                        "Missing Invoke map receiver borrow fact during call-summary publication",
-                    ));
-                };
-                // Map keys and stored values are borrowed inputs, not mutated parameters.
-                for root in &fact.roots {
-                    record_parameter_mutation(root);
-                }
+                record_map(receiver, true, &mut mutation_positions)?;
             }
         }
 
@@ -439,100 +953,57 @@ impl<'a> BorrowChecker<'a> {
         target: &CallTarget,
         argument_index: usize,
     ) -> Result<bool, BorrowCheckError> {
-        match target {
-            CallTarget::Local(function_id) => {
-                let Some(summary) = self.public_call_summaries.get(function_id) else {
-                    return Err(self.diagnostics.internal_error(format!(
-                        "Borrow checker is missing the public call summary for function '{}'",
-                        self.diagnostics.function_name(*function_id)
-                    )));
-                };
-                let Some(parameter) = summary.parameters.get(argument_index) else {
-                    return Err(self.diagnostics.internal_error(
-                        format!(
-                            "Borrow checker found out-of-range argument {} while finalizing call summary for function '{}'",
-                            argument_index,
-                            self.diagnostics.function_name(*function_id)
-                        ),
-                    ));
-                };
-                Ok(parameter.mutation == PublicCallMutationEffect::Writes)
-            }
-            CallTarget::CrossModule(origin) => {
-                let Some(summary) = self.module.imported_call_summaries.get(origin) else {
-                    return Err(self.diagnostics.internal_error(
-                        format!(
-                            "Borrow checker is missing the provider call summary for imported function {origin:?}"
-                        ),
-                    ));
-                };
-                let Some(parameter) = summary.parameters.get(argument_index) else {
-                    return Err(self.diagnostics.internal_error(
-                        format!(
-                            "Borrow checker found out-of-range argument {argument_index} while finalizing imported call summary for {origin:?}"
-                        ),
-                    ));
-                };
-                Ok(parameter.mutation == PublicCallMutationEffect::Writes)
-            }
-            CallTarget::ModulePrivate(identity) => {
-                let Some(summary) = self.module.module_private_call_summaries.get(identity) else {
-                    return Err(self.diagnostics.internal_error(
-                        format!(
-                            "Borrow checker is missing the call summary for module-private function {identity:?}"
-                        ),
-                    ));
-                };
-                let Some(parameter) = summary.parameters.get(argument_index) else {
-                    return Err(self.diagnostics.internal_error(
-                        format!(
-                            "Borrow checker found out-of-range argument {argument_index} while finalizing module-private call summary for {identity:?}"
-                        ),
-                    ));
-                };
-                Ok(parameter.mutation == PublicCallMutationEffect::Writes)
-            }
-            CallTarget::Generated(identity) => {
-                let Some(summary) = self.module.generated_call_summaries.get(identity.as_ref())
-                else {
-                    return Err(self.diagnostics.internal_error(
-                        format!(
-                            "Borrow checker is missing the call summary for generated function {identity:?}"
-                        ),
-                    ));
-                };
-                let Some(parameter) = summary.parameters.get(argument_index) else {
-                    return Err(self.diagnostics.internal_error(
-                        format!(
-                            "Borrow checker found out-of-range argument {argument_index} while finalizing generated call summary for {identity:?}"
-                        ),
-                    ));
-                };
-                Ok(parameter.mutation == PublicCallMutationEffect::Writes)
-            }
-            CallTarget::External(function_id) => {
-                let Some(definition) = self
-                    .external_package_registry
-                    .get_function_by_id(*function_id)
-                else {
-                    return Err(self.diagnostics.internal_error(
-                        format!(
-                            "Borrow checker could not resolve host call target '{}' while finalizing public call summary",
-                            function_id.name()
-                        ),
-                    ));
-                };
-                let Some(parameter) = definition.parameters.get(argument_index) else {
-                    return Err(self.diagnostics.internal_error(
-                        format!(
-                            "Borrow checker found out-of-range argument {} while finalizing host call summary for '{}'",
-                            argument_index, definition.name
-                        ),
-                    ));
-                };
-                Ok(parameter.access_kind == ExternalAccessKind::Mutable)
-            }
+        if let CallTarget::External(function_id) = target {
+            let Some(definition) = self
+                .external_package_registry
+                .get_function_by_id(*function_id)
+            else {
+                return Err(self.diagnostics.internal_error(format!(
+                    "Borrow checker could not resolve host call target '{}' while finalizing public call summary",
+                    function_id.name(),
+                )));
+            };
+            let Some(parameter) = definition.parameters.get(argument_index) else {
+                return Err(self.diagnostics.internal_error(format!(
+                    "Borrow checker found out-of-range argument {} while finalizing host call summary for '{}'",
+                    argument_index, definition.name
+                )));
+            };
+            return Ok(parameter.access_kind == ExternalAccessKind::Mutable);
         }
+        let summary = self.call_signatures().summary(target).ok_or_else(|| {
+            self.diagnostics.internal_error(match target {
+                CallTarget::Local(id) => format!(
+                    "Borrow checker is missing the public call summary for function '{}'",
+                    self.diagnostics.function_name(*id)
+                ),
+                CallTarget::CrossModule(origin) => format!(
+                    "Borrow checker is missing the provider call summary for imported function {origin:?}"
+                ),
+                CallTarget::ModulePrivate(identity) => format!(
+                    "Borrow checker is missing the call summary for module-private function {identity:?}"
+                ),
+                CallTarget::Generated(identity) => format!(
+                    "Borrow checker is missing the call summary for generated function {identity:?}"
+                ),
+                CallTarget::External(_) => unreachable!("host mutation is checked separately"),
+            })
+        })?;
+        let parameter = summary.parameters.get(argument_index).ok_or_else(|| {
+            let target = match target {
+                CallTarget::Local(id) => {
+                    format!("call summary for function '{}'", self.diagnostics.function_name(*id))
+                }
+                CallTarget::CrossModule(origin) => format!("imported call summary for {origin:?}"),
+                CallTarget::ModulePrivate(identity) => format!("module-private call summary for {identity:?}"),
+                CallTarget::Generated(identity) => format!("generated call summary for {identity:?}"),
+                CallTarget::External(_) => unreachable!("host mutation is checked separately"),
+            };
+            self.diagnostics.internal_error(format!(
+                "Borrow checker found out-of-range argument {argument_index} while finalizing {target}"
+            ))
+        })?;
+        Ok(parameter.mutation == PublicCallMutationEffect::Writes)
     }
 
     /// Classifies one local's type for mutable-access root selection.
@@ -548,10 +1019,20 @@ impl<'a> BorrowChecker<'a> {
         Ok(class.has_in_place_mutation_surface())
     }
 
+    #[cfg(test)]
     pub(super) fn build_function_layout(
         &self,
         function: &HirFunction,
         reachable_blocks: &[BlockId],
+    ) -> Result<FunctionLayout, BorrowCheckError> {
+        self.build_function_layout_with_index(function, reachable_blocks, None)
+    }
+
+    pub(super) fn build_function_layout_with_index(
+        &self,
+        function: &HirFunction,
+        reachable_blocks: &[BlockId],
+        index: Option<&SparseFunction>,
     ) -> Result<FunctionLayout, BorrowCheckError> {
         // Borrow state uses dense indices for speed.
         // Build one stable LocalId -> dense index layout from reachable blocks.
@@ -572,16 +1053,6 @@ impl<'a> BorrowChecker<'a> {
             }
         }
 
-        for param in &function.params {
-            if !local_info_by_id.contains_key(param) {
-                return Err(self.diagnostics.internal_error(format!(
-                    "Function '{}' parameter '{}' is missing from reachable local layout",
-                    self.diagnostics.function_name(function.id),
-                    self.diagnostics.local_name(*param)
-                )));
-            }
-        }
-
         let mut local_ids = local_info_by_id.keys().copied().collect::<Vec<_>>();
         local_ids.sort_by_key(|local_id| local_id.0);
 
@@ -597,10 +1068,11 @@ impl<'a> BorrowChecker<'a> {
             .iter()
             .map(|local_id| local_info_by_id[local_id].region)
             .collect::<Vec<_>>();
-        let mut local_index_by_id = FxHashMap::default();
-        for (index, local_id) in local_ids.iter().enumerate() {
-            local_index_by_id.insert(*local_id, index);
-        }
+        let local_index_by_id = local_ids
+            .iter()
+            .copied()
+            .zip(0..)
+            .collect::<FxHashMap<_, _>>();
 
         // HIR loop lowering materialises an iterable into a compiler temporary so the loop can
         // reuse one stable place across its header and backedge. Future-use analysis works on
@@ -622,12 +1094,19 @@ impl<'a> BorrowChecker<'a> {
         let mut block_successors = FxHashMap::default();
         let mut block_local_max_use_order = FxHashMap::default();
         let mut block_liveness = FxHashMap::default();
+        let mut entry_has_predecessor = false;
         let mut next_order_key = 0i32;
 
         for block_id in reachable_blocks {
             let block = self.block_by_id_or_error(*block_id, function.id)?;
             let mut max_use_order = vec![-1; local_ids.len()];
+            #[cfg(feature = "benchmark_counters")]
+            add_frontend_counter(
+                FrontendCounter::BorrowValidationDenseLayoutSlots,
+                max_use_order.len(),
+            );
             let mut liveness = BlockLiveness::new(local_ids.len());
+            let mut indexed_loads = index.map(|index| index.indexed_loads(*block_id));
 
             for statement in &block.statements {
                 // WHAT: assign a deterministic ordinal key for this statement.
@@ -636,35 +1115,60 @@ impl<'a> BorrowChecker<'a> {
                 next_order_key += 1;
                 statement_order_by_id.insert(statement.id, order_key);
 
-                collect_statement_written_locals(statement, &mut |local_id| {
-                    if let Some(index) = local_index_by_id.get(&local_id).copied() {
+                let mut read = |index: usize| {
+                    local_last_use_order[index] = local_last_use_order[index].max(order_key);
+                    max_use_order[index] = max_use_order[index].max(order_key);
+                    liveness.record_read(index);
+                };
+                if let Some(loads) = &mut indexed_loads {
+                    loads
+                        .next()
+                        .expect("indexed statement loads")
+                        .iter()
+                        .copied()
+                        .for_each(read);
+                } else {
+                    collect_statement_loaded_locals(
+                        &self.module.expressions,
+                        statement,
+                        &mut |id| {
+                            if let Some(&index) = local_index_by_id.get(&id) {
+                                read(index);
+                            }
+                        },
+                    );
+                }
+                let mut updates = InlineVec::Empty;
+                collect_statement_writes(&statement.kind, |target| {
+                    let (local, definition) = match target {
+                        HirWriteTarget::DefineLocal(local) => (local, true),
+                        HirWriteTarget::AssignPlace(place) => (place.root, false),
+                    };
+                    if let Some(&index) = local_index_by_id.get(&local) {
                         let first_write = &mut local_first_write_order[index];
-                        if *first_write < 0 || order_key < *first_write {
+                        if *first_write < 0 {
                             *first_write = order_key;
                         }
-
                         local_last_use_order[index] = local_last_use_order[index].max(order_key);
                         max_use_order[index] = max_use_order[index].max(order_key);
+                        if definition {
+                            liveness.record_definition(index);
+                        } else {
+                            updates.push(index);
+                        }
+                        if matches!(statement.kind, HirStatementKind::Write { .. })
+                            && (definition
+                                || matches!(target, HirWriteTarget::AssignPlace(place)
+                                if place.projections.is_empty()))
+                        {
+                            liveness.direct_assignments.insert(index);
+                        }
                     }
                 });
-                collect_statement_loaded_locals(
-                    &self.module.expressions,
-                    statement,
-                    &mut |local_id| {
-                        if let Some(index) = local_index_by_id.get(&local_id).copied() {
-                            local_last_use_order[index] =
-                                local_last_use_order[index].max(order_key);
-                            max_use_order[index] = max_use_order[index].max(order_key);
-                        }
-                    },
-                );
-
-                record_statement_liveness(
-                    &self.module.expressions,
-                    statement,
-                    &local_index_by_id,
-                    &mut liveness,
-                );
+                // Updates need the preceding value unless this statement also defines the slot.
+                for index in updates {
+                    liveness.record_read(index);
+                }
             }
 
             for (target_index, source_roots) in
@@ -688,18 +1192,29 @@ impl<'a> BorrowChecker<'a> {
             next_order_key += 1;
             terminator_order_by_block.insert(*block_id, terminator_order);
 
-            collect_terminator_loaded_locals(
-                &self.module.expressions,
-                &block.terminator,
-                &mut |local_id| {
-                    if let Some(index) = local_index_by_id.get(&local_id).copied() {
-                        local_last_use_order[index] =
-                            local_last_use_order[index].max(terminator_order);
-                        max_use_order[index] = max_use_order[index].max(terminator_order);
-                        liveness.record_read(index);
-                    }
-                },
-            );
+            let mut read = |index: usize| {
+                local_last_use_order[index] = local_last_use_order[index].max(terminator_order);
+                max_use_order[index] = max_use_order[index].max(terminator_order);
+                liveness.record_read(index);
+            };
+            if let Some(loads) = &mut indexed_loads {
+                loads
+                    .next()
+                    .expect("indexed terminator loads")
+                    .iter()
+                    .copied()
+                    .for_each(read);
+            } else {
+                collect_terminator_loaded_locals(
+                    &self.module.expressions,
+                    &block.terminator,
+                    &mut |id| {
+                        if let Some(&index) = local_index_by_id.get(&id) {
+                            read(index);
+                        }
+                    },
+                );
+            }
             if let HirTerminator::Jump { args, .. } = &block.terminator {
                 // Transport reads the old source occurrences before defining the merge slots.
                 // These are liveness dependencies, not additional source-semantic access facts.
@@ -750,13 +1265,12 @@ impl<'a> BorrowChecker<'a> {
 
             block_liveness.insert(*block_id, liveness);
             block_local_max_use_order.insert(*block_id, max_use_order);
-            block_successors.insert(
-                *block_id,
-                terminator_targets(&block.terminator)
-                    .into_iter()
-                    .filter(|successor| reachable_block_set.contains(successor))
-                    .collect(),
-            );
+            let successors = terminator_targets(&block.terminator)
+                .into_iter()
+                .filter(|successor| reachable_block_set.contains(successor))
+                .collect::<Vec<_>>();
+            entry_has_predecessor |= successors.contains(&function.entry);
+            block_successors.insert(*block_id, successors);
         }
 
         // Share lexical visibility with forward state kills so a later loop-local declaration
@@ -780,8 +1294,9 @@ impl<'a> BorrowChecker<'a> {
             BlockPropagation::AnyAssignment,
         );
 
-        Ok(FunctionLayout::new(FunctionLayoutInputs {
+        let mut layout = FunctionLayout::new(FunctionLayoutInputs {
             local_ids,
+            local_index_by_id,
             local_mutable,
             local_has_in_place_mutation_surface,
             local_first_write_order,
@@ -794,7 +1309,9 @@ impl<'a> BorrowChecker<'a> {
             may_use_from_block,
             must_use_from_block,
             may_assign_from_block,
-        }))
+        });
+        layout.acyclic_entry_block = (!entry_has_predecessor).then_some(function.entry);
+        Ok(layout)
     }
 
     fn compiler_alias_source_roots(
@@ -891,24 +1408,29 @@ impl<'a> BorrowChecker<'a> {
         // A local is visible in a block when local.region is an ancestor
         // of block.region in the lexical region tree.
         let mut masks = FxHashMap::default();
+        let mut by_region = FxHashMap::<RegionId, RootSet>::default();
 
         for block_id in reachable_blocks {
             let block = self.block_by_id_or_error(*block_id, function_id)?;
-            let mut mask = RootSet::empty(local_regions.len());
-
-            for (local_index, local_region) in local_regions.iter().enumerate() {
-                if self.is_region_ancestor_of(*local_region, block.region, *block_id)? {
-                    mask.insert(local_index);
+            let mask = match by_region.entry(block.region) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let mut mask = RootSet::empty(local_regions.len());
+                    for (local_index, &local_region) in local_regions.iter().enumerate() {
+                        if self.is_region_ancestor_of(local_region, block.region, *block_id)? {
+                            mask.insert(local_index);
+                        }
+                    }
+                    entry.insert(mask)
                 }
-            }
-
-            masks.insert(*block_id, mask);
+            };
+            masks.insert(*block_id, mask.clone());
         }
 
         Ok(masks)
     }
 
-    fn is_region_ancestor_of(
+    pub(super) fn is_region_ancestor_of(
         &self,
         ancestor: crate::compiler_frontend::hir::ids::RegionId,
         mut region: crate::compiler_frontend::hir::ids::RegionId,
@@ -1089,261 +1611,139 @@ fn combine_successor_facts(
     }
 }
 
-// WHAT: records one statement's contribution to its block's liveness facts.
-// WHY: operands are read before the result is written, so a self-referential rebind such as
-//      `total = total + 1` still exposes a read at block entry while ending the old value's life.
-fn record_statement_liveness(
-    expressions: &HirExpressionStore,
-    statement: &HirStatement,
-    local_index_by_id: &FxHashMap<LocalId, usize>,
-    liveness: &mut BlockLiveness,
+pub(super) fn collect_statement_writes(
+    statement: &HirStatementKind,
+    mut visit: impl FnMut(HirWriteTarget),
 ) {
-    if let HirStatementKind::Write { target, .. } = &statement.kind {
-        let local = match target {
-            HirWriteTarget::DefineLocal(local) => Some(*local),
-            HirWriteTarget::AssignPlace(place)
-                if expressions.projections(place.projections).is_empty() =>
-            {
-                Some(place.root)
-            }
-            HirWriteTarget::AssignPlace(_) => None,
-        };
-        if let Some(index) = local.and_then(|local| local_index_by_id.get(&local).copied()) {
-            liveness.direct_assignments.insert(index);
-        }
-    }
-
-    collect_statement_loaded_locals(expressions, statement, &mut |local_id| {
-        if let Some(index) = local_index_by_id.get(&local_id).copied() {
-            liveness.record_read(index);
-        }
-    });
-
-    // A write through a projection updates part of the base and leaves the rest observable, so the
-    // base counts as a read and never kills.
-    collect_statement_written_locals(statement, &mut |local_id| {
-        let mut is_definition = false;
-        collect_statement_defined_locals(statement, &mut |defined| {
-            is_definition |= defined == local_id
+    if let HirStatementKind::Write { target, .. } = *statement {
+        visit(target);
+    } else {
+        for_each_statement_result(statement, |_, destination| {
+            visit(match destination {
+                HirLocalDestination::Define(local) => HirWriteTarget::DefineLocal(local),
+                HirLocalDestination::Update(local) => {
+                    HirWriteTarget::AssignPlace(HirPlace::local(local))
+                }
+            });
         });
-        if is_definition {
-            return;
-        }
-        if let Some(index) = local_index_by_id.get(&local_id).copied() {
-            liveness.record_read(index);
-        }
-    });
-
-    collect_statement_defined_locals(statement, &mut |local_id| {
-        if let Some(index) = local_index_by_id.get(&local_id).copied() {
-            liveness.record_definition(index);
-        }
-    });
-}
-
-// WHAT: reports every local this statement redefines outright.
-// WHY: only whole-local writes end the previous value's life; projected writes leave the
-//      surrounding value observable.
-fn collect_statement_defined_locals(statement: &HirStatement, visitor: &mut impl FnMut(LocalId)) {
-    let mut visit_destination = |destination: &HirLocalDestination| {
-        if matches!(destination, HirLocalDestination::Define(_)) {
-            visitor(destination.local());
-        }
-    };
-    match &statement.kind {
-        HirStatementKind::Write {
-            target: HirWriteTarget::DefineLocal(local),
-            ..
-        } => visitor(*local),
-        HirStatementKind::Call { results, .. } => {
-            for result in results {
-                visit_destination(result);
-            }
-        }
-        HirStatementKind::MapOp { result, .. } => {
-            if let Some(result) = result {
-                visit_destination(result);
-            }
-        }
-        HirStatementKind::NumericOp { result, .. }
-        | HirStatementKind::FastStoreConversion { result, .. }
-        | HirStatementKind::LoopStepFailure { result, .. }
-        | HirStatementKind::FormatFloat { result, .. }
-        | HirStatementKind::ValidateFloat { result, .. } => visit_destination(result),
-        HirStatementKind::RangeCandidate {
-            candidate_result,
-            in_range_result,
-            ..
-        } => {
-            visit_destination(candidate_result);
-            visit_destination(in_range_result);
-        }
-        HirStatementKind::Write { .. }
-        | HirStatementKind::Expr(_)
-        | HirStatementKind::PushRuntimeFragment { .. } => {}
     }
 }
 
-fn reaches_function(
-    start: FunctionId,
-    current: FunctionId,
-    edges: &FxHashMap<FunctionId, Vec<FunctionId>>,
-    visited: &mut FxHashSet<FunctionId>,
-) -> bool {
-    let Some(callees) = edges.get(&current) else {
-        return false;
-    };
-
-    for callee in callees {
-        if *callee == start {
-            return true;
-        }
-        if visited.insert(*callee) && reaches_function(start, *callee, edges, visited) {
-            return true;
-        }
-    }
-
-    false
-}
-
-fn collect_statement_loaded_locals(
+pub(super) fn collect_statement_loaded_locals(
     expressions: &HirExpressionStore,
     statement: &HirStatement,
     visitor: &mut impl FnMut(LocalId),
+) {
+    if let HirStatementKind::PushRuntimeFragment { vec_local, .. } = statement.kind {
+        visitor(vec_local);
+    }
+    for_each_statement_read(expressions, statement, |value| {
+        collect_expression_loaded_locals(expressions, value, visitor);
+    });
+}
+
+pub(super) fn for_each_statement_read(
+    expressions: &HirExpressionStore,
+    statement: &HirStatement,
+    mut reads: impl FnMut(HirValueId),
 ) {
     match &statement.kind {
         HirStatementKind::Write { target, value } => {
             if let HirWriteTarget::AssignPlace(place) = target {
                 for index in expressions.place_index_values(*place) {
-                    collect_expression_loaded_locals(expressions, index, visitor);
+                    reads(index);
                 }
             }
-            collect_expression_loaded_locals(expressions, *value, visitor);
+            reads(*value);
         }
+        HirStatementKind::ReserveCallOperand { operand, .. } => reads(*operand),
         HirStatementKind::Call { args, .. } => {
             for arg in expressions.values(*args) {
-                collect_expression_loaded_locals(expressions, *arg, visitor);
+                reads(*arg);
             }
         }
         HirStatementKind::MapOp { receiver, args, .. } => {
-            collect_expression_loaded_locals(expressions, *receiver, visitor);
+            reads(*receiver);
             for arg in expressions.values(*args) {
-                collect_expression_loaded_locals(expressions, *arg, visitor);
+                reads(*arg);
             }
         }
         HirStatementKind::NumericOp { operands, .. } => match operands {
             HirNumericOperands::Unary { operand } => {
-                collect_expression_loaded_locals(expressions, *operand, visitor);
+                reads(*operand);
             }
             HirNumericOperands::Binary { left, right } => {
-                collect_expression_loaded_locals(expressions, *left, visitor);
-                collect_expression_loaded_locals(expressions, *right, visitor);
+                reads(*left);
+                reads(*right);
             }
         },
         HirStatementKind::RangeCandidate {
             current, step, end, ..
         } => {
-            collect_expression_loaded_locals(expressions, *current, visitor);
-            collect_expression_loaded_locals(expressions, *step, visitor);
-            collect_expression_loaded_locals(expressions, *end, visitor);
+            reads(*current);
+            reads(*step);
+            reads(*end);
         }
         HirStatementKind::FormatFloat { source, .. }
         | HirStatementKind::ValidateFloat { source, .. }
         | HirStatementKind::FastStoreConversion { source, .. } => {
-            collect_expression_loaded_locals(expressions, *source, visitor);
+            reads(*source);
         }
         HirStatementKind::Expr(expression) => {
-            collect_expression_loaded_locals(expressions, *expression, visitor);
+            reads(*expression);
         }
         HirStatementKind::LoopStepFailure { .. } => {}
-        HirStatementKind::PushRuntimeFragment { vec_local, value } => {
-            visitor(*vec_local);
-            collect_expression_loaded_locals(expressions, *value, visitor);
-        }
+        HirStatementKind::PushRuntimeFragment { value, .. } => reads(*value),
     }
 }
 
-fn collect_statement_written_locals(statement: &HirStatement, visitor: &mut impl FnMut(LocalId)) {
-    match &statement.kind {
-        HirStatementKind::Write { target, .. } => match target {
-            HirWriteTarget::DefineLocal(local) => visitor(*local),
-            HirWriteTarget::AssignPlace(place) => collect_place_written_local(place, visitor),
-        },
-        HirStatementKind::Call { results, .. } => {
-            for result in results {
-                visitor(result.local());
-            }
-        }
-        HirStatementKind::MapOp {
-            result: Some(local),
-            ..
-        } => visitor(local.local()),
-        HirStatementKind::NumericOp { result, .. }
-        | HirStatementKind::FastStoreConversion { result, .. }
-        | HirStatementKind::LoopStepFailure { result, .. } => visitor(result.local()),
-        HirStatementKind::RangeCandidate {
-            candidate_result,
-            in_range_result,
-            ..
-        } => {
-            visitor(candidate_result.local());
-            visitor(in_range_result.local());
-        }
-        HirStatementKind::FormatFloat { result, .. }
-        | HirStatementKind::ValidateFloat { result, .. } => visitor(result.local()),
-        HirStatementKind::MapOp { result: None, .. }
-        | HirStatementKind::Expr(_)
-        | HirStatementKind::PushRuntimeFragment { .. } => {}
-    }
-}
-
-fn collect_place_written_local(place: &HirPlace, visitor: &mut impl FnMut(LocalId)) {
-    visitor(place.root);
-}
-
-fn collect_terminator_loaded_locals(
+pub(super) fn collect_terminator_loaded_locals(
     expressions: &HirExpressionStore,
     terminator: &HirTerminator,
     visitor: &mut impl FnMut(LocalId),
 ) {
+    for_each_terminator_read(expressions, terminator, |value| {
+        collect_expression_loaded_locals(expressions, value, visitor);
+    });
+}
+
+pub(super) fn for_each_terminator_read(
+    expressions: &HirExpressionStore,
+    terminator: &HirTerminator,
+    mut reads: impl FnMut(HirValueId),
+) {
     match terminator {
         // Jump argument passing is CFG plumbing, not a semantic value use.
         HirTerminator::Jump { .. } => {}
-        HirTerminator::If { condition, .. } => {
-            collect_expression_loaded_locals(expressions, *condition, visitor);
-        }
+        HirTerminator::If { condition, .. } => reads(*condition),
         HirTerminator::Invoke { operation, .. } => {
             for value in operation.operands(expressions) {
-                collect_expression_loaded_locals(expressions, value, visitor);
+                reads(value);
             }
         }
         HirTerminator::Match { scrutinee, arms } => {
-            collect_expression_loaded_locals(expressions, *scrutinee, visitor);
+            reads(*scrutinee);
             for arm in arms {
                 if let Some(value) = arm.pattern.value() {
-                    collect_expression_loaded_locals(expressions, value, visitor);
+                    reads(value);
                 }
                 if let Some(guard) = arm.guard {
-                    collect_expression_loaded_locals(expressions, guard, visitor);
+                    reads(guard);
                 }
             }
         }
         HirTerminator::Return(values) => {
             for value in expressions.values(*values) {
-                collect_expression_loaded_locals(expressions, *value, visitor);
+                reads(*value);
             }
         }
-        HirTerminator::ReturnError(value) => {
-            collect_expression_loaded_locals(expressions, *value, visitor);
-        }
+        HirTerminator::ReturnError(value) => reads(*value),
         HirTerminator::NeverCall { args, .. } => {
             for value in expressions.values(*args) {
-                collect_expression_loaded_locals(expressions, *value, visitor);
+                reads(*value);
             }
         }
-        HirTerminator::AssertFailure { message, .. } => {
-            collect_expression_loaded_locals(expressions, *message, visitor);
-        }
+        HirTerminator::AssertFailure { message, .. } => reads(*message),
 
         HirTerminator::RuntimeFailure { .. } => {
             // Runtime-failure messages are backend-facing text, not HIR expressions.

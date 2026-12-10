@@ -308,10 +308,13 @@ NestedContainer = |
 |
 
 add_to_first |this ~NestedContainer, value I32|:
-    first ~= this.containers.get(0) catch:
+    found = this.containers.get(0) catch:
         then Container({0}, 0)
     ;
+    first ~= copy found
     ~first.add_item(value)
+    ~this.containers.set(0, first) catch:
+    ;
 ;
 
 -- Struct constructor patterns

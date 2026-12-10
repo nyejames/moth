@@ -193,7 +193,7 @@ fn add_compile_time_var_keeps_the_installed_visibility_gate_unchanged() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn new_template_parsing_context_preserves_constant_kind() {
+fn new_template_parsing_context_preserves_constant_semantics() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let scope = empty_scope(&mut path_fork, &mut string_table);
@@ -210,9 +210,10 @@ fn new_template_parsing_context_preserves_constant_kind() {
     let template_context = context.new_template_parsing_context();
     assert_eq!(
         template_context.kind,
-        ContextKind::Constant,
-        "constant contexts must stay constant when creating a template child"
+        ContextKind::ConstTemplate,
+        "a constant template child has its own template parsing policy"
     );
+    assert!(template_context.kind.is_constant_context());
 }
 
 #[test]
@@ -1181,8 +1182,6 @@ fn early_const_signature_lookup_reads_the_live_shared_map() {
         CallableEvaluation, CallableReturnShape, FunctionReturnContract,
     };
     use crate::compiler_frontend::value_mode::ValueMode;
-    use rustc_hash::FxHashMap;
-    use std::cell::RefCell;
 
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -1191,7 +1190,7 @@ fn early_const_signature_lookup_reads_the_live_shared_map() {
         .try_intern_portable_path("callable", &mut string_table)
         .expect("test callable path should intern");
 
-    let signatures: EarlyConstFunctionSignatures = Rc::new(RefCell::new(FxHashMap::default()));
+    let signatures = EarlyConstFunctionSignatures::default();
     let context = ScopeContext::new_for_tests(
         ContextKind::Function,
         scope,
@@ -1217,7 +1216,7 @@ fn early_const_signature_lookup_reads_the_live_shared_map() {
     assert!(context.source_callable_contract(&declaration).is_none());
     let children: Vec<ScopeContext> = (0..128).map(|_| context.clone()).collect();
 
-    signatures.borrow_mut().insert(
+    signatures.borrow_mut().signatures.insert(
         callable_path,
         ResolvedFunctionSignature {
             receiver: None,

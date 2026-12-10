@@ -9,9 +9,9 @@
 //! UTF-8 byte ranges, while [`line_index`] computes source and tooling line/column positions
 //! lazily from a loaded snapshot.
 //!
-//! Producers that still hold a live extended-span builder use resolver-taking `*_with`
-//! operations. Consumers resolve through a frozen record or database with the unqualified
-//! record/database operations. This module does not own tokenizer or line/column policy.
+//! Producers resolve local spans through their live extended-span builders. Consumers resolve
+//! global spans through the owning source database. The tokenizer owns token production and
+//! the line-break set. This module converts retained byte offsets to line and column positions.
 //!
 //! [`SourceDatabaseBuilder`] is the exclusive build-stage owner that registers, loads and
 //! finalizes one database, keeping each loaded source's live span builder until its last
@@ -21,6 +21,8 @@
 //!
 //! - [`id`] defines the four-byte source identity.
 //! - [`record`] defines source slots and loaded records.
+//! - [`registration`] collects canonical source candidates for registration.
+//! - [`frozen_identity`] pairs frozen source and path tables with their shared string table.
 //! - [`line_index`] owns the borrowed line and column conversions over retained snapshots.
 //! - [`database`] owns deterministic lookup, snapshot retention, span-table installation and
 //!   traversal-time insertion, plus the exclusive [`SourceDatabaseBuilder`] owner and its

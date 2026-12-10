@@ -1052,7 +1052,13 @@ impl ModuleNamespaceSet {
             );
         }
 
-        if find_module_bypass_prefix(&namespace.entries, &key).is_some() {
+        if find_module_bypass_prefix(&namespace.entries, &key).is_some()
+            || source_tree_index.module_relative_path_enters_registered_package(
+                consumer_module_id,
+                prefix_components,
+                string_table,
+            )
+        {
             return Err(imports::cross_module_import_not_exported(
                 dependency_path,
                 dependency_span,
@@ -1131,12 +1137,10 @@ impl ModuleNamespaceSet {
         };
 
         let mut scratch = Vec::new();
-        let key = portable_dependency_key(
-            resolution
-                .path_fork
-                .resolve_components(provider_path, &mut scratch),
-            string_table,
-        );
+        let prefix_components = resolution
+            .path_fork
+            .resolve_components(provider_path, &mut scratch);
+        let key = portable_dependency_key(prefix_components, string_table);
         if namespace.is_ambiguous(&key) {
             return Err(imports::ambiguous_import_target(
                 provider_path,
@@ -1155,9 +1159,20 @@ impl ModuleNamespaceSet {
             | Some(NamespaceEntry::SameModuleSource { .. }) => Err(
                 imports::cross_module_import_not_exported(provider_path, dependency_span),
             ),
-            None if find_module_bypass_prefix(&namespace.entries, &key).is_some() => Err(
-                imports::cross_module_import_not_exported(provider_path, dependency_span),
-            ),
+            None if find_module_bypass_prefix(&namespace.entries, &key).is_some()
+                || resolution
+                    .source_tree_index
+                    .module_relative_path_enters_registered_package(
+                        module_id,
+                        prefix_components,
+                        string_table,
+                    ) =>
+            {
+                Err(imports::cross_module_import_not_exported(
+                    provider_path,
+                    dependency_span,
+                ))
+            }
             None => Err(imports::missing_import_target(
                 provider_path,
                 dependency_span,

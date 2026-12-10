@@ -1,0 +1,13 @@
+Box = |items {I32}|
+f |left {I32}, right ~Box|:
+    keep = left.get(0) catch |error|:
+        return
+    ;
+    ~right.items = {5}
+    io.line([:[keep]])
+;
+audit_items = {0}
+audit_box ~= Box(audit_items)
+f(audit_items, ~audit_box)
+replacement = audit_box.items.get(0) catch then -1
+~[:[replacement]]

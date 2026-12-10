@@ -15,7 +15,9 @@ use crate::compiler_frontend::hir::expressions::{
 };
 use crate::compiler_frontend::hir::functions::HirFunctionReturnContract;
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
+use crate::compiler_frontend::hir::hir_side_table::CallOperandDispatch;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId, LocalId};
+use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::type_coercion::compatibility::is_postfix_error_compatible;
@@ -43,6 +45,28 @@ impl<'a> HirBuilder<'a> {
         err_type: TypeId,
         span: &Option<SourceSpan>,
     ) -> Result<EmittedFallibleResults, HirConstructionFailure> {
+        self.emit_fallible_operation_at_site(operation, None, success_types, err_type, span)
+    }
+
+    pub(super) fn emit_fallible_call_operation(
+        &mut self,
+        operation: HirFallibleOperation,
+        site: Option<CallOperandSiteId>,
+        success_types: &[TypeId],
+        err_type: TypeId,
+        span: &Option<SourceSpan>,
+    ) -> Result<EmittedFallibleResults, HirConstructionFailure> {
+        self.emit_fallible_operation_at_site(operation, site, success_types, err_type, span)
+    }
+
+    fn emit_fallible_operation_at_site(
+        &mut self,
+        operation: HirFallibleOperation,
+        site: Option<CallOperandSiteId>,
+        success_types: &[TypeId],
+        err_type: TypeId,
+        span: &Option<SourceSpan>,
+    ) -> Result<EmittedFallibleResults, HirConstructionFailure> {
         if let HirFallibleOperation::Call { target, .. } = &operation
             && self.call_target_requires_result_projection(target)
         {
@@ -55,6 +79,7 @@ impl<'a> HirBuilder<'a> {
             );
         }
         let block = self.current_block_id_or_error()?;
+        self.bind_call_operand_dispatch(site, CallOperandDispatch::Terminator(block))?;
         let region = self.current_region_or_error()?;
         let success_block = self.create_block(region, span, "invoke-success");
         let error_block = self.create_block(region, span, "invoke-error");

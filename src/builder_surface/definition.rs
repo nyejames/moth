@@ -283,12 +283,10 @@ impl BuilderSurface {
 /// The grouped `project #= (...)` record schema with compiler-owned fields only.
 ///
 /// WHAT: `name` and the remaining compiler-owned project fields are optional. An omitted name
-///       defaults to the selected directory name; version absence stays optional. Additional
-///       authored metadata is preserved.
-/// WHY: compiler-owned project fields must stay off builder section schemas, and open
-///      metadata must survive for `@project`.
+///       defaults to the selected directory name. Version absence stays optional.
+/// WHY: project settings and their publication through `@project` are compiler-owned.
 fn compiler_project_record_schema() -> ConfigSchema {
-    let mut schema = ConfigSchema::new("project record", UnknownFieldPolicy::Preserve);
+    let mut schema = ConfigSchema::new("project record", UnknownFieldPolicy::Reject);
     let root = schema.root();
 
     schema

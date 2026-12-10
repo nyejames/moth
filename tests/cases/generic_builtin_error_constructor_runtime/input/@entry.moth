@@ -1,0 +1,38 @@
+ordinary |value I32, fail Bool| -> I32, Error!:
+    if fail:
+        return! Error("ordinary failure")
+    ;
+
+    return value
+;
+
+choose type T |value T, fail Bool| -> T, T, Error!:
+    if fail:
+        return! Error("selected failure", code = 3000000000)
+    ;
+
+    return value, value
+;
+
+control = ordinary(4, false) catch then 0
+control_message ~= "untouched"
+control_code ~U32 = 1
+control_failure = ordinary(4, true) catch |err|:
+    ~control_message = copy err.message
+    ~control_code = copy err.code
+    then 0
+;
+
+left, right = choose(7, false) catch:
+    then 2, 3
+;
+
+failure_message ~= "untouched"
+failure_code ~U32 = 0
+fallback_left, fallback_right = choose(8, true) catch |err|:
+    ~failure_message = copy err.message
+    ~failure_code = copy err.code
+    then 5, 6
+;
+
+~[:ordinary=[control_message]/[control_code] generic=[failure_message]/[failure_code] values=[control],[control_failure],[left],[right],[fallback_left],[fallback_right]]

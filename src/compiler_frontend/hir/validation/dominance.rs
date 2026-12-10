@@ -137,6 +137,7 @@ impl HirValidator<'_> {
     ) -> Result<(), InfrastructureFailure> {
         let mut expression = |value| self.validate_expression_reads(value, defined, reads);
         match &statement.kind {
+            HirStatementKind::ReserveCallOperand { operand, .. } => expression(*operand)?,
             HirStatementKind::Write { target, value } => {
                 expression(*value)?;
                 if let HirWriteTarget::AssignPlace(place) = target {
@@ -397,6 +398,7 @@ fn transfer_statement_definitions(statement: &HirStatementKind, defined: &mut De
             ..
         }
         | HirStatementKind::Expr(_)
+        | HirStatementKind::ReserveCallOperand { .. }
         | HirStatementKind::PushRuntimeFragment { .. } => {}
     }
 }

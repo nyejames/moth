@@ -1,0 +1,12 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0088"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0088"
+reason = "invalid_match_guard.side_effecting_prelude"
+path = "input/@entry.moth"
+line = 12
+column = 14
+count = 1

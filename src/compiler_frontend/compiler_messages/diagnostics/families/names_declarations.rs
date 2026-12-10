@@ -185,7 +185,6 @@ unit_code! {
         TraitIncompatibilitySemicolon = 19,
         MissingInitializerExpression = 20,
         ConstFunctionCannotBeGeneric = 21,
-        ConstFunctionCannotBeReceiverMethod = 22,
         ConstFunctionUnsupportedParameter = 23,
         ConstFunctionCannotReturnError = 24,
         ConstFunctionCannotReturnNever = 25,
@@ -255,9 +254,6 @@ impl InvalidDeclarationCode {
             }
             InvalidDeclarationReason::ConstFunctionCannotBeGeneric => {
                 (Self::ConstFunctionCannotBeGeneric, None)
-            }
-            InvalidDeclarationReason::ConstFunctionCannotBeReceiverMethod => {
-                (Self::ConstFunctionCannotBeReceiverMethod, None)
             }
             InvalidDeclarationReason::ConstFunctionUnsupportedParameter { parameter_name } => (
                 Self::ConstFunctionUnsupportedParameter,
@@ -333,9 +329,6 @@ impl InvalidDeclarationCode {
             }
             Self::ConstFunctionCannotBeGeneric => {
                 InvalidDeclarationReason::ConstFunctionCannotBeGeneric
-            }
-            Self::ConstFunctionCannotBeReceiverMethod => {
-                InvalidDeclarationReason::ConstFunctionCannotBeReceiverMethod
             }
             Self::ConstFunctionUnsupportedParameter => {
                 InvalidDeclarationReason::ConstFunctionUnsupportedParameter {

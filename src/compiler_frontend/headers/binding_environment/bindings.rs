@@ -420,6 +420,10 @@ pub(crate) struct HeaderBindingEnvironment {
     /// Local function contracts reference these summaries by origin instead of cloning the
     /// summary payload per alias or receiver method.
     pub(crate) imported_call_summaries_by_origin: FxHashMap<OriginFunctionId, PublicCallSummary>,
+    pub(crate) imported_ordered_descriptors: FxHashMap<
+        OriginFunctionId,
+        Arc<crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor>,
+    >,
     pub(crate) imported_functions_by_local_path: FxHashMap<PathId, ImportedFunctionContract>,
     pub(crate) warnings: DiagnosticBag,
 }

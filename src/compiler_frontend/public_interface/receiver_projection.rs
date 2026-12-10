@@ -9,8 +9,7 @@
 //! WHY: one callable identity authority is consumed by direct projection,
 //! declaration-record projection, HIR origin seeding and generic-template extraction. Keeping
 //! the seed table and receiver-method signature projection in one module separates callable
-//! identity from the per-binding type and trait projection while preserving the proven,
-//! deterministic construction logic.
+//! identity from the per-binding type and trait projection.
 
 use super::direct_projection::{FoldedValueJoinContext, PublicInterfaceDraftBuildFailure};
 use super::model::{
@@ -55,9 +54,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// [`OriginTypeId`] and a narrow `method_index` into the resolved public type-root table's
 /// `receiver_methods` vector so the projected signature is read once through the existing type
 /// owner rather than copied into the seed.
-/// WHY: consolidates the former `PublicCallableOriginSeed` and
-/// `DefinedPublicReceiverMethodTypeSurface` into one record so direct projection,
-/// declaration-record projection, HIR origin seeding and generic-template extraction all
+/// WHY: direct projection, declaration-record projection, HIR origin seeding and
+/// generic-template extraction all
 /// consume one authority without reconstructing path or origin. Private callables remain
 /// excluded by the upstream public-surface filter and never receive a seed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -231,7 +229,7 @@ pub(crate) fn build_callable_seed_table(
                 entry.function_path,
                 method_origin,
                 generic_template,
-                CallableEvaluation::Runtime,
+                entry.evaluation,
                 CallableSeedKind::ReceiverMethod {
                     receiver_origin: receiver_origin.clone(),
                     method_index,
@@ -482,6 +480,7 @@ pub(super) fn receiver_method_semantics_from_seed(
         })?;
     Ok(PublicReceiverMethodSemantics {
         method_origin: seed.origin.clone(),
+        evaluation: seed.evaluation,
         category: if seed.generic_template {
             PublicReceiverMethodCategory::GenericTemplate(PublicGenericTemplateDescriptor {
                 generic_parameters: signature.generic_parameters.clone(),

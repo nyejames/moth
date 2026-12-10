@@ -14,7 +14,8 @@ use super::extras::{
 };
 use super::foreign::{ForeignSiteDraft, ForeignSiteRecord, ForeignSlot, HOST_PATH_DISPLAY_FLAG};
 use super::labels::{
-    DraftType, GenericSubstitutionRecord, LabelMessageCode, LabelWord, SecondaryDiagnosticLabel,
+    DraftLabel, DraftType, GenericSubstitutionRecord, LabelMessageCode, LabelWord,
+    SecondaryDiagnosticLabel,
 };
 use super::reasons::{CapacityResource, DiagnosticCapacityResource};
 use super::record::DiagnosticRecord;
@@ -69,17 +70,17 @@ fn assert_captured(draft: &DiagnosticDraft) {
     let Some(extra) = draft.extra.as_deref() else {
         return;
     };
-    assert!(
-        extra.labels.iter().all(|label| label.pending_types == 0),
-        "compaction needs `capture_types` to run first: a label still holds a raw type"
-    );
-    assert!(
-        extra
-            .primary_label
-            .as_ref()
-            .is_none_or(|label| label.pending_types == 0),
-        "compaction needs `capture_types` to run first: the primary label still holds a raw type"
-    );
+    for (label, primary) in extra.label_drafts_with_role() {
+        let role = if primary {
+            "the primary label"
+        } else {
+            "a label"
+        };
+        assert!(
+            label.pending_types == 0,
+            "compaction needs `capture_types` to run first: {role} still holds a raw type"
+        );
+    }
     assert!(
         extra
             .substitutions
@@ -95,18 +96,11 @@ fn assert_label_roles(draft: &DiagnosticDraft) {
     let Some(extra) = draft.extra.as_deref() else {
         return;
     };
-    for label in &extra.labels {
+    for (label, primary) in extra.label_drafts_with_role() {
+        let role = if primary { "primary label" } else { "label" };
         assert!(
             draft.core.family.permits_label(label.message),
-            "label role {} is not declared by family {}",
-            label.message.name(),
-            draft.core.family.descriptor.code
-        );
-    }
-    if let Some(label) = &extra.primary_label {
-        assert!(
-            draft.core.family.permits_label(label.message),
-            "primary label role {} is not declared by family {}",
+            "{role} role {} is not declared by family {}",
             label.message.name(),
             draft.core.family.descriptor.code
         );
@@ -137,18 +131,10 @@ impl DiagnosticStore {
         let no_parts = DiagnosticExtraDraft::default();
         let extra = draft.extra.as_deref().unwrap_or(&no_parts);
 
-        let primary_label_data_rows = usize::from(
-            extra
-                .primary_label
-                .as_ref()
-                .is_some_and(|label| label.message.carries_data()),
-        );
-        let label_data_rows = primary_label_data_rows
-            + extra
-                .labels
-                .iter()
-                .filter(|label| label.message.carries_data())
-                .count();
+        let label_data_rows = extra
+            .label_drafts()
+            .filter(|label| label.message.carries_data())
+            .count();
         check_room(
             self.label_data.len(),
             label_data_rows,
@@ -266,6 +252,21 @@ fn same_context(
 }
 
 impl DiagnosticStore {
+    /// Appends the shared label payload; the primary and secondary words keep separate owners.
+    fn push_label_data_row(&mut self, label: &DraftLabel, substitution_base: u32) -> u32 {
+        if !label.message.carries_data() {
+            return 0;
+        }
+        let mut row = label.data;
+        if label.message == LabelMessageCode::GENERIC_INSTANTIATION_SUBSTITUTIONS {
+            row[0] += substitution_base;
+        }
+        let index = u32::try_from(self.label_data.len())
+            .expect("the label data limit keeps every index inside 24 bits");
+        self.label_data.push(row);
+        index
+    }
+
     /// Appends the draft's parts and then its record. Cannot fail: `plan` has checked every ceiling.
     fn write(
         &mut self,
@@ -302,36 +303,14 @@ impl DiagnosticStore {
 
         let primary_label = match primary_label {
             Some(label) => {
-                let data_index = if label.message.carries_data() {
-                    let mut row = label.data;
-                    if label.message == LabelMessageCode::GENERIC_INSTANTIATION_SUBSTITUTIONS {
-                        row[0] += substitution_base;
-                    }
-                    let index = u32::try_from(self.label_data.len())
-                        .expect("the label data limit keeps every index inside 24 bits");
-                    self.label_data.push(row);
-                    index
-                } else {
-                    0
-                };
+                let data_index = self.push_label_data_row(&label, substitution_base);
                 LabelWord::pack(label.message, data_index)
             }
             None => LabelWord::NONE,
         };
 
         for label in labels {
-            let data_index = if label.message.carries_data() {
-                let mut row = label.data;
-                if label.message == LabelMessageCode::GENERIC_INSTANTIATION_SUBSTITUTIONS {
-                    row[0] += substitution_base;
-                }
-                let index = u32::try_from(self.label_data.len())
-                    .expect("the label data limit keeps every index inside 24 bits");
-                self.label_data.push(row);
-                index
-            } else {
-                0
-            };
+            let data_index = self.push_label_data_row(&label, substitution_base);
             self.labels.push(SecondaryDiagnosticLabel::pack(
                 label.span,
                 label.message,

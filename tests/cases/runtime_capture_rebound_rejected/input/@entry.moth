@@ -1,0 +1,16 @@
+Pair = |first {I32}, second {I32}|
+
+same_pair |value Pair| -> Pair:
+    return value
+;
+
+probe || -> I32:
+    original ~= Pair({1}, {0})
+    holder ~= same_pair(original)
+    writer ~= holder.first
+    ~holder = Pair({2, 3}, {4})
+    newer = holder.first.length()
+    return newer + writer.length()
+;
+
+~[:[probe()]]

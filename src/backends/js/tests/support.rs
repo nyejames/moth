@@ -489,7 +489,7 @@ pub(super) fn default_config() -> JsLoweringConfig {
 ///       then lowers through the standard configuration.
 /// WHY: fixtures differ only in their statement, locals and return shape, so one lowering tail
 ///      keeps the generated module scaffolding from drifting between them.
-fn lower_single_entry_module(
+pub(super) fn lower_single_entry_module(
     type_environment: TypeEnvironment,
     expressions: HirExpressionStore,
     block: HirBlock,

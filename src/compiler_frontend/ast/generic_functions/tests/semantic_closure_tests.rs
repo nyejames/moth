@@ -85,6 +85,7 @@ fn prepared_module(source: &str, package: &str) -> PreparedModule {
             declarations: Vec::new(),
             reusable_evidence: Vec::new(),
             concrete_call_summaries: Vec::new(),
+            ordered_call_descriptors: Vec::new(),
         },
         path_fork,
         string_table,
@@ -359,4 +360,28 @@ fn selected_alias_and_folded_default_survive_nested_sibling_release_in_rebased_d
         }),
         "inner must return its exact sibling-only constant after all declaring captures are released",
     );
+}
+
+#[test]
+fn private_const_receiver_capture_requires_a_member_call_in_the_template() {
+    let source = "Other = |pick I32|\nBox = |value I32|\npick #|this Box| -> I32:\n    return this.value\n;\n";
+    for (body, expected_methods) in [
+        ("probe type T |pick T| -> T:\n    return pick\n;\n", 0),
+        (
+            "probe type T |ignored T| -> I32:\n    return Other(3).pick\n;\n",
+            0,
+        ),
+        (
+            "probe type T |ignored T| -> I32:\n    return Box(6).pick()\n;\n",
+            1,
+        ),
+    ] {
+        let (module, paths, _) = parse_single_file_ast_build_result(&format!("{source}{body}"))
+            .expect("valid private method and generic declaration");
+        let result = prepare_closure_fixture(module, &paths);
+        assert_eq!(
+            result.stable_context.artefacts[0].const_receiver_rows.len(),
+            expected_methods
+        );
+    }
 }

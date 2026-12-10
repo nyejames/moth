@@ -1,0 +1,19 @@
+outer |target ~I32, number I32| -> I32:
+    ~target = 8
+    return number
+;
+
+later |value I32| -> I32:
+    return value + 1
+;
+
+probe |value I32| -> I32:
+    slot ~= 2
+    result = outer(~slot, later(value)) catch:
+        ~slot = 3
+        then 0
+    ;
+    return slot
+;
+
+~[:[probe(1)],[probe(2_147_483_647)]]

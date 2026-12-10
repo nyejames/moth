@@ -96,17 +96,34 @@ pub(crate) struct SyntheticInterfaceProvenance {
 
 impl SyntheticInterfaceProvenance {
     /// Empty portable provenance: no synthetic-interface dependencies.
-    pub(crate) fn empty() -> Self {
-        Self::default()
+    pub(crate) const fn empty() -> Self {
+        Self {
+            members: Vec::new(),
+        }
     }
 
     /// Heap storage owned by this provenance, excluding the inline value itself.
     pub(crate) fn owned_allocation_bytes(&self) -> usize {
-        let mut bytes = self.members.capacity()
+        let mut bytes = self
+            .members
+            .capacity()
             .saturating_mul(std::mem::size_of::<SyntheticInterfaceMemberIdentity>());
         for member in &self.members {
             bytes = bytes.saturating_add(member.interface.capacity());
             bytes = bytes.saturating_add(member.member.capacity());
+        }
+        bytes
+    }
+
+    /// Heap storage a clone will own. `Vec` and `String` clones do not copy unused capacity.
+    pub(crate) fn cloned_allocation_bytes(&self) -> usize {
+        let mut bytes = self
+            .members
+            .len()
+            .saturating_mul(std::mem::size_of::<SyntheticInterfaceMemberIdentity>());
+        for member in &self.members {
+            bytes = bytes.saturating_add(member.interface.len());
+            bytes = bytes.saturating_add(member.member.len());
         }
         bytes
     }
@@ -170,13 +187,57 @@ impl SyntheticInterfaceProvenance {
         &self.members
     }
 
-    /// Produce a new provenance value that is the sorted, duplicate-free union of `self` and
-    /// `other`.
+    /// Heap backing a union will allocate, including the member vector's spare capacity.
+    pub(crate) fn union_allocation_bytes(&self, other: &Self) -> usize {
+        self.union_members(other).fold(
+            self.members
+                .len()
+                .saturating_add(other.members.len())
+                .saturating_mul(std::mem::size_of::<SyntheticInterfaceMemberIdentity>()),
+            |bytes, member| {
+                bytes
+                    .saturating_add(member.interface.len())
+                    .saturating_add(member.member.len())
+            },
+        )
+    }
+
+    /// Produce the canonical union without sorting, cloning duplicates or allocating sort scratch.
     pub(crate) fn union(&self, other: &Self) -> Self {
-        let mut combined = Vec::with_capacity(self.members.len() + other.members.len());
-        combined.extend(self.members.iter().cloned());
-        combined.extend(other.members.iter().cloned());
-        Self::from_members(combined)
+        let mut members = Vec::with_capacity(self.members.len() + other.members.len());
+        members.extend(self.union_members(other).cloned());
+        Self { members }
+    }
+
+    fn union_members<'a>(
+        &'a self,
+        other: &'a Self,
+    ) -> impl Iterator<Item = &'a SyntheticInterfaceMemberIdentity> {
+        use std::cmp::Ordering;
+
+        let mut left = self.members.as_slice();
+        let mut right = other.members.as_slice();
+        std::iter::from_fn(move || match (left.split_first(), right.split_first()) {
+            (Some((a, rest_a)), Some((b, rest_b))) => {
+                let order = a.cmp(b);
+                if order != Ordering::Greater {
+                    left = rest_a;
+                }
+                if order != Ordering::Less {
+                    right = rest_b;
+                }
+                Some(if order == Ordering::Greater { b } else { a })
+            }
+            (Some((a, rest)), None) => {
+                left = rest;
+                Some(a)
+            }
+            (None, Some((b, rest))) => {
+                right = rest;
+                Some(b)
+            }
+            (None, None) => None,
+        })
     }
 
     /// Produce the canonical union of a sequence of provenance values.

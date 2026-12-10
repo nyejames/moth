@@ -36,6 +36,7 @@
 // implement the AST pipeline. The rest of the AST surface is split by concern
 // (expressions, statements, templates, field access, etc.).
 pub(crate) mod ast_nodes;
+pub(crate) mod authored_failure_validation;
 pub(crate) mod const_eval;
 pub(crate) mod const_values;
 pub(crate) mod cursor;
@@ -158,7 +159,7 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionStore,
 };
-use crate::compiler_frontend::ast::expressions::failure_classification::PendingFunctionFailureFacts;
+use crate::compiler_frontend::ast::expressions::failure_classification::SelectedFunctionFailureFacts;
 use crate::compiler_frontend::ast::module_ast::build_context::AstPhaseContext;
 use crate::compiler_frontend::ast::module_ast::emission::AstEmitter;
 use crate::compiler_frontend::ast::module_ast::environment::{
@@ -183,7 +184,9 @@ use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDraft, PreparedFailure,
 };
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
 use crate::compiler_frontend::headers::parse_file_headers::{
@@ -386,7 +389,7 @@ pub struct Ast {
     /// WHY: finalization already computes these facts for generic boundary validation. HIR
     ///      projects them instead of reclassifying the frozen AST, so validation and HIR publish
     ///      the same contributors and the same witness order.
-    pub(crate) function_failure_facts: HashMap<AstFunctionIdentity, PendingFunctionFailureFacts>,
+    pub(crate) function_failure_facts: HashMap<AstFunctionIdentity, SelectedFunctionFailureFacts>,
 
     /// Inactive static-`if` branches, retained so HIR projection can drop their evidence rows.
     ///
@@ -440,22 +443,45 @@ pub struct Ast {
 pub(crate) struct AstImportedFunctionContract {
     pub(crate) target: crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget,
     pub(crate) summary: crate::compiler_frontend::public_call_summary::PublicCallSummary,
+    pub(crate) ordered_descriptor: Option<
+        std::sync::Arc<
+            crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor,
+        >,
+    >,
+    /// Receiver-local declared callable type, not the inferred HIR result channel.
+    /// Bodyless templates and capture-only defining callables need no receiver ABI.
+    pub(crate) function_type_id: Option<TypeId>,
     pub(crate) return_contract: FunctionReturnContract,
 }
 
-/// Closed typed AST construction result carrying executable `Ast` and the three semantic
-/// side results consumed before HIR lowering.
+/// Only a mutable formal that can start a named field route can receive ordered authority.
+pub(crate) fn can_root_ordered_formal(types: &TypeEnvironment, ty: TypeId) -> bool {
+    match types.get(ty) {
+        Some(TypeDefinition::Struct(_)) => true,
+        Some(TypeDefinition::GenericInstance(instance)) => types
+            .type_id_for_nominal_id(instance.base)
+            .is_some_and(|base| types.struct_definition_for(base).is_some()),
+        _ => false,
+    }
+}
+
+/// Closed typed AST construction result carrying executable `Ast` and its semantic side results.
 ///
 /// WHAT: the single result of AST construction. `ast` holds executable state only;
 ///       `public_interface_projection_input` feeds public-interface projection,
 ///       `module_resources` retains the module-local resource table for the HIR executable lane,
-///       and `materialisation_context` retains validated generic templates with their closed
-///       declaring-module semantic context.
+///       `materialisation_context` retains validated generic templates with their closed
+///       declaring-module semantic context, and `authored_failure_validation` carries detached
+///       source obligations into module-owned convergence.
 /// WHY: these side results have distinct downstream owners and do not belong to executable `Ast`;
 ///      direct Moth-template compilation discards them after folded AST data is produced.
 pub struct AstBuildResult {
     /// Executable AST state consumed by HIR lowering.
     pub ast: Ast,
+
+    /// Detached source-validation facts in the AST owner's local identity and type domain.
+    pub(crate) authored_failure_validation:
+        Option<authored_failure_validation::AuthoredFailureValidation>,
 
     /// Direct public-interface projection input consumed by the public-interface draft builder.
     pub public_interface_projection_input: AstPublicInterfaceProjectionInput,
@@ -562,6 +588,7 @@ impl Ast {
             .build(
                 &headers,
                 AstEnvironmentInput {
+                    declaring_const_methods: None,
                     module_symbols,
                     binding_environment,
                     source_token_owners: source_token_owners.clone(),

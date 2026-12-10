@@ -3,92 +3,239 @@
 //! These helpers are intentionally lightweight because they run for every
 //! statement/terminator transfer.
 
-use crate::compiler_frontend::analysis::borrow_checker::state::{FunctionLayout, RootSet};
-use crate::compiler_frontend::analysis::borrow_checker::types::{
-    AccessKind, OptionalTransferStatus, ValueAccessClassification, ValueBorrowFact,
+use super::super::state::allocation_layer::identity::{AllocId, CellId, FieldKey, WrapperId};
+use super::super::state::allocation_layer::places::ResolvedPlace;
+use super::super::state::layout::FunctionLayout;
+use super::super::state::roots::RootSet;
+use super::super::state::{
+    BorrowState, Coverage, DependencySet, ValueAlt, ValueKind, remap_dependencies,
 };
+use super::super::types::{OptionalTransferStatus, ValueAccessClassification, ValueBorrowFact};
+use super::access::overlap::{AccessFootprint, PlaceUse};
 use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
-use crate::compiler_frontend::source::SourceSpan;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 
-#[derive(Debug, Clone)]
-pub(super) struct StatementAccessTracker {
-    root_access: Vec<Option<AccessKind>>,
-    // WHAT: first access span recorded per root, so same-statement conflicts can label
-    // the earlier access without inventing spans for generated accesses.
-    root_access_span: Vec<Option<SourceSpan>>,
-    pub(super) shared_roots: RootSet,
-    pub(super) mutable_roots: RootSet,
-    /// Roots whose storage this statement writes, separate from roots it accesses exclusively.
-    pub(super) written_roots: RootSet,
+/// Identity is the stored occurrence, not the allocation it happens to hold.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(in super::super) enum Carrier {
+    Cell(CellId, CarrierValue, DependencySet),
+    Route(WrapperId, CellId, DependencySet),
 }
 
-impl StatementAccessTracker {
-    pub(super) fn new(root_count: usize) -> Self {
-        Self {
-            root_access: vec![None; root_count],
-            root_access_span: vec![None; root_count],
-            shared_roots: RootSet::empty(root_count),
-            mutable_roots: RootSet::empty(root_count),
-            written_roots: RootSet::empty(root_count),
-        }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(in super::super) enum CarrierValue {
+    Scalar,
+    Allocation(AllocId),
+    Unknown,
+    Absent,
+}
+
+impl Carrier {
+    fn stored(cell: CellId, value: &ValueAlt) -> Option<Self> {
+        Self::stored_matching(cell, value, |_| true)
     }
 
-    pub(super) fn conflict(&self, root_index: usize, new_access: AccessKind) -> Option<AccessKind> {
-        let existing = self.root_access[root_index]?;
-
-        match (existing, new_access) {
-            (AccessKind::Shared, AccessKind::Shared) => None,
-            (AccessKind::Shared, AccessKind::Mutable)
-            | (AccessKind::Mutable, AccessKind::Shared)
-            | (AccessKind::Mutable, AccessKind::Mutable) => Some(existing),
-        }
+    fn stored_matching(
+        cell: CellId,
+        value: &ValueAlt,
+        matches: impl FnOnce(&DependencySet) -> bool,
+    ) -> Option<Self> {
+        (!value.deps.is_empty() && matches(&value.deps))
+            .then(|| Self::Cell(cell, CarrierValue::of(value), value.deps.clone()))
     }
 
-    // WHAT: returns the span of the first access recorded for this root.
-    // WHY: same-statement conflicts report the earlier access span without inventing
-    // spans for generated accesses.
-    pub(super) fn access_span(&self, root_index: usize) -> Option<SourceSpan> {
-        self.root_access_span[root_index]
-    }
-
-    pub(super) fn record(
+    pub(super) fn rekey(
         &mut self,
-        root_index: usize,
-        access: AccessKind,
-        span: Option<SourceSpan>,
+        wrapper: impl Fn(WrapperId) -> WrapperId,
+        allocation: impl Fn(AllocId) -> AllocId,
     ) {
-        match access {
-            AccessKind::Shared => self.shared_roots.insert(root_index),
-            AccessKind::Mutable => self.mutable_roots.insert(root_index),
-        }
-
-        // Keep the first recorded span so the conflicting earlier access is labelled.
-        if self.root_access_span[root_index].is_none() {
-            self.root_access_span[root_index] = span;
-        }
-
-        let entry = &mut self.root_access[root_index];
-        match (*entry, access) {
-            (Some(AccessKind::Mutable), _) => {}
-            (_, AccessKind::Mutable) => *entry = Some(AccessKind::Mutable),
-            (None, AccessKind::Shared) => *entry = Some(AccessKind::Shared),
-            (Some(AccessKind::Shared), AccessKind::Shared) => {}
-        }
-    }
-
-    /// Records roots whose storage the statement actually writes.
-    ///
-    /// WHY: `record` collects every exclusive access, including the incoming referent of a
-    /// mutation-capable alias rebind. Mutation summaries need the smaller actual write set.
-    pub(super) fn record_write(&mut self, roots: &RootSet) {
-        self.written_roots.union_with(roots);
+        let (cell, deps) = match self {
+            Self::Cell(cell, value, deps) => {
+                if let CarrierValue::Allocation(id) = value {
+                    *id = allocation(*id);
+                }
+                (cell, deps)
+            }
+            Self::Route(owner, cell, deps) => {
+                *owner = wrapper(*owner);
+                (cell, deps)
+            }
+        };
+        *cell = cell.remap(wrapper, &allocation);
+        remap_dependencies(deps, allocation);
     }
 }
 
+impl CarrierValue {
+    pub(super) fn of(value: &ValueAlt) -> Self {
+        match value.kind {
+            ValueKind::Scalar => Self::Scalar,
+            ValueKind::Allocation(value) => Self::Allocation(value.id),
+            ValueKind::Unknown => Self::Unknown,
+            ValueKind::Absent => Self::Absent,
+        }
+    }
+
+    fn compatible(self, other: Self) -> bool {
+        self == other || matches!(self, Self::Unknown) || matches!(other, Self::Unknown)
+    }
+}
+
+pub(in super::super) type Demand = FxHashSet<Carrier>;
+
+pub(super) fn matching_carriers<'a>(
+    state: &'a BorrowState,
+    matches: impl Fn(&DependencySet) -> bool + Copy + 'a,
+) -> impl Iterator<Item = Carrier> + 'a {
+    state
+        .value_cells()
+        .flat_map(move |(cell, values)| {
+            values
+                .iter()
+                .filter_map(move |value| Carrier::stored_matching(cell, value, matches))
+        })
+        .chain(
+            state
+                .value_routes()
+                .filter(move |(_, _, deps)| matches(deps))
+                .map(|(owner, cell, deps)| Carrier::Route(owner, cell, deps.clone())),
+        )
+}
+
+impl Carrier {
+    pub(super) fn exists_in(&self, state: &BorrowState) -> bool {
+        match self {
+            Self::Cell(cell, value, deps) => state
+                .value_cell(*cell)
+                .iter()
+                .any(|alt| CarrierValue::of(alt) == *value && alt.deps == *deps),
+            Self::Route(owner, cell, deps) => state
+                .retained_value_routes(*owner)
+                .iter()
+                .any(|(candidate, evidence)| candidate == cell && evidence == deps),
+        }
+    }
+}
+
+fn matches_alternatives(value: &ValueAlt, alternatives: &[ValueAlt]) -> bool {
+    let kind = CarrierValue::of(value);
+    alternatives.iter().any(|alt| {
+        kind.compatible(CarrierValue::of(alt))
+            && value.deps.iter().all(|dep| alt.deps.contains(dep))
+    })
+}
+
+pub(super) fn visit_observed_carriers(
+    state: &BorrowState,
+    access: &AccessFootprint,
+    terminal: bool,
+    actor: Option<usize>,
+    mut visit: impl FnMut(Carrier),
+) {
+    if !state.has_dependency_carriers() {
+        return;
+    }
+    let content = if terminal {
+        access.content.as_ref()
+    } else {
+        None
+    };
+    let observed_alt = actor
+        .filter(|_| terminal && access.traversal.as_slice().is_empty())
+        .and_then(|local| state.observed_payload(local));
+    let partial_terminal = terminal && access.address.may_coverage() == Coverage::Partial;
+    let partial_prefix = access.traversal_coverage == Coverage::Partial;
+    let deep = content.filter(|content| {
+        matches!(
+            access.usage,
+            PlaceUse::Read | PlaceUse::Mutate { deep: true }
+        ) && (!content.ids.is_empty() || content.coverage == Coverage::Partial)
+    });
+    let mut observe = |cell, values: &[ValueAlt], refine: bool| {
+        for value in values {
+            if let Some(carrier) = Carrier::stored_matching(cell, value, |_| {
+                !refine
+                    || observed_alt.map_or_else(
+                        || {
+                            content.is_none_or(|content| {
+                                content.coverage == Coverage::Partial
+                                    || matches_alternatives(value, &content.alternatives)
+                            })
+                        },
+                        |alternatives| matches_alternatives(value, alternatives),
+                    )
+            }) {
+                visit(carrier);
+            }
+        }
+    };
+    if partial_prefix || partial_terminal || deep.is_some() {
+        for (cell, values) in state.value_cells() {
+            let all = partial_prefix
+                || partial_terminal
+                || access.traversal.as_slice().contains(&cell)
+                || matches!(cell, CellId::Projected(holder, _) if deep.is_some_and(|content| {
+                    content.coverage == Coverage::Partial
+                        || state.alloc_reaches_typed(&content.ids, holder, true, false)
+                }));
+            if all || terminal && access.address.cells().contains(&cell) {
+                observe(cell, values, !all);
+            }
+        }
+    } else {
+        for &cell in access.traversal.as_slice() {
+            observe(cell, state.value_cell(cell), false);
+        }
+        if terminal {
+            for &cell in access.address.cells() {
+                if !access.traversal.as_slice().contains(&cell) {
+                    observe(cell, state.value_cell(cell), true);
+                }
+            }
+        }
+    }
+    if let Some(actor) = actor {
+        for owner in state.value_route_owners(actor) {
+            for (cell, deps) in state.retained_value_routes(owner) {
+                if !deps.is_empty()
+                    && (access.traversal.as_slice().contains(cell)
+                        || (terminal
+                            || matches!(access.usage, PlaceUse::Acquire | PlaceUse::Replace))
+                            && access.address.cells().contains(cell))
+                {
+                    visit(Carrier::Route(owner, *cell, deps.clone()));
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn selected_members<'a>(
+    state: &'a BorrowState,
+    receiver: &'a ResolvedPlace,
+) -> impl Iterator<Item = Carrier> + 'a {
+    state
+        .has_dependency_carriers()
+        .then(|| state.value_cells())
+        .into_iter()
+        .flatten()
+        .filter(move |(cell, _)| match *cell {
+            CellId::Projected(holder, FieldKey::Elem) => {
+                receiver.holder_coverage() == Coverage::Partial
+                    || state.alloc_paths_share_view(&[holder], &[], &receiver.ids, &receiver.views)
+            }
+            _ => false,
+        })
+        .flat_map(|(cell, values)| {
+            values
+                .iter()
+                .filter_map(move |value| Carrier::stored(cell, value))
+        })
+}
+
 #[derive(Debug, Clone)]
-pub(super) struct ValueFactBuffer {
+pub(in super::super) struct ValueFactBuffer {
     local_count: usize,
     facts: FxHashMap<HirValueId, BufferedValueFact>,
     current_use_values: Vec<HirValueId>,
@@ -116,7 +263,7 @@ impl BufferedValueFact {
 }
 
 impl ValueFactBuffer {
-    pub(super) fn new(local_count: usize) -> Self {
+    pub(in super::super) fn new(local_count: usize) -> Self {
         Self {
             local_count,
             facts: FxHashMap::default(),
@@ -146,6 +293,15 @@ impl ValueFactBuffer {
         entry.current_use_transfer = entry.current_use_transfer.merge(status);
     }
 
+    pub(super) fn record_optional_transfer_status(
+        &mut self,
+        value_id: HirValueId,
+        status: OptionalTransferStatus,
+    ) {
+        let entry = self.entry_for_current_use(value_id);
+        entry.current_use_transfer = entry.current_use_transfer.merge(status);
+    }
+
     /// Finish collecting one statement or terminator use context.
     ///
     /// A row touched only by ordinary access has an observed `NotAttempted` result. Merging that
@@ -165,17 +321,23 @@ impl ValueFactBuffer {
         }
     }
 
-    pub(super) fn into_serialized(
-        self,
-        layout: &FunctionLayout,
-    ) -> Vec<(HirValueId, ValueBorrowFact)> {
+    pub(in super::super) fn drain_serialized<'a>(
+        &'a mut self,
+        layout: &'a FunctionLayout,
+    ) -> impl Iterator<Item = (HirValueId, ValueBorrowFact)> + 'a {
         debug_assert!(
             self.current_use_values.is_empty(),
             "all value-fact use contexts must be completed before serialization"
         );
-        self.facts
+        // Bound retained scratch: a large earlier block must not cause small later
+        // blocks to scan and clear its entire hash table on every drain.
+        let oversized = (self.facts.capacity() > self.facts.len().max(32).saturating_mul(4))
+            .then(|| std::mem::take(&mut self.facts));
+        oversized
             .into_iter()
-            .map(|(value_id, entry)| {
+            .flatten()
+            .chain(self.facts.drain())
+            .map(move |(value_id, entry)| {
                 (
                     value_id,
                     ValueBorrowFact {
@@ -187,7 +349,6 @@ impl ValueFactBuffer {
                     },
                 )
             })
-            .collect::<Vec<_>>()
     }
 
     fn entry_for_current_use(&mut self, value_id: HirValueId) -> &mut BufferedValueFact {
@@ -210,8 +371,14 @@ impl ValueFactBuffer {
 }
 
 pub(super) fn roots_to_local_ids(layout: &FunctionLayout, roots: &RootSet) -> Vec<LocalId> {
-    roots
+    let mut locals: Vec<_> = roots
         .iter_ones()
         .map(|index| layout.local_ids[index])
-        .collect::<Vec<_>>()
+        .collect();
+    // Anchors share their authored formal's label, but are appended outside LocalId order.
+    if layout.local_ids.len() != layout.authored_locals().len() && locals.len() > 1 {
+        locals.sort_unstable_by_key(|local| local.0);
+        locals.dedup();
+    }
+    locals
 }

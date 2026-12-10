@@ -23,12 +23,14 @@ mod stable_types;
 mod visibility;
 
 use crate::compiler_frontend::ast::AstBuildResult;
+use crate::compiler_frontend::ast::authored_failure_validation::AuthoredFailureValidation;
 #[cfg(test)]
 use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::materialize_public_folded_value;
+use crate::compiler_frontend::ast::module_ast::finalization::finalizer::AuthoredFailureRequesterCapture;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::module_compilation::ProviderMaterialisationRegistry;
 use crate::compiler_frontend::semantic_identity::GeneratedFunctionIdentity;
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -38,7 +40,9 @@ pub(crate) use artefact_emit::ModuleMaterialisationContext;
 pub(crate) use const_materialisation::reuse_probe;
 pub(crate) use const_materialisation::{
     ConstFunctionMaterialisationTarget, materialise_imported_const_function,
+    materialise_retained_const_function,
 };
+pub(crate) use nominal_blueprints::{registered_type_projection, with_registered_type_projection};
 pub(crate) use preparation_freeze::{
     ModuleMaterialisationCapture, ModuleMaterialisationEnvironmentInput,
     ModuleMaterialisationPreparation, ModuleMaterialisationPreparationBuilder,
@@ -51,6 +55,42 @@ use std::sync::Arc;
 pub(crate) struct MaterialisedGenericAst {
     pub(crate) build_result: AstBuildResult,
     pub(crate) instance_path: PathId,
+    pub(crate) source_owner: FrozenIdentityHandle,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum GenericMaterialisationPurpose {
+    Executable,
+    FailureValidation,
+}
+
+/// Transient handoff from concrete AST materialisation to its consumer.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "the result is consumed individually and keeping the executable AST by value avoids an allocation for every generated request"
+)]
+pub(crate) enum MaterialisedGenericBody {
+    Executable(MaterialisedGenericAst),
+    FailureValidation {
+        validation: AuthoredFailureValidation,
+        requester: Option<Box<AuthoredFailureRequesterCapture>>,
+        instance_path: PathId,
+        source_owner: FrozenIdentityHandle,
+    },
+}
+
+impl MaterialisedGenericBody {
+    pub(crate) fn into_executable(self) -> MaterialisedGenericAst {
+        match self {
+            Self::Executable(ast) => ast,
+            Self::FailureValidation { .. } => {
+                crate::compiler_bug!(
+                    crate::compiler_frontend::compiler_messages::CompilerStage::GenericMaterialisation,
+                    "Executable materialisation returned failure validation facts"
+                )
+            }
+        }
+    }
 }
 
 /// Active build services and requester facts for one published generic materialisation.

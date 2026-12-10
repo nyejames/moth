@@ -18,9 +18,6 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidOutputFolderReason;
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
-use crate::compiler_frontend::folded_value::{OwnedFoldedString, OwnedFoldedStringPiece};
-use crate::compiler_frontend::hir::reachability::HirReachability;
-use crate::compiler_frontend::module_compilation::Module;
 use crate::compiler_frontend::paths::resource_identity::{
     StableResourceOriginId, StableResourceOwnerId,
 };
@@ -30,7 +27,7 @@ use crate::projects::html_project::diagnostics::{
     artefact_output_path_invalid_diagnostic, capture_html_diagnostic,
     resource_output_path_collision_diagnostic, resource_output_path_reserved_diagnostic,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -116,17 +113,6 @@ pub(crate) struct PlannedResourceOutput {
     has_executable_use: bool,
 }
 
-/// Authored spans for one origin, with an intern-table fallback last.
-///
-/// `executable` holds HIR-reachable uses. `metadata` holds compile-time root-fragment uses,
-/// which are output-live but not HIR-reachable.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct OriginAuthoredSpans {
-    pub executable: Vec<Option<ResourceDiagnosticSite>>,
-    pub metadata: Vec<Option<ResourceDiagnosticSite>>,
-    pub fallback: Option<ResourceDiagnosticSite>,
-}
-
 /// One page-observed URL use claimed while planning an origin.
 ///
 /// Provider-declared outputs carry no observed use: their placement comes from the
@@ -174,7 +160,7 @@ impl HtmlResourceOutputPlan {
         })?;
         self.reserve_builder_output_path(page_output_path, "HTML page", string_table)?;
 
-        let spans = first_authored_spans(entry)?;
+        let spans = first_authored_spans(entry);
         self.plan_union(entry.resource_union, &spans, context, string_table)
     }
 
@@ -295,67 +281,49 @@ impl HtmlResourceOutputPlan {
     fn plan_union(
         &mut self,
         union: &ResourceOriginUnion,
-        spans: &HashMap<StableResourceOriginId, OriginAuthoredSpans>,
+        spans: &HashMap<StableResourceOriginId, Option<ResourceDiagnosticSite>>,
         context: ResourceUrlContext,
         string_table: &mut DiagnosticStringBuilder,
     ) -> Result<(), PreparedFailure> {
         for origin in union.iter() {
-            let Some(authored_spans) = spans.get(origin) else {
-                let error = InfrastructureFailure::internal(
-                    CompilerStage::ProjectBuildAssembly,
-                    format!(
-                        "HTML resource origin {origin:?} has no authored span in its linked module resource tables"
-                    ),
-                );
-                return Err(error.into());
-            };
-
+            let uses = union
+                .occurrences()
+                .and_then(|occurrences| occurrences.get(origin));
             let output_path = self.output_path_for_origin(origin);
-
-            for authored_span in &authored_spans.executable {
-                self.plan_one_origin(
-                    origin.clone(),
-                    output_path.clone(),
-                    authored_span.clone(),
-                    Some(ObservedResourceUse {
-                        context: context.clone(),
-                        kind: ResourceUseKind::Executable,
-                    }),
-                    string_table,
-                )?;
-            }
-
-            for authored_span in &authored_spans.metadata {
-                self.plan_one_origin(
-                    origin.clone(),
-                    output_path.clone(),
-                    authored_span.clone(),
-                    Some(ObservedResourceUse {
-                        context: context.clone(),
-                        kind: ResourceUseKind::Metadata,
-                    }),
-                    string_table,
-                )?;
-            }
-
-            if authored_spans.executable.is_empty() && authored_spans.metadata.is_empty() {
-                if let Some(fallback_span) = authored_spans.fallback.clone() {
-                    self.plan_one_origin(
-                        origin.clone(),
-                        output_path,
-                        Some(fallback_span),
-                        None,
-                        string_table,
-                    )?;
-                } else {
-                    let error = InfrastructureFailure::internal(
-                        CompilerStage::ProjectBuildAssembly,
-                        format!(
-                            "HTML resource origin {origin:?} has no authored span in its linked module resource tables"
-                        ),
-                    );
-                    return Err(error.into());
+            if let Some(uses) = uses {
+                for (occurrences, kind) in [
+                    (&uses.executable, ResourceUseKind::Executable),
+                    (&uses.metadata, ResourceUseKind::Metadata),
+                ] {
+                    for occurrence in occurrences {
+                        self.plan_one_origin(
+                            origin.clone(),
+                            output_path.clone(),
+                            ResourceDiagnosticSite::from_span(
+                                occurrence.span,
+                                occurrence.source_domain.as_ref(),
+                            ),
+                            Some(ObservedResourceUse {
+                                context: context.clone(),
+                                kind,
+                            }),
+                            string_table,
+                        )?;
+                    }
                 }
+            } else if let Some(Some(fallback_span)) = spans.get(origin) {
+                self.plan_one_origin(
+                    origin.clone(),
+                    output_path,
+                    Some(fallback_span.clone()),
+                    None,
+                    string_table,
+                )?;
+            } else {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::ProjectBuildAssembly,
+                    format!("HTML resource origin {origin:?} has no authored span in its linked module resource tables"),
+                ).into());
             }
         }
 
@@ -500,87 +468,37 @@ impl HtmlResourceOutputPlan {
 
 fn first_authored_spans(
     entry: &ProjectEntry<'_>,
-) -> Result<HashMap<StableResourceOriginId, OriginAuthoredSpans>, InfrastructureFailure> {
+) -> HashMap<StableResourceOriginId, Option<ResourceDiagnosticSite>> {
+    let occurrences = entry.resource_union.occurrences();
+    let mut missing: HashSet<_> = entry
+        .resource_union
+        .iter()
+        .filter(|origin| !occurrences.is_some_and(|uses| uses.contains_key(*origin)))
+        .collect();
     let mut spans = HashMap::new();
-    let mut module_views = Vec::with_capacity(1 + entry.linked_modules.len());
-    module_views.push((entry.module, entry.source_domain, entry.reachability));
-    module_views.extend(
+    if missing.is_empty() {
+        return spans;
+    }
+    let modules = std::iter::once((entry.module, entry.source_domain)).chain(
         entry
             .linked_modules
             .iter()
-            .map(|linked| (linked.module, linked.source_domain, linked.reachability)),
+            .map(|linked| (linked.module, linked.source_domain)),
     );
-
-    for (module, source_domain, reachability) in &module_views {
-        record_reachable_resource_spans(&mut spans, module, *source_domain, reachability)?;
-    }
-
-    // Only the selected entry root contributes compile-time fragments to its entry union.
-    record_const_fragment_resource_spans(&mut spans, entry.module, entry.source_domain);
-
-    for (module, source_domain, _) in module_views {
+    for (module, source_domain) in modules {
         for resource in module.executable.resource_table.origins() {
-            spans
-                .entry(resource.origin.clone())
-                .or_insert_with(|| OriginAuthoredSpans {
-                    executable: Vec::new(),
-                    metadata: Vec::new(),
-                    fallback: ResourceDiagnosticSite::from_span(
-                        resource.first_authored_span,
-                        source_domain,
-                    ),
-                });
-        }
-    }
-
-    Ok(spans)
-}
-
-fn record_reachable_resource_spans(
-    spans: &mut HashMap<StableResourceOriginId, OriginAuthoredSpans>,
-    module: &Module,
-    source_domain: Option<&StablePackageIdentity>,
-    reachability: &HirReachability,
-) -> Result<(), InfrastructureFailure> {
-    for resource_use in &reachability.reachable_resource_uses {
-        let resource = module
-            .executable
-            .resource_table
-            .try_origin(resource_use.resource_id)?;
-        spans
-            .entry(resource.origin.clone())
-            .or_default()
-            .executable
-            .push(ResourceDiagnosticSite::from_span(
-                resource_use.span,
-                source_domain,
-            ));
-    }
-
-    Ok(())
-}
-
-fn record_const_fragment_resource_spans(
-    spans: &mut HashMap<StableResourceOriginId, OriginAuthoredSpans>,
-    module: &Module,
-    source_domain: Option<&StablePackageIdentity>,
-) {
-    let Some(entry) = &module.metadata.entry else {
-        return;
-    };
-    for fragment in &entry.const_top_level_fragments {
-        let OwnedFoldedString::Pieces(pieces) = &fragment.value else {
-            continue;
-        };
-
-        for piece in pieces {
-            if let OwnedFoldedStringPiece::Resource(origin) = piece {
-                spans.entry(origin.clone()).or_default().metadata.push(
-                    ResourceDiagnosticSite::from_span(fragment.span, source_domain),
+            if missing.remove(&resource.origin) {
+                spans.insert(
+                    resource.origin.clone(),
+                    ResourceDiagnosticSite::from_span(resource.first_authored_span, source_domain),
                 );
+                if missing.is_empty() {
+                    return spans;
+                }
             }
         }
     }
+    spans
 }
 
 fn package_relative_path(module_path: &str, resource_path: &str) -> PathBuf {

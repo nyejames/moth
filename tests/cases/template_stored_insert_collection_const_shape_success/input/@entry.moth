@@ -1,0 +1,19 @@
+measure #|values {String}| -> I32:
+    return values.length()
+;
+
+shared #= {[$in title:Draft], [$in title:Final]}
+settings #= (helpers = shared, label = "portable")
+shared_count #= measure(shared)
+
+render || -> String:
+    local #= {[$in title:Local]}
+    local_count #= measure(local)
+    unused #= {[$in title:Unused]}
+    if false:
+        return [:inactive [unused.length()]]
+    ;
+    return [:[settings.label]/[shared_count]/[local_count]]
+;
+
+~[:[render()]]

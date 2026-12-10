@@ -18,6 +18,7 @@
 //! carries source diagnostics when authored input exceeds a compact HIR store capacity; other
 //! source failures are emitted by AST or earlier stages.
 
+use crate::compiler_frontend::ast::const_values::store::ConstValueId;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ArgumentListView, CallView, CastFacts, CollectionCall, ExpressionListView,
     ExpressionOperationView, ExpressionView, FieldListView, HandlingRecord, MapCall, MapListView,
@@ -27,6 +28,9 @@ use crate::compiler_frontend::ast::expressions::expression_types::{
     CastHandling, FallibleExpressionHandling, ResolvedCastEvidence,
 };
 use crate::compiler_frontend::ast::expressions::failure_facts::FailureDisposition;
+use crate::compiler_frontend::ast::statements::value_production::expression_build::{
+    constant_result_block_slots, validate_result_slots,
+};
 use crate::compiler_frontend::ast::statements::value_production::types::{
     ValueBlock, ValueCatchBlock, optional_cast_catch_target,
 };
@@ -42,7 +46,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId as FrontendTypeId;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::CallTarget;
-use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
+use crate::compiler_frontend::hir::blocks::HirLocal;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::expressions::{
     HirExpression, HirExpressionKind, HirMapEntry, HirVariantCarrier, HirVariantField,
@@ -74,6 +78,7 @@ mod runtime;
 mod templates;
 mod types;
 
+use self::calls::{CallReceiver, method_receiver, receiver_access};
 use self::fallible::EmittedFallibleResults;
 pub(crate) use self::fallible::FallibleBranchingContext;
 
@@ -151,7 +156,7 @@ impl<'a> HirBuilder<'a> {
                 self.lower_bound_call_results(expr, call, None)?
             }
             ExpressionOperationView::MethodCall { receiver, call } => {
-                self.lower_bound_call_results(expr, call, Some(receiver))?
+                self.lower_bound_call_results(expr, call, Some(method_receiver(receiver, call)?))?
             }
             ExpressionOperationView::CollectionBuiltin {
                 receiver,
@@ -198,7 +203,10 @@ impl<'a> HirBuilder<'a> {
         self.lower_call_results(
             CallTarget::External(facts.operation.external_function_id()),
             arguments,
-            Some(receiver),
+            Some((
+                receiver,
+                receiver_access(facts.operation.requires_mutable_receiver()),
+            )),
             types,
             span,
         )
@@ -279,7 +287,7 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         expression: ExpressionView<'_>,
         call: CallView<'_>,
-        receiver: Option<ExpressionView<'_>>,
+        receiver: Option<CallReceiver<'_>>,
     ) -> Result<LoweredResults, HirConstructionFailure> {
         let metadata = call.metadata();
         let span = &expression.span();
@@ -393,11 +401,7 @@ impl<'a> HirBuilder<'a> {
             } => self.lower_choice_expression(expr, tag, fields, Some(future_input)),
 
             ExpressionOperationView::Constant(value) => {
-                let value = self.lower_const_store_expression(value, &expr.span())?;
-                Ok(LoweredExpression {
-                    prelude: Vec::new(),
-                    value,
-                })
+                self.lower_const_store_expression(value, &expr.span())
             }
             ExpressionOperationView::Cast { source, facts } => self.lower_cast_expression(
                 source,
@@ -906,16 +910,54 @@ impl<'a> HirBuilder<'a> {
         }
     }
 
+    /// Inspect only constants that would be materialised when lowering this formerly inline guard.
+    pub(super) fn match_guard_needs_graph_definitions(
+        &self,
+        guard: ExpressionView<'_>,
+    ) -> Result<bool, HirConstructionFailure> {
+        use ExpressionOperationView as Operation;
+
+        let mut pending = Vec::new();
+        let mut next = Some(guard);
+        while let Some(node) = next.take().or_else(|| pending.pop()) {
+            let (node, field_root) = if matches!(node.operation(), Operation::FieldAccess { .. }) {
+                self.const_field_chain_materialisation(node)?
+            } else {
+                (node, None)
+            };
+            let root = field_root.or_else(|| match node.operation() {
+                Operation::Constant(root) => Some(root),
+                Operation::Reference(name) => self.match_guard_constant_binding(name),
+                Operation::Copy(place) => self.match_guard_constant_binding(place.metadata().root),
+                _ => None,
+            });
+            if let Some(root) = root
+                && self
+                    .module_const_values
+                    .value_graph_needs_definitions(root)?
+            {
+                return Ok(true);
+            }
+            if field_root.is_none() {
+                node.visit_children(|child| pending.push(child));
+            }
+        }
+        Ok(false)
+    }
+
+    fn match_guard_constant_binding(&self, name: PathId) -> Option<ConstValueId> {
+        if self.locals_by_name.contains_key(&name) {
+            return None;
+        }
+        self.module_const_values.value_for_path(&name)
+    }
+
     // -------------------------
     //  Value-Block Lowering
     // -------------------------
 
-    /// Lowers a value-producing control-flow block into CFG statements.
-    ///
-    /// WHAT: dispatches on the value-block kind (currently only `If`) and builds the
-    ///       prelude statements + result value needed by the expression lowering contract.
-    /// WHY: value blocks are expressions that build control flow; they must return a
-    ///      `LoweredExpression` so the caller can emit their prelude and use their value.
+    /// Lower a value block in its evaluating control-flow region, or directly return the
+    /// ordered roots of a compiler-made folded result graph.
     pub(super) fn lower_value_block(
         &mut self,
         block: &ValueBlock,
@@ -926,6 +968,18 @@ impl<'a> HirBuilder<'a> {
         match block {
             ValueBlock::If(value_if) => {
                 self.lower_value_block_if(owner.store(), value_if, span, result_type_ids)
+            }
+            ValueBlock::LexicalScope(scope) if scope.folded_result => {
+                let rows = constant_result_block_slots(owner)?.ok_or_else(|| {
+                    InfrastructureFailure::hir_transformation(
+                        "Marked folded value block has no constant result rows",
+                    )
+                })?;
+                let roots = rows.collect::<Result<Vec<_>, _>>()?;
+                validate_result_slots(result_type_ids, roots.iter().copied(), |id| {
+                    self.module_const_values.metadata(id).map(|row| row.type_id)
+                })?;
+                self.lower_const_store_expressions(&roots, span)
             }
             ValueBlock::LexicalScope(value_lexical_scope) => self.lower_value_lexical_scope(
                 owner.store(),
@@ -1333,6 +1387,7 @@ impl<'a> HirBuilder<'a> {
                     call_target,
                     &[source],
                     prelude,
+                    None,
                     &[cast.target_type_id],
                     span,
                 )?;
@@ -1478,8 +1533,12 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         statement: HirStatement,
     ) -> Result<(), HirConstructionFailure> {
-        let block = self.current_block_mut_or_error()?;
-        block.statements.push(statement);
+        self.reject_direct_match_guard_emission()?;
+        let block = self.current_block_id_or_error()?;
+        self.note_emitted_call_operand_statement(block, &statement)?;
+        self.block_mut_by_id_or_error(block)?
+            .statements
+            .push(statement);
         Ok(())
     }
 
@@ -1517,23 +1576,29 @@ impl<'a> HirBuilder<'a> {
             ty,
             source_info,
             HirLocalOriginKind::CompilerTemp,
+            true,
             None,
             None,
         )
     }
 
-    // WHAT: allocates the immutable binding that pins a shared call operand's place.
-    // WHY: the capture desugars the authored read `name = place` that the operand already
-    //      performs, so it carries a user origin and gets exactly the borrow rules of that
-    //      explicit binding. Diagnostics name it after the place through `display`.
+    // Pin a place at its authored operand, with the same access as the call. Retain a user
+    // origin so ordinary alias checks apply; diagnostics name the authored place.
     pub(crate) fn allocate_operand_capture_local(
         &mut self,
         ty: TypeId,
         source_info: Option<SourceSpan>,
         display: PathId,
+        mutable: bool,
     ) -> Result<LocalId, HirConstructionFailure> {
-        let local_id =
-            self.allocate_compiler_local(ty, source_info, HirLocalOriginKind::User, None, None)?;
+        let local_id = self.allocate_compiler_local(
+            ty,
+            source_info,
+            HirLocalOriginKind::User,
+            mutable,
+            None,
+            None,
+        )?;
         self.side_table
             .bind_operand_capture_display(local_id, display);
         Ok(local_id)
@@ -1550,6 +1615,7 @@ impl<'a> HirBuilder<'a> {
             ty,
             source_info,
             HirLocalOriginKind::CompilerFreshMutableArg,
+            true,
             call_span,
             Some(argument_index),
         )
@@ -1560,6 +1626,7 @@ impl<'a> HirBuilder<'a> {
         ty: TypeId,
         source_info: Option<SourceSpan>,
         origin: HirLocalOriginKind,
+        mutable: bool,
         call_span: Option<SourceSpan>,
         argument_index: Option<usize>,
     ) -> Result<LocalId, HirConstructionFailure> {
@@ -1570,8 +1637,7 @@ impl<'a> HirBuilder<'a> {
         let local = HirLocal {
             id: local_id,
             ty,
-            // Only operand captures are immutable: they stand in for an authored shared read.
-            mutable: origin != HirLocalOriginKind::User,
+            mutable,
             region,
             span: source_info,
         };
@@ -1604,16 +1670,6 @@ impl<'a> HirBuilder<'a> {
     // -------------------------
     //  Expression Construction
     // -------------------------
-
-    // WHAT: returns mutable access to the active block or a structured lowering error.
-    // WHY: most expression helpers need to append locals or statements, and failing early
-    //      produces clearer diagnostics than assuming block state exists.
-    pub(crate) fn current_block_mut_or_error(
-        &mut self,
-    ) -> Result<&mut HirBlock, HirConstructionFailure> {
-        let block_id = self.current_block_id_or_error()?;
-        Ok(self.block_mut_by_id_or_error(block_id)?)
-    }
 
     // WHAT: allocates one HIR expression node with its identity and typing metadata attached.
     // WHY: centralizing expression construction keeps IDs, source mappings, and value kinds
