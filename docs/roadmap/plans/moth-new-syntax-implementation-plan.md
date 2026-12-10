@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Phase 0 recorded on `feature/wiring-official-handoff` | Activation baseline | Primary-development designation is required before any executable-source change. | After designation, start Phase 1 with current callers and the existing grammar. Keep new-grammar-only work with Phase 4. |
+| Phase 1 verified on `feature/wiring-official-handoff` | Phase 2 next, not started | None for Phase 2. | Start with current construction and template owners under the existing grammar. Keep new-grammar-only work with Phase 4. |
 
 ## Mandate and ownership
 
@@ -72,12 +72,14 @@ The [activation baseline](../evidence/syntax-activation-baseline.md) records the
 
 Paths beginning with a frontend module below are relative to `src/compiler_frontend/`. Verify paths again at activation because foundation work may move them.
 
-- [ ] Trace `tokenizer/{lexer,schema,line_scanning,newline_handling,text_modes}.rs`, `utilities/token_scan.rs`, `declaration_syntax/{declaration_shell,signature_members,record_body,struct,choice}.rs` and `headers/{top_level_classifier,header_dispatch,file_parser,start_capture,trait_headers}.rs`. Distinguish lexical modes, retained ranges, declaration classification and executable body checking. Consolidate only equivalent work and preserve bounded source-owned token ranges and opener spans.
-- [ ] Trace entry partitioning in `headers/file_parser.rs::parse_headers_in_file_inner`. Its independent `COLON/END` depth must move to authoritative brace/head boundaries at cutover. Only direct entry-root brackets reach the const/runtime fragment handlers. Nested brackets stay in their callable or selected branch.
-- [ ] Identify deletion sites for `lexer.rs::line_initial_match_arm_header`, fat-arrow lookahead in `line_scanning.rs`, `header_dispatch.rs`'s `match_body_floor`, qualified-arm guesses in `top_level_classifier.rs` and separator scans in `ast/statements/match_arm_boundaries.rs`. Preserve legitimate newline-leading `is`, signed literals, ordinary statement boundaries and exact failure spans.
-- [ ] Compare scan counts and malformed-input recovery on large matches and nested brackets. Land only simplifications exercised by current syntax. Keep source-dependent replacement with phase 4 consumers. Check entry-fragment order, stolen closer labels and negative-literal boundaries before and after.
+- [x] Trace `tokenizer/{lexer,schema,line_scanning,newline_handling,text_modes}.rs`, `utilities/token_scan.rs`, `declaration_syntax/{declaration_shell,signature_members,record_body,struct,choice}.rs` and `headers/{top_level_classifier,header_dispatch,file_parser,start_capture,trait_headers}.rs`. Distinguish lexical modes, retained ranges, declaration classification and executable body checking. Consolidate only equivalent work and preserve bounded source-owned token ranges and opener spans.
+- [x] Trace entry partitioning in `headers/file_parser.rs::parse_headers_in_file_inner`. Its independent `COLON/END` depth must move to authoritative brace/head boundaries at cutover. Only direct entry-root brackets reach the const/runtime fragment handlers. Nested brackets stay in their callable or selected branch.
+- [x] Identify deletion sites for `lexer.rs::line_initial_match_arm_header`, fat-arrow lookahead in `line_scanning.rs`, `header_dispatch.rs`'s `match_body_floor`, qualified-arm guesses in `top_level_classifier.rs` and separator scans in `ast/statements/match_arm_boundaries.rs`. Preserve legitimate newline-leading `is`, signed literals, ordinary statement boundaries and exact failure spans.
+- [x] Compare scan counts and malformed-input recovery on large matches and nested brackets. Land only simplifications exercised by current syntax. Keep source-dependent replacement with phase 4 consumers. Check entry-fragment order, stolen closer labels and negative-literal boundaries before and after.
 
 **Close phase 1.** Current executable source stays green. Show removed or justified traversals and complete all eight audits and the Slice review.
+
+Nye designated `moth-new-syntax` primary development after the Phase 0 checkpoint `7e587aea` and before Phase 1. The official feature worktree started Phase 1 at that same revision. The [Phase 1 evidence](../evidence/syntax-phase-1-structural-boundaries.md) records retained owners, exact checks and matched workloads. See [audit coverage](../audit-log.md#audited-areas) and [closed reports](../completed_audits_log.md#closed-reports).
 
 ## Phase 2. Simplify live construction and template owners
 

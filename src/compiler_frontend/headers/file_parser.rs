@@ -40,10 +40,8 @@ use crate::compiler_frontend::headers::qualified_references::{
 use crate::compiler_frontend::headers::start_capture::capture_runtime_template_range_from_cursor;
 use crate::compiler_frontend::headers::symbol_collection::is_receiver_method_candidate;
 use crate::compiler_frontend::headers::top_level_classifier::{
-    HeaderFileItem, classify_current_item_ref, classify_symbol_statement_start_at_source,
-    starts_duplicate_top_level_header_declaration_at_source,
-    starts_specialized_generic_conformance_declaration_at_source,
-    starts_trait_declaration_after_must_at_source, statement_boundary_at_source,
+    HeaderFileItem, SymbolStatementStart, classify_current_item_ref,
+    classify_symbol_statement_start_at_source, statement_boundary_at_source,
 };
 use crate::compiler_frontend::headers::types::{
     DependencySelection, FileFrontendPrepareFailure, FileFrontendPrepareOutput, FileRole, Header,
@@ -824,41 +822,39 @@ fn handle_symbol_item(
     } = symbol;
     // `$export` is the only authored public-surface form. An unmarked declaration stays private.
     let export_mode = export_mode_for(&source_directives, context)?;
-    let Some(follower_index) = TokenIndex::try_from_index(cursor.position().index()) else {
-        crate::compiler_bug!(
-            CompilerStage::HeaderParsing,
-            "symbol lookahead index exceeded its checked domain",
-        );
-    };
-    let (follower_tag, starts_duplicate, starts_trait, starts_specialized) = {
-        let canonical = cursor.source_tokens();
-        if canonical.source() != file_id {
-            return Err(HeaderParseFailure::Infrastructure(
-                InfrastructureFailure::internal(
-                    CompilerStage::HeaderParsing,
-                    "symbol lookahead source token owner does not match its file identity",
-                ),
-            ));
-        }
-        let follower = canonical.token(follower_index).map_err(|_| {
+    let follower_index = cursor.position();
+    let canonical = cursor.source_tokens();
+    if canonical.source() != file_id {
+        return Err(HeaderParseFailure::Infrastructure(
+            InfrastructureFailure::internal(
+                CompilerStage::HeaderParsing,
+                "symbol lookahead source token owner does not match its file identity",
+            ),
+        ));
+    }
+    let follower_tag = canonical
+        .token(follower_index)
+        .map_err(|_| {
             HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
                 CompilerStage::HeaderParsing,
                 "symbol lookahead index exceeded its source token owner",
             ))
-        })?;
-        (
-            follower.tag(),
-            starts_duplicate_top_level_header_declaration_at_source(canonical, follower_index),
-            starts_trait_declaration_after_must_at_source(canonical, follower_index),
-            starts_specialized_generic_conformance_declaration_at_source(canonical, follower_index),
-        )
-    };
+        })?
+        .tag();
 
     if let Some(first_span) = state.encountered_symbols.get(&name_id) {
-        let is_conformance_declaration =
-            (follower_tag == TokenTag::MUST && !starts_trait) || starts_specialized;
+        // Treat `must:` as a duplicate definition. Leave other `must` forms to the declaration
+        // parser so it can accept metadata or diagnose malformed syntax.
+        let start = classify_symbol_statement_start_at_source(canonical, follower_index.index());
+        let is_conformance_declaration = match start {
+            SymbolStatementStart::Trait => cursor
+                .peek_next()
+                .is_none_or(|token| token.tag() != TokenTag::COLON),
+            SymbolStatementStart::SpecializedGenericConformance => true,
+            _ => false,
+        };
 
-        if !is_conformance_declaration && starts_duplicate {
+        if !is_conformance_declaration && start.starts_header_declaration() {
             return Err(diagnostic_failure(
                 names_declarations::duplicate_declaration(name_id, Some(current_span)).with_label(Some(*first_span), Some(crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage::PreviousDeclaration)),
             ));
@@ -873,9 +869,10 @@ fn handle_symbol_item(
             )?;
             return Ok(());
         }
-    }
-
-    if state.start_body_symbols.contains(&name_id) && !starts_duplicate {
+    } else if state.start_body_symbols.contains(&name_id)
+        && !classify_symbol_statement_start_at_source(canonical, follower_index.index())
+            .starts_header_declaration()
+    {
         record_start_body_token_from_source(state, cursor.source_tokens(), file_id, current_index)?;
         return Ok(());
     }

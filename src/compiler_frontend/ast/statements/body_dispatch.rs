@@ -29,8 +29,8 @@ use crate::compiler_frontend::ast::statements::diagnostics::{
 };
 use crate::compiler_frontend::ast::statements::loops::create_loop;
 use crate::compiler_frontend::ast::statements::match_arm_boundaries::{
-    current_token_starts_colon_separated_arm_header, current_token_starts_match_arm_header,
-    same_line_match_arm_anchor,
+    current_token_starts_colon_separated_arm_header, same_line_match_arm_anchor,
+    token_index_starts_match_arm_header,
 };
 use crate::compiler_frontend::ast::statements::multi_bind::{
     MultiBindStatement, parse_multi_bind_statement,
@@ -500,7 +500,7 @@ pub(crate) fn parse_function_body_statements(
                 },
                 |cursor| {
                     in_match_arm
-                        && (current_token_starts_match_arm_header(cursor).is_some()
+                        && (token_index_starts_match_arm_header(cursor, cursor.position())
                             || current_token_starts_colon_separated_arm_header(cursor))
                 },
             )?;
@@ -556,8 +556,7 @@ pub(crate) fn parse_function_body_statements(
         // Match-arm bodies end when the next line-initial arm header or `else` is reached.
         // Same-line accidental second arms are rejected here before statement dispatch.
         if context.kind == ContextKind::MatchArm {
-            if let Some(candidate) = current_token_starts_match_arm_header(token_stream) {
-                debug_assert_eq!(candidate.start_index, token_stream.position());
+            if token_index_starts_match_arm_header(token_stream, token_stream.position()) {
                 break;
             }
 

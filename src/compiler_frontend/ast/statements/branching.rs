@@ -33,7 +33,7 @@ use crate::compiler_frontend::ast::statements::diagnostics::{
 };
 use crate::compiler_frontend::ast::statements::if_headers::{ParsedIfHeader, parse_if_header};
 use crate::compiler_frontend::ast::statements::match_arm_boundaries::{
-    current_token_starts_match_arm_header, token_index_has_top_level_fat_arrow,
+    token_index_has_top_level_fat_arrow, token_index_starts_match_arm_header,
 };
 use crate::compiler_frontend::ast::statements::match_exhaustiveness::{
     MatchArmCoverageTracker, MatchExhaustivenessCheck, MatchExhaustivenessSubject,
@@ -945,9 +945,7 @@ pub(crate) fn parse_match_block(
 
             // Normal pattern arm or malformed header — delegate to dedicated parsing.
             _ => {
-                if let Some(candidate) = current_token_starts_match_arm_header(token_stream) {
-                    debug_assert_eq!(candidate.start_index, token_stream.position());
-                    debug_assert!(candidate.arrow_index > candidate.start_index);
+                if token_index_starts_match_arm_header(token_stream, token_stream.position()) {
                     let (parsed, arrow_site) = parse_match_arm(
                         &subject,
                         token_stream,

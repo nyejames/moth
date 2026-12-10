@@ -1,6 +1,6 @@
 use super::*;
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::tokenizer::tokens::{TestSourceTokensBuilder, TokenIndex, TokenTag};
+use crate::compiler_frontend::tokenizer::tokens::{TestSourceTokensBuilder, TokenTag};
 
 #[test]
 fn function_signature_reports_missing_arrow_before_return_type() {
@@ -218,13 +218,12 @@ fn duplicate_header_detection_ignores_qualified_match_arms() {
         .expect("qualified match-arm cursor position should fit");
     assert_eq!(cursor.current_tag(), TokenTag::DOUBLE_COLON);
 
-    let current_index =
-        TokenIndex::try_from_index(cursor.position()).expect("test cursor index should fit");
     assert!(
-        !super::super::super::top_level_classifier::starts_duplicate_top_level_header_declaration_at_source(
+        !super::super::super::top_level_classifier::classify_symbol_statement_start_at_source(
             &owner,
-            current_index,
-        ),
+            cursor.position(),
+        )
+        .starts_header_declaration(),
         "qualified match arms in the entry body are not choice declarations"
     );
 }

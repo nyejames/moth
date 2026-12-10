@@ -4,7 +4,7 @@ use super::*;
 use crate::compiler_frontend::source::{LocalSpan, SourceId};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::{
-    SourceTokens, TestSourceTokensBuilder, TokenIndex, TokenTag,
+    SourceTokens, TestSourceTokensBuilder, TokenTag,
 };
 use crate::compiler_frontend::utilities::token_scan::TokenFactView;
 use std::sync::Arc;
@@ -67,12 +67,6 @@ fn qualified_match_arm_is_not_a_choice_declaration() {
     let classification = classify_symbol_statement_start_at_source(&owner, 0);
     assert_eq!(classification, SymbolStatementStart::Other);
     assert!(!classification.starts_header_declaration());
-
-    let current_index = TokenIndex::try_from_index(0).expect("test cursor index should fit");
-    assert!(
-        !starts_duplicate_top_level_header_declaration_at_source(&owner, current_index),
-        "qualified match arms in the entry body are not choice declarations"
-    );
 }
 
 #[test]

@@ -1626,15 +1626,13 @@ fn newline_continues_expression(
         next_index = next_index.saturating_add(1);
     }
 
-    if match_arm_boundary
-        && token_index_starts_match_arm_header(token_stream, next_index, None).is_some()
-    {
-        return false;
-    }
-
-    token_stream
-        .token_ref_at(next_index)
-        .is_some_and(|token| token.tag().continues_expression())
+    // A token that cannot continue the expression needs no arm scan. For a leading
+    // operator or call that could continue it, a new match arm still takes precedence.
+    token_stream.token_ref_at(next_index).is_some_and(|token| {
+        token.tag().continues_expression()
+            && !(match_arm_boundary
+                && token_index_starts_match_arm_header(token_stream, next_index))
+    })
 }
 
 fn dispatch_newline(
