@@ -189,7 +189,6 @@ impl<'a> HirBuilder<'a> {
         let index = choice_id.0 as usize;
         debug_assert!(index == self.module.choices.len());
         self.module.choices.push(HirChoice {
-            id: choice_id,
             frontend_type_id: instance_type_id,
             variants: hir_variants,
         });

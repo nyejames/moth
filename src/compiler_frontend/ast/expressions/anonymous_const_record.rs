@@ -11,9 +11,7 @@ use crate::compiler_frontend::ast::const_values::store::{
 };
 use crate::compiler_frontend::ast::expressions::call_argument::CallAccessMode;
 use crate::compiler_frontend::ast::expressions::call_arguments::{
-    CallArgumentDiagnosticContext, CallArgumentNamingPolicy, CallArgumentReceivingContext,
-    CallArgumentSyntax, CallArgumentSyntaxContext, CallArgumentValuePolicy,
-    parse_call_arguments_with_receiving_context,
+    CallArgumentSyntax, parse_call_arguments_ready,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
@@ -51,22 +49,15 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let record_span = token_stream.current_span();
 
-    let receiving_context = CallArgumentReceivingContext::with_policies(
-        CallArgumentDiagnosticContext::from_syntax(CallArgumentSyntax::AnonymousConstRecord)
-            .with_opening_span(Some(record_span)),
-        CallArgumentNamingPolicy::NamedOnly,
-        CallArgumentValuePolicy::ConstRequired,
-    );
-    let arguments = parse_call_arguments_with_receiving_context(
+    let arguments = parse_call_arguments_ready(
         token_stream,
         context,
         type_interner,
         expression_builder,
         const_values,
         string_table,
-        receiving_context,
         None,
-        CallArgumentSyntaxContext::Ordinary,
+        CallArgumentSyntax::AnonymousConstRecord,
         path_fork,
     )?;
 

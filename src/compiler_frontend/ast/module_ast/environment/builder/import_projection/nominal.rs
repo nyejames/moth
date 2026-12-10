@@ -85,19 +85,15 @@ fn collect_return_contract_type_origins(
     }
 }
 
-/// Collect the origins of one public parameter slot, including its contract-owned type.
+/// Collect the nominal origins named by a public parameter type and its folded default.
 ///
-/// WHAT: walks the slot's own identity and any `Route` input through the slot's traversal owner,
-///       then its folded default.
-/// WHY: a projected imported callable must declare a consumer-local nominal for every type its
-///      signature names, and the Route input is part of that signature.
+/// Even an uncalled import needs local type identities for its signature, independently of
+/// whether the source can name those types.
 fn collect_parameter_type_origins(
     parameter: &crate::compiler_frontend::public_interface::PublicParameterTypeSlot,
     origins: &mut FxHashSet<OriginTypeId>,
 ) {
-    for identity in parameter.semantic_type_identities() {
-        collect_canonical_type_origins(identity, origins);
-    }
+    collect_canonical_type_origins(&parameter.type_identity, origins);
     if let Some(default) = &parameter.folded_default {
         collect_folded_type_origins(default, origins);
     }

@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/syntax-activation` | Phase 0 pre-removal baseline | Hard removal is not yet delivered. | Use the reviewed [baseline](../evidence/wiring-removal-baseline.md#live-retirement-baseline) to start Phase 1 after the checkpoint handoff. |
+| Phase 1 reviewed locally on `feature/syntax-activation` | Hard removal and ordinary controls delivered | Phase 2 and integration are held pending confirmation of the final canonical syntax head and manager reconciliation. | Stop at the [Phase 1 checkpoint](../evidence/wiring-removal-baseline.md#phase-1-removal-checkpoint). Resume only after the manager verifies the non-destructive handoff. |
 
 ## Contract
 

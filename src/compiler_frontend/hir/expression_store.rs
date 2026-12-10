@@ -422,8 +422,7 @@ impl HirExpressionStore {
             HirExpressionKind::Collection(values) => {
                 ExpressionChildren::Values(self.values(*values).iter())
             }
-            HirExpressionKind::VariantConstruct { fields, .. }
-            | HirExpressionKind::RouteConstruct { fields, .. } => {
+            HirExpressionKind::VariantConstruct { fields, .. } => {
                 ExpressionChildren::VariantFields(self.variant_fields(*fields).iter())
             }
             HirExpressionKind::MapLiteral(entries) => ExpressionChildren::MapEntries {

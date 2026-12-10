@@ -195,15 +195,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         trait_environment: &TraitEnvironment,
     ) -> Result<(), ExpressionParseError> {
         for parameter in &signature.parameters {
-            for type_id in parameter.semantic_type_ids() {
-                self.validate_public_type_id(
-                    exported_name,
-                    type_id,
-                    public_root_file,
-                    parameter.binding_span,
-                    trait_environment,
-                )?;
-            }
+            self.validate_public_type_id(
+                exported_name,
+                parameter.type_id,
+                public_root_file,
+                parameter.binding_span,
+                trait_environment,
+            )?;
         }
 
         if let Some(returns) = signature.return_contract.ordinary() {

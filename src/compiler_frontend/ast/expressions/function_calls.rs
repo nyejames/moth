@@ -899,8 +899,7 @@ fn const_composite_argument_kind(
             }
         }
         ExpressionOperationView::Struct { fields }
-        | ExpressionOperationView::Choice { fields, .. }
-        | ExpressionOperationView::RouteConstruct { fields, .. } => {
+        | ExpressionOperationView::Choice { fields, .. } => {
             if all_constant(&mut fields.iter().map(|field| field.value()))? {
                 Ok(ConstValueKind::Composite)
             } else {

@@ -70,8 +70,8 @@ use crate::compiler_frontend::compiler_messages::diagnostic_types::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
     IncompatibleChoiceComparisonCode, IncompatibleChoiceComparisonView, InvalidConstAccessView,
-    InvalidRouteOutputView, UnsupportedBackendFeatureView, UnsupportedExternalFunctionView,
-    UnsupportedOperatorTypesView, incompatible_choice_comparison_field_name,
+    UnsupportedBackendFeatureView, UnsupportedExternalFunctionView, UnsupportedOperatorTypesView,
+    incompatible_choice_comparison_field_name,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{
@@ -83,10 +83,9 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidDependencyClauseReason, InvalidExportRouteReason, InvalidExpressionReason,
     InvalidExternalModuleReason, InvalidGenericParameterReason, InvalidHtmlSlotContributionReason,
     InvalidImportPathReason, InvalidLoopOperandReason, InvalidMapLiteralReason,
-    InvalidMutableAccessReason, InvalidOutputFolderReason, InvalidRouteOutputReason,
-    InvalidTemplateDirectiveReason, LoopOperandKind, MalformedTemplateReason, NameNamespace,
-    NamespaceTypeValueMisuseKind, PathKind, SourceSpanCapacityResource,
-    UnsupportedBackendFeatureReason,
+    InvalidMutableAccessReason, InvalidOutputFolderReason, InvalidTemplateDirectiveReason,
+    LoopOperandKind, MalformedTemplateReason, NameNamespace, NamespaceTypeValueMisuseKind,
+    PathKind, SourceSpanCapacityResource, UnsupportedBackendFeatureReason,
 };
 use crate::compiler_frontend::compiler_messages::{DiagnosticToken, TokenDescriptorPayload};
 use crate::compiler_frontend::datatypes::display::{
@@ -1118,30 +1117,6 @@ pub(crate) fn render_incompatible_choice_comparison(
             field_type_name.as_deref(),
             context.string_table,
         ),
-        guidance: Vec::new(),
-    }
-}
-
-pub(crate) fn invalid_route_output_message(
-    reason: InvalidRouteOutputReason,
-    output_name: &str,
-) -> String {
-    match reason {
-        InvalidRouteOutputReason::NotChoiceOrGeneric => format!(
-            "`Route` output type '{output_name}' must be a choice type or a generic parameter."
-        ),
-    }
-}
-
-/// Renders an invalid route output from its reason and type-display facts.
-pub(crate) fn render_invalid_route_output(
-    diagnostic: &DiagnosticView<'_>,
-    facts: &InvalidRouteOutputView,
-    context: DiagnosticRenderContext<'_>,
-) -> RenderedPayload {
-    let output_name = diagnostic_type_display_name(diagnostic.types(), facts.output, context);
-    RenderedPayload {
-        message: invalid_route_output_message(facts.reason, &output_name),
         guidance: Vec::new(),
     }
 }

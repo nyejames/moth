@@ -109,7 +109,6 @@ fn function_record(
                 )),
                 access: crate::compiler_frontend::public_call_summary::PublicCallParameterAccess::Shared,
                 folded_default: None,
-                contract: crate::compiler_frontend::public_interface::PublicParameterContract::Value,
             })
             .collect(),
         return_contract: PublicCallableReturnContract::Returns {

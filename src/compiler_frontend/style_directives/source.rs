@@ -859,10 +859,7 @@ fn statement_declaration_target(
         );
     if !declaration_shape
         || matches!(follower_tag, TokenTag::OPEN_PARENTHESIS | TokenTag::DOT)
-        || context
-            .get_value_reference(&symbol_id, None)
-            .map_err(ExpressionParseError::from)?
-            .is_some()
+        || context.get_reference(&symbol_id).is_some()
         || context
             .lookup_visible_external_function(symbol_id)
             .is_some()

@@ -1590,11 +1590,6 @@ impl ConstValueStore {
                 );
                 Ok(None)
             }
-            ExpressionOperationView::RouteConstruct { .. } => Err(InfrastructureFailure::internal(
-                CompilerStage::ConstantEvaluation,
-                "Constructor routes are runtime-only and cannot enter the constant store.",
-            )
-            .into()),
             ExpressionOperationView::Range { start, end, .. } => {
                 queue_children(
                     work,

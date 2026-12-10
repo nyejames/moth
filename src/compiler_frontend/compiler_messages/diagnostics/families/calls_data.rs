@@ -170,12 +170,6 @@ unit_code! {
         NamedArgumentNotFound = 4,
         PositionalAfterNamed = 5,
         NamedArgumentsNotSupported = 6,
-        WireArgumentOrigin = 7,
-        WireArgumentMutableMarker = 8,
-        RouteArgumentNotDirect = 9,
-        RouteForwardingContractMismatch = 10,
-        RouteParameterRead = 11,
-        RouteInputFieldMismatch = 12,
         MutableAccessRequired = 13,
         MutableAccessNotAllowed = 14,
         MutableAccessOnNonPlace = 15,
@@ -195,14 +189,6 @@ impl InvalidCallShapeCode {
             InvalidCallShapeReason::NamedArgumentNotFound { .. } => Self::NamedArgumentNotFound,
             InvalidCallShapeReason::PositionalAfterNamed => Self::PositionalAfterNamed,
             InvalidCallShapeReason::NamedArgumentsNotSupported => Self::NamedArgumentsNotSupported,
-            InvalidCallShapeReason::WireArgumentOrigin => Self::WireArgumentOrigin,
-            InvalidCallShapeReason::WireArgumentMutableMarker => Self::WireArgumentMutableMarker,
-            InvalidCallShapeReason::RouteArgumentNotDirect => Self::RouteArgumentNotDirect,
-            InvalidCallShapeReason::RouteForwardingContractMismatch => {
-                Self::RouteForwardingContractMismatch
-            }
-            InvalidCallShapeReason::RouteParameterRead => Self::RouteParameterRead,
-            InvalidCallShapeReason::RouteInputFieldMismatch => Self::RouteInputFieldMismatch,
             InvalidCallShapeReason::MutableAccessRequired { .. } => Self::MutableAccessRequired,
             InvalidCallShapeReason::MutableAccessNotAllowed { .. } => Self::MutableAccessNotAllowed,
             InvalidCallShapeReason::MutableAccessOnNonPlace { .. } => Self::MutableAccessOnNonPlace,
@@ -729,12 +715,6 @@ pub(crate) fn invalid_call_shape(
         ),
         InvalidCallShapeReason::PositionalAfterNamed
         | InvalidCallShapeReason::NamedArgumentsNotSupported
-        | InvalidCallShapeReason::WireArgumentOrigin
-        | InvalidCallShapeReason::WireArgumentMutableMarker
-        | InvalidCallShapeReason::RouteArgumentNotDirect
-        | InvalidCallShapeReason::RouteForwardingContractMismatch
-        | InvalidCallShapeReason::RouteParameterRead
-        | InvalidCallShapeReason::RouteInputFieldMismatch
         | InvalidCallShapeReason::NeverCallUsedAsValue
         | InvalidCallShapeReason::NeverCallHandled => (None, None, Vec::new()),
     };
@@ -974,20 +954,6 @@ pub(crate) fn invalid_call_shape_reason(
         InvalidCallShapeCode::PositionalAfterNamed => InvalidCallShapeReason::PositionalAfterNamed,
         InvalidCallShapeCode::NamedArgumentsNotSupported => {
             InvalidCallShapeReason::NamedArgumentsNotSupported
-        }
-        InvalidCallShapeCode::WireArgumentOrigin => InvalidCallShapeReason::WireArgumentOrigin,
-        InvalidCallShapeCode::WireArgumentMutableMarker => {
-            InvalidCallShapeReason::WireArgumentMutableMarker
-        }
-        InvalidCallShapeCode::RouteArgumentNotDirect => {
-            InvalidCallShapeReason::RouteArgumentNotDirect
-        }
-        InvalidCallShapeCode::RouteForwardingContractMismatch => {
-            InvalidCallShapeReason::RouteForwardingContractMismatch
-        }
-        InvalidCallShapeCode::RouteParameterRead => InvalidCallShapeReason::RouteParameterRead,
-        InvalidCallShapeCode::RouteInputFieldMismatch => {
-            InvalidCallShapeReason::RouteInputFieldMismatch
         }
         InvalidCallShapeCode::MutableAccessRequired => {
             InvalidCallShapeReason::MutableAccessRequired {

@@ -40,7 +40,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_qualified_refer
 use crate::compiler_frontend::ast::field_access::{
     StoredInsertUse, materialize_constant_template_expression,
 };
-use crate::compiler_frontend::ast::module_ast::scope_context::ValueDeclarationRef;
+use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
@@ -620,8 +620,8 @@ pub fn parse_template_head(
                     TemplateHeadItemName::Expression,
                     item_span,
                 )?;
+                let value_reference = context.get_reference(&name);
                 let value_span = Some(item_span);
-                let value_reference = context.get_value_reference(&name, value_span)?;
 
                 // Extract an inlinable template before the mutable expression parse.
                 // The borrow from get_reference is released once the template is cloned.
@@ -753,7 +753,7 @@ pub fn parse_template_head(
                 // body local, so a pending reference here is a broken invariant rather than an
                 // absent name.
                 let receiver_value_mode = context
-                    .get_value_reference(&this_id, Some(token_stream.current_span()))?
+                    .get_reference(&this_id)
                     .map(|reference| {
                         let declaration = reference.ready_declaration().ok_or_else(|| {
                             InfrastructureFailure::internal(
@@ -1433,12 +1433,12 @@ fn parse_head_expression_with_resources_and_boundary(
 ///      name or defaulted before body completion, so the construction row owns the mode.
 fn head_reference_value_mode(
     context: &ScopeContext,
-    reference: &ValueDeclarationRef<'_>,
+    reference: &ScopeDeclarationRef<'_>,
 ) -> Result<ValueMode, InfrastructureFailure> {
     match reference {
-        ValueDeclarationRef::Local { declaration, .. } => Ok(declaration.value_mode.to_owned()),
-        ValueDeclarationRef::Shared(declaration) => Ok(declaration.value_mode.to_owned()),
-        ValueDeclarationRef::PendingNumeric { binding, .. } => {
+        ScopeDeclarationRef::Local { declaration, .. } => Ok(declaration.value_mode.to_owned()),
+        ScopeDeclarationRef::Shared(declaration) => Ok(declaration.value_mode.to_owned()),
+        ScopeDeclarationRef::PendingNumeric { binding, .. } => {
             context.pending_numeric_value_mode(*binding).ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,

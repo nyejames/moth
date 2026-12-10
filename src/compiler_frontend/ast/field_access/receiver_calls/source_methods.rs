@@ -22,7 +22,7 @@ use crate::compiler_frontend::ast::expressions::call_argument::{
     CallAccessMode, CallArgument, ParameterSlot,
 };
 use crate::compiler_frontend::ast::expressions::call_arguments::{
-    CallArgumentSyntax, ParsedCallArguments, parse_call_arguments_typed_with_expectations,
+    CallArgumentSyntax, ParsedCallArguments, parse_call_arguments_ready,
     parse_call_arguments_typed_with_numeric_retention,
 };
 use crate::compiler_frontend::ast::expressions::call_validation::{
@@ -320,14 +320,14 @@ pub(super) fn parse_source_receiver_method_target_call_typed(
             path_fork,
         )?
     } else {
-        ParsedCallArguments::Ready(parse_call_arguments_typed_with_expectations(
+        ParsedCallArguments::Ready(parse_call_arguments_ready(
             token_stream,
             scope_context,
             type_interner,
             expression_builder,
             const_values,
             string_table,
-            &initial_expectations,
+            Some(&initial_expectations),
             argument_syntax,
             path_fork,
         )?)

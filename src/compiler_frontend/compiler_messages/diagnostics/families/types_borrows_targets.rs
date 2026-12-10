@@ -19,15 +19,15 @@ use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
 };
 use crate::compiler_frontend::compiler_messages::render::{
     render_empty_collection_type_ambiguity, render_incompatible_choice_comparison,
-    render_invalid_const_access, render_invalid_mutable_access, render_invalid_route_output,
-    render_multiple_mutable_borrows, render_shared_mutable_conflict, render_type_mismatch,
-    render_unsupported_backend_feature, render_unsupported_external_function,
-    render_unsupported_operator_types, render_use_of_uninitialized_local,
+    render_invalid_const_access, render_invalid_mutable_access, render_multiple_mutable_borrows,
+    render_shared_mutable_conflict, render_type_mismatch, render_unsupported_backend_feature,
+    render_unsupported_external_function, render_unsupported_operator_types,
+    render_use_of_uninitialized_local,
 };
 use crate::compiler_frontend::compiler_messages::{
     BorrowAccessKind, DiagnosticOperator, DiagnosticPlace, DiagnosticSeverity,
     IncompatibleChoiceComparisonReason, InvalidConstAccessReason, InvalidMutableAccessReason,
-    InvalidRouteOutputReason, TypeMismatchContext, UnsupportedBackendFeatureReason,
+    TypeMismatchContext, UnsupportedBackendFeatureReason,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -122,14 +122,7 @@ unit_code! {
 }
 
 unit_code! {
-    impl InvalidRouteOutputReason {
-        NotChoiceOrGeneric = 1,
-    }
-}
-
-unit_code! {
     impl UnsupportedBackendFeatureReason {
-        ConstructorRoutes = 1,
         HashmapConstruction = 2,
         HashmapOperation = 3,
         RuntimeCasts = 4,
@@ -431,26 +424,6 @@ diagnostic_family! {
 }
 
 diagnostic_family! {
-    INVALID_ROUTE_OUTPUT {
-        internal: 2006,
-        stable: "MOTH-TYPE-0006",
-        category: DiagnosticCategory::Type,
-        severity: DiagnosticSeverity::Error,
-        title: "Invalid route output type",
-        facts: [
-            reason: UnitFact<InvalidRouteOutputReason>,
-            output: TypeFact,
-        ],
-        labels: [],
-        extra: None,
-        ctor: generated invalid_route_output,
-        reason_key: reason,
-        view: InvalidRouteOutputView,
-        render: render_invalid_route_output,
-    }
-}
-
-diagnostic_family! {
     UNSUPPORTED_EXTERNAL_FUNCTION {
         internal: 3058,
         stable: "MOTH-RULE-0058",
@@ -637,7 +610,6 @@ pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES:
     EMPTY_COLLECTION_TYPE_AMBIGUITY,
     UNSUPPORTED_OPERATOR_TYPES,
     INCOMPATIBLE_CHOICE_COMPARISON,
-    INVALID_ROUTE_OUTPUT,
     UNSUPPORTED_EXTERNAL_FUNCTION,
     UNSUPPORTED_BACKEND_FEATURE,
     BORROW_CONFLICT,

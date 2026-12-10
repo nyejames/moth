@@ -116,28 +116,6 @@ update |text String| -> Bool:
 ;
 ";
 
-/// A facade whose selected export takes a `Wire` parameter. The language accepts the contract,
-/// but the V1 host ABI cannot carry a binding identity.
-const WIRE_PARAMETER_FACADE_SOURCE: &str = "\
-$export
-update |value Wire of String| -> String:
-    return value
-;
-";
-
-/// A facade whose selected export takes a zero-input `Route` parameter.
-const ROUTE_PARAMETER_FACADE_SOURCE: &str = "\
-$export
-Message ::
-    Delete,
-;
-
-$export
-update |on_delete Route of Message| -> I32:
-    return 0
-;
-";
-
 /// A facade whose selected export takes a mutable parameter.
 const MUTABLE_PARAMETER_FACADE_SOURCE: &str = "\
 $export
@@ -599,6 +577,12 @@ fn a_selection_naming_an_unsupported_parameter_or_success_type_is_a_build_error(
         parameter_error.to_string().contains("take_point_export"),
         "{parameter_error}"
     );
+    assert!(
+        parameter_error
+            .to_string()
+            .contains("parameter 0 has a type the V1 host ABI cannot carry"),
+        "{parameter_error}"
+    );
 
     let success_builder = RequirementBuilder::new(
         definition(&[]),
@@ -610,37 +594,11 @@ fn a_selection_naming_an_unsupported_parameter_or_success_type_is_a_build_error(
         success_error.to_string().contains("make_point_export"),
         "{success_error}"
     );
-}
-
-#[test]
-fn an_export_with_a_wire_parameter_is_a_build_error() {
-    let builder =
-        RequirementBuilder::new(definition(&[]), selection(&[("update", "update_export")]));
-
-    let error =
-        build_error(builder.requirements(&[("@package.moth", WIRE_PARAMETER_FACADE_SOURCE)]));
-
     assert!(
-        error
+        success_error
             .to_string()
-            .contains("parameter 0 is a wire, which the V1 host ABI cannot carry"),
-        "{error}"
-    );
-}
-
-#[test]
-fn an_export_with_a_route_parameter_is_a_build_error() {
-    let builder =
-        RequirementBuilder::new(definition(&[]), selection(&[("update", "update_export")]));
-
-    let error =
-        build_error(builder.requirements(&[("@package.moth", ROUTE_PARAMETER_FACADE_SOURCE)]));
-
-    assert!(
-        error.to_string().contains(
-            "parameter 0 is a routing constructor parameter, which the V1 host ABI cannot carry"
-        ),
-        "{error}"
+            .contains("success value 0 has a type the V1 host ABI cannot carry"),
+        "{success_error}"
     );
 }
 

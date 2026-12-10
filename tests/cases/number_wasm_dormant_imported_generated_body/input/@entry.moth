@@ -1,0 +1,7 @@
+@helper render_generated_body
+
+unused_probe || -> String:
+    return render_generated_body(0, true)
+;
+
+~[: generated operation remains dormant]

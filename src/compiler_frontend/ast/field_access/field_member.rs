@@ -196,7 +196,7 @@ fn with_const_record_declaration<T>(
     match scope.get_reference(&name)? {
         ScopeDeclarationRef::Local { declaration, .. } => visit(&declaration),
         ScopeDeclarationRef::Shared(declaration) => visit(declaration),
-        ScopeDeclarationRef::PendingNumeric { .. } | ScopeDeclarationRef::RouteParameter(_) => None,
+        ScopeDeclarationRef::PendingNumeric { .. } => None,
     }
 }
 

@@ -21,7 +21,7 @@ use crate::compiler_frontend::ast::field_access::{
     parse_field_access_expression_with_receiver_access, parse_postfix_chain_expression,
     reference_expression_from_declaration, retain_pending_operand_member_access,
 };
-use crate::compiler_frontend::ast::module_ast::scope_context::ValueDeclarationRef;
+use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
 use crate::compiler_frontend::ast::numeric_construction::NumericBindingId;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -424,7 +424,7 @@ fn resolve_place_root<'a>(
     token_stream: &mut AstCursor,
     context: &'a ScopeContext,
     string_table: &mut StringTable,
-) -> Result<ValueDeclarationRef<'a>, ExpressionParseError> {
+) -> Result<ScopeDeclarationRef<'a>, ExpressionParseError> {
     let span = token_stream.current_span();
     let declaration = match token_stream.current_tag() {
         TokenTag::THIS => context.resolve_this_reference(string_table.intern("this"), span)?,

@@ -3884,7 +3884,6 @@ fn validator_rejects_choice_payload_type_containing_generic_parameter() {
     let field_name = string_table.intern("value");
 
     module.choices.push(HirChoice {
-        id: ChoiceId(9000),
         frontend_type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),
         variants: vec![HirChoiceVariant {
             name: string_table.intern("Some"),
@@ -4995,7 +4994,6 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                 [(items_field, collection_type)],
             );
             module.choices.push(HirChoice {
-                id: tree_choice,
                 frontend_type_id: tree_type,
                 variants: vec![
                     HirChoiceVariant {
@@ -5847,10 +5845,11 @@ fn hir_variant_construct_choice_wrong_field_type_rejected() {
 }
 
 #[test]
-fn hir_route_construct_with_input_missing_leading_capture_rejected() {
+fn hir_choice_construct_missing_payload_fields_rejected() {
     let mut path_fork = super::PathInternerFork::empty();
     let mut string_table = StringTable::new();
     let rename_name = string_table.intern("Rename");
+    let id_name = string_table.intern("id");
     let record_field = |name: &str,
                         type_id: TypeId,
                         path_fork: &mut super::PathInternerFork,
@@ -5924,19 +5923,32 @@ fn hir_route_construct_with_input_missing_leading_capture_rejected() {
     let region = module.blocks[entry_block_index].region;
     let choice_type = module.choices[0].frontend_type_id;
 
-    // One future input supplies only the trailing `value`, so `id` must be captured.
     let span = None;
+    let value_id = append_hir_expression(
+        &mut module,
+        HirExpressionKind::StringLiteral("item-1".to_owned()),
+        builtin_type_ids::STRING,
+        region,
+        ValueKind::Const,
+    );
     let fields = module
         .expressions
-        .append_variant_fields(&[], span)
-        .expect("empty capture range should fit the expression store");
+        .append_variant_fields(
+            &[HirVariantField {
+                name: Some(id_name),
+                value: value_id,
+            }],
+            span,
+        )
+        .expect("leading id field should fit the expression store");
     let expr_id = append_hir_expression(
         &mut module,
-        HirExpressionKind::RouteConstruct {
-            choice_id: ChoiceId(0),
+        HirExpressionKind::VariantConstruct {
+            carrier: HirVariantCarrier::Choice {
+                choice_id: ChoiceId(0),
+            },
             variant_index: 0,
             fields,
-            future_input: true,
         },
         choice_type,
         region,
@@ -5949,6 +5961,7 @@ fn hir_route_construct_with_input_missing_leading_capture_rejected() {
     };
     module.side_table.map_statement(span, &statement);
     module.side_table.map_value(span, expr_id);
+    module.side_table.map_value(span, value_id);
     module.blocks[entry_block_index].statements.push(statement);
 
     let error = validate_module_for_tests(
@@ -5957,11 +5970,13 @@ fn hir_route_construct_with_input_missing_leading_capture_rejected() {
         &type_environment,
         &ExternalPackageRegistry::new(),
     )
-    .expect_err("validator should reject a one-input route missing a leading capture");
+    .expect_err("validator should reject a choice constructor missing its trailing field");
     assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
     assert!(
-        error.message.contains("captures must fill"),
-        "expected the capture-count error, got: {}",
+        error
+            .message
+            .contains("VariantConstruct field count 1 does not match choice variant field count 2"),
+        "expected the payload field-count error, got: {}",
         error.message
     );
 }

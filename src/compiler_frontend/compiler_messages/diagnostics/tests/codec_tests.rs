@@ -1007,17 +1007,6 @@ fn invalid_trait_conformance_shapes_capture_only_their_type_words() {
             0,
         ),
         (
-            Shape::ParameterContractMismatch { parameter_index: 2 },
-            Shape::ParameterContractMismatch { parameter_index: 2 },
-            vec![target_name, requirement_name, trait_name],
-            InvalidTraitConformanceNames {
-                target_name,
-                reason_name: Some(requirement_name),
-                trait_name: Some(trait_name),
-            },
-            0,
-        ),
-        (
             Shape::ParameterTypeMismatch {
                 parameter_index: 3,
                 expected_type: TypeId(40),

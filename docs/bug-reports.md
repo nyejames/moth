@@ -6,6 +6,12 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Named runtime constructor operands may evaluate in field order
+
+- Found: static review of Wire/Route removal against `7bb3381051`. Not reproduced at runtime; the trace predates the removal.
+- Where: `lower_choice_expression` and `lower_struct_expression` in `src/compiler_frontend/hir/hir_expression.rs` iterate resolved field slots. AST construction retains each argument's authored ordinal, but these runtime lowerers do not read it.
+- Investigate: pass two observable helper calls to named fields in reverse declaration order. Assert the effect order and the values stored in each field separately. The construction reference requires source order, independent of slot routing. Verify both choices and field-only types before changing the shared runtime lowering.
+
 ### Scaffold prompts treat end of input as an answer
 
 - Found: read-only CLI scaffold review on `4c29a006`. Confirmed by source trace; no process-level test was run.

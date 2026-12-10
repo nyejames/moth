@@ -316,7 +316,7 @@ fn resolve_stored_constant_reference(
         let Some(name) = path_fork.component(path) else {
             return Ok(expression);
         };
-        context.get_value_reference(&name, span).ok().flatten()
+        context.get_reference(&name)
     } else {
         None
     };

@@ -350,7 +350,7 @@ fn validate_multi_bind_target_identifiers(
             .into());
         }
 
-        let existing = context.get_value_reference(&target.name, target.name_span)?;
+        let existing = context.get_reference(&target.name);
         if let Some(existing) = existing {
             if target.binding_mode.is_mutable() {
                 return Err(calls_data::invalid_multi_bind(
@@ -995,7 +995,7 @@ fn resolve_known_slot_types(
         }
 
         if let Some(existing) = context
-            .get_value_reference(&target_syntax.name, target_syntax.span)?
+            .get_reference(&target_syntax.name)
             .and_then(|reference| reference.ready_declaration().cloned())
         {
             known.push(Some(existing.type_id));
@@ -1039,8 +1039,7 @@ fn register_generic_slot_receivers(
                     .and_then(|reference| match reference {
                         ScopeDeclarationRef::Local { declaration, .. } => Some(declaration.type_id),
                         ScopeDeclarationRef::Shared(declaration) => Some(declaration.type_id),
-                        ScopeDeclarationRef::PendingNumeric { .. }
-                        | ScopeDeclarationRef::RouteParameter(_) => None,
+                        ScopeDeclarationRef::PendingNumeric { .. } => None,
                     }),
             };
         let Some(receiver) = receiver else {
@@ -1176,9 +1175,7 @@ fn resolve_multi_bind_targets(
         };
         let slot_type = rhs_type.or(explicit_type_id);
 
-        let Some(existing_reference) =
-            context.get_value_reference(&target_syntax.name, target_syntax.span)?
-        else {
+        let Some(existing_reference) = context.get_reference(&target_syntax.name) else {
             if let (Some(explicit_type_id), Some(rhs_type)) = (explicit_type_id, rhs_type)
                 && explicit_type_id != rhs_type
             {

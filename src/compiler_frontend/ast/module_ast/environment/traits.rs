@@ -40,7 +40,6 @@ use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnContractSyntax, FunctionReturnSyntax, FunctionSignatureSyntax, ReturnSlotSyntax,
     SignatureMemberSyntax,
 };
-use crate::compiler_frontend::declaration_syntax::type_syntax::ParsedParameterContractSyntax;
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::source::SourceSpan;
@@ -493,7 +492,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 parameter.value_mode,
                 parameter.type_id,
                 parameter.binding_span,
-                parameter.contract,
             ));
         }
 
@@ -766,15 +764,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     ) -> Result<(), ExpressionParseError> {
         for requirement in requirements {
             for parameter in &requirement.parameters {
-                for type_id in parameter.semantic_type_ids() {
-                    self.validate_public_trait_type(
-                        trait_name,
-                        type_id,
-                        public_root_file,
-                        parameter.span,
-                        trait_environment,
-                    )?;
-                }
+                self.validate_public_trait_type(
+                    trait_name,
+                    parameter.type_id,
+                    public_root_file,
+                    parameter.span,
+                    trait_environment,
+                )?;
             }
 
             if let Some(returns) = requirement.return_contract.ordinary() {
@@ -882,12 +878,6 @@ fn signature_member_with_trait_this(
 ) -> SignatureMemberSyntax {
     let mut member = member.clone();
     member.type_annotation = parsed_type_with_trait_this(&member.type_annotation, this_name);
-    if let ParsedParameterContractSyntax::Route {
-        input: Some(input), ..
-    } = &mut member.contract
-    {
-        *input = parsed_type_with_trait_this(input, this_name);
-    }
     member
 }
 

@@ -144,7 +144,6 @@ pub(super) fn parse_struct_constructor_expression(
                 diagnostic_name,
                 template: GenericNominalTemplate::StructFields(&constructor_field_views),
                 span: constructor_span,
-                route_input_evidence: None,
             },
             context,
             type_interner.environment(),
@@ -363,9 +362,7 @@ fn finish_struct_instance(
                 if let ExpressionOperationView::Reference(path) = view.operation() {
                     path_fork
                         .component(path)
-                        .map(|name| context.get_value_reference(&name, view.span()))
-                        .transpose()?
-                        .flatten()
+                        .and_then(|name| context.get_reference(&name))
                         .and_then(|reference| {
                             reference.ready_declaration().map(|declaration| {
                                 context.is_unresolved_constant_placeholder(declaration)
@@ -506,7 +503,6 @@ pub(crate) fn complete_generic_struct_instance(
                 diagnostic_name,
                 template: GenericNominalTemplate::StructFields(template_fields),
                 span: constructor_span,
-                route_input_evidence: None,
             },
             constructor_fields: Some(template_fields),
             raw_args: Some(&arguments),

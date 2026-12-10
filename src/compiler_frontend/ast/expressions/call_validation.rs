@@ -22,7 +22,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_da
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets;
 use rustc_hash::FxHashMap;
 
-use crate::compiler_frontend::ast::statements::functions::{FunctionParameter, ParameterContract};
+use crate::compiler_frontend::ast::statements::functions::FunctionParameter;
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::{
@@ -284,7 +284,6 @@ pub(crate) struct ParameterExpectation {
     pub expected_type: ExpectedParameterType,
     pub access_mode: ExpectedAccessMode,
     pub default_value: Option<ParameterDefault>,
-    pub contract: ParameterContract,
 }
 
 enum CallTypeValidation<'a> {
@@ -326,7 +325,6 @@ pub(crate) fn expectations_from_user_parameters(
                 ExpectedAccessMode::Shared
             },
             default_value: parameter.default.map(ParameterDefault::Folded),
-            contract: parameter.contract,
         })
         .collect()
 }
@@ -376,7 +374,6 @@ fn parameter_expectation_from_external(
             ExternalAccessKind::Mutable => ExpectedAccessMode::Mutable,
         },
         default_value: None,
-        contract: ParameterContract::Value,
     }
 }
 
@@ -435,7 +432,6 @@ fn parameter_expectation_from_constructor_field(
         expected_type: ExpectedParameterType::Known(type_id),
         access_mode: ExpectedAccessMode::Shared,
         default_value: field.default_value,
-        contract: ParameterContract::Value,
     }
 }
 
@@ -725,20 +721,15 @@ fn resolve_call_arguments_with_type_policy(
             }
         };
 
-        let types_match = match (&mut type_validation, expectation.contract) {
-            (CallTypeValidation::Validate(_), ParameterContract::Wire) => {
-                actual_type_id == expected_type_id
-            }
-            (CallTypeValidation::Validate(compatibility_cache), _) => {
-                is_call_argument_type_compatible(
-                    expected_type_id,
-                    actual_type_id,
-                    passing_mode,
-                    type_environment,
-                    compatibility_cache,
-                )
-            }
-            (CallTypeValidation::Skip, _) => true,
+        let types_match = match &mut type_validation {
+            CallTypeValidation::Validate(compatibility_cache) => is_call_argument_type_compatible(
+                expected_type_id,
+                actual_type_id,
+                passing_mode,
+                type_environment,
+                compatibility_cache,
+            ),
+            CallTypeValidation::Skip => true,
         };
         if !types_match {
             let mismatch_context = match diagnostics.kind {

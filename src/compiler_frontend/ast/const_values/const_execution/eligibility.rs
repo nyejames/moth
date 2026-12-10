@@ -66,9 +66,6 @@ pub(crate) fn classify_const_expression(
         ExpressionOperationView::MapBuiltin { .. } => {
             ConstExpressionSafety::Unsupported("map operation")
         }
-        ExpressionOperationView::RouteConstruct { .. } => {
-            ConstExpressionSafety::Unsupported("constructor route")
-        }
         ExpressionOperationView::PropagateOption { .. } => {
             ConstExpressionSafety::Unsupported("option propagation")
         }

@@ -82,7 +82,7 @@ pub(crate) fn fold_collection_capacity_with_failure_kind(
             let declaration = match local_binding {
                 Some(path) => scope_context.bound_module_declaration(path),
                 None => {
-                    declaration_ref = scope_context.get_value_reference(name, span)?;
+                    declaration_ref = scope_context.get_reference(name);
                     declaration_ref
                         .as_ref()
                         .and_then(|reference| reference.ready_declaration())
