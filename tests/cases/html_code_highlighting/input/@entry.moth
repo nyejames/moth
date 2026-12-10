@@ -5,15 +5,15 @@
 [$md:
     [codeblock, $code "moth":
         -- trait declaration
-        DISPLAY_TEXT must {
-            display |This| -> String
+        DISPLAY_TEXT = {
+            display {This -> [Char]}
         }
 
         -- nominal types
-        Label = |
-            text String,
+        Label = (
+            text [Char],
             count I32,
-        |
+        )
 
         -- conformances
         Label must DISPLAY_TEXT
@@ -21,11 +21,15 @@
         Color must not FROZEN
 
         -- functions, calls and methods
-        render |title String| -> String {
+        render {
+            title [Char] -> [Char]
+        :
             return title
         }
 
-        render_page |value Label| -> String {
+        render_page {
+            value Label -> [Char]
+        :
             return value.display()
         }
 
@@ -38,12 +42,14 @@
         ~total //= 1_000
         ~total += 5
         ratio #= 1.5e-6
-        loop 1 to & 10 by 2 |index| {}
+        loop 1 through 10 by 2 |index| {}
         TypeName::Variant
 
         -- match arms and ordinary identifiers
-        checked |score I32| -> I32 {
-            return if score is {
+        checked {
+            score I32 -> I32
+        :
+            return if score {
                 case < 0: then 0
                 else: then score
             }
@@ -53,21 +59,32 @@
         async = yield
 
         -- callback signature and closure argument
-        apply |title String, format_label |text String| -> String| -> String {
+        apply {
+            title [Char], format_label {text [Char] -> [Char]} -> [Char]
+        :
             return format_label(text = title)
         }
 
-        caption = apply("Build", |label| => [label, "!"])
+        caption = apply("Build", {label: return [..label:!]})
 
         -- channel endpoint and send operator
-        announce |writer ChannelWriter of String| -> Error! {
+        announce {
+            writer ChannelWriter of [Char] -> Error!
+        :
             "ready" >> writer
+        }
+
+        select {
+            case incoming = << reader:
+                handle(incoming)
+            else:
+                io.line("nothing ready")
         }
 
         group_value = 1
         into_value = 2
 
-        -- ALL_CAPS constants stay plain outside contract context
+        -- invalid uppercase constants stay outside contract context
         PI #= 3.14159
         TAU #= 6.28318
         E #= 2.71828
@@ -82,11 +99,19 @@
         loop get_items() |item| {}
 
         -- generic function declarations
-        identity type A |value A| -> A { return value }
-        render type Item is DISPLAY_TEXT |item Item| -> String { return item.display() }
+        identity type A {
+            value A -> A
+        :
+            return value
+        }
+        render type Item is DISPLAY_TEXT {
+            item Item -> [Char]
+        :
+            return item.display()
+        }
 
         -- contract names follow the compiler uppercase policy
-        A must {}
+        A = {}
         Label must TRAIT2
 
         -- conformance lists continue after a comma across newlines
@@ -101,14 +126,23 @@
         io = "plain variable"
         error_message #= Error("failed")
         return! value
-        casted_text String = cast 'x'
+        String = (text [Char])
+        casted_text [Char] = cast 'x'
 
         -- final placement, decimal scales and error markers
         parsed ParsedPost into scratch = parse_post(post)!
         price Dec2 = 19.99
         legacy Dec01 = 1
-        load |path String| -> String, Error! { return path }
-        fatal |message String| -> ! { assert(false, message) }
+        load {
+            path [Char] -> [Char], Error!
+        :
+            return path
+        }
+        fatal {
+            message [Char] -> !
+        :
+            assert(false, message)
+        }
         note = "return! into Dec2" -- cast into Dec2
 
         -- template bodies are authored text around interpolations

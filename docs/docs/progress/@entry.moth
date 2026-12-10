@@ -20,7 +20,7 @@ listed = sync_navigation(sidebar_id)!
     compiler, build-system and backend design. Package APIs and project-builder-specific behaviour
     are tracked separately in @./packages-and-builders (Packages and Builders Progress).
 
-    The language reference uses the accepted syntax, including Custom Types, braced callable heads and pipe-based field captures. The compiler and standalone MON reader on this branch still use the preceding grammar. Rows marked implemented describe capabilities on that compiler. The coordinated syntax and Custom Types cutover is pending and follows the integrated const and borrow foundations when this branch becomes primary. The reopened bracket composition design must also be settled before cutover. Accepted changes to trait declarations, inclusive ranges, runtime record construction and the source `$runtime` fragment directive remain design-only until that migration.
+    The language reference uses the accepted syntax, including Custom Types, braced callable heads and pipe-based field captures. The compiler and standalone MON reader on this branch still use the preceding grammar. Rows marked implemented describe capabilities on that compiler. The coordinated syntax and Custom Types cutover is pending and follows the integrated const and borrow foundations when this branch becomes primary. The accepted trait declarations, `through` ranges, receiver-directed runtime records, `$runtime` fragment directive and shared reservation of `select` await that migration.
 
     Accepted deferred surfaces may appear here. Open design questions and outside-scope
     mechanisms do not. Permanent language exclusions live in @../design-scope (Design scope).
@@ -239,7 +239,7 @@ listed = sync_navigation(sidebar_id)!
             [: HTML / JS]
             [: Main Alpha surface. Supported shapes include const and runtime templates, symbol-named slots with per-occurrence compile-time defaults, [$html:<code>$in name</code>] inserts, [$html:<code>$before</code>] / [$html:<code>$after</code>] / [$html:<code>$fresh</code>] routing, presence-only [$html:<code>$supplied</code>] guards that share a head only with a formatter, [$html:<code>$md</code>], [$html:<code>$code</code>], [$html:<code>$raw</code>], [$html:<code>$html</code>], [$html:<code>$css</code>] and [$html:<code>$escape_html</code>] formatters owned by the frontend and available under every builder, single-arm template Bool and option-present inclusion, template loops, runtime slot applications, dependency namespace member access in template heads and const expansion guards. Template [$html:<code>&#91;else&#93;</code>], [$html:<code>&#91;else if ...&#93;</code>], [$html:<code>&#91;break&#93;</code>] and [$html:<code>&#91;continue&#93;</code>] are removed and rejected by the ordinary grammar. Removed [$html:<code>$slot(...)</code>], [$html:<code>$insert(...)</code>] and [$html:<code>$children(...)</code>] forms have no alias. The call spellings [$html:<code>$code(...)</code>] and [$html:<code>$css(...)</code>], and the [$html:<code>$before =</code>] / [$html:<code>$after =</code>] assignment spellings, are rejected in favour of one bare operand. False or absent conditions and zero-output loops suppress dependent wrappers. Structural output remains distinct from emitted empty strings, and slot replay preserves authored whitespace. Static [$html:<code>$md</code>] headings and implicit [$html:<code>$md</code>] in [$html:<code>.mtf</code>] files use explicit [$html:<code>@#id</code>] section markers for fragment IDs, and plain [$html:<code>.md</code>] files keep their separate renderer without section markers. Post-TIR performance follow-ups remain accepted deferred implementation tracked below and in the roadmap. [$html:<code>$code "moth"</code>] uses compiler-owned word classes with presentation adjustments for accepted syntax, lexical token roles and shared code presentation classes, and performs no semantic symbol resolution. Former dollar binding/parameter forms and [$html:<code>$(source)</code>] interpolation receive [$html:<code>MOTH-SYNTAX-0007</code>] at the dollar marker, with lexer and source-case coverage. Recognised template directives remain supported in the current compiler. The
 `$doc` and `$todo` are source annotations and `$note` is the only discarded
-template comment, valid only as a template-body child. Presentation roles include [$html:<code>case</code>], [$html:<code>into</code>], channel type heads and canonical [$html:<code>Dec</code>] scale names. The highlighter treats bare [$html:<code>async</code>], [$html:<code>yield</code>] and [$html:<code>checked</code>] as ordinary words and leaves semicolons plain. The Alpha compiler accepts [$html:<code>yield</code>] as an identifier but still reserves [$html:<code>async</code>] and [$html:<code>checked</code>]. A shared error role marks Moth [$html:<code>!</code>] alongside JS/TS [$html:<code>throw</code>]/[$html:<code>catch</code>] and Python [$html:<code>raise</code>]/[$html:<code>except</code>]. Template bodies stay plain authored text around highlighted heads and interpolations.]
+template comment, valid only as a template-body child. Presentation roles preview braced callable declarations, trait assignment, [$html:<code>..</code>] head spread, [$html:<code>case</code>], [$html:<code>into</code>], [$html:<code>through</code>], [$html:<code>select</code>], channel type heads and canonical [$html:<code>Dec</code>] scale names. The highlighter presents [$html:<code>String</code>] as an ordinary nominal name. It treats bare [$html:<code>async</code>], [$html:<code>yield</code>] and [$html:<code>checked</code>] as ordinary words and leaves semicolons plain. The Alpha compiler accepts [$html:<code>yield</code>] as an identifier but still reserves [$html:<code>async</code>] and [$html:<code>checked</code>]. A shared error role marks Moth [$html:<code>!</code>] alongside JS/TS [$html:<code>throw</code>]/[$html:<code>catch</code>] and Python [$html:<code>raise</code>]/[$html:<code>except</code>]. Template bodies stay plain authored text around highlighted heads and interpolations.]
         ]
 
         [data:
@@ -280,6 +280,14 @@ template comment, valid only as a template-body child. Presentation roles includ
             [$md: Broad literal, choice, payload-capture, relational, guard, exhaustiveness, warning and value-if coverage. Parser tests cover an exhaustive inner match closing before the next outer arm and reject a stray delimiter in an incomplete match. @https://github.com/nyejames/moth/tree/main/tests/cases/match_optional_u8_literal_pattern_success (match_optional_u8_literal_pattern_success) covers exact optional numeric payload patterns. Fixed-width and Byte typing fixtures cover range and category diagnostics.]
             [: Frontend / HIR / JS / HTML]
             [: Literal patterns, choice variants, payload extraction, relational patterns, guards and fallback arms work on HTML-JS. Option captures and declared choice payload captures remain valid, while general bare-name captures and String relational subjects receive diagnostics. Closed receivers support inline and block single-predicate value matches. Full relational overlap analysis and nested choice payload patterns remain deferred. Fixed numeric scalar patterns do not grant HTML-Wasm aggregate support.]
+        ]
+
+        [data:
+            [: Unified text and bracket construction]
+            [: Deferred]
+            [: None for the coordinated cutover]
+            [: Frontend / MON / backends]
+            [$md: The accepted design uses [$html:<code>&#91;Char&#93;</code>] for text. Ordinary head items each add one element. Explicit `..` contributes members. Body children and slots compose by their receiving type. Empty bodies need a structural purpose. Alpha retains its separate `String` type, template rules and codec.]
         ]
 
         [data:
@@ -495,7 +503,7 @@ template comment, valid only as a template-body child. Presentation roles includ
             [: Deferred]
             [: None]
             [: Async / lifetime planning / full-control backends]
-            [$md: Accepted V1 semantics, no compiler or runtime implementation. Directional `Channel()` results, symbolic dispatch/send/receive, function-owned join/cancellation, inferred suspension, bounded buffering, logical closure, selection and host-integrated HTML-JS. Readiness source syntax is undecided and parser work is blocked until approval. Mandatory memory safety foundations precede runtime delivery. The later full Wasm backend must implement the common validated execution and memory handoff. See @../async (Channels).]
+            [$md: Accepted V1 semantics, no compiler or runtime implementation. Directional `Channel()` results, symbolic dispatch/send/receive, function-owned join/cancellation, inferred suspension, bounded buffering, logical closure, selection and host-integrated HTML-JS. The accepted `select` statement offers sends and receives with an optional nonblocking fallback. Mandatory memory safety foundations precede runtime delivery. The later full Wasm backend must implement the common validated execution and memory handoff. See @../async (Channels).]
         ]
 
         [data:
@@ -649,14 +657,6 @@ See @../directives (Directives).]
             [: None]
             [: Frontend / build system]
             [: [$html:<code>$test</code>] is a later non-page purpose after currently queued work. No runner, command or lifecycle is defined. Entry eligibility is owned by the [$html:<code>@entry.moth</code>] root role.]
-        ]
-
-        [data:
-            [: Channel operations and the proposed proof-budget directive]
-            [: Deferred]
-            [: None]
-            [: Frontend]
-            [: Channels V1 specifies invocation-owned tasks and channel readiness semantics. The runtime is deferred and readiness source parsing is blocked pending design approval. The separate proof-budget directive remains a research proposal.]
         ]
 
         [data:

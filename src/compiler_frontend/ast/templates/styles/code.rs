@@ -44,7 +44,7 @@ pub(crate) use language_profiles::CodeLanguage;
 #[cfg(test)]
 pub(crate) use language_profiles::LANGUAGE_ALIASES;
 use language_profiles::classify_non_moth_word;
-use moth_scanner::{ContractState, DependencyHighlightState, PipeGroup, TemplateFrame};
+use moth_scanner::{ContractState, DependencyHighlightState, TemplateFrame};
 
 /// One language-neutral presentation role shared by every code language profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,9 +209,6 @@ struct CodeScanner<'source> {
     contract_state: ContractState,
     generic_declaration: bool,
     moth_delimiter_depth: usize,
-    loop_header_depth: Option<usize>,
-    pipe_groups: Vec<PipeGroup>,
-    callback_pipe_start: Option<usize>,
     css_brace_depth: usize,
     expected_word_role: Option<ExpectedWordRole>,
     dependency_state: DependencyHighlightState,
@@ -229,9 +226,6 @@ impl<'source> CodeScanner<'source> {
             contract_state: ContractState::None,
             generic_declaration: false,
             moth_delimiter_depth: 0,
-            loop_header_depth: None,
-            pipe_groups: Vec::new(),
-            callback_pipe_start: None,
             css_brace_depth: 0,
             expected_word_role: None,
             dependency_state: DependencyHighlightState::None,
@@ -359,7 +353,6 @@ impl<'source> CodeScanner<'source> {
 
                 if self.language == CodeLanguage::Moth {
                     if byte == b'|' {
-                        self.update_moth_pipe_groups();
                         self.scan_delimiter(output);
                         return;
                     }
@@ -704,9 +697,6 @@ impl<'source> CodeScanner<'source> {
         }
 
         if self.language == CodeLanguage::Moth {
-            if matches!(self.bytes[self.index], b'|' | b':' | b'{') {
-                self.end_loop_header_at_top_level();
-            }
             self.update_moth_delimiter_depth();
             self.update_template_frames();
             self.reset_declaration_context();

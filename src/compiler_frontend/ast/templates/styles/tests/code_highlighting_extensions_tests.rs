@@ -115,11 +115,11 @@ fn final_moth_directives_channels_and_numeric_families_keep_their_roles() {
 #[test]
 fn moth_callback_signatures_keep_nested_parameters_and_defaults_plain() {
     for source in [
-        "render |label String = [:Text], handler |text String = fallback| -> String, done ||| {}",
-        "render |owner ~Editor, handler |text String| into owner| {}",
-        "Editor = | on_edit |model ~Draft, text String = fallback|, on_save || |\nrender || {}",
-        "render |handler | -- callback inputs\n text String = fallback|, done ||| {}",
-        "render |handler -- signature\n |text String = fallback|, done | -- no inputs\n || {}",
+        "render {label [Char] = [:Text], handler {text [Char] = fallback -> [Char]}, done {}: }",
+        "render {owner ~Editor, handler {text [Char]} into owner: }",
+        "Editor = (on_edit {model ~Draft, text [Char] = fallback}, on_save {})\nrender {: }",
+        "render {handler { -- callback inputs\n text [Char] = fallback}, done {}: }",
+        "render {\n    handler -- signature\n    {text [Char] = fallback}, done { -- no inputs\n    }\n: }",
     ] {
         let highlighted = highlight_code_html(source, CodeLanguage::Moth);
         assert!(highlighted.contains("<span class='moth-code-function'>render</span>"));
@@ -128,22 +128,22 @@ fn moth_callback_signatures_keep_nested_parameters_and_defaults_plain() {
             1,
             "only the function declaration takes a function role: {highlighted}"
         );
-        assert!(highlighted.contains("<span class='moth-code-type'>String</span>"));
+        assert!(highlighted.contains("<span class='moth-code-type'>Char</span>"));
     }
 }
 
 #[test]
 fn moth_closure_literals_and_captures_leave_following_declarations_intact() {
     for source in [
-        "label(\"Save\", |caption| => [prefix, caption])",
-        "twice(|| => increment(~count))",
+        "label(\"Save\", {caption: return [..prefix, ..caption]})",
+        "twice({: increment(~count) })",
         "if maybe is |value| then value else fallback",
-        "if maybe is {\ncase |value| if ready: show(value)\ncase none: skip()\n}",
+        "if maybe {\ncase |value| if ready: show(value)\ncase none: skip()\n}",
         "read() catch |error| { then error.message }",
         "[loop names |name|: [:Hello, [name]]]",
     ] {
         let highlighted = highlight_code_html(
-            &format!("{source}\nrender |text String| {{}}"),
+            &format!("{source}\nrender {{text [Char]: }}"),
             CodeLanguage::Moth,
         );
         assert!(highlighted.contains("<span class='moth-code-function'>render</span>"));
@@ -159,23 +159,29 @@ fn moth_closure_literals_and_captures_leave_following_declarations_intact() {
 #[test]
 fn moth_bracket_construction_highlights_heads_and_keeps_raw_bodies_plain() {
     let highlighted = highlight_code_html(
-        "labels [String] = [[:case; [name]], [:else: [other]]]\n\
+        "labels [[Char]] = [[:case; [name]], [:else: [other]]]\n\
          fixed [3 I32] = [1, 2]\n\
-         scores [String = I32] = [\"Priya\" = 10]\n\
-         empty [String = I32] = [=]\n\
+         scores [[Char] = I32] = [\"Priya\" = 10]\n\
+         empty [[Char] = I32] = [=]\n\
+         text [Char] = [..first, ..second: ..plain]\n\
          status Status = ::Ready",
         CodeLanguage::Moth,
     );
     assert!(highlighted.contains("<span class='moth-code-delimiter'>:</span>case; "));
     assert!(highlighted.contains("<span class='moth-code-delimiter'>:</span>else: "));
     assert!(!highlighted.contains("moth-code-keyword"));
-    for name in ["String", "I32"] {
+    for name in ["Char", "I32"] {
         assert!(highlighted.contains(&format!("<span class='moth-code-type'>{name}</span>")));
     }
     assert!(highlighted.contains(
         "<span class='moth-code-delimiter'>[</span><span class='moth-code-operator'>=</span><span class='moth-code-delimiter'>]</span>"
     ));
     assert!(highlighted.contains("<span class='moth-code-operator'>::</span>"));
+    assert_eq!(
+        highlighted.matches("moth-code-operator'>..</span>").count(),
+        2
+    );
+    assert!(highlighted.contains(" ..plain"));
     assert!(highlighted.contains("<span class='moth-code-string'>&quot;Priya&quot;</span>"));
 }
 

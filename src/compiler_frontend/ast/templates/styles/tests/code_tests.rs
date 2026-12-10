@@ -212,11 +212,13 @@ fn code_formatter_wraps_an_opaque_only_body() {
 #[test]
 fn moth_highlighter_uses_final_syntax_word_roles() {
     let highlighted = highlight_code_html(
-        "if case into import return assert is not and or Int Uint Float I8 I16 I32 I64 U8 U16 U32 U64 Byte F16 F32 F64 Dec Dec0 Dec1 Dec256 Bool String Char None True False async yield checked block group region",
+        "if case into select through import return assert is not and or Int Uint Float I8 I16 I32 I64 U8 U16 U32 U64 Byte F16 F32 F64 Dec Dec0 Dec1 Dec256 Bool String Char None True False async yield checked block group region",
         CodeLanguage::Moth,
     );
 
-    for word in ["if", "case", "into", "return", "assert"] {
+    for word in [
+        "if", "case", "into", "select", "through", "return", "assert",
+    ] {
         assert!(
             highlighted.contains(&format!("<span class='moth-code-keyword'>{word}</span>")),
             "expected keyword span for {word:?} in: {highlighted}"
@@ -242,7 +244,7 @@ fn moth_highlighter_uses_final_syntax_word_roles() {
 
     for word in [
         "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "Byte", "F16", "F32", "F64", "Dec",
-        "Dec0", "Dec1", "Dec256", "Bool", "String", "Char", "None", "True", "False",
+        "Dec0", "Dec1", "Dec256", "Bool", "Char", "None", "True", "False",
     ] {
         assert!(
             highlighted.contains(&format!("<span class='moth-code-type'>{word}</span>")),
@@ -250,7 +252,7 @@ fn moth_highlighter_uses_final_syntax_word_roles() {
         );
     }
 
-    for word in ["Int", "Uint", "Float"] {
+    for word in ["Int", "Uint", "Float", "String"] {
         assert!(
             !highlighted.contains(&format!("<span class='moth-code-type'>{word}</span>")),
             "removed builtin {word} must not keep a type role: {highlighted}"
@@ -292,12 +294,12 @@ fn moth_highlighter_wraps_literals_and_keeps_non_keywords_plain() {
 #[test]
 fn moth_multi_character_operators_and_binding_markers_use_one_span() {
     let highlighted = highlight_code_html(
-        "a //= b += c -= d *= e /= f %= g ^= h #= i ~= j -> k :: l => n << o >> p <= q >= r // s",
+        "a //= b += c -= d *= e /= f %= g ^= h #= i ~= j -> k :: [..n] << o >> p <= q >= r // s",
         CodeLanguage::Moth,
     );
 
     for operator in [
-        "//=", "+=", "-=", "*=", "/=", "%=", "^=", "#=", "~=", "::", "//",
+        "//=", "+=", "-=", "*=", "/=", "%=", "^=", "#=", "~=", "::", "//", "..",
     ] {
         assert!(
             highlighted.contains(&format!(
@@ -309,7 +311,6 @@ fn moth_multi_character_operators_and_binding_markers_use_one_span() {
 
     for (operator, escaped) in [
         ("->", "-&gt;"),
-        ("=>", "=&gt;"),
         ("<<", "&lt;&lt;"),
         (">>", "&gt;&gt;"),
         ("<=", "&lt;="),
@@ -349,7 +350,7 @@ fn moth_operator_fallbacks_keep_single_char_spans() {
     }
     assert!(highlighted.contains("<span class='moth-code-error'>!</span>"));
 
-    for (operator, escaped) in [("<", "&lt;"), (">", "&gt;"), ("&", "&amp;")] {
+    for (operator, escaped) in [("<", "&lt;"), (">", "&gt;")] {
         assert!(
             highlighted.contains(&format!(
                 "<span class='moth-code-operator'>{escaped}</span>"
@@ -378,12 +379,7 @@ fn moth_scanner_does_not_invent_equality_or_logical_operators() {
     );
 
     let logical_and = highlight_code_html("a && b", CodeLanguage::Moth);
-    assert!(
-        logical_and.contains(
-            "<span class='moth-code-operator'>&amp;</span><span class='moth-code-operator'>&amp;</span>"
-        ),
-        "&& must stay two '&' operator spans, got: {logical_and}"
-    );
+    assert_eq!(logical_and, "a &amp;&amp; b");
 
     let logical_or = highlight_code_html("a || b", CodeLanguage::Moth);
     assert!(
@@ -399,7 +395,7 @@ fn moth_scanner_does_not_invent_equality_or_logical_operators() {
 fn moth_punctuation_forms_word_boundaries() {
     assert_eq!(
         highlight_code_html("String,", CodeLanguage::Moth),
-        "<span class='moth-code-type'>String</span>,"
+        "<span class='moth-code-nominal'>String</span>,"
     );
 
     assert_eq!(
@@ -571,9 +567,10 @@ fn moth_highlighter_marks_error_and_io_namespace_as_types() {
 #[test]
 fn moth_highlighter_marks_functions_declarations_calls_and_methods() {
     for source in [
-        "render |title String| -> String { return title }",
-        "render #|title String| -> String { return title }",
-        "render #|| -> String { return \"title\" }",
+        "render {\n    title [Char] -> [Char]\n:\n    return title\n}",
+        "    render #{title [Char] -> [Char]: return title}",
+        "render #{-> [Char]: return \"title\"}",
+        "render {: io.line(\"title\") }",
     ] {
         let declaration = highlight_code_html(source, CodeLanguage::Moth);
         assert!(
@@ -603,7 +600,7 @@ fn moth_highlighter_marks_functions_declarations_calls_and_methods() {
 
 #[test]
 fn moth_highlighter_marks_contracts_with_bounded_context() {
-    let declaration = highlight_code_html("DISPLAY_TEXT must:", CodeLanguage::Moth);
+    let declaration = highlight_code_html("DISPLAY_TEXT = {}", CodeLanguage::Moth);
     assert!(
         declaration.contains("<span class='moth-code-contract'>DISPLAY_TEXT</span>"),
         "trait declaration name must be a contract, got: {declaration}"
@@ -890,8 +887,8 @@ fn highlighted_output_preserves_every_source_byte_exactly_once() {
         "return! cast! value",
         "record Dec2 into scratch = cast value",
         "case |value| if ready: return value;",
-        "render |label String = [:Text], callback |text String = fallback| -> String| {}",
-        "items [String] = [loop names |name|: [[:Hello, [name]]]]",
+        "render {label [Char] = [:Text], callback {text [Char] = fallback -> [Char]}: }",
+        "items [[Char]] = [loop names |name|: [[:Hello, [name]]]]",
         "Label must DISPLAY_TEXT",
         "value 42\n-- note",
     ];
@@ -1299,30 +1296,23 @@ int main(void) { return 0; }"#,
 }
 
 #[test]
-fn moth_pipe_groups_keep_captures_and_parameters_plain() {
-    let declaration = highlight_code_html("render |value|", CodeLanguage::Moth);
-    assert_eq!(
-        declaration,
-        "<span class='moth-code-function'>render</span> <span class='moth-code-delimiter'>|</span>value<span class='moth-code-delimiter'>|</span>",
-        "only the declaration name before a pipe group is a function, got: {declaration}"
-    );
+fn moth_control_subjects_and_captures_stay_plain() {
+    for source in [
+        "if ready {}",
+        "loop running {}",
+        "if score {\n    case 1: run()\n}",
+    ] {
+        let highlighted = highlight_code_html(source, CodeLanguage::Moth);
+        for name in ["ready", "running", "score"] {
+            assert!(!highlighted.contains(&format!("moth-code-function'>{name}</span>")));
+        }
+    }
 
     let capture = highlight_code_html("if option is |value|", CodeLanguage::Moth);
     assert_eq!(
         capture,
         "<span class='moth-code-keyword'>if</span> option <span class='moth-code-operator'>is</span> <span class='moth-code-delimiter'>|</span>value<span class='moth-code-delimiter'>|</span>",
         "captured value must stay plain inside pipes, got: {capture}"
-    );
-
-    let parameters = highlight_code_html("render |title, count| -> String:", CodeLanguage::Moth);
-    assert!(
-        parameters.contains("<span class='moth-code-function'>render</span>"),
-        "declaration name must stay a function, got: {parameters}"
-    );
-    assert!(
-        !parameters.contains("<span class='moth-code-function'>title</span>")
-            && !parameters.contains("<span class='moth-code-function'>count</span>"),
-        "untyped parameters inside pipes must stay plain, got: {parameters}"
     );
 }
 
@@ -1335,7 +1325,7 @@ fn moth_generic_bounds_are_contracts_only_in_generic_declarations() {
     );
 
     let generic = highlight_code_html(
-        "render type Item is DISPLAY_TEXT |value A|",
+        "render type Item is DISPLAY_TEXT {value A: }",
         CodeLanguage::Moth,
     );
     assert!(
@@ -1426,24 +1416,23 @@ fn moth_loop_sources_are_not_function_declarations() {
         "a projected call result followed by a projection must keep the final source plain, got: {projected_call}"
     );
 
-    // The header state must end at `:` so a later declaration is unaffected.
-    let following = highlight_code_html("loop items |item|:\nrender |value|", CodeLanguage::Moth);
-    assert!(
-        following.contains("<span class='moth-code-function'>render</span>"),
-        "loop header state must reset at the colon, got: {following}"
-    );
+    let following = highlight_code_html("loop items |item| {}\nrender {: }", CodeLanguage::Moth);
+    assert!(following.contains("<span class='moth-code-function'>render</span>"));
 }
 
 #[test]
 fn moth_generic_function_owners_are_functions() {
-    let free = highlight_code_html("identity type A |value A| -> A:", CodeLanguage::Moth);
+    let free = highlight_code_html(
+        "identity type A {value A -> A: return value}",
+        CodeLanguage::Moth,
+    );
     assert!(
         free.contains("<span class='moth-code-function'>identity</span>"),
         "generic free-function owner must be a function, got: {free}"
     );
 
     let method = highlight_code_html(
-        "render type Item is DISPLAY_TEXT |item Item| -> String:",
+        "render type Item is DISPLAY_TEXT {item Item -> [Char]: return item.display()}",
         CodeLanguage::Moth,
     );
     assert!(
@@ -1458,7 +1447,7 @@ fn moth_generic_function_owners_are_functions() {
 
 #[test]
 fn moth_contract_names_use_compiler_uppercase_policy() {
-    let single = highlight_code_html("A must:", CodeLanguage::Moth);
+    let single = highlight_code_html("A = {}", CodeLanguage::Moth);
     assert!(
         single.contains("<span class='moth-code-contract'>A</span>"),
         "single-letter trait name must be a contract, got: {single}"
