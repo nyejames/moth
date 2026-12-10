@@ -27,7 +27,7 @@ library. See Advanced for the full settings and installed layout.
 
 [codeblock, $code "moth":
     $config
-    version #String = "1.0.0"
+    version #[Char] = "1.0.0"
 
     project #= (
         version = version,

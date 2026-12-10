@@ -6,6 +6,13 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Lappet reference understates standalone runtime support
+
+`docs/docs/lappet/lappet.mtf` still describes a design-only crate. Compare
+the environment overview with `crates/lappet/README.md` and the Lappet
+roadmap. Distinguish the feature-gated Wasmtime runtime for authored Wasm
+from Moth host integration and planned package installation.
+
 ### Scaffold prompts treat end of input as an answer
 
 - Found: read-only CLI scaffold review on `4c29a006`. Confirmed by source trace; no process-level test was run.

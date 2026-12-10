@@ -37,8 +37,8 @@ Compile-time constants use `#` and are documented separately by @../constants (C
 
 Binding mode is not semantic type identity.
 
-An immutable `String` binding and a mutable `String` binding still have the
-same semantic `String` type. The binding decides which later operations are
+An immutable `["[Char]"]` binding and a mutable `["[Char]"]` binding still have the
+same semantic `["[Char]"]` type. The binding decides which later operations are
 permitted.
 
 ### Scope

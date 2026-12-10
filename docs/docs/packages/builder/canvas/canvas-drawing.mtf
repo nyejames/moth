@@ -77,7 +77,7 @@ All opaque types lower to object references in the JS backend. The Wasm backend 
 
     [td:
         [: `get_canvas`]
-        [: `id String`]
+        [: `id ["[Char]"]`]
         [: `CanvasElement, Error!`]
         [: shared]
     ]
@@ -91,21 +91,21 @@ All opaque types lower to object references in the JS backend. The Wasm backend 
 
     [td:
         [: `get_image`]
-        [: `id String`]
+        [: `id ["[Char]"]`]
         [: `CanvasImage, Error!`]
         [: shared]
     ]
 
     [td:
         [: `create_image`]
-        [: `src String`]
+        [: `src ["[Char]"]`]
         [: `CanvasImage`]
         [: shared]
     ]
 
     [td:
         [: `create_image_with_size`]
-        [: `src String, width I32, height I32`]
+        [: `src ["[Char]"], width I32, height I32`]
         [: `CanvasImage`]
         [: shared]
     ]
@@ -169,21 +169,21 @@ All opaque types lower to object references in the JS backend. The Wasm backend 
     [td:
         [: `to_data_url`]
         [: `canvas CanvasElement`]
-        [: `String, Error!`]
+        [: `["[Char]"], Error!`]
         [: shared]
     ]
 
     [td:
         [: `to_data_url_type`]
-        [: `canvas CanvasElement, mime_type String`]
-        [: `String, Error!`]
+        [: `canvas CanvasElement, mime_type ["[Char]"]`]
+        [: `["[Char]"], Error!`]
         [: shared]
     ]
 
     [td:
         [: `to_data_url_quality`]
-        [: `canvas CanvasElement, mime_type String, quality F64`]
-        [: `String, Error!`]
+        [: `canvas CanvasElement, mime_type ["[Char]"], quality F64`]
+        [: `["[Char]"], Error!`]
         [: shared]
     ]
 ]
@@ -317,14 +317,14 @@ All opaque types lower to object references in the JS backend. The Wasm backend 
 
     [td:
         [: `set_fill_style`]
-        [: `ctx ~Canvas2d, color String`]
+        [: `ctx ~Canvas2d, color ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_stroke_style`]
-        [: `ctx ~Canvas2d, color String`]
+        [: `ctx ~Canvas2d, color ["[Char]"]`]
         [: void]
         [: mutable]
     ]
@@ -377,7 +377,7 @@ All opaque types lower to object references in the JS backend. The Wasm backend 
 
     [td:
         [: `set_global_composite_operation`]
-        [: `ctx ~Canvas2d, operation String`]
+        [: `ctx ~Canvas2d, operation ["[Char]"]`]
         [: void]
         [: mutable]
     ]
@@ -402,14 +402,14 @@ All opaque types lower to object references in the JS backend. The Wasm backend 
 
     [td:
         [: `set_line_cap`]
-        [: `ctx ~Canvas2d, line_cap String`]
+        [: `ctx ~Canvas2d, line_cap ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_line_join`]
-        [: `ctx ~Canvas2d, line_join String`]
+        [: `ctx ~Canvas2d, line_join ["[Char]"]`]
         [: void]
         [: mutable]
     ]
@@ -455,77 +455,77 @@ All opaque types lower to object references in the JS backend. The Wasm backend 
 
     [td:
         [: `set_font`]
-        [: `ctx ~Canvas2d, font String`]
+        [: `ctx ~Canvas2d, font ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_text_align`]
-        [: `ctx ~Canvas2d, align String`]
+        [: `ctx ~Canvas2d, align ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_text_baseline`]
-        [: `ctx ~Canvas2d, baseline String`]
+        [: `ctx ~Canvas2d, baseline ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_direction`]
-        [: `ctx ~Canvas2d, direction String`]
+        [: `ctx ~Canvas2d, direction ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_letter_spacing`]
-        [: `ctx ~Canvas2d, spacing String`]
+        [: `ctx ~Canvas2d, spacing ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_word_spacing`]
-        [: `ctx ~Canvas2d, spacing String`]
+        [: `ctx ~Canvas2d, spacing ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_font_kerning`]
-        [: `ctx ~Canvas2d, kerning String`]
+        [: `ctx ~Canvas2d, kerning ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_font_stretch`]
-        [: `ctx ~Canvas2d, stretch String`]
+        [: `ctx ~Canvas2d, stretch ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_font_variant_caps`]
-        [: `ctx ~Canvas2d, caps String`]
+        [: `ctx ~Canvas2d, caps ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_text_rendering`]
-        [: `ctx ~Canvas2d, rendering String`]
+        [: `ctx ~Canvas2d, rendering ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_lang`]
-        [: `ctx ~Canvas2d, lang String`]
+        [: `ctx ~Canvas2d, lang ["[Char]"]`]
         [: void]
         [: mutable]
     ]
@@ -550,21 +550,21 @@ All opaque types lower to object references in the JS backend. The Wasm backend 
 
     [td:
         [: `set_image_smoothing_quality`]
-        [: `ctx ~Canvas2d, quality String`]
+        [: `ctx ~Canvas2d, quality ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_filter`]
-        [: `ctx ~Canvas2d, filter String`]
+        [: `ctx ~Canvas2d, filter ["[Char]"]`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_shadow_color`]
-        [: `ctx ~Canvas2d, color String`]
+        [: `ctx ~Canvas2d, color ["[Char]"]`]
         [: void]
         [: mutable]
     ]
@@ -811,35 +811,35 @@ All opaque types lower to object references in the JS backend. The Wasm backend 
 
     [td:
         [: `fill_text`]
-        [: `ctx ~Canvas2d, text String, x F64, y F64`]
+        [: `ctx ~Canvas2d, text ["[Char]"], x F64, y F64`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `fill_text_max_width`]
-        [: `ctx ~Canvas2d, text String, x F64, y F64, max_width F64`]
+        [: `ctx ~Canvas2d, text ["[Char]"], x F64, y F64, max_width F64`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `stroke_text`]
-        [: `ctx ~Canvas2d, text String, x F64, y F64`]
+        [: `ctx ~Canvas2d, text ["[Char]"], x F64, y F64`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `stroke_text_max_width`]
-        [: `ctx ~Canvas2d, text String, x F64, y F64, max_width F64`]
+        [: `ctx ~Canvas2d, text ["[Char]"], x F64, y F64, max_width F64`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `measure_text`]
-        [: `ctx Canvas2d, text String`]
+        [: `ctx Canvas2d, text ["[Char]"]`]
         [: `CanvasTextMetrics`]
         [: shared]
     ]
@@ -938,7 +938,7 @@ All opaque types lower to object references in the JS backend. The Wasm backend 
 
     [td:
         [: `add_color_stop`]
-        [: `gradient ~CanvasGradient, offset F64, color String`]
+        [: `gradient ~CanvasGradient, offset F64, color ["[Char]"]`]
         [: `Error!`]
         [: mutable]
     ]
@@ -956,14 +956,14 @@ All opaque types lower to object references in the JS backend. The Wasm backend 
 
     [td:
         [: `create_pattern`]
-        [: `ctx Canvas2d, image CanvasImage, repetition String`]
+        [: `ctx Canvas2d, image CanvasImage, repetition ["[Char]"]`]
         [: `CanvasPattern, Error!`]
         [: shared]
     ]
 
     [td:
         [: `create_canvas_pattern`]
-        [: `ctx Canvas2d, canvas CanvasElement, repetition String`]
+        [: `ctx Canvas2d, canvas CanvasElement, repetition ["[Char]"]`]
         [: `CanvasPattern, Error!`]
         [: shared]
     ]

@@ -12,14 +12,15 @@ time and runtime. Their V1 design includes common fields, one variant set,
 declared anonymous children and named selective captures. Nested patterns and
 recursive type declarations remain separate later work.
 
-The bracket direction uses element-preserving collections, compositional
-bodies, explicit `...` spreading and an empty colon body that supplies no
-contribution. Text canonically uses `["[Char]"]`, sharing character-collection
-semantics with compiler specialisation. Structural construction is shared
-across typed collections. Deferred producers remain compiler-owned and limited
-to `Char`. An empty or whitespace-only colon template has no default type and
-needs an explicit receiving contract, such as a binding annotation or a
-declared parameter type.
+Strings are character collections. Ordinary head items add one element
+each. Spread with `..` to add the members of a collection. Template bodies
+and slots compose elements and collections. Use empty collections or
+quoted empty text for empty values. An empty body needs a structural
+purpose, such as applying a wrapper with its defaults. Only compiler-owned
+character producers can defer content until output placement.
+
+Use `select` to choose fairly among ready channel operations. The
+optional `else:` lets the caller proceed immediately if none are ready.
 
 ### Still being considered
 
@@ -28,13 +29,8 @@ nominal wrappers, narrow named function references and checked proof-budget
 blocks. Default-variant syntax for inline anonymous fields may be revisited if
 real usage demonstrates a need. V1 requires an explicit variant selection.
 
-Remaining bracket source details include body shorthand, open-wrapper
-application and whether `String` is removed or reserved and rejected. Body
-literal forms beyond `Char`, such as `Byte`, are still being explored. Earlier
-detailed examples remain a superseded comparison baseline, and implementation
-needs explicit approval. Channel readiness also needs a distinct
-source form. `select` is the leading candidate, but its spelling is undecided
-and parser work is blocked. Readiness semantics remain accepted.
+Body literal forms beyond `Char`, custom interpolation and user-defined
+hashing remain possible future extensions.
 
 The proposed `$checked` directive would change the proof budget for a block. Its limits and soundness evidence remain open. Code inside or outside any eventual block would still
 follow the same mandatory safety rules.

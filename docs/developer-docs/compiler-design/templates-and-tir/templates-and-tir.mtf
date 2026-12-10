@@ -26,13 +26,19 @@ If the compiler treated the body as blind concatenation, it could still emit cha
 
 Structure earns its keep.
 
-In the accepted redesign, structural composition can also build a sequence.
-An ordinary sequence or map literal takes its cheap typed construction path.
-An open wrapper declares its output and one receiving type per slot key. Each
-bracket applies one receiving wrapper. A nested wrapper routes its own
-inserts. Route whole contributions before splicing their elements. Repeated
-uses of a slot share its routed source, and a supplied empty value suppresses
-the default. Raw body text needs a String context.
+An ordinary collection or map literal uses typed construction. Each ordinary
+head item contributes one element unless `..` spreads it one level. A colon
+adds a body without changing that rule. In the paragraph above, the body
+receives `["[Char]"]`, so the single child `["[greet(visitor)]"]` contributes
+the characters of the greeting. To emit that text as a direct entry fragment
+on its own, use `["[..greet(visitor)]"]`.
+
+An open wrapper requires a colon to apply it. Route each argument intact to
+its immediate slot, then compose it as a body child under the slot type. A
+direct spread on the argument is invalid. Repeated uses share the routed
+source. A supplied empty value suppresses the fallback. Structural controls
+inherit the receiving context and remain one direct child even when they
+emit several elements.
 
 ## TIR phases
 
@@ -104,7 +110,7 @@ Folding requires `Composed` or later. AST-to-HIR handoff requires `Finalized`.
 
 ## Folded and runtime paths
 
-The current String template path classifies each view in one place. `prepare_tir_view` validates structurally reachable TIR and classifies the whole value as foldable, runtime or helper. In `ConstRequired` mode, validation includes retained conditional and loop bodies even when a selector is statically false. AST finalisation then consumes exactly that preparation rather than deciding again:
+The Alpha compiler's current text template path classifies each view in one place. `prepare_tir_view` validates structurally reachable TIR and classifies the whole value as foldable, runtime or helper. In `ConstRequired` mode, validation includes retained conditional and loop bodies even when a selector is statically false. AST finalisation then consumes exactly that preparation rather than deciding again:
 
 - fully constant templates **fold into strings**
 - runtime conditional and loop bodies stay available for lazy lowering
@@ -119,7 +125,7 @@ For the greeting project, the ordinary `greet` call stays runtime even with a fi
 
 ## Source-kind adapters
 
-Moth template `.mtf` and Markdown `.md` files do not invent forever-parallel compilers. They adapt into ordinary synthetic `content #String` declarations.
+Moth template `.mtf` and Markdown `.md` files do not invent forever-parallel compilers. They adapt into ordinary synthetic `content #["[Char]"]` declarations.
 
 - `.mtf` builds a private constant whose initializer is a structurally built `$md` template over the original body tokens
 - `.md` reaches the same shape after preparation renders the raw Markdown to HTML, and that rendered HTML becomes the synthetic string-literal initializer

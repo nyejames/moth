@@ -2,7 +2,7 @@
 
 [codeblock, $code "moth":
     count ~= 0
-    names ~[String] = []
+    names ~[[Char]] = []
 ]
 
 ### Declaration and reassignment
@@ -28,12 +28,12 @@ Declaration mutability and call-site exclusive access are separate operations. T
 
 [codeblock, $code "moth":
     add_name {
-        names ~[String], name String
+        names ~[[Char]], name [Char]
     :
         ~names.push(name)
     }
 
-    names ~[String] = []
+    names ~[[Char]] = []
     add_name(~names, "Priya")
 ]
 

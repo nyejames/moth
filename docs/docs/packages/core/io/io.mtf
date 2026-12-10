@@ -16,7 +16,7 @@ Every operation still has one observable Moth contract. A backend chooses how to
 
 ### Console helpers
 
-Console helpers write string content to the host's output surface. Each helper takes one `String` value and returns nothing.
+Console helpers write string content to the host's output surface. Each helper takes one `["[Char]"]` value and returns nothing.
 
 [table:
     [th:
@@ -52,7 +52,9 @@ Console helpers write string content to the host's output surface. Each helper t
 
 Hosts preserve the content and order of every call. A stream-oriented host such as a terminal can realise `print` and `line` as an ordinary write and a write followed by a newline. A record-oriented host such as a browser console shows each call as its own entry, so `print` and `line` look the same there. Moth doesn't buffer output to join `print` calls or render a newline the host doesn't show.
 
-The output boundary accepts `String` values only. Templates produce `String` values, so template interpolation provides the way to format non-string content for output.
+Console helpers accept `["[Char]"]`. Their parameter supplies the text context
+for a template body. Use `["io.line([:[count]])"]` to format a number. The
+ordinary head in `["io.line([count])"]` would require a `Char` element.
 
 [codeblock, $code "moth":
     io.print("loading...")
@@ -68,7 +70,7 @@ The output boundary accepts `String` values only. Templates produce `String` val
     io.line([: count = [count]])
 ]
 
-Passing a non-string value directly to a console helper fails at the output boundary. Interpolate the value into a template first.
+Console helpers take text. A text body can format a number or Boolean. For other types, check @../../../templates/#template-basics (Template basics) or convert the value explicitly.
 
 ### Input polling
 
@@ -137,31 +139,31 @@ Keyboard helpers track down, pressed, released and last-transition states.
 
     [td:
         [: `key_down(input, key)`]
-        [: `Input, String -> Bool`]
+        [: `Input, ["[Char]"] -> Bool`]
         [: shared]
     ]
 
     [td:
         [: `key_pressed(input, key)`]
-        [: `Input, String -> Bool`]
+        [: `Input, ["[Char]"] -> Bool`]
         [: shared]
     ]
 
     [td:
         [: `key_released(input, key)`]
-        [: `Input, String -> Bool`]
+        [: `Input, ["[Char]"] -> Bool`]
         [: shared]
     ]
 
     [td:
         [: `last_key_pressed(input)`]
-        [: `Input -> String?`]
+        [: `Input -> ["[Char]"]?`]
         [: shared]
     ]
 
     [td:
         [: `last_key_released(input)`]
-        [: `Input -> String?`]
+        [: `Input -> ["[Char]"]?`]
         [: shared]
     ]
 ]
@@ -183,19 +185,19 @@ Pointer helpers track button state and position.
 
     [td:
         [: `pointer_down(input, button)`]
-        [: `Input, String -> Bool`]
+        [: `Input, ["[Char]"] -> Bool`]
         [: shared]
     ]
 
     [td:
         [: `pointer_pressed(input, button)`]
-        [: `Input, String -> Bool`]
+        [: `Input, ["[Char]"] -> Bool`]
         [: shared]
     ]
 
     [td:
         [: `pointer_released(input, button)`]
-        [: `Input, String -> Bool`]
+        [: `Input, ["[Char]"] -> Bool`]
         [: shared]
     ]
 
@@ -213,13 +215,13 @@ Pointer helpers track button state and position.
 
     [td:
         [: `last_pointer_pressed(input)`]
-        [: `Input -> String?`]
+        [: `Input -> ["[Char]"]?`]
         [: shared]
     ]
 
     [td:
         [: `last_pointer_released(input)`]
-        [: `Input -> String?`]
+        [: `Input -> ["[Char]"]?`]
         [: shared]
     ]
 ]
@@ -239,7 +241,7 @@ Teardown is explicit. Host garbage collection doesn't define when a handle stops
 ### Queued title helper
 
 **Accepted queued design.** `io.set_title(text)` takes one ordinary shared
-`String`, returns no source-visible value and has no recoverable error channel.
+`["[Char]"]`, returns no source-visible value and has no recoverable error channel.
 
 [codeblock, $code "moth":
     [$in title:Initial title]
@@ -248,7 +250,7 @@ Teardown is explicit. Host garbage collection doesn't define when a handle stops
 ]
 
 The call sets the title of the current user-facing host surface to exactly the
-supplied String content. HTML-JS realises it as the live document title. It does
+supplied string content. HTML-JS realises it as the live document title. It does
 not reapply the initial title prefix or postfix, mutate builder slot metadata,
 change the route or rewrite the static output file.
 
@@ -264,7 +266,7 @@ on its JavaScript side through ordinary affinity rules, without a Wasm title
 bridge in this work.
 
 Emit the helper only for reachable calls on a capable host and use Moth's
-canonical String-content conversion. An unreachable call or one removed by
+canonical string-content conversion. An unreachable call or one removed by
 ordinary static specialisation contributes no target requirement, but its
 source is still frontend-validated. A host missing a facility it advertised
 violates its host contract. Unsupported hosts never receive a silent no-op.

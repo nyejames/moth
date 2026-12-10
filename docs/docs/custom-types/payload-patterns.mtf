@@ -3,18 +3,18 @@ Captures name declared common or payload fields, in any order.
 
 [codeblock, $code "moth":
     Request = (
-        url String,
+        url [Char],
     :
         Pending,
-        Complete = (response String),
-        Failed = (reason String, code I32 = 0),
+        Complete = (response [Char]),
+        Failed = (reason [Char], code I32 = 0),
     )
 
     request = Request::Failed("/status", "offline", 503)
 
     if request {
         case Complete |response, url|:
-            io.line([url, ": ", response])
+            io.line([:[url]: [response]])
         case Failed |code, reason as message|:
             io.line([: [code]: [message]])
         case Pending:

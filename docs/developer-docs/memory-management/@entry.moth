@@ -28,7 +28,7 @@ listed = sync_navigation(sidebar_id)!
     Shared aliases use last-potential-use activity, not pure lexical lifetime. After the final potential use of a shared alias, later mutation may proceed.
 
     [codeblock, $code "moth":
-        items ~[String] = ["a", "b"]
+        items ~[[Char]] = ["a", "b"]
         shared_items = items
 
         change(~items)       -- invalid: shared_items is used again
@@ -36,7 +36,7 @@ listed = sync_navigation(sidebar_id)!
     ]
 
     [codeblock, $code "moth":
-        items ~[String] = ["a", "b"]
+        items ~[[Char]] = ["a", "b"]
         shared_items = items
         inspect(shared_items)
 
@@ -44,7 +44,7 @@ listed = sync_navigation(sidebar_id)!
     ]
 
     [codeblock, $code "moth":
-        items ~[String] = ["a", "b"]
+        items ~[[Char]] = ["a", "b"]
         copied_items = copy items
 
         change(~items)

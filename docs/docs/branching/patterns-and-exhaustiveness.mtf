@@ -16,7 +16,7 @@ A literal pattern must be compatible with the scrutinee type.
     }
 ]
 
-One statically typed match can't mix unrelated `I32`, `String` and `Bool`
+One statically typed match can't mix unrelated `I32`, `["[Char]"]` and `Bool`
 literal patterns.
 
 ### Custom Type variants
@@ -157,12 +157,12 @@ other full-match pattern positions is invalid syntax.
 ]
 
 General bare-name capture has been removed from full-match positions, and
-`String` is not a relational pattern subject. See @../progress (Progress) for
+`["[Char]"]` is not a relational pattern subject. See @../progress (Progress) for
 current backend and coverage status.
 
 ### Exhaustiveness
 
-- An ordinary scalar full match requires `else:`. A finite list of literal or relational patterns does not prove complete scalar coverage.
+- A full match on a scalar or string requires `else:`. A finite list of literal or relational patterns does not prove complete coverage.
 - An option match may instead use unguarded `none` plus unguarded `|name|`.
 - An unguarded variant arm covers its whole tag, regardless of omitted fields.
 - An unguarded common-only pattern covers the entire exact Custom Type.

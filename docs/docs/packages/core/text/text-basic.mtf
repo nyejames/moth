@@ -1,4 +1,4 @@
-Use `@core/text` to ask questions about a String. Select the functions you
+Use `@core/text` to ask questions about a string. Select the functions you
 need from the package. For example, you might want to recognise template
 files by their names:
 

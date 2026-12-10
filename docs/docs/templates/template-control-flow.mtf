@@ -1,19 +1,29 @@
-String and sequence constructions support `if` and `loop` as final head
-suffixes. The receiver checks each selected contribution.
+A final `if` or `loop` in a template head controls which contributions reach
+the receiving body. The selected body inherits that context. The control
+itself adds no collection dimension.
 
 [codeblock, $code "moth":
     greet {
-        names [String] -> [String]
+        names [[Char]] -> [[Char]]
     :
         return [loop names |name|:
-            [: Hello, [name]!]
+            [:Hello, [name]!]
         ]
     }
 ]
 
-Each iteration contributes one String to the result. A sequence child can
-contribute several items. Put raw text inside a String child and use
-formatting whitespace between children.
+Each nested greeting produces one text. Its parent collects a sequence of
+texts. The same rule works for rows of integers.
+
+[codeblock, $code "moth":
+    rows [[I32]] = [loop 0 to 3 |i|:
+        [:[i][i + 1]]
+    ]
+]
+
+The result contains three rows, `["[0, 1]"]`, `["[1, 2]"]` and `["[2, 3]"]`.
+The nested template builds a row. The loop contributes each row to the
+receiving collection in order.
 
 If the head already contains a value, helper or directive, add a comma before
 the control-flow suffix.
@@ -54,7 +64,7 @@ For richer decisions in `.moth` code, choose a value with ordinary
 value-producing `if` and then interpolate it:
 
 [codeblock, $code "moth":
-    maybe_name String? = none
+    maybe_name [Char]? = none
     name = if maybe_name is |present_name| then present_name else "guest"
     greeting = [: Hello, [name]]
 ]
@@ -104,7 +114,7 @@ A false or absent conditional, a false conditional loop and a zero-iteration
 collection or range loop produce structural no-output. Shared head wrappers and
 parent before/after wrappers are skipped in those cases. A selected body
 with no content is still selected, so its own head wrapper may render an empty
-wrapper. An expression that produces an empty String or sequence still produces output.
+wrapper. An expression that produces an empty collection still produces output.
 
 ### Fallible work and slots
 

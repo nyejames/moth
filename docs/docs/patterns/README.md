@@ -61,7 +61,7 @@ page, docs index, sidebar, pager and this map together.
 - Component authors declare the resources their result needs. The page
   explicitly forwards them to the builder. Builders own resource validation,
   output placement, URL contexts and stylesheet deduplication by stable
-  resource origin. Source Strings do not compare unresolved resources by
+  resource origin. Source strings do not compare unresolved resources by
   rendered URL.
 - Each HTML `stylesheets` insert takes one tracked CSS resource. Use separate
   direct inserts for independent resources. Additional resource handoffs
@@ -69,7 +69,7 @@ page, docs index, sidebar, pager and this map together.
 - A bracket applies one receiving wrapper. Apply several named style inserts
   to that receiver in the same head. Nest another receiving element explicitly.
 - The current `head` slot deduplicates *complete direct contributions*
-  after URL rendering. Concatenating several head snippets into one String
+  after URL rendering. Concatenating several head snippets into one string
   loses the per-snippet boundary: do not claim independent head/script
   deduplication. A final component representation must preserve required
   contribution boundaries or explicitly keep head contributions separate.
@@ -95,7 +95,7 @@ page, docs index, sidebar, pager and this map together.
 
 ### Runtime is explicit and typed
 
-- Constructing or rendering an HTML String does not mount a DOM object, create
+- Constructing or rendering an HTML string does not mount a DOM object, create
   a subscription, start a listener or trigger a rerender. Ordinary runtime
   functions activate behaviour after the page's elements exist.
 - `@builder/web/page` owns page location and navigation capabilities. The intended
@@ -160,7 +160,7 @@ conversions. A proposed declaration can be useful, but label it as proposed and
 do not imply it compiles on the current alpha. Avoid offering two equally
 prominent ways to do the same common task.
 
-Show literal fragment syntax in prose as a quoted String, such as
+Show literal fragment syntax in prose as a quoted string, such as
 `["[...]"]` or `["[$in title:...]"]`. Backticks don't protect square brackets
 from the template parser, so a bare fragment in prose runs as a nested template
 instead of reading as an example.

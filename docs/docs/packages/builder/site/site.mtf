@@ -6,7 +6,7 @@ in the implicit scope of `.mtf` files.
 
 ### Static URLs
 
-`site.root` is a compile-time `String` containing the structural site root.
+`site.root` is a compile-time `["[Char]"]` containing the structural site root.
 It always ends with `/` and follows the consuming project's configured
 `origin` when the builder renders the page. `site.url` appends its slot to
 that root.

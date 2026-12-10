@@ -108,6 +108,8 @@ The original C4 blockers are unsoundness cases. After receiving `Box(items), ite
 
 The prototype adds pairwise view links beside the local root sets and groups return links by exit. It accepts a direct `select` call but rejects the forwarded shape after it flattens those groups in `collect_call_results`. The original source probe put `selected.left` in a new writable box and mutated that retained referent. Baseline acceptance is not proof that this mutation is legal: it can exercise the independent read-only permission bypass. The following positive control uses an explicit graph copy. The spelling and diagnostic observations refer to the Alpha compilers used in this investigation.
 
+When porting these controls at cutover, rename the `select` helper and its calls to `choose_pair`. The new keyword is reserved. Keep the historical probes and traces here in their measured grammar.
+
 ```moth
 Pair = |left {I32}, right {I32}|
 
@@ -173,6 +175,12 @@ Replace the four provenance-related local root sets and the prototype's extra pa
 - **Overlap and liveness:** Resolve the accessed cell, value or storage domain and the keeping-use footprint in the *same* compatible alternative. Exact field cells can be disjoint even if they contain references to the same child. Whole-aggregate reads and writes account for the paths they may observe or change. Unknown collection elements or map values overlap conservatively. Do not infer disjointness from a missing relation. Scope exits retire the names and holders exiting scope, not allocations reachable through surviving values, projections or loans.
 - **Transfers:** Capture RHS, jump inputs and call arguments before ordered writes or outcome selection. Consume HIR's `Define`/`Update` and authored evaluation order. Split alternatives only where an ambiguous destination or effect changes the answer. Strongly replace an edge only for an exact target. Builtin success can add, replace or detach an edge. Failed operations preserve their pre-commit edges unless their contract says otherwise. Use resolved builtin identities, not spellings.
 - **Stored observations:** A live `get` loan covers its collection or map receiver, even if the observed child and written entry would be disjoint. `remove` carries detached child provenance, not that loan. A retained shared edge can keep an observation live. An internal shared edge of an owned copy records identity but does not issue a loan by itself.
+
+At the `[Char]` cutover, exercise the same retained-edge rules for text
+keys. A possible insertion protects the incoming key against mutation
+while the map may still observe it. A lookup, proven replacement or failed
+insertion adds no retained key edge. Check an independent `copy` as the
+positive editing control.
 
 Keep the lexical and point-based use indexes as filters. For shared and
 observed exclusive loans, use a backward fixed point over the same state

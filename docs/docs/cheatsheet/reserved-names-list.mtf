@@ -4,19 +4,21 @@ Moth and MON share these lexical reservations. Source declarations separately en
 
 ### Keywords
 
-- **Control flow:** `if`, `else`, `case`, `then`, `loop`, `to`, `by`, `break`, `continue`, `return`, `catch`, `assert`
+- **Control flow:** `if`, `else`, `case`, `select`, `then`, `loop`, `to`, `through`, `by`, `break`, `continue`, `return`, `catch`, `assert`
 - **Declarations and types:** `type`, `of`, `as`, `copy`, `cast`, `must`, `this`, `This`, `into`
 - **Word operators:** `is`, `not`, `and`, `or`
 - **Literals:** `true`, `false`, `none`
 
-`this` and `This` are distinct source words. `return!` is an attached form of `return`. The accepted `into` spelling places allocations in declared regions and names a retention destination on a callback slot. See @../closures/ (Closures). A line-initial `case` introduces a subject match, ordered predicate or readiness arm. Both `case` and `into` follow the global shared reservation rule, including in MON. The bare words `async`, `yield` and `checked` are ordinary names in the target grammar. The syntax cutover retires their obsolete keyword paths. The `$checked` proof-budget directive remains a separate open proposal.
+`this` and `This` are distinct source words. `return!` is an attached form of `return`. The accepted `into` spelling places allocations in declared regions and names a retention destination on a callback slot. See @../closures/ (Closures). A line-initial `case` introduces a subject match, ordered predicate or readiness arm. The keywords `case`, `select`, `into` and `through` follow the shared reservation rule, including in MON. The bare words `async`, `yield` and `checked` are ordinary names in the target grammar. The syntax cutover retires their obsolete keyword paths. The `$checked` proof-budget directive remains a separate open proposal.
 
 ### Builtin types
 
-- **Basic:** `Bool`, `String`, `Char`, `Byte`, `None`, `True`, `False`
+- **Basic:** `Bool`, `Char`, `Byte`, `None`, `True`, `False`
 - **Integers:** `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`
 - **Binary floats:** `F16`, `F32`, `F64`
 - **Decimals:** `Dec`, `Dec0` through `Dec256`
+
+Text has type `["[Char]"]`. The name `String` is available to users in Moth and MON. The cast traits below retain their descriptive `STRING` suffix.
 
 All spellings of `Dec` followed by ASCII digits are reserved, even invalid types such as `Dec01` and `Dec257`.
 
@@ -53,8 +55,10 @@ The `@core` and `@builder` package namespace roots are reserved. Package imports
 
 - `$export` - marks one public declaration or direct-selection re-export in `@mod.moth` or `@package.moth`.
 - `$config` - marks one explicitly typed top-level compile-time `#` binding as a build input.
-- `$doc` - attach one compile-time String as documentation to a following declaration.
-- `$todo` - annotate a following declaration or executable statement with one compile-time String, with no runtime effect.
+- `$runtime` - run one direct entry body fragment at startup. Named builder inserts remain compile-time contributions.
+- `$region` - label each directly owned body of an eligible runtime statement with one bare name.
+- `$doc` - attach one compile-time text value as documentation to a following declaration.
+- `$todo` - annotate a following declaration or executable statement with one compile-time text value, with no runtime effect.
 - `$fast_math`, `$safe_math` and `$infallible` - select numeric behaviour or require a proof about arithmetic or escaping failure. See @../directives/#constraints (Numeric constraints) for the rules.
 
 `$config` takes no operand. `$export` takes no operand or one bare `@route`

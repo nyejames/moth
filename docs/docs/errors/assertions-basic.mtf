@@ -5,7 +5,7 @@ Use `assert` for a condition that must already be true.
     assert(index < items.length(), "index must be in bounds")
 ]
 
-The message is optional. When you add one it is an ordinary `String?` value,
+The message is optional. When you add one it is an ordinary `["[Char]"]?` value,
 including a local string, runtime template snapshot or infallible string-producing call.
 It is still fully checked and normalized when the condition is the literal
 `true`. The message is normalized through the ordinary AST template path before

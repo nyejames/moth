@@ -34,8 +34,8 @@ listed = sync_navigation(sidebar_id)!
 
     A subjectless `if { ... }` selects among independent predicates in order.
     See @#pattern-matching (Pattern matching).
-    @../async (Channels and readiness) owns fair channel selection, whose
-    enclosing syntax remains open.
+    Use `select { ... }` to choose fairly among ready channel offers. See
+    @../async (Channels and readiness).
 ]
 
 [section:

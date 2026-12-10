@@ -20,5 +20,14 @@ supply. Use `$in` to send content to that name.
 `Build` appears in the heading and the sentence appears in the section.
 If you omit the title insert, the heading uses `Draft`. An explicitly empty
 insert leaves the heading empty. A numbered slot such as `$slot 1` receives
-a loose contribution by position. See @../template-directives/#slot-directives
+a loose contribution by position.
+
+[codeblock, $code "moth":
+    logo = "images/logo.svg"
+    picture = [img, logo:Moth logo]
+]
+
+The HTML helper `img` puts the whole path in its first slot. Its body
+composes the characters. Pass `logo` directly. Spreading it in the slot
+argument is an error. See @../template-directives/#slot-directives
 (Slots and inserts) for a positional example and presence guards.

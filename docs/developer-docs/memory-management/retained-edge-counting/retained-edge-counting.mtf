@@ -218,8 +218,8 @@ Consider a map whose key and value point to the same allocation family:
 Source `["[=]"]` is accepted empty-map syntax but is not implemented yet; see @../../../docs/progress (Progress matrix) for current support.
 
 [codeblock, $code "moth":
-    text = [: large value]
-    values ~[String = String] = [=]
+    text = [:large value]
+    values ~[[Char] = [Char]] = [=]
 
     ~values.set(text, text)! -- final use of text
     removed = ~values.remove("large value")!

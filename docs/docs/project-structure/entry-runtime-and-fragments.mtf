@@ -16,14 +16,14 @@ Only a direct top-level const `$in` on the entry reaches the builder. A nested o
 
 ### Documentation and comments
 
-`$doc value` attaches a compile-time String to a following declaration as
+`$doc value` attaches a compile-time string to a following declaration as
 documentation metadata. `$todo value` annotates a following declaration or
 executable statement and is validated without generating runtime work. Both are
 source directives, not template fragments. `$note` is the sole template comment
 directive and is valid only as a child of a template body. A
 [$html:<code>&#91;$note: ...&#93;</code>] child discards its balanced body and
 contributes no output or runtime slot, unlike an ordinary template that emits
-an empty String. A source-root note is rejected, including one annotated with
+an empty string. A source-root note is rejected, including one annotated with
 `$runtime`.
 
 Assigned or returned template values remain ordinary values, not direct output.
@@ -36,7 +36,16 @@ The entry file's top-level runtime code becomes a dormant compiler-owned entry. 
 
 ### Page fragments
 
-Two forms of direct top-level template in `@entry.moth` become page fragments:
+The HTML body receives `["[Char]"]`. To emit completed text at the top level, spread its characters.
+
+[codeblock, $code "moth":
+    page #= [:<h1>Moth</h1>]
+    [..page]
+]
+
+An ordinary `["[page]"]` would construct one element of a `["[[Char]]"]`. Inside a body the same spelling inserts `page` directly.
+
+Two forms of direct top-level template in `@entry.moth` become page fragments.
 
 - A bare direct [$html:<code>&#91;...&#93;</code>] is a const-required fragment. It must fold and is emitted as static HTML. Runtime-dependent content is an error, not a fallback.
 - A direct fragment annotated with `$runtime` is a runtime body fragment. It reserves a runtime slot even when its content happens to fold. The entry evaluates it on activation, then publishes it only on success.

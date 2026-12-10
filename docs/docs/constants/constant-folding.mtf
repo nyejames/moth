@@ -39,17 +39,17 @@ Circular constant dependencies are compilation errors. That includes a cycle for
 
 ### Structural values fold without final text
 
-A folded `String` is not always plain text. A file path, and the bare site root `@/`, fold to a
-`String` that carries a structural anchor rather than characters, because the final URL depends on
-output placement the frontend has not chosen yet.
+A file path and the bare site root `@/` fold to values of type `["[Char]"]`.
+The compiler preserves an anchor for each URL until the builder knows
+where the output will go.
 
 [codeblock, $code "moth":
     logo #= @assets/logo.svg
     image #= [: <img src="[logo]">]
 ]
 
-Both are complete constants. The compiler knows the whole semantic value, so composition, storage,
-export and template insertion all fold normally.
+Both are complete constants. Composition, storage, export, spread and
+template insertion all preserve their anchors.
 
 What cannot fold is an operation that needs the final characters while an anchor is unresolved, such
 as comparing one of these strings against a literal URL. That is diagnosed rather than folded
@@ -65,10 +65,10 @@ Folding must preserve the semantics of the operations being evaluated. Required 
 Examples:
 
 - a statically known checked-numeric failure is a compile-time diagnostic
-- `String -> I32`, `String -> U32` and `F64 -> I32` enforce the complete source and target conversion rules.
+- `["[Char]"] -> I32`, `["[Char]"] -> U32` and `F64 -> I32` enforce the complete source and target conversion rules.
 - Fixed-width numeric targets enforce their own declared ranges and precision.
-- `String -> F64` rejects non-finite materialisation.
-- `F64 -> String` uses Moth's stable formatter.
+- `["[Char]"] -> F64` rejects non-finite materialisation.
+- `F64 -> ["[Char]"]` uses Moth's stable formatter.
 - Compile-time and runtime template interpolation use the same F64 formatting.
 
 The compiler must not change the result of a shared operation by folding it. A required const function has no runtime body. Its deliberate access exception is described in @../functions/#function-declarations (Function declarations).

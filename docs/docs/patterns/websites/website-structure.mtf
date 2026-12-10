@@ -13,7 +13,7 @@ runs an imported module's entry.
 - `@mod.moth` publishes a normal module surface to its parent.
 - Ordinary `.moth` files hold shared implementation inside their module. They
   stay private by default.
-- `.mtf` files produce compile-time String content. They never read the entry's
+- `.mtf` files produce compile-time string content. They never read the entry's
   private bindings.
 
 A directory can have any subset of the three root files. Each root keeps its
@@ -71,7 +71,7 @@ and URL rendering. Only a direct entry-root `["[$in title:...]"]` or another
 registered builder contribution reaches it. An ordinary nested `$in` targets
 its immediate template receiver.
 
-Resources stay structural Strings until the consuming output has a URL context.
+Resources stay structural strings until the consuming output has a URL context.
 A shared component can carry a stylesheet reference without guessing the URL for
 each page. Reusing one resource origin across several pages does not duplicate
 the file.

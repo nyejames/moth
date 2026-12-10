@@ -1,125 +1,108 @@
-Element-preserving ordinary collections, compositional template bodies,
-explicit `...` spreading, empty-wrapper absence and canonical `["[Char]"]`
-text are approved. Text and character collections share one semantic type
-with compiler specialisation. Structural construction is shared across typed
-collections, while deferred producers remain compiler-owned and limited to
-`Char`.
-
-An empty or whitespace-only colon template has no default type. It needs an
-explicit known receiving type, such as an annotated binding or a declared
-parameter, return, field or slot contract. Existing receiving contexts do not
-need another local annotation. A typed empty `["[Byte]"]` body is valid under
-ordinary empty-collection rules without adding a Byte body literal grammar or
-deferred Byte producer. Remaining source details and future body literal forms
-are under review. The examples below preserve the superseded comparison
-baseline pending reconciliation. See @../design-scope (Design scope).
-
-Square brackets construct text, a homogeneous sequence or a map. A binding,
+Square brackets construct an ordered collection or a map. A binding,
 assignment, parameter, return, field, field default or collection entry can
 supply the immediate receiving type.
 
 [codeblock, $code "moth":
     counts = [1, 2]
-    title = ["Build", " log"]
-    labels [String] = ["Build", "log"]
-    text String = [42]
+    labels = ["Build", "Test"]
+    letters = ['H', 'i']
     bytes [Byte] = [77, 79]
-    scores [String = I32] = ["Priya" = 10]
+    scores [[Char] = I32] = ["Priya" = 10]
 ]
 
-Without a receiver, an all-String head concatenates. Homogeneous non-String
-values form a sequence. A known sequence and compatible scalar contributions
-form a sequence of its element type. A direct key/value entry establishes a
-map. An incompatible mix such as `["[1, \"hello\"]"]` needs an explicit compatible
-receiver. String formatting applies only once the String context is known.
+Each ordinary item contributes one element. The two texts in `labels`
+give it type `["[[Char]]"]`. The two characters in `letters` give it type
+`["[Char]"]`. A direct key and value entry establishes a map. An equals sign
+inside an argument or nested construction belongs to that expression.
 
-A declaration fixes the construction kind and nesting shape. Passing the value
-later cannot change either. Raw numeric leaves inside a known shape may still
-receive an exact numeric type under @../numbers/#numeric-literals (Numeric
-literals). Whole and decimal literal origins select the binary-float family
-together in either order. Already typed items keep their types.
+A declaration fixes the collection's shape. Later uses cannot reinterpret
+it. Within a known shape, raw numeric leaves can still receive exact numeric
+types under @../numbers/#numeric-literals (Numeric literals). Whole and
+decimal literal origins select the binary-float family together in either
+order. Already typed items keep their types.
 
-### Splicing and nesting
+### Spreading and nesting
 
 [codeblock, $code "moth":
     first = [1, 2]
     second = [3, 4]
-    flat = [first, second, 5]
-    rows = [[first], [second]]
-    one_row = [[first, second]]
-    tags = [["Home", "Docs"], ["API"]]
+    rows = [first, second]        -- two rows
+    flat = [..first, ..second, 5] -- five integers
+    same_rows = [..rows]          -- two rows
+    one_row = [[..first, ..second]]
 ]
 
-`flat` contains five integers. A sequence contributes its elements in order
-and a scalar contributes one element. A direct nested plain ordered head preserves a
-dimension. `rows` contains two fresh rows, `one_row` contains one row of four
-integers and `tags` contains rows of separate Strings.
-
-A plain ordered head has no body, keyed entry or independent structural
-contract. Its directly nested use creates a fresh row even when every leaf
-is String. Grouping parentheses do not change that role. A String receiver
-cannot turn such a row into text, and incompatible rows and scalars cannot
-share a collection.
-
-A child with independently established String or map output contributes its
-completed value instead. String formatters, non-whitespace raw body text and
-String-producing wrappers establish String evidence. A keyed child constructs
-a map.
+Spread opens one collection level. A spread of `rows` contributes its two
+rows. To combine a runtime number of rows, iterate over them and compose
+each row in the body.
 
 [codeblock, $code "moth":
-    words [String] = [[:Hello], [:World]]
-    message = [[:Hello], [:World]]
-    scores = [["Priya" = 10], ["Rob" = 8]]
+    joined [I32] = [loop rows |row|:[row]]
 ]
 
-`words` contains two Strings. `message` joins them into `"HelloWorld"`.
-`scores` contains two maps, not two rows of map entries. A bracket inside a
-call argument, directive operand or routed slot argument follows that
-operand's receiving contract instead of establishing an outer dimension.
+A spread reads its operand once at the written position. Later effects cannot
+change which elements it read. The receiving collection has independent
+membership. Existing elements keep their usual access and sharing rules.
+Storing `first` as one row retains that row. Spreading it builds new
+membership from its elements. Use `copy` on a place when the elements
+themselves must be independent. If construction fails, no partial result
+reaches the binding. Earlier explicit effects still stand.
 
-Splicing reads membership exactly once at the written position. New membership
-is independent, while reference-valued elements keep their usual sharing.
-To store an existing row itself, insert it with `~matrix.push(row)`. Splicing a
-matrix contributes its rows, keeping their identities. Later effects cannot
-change which items an earlier splice read. On failure, the receiving binding
-gets no partial result. Earlier explicit effects still stand.
+Use spread in an ordinary collection head. A call argument, map entry or
+direct slot argument cannot use spread in place of a value. An inner
+collection can use spread to build that value. See @../templates/#template-slots
+(Template slots).
+
+### Contributing to a body
+
+A colon opens a body. The head keeps its normal element and spread rules.
+In a body collecting elements of type `T`, a `T` adds one element and a
+collection of those elements adds its members. When `T` is itself a
+collection, one such collection still adds a single element.
+
+[codeblock, $code "moth":
+    row = [1, 2]
+    matrix = [[3, 4], [5, 6]]
+    single = [row]                       -- one row
+    elements = [:[row]]                  -- two integers
+    all_rows [[I32]] = [:[row][matrix]]  -- three rows
+]
+
+Without a receiver, use the type of each ordinary item, the element type
+of each spread and the scalar or immediate element type of each body child.
+The unannotated body in `all_rows` would give conflicting evidence. Supply
+the intended type explicitly. A nested template produces its own collection.
+A structural `if` or `loop` passes the receiving context to its body.
+See @../templates/#template-basics (Template basics) for text formatting
+and @../templates/#template-control-flow (Template control flow) for loops.
 
 ### Empty values and bodies
 
 [codeblock, $code "moth":
-    title String = []
-    labels [String] = []
-    blank [I32] = [:   ]
-    rows [[I32]] = [[]]
+    title [Char] = []
+    labels [[Char]] = []
+    blank [I32] = []
+    no_rows [[I32]] = []
+    one_row [[I32]] = [:[]]
     other_rows = [[], [1, 2]]
-    scores [String = I32] = [=]
+    scores [[Char] = I32] = [=]
 ]
 
-An empty construction or a body containing only layout whitespace needs type
-evidence. Neither a colon nor formatting whitespace establishes String. An
-empty construction with a String receiver produces the empty String. A String
-body containing whitespace follows its ordinary formatting rules. A typed
-sequence body with no children produces zero items, subject to the ordinary
-empty-value rules for its collection type.
-The first row of `other_rows` takes its element type from the second row.
-An empty map requires `["[=]"]` and evidence for both types. A map
-receiver rejects `["[]"]`. An optional receiver can wrap a completed
-empty value as present. Only `none` denotes absence.
+An empty collection needs type evidence. In the head of `other_rows`, the
+second row provides the type of the first. Write an empty collection
+without a colon. An ordinary empty template body is an error even when
+the receiving type is known. Layout whitespace in a non-text body supplies
+no elements. Text bodies preserve content according to their formatter. The ordinary restrictions
+on empty fixed values still apply.
 
-A sequence body accepts child constructions and structural control flow.
-Formatting whitespace contributes nothing. Raw text belongs in a String child.
+In `one_row`, the child `["[]"]` constructs a single empty row.
+An empty template body cannot stand in for that row. For no rows, use
+the empty collection shown in `no_rows`.
 
-[codeblock, $code "moth":
-    greet {
-        names [String] -> [String]
-    :
-        return [loop names |name|:
-            [: Hello, [name]!]
-        ]
-    }
-]
+An empty map uses `["[=]"]` and requires both key and value types. A map
+receiver rejects `["[]"]`. An optional receiver can wrap a completed empty
+value as present. Only `none` denotes absence.
 
-Each iteration contributes one greeting. See @../templates (Templates) for
-typed slots and wrappers and @#hash-maps (Hash maps) for keyed construction.
-MON uses the same delimiters for literal containers and preserves every
-authored sequence element. See @../mon/#mon-format (MON format).
+See @#hash-maps (Hash maps) for keyed construction. MON uses the same
+delimiters for literal containers. It preserves each sequence element and
+requires quotes for text. See @../mon/#mon-format (MON format).

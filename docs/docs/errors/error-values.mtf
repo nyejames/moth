@@ -2,7 +2,7 @@
 
 Its public fields:
 
-- `message String`
+- `message ["[Char]"]`
 - `code U32 = 0`
 
 [codeblock, $code "moth":
@@ -45,4 +45,4 @@ unrelated custom type does not gain automatic conversion. See
 @./#catch-and-recovery (Catch and recovery) for compatibility rules and
 @../progress (Progress) for current compiler support.
 
-Casts between `String` and `Error` are documented by @../casts (Casts).
+Casts between `["[Char]"]` and `Error` are documented by @../casts (Casts).

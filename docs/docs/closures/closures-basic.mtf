@@ -5,10 +5,10 @@ a task. The drawing function needs a way to get the text. The caller knows
 where the task keeps it.
 
 [codeblock, $code "moth":
-    Task = (id I32, title String)
+    Task = (id I32, title [Char])
 
     row_label {
-        read_title {-> String} -> String
+        read_title {-> [Char]} -> [Char]
     :
         return [:Title: [read_title()]]
     }
@@ -17,14 +17,14 @@ where the task keeps it.
     io.line(row_label({: return task.title}))
 ]
 
-This prints `Title: Draft`. The parameter `read_title {-> String}` declares
+This prints `Title: Draft`. The parameter `read_title {-> ["[Char]"]}` declares
 a *callback*. It tells the drawing function how to ask for a title. The caller
 supplies a *closure*, `{: return task.title}`. Its empty head means it takes no
 arguments, and its body explicitly returns the title. It can still read `task`
 because the caller defined the closure where `task` is visible. That use of an
 outer value is a *capture*.
 
-`row_label` calls the closure immediately and returns a String. If the task's
+`row_label` calls the closure immediately and returns a string. If the task's
 title changes, call `row_label` again to draw the new text.
 
 ### Give each editor its own handler
@@ -34,11 +34,11 @@ field and declare `into return` on the factory parameter so the returned row
 can keep its handler.
 
 [codeblock, $code "moth":
-    EditMessage = (: Rename = (id I32, text String))
-    EditRow = (on_edit {text String -> EditMessage})
+    EditMessage = (: Rename = (id I32, text [Char]))
+    EditRow = (on_edit {text [Char] -> EditMessage})
 
     make_row {
-        handler {text String -> EditMessage} into return -> EditRow
+        handler {text [Char] -> EditMessage} into return -> EditRow
     :
         return EditRow(handler)
     }

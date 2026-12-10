@@ -13,8 +13,9 @@ its possible fields support equality.
 compare their selected tag and active payload.
 
 Every possible field matters when deciding whether equality is available.
-A collection, map, callback or another unsupported field disables equality
-for the whole type, even in an inactive variant. Pattern matching still works.
+Text fields of type `["[Char]"]` compare by character content. Any other
+collection, a map or a callback disables equality for the whole type, even
+in an inactive variant. Pattern matching still works.
 
 Matching shapes never make two independently declared types equal.
 An explicit `copy` keeps the original type while creating independent

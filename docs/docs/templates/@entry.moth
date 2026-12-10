@@ -18,7 +18,7 @@
     sidebar_id
 
 [$in title:["Templates"]]
-[$in description:["Build Strings and typed sequences with template bodies, slots, child wrappers and control flow."]]
+[$in description:["Build text and other collections with template bodies, slots, child wrappers and control flow."]]
 [$in head:[language_theme_head]]
 
 [navbar]
@@ -29,9 +29,9 @@ listed = sync_navigation(sidebar_id)!
 
     Use a template to put a name into a greeting, fill a card with content or
     produce a list from a loop. Square brackets enclose the construction. A
-    colon opens its body. A text body produces a String.
+    colon opens its body. A text body produces a collection of characters.
 
-    The Alpha compiler supports String templates. Typed sequence templates,
+    The Alpha compiler supports text templates. General collection templates,
     including sequence slots and child wrappers, belong to the bracket design
     described in @../collections (Collections and maps).
 

@@ -104,9 +104,11 @@ Guest code trusts fields the host adapter writes, because the adapter validates 
 
 Binary floats follow the external numeric contract. Import arguments, export arguments and export results must be finite and the receiving side checks them. A float result from a host import crosses as its raw carrier. HIR's external binary-float guard validates it at the resolved precision before Moth code observes it. Through a declared `Error!` channel a non-finite result becomes builtin `Error` code `304`. Otherwise the integrity guard halts. The adapter never faults on a non-finite import result. See @../../../docs/packages/#external-binding-contracts (External binding contracts).
 
-`F16` isn't part of the V1 host profile, because the host-packages Rust profile has no `F16` shape and V1 defines no binary16 conversion. `Dec` values, named or anonymous Custom Types, collections, maps and functions have no V1 host encoding. Multiple result slots retain the explicit frame contract below and are not tuples.
+`F16` isn't part of the V1 host profile, because the host-packages Rust profile has no `F16` shape and V1 defines no binary16 conversion. `Dec` values, named or anonymous Custom Types, collections other than `["[Char]"]`, maps and functions have no V1 host encoding. Multiple result slots retain the explicit frame contract below and are not tuples.
 
 ## Strings
+
+Only growable `["[Char]"]` uses the string ABI. The byte length on the wire differs from the Unicode scalar count returned by `.length()` for non-ASCII text. Fixed character collections have no V1 encoding.
 
 ### Moth string inputs
 
@@ -148,7 +150,7 @@ The guest has no discard helper. A ticket leaves the table only by being taken o
 
 ### Moth string results to Rust
 
-A Moth export returning a string to Rust writes an `AbiSpan` into its result frame. The export wrapper first copies every returned string into call-scope storage, including `String?` payloads and the error message, so no span points at storage the Moth program keeps. Lappet copies the bytes into an owned Rust `String` before ending the scope. Staged tickets are used only for Rust-produced strings.
+A Moth export returning a string to Rust writes an `AbiSpan` into its result frame. The export wrapper first copies every returned string into call-scope storage, including `["[Char]?"]` payloads and the error message, so no span points at storage the Moth program keeps. Lappet copies the bytes into an owned Rust `String` before ending the scope. Staged tickets are used only for Rust-produced strings.
 
 ## Options
 
@@ -178,13 +180,13 @@ A frame field starts with a `u32` tag at offset zero, followed by the payload at
     ]
 
     [td:
-        [: `String?` as `AbiSpan`]
+        [: `["[Char]?"]` as `AbiSpan`]
         [: 12]
         [: tag @0, span @4]
     ]
 
     [td:
-        [: `String?` as `AbiStagedText`]
+        [: `["[Char]?"]` as `AbiStagedText`]
         [: 24]
         [: tag @0, padding @4, staged record @8]
     ]
@@ -229,7 +231,7 @@ Only the active channel's fields become Moth values. The failure edge never read
 
 ### Builtin Error records
 
-Builtin `Error` has `message String` and `code U32`. Its record depends on the direction:
+Builtin `Error` has `message ["[Char]"]` and `code U32`. Its record depends on the direction:
 
 [codeblock, $code "text":
     AbiHostError            size 24, align 8      Rust import to Moth
@@ -246,7 +248,7 @@ V1 host bindings and exports use only the builtin `Error!` channel. Custom Moth 
 
 ### Examples
 
-The conceptual Moth import `measure {text String -> U32, Error!}` lowers to:
+The conceptual Moth import `measure {text ["[Char]"] -> U32, Error!}` lowers to:
 
 [codeblock, $code "text":
     params  (i32 text_data, i32 text_len, i32 out_frame)
@@ -345,7 +347,7 @@ A faulted instance therefore keeps any open scope and can't take another export 
     ]
 
     [td:
-        [: String argument to Rust]
+        [: Text argument to Rust]
         [: Rust receives a call-scoped `&str`, borrowed or copied]
         [: The adapter drops any copy when the call ends]
     ]
@@ -448,7 +450,7 @@ The manifest is a compiler-owned value. A serialised form is deferred until pers
     ]
 
     [td:
-        [: String inputs and results]
+        [: `["[Char]"]` inputs and results]
         [: Supported]
     ]
 
@@ -498,7 +500,7 @@ The manifest is a compiler-owned value. A serialised form is deferred until pers
     ]
 
     [td:
-        [: Named and anonymous Custom Types, collections including `["[Byte]"]` and maps]
+        [: Named and anonymous Custom Types, collections other than `["[Char]"]` and maps]
         [: Deferred]
     ]
 

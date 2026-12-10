@@ -6,8 +6,8 @@ Use a type alias when a type annotation would be repetitive or when a name carri
 
 [codeblock, $code "moth":
     UserId as I32
-    HtmlFragment as String
-    RouteParts as [String]
+    HtmlFragment as [Char]
+    RouteParts as [[Char]]
 ]
 
 ### Aliases are transparent
@@ -46,7 +46,7 @@ constructors. An alias preserves an existing identity.
 An alias can name a collection type.
 
 [codeblock, $code "moth":
-    Names as [String]
+    Names as [[Char]]
 
     names Names = ["Priya", "Rob"]
 ]

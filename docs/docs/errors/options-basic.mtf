@@ -1,10 +1,10 @@
 Use `T?` when a value may be missing and that absence is normal.
 
 [codeblock, $code "moth":
-    nickname String? = none
+    nickname [Char]? = none
 ]
 
-A normal `String` can be used where `String?` is expected.
+A normal `["[Char]"]` can be used where `["[Char]"]?` is expected.
 
 Inspect a present value with `is |name|`:
 
@@ -16,7 +16,7 @@ Use postfix `?` inside a function that also returns an optional value:
 
 [codeblock, $code "moth":
     get_display_name {
-        id String -> String?
+        id [Char] -> [Char]?
     :
         user = find_user(id)?
         return user.name

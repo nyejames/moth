@@ -2,14 +2,14 @@ A function gives a reusable block of code a name.
 
 [codeblock, $code "moth":
     greet {
-        name String
+        name [Char]
     :
         io.line([: Hello, [name]])
     }
 ]
 
 The function name comes first. Braces enclose its head and body, separated by
-a colon. Here `name` gives the function a name for its String argument.
+a colon. Here `name` gives the function a name for its string argument.
 
 When the head is empty, with no parameters and no return contract, keep the
 colon beside the opening brace:
@@ -34,7 +34,7 @@ Write `-> !` when the function never returns:
 
 [codeblock, $code "moth":
     fatal {
-        message String -> !
+        message [Char] -> !
     :
         assert(false, message)
     }

@@ -116,7 +116,7 @@ Use `$code "language"` for highlighted code blocks.
 
 Backticks format Markdown after Moth has parsed nested templates. They do not
 protect square brackets from Moth's template parser. To show Moth syntax
-literally inside inline code, insert a quoted String:
+literally inside inline code, insert a quoted string.
 
 [codeblock, $code "text":
     -- Source in a .mtf file or a $md template body:

@@ -10,7 +10,7 @@ A declaration targets the declared region with the `into` keyword:
     $region request
     {
         parsed ParsedPost into request = parse_post(post)
-        html String into request = render_post(parsed)
+        html [Char] into request = render_post(parsed)
     }
 ]
 
@@ -19,7 +19,7 @@ A declaration targets the declared region with the `into` keyword:
 ]
 
 The directive takes one bare `snake_case` identifier. It declares the name,
-without looking up a constant or evaluating a String. `_` cannot name a
+without looking up a constant or evaluating a string. `_` cannot name a
 region. The ordinary word `region` remains an identifier.
 
 ### Which bodies get a region
@@ -44,7 +44,7 @@ alive as required by any references retained in the selected body.
 [codeblock, $code "moth":
     $region scratch
     loop posts |post| {
-        html String into scratch = render_post(post)
+        html [Char] into scratch = render_post(post)
         use(html)
     }
 ]
@@ -62,7 +62,7 @@ body. Those runtime bodies can contain an annotated plain scope:
     amount I32 = cast text catch |err| {
         $region scratch
         {
-            message String into scratch = [: Invalid input: [err.message]]
+            message [Char] into scratch = [: Invalid input: [err.message]]
             io.warn(message)
             then 0
         }
@@ -133,7 +133,7 @@ guarantee. See @../async (Channels and readiness) and
     parsed into scratch = parse_post(post)
     parsed ParsedPost into scratch = parse_post(post)
     rows ~[Row] into scratch = []
-    maybe_name String? into scratch = find_name(id)?
+    maybe_name [Char]? into scratch = find_name(id)?
 ]
 
 Prefer:
@@ -171,7 +171,7 @@ Ordinary declarations without `into` retain normal lexical visibility.
     $region request
     {
         {
-            label String into request = [: retained in request]
+            label [Char] into request = [: retained in request]
         }
 
         io.line(label)
@@ -201,7 +201,7 @@ Nested declared regions are valid.
         $region scratch
         {
             parsed ParsedPost into scratch = parse_post(post)
-            html String into request = render_post(parsed, settings)
+            html [Char] into request = render_post(parsed, settings)
         }
 
         use(html)

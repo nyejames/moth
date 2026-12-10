@@ -4,11 +4,11 @@ Generic bounds use traits to promise that a generic parameter provides certain b
 
 [codeblock, $code "moth":
     DISPLAY_TEXT = {
-        display {This -> String},
+        display {This -> [Char]},
     }
 
     render type Item is DISPLAY_TEXT {
-        item Item -> String
+        item Item -> [Char]
     :
         return item.display()
     }
@@ -42,11 +42,11 @@ exposed method must discharge that failure at the declared boundary. See
 
 [codeblock, $code "moth":
     NAMED = {
-        name {This -> String},
+        name {This -> [Char]},
     }
 
     render_named type Item is DISPLAY_TEXT and NAMED {
-        item Item -> String
+        item Item -> [Char]
     :
         return item.display()
     }
@@ -56,9 +56,9 @@ exposed method must discharge that failure at the declared boundary. See
 
 [codeblock, $code "moth":
     render_pair type A is DISPLAY_TEXT, B is DISPLAY_TEXT {
-        left A, right B -> String
+        left A, right B -> [Char]
     :
-        return [left.display(), right.display()]
+        return [..left.display(), ..right.display()]
     }
 ]
 
@@ -70,11 +70,11 @@ Compiler-owned evidence also exists for the builtin cast table.
 
 [codeblock, $code "moth":
     Label = (
-        text String,
+        text [Char],
     )
 
     display {
-        this Label -> String
+        this Label -> [Char]
     :
         return this.text
     }

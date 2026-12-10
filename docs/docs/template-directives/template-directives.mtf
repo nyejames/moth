@@ -21,10 +21,9 @@ error. To fill another slot, write another insert.
 ### Construction requirements
 
 The text formatters `$md`, `$html`, `$css`, `$escape_html`, `$code` and
-`$raw` require String output and establish String type evidence. `$slot`,
-`$in`, `$supplied`, `$before`, `$after` and `$fresh` accept String or sequence
-construction. They restrict the allowed types without selecting String or an
-element type by themselves. A conflicting receiving type is an error. Maps
+`$raw` establish a character collection as the output. `$slot`,
+`$in`, `$supplied`, `$before`, `$after` and `$fresh` work with collections
+of any supported element type. They cannot choose the element type on their own. A conflicting receiving type is an error. Maps
 accept neither template bodies nor structural template directives.
 
 Construction requirements do not replace operand or placement rules. A source

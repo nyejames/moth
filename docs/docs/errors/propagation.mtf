@@ -3,7 +3,7 @@ error slot. Inside a closure, that destination is the closure invocation.
 
 [codeblock, $code "moth":
     wrapper {
-        text String -> I32, Error!
+        text [Char] -> I32, Error!
     :
         value = parse_number(text)!
         return value

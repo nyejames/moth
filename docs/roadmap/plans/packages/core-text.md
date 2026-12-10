@@ -2,10 +2,10 @@
 
 ## Role and authority
 
-`@core/text` is the portable Core package for deterministic `String` inspection, exact search and
+`@core/text` is the portable Core package for deterministic `[Char]` inspection, exact search and
 non-mutating text transformation.
 
-Canonical source semantics belong in `docs/docs/packages/core/text/` and the canonical `String`,
+Canonical source semantics belong in `docs/docs/packages/core/text/` and the canonical `[Char]`,
 `Char`, Error and Option references. This living plan records implementation strategy, sequencing,
 performance knowledge, blockers and later extensions. Implementation code never becomes the semantic
 authority.
@@ -92,17 +92,20 @@ Add this bounded v1 expansion:
 | `find(text, substring)` | `I32?` | first matching scalar index or `none` |
 | `find_last(text, substring)` | `I32?` | last matching scalar index or `none` |
 | `count(text, substring)` | `I32` | number of non-overlapping exact matches |
-| `slice(text, start, end)` | `String, Error!` | scalar-indexed half-open range `[start, end)` |
-| `trim(text)` | `String` | remove Moth whitespace from both ends |
-| `trim_start(text)` | `String` | remove leading Moth whitespace |
-| `trim_end(text)` | `String` | remove trailing Moth whitespace |
-| `replace_all(text, substring, replacement)` | `String` | literal non-overlapping replacement |
+| `slice(text, start, end)` | `[Char], Error!` | scalar-indexed half-open range `[start, end)` |
+| `trim(text)` | `[Char]` | remove Moth whitespace from both ends |
+| `trim_start(text)` | `[Char]` | remove leading Moth whitespace |
+| `trim_end(text)` | `[Char]` | remove trailing Moth whitespace |
+| `replace_all(text, substring, replacement)` | `[Char]` | literal non-overlapping replacement |
 
 All positions use zero-based Unicode scalar indices, the same unit as `Char` and `length`. No public
 operation exposes a JavaScript UTF-16 code-unit index or a Rust UTF-8 byte index.
 
-All String parameters use shared access. `slice`, trim functions and `replace_all` return fresh String
-results and create no in-place String mutation surface.
+All text parameters use shared access. `slice`, trim functions and `replace_all`
+return fresh `[Char]` values. Keep the package transformations non-mutating.
+Ordinary mutable character collections retain their collection operations.
+Check that `length(text)` and `text.length()` agree, including after a write
+and with non-BMP scalars. Both require observable characters.
 
 ### Target scope
 
@@ -144,7 +147,7 @@ Rules:
 - `char_at` returns `TextIndexOutOfBounds` for `index < 0` or `index >= length(text)`
 - `slice` returns `TextIndexOutOfBounds` for a negative bound or a bound greater than `length(text)`
 - `slice` returns `TextInvalidSliceRange` when `start > end`
-- a valid empty slice returns an empty `String`
+- a valid empty slice returns an empty `[Char]`
 
 JavaScript uses the existing `__moth_error_result` carrier and `BuiltinErrorCode` message/code owner.
 Do not build a Text-specific result envelope. Rust semantic helpers should represent these failures
@@ -169,7 +172,7 @@ The empty substring has one scalar-boundary meaning:
 
 `count` and `replace_all` use non-overlapping left-to-right matches for non-empty patterns.
 
-Follow the existing String-to-I32 representability contract. This package must not invent a separate
+Use the existing `I32` representability rules for text lengths. This package must not invent a separate
 large-string overflow channel only for `count` or search positions.
 
 ### Moth whitespace contract
@@ -209,7 +212,7 @@ scalars are the guard against drift.
 | delivered Core const-eval Text owner under `src/compiler_frontend/ast/const_eval/` or its replacement | add pure Rust Text operations and dispatch existing `ExternalConstEvalOp` values |
 | `src/backends/js/package_bindings/core/text.rs` | keep only non-trivial runtime helpers plus package-private scalar/whitespace helpers |
 | `src/backends/js/package_bindings/core/mod.rs` | retain current Core helper inventory and first-party validation integration without adding a general helper dependency graph |
-| `src/backends/js/runtime/strings.rs` | reuse `__moth_string_value` only, do not move optional `@core/text` algorithms into the always-emitted general String runtime |
+| `src/backends/js/runtime/strings.rs` | reuse `__moth_string_value` only, do not move optional `@core/text` algorithms into the always-emitted general text runtime |
 | `src/compiler_frontend/builtins/error_codes.rs` | own stable Text runtime error codes |
 | `tests/cases/core_text_*` and owning external-package/backend unit tests | consolidate contract, parity, reachability and diagnostic coverage |
 | `docs/docs/packages/core/text/` and packages/builders progress | publish implemented semantics and retain deferred blockers |
@@ -233,7 +236,7 @@ external specs.
 
 ### JavaScript lowering strategy
 
-Every runtime helper first resolves each String argument through `__moth_string_value` exactly once
+Every runtime helper first resolves each text argument through `__moth_string_value` exactly once
 and reuses the local concrete string. This avoids repeated materialisation of a template or slice.
 
 #### Remove trivial runtime wrappers
@@ -249,7 +252,7 @@ ends_with   -> __moth_string_value(#0).endsWith(__moth_string_value(#1))
 
 Each placeholder appears exactly once, matching the current inline-expression substitution contract.
 This removes four emitted helper functions and their implementation-shaped artifact assertions while
-retaining the canonical String snapshot boundary.
+retaining the canonical text snapshot boundary.
 
 Keep `length` and the new non-trivial operations as runtime helpers where loops, option carriers or
 error carriers make an inline expression less readable.
@@ -389,10 +392,10 @@ engine-specific branches from one microbenchmark.
 
 - One scalar position unit keeps `length`, `Char`, indexing, search and slicing coherent.
 - Exact operations never normalize, case-fold or apply locale rules implicitly.
-- Text transformations return new String values and do not add substring mutation.
+- Text transformations return new `[Char]` values and do not add substring mutation.
 - `__moth_string_value` remains the single JS content materialisation boundary for slices and runtime templates.
 - Runtime representation details stay private to each backend.
-- Optional Core package logic stays out of the always-emitted general JS String runtime.
+- Optional Core package logic stays out of the always-emitted general JS text runtime.
 
 ## Current work
 
@@ -402,7 +405,7 @@ recorded in the capsule is the one accepted exception, and it added no API.
 
 ### Phase 0 - refresh owners and freeze contracts
 
-- [ ] Re-read canonical String, Char, Error, Option and package references from current `main`.
+- [ ] Re-read canonical `[Char]`, Char, Error, Option and package references from current `main`.
 - [ ] Audit the delivered `ExternalConstEvalOp`, Text Rust evaluator and final result-slot owners.
 - [ ] Audit final fallible external-call, optional-return and JS helper ABI shapes.
 - [ ] Re-run focused JS implementation benchmarks and retain only material conclusions.
@@ -488,12 +491,12 @@ are listed under Known gaps and next extensions. Runtime HTML-Wasm calls remain 
 
 ## Known gaps and next extensions
 
-### Collection-valued text operations
+### Operations on collections of strings
 
-Accepted future operations include `split`, `join`, `lines` and an eventual character iteration
-surface.
+Accepted future operations include `split`, `join` and `lines`. Ordinary
+`[Char]` iteration belongs to collections.
 
-Blocker: stable collection-valued binding signatures or a final source-backed implementation route.
+These operations need stable `[[Char]]` binding signatures or a final source-backed implementation route.
 Do not expose opaque JS arrays, hidden iterator handles or temporary callback APIs.
 
 ### Fallible constant evaluation

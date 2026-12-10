@@ -93,10 +93,9 @@ Indentation does not determine parsing.
 
 A subjectless `if { ... }` requires at least one ordinary predicate case and
 a final fallback. It selects the first successful case in source order.
-Channel readiness is a separate statement with fair selection and an optional
-fallback. Its enclosing syntax remains undecided and syntax implementation is
-blocked until an explicit choice. See @../branching/#pattern-matching (Pattern
-matching) and @../async (Channels and readiness).
+The separate `select { ... }` statement chooses fairly among ready channel
+offers and allows an optional fallback. See @../branching/#pattern-matching
+(Pattern matching) and @../async (Channels and readiness).
 
 A missing closing brace belongs to its opener. A brace or colon in quoted
 text, a nested template or an embedded language does not close an outer head
@@ -106,7 +105,7 @@ or scope. Commas do not separate statements or match arms.
 
 [codeblock, $code "moth":
     caption {
-        ready Bool -> String
+        ready Bool -> [Char]
     :
         label = if ready {
             then "Ready"
@@ -160,7 +159,7 @@ implicitly. There is no anonymous declared region or `into _`. See
 @../memory/#declared-regions (Declared regions) for targets, lifetime boundaries
 and placement.
 
-Square brackets appear in collection and map types and construct String,
-sequence or map values. In a template, a colon separates the head from the
-body. Braces, semicolons and arm-like words in template text, quoted strings or
+Square brackets describe collection and map types and construct their values.
+Text is a collection of `Char` values. In a template, a colon separates the
+head from the body. Braces, semicolons and arm-like words in template text, quoted strings or
 embedded languages remain literal content.

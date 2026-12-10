@@ -42,13 +42,13 @@ The foreign implementation's own identifier keeps its host-language spelling.
     retry_count = 3
 
     load_profile {
-        user_id String -> String
+        user_id [Char] -> [Char]
     :
         return "profile"
     }
 
     UserProfile = (
-        display_name String,
+        display_name [Char],
     )
 ]
 
@@ -87,7 +87,8 @@ case-sensitive, including `this` and `This`. `moth-lexical` owns one shared
 source-word inventory and user-name predicate for Moth and MON, including
 reserved-only names. The predicate strips leading underscores and
 matches reserved words without regard to ASCII case. It applies no Unicode
-normalisation or XID substitution.
+normalisation or XID substitution. The channel readiness keyword `select`
+therefore reserves `select`, `Select` and `_SELECT` in both Moth and MON.
 
 Lexical validity and source declaration-category naming are separate checks.
 MON shares the lexical and reserved-name rules only. Its data labels,
@@ -103,6 +104,12 @@ Type recognition stays stricter: only canonical `Dec` and `Dec0` through
 `Dec256` spellings name Dec types. The removed `Int`, `Uint` and `Float`
 spellings receive no builtin alias or special reservation. `uint` and
 `UintBox` follow ordinary identifier rules.
+
+`String` is an ordinary name. Moth supplies no type or alias with that name.
+Use `["[Char]"]` for text. A user declaration named `String` follows the same
+lookup rules as any other type or alias. The shared rule also permits
+`string`, `_string` and other case variants, subject to the usual source
+category rules. MON permits these names as labels and qualifiers.
 
 Any reservation change alters which MON documents and schemas pass, so it is a
 MON format compatibility change. Such a change updates the shared rule, the
@@ -129,7 +136,7 @@ and leading-underscore variants. This also applies to MON names.
 
 [codeblock, $code "moth":
     Import = (
-        source String,
+        source [Char],
     )
 ]
 

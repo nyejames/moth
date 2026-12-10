@@ -104,8 +104,8 @@ Known inline declarations can supply immediate generic evidence:
     envelope = Envelope(payload = (value = "Hello"))
 ]
 
-The declaration relates `payload.value` to `T`, so the supplied String solves
-`T` as `String`. The literal constructs the declared hidden child type. This
+The declaration relates `payload.value` to `T`, so the supplied string solves
+`T` as `["[Char]"]`. The literal constructs the declared hidden child type. This
 uses known structure rather than inferring a shape from another value or
 inspecting a function body. A same-shaped anonymous value from a distinct const origin
 does not convert to that child type.
@@ -126,15 +126,14 @@ See @../custom-types/#construction-and-fields (Construction and fields).
     join type T {
         left [T], right [T] -> [T]
     :
-        return [left, right]
+        return [..left, ..right]
     }
 ]
 
-The declared types decide whether each argument supplies an element or a
-splice. `pair` returns two elements even when `T` is String or a collection.
-For a collection-valued `T`, it retains the two original rows. `join`
-splices each input once. Specialisation preserves the number of contributions
-and their meaning.
+`pair` returns two elements. If `T` is `["[Char]"]`, those elements are two
+strings. `join` spreads each input once. If the inputs are strings, `T` is
+`Char` and the result is one string. Specialisation preserves the meaning
+of each head item.
 
 ### Never generic calls
 
@@ -172,7 +171,7 @@ Generic functions may return optional or fallible values when the concrete envel
         return! err
     }
 
-    maybe_name String? = wrap_optional("Priya")
+    maybe_name [Char]? = wrap_optional("Priya")
 
     value = always_fail(7, Error("bad")) catch |err| then 0
 ]

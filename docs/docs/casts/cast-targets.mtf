@@ -10,7 +10,7 @@ The eleven fixed numeric targets are:
 - Binary floats: `F16`, `F32`, `F64`
 
 Builtin conversion policies also cover `Byte`, `Dec`, `Dec0`, `Dec1` through
-`Dec256`, `Bool`, `String`, `Char` and `Error`. A target name being valid does
+`Dec256`, `Bool`, `["[Char]"]`, `Char` and `Error`. A target name being valid does
 not make every source-target pair valid.
 
 ### Fixed numeric conversions
@@ -45,13 +45,13 @@ from `U8`; no receiving boundary silently changes one into the other.
 
 ### Text and other builtin conversions
 
-- `String` parses the complete numeric grammar for fixed integers, binary floats, `Byte` and `Dec` targets. These conversions can fail.
-- Every numeric type formats to `String` infallibly using its canonical text. `Byte` composes through `U8`.
-- `String -> Bool` trims surrounding whitespace and accepts only lowercase `true` or `false`. It can fail.
-- `String -> Char` requires exactly one Unicode scalar and can fail.
+- `["[Char]"]` parses the complete numeric grammar for fixed integers, binary floats, `Byte` and `Dec` targets. These conversions can fail.
+- Every numeric type formats to `["[Char]"]` infallibly using its canonical text. `Byte` composes through `U8`.
+- `["[Char]"] -> Bool` trims surrounding whitespace and accepts only lowercase `true` or `false`. It can fail.
+- `["[Char]"] -> Char` requires exactly one Unicode scalar and can fail.
 - `Char -> I32` returns the Unicode scalar code point. `I32 -> Char` can fail if the value is not a Unicode scalar.
-- `Bool -> String` and `Char -> String` are infallible.
-- `String -> Error` creates an error message with code `0`. `Error -> String` returns only the message. Both are infallible.
+- `Bool -> ["[Char]"]` and `Char -> ["[Char]"]` are infallible.
+- `["[Char]"] -> Error` creates an error message with code `0`. `Error -> ["[Char]"]` returns only the message. Both are infallible.
 
 Same-type casts are invalid. No cast acts as an identity conversion.
 
@@ -91,7 +91,7 @@ source values never unwrap automatically.
 
 [codeblock, $code "moth":
     parse_optional {
-        text String -> I32?
+        text [Char] -> I32?
     :
         value I32 = cast text catch {
             return none

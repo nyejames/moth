@@ -2,7 +2,7 @@ A collection loop visits values from a Moth collection. By default it walks
 from the first item to the last.
 
 [codeblock, $code "moth":
-    names [String] = ["Priya", "Rob", "Emmy"]
+    names [[Char]] = ["Priya", "Rob", "Emmy"]
 
     loop names |name, index| {
         io.line([: [index]: [name]])
@@ -101,7 +101,7 @@ A statement loop executes the statements inside braces. To collect output, place
     }
 ]
 
-The conditional child contributes only positive items. Each iteration can contribute zero, one or several elements. In a sequence body, formatting whitespace between child constructions contributes nothing. A String child can contribute one text element. Use a braced loop when the body needs local declarations, mutation, `break` or `continue`.
+The conditional child contributes only positive items. Each iteration can contribute zero, one or several elements. In a sequence body, formatting whitespace between child constructions contributes nothing. A string child can contribute one text element. Use a braced loop when the body needs local declarations, mutation, `break` or `continue`.
 
 @../progress (Progress) records target support, including current HTML-Wasm
 collection limits, separately from these collection semantics.

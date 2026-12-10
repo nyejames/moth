@@ -9,7 +9,7 @@ A MON document holds one record. Each entry gives a field name and a literal val
     note = none,
 ]
 
-The `names` sequence contains two Strings. A MON reader never joins or splices
+The `names` sequence contains two texts. A MON reader never joins or splices
 its items. A prepared schema supplies field types and validated defaults for
 common and active payload fields of Custom Types. A missing required field fails. An explicit
 `none` stays `none`, even when the field has a default.
@@ -20,7 +20,7 @@ record in schema order, including explicit `none` and values equal to
 defaults. See @#mon-format (MON format) for the complete literal-data
 reference.
 
-Each line marked below illustrates a separate error. The schema for these examples declares `width` as I32 and `scores` as a map with String keys.
+Each line marked below illustrates a separate error. The schema for these examples declares `width` as I32 and `scores` as a map with text keys. The `title` field expects quoted text.
 
 [codeblock, $code "text":
     -- INVALID: MON never evaluates expressions, including foldable ones
@@ -28,6 +28,9 @@ Each line marked below illustrates a separate error. The schema for these exampl
 
     -- INVALID: a template is producer syntax, not a MON string literal
     title = [: Strategy],
+
+    -- INVALID: a character list cannot fill a text field
+    title = ['H', 'i'],
 
     -- INVALID: missing comma between entries
     title = "Strategy"

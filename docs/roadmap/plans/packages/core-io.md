@@ -39,6 +39,11 @@ names and emitted helper names cannot drift.
 | Keyboard | `input.key_down`, `input.key_pressed`, `input.key_released`, `input.last_key_pressed`, `input.last_key_released` | shared `Input` plus `String` key `-> Bool`, or `Input -> String?` |
 | Pointer | `input.pointer_down`, `input.pointer_pressed`, `input.pointer_released`, `input.pointer_x`, `input.pointer_y`, `input.last_pointer_pressed`, `input.last_pointer_released` | shared `Input` plus `String` button `-> Bool`, `Input -> F64` or `Input -> String?` |
 
+The table records Alpha signatures. At the syntax cutover, use `[Char]` for
+source text and `[Char]?` for optional text. Preserve the `StringContent`
+binding identity and check that the console accepts text but rejects other
+collections and unformatted values.
+
 The delivered exact numeric cutover gives pointer coordinates F64 contracts.
 Preserve coordinate units, pointer semantics and the existing Wasm rejection.
 Shared finite-result validation and its documented fatal/builtin Error! delivery
@@ -171,9 +176,8 @@ Chorded mouse buttons that arrive only through `pointermove` record no transitio
 Candidates only. Nothing here is accepted API.
 
 1. **Ordered event value investigation.** Define the final Moth event value first, likely a choice
-   with typed key and button payloads. Registered binding signatures currently carry scalars,
-   `String`, `Char`, `Bool`, options and opaque handles, with no choice, record or collection
-   results. If the value cannot cross cleanly, keep the ordered queue deferred and continue snapshot
+   with typed key and button payloads. The current binding surface supports scalars, text, options and opaque
+   handles. Character collection support alone gives no general aggregate result ABI. If the value cannot cross cleanly, keep the ordered queue deferred and continue snapshot
    polling.
 2. **Ordered pull queue.** Only after the value crosses cleanly: a host queue drained by an explicit
    poll into ordinary Moth values, with its own representation, ordering and overflow contract. The
@@ -216,7 +220,7 @@ Primary owners:
 | Remaining console helper emission per output lane | `tests/cases/core_io_console_debug_success`, `_warn_success`, `_error_success` |
 | `line` emission and `@core/io as` alias binding | `tests/cases/core_io_dependency_alias_success` |
 | Bare prelude namespace, non-callable namespace, type-clause misuse | `tests/cases/core_io_namespace_binding_success`, `io_callable_rejected`, `core_io_type_dependency_rejected` |
-| String-only console boundary and template coercion | `tests/cases/io_coerce_to_string`, `io_rejects_struct_value`, `io_rejects_collection_value`, `io_rejects_option_value`, `io_rejects_multiple_return_value`, `io_rejects_result_value` |
+| Text-only console boundary and template formatting | `tests/cases/io_coerce_to_string`, `io_rejects_struct_value`, `io_rejects_collection_value`, `io_rejects_option_value`, `io_rejects_multiple_return_value`, `io_rejects_result_value` |
 | `io.input.new` returns `Unsupported` code 1 through Moth recovery | `tests/cases/core_io_input_new_unsupported_host` |
 | Input helper reachability, handle passing and optional reads | `tests/cases/core_io_input_signature_success`, `core_io_input_reads_success`, `core_io_input_last_key_optional_success`, `src/backends/js/tests/prelude.rs` |
 | Snapshot publication, transitions, repeat suppression, coalescing, `last_*` reads, key identity and naming, focus and visibility release, teardown, passive listeners and bounded storage | `src/backends/js/tests/io_input_runtime.rs` |

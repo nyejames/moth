@@ -16,11 +16,11 @@ Generic code can move an unknown type around, but it needs a bound before callin
 
 [codeblock, $code "moth":
     DISPLAY_TEXT = {
-        display {This -> String},
+        display {This -> [Char]},
     }
 
     render type Item is DISPLAY_TEXT {
-        item Item -> String
+        item Item -> [Char]
     :
         return item.display()
     }

@@ -5,7 +5,7 @@ Plain Markdown content is bound with the same extensionless source dependency cl
 [codeblock, $code "moth":
     @docs/intro
 
-    [: [intro.content] ]
+    [..intro.content]
 ]
 
 A bare namespace clause exposes `content` as a field. A direct selection binds it directly:
@@ -13,7 +13,7 @@ A bare namespace clause exposes `content` as a field. A direct selection binds i
 [codeblock, $code "moth":
     @docs/intro content as intro_html
 
-    [: [intro_html] ]
+    [..intro_html]
 ]
 
 ### Aliases
@@ -22,7 +22,8 @@ Use `as` to give the bound content a local name. This is the standard form when 
 
 ### Insertion into templates and pages
 
-Insert the bound content into a template body. The caller decides where it appears. Bound content does not become a page fragment automatically.
+Use `["[..intro_html]"]` to emit the whole string as an entry fragment. Inside
+a text body, write `["[intro_html]"]` to insert the same characters.
 
 ### Dependency paths and module visibility
 
@@ -57,9 +58,9 @@ Bound content participates in normal dependency tracking. The `.md` file is comp
 ### Distinction from resource dependencies
 
 A `.md` content dependency clause is not a resource reference. It produces a compile-time
-`content #String` constant. Markdown links and images inside the file render literal `href` and
+`content #["[Char]"]` constant. Markdown links and images inside the file render literal `href` and
 `src` values: they are not resources, and they are not rewritten. Write a Moth file path when a
-file should become a resource-bearing `String` and take part in resource output.
+file should become a resource-bearing `["[Char]"]` and take part in resource output.
 
 ### Concepts related to Markdown dependencies
 

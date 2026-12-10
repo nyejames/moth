@@ -1,7 +1,6 @@
 Each `$before` or `$after` takes one compatible compile-time operand. In a
-String construction, use a String or a constant template. In a sequence
-construction the prefix and suffix accept compatible scalar or sequence operands
-using the ordinary contribution rules. The wrapper
+text construction, use text or a constant template. Prefixes and suffixes
+use the same element and collection rules as the receiving body. The wrapper
 applies once to each direct child construction in prefix, child, suffix order.
 Literal text in the parent body and nested children inside that child do not
 get a separate wrapper.
@@ -13,7 +12,7 @@ default applies when the caller supplies nothing.
 
 [codeblock, $code "moth":
     open_row #= [$html:<tr class="[$slot row_class = "normal"]">]
-    rows #= [$before open_row, $after "</tr>":[$slot]]
+    rows #[Char] = [$before open_row, $after "</tr>":[$slot]]
     result = [rows:[$in row_class:summary][:<td>Total</td>]]
 ]
 
@@ -21,7 +20,7 @@ The `row_class` insert fills the prefix. The direct child supplies the cell,
 so the result is `<tr class="summary"><td>Total</td></tr>`.
 
 A false condition, absent option or zero-iteration loop has no output to wrap.
-A selected empty String or sequence gets its prefix and suffix. A splice or a
+A selected empty collection gets its prefix and suffix. A splice or a
 loop counts as one direct child even when it contributes several items. Move
 the wrapper inside the loop body to wrap each iteration.
 

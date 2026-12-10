@@ -3,7 +3,7 @@ name and score in one value.
 
 [codeblock, $code "moth":
     Player = (
-        name String,
+        name [Char],
         score I32 = 0,
     )
 ]
@@ -20,10 +20,10 @@ the common fields.
 
 [codeblock, $code "moth":
     Request = (
-        url String,
+        url [Char],
     :
         Pending,
-        Complete = (response String),
+        Complete = (response [Char]),
     )
 ]
 

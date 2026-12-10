@@ -4,11 +4,11 @@ A generic bound says: this placeholder type must provide a specific trait.
 
 [codeblock, $code "moth":
     DISPLAY_TEXT = {
-        display {This -> String},
+        display {This -> [Char]},
     }
 
     render type Item is DISPLAY_TEXT {
-        item Item -> String
+        item Item -> [Char]
     :
         return item.display()
     }
@@ -20,11 +20,11 @@ Inside `render`, `Item` is known to have a `display` method.
 
 [codeblock, $code "moth":
     NAMED = {
-        name {This -> String},
+        name {This -> [Char]},
     }
 
     render_named type Item is DISPLAY_TEXT and NAMED {
-        item Item -> String
+        item Item -> [Char]
     :
         return item.display()
     }

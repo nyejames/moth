@@ -8,10 +8,10 @@ When you apply concrete types to a generic declaration, you get a concrete insta
     )
 
     int_box Box of I32 = Box(42)
-    string_box Box of String = Box("hello")
+    string_box Box of [Char] = Box("hello")
 ]
 
-`Box of I32` and `Box of String` are different types. You cannot assign one to the other.
+`Box of I32` and `Box of ["[Char]"]` are different types. You cannot assign one to the other.
 
 ### A concrete type with variants
 
@@ -21,10 +21,10 @@ When you apply concrete types to a generic declaration, you get a concrete insta
         Empty,
     )
 
-    name Maybe of String = Maybe::Some("Priya")
+    name Maybe of [Char] = Maybe::Some("Priya")
 ]
 
-`Maybe of String` stores a `String` payload. `Maybe of I32` stores an `I32` payload.
+`Maybe of ["[Char]"]` stores a `["[Char]"]` payload. `Maybe of I32` stores an `I32` payload.
 
 Generic shapes stay fixed while eligible numeric origins in their known fields
 can resolve within one body. This doesn't infer an unknown shape or a

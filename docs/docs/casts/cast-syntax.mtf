@@ -89,7 +89,6 @@ Type names do not act as conversion functions:
     I32(value)
     U8(value)
     F16(value)
-    String(value)
 ]
 
 `Error(...)` remains a constructor:

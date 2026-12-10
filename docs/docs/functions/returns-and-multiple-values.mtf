@@ -36,32 +36,32 @@ Three contracts are distinct:
 - Omit `->` for ordinary no-success completion. The function may reach the end
   of its body or use a bare `return`.
 - Write an ordinary return type, including a temporary placeholder such as
-  `-> String`, when callers should still see that type. The current body may
+  `-> ["[Char]"]`, when callers should still see that type. The current body may
   diverge without becoming Never to those callers.
 - Write `-> !` only when the callable never returns control normally.
 
 [codeblock, $code "moth":
     greet {
-        name String
+        name [Char]
     :
         io.line([: Hello, [name]])
     }
 
     load_name {
-        -> String
+        -> [Char]
     :
         assert(false, "not implemented")
     }
 
     fatal {
-        message String -> !
+        message [Char] -> !
     :
         assert(false, message)
     }
 ]
 
 Only the explicit `-> !` contract propagates divergence across a call.
-Callers of `load_name` still see an ordinary `String` result. See
+Callers of `load_name` still see an ordinary `["[Char]"]` result. See
 @#function-declarations (Function declarations) for body validation and
 @#calls-and-access (Calls and access) for placement.
 
@@ -71,7 +71,7 @@ A function may declare and return more than one success value.
 
 [codeblock, $code "moth":
     pair {
-        -> String, I32
+        -> [Char], I32
     :
         return "Priya", 2
     }
@@ -86,7 +86,7 @@ An update requires a leading `~` on that target:
 
 [codeblock, $code "moth":
     next {
-        -> I32, String
+        -> I32, [Char]
     :
         return 1, "ready"
     }
@@ -97,7 +97,7 @@ An update requires a leading `~` on that target:
 
 An unmarked target must name a new binding. A prefixed target must name an
 existing mutable binding. New mutable targets retain the explicit-type form,
-such as `count ~I32, message String = next()`.
+such as `count ~I32, message ["[Char]"] = next()`.
 
 The producer runs once and all incoming results are read before any existing
 target is written. Updates through mutable aliases write through to their
@@ -115,7 +115,7 @@ A comma promises another target, so a trailing comma before `=` is invalid. This
 continuation rule used by delimiter-free dependency selections. Delimited collections and call
 arguments keep their own list grammar.
 
-Multi-bind targets are runtime bindings. A `#` compile-time marker is invalid on every target, new or existing, so `name #, count = pair()` and `name #String, count = pair()` are rejected.
+Multi-bind targets are runtime bindings. A `#` compile-time marker is invalid on every target, new or existing, so `name #, count = pair()` and `name #["[Char]"], count = pair()` are rejected.
 
 Multiple return values are not a user-visible tuple value. A normal
 single-target declaration cannot receive a multi-return call.
@@ -132,7 +132,7 @@ That slot must be last.
 
 [codeblock, $code "moth":
     load {
-        id String -> String, Error!
+        id [Char] -> [Char], Error!
     :
         if id is "" {
             return! Error("Missing id")

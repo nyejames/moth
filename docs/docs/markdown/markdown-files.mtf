@@ -5,7 +5,7 @@ A `.md` file is plain Markdown content. It uses a separate plain-Markdown render
 A `.md` file is rendered to HTML at compile time and exposed as one generated constant:
 
 [codeblock, $code "moth":
-    content #String = "<rendered html>"
+    content #[Char] = "<rendered html>"
 ]
 
 The renderer is CommonMark-compatible with GFM extensions. It is not the Moth md renderer used by moth template files.
@@ -26,11 +26,11 @@ The renderer is CommonMark-compatible with GFM extensions. It is not the Moth md
 
 ### Compile-time dependency content
 
-The rendered HTML is a compile-time String constant. It folds before the consuming file uses it. It is not a runtime value.
+The rendered HTML is a compile-time string constant. It folds before the consuming file uses it. It is not a runtime value.
 
 ### Output type
 
-The exported field is `content`, a compile-time String constant. It is the only generated member.
+The exported field is `content`, a compile-time string constant. It is the only generated member.
 
 ### Target and builder availability
 

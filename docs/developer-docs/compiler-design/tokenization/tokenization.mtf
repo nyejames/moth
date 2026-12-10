@@ -62,7 +62,7 @@ Not every file starts in the same lexical mode.
 
 Those three are the whole list. `.bst` is not a compiler source kind, and a Moth-native build-script system stays deferred.
 
-Those paths converge. Moth template preparation synthesises an ordinary private `content #String` declaration whose initializer is a Markdown template over the body tokens. Markdown preparation reaches the same shape by a blunter route: it renders the raw Markdown to HTML first, then hands that HTML over as a synthetic string literal. Later stages see ordinary declarations, not a forever-special document dialect in HIR.
+Those paths converge. Moth template preparation synthesises an ordinary private `content #["[Char]"]` declaration whose initializer is a Markdown template over the body tokens. Markdown preparation reaches the same shape by a blunter route: it renders the raw Markdown to HTML first, then hands that HTML over as a synthetic string literal. Later stages see ordinary declarations, not a forever-special document dialect in HIR.
 
 The greeting project uses `.moth` files. Document kinds still matter because the same compiler owners serve docs sites and content dependencies without a second semantic pipeline.
 
@@ -104,7 +104,7 @@ The greeting project uses `.moth` files. Document kinds still matter because the
             [$in href: ../declarations-dependencies-and-ordering/]
             [$in eyebrow: Converged]
             [$in title: One ordinary declaration]
-            Document kinds arrive as a private `content #String` constant. From here nothing downstream can tell them apart.
+            Document kinds arrive as a private `content #["[Char]"]` constant. From here nothing downstream can tell them apart.
         ]
     ]
 

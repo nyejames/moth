@@ -61,7 +61,7 @@ every arithmetic function can be a one-expression inline lowering over the milli
 
 `src/backends/js/package_bindings/core/time.rs` builds `__moth_time_timestamp_from_iso_string` and
 `__moth_time_to_iso_string`. Both apply compiler-owned failure lanes: the parse helper applies the
-canonical String content boundary `__moth_string_value`, matches the published grammar with one
+canonical text content boundary `__moth_string_value`, matches the published grammar with one
 anchored regular expression, validates the calendar and offset fields, truncates fractional digits
 toward zero, converts a numeric offset and range-checks the instant; the render helper tests the
 renderable window before truncating and never lets `toISOString()` throw. Failure goes through the
@@ -262,7 +262,7 @@ rejected through target validation.
 
 An audit found that the package's observable behaviour was whatever `Date.parse` and `toISOString()
 ` did, including local-time interpretation of designator-less text, calendar rollover, an unowned
-error code, a missing String content boundary and a reachable host `RangeError` from an infallible
+error code, a missing text content boundary and a reachable host `RangeError` from an infallible
 signature. The contract was published first, then the parser was rewritten against it, `to_iso_string`
 became fallible over a validating helper, and the registration module collapsed to one descriptor
 table. The same slice added the five accepted arithmetic functions and fixed an unrelated

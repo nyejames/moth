@@ -27,7 +27,7 @@ A qualified selection introduces no local binding, so it never collides with a p
 
 ### Exported constants
 
-The package declares its HTML helpers at compile time. A wrapper such as `h1` keeps its slots open until you apply it. An application whose inputs are known can fold to a String. A runtime fill can produce that String when the page runs.
+The package declares its HTML helpers at compile time. A wrapper such as `h1` keeps its slots open until you apply it. An application whose inputs are known can fold to a string. A runtime fill can produce that string when the page runs.
 
 [codeblock, $code "moth":
     @core/html h1, bold
@@ -70,7 +70,7 @@ The outer bracket applies one heading wrapper. In `simple`, the two style insert
 
     [td:
         [: `img`]
-        [: `<img>` with `src`, `alt` and `style` slots]
+        [: `<img>` with position 1 for `src`, the default slot for `alt` and a named `style` slot]
     ]
 
     [td:
@@ -178,9 +178,9 @@ Supported aliases:
 [codeblock, $code "moth":
 [codeblock, $code "moth":
     render {
-        name String -> String
+        name [Char] -> [Char]
     :
-        return ["Hello, ", name]
+        return [:Hello, [name]]
     }
 ]
 ]

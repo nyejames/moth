@@ -12,19 +12,19 @@ Set it to `false` and the result reads `Build complete.`. To include a value
 only when an option contains it, use an option capture.
 
 [codeblock, $code "moth":
-    maybe_name String? = "Priya"
+    maybe_name [Char]? = "Priya"
     message = [:Welcome[if maybe_name is |name|:, [name]]!]
 ]
 
 A Custom Type predicate can also select a body with named captures, as in `["[if request is Failed |reason|: [reason]]"]`. Common-only patterns use `["[if value is |field|: [field]]"]`. Both retain ordinary access and template effect rules.
 
 Use `loop` to make one contribution per iteration. This function collects
-each greeting as a separate String. The inner template puts the name into
+each greeting as a separate text value. The inner template puts the name into
 the greeting. The outer template collects the results in order.
 
 [codeblock, $code "moth":
     greetings {
-        names [String] -> [String]
+        names [[Char]] -> [[Char]]
     :
         return [loop names |name|:
             [:Hello, [name]!]

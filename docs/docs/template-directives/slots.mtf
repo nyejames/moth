@@ -12,8 +12,9 @@ compile-time default of its receiving type.
 
 The first loose contribution fills position 1. The named insert supplies the
 hint and the remaining text fills the default slot. Each key has one receiving
-type across its occurrences. A String slot joins text. A sequence slot
-collects elements under its element type.
+type across its occurrences. Pass each argument as a whole, without `..`. The slot composes
+it like a body. A text slot joins the characters of each text argument. A
+slot collecting texts stores each text as one element.
 
 `$in` accepts one bare name. The receiving application routes it to that named
 slot. Multiple inserts for the same key contribute in source order. Any routed
@@ -39,8 +40,7 @@ the destination. Several utilities can target the same receiving wrapper.
 
 The heading receives `font-weight: 700;color: red;` in that order. To style
 only part of the heading, apply an element wrapper inside its body and pass the
-utility to that nested wrapper. A function that returns a String supplies CSS
-text. Its caller still chooses a destination with `$in style`.
+utility to that nested wrapper. A function returning `["[Char]"]` can supply CSS text. Its caller still chooses a destination with `$in style`.
 
 ### Presence, output and evaluation
 

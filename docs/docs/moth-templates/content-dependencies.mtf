@@ -5,7 +5,7 @@ Moth template content is bound with normal extensionless source dependency claus
 [codeblock, $code "moth":
     @docs/intro
 
-    [: [intro.content] ]
+    [..intro.content]
 ]
 
 A bare namespace clause exposes `content` as a field. A direct selection binds it directly:
@@ -13,7 +13,7 @@ A bare namespace clause exposes `content` as a field. A direct selection binds i
 [codeblock, $code "moth":
     @docs/intro content as intro_content
 
-    [: [intro_content] ]
+    [..intro_content]
 ]
 
 ### Aliasing content
@@ -22,19 +22,20 @@ Use `as` to give the bound content a local name. This is the standard form when 
 
 ### Compile-time string semantics
 
-The bound `content` is a `#String` compile-time constant. It has already folded by the time the declaring file uses it. It is not a runtime value.
+The bound `content` is a `#["[Char]"]` compile-time constant. It has already folded by the time the declaring file uses it. It is not a runtime value.
 
 ### Use in a page or template
 
-Insert the bound content into a template body:
+To compose the content inside another template, insert it directly in the body.
 
 [codeblock, $code "moth":
     @docs/intro content as intro
 
-    [: [intro] ]
+    [:<main>[intro]</main>]
 ]
 
-The caller decides where to insert it. Bound content does not become a page fragment automatically.
+The text body collects the characters of `intro`. In the earlier examples,
+`..` spreads the same characters in a direct entry fragment.
 
 ### Explicit extensions are rejected for source content
 

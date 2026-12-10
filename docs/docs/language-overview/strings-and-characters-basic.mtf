@@ -1,4 +1,5 @@
-Use double quotes for normal text:
+A string is a collection of characters. Write its type as `["[Char]"]` and use
+double quotes for text.
 
 [codeblock, $code "moth":
     greeting = "Hello"
@@ -18,7 +19,7 @@ Use single quotes for one Unicode scalar value:
 ]
 
 `Char` follows scalar values rather than UTF-16 code units. A user-perceived
-character made from more than one scalar value needs a `String`.
+character made from more than one scalar value needs a `["[Char]"]`.
 
 Use a template when text needs values or a larger structure:
 
@@ -32,25 +33,26 @@ Use a template when text needs values or a larger structure:
 
 ### Joining strings
 
-Use templates to join strings together. Put the parts inside square brackets:
+Each item in a collection adds one element. To join two strings, spread
+each one with `..` so it contributes its characters.
 
 [codeblock, $code "moth":
     first = "Hello, "
     second = "world"
-    message = [first, second]
+    parts = [first, second]         -- two strings
+    message = [..first, ..second]   -- "Hello, world"
+    greeting = [:[first][second]!]  -- "Hello, world!"
 ]
 
-Don't use `+` to join strings. `+` is for numbers only. Use templates to
-concatenate strings.
+In a text body, insert each string directly. The body already collects
+its characters. The `+` operator only adds numbers.
 
-### Read-only strings
+### Editing text
 
-A quoted string like `"Hello"` is read-only content. You can reassign a
-mutable binding to point at a different string, but you can't change the
-string itself.
-
-The same brackets can construct a collection. Give the binding a String collection type to keep the items separate.
+Use a mutable binding to add characters or replace the whole string.
 
 [codeblock, $code "moth":
-    names [String] = ["Priya", "Rob"]
+    message ~= "Hello"
+    ~message.push('!')
+    ~message = "Goodbye"
 ]

@@ -9,10 +9,10 @@ its original spelling, but reading a port number requires a valid `U16`.
 Define both methods in the same file as the type.
 
 [codeblock, $code "moth":
-    PortSetting = (text String)
+    PortSetting = (text [Char])
 
     to_string {
-        this PortSetting -> String
+        this PortSetting -> [Char]
     :
         return this.text
     }
@@ -26,14 +26,14 @@ Define both methods in the same file as the type.
     PortSetting must CASTABLE_TO_STRING, TRY_CASTABLE_TO_U16
 
     setting = PortSetting("443")
-    spelling String = cast setting
+    spelling [Char] = cast setting
     port U16 = cast setting catch then 8080
     fallback U16 = cast PortSetting("auto") catch then 8080
 ]
 
 The first cast returns the text `"443"`. The second calls `try_to_u16`.
 Inside that method the declared return type supplies the target for the
-builtin cast from String. It succeeds with 443. In the last call the text
+builtin cast from text. It succeeds with 443. In the last call the text
 can't parse as a number, so the method's `Error!` result reaches the
 caller's handler and `fallback` takes the value 8080.
 
@@ -44,7 +44,7 @@ that one particular string contains digits doesn't change that selection.
 
 ### Supported targets and signatures
 
-All fifteen targets follow the naming pattern in the example. For an
+For a target with a simple type name, use the pattern in the example. For an
 infallible conversion, append the uppercase target name to `CASTABLE_TO_`
 and its lowercase name to `to_`. The method takes only a shared receiver
 and returns the target. For a fallible conversion, use `TRY_CASTABLE_TO_`
@@ -53,7 +53,12 @@ the success type itself is `Error`, the final slot still carries failure.
 
 The numeric targets cover signed (`I`) and unsigned (`U`) integers at
 8, 16, 32 and 64 bits and binary floats (`F`) at 16, 32 and 64 bits.
-The four other targets are `Bool`, `String`, `Char` and `Error`.
+The four other targets are `Bool`, `["[Char]"]`, `Char` and `Error`.
+For text, use `CASTABLE_TO_STRING` with `to_string` or
+`TRY_CASTABLE_TO_STRING` with `try_to_string`. Both target `["[Char]"]`,
+even in a scope that defines its own type named `String`. These traits
+enable explicit casts. Interpolation never calls a custom cast on its own.
+
 `Byte` and the `Dec` family have builtin conversions only. See
 @../casts/#cast-targets (Cast targets) for the supported pairs.
 

@@ -1,4 +1,4 @@
-A file path written in expression position evaluates to a `String`. There is no `Path` type. The file kind decides how that string is built, and the compiler keeps enough structure inside it to write correct links later.
+A file path written in expression position evaluates to a `["[Char]"]`. There is no `Path` type. The file kind decides how that string is built, and the compiler keeps enough structure inside it to write correct links later.
 
 An explicit extension makes the path a file value. The same `@` spelling without an extension names a dependency provider. A path followed by one symbol in expression position is a qualified reference, not a file value:
 
@@ -23,11 +23,11 @@ The qualified reference selects one declaration and produces its ordinary value.
 - any other accepted file evaluates to a resource-bearing string
 - a `.moth` path has no file value at all
 
-Every accepted file value above has language type `String`. Nothing exposes a file object, a filesystem handle or an output path to the program.
+Every accepted file value above has language type `["[Char]"]`. Nothing exposes a file object, a filesystem handle or an output path to the program.
 
 ### Builder slot metadata uses ordinary resource values
 
-A direct root builder slot can receive a resource-bearing `String`, such as a
+A direct root builder slot can receive a resource-bearing `["[Char]"]`, such as a
 favicon:
 
 [codeblock, $code "moth":
@@ -40,7 +40,7 @@ document's output context. It introduces no page-URL value or new file kind;
 `.moth` remains without a file value.
 
 The HTML builder accepts this value for `favicon`, while `stylesheets` requires
-exactly one tracked CSS resource. Other scalar slots accept ordinary String
+exactly one tracked CSS resource. Other scalar slots accept ordinary string
 content. The old `page_*` names are ordinary constants with no implicit
 metadata effect.
 
@@ -77,13 +77,13 @@ Source text is never exposed as a string. A source kind may be a file value only
 
 ### Resource strings are ordinary strings
 
-A resource file value is a normal `String`, so ordinary string rules apply.
+A resource file value is a normal `["[Char]"]`, so ordinary string rules apply.
 
 [codeblock, $code "moth":
     logo = @assets/logo.svg
 
     logo_for {
-        name String -> String
+        name [Char] -> [Char]
     :
         if name is "main" {
             return @assets/main.svg
@@ -92,7 +92,7 @@ A resource file value is a normal `String`, so ordinary string rules apply.
         }
     }
 
-    logos [String] = [ @assets/main.svg, @assets/fallback.svg ]
+    logos [[Char]] = [ @assets/main.svg, @assets/fallback.svg ]
 ]
 
 It may be mutable, a parameter, a return, an optional, a collection element, a map value, an exported constant or a runtime value. Nothing is rejected merely because a string names a resource.
@@ -107,7 +107,18 @@ Internally a resource file value is not the text `"./assets/logo.svg"`. It carri
     ]
 ]
 
-`image` is a fully folded compile-time constant even though its final characters are unknown. Composition, storage, export and template insertion all work on it.
+`image` is a fully folded constant even though its final characters are
+unknown. Composition, export and spread preserve each resource anchor.
+
+[codeblock, $code "moth":
+    icons #= [@assets/main.svg, @assets/fallback.svg]
+    logo #= @assets/main.svg
+    link #= [..logo, .."?size=2"]
+]
+
+`icons` has two elements. Counting them requires no URL. Counting the
+characters of `link` needs the rendered URL, so a required compile-time
+observation of that length fails while placement is unresolved.
 
 The consequences are:
 
@@ -115,7 +126,8 @@ The consequences are:
 - a compile-time operation that needs the final characters is rejected while placement is unresolved
 - runtime text operations happen only after the containing artefact has resolved each anchor
 
-There is no second source-visible string type. A resource-bearing string is a `String`.
+Only the compiler can supply deferred characters. Other collection elements
+cannot introduce their own deferred producers.
 
 ### URLs are rendered by the builder
 
@@ -153,7 +165,7 @@ A file value obeys filesystem ownership, so it cannot reach into a child module'
     intro #= @docs/intro.mtf
 ]
 
-A consumer binds those as ordinary exported `String` constants. Aliases and re-exports preserve the resource behind the string, so the link still renders correctly from the consumer's own pages.
+A consumer binds those as ordinary exported `["[Char]"]` constants. Aliases and re-exports preserve the resource behind the string, so the link still renders correctly from the consumer's own pages.
 
 ### Moth templates and Markdown
 

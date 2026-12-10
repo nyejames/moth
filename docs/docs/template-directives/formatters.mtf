@@ -1,5 +1,6 @@
-A formatter supplies a String receiving context. A formatter on a construction
-with a known sequence receiver is a type conflict. Choose one formatter per
+A formatter establishes a character collection as its output. A fixed
+character buffer still needs a proven bound. Any other element type conflicts
+with the formatter. Choose one formatter per
 head. Each formatter applies to its own body. A nested child chooses its own
 formatting. In a `.mtf` file the outer body and nested templates without an
 explicit directive default to `$md`. Any explicit nested directive overrides
@@ -28,15 +29,15 @@ authored text with HTML entities. Nested templates and dynamic expressions
 pass through as separate contributions. A surrounding escape directive cannot
 escape a child's output after the child has rendered.
 
-`$css` checks CSS block syntax. The optional compile-time String operand
+`$css` checks CSS block syntax. The optional compile-time text operand
 `"inline"` selects declaration syntax. The checker can warn about malformed
-CSS. The resulting String becomes page content only when the application
+CSS. The resulting text becomes page content only when the application
 uses it. Supply a tracked CSS file to the entry's `stylesheets` destination
 to share rules across a page.
 
 ### Code listings
 
-`$code` takes an optional compile-time String naming a supported language.
+`$code` takes an optional compile-time string naming a supported language.
 Omit it for generic highlighting, use `"moth"` for Moth source or use
 `"text"` to escape HTML-sensitive characters without adding syntax classes.
 The code body keeps balanced brackets as source instead of interpreting

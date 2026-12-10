@@ -70,9 +70,8 @@ classification, including `snake_case` for every ordinary value constant.
 - `docs/docs/branching/patterns-and-exhaustiveness.mtf`
 
 These references own binary conditionals, subject matching and ordered
-subjectless predicates. Channels owns fair readiness arbitration. Its distinct
-source form remains undecided, with `select` the leading candidate. Readiness
-opener parsing and keyword reservation wait for explicit approval.
+subjectless predicates. Channels owns fair readiness arbitration in the
+standalone `select` statement. Its cases require channel offers.
 
 ### Loops
 

@@ -11,13 +11,13 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Channels and readiness @#channel-guide
 
-    A typed channel lets one task send a value to another. A function invocation owns the child tasks it starts and joins them before it returns. These examples describe the accepted Channels V1 behaviour. The compiler and runtime still need to implement it. Readiness selection's enclosing syntax remains undecided. Read the @#channel-reference (full Channels V1 reference) for the complete contract and its syntax gate.
+    A typed channel lets one task send a value to another. A function invocation owns the child tasks it starts and joins them before it returns. These examples describe the accepted Channels V1 behaviour. The compiler and runtime still need to implement it. Read the @#channel-reference (full Channels V1 reference) for the complete contract.
 
     ## Send and receive
 
     [codeblock, $code "moth":
         produce {
-            writer ChannelWriter of String -> Error!
+            writer ChannelWriter of [Char] -> Error!
         :
             "Priya" >> writer
             "Rob" >> writer
@@ -26,7 +26,7 @@ listed = sync_navigation(sidebar_id)!
         run {
             -> Error!
         :
-            reader, writer Channel of String = Channel()
+            reader, writer Channel of [Char] = Channel()
             >> produce(writer)
             writer.close()
 
@@ -40,7 +40,7 @@ listed = sync_navigation(sidebar_id)!
 
     `Channel()` creates an unbuffered channel and returns the reader first and the writer second. Prefix `>>` dispatches a direct function or receiver-method call as a child task. Its target has zero ordinary success results. An ordinary call runs on the current task and may suspend.
 
-    In `produce`, infix `>>` sends each String to the writer. Each send waits for a matching receive. Prefix `<<` receives an optional value. The loop binds each present name and prints it. After the last writer closes and the buffer drains, a receive yields `none` and the loop ends.
+    In `produce`, infix `>>` sends each name to the writer. Each send waits for a matching receive. Prefix `<<` receives an optional value. The loop binds each present name and prints it. After the last writer closes and the buffer drains, a receive yields `none` and the loop ends.
 
     A reader parameter uses `ChannelReader of T` and a writer uses `ChannelWriter of T`. Passing an endpoint establishes a scoped obligation for that invocation. Calling `close()` releases that obligation. Other invocations can still use their own endpoints.
 
@@ -50,9 +50,20 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     ## Choose a ready operation
 
-    A readiness statement offers several possible communications and commits one ready operation. Its outer spelling is still an open decision. `select` is the leading keyword candidate, while whether it includes `if` remains undecided. Implementation of readiness syntax is blocked until that choice is explicit. Bare subjectless `if` belongs to ordered predicate selection, and the `if <>` proposal is rejected.
+    Use `select` to offer one or more channel operations. Here the task checks for a name without waiting.
 
-    Each `case` offers one send or receive. An optional Boolean guard enables the operation. For example, the arm header `case incoming = << reader if listening:` can use the existing `listening` binding. The prospective binding `incoming` first exists in the winning body and holds the optional result. Write `case << reader:` to discard the received value. These arm spellings do not settle their enclosing statement syntax.
+    [codeblock, $code "moth":
+        select {
+            case incoming = << reader if listening:
+                if incoming is |name| {
+                    io.line(name)
+                }
+            else:
+                io.line("nothing ready")
+        }
+    ]
+
+    Each `case` offers one send or receive. The optional guard checks an existing binding, `listening`, before offering the receive. Only the winning body can use `incoming`, which holds the optional result. Write `case << reader:` to discard the received value.
 
     The scheduler selects fairly among ready operations and commits at most one. A losing receive consumes nothing and a losing send retains its payload. The final `else:` runs immediately when no enabled operation is ready. Omit it to wait. For an unconditional operation, write the send or receive directly.
 
@@ -63,7 +74,7 @@ listed = sync_navigation(sidebar_id)!
     ## Buffering and task completion
 
     [codeblock, $code "moth":
-        reader, writer Channel of String = Channel(capacity = 32)
+        reader, writer Channel of [Char] = Channel(capacity = 32)
     ]
 
     The capacity is a non-negative compile-time `I32`. Zero, including the omitted default, creates an unbuffered channel.

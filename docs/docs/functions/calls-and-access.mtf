@@ -53,7 +53,8 @@ to change the parent, so Moth rejects the call.
 
     holder ~= Holder([1])
     total = inspect(old = copy holder.items, next_length = replace(~holder))
-    ~[:[total]]
+    $runtime
+    [:[total]]
 ]
 
 In a runtime call, a whole mutable argument such as `~holder` uses two-phase
@@ -111,7 +112,7 @@ statement:
 
 [codeblock, $code "moth":
     fatal {
-        message String -> !
+        message [Char] -> !
     :
         assert(false, message)
     }
@@ -126,7 +127,7 @@ It is invalid in every value-consuming position:
 
 [codeblock, $code "moth":
     -- Invalid: Never call used as a value
-    value String = fatal("x")
+    value [Char] = fatal("x")
     return fatal("x")
     consume(fatal("x"))
     if fatal("x") {
@@ -175,7 +176,7 @@ A shared parameter receives an ordinary argument without `~`.
 
 [codeblock, $code "moth":
     show {
-        value String
+        value [Char]
     :
         io.line(value)
     }

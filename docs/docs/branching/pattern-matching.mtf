@@ -161,10 +161,9 @@ the same read-only guard views, delayed mutable activation and false-guard
 effect rules described above. Ordinary failures propagate rather than
 counting as false conditions.
 
-Channel readiness is a separate selection contract with fair arbitration,
-at most one committed operation and an optional immediate fallback. Its
-enclosing syntax remains open. Send and receive offers cannot change an
-ordinary subjectless `if` into a readiness selection. See
+The standalone `select { ... }` statement chooses fairly among ready send or
+receive offers. It commits at most one operation and allows an immediate
+fallback. An ordinary subjectless `if` cannot contain channel offers. See
 @../async (Channels and readiness).
 
 A receive inside an ordinary condition, such as

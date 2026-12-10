@@ -12,7 +12,7 @@ A function can return more than one success value:
 
 [codeblock, $code "moth":
     pair {
-        -> String, I32
+        -> [Char], I32
     :
         return "Priya", 2
     }
@@ -29,7 +29,7 @@ A call can update an existing binding and create another in the same step.
     name_again, ~total = pair()
 ]
 
-`name_again` receives a new String binding. The `~` on `total` updates the
+`name_again` receives a new string binding. The `~` on `total` updates the
 existing binding to 2.
 
 A function with no success values may fall through. That is not the same as

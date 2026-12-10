@@ -174,8 +174,9 @@ build system's existing first-party builder selection mechanism.
   section. Specify an explicit pre-instantiation rejection test and preserve
   separate generic core Wasm fixture semantics.
 - [ ] Implement the approved export-result bounds: at most 16 MiB of UTF-8
-  data per returned String and at most 64 MiB total copied String data across
-  one selected export call. Count present optional String payloads and the
+  data per returned text value and at most 64 MiB total copied text data across
+  one selected export call. For `[Char]` these are UTF-8 byte limits, independent
+  of source-level scalar counts. Count present optional text payloads and the
   declared Error message only on its active channel. Support stricter
   per-instance limits without allowing callers to raise the V1 defaults.
   Keep these independent of the Rust-to-Moth staged-text limits.

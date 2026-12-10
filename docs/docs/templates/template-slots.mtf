@@ -1,23 +1,53 @@
-A slot collects ordered contributions from the immediate application. A wrapper
-gives each named, positional or default key one receiving type. Every use of
-the same key must agree. Establish the type from receiving uses at the wrapper
-definition. V1 has no independent slot type annotation or caller-directed slot
-type inference. A String slot joins text and a sequence slot collects
-elements. Use a function parameter or Custom Type field when exactly one value is
-required.
+A slot collects contributions in order. The wrapper definition gives each
+positional, named or default slot one receiving type. Every use of a key must
+agree on its type. An imported wrapper keeps the same contract. Callers cannot
+change the type. Use a function parameter or a Custom Type field if you need
+exactly one value.
+
+### Passing a collection to a slot
+
+Consider the image wrapper from the HTML package.
 
 [codeblock, $code "moth":
-    markers #[I32] = [:
-        [0]
-        [$slot]
-        [99]
-    ]
+    img #[Char] = [$html:<img src="[$slot 1]" style="[$slot style]" alt="[$slot]">]
 
-    ids [I32] = [markers:[1, 2]]
+    [img, @assets/logo.svg:Moth logo]
 ]
 
-The default slot receives integer sequence output. `ids` contains 0, 1, 2 and
-99. A wrapper's slot types remain the same when it is imported.
+The path fills position 1. The wrapper inserts its characters into the
+`src` attribute where `$slot 1` occurs. The body supplies `Moth logo` to the
+default slot inside `alt`. The caller passes one path regardless of its length.
+
+The same rule applies to every slot. In a slot receiving `["[T]"]`, a value
+of type `T` contributes one element and a value of type `["[T]"]` contributes
+its elements. A collection can itself be one element.
+
+[codeblock, $code "moth":
+    surround #[I32] = [:[0][$slot 1][99]]
+    numbers = [1, 2, 3]
+    result = [surround, numbers:]     -- [0, 1, 2, 3, 99]
+]
+
+Use `..` when building a collection. Applying it directly to a slot argument
+is an error. If the path comes in two pieces, first build one path.
+
+[codeblock, $code "moth":
+    base = "images/"
+    file = "logo.svg"
+    logo = [..base, ..file]
+
+    [img, logo:Alt]
+    [img, [..base, ..file]:Alt]
+
+    -- Invalid. Pass logo directly.
+    [img, ..logo:Alt]
+
+    -- Invalid. This supplies two texts in a single collection.
+    [img, [base, file]:Alt]
+]
+
+Both valid applications give the first slot one path. The second does so even
+when both pieces are empty. An empty path still fills the position.
 
 ### Declaration and insert forms
 
@@ -45,19 +75,19 @@ The declaration and insert forms are:
     [$in name:body]             -- contribution to one named slot
 ]
 
-Names and positions are bare source tokens, not String expressions or lexical
-value bindings. `$slot "title"` and `$slot 0` are invalid. A position is a
+Write names and positions as bare tokens. They do not refer to lexical
+bindings. `$slot "title"` and `$slot 0` are invalid. A position is a
 positive whole number. A `$slot` declaration must be the only meaningful item in
 its head and cannot open a body.
 
-`$in` accepts a bare named target. It is not a String expression and it has no
-positional form, so `$in "title"` is invalid. Each `$in` directive fills one
+`$in` accepts only a bare named target. Quoted names such as `$in "title"`
+and positional targets are invalid. Each `$in` directive fills one
 named slot and can appear once per head.
 
 ### Defaults
 
 Each occurrence can declare a compile-time default of its slot's receiving
-type. A String default can be a literal, a completed constant or a structural
+type. A text default can be a literal, a completed constant or a structural
 resource path.
 
 [codeblock, $code "moth":
@@ -71,7 +101,7 @@ resource path.
 ]
 
 The default must be a completed value of the established type. A fully folded
-String satisfies a String slot. A runtime value, incompatible sequence or open
+text value satisfies a text slot. A runtime value, incompatible sequence or open
 wrapper does not.
 
 Each slot occurrence owns its own default, even when another occurrence uses the
@@ -87,44 +117,31 @@ contributions but may fall back independently:
         body=[$slot = "Body fallback"]
     ]
 
-    unset #= [card, ""]
+    unset #= [card:[""]]
+    absent #= [card:]
     chosen #= [card:[$in title:Chosen]]
 ]
 
 Both `title` occurrences show `Chosen` in `chosen`. In `unset` they show their
-separate fallbacks. Its empty String supplies the default slot and suppresses
-`"Body fallback"`. Multiple contributions to one named slot concatenate in
+separate fallbacks. The empty text in `unset` supplies the default slot and suppresses
+`"Body fallback"`. In `absent` the slot receives nothing and uses the fallback. Multiple contributions to one named slot concatenate in
 source order. Contributions containing `A-` and `B-` fill both title occurrences
 with `A-B-`. An explicitly empty insert still counts as routed.
 
-An application with routed or loose content closes its own unfilled defaulted
-occurrences: an enclosing template cannot fill them later. A head-only reference
-with no fill stays an open wrapper. Slots authored in supplied content still
-belong to their own enclosing composition.
+Apply an open wrapper with a colon, even when you supply no content.
+The application settles its own defaults. Only slots declared in the new
+composition remain open. Use `alias #= card` to keep the original wrapper
+open. An ordinary collection cannot hold an open wrapper.
 
 ### Positional slots
 
-Positive integer slots receive loose head contributions. The number is a
-declaration target, not an insert target:
-
-[codeblock, $code "moth":
-    image = [:
-        <img src="[$slot 1]" alt="[$slot]">
-    ]
-
-    [image, "logo.png": Site logo]
-]
-
-The first loose contribution fills slot `1`.
-
-The remaining loose body content fills the default slot.
-
-A positional declaration may also carry a default. Positional slots are never
-filled by `$in`.
+Declare positions with positive integers. The first loose contribution fills
+the lowest declared position. A positional declaration may have a default.
+Only named slots accept `$in`.
 
 ### Routing rules
 
-- Loose contributions fill positional slots in ascending numeric order. A splice is one routed contribution even when it emits several elements. A direct bracket argument takes its positional slot's type, rather than forcing a row of the wrapper's output. A generating child loop fills one position regardless of how many elements it produces.
+- Take loose arguments after the receiver, then loose body contributions, in source order. Fill positional slots in ascending numeric order. A nested construction or a child loop occupies one position even when it emits zero or many elements.
 - Remaining loose contributions go to the default slot when one exists.
 - Loose content that cannot be assigned is an error when no default slot exists.
 - An occurrence with a default renders that default when nothing is routed to it.
@@ -138,7 +155,7 @@ filled by `$in`.
   A whitespace-only body text run immediately before an explicit insert, or
   immediately after an insert with nothing else following it, is dropped.
   Whitespace inside a larger authored text run stays content. An explicitly
-  supplied empty or whitespace String remains a contribution.
+  supplied empty or whitespace text remains a contribution.
 
 [codeblock, $code "moth":
     plain #= [$html:<button>[$slot][$slot note]</button>]
@@ -162,7 +179,7 @@ Presence follows these rules:
 - occurrence defaults and fallback text never satisfy a guard
 - a guard alone declares its key, so the receiver accepts matching `$in`
   contributions without a `$slot` occurrence
-- a head-only application with no fill emits nothing for its guards
+- an application with no fill emits nothing for its guards
 - a routed contribution whose runtime `if` branch emits nothing still counts
 - one true guard emits one body, however many contributions arrived
 - a guard inside an `$in` body or loose contribution tests the keys of the
@@ -191,7 +208,7 @@ Named inserts can be prepared in a binding and passed as loose contributions
 through an immediate parent:
 
 [codeblock, $code "moth":
-    card = [:
+    card #= [:
         <h1>[$slot title]</h1>
         [$slot]
     ]
@@ -227,10 +244,10 @@ For example:
     styles #= (primary = [$in style:red], secondary = [$in style:blue])
     card #= [:<article style="[$slot style]">[$slot]</article>]
     page #= [card: [styles.primary] Body]
-    colours #[String] = ["red", "blue"]
+    colours #[[Char]] = ["red", "blue"]
 
     -- Error: an unresolved insert is not a collection element
-    inserts #[String] = [styles.primary, styles.secondary]
+    inserts #[[Char]] = [styles.primary, styles.secondary]
 ]
 
 The compiler diagnoses the invalid contribution when constructing the collection,
@@ -252,13 +269,13 @@ nonempty.
 `$in`, `$slot` and `$supplied` are structural directives. They resolve during
 compilation, even when their content executes at runtime. A standalone `$in`
 must not escape into a runtime value, including from a function that is never
-called. A `String` return annotation does not make it legal, and a nonconstant
+called. A `["[Char]"]` return annotation does not make it legal, and a nonconstant
 binding cannot hold one:
 
 [codeblock, $code "moth":
     -- Error: the insert escapes as a function value
     style_for {
-        colour String -> String
+        colour [Char] -> [Char]
     :
         return [$in style: [colour]]
     }
@@ -272,7 +289,7 @@ routes into the slot:
 
 [codeblock, $code "moth":
     style_for {
-        colour String -> String
+        colour [Char] -> [Char]
     :
         return [:color: [colour];]
     }

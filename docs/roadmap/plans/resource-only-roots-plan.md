@@ -39,7 +39,7 @@
 ### Which files are exposed
 
 - The resource surface exposes eligible ordinary files directly and through its unrooted subdirectories. Exposure is by a *referenced path*, not eager compilation or copying of every file. An ordinary file keeps its bytes and extension. Missing files, directory targets, excluded `_` directories, containment escapes and symlink escapes retain the established diagnostic/skip policies.
-- In a **resource-only** directory, `.moth`, `.mtf` and `.md` are ordinary raw resource files when reached through the resource namespace, always with the full extension. Their contents are neither compiled, type checked, Markdown-rendered nor returned to source code. The `String` is a tracked resource URL anchor and the builder copies the original bytes. This does not implement source-file reflection or runtime file-content reads.
+- In a **resource-only** directory, `.moth`, `.mtf` and `.md` are ordinary raw resource files when reached through the resource namespace, always with the full extension. Their contents are neither compiled, type checked, Markdown-rendered nor returned to source code. The `[Char]` is a tracked resource URL anchor and the builder copies the original bytes. This does not implement source-file reflection or runtime file-content reads.
 - If the **same directory** also contains `@mod.moth`, `@package.moth` or `@entry.moth`, `.moth`, `.mtf` and `.md` files owned by that semantic module are **not exposed as resources** through that directory's resource surface. They retain ordinary source/content semantics in their own valid contexts and may be exposed via separately authored facade declarations, never by implicit raw-resource access. Apply the same protective rule to a co-located reserved build-only `@config.moth` without making that file a module root. Other ordinary resource extensions remain exposable in the paired directory.
 - Compiler marker files (`@resources.moth`, `@mod.moth`, `@package.moth`, `@entry.moth`, `@config.moth`) are never resource targets. Unknown special `@*.moth` marker spellings remain invalid source structure where current discovery diagnoses them and cannot be laundered as raw assets. Do not expose an invalid marker to avoid its diagnostic.
 - A nested semantic module, support package or independently marked resource root ends an enclosing resource root's traversal. A parent cannot import a nested private file via an explicit-extension suffix. The nested root has its own normal scoped visibility when eligible. Unmarked subdirectories do not establish a boundary.
@@ -48,7 +48,7 @@
 
 ### Values, output and identity
 
-- A resource-only-root path is one ordinary `String` with a structural Resource piece, identical to an ordinary static asset path. It has one stable canonical physical source, owner-relative logical resource origin and authored use location. Multiple consumers of the same physical logical asset resolve to the same semantic origin. Do not key it to the importing module, the spelling alias, page route or absolute host path.
+- A resource-only-root path is one ordinary `[Char]` with a structural Resource piece, identical to an ordinary static asset path. It has one stable canonical physical source, owner-relative logical resource origin and authored use location. Multiple consumers of the same physical logical asset resolve to the same semantic origin. Do not key it to the importing module, the spelling alias, page route or absolute host path.
 - Referencing it establishes a Stage 0 input/watch interest. Only an origin reachable through selected entry/package exports, functions, fragments or builder slots causes emission. Unreachable assets are not read, hashed or copied. The output remains at its project-relative path for project-local resources and existing package-prefixed path for source/dependency package resources.
 - The builder resolves a URL relative to the consuming output artefact. For example, an asset at `site/assets/logo.svg` used in `site/page/about/index.html` renders as `../../assets/logo.svg`. Ordinary site-root `@/` retains its separate origin-aware navigation semantics, and `@/assets/logo.svg` remains invalid as a file path.
 - Byte changes invalidate affected output without forcing semantic recompilation where only resource bytes changed. Missing-target watch interests, resource unions, output conflict checks and dev-server rebuilds use existing owners. No eager resource tree enumeration, separate copy loop or resource-specific generated HTML.
@@ -58,7 +58,7 @@
 - `@config.moth` lists of global asset folders, arbitrary project-root/ancestor access, `..`, absolute filesystem paths and a new general import language.
 - Alias maps, `include`/`ignore` lists, per-extension configuration, resource transforms, globs, directory values, automatic directory copying, content-based URLs or resource glob exports.
 - Importing raw resource bytes into Moth as text, source reflection, parsing resource `.md`/`.mtf`, executing `.moth` under resource-only ownership, or turning resources into module declarations.
-- Hidden/special marker import, dynamic `String`-to-path lookup, live runtime file IO, recursive namespace records and new cross-package acquisition or reexport privileges.
+- Hidden/special marker import, dynamic `[Char]`-to-path lookup, live runtime file IO, recursive namespace records and new cross-package acquisition or reexport privileges.
 - Automatic registration of public routes into the `.mtf` prelude or an implicit flattening of namespaced public export paths.
 
 ## Concrete acceptance example
@@ -176,7 +176,7 @@ The phase tasks below must explicitly test these five high-risk boundaries:
 
 ## Phase 3: Contextual source-kind classification and raw file values
 
-**Deliverable:** An explicitly extended path resolved through an eligible resource root yields the existing structural Resource `String`, including `.moth`, `.mtf` and `.md` where the directory is resource-only.
+**Deliverable:** An explicitly extended path resolved through an eligible resource root yields the existing structural Resource `[Char]`, including `.moth`, `.mtf` and `.md` where the directory is resource-only.
 
 ### Task 3.1: Preserve one path fact through Stage 2 and Stage 0
 

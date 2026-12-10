@@ -32,7 +32,7 @@ semantics. Inserting a value into a collection doesn't copy it.
 
 [codeblock, $code "moth":
     name = "Priya"
-    names ~[String] = [name]     -- the collection holds a reference to the same string
+    names ~[[Char]] = [name]     -- the collection holds a reference to the same string
 ]
 
 Use `copy` when you need an independent duplicate inside a container.

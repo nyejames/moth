@@ -98,7 +98,7 @@ HTML-JS lowers the host functions to JavaScript runtime helpers, including separ
 
 ### Deferred surfaces
 
-Deferred collection surfaces include HTML-Wasm lowering, map operations as direct host functions, collection equality, collection iteration protocol, sortable collections, deque operations and specialised collection variants. See @../../../progress (progress matrix) for current status.
+Deferred collection surfaces include HTML-Wasm lowering, map operations as direct host functions, general collection equality beyond `["[Char]"]`, collection iteration protocol, sortable collections, deque operations and specialised collection variants. See @../../../progress (progress matrix) for current status.
 
 ### Related concepts
 

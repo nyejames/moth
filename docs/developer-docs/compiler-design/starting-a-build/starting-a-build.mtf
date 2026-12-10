@@ -162,9 +162,9 @@ A contract named `version` does not replace the separate project field identity.
 Ordinary constants require initialisers. A non-optional `$config` declaration
 without an initialiser requires an input. An optional declaration resolves to
 `none` when no present fallback or external value exists. Input contracts accept
-`String`, `Bool`, `Char`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`,
-`U64`, `F16`, `F32`, `F64` and one optional layer around a supported primitive.
-They exclude `Byte`, `Dec`, aliases, inferred types, collections and Custom Types.
+`["[Char]"]`, `Bool`, `Char`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`,
+`U64`, `F16`, `F32`, `F64` and one optional layer around any of these types.
+They exclude `Byte`, `Dec`, aliases, inferred types, other collections and Custom Types.
 
 Project identity, source discovery and compiler-control fields remain fixed-only. `$config` dependence is rejected in the `project` value's `name`, `package_libraries` and `template_const_loop_iteration_limit`, including through helper constants. The `project` value has predefined fields and accepts no arbitrary metadata entries. `package_libraries` controls bootstrap and is not published to `@project`.
 
@@ -185,7 +185,7 @@ Selected-source contracts resolve in this order:
 
 Build, check and dev share `--input name=value`. Classification recognises exact
 lowercase booleans, whole-number spelling, decimal/exponent spelling, quoted
-characters and quoted strings in that order. Other text falls back to `String`.
+characters and quoted strings in that order. Other text falls back to `["[Char]"]`.
 Malformed quoted text produces a command-input diagnostic. Numeric inputs retain
 their original spelling and category until the exact contract resolves, then
 `moth-lexical` materialises them directly at that destination with range and
@@ -193,9 +193,9 @@ finite checks, without an `i32` or `f64` intermediary. Whole spelling can
 initialise an `F32` contract, while decimal spelling cannot initialise an integer
 contract merely because its value is whole.
 
-Programmatic and builder inputs already carry exact primitive types and values.
+Programmatic and builder inputs already carry exact input types and values.
 They permit only an exact type match or present wrapping into the matching
-optional type, not numeric width conversion or String coercion. Completed input
+optional type, not numeric width conversion or text coercion. Completed input
 values carry their exact canonical type and lossless value. Semantic fingerprints
 use that type and value, not raw spelling or source location.
 

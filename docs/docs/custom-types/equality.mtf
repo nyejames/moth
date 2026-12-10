@@ -23,7 +23,7 @@ Types without variants need no tag.
 
 [codeblock, $code "moth":
     Status = (
-        source String,
+        source [Char],
     :
         Ready,
         Failed = (code I32),
@@ -61,7 +61,7 @@ Supported leaves retain their existing equality rules:
 
 - Fixed-width signed and unsigned integers.
 - Binary floats `F16`, `F32` and `F64`.
-- `Byte`, `Bool`, `Char` and `String`.
+- `Byte`, `Bool`, `Char` and `["[Char]"]`.
 - `Dec` and `Dec1` through `Dec256`.
 - Other Custom Types whose possible fields support equality.
 - Options whose inner type supports equality.
@@ -69,8 +69,9 @@ Supported leaves retain their existing equality rules:
 Numeric fields follow @../numbers (Numbers), including exact numeric
 identities and comparison rules.
 
-Collections, maps, callbacks and external opaque types do not gain equality
-through an enclosing Custom Type. A callback-bearing alternative therefore
+Text fields compare by character content. Other collections, including
+`["[N Char]"]` and `["[[Char]]"]`, maps, callbacks and external opaque types
+do not support equality. A callback-bearing alternative therefore
 disables equality for the whole type, even while inactive.
 Pattern matching remains available for types without equality.
 

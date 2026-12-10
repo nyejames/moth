@@ -2,7 +2,7 @@ Call the type's constructor to create a value. Supply arguments by position
 or name the fields you want to set.
 
 [codeblock, $code "moth":
-    Player = (name String, score I32 = 0)
+    Player = (name [Char], score I32 = 0)
 
     newcomer = Player("Priya")
     leader = Player(name = "Rob", score = 10)
@@ -23,7 +23,7 @@ Inline anonymous fields can derive their defaults from their children:
 
 [codeblock, $code "moth":
     Window = (
-        title String,
+        title [Char],
         bounds = (
             width I32 = 1280,
             height I32 = 720,

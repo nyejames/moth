@@ -10,7 +10,7 @@
     sidebar_id
 
 [$in title:["Core text"]]
-[$in description:["Text helper functions for String values."]]
+[$in description:["Text helper functions for string values."]]
 [$in head:[language_theme_head]]
 
 [navbar]
@@ -19,7 +19,7 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Core text
 
-    `@core/text` provides checks for `String` length, emptiness and substrings.
+    `@core/text` provides checks for `["[Char]"]` length, emptiness and substrings.
     Length counts Unicode scalar values rather than UTF-16 code units, which
     keeps the result aligned with Moth's `Char` model across backends.
 ]

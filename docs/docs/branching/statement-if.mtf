@@ -27,9 +27,8 @@ The frontend validates both branches before a known Bool selects the executable
 body. The selected lexical scope remains intact, and inactive downstream
 compiler work is absent. An unknown `Bool` lowers normally. Subjectless
 `if { ... }` decisions instead require explicit ordered predicate cases. See
-@#pattern-matching (Pattern matching). Channel readiness has a separate
-selection contract whose enclosing syntax remains open. See
-@../async (Channels).
+@#pattern-matching (Pattern matching). Use `select { ... }` for channel
+readiness. See @../async (Channels).
 
 [codeblock, $code "moth":
     enabled #= false

@@ -4,7 +4,7 @@ The accepted end-state contract uses one required condition and one optional
 message:
 
 [codeblock, $code "moth":
-    assert {condition Bool, message String? = none}
+    assert {condition Bool, message [Char]? = none}
 ]
 
 This is compiler-owned metadata, not an importable or shadowable Moth
@@ -30,8 +30,8 @@ current compiler and backend support: @../progress (Progress).
 
 - The condition must resolve to `Bool`.
 - The condition is required.
-- The message resolves to `String?` and defaults to `none`.
-- A `String` promotes to `String?` through ordinary contextual coercion.
+- The message resolves to `["[Char]"]?` and defaults to `none`.
+- A `["[Char]"]` promotes to `["[Char]"]?` through ordinary contextual coercion.
 - `none` selects the default failure text, `"assertion failed"`.
 - A present message may be an ordinary infallible expression, including a
   local string, runtime template or infallible string-producing call.

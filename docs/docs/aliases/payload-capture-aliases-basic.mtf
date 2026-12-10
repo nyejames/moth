@@ -4,8 +4,8 @@ A pattern normally gives a captured field its declared name. Use `as` when that 
 
 [codeblock, $code "moth":
     Response = (:
-        Err = (message String),
-        Success = (value String),
+        Err = (message [Char]),
+        Success = (value [Char]),
     )
 
     response = Response::Err("oops")

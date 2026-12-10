@@ -118,7 +118,7 @@ Expression evaluation finds an expression's **natural type** and stays strict. *
 
 Natural typing asks "what is this?" Contextual coercion asks "may this value enter that slot?" Explicit casts ask "please convert under compiler-owned rules." Those paths stay separate on purpose. Broad implicit conversion would hide bugs. Forbidding every conversion would drown source in noise.
 
-On the page, `visitor` as a `String` meets `greet`'s `name` parameter at a receiving boundary. The constant `"Priya"` met `visitor`'s declaration boundary earlier.
+On the page, `visitor` of type `["[Char]"]` meets `greet`'s `name` parameter at a receiving boundary. The constant `"Priya"` met `visitor`'s declaration boundary earlier.
 
 ## Construction-only numeric inference
 

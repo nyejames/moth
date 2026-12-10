@@ -1,9 +1,7 @@
 ## Channels V1 reference @#channel-reference
 
 Channels V1 defines the following accepted end-state behaviour. Compiler and
-runtime delivery are pending. Readiness selection's enclosing syntax is an
-open decision and its syntax implementation is blocked until that choice is
-explicitly approved. See @#channel-guide (the short guide) for an introduction
+runtime delivery are pending. See @#channel-guide (the short guide) for an introduction
 and @../progress (Progress) for target support.
 
 Moth uses cooperative tasks and typed channels for concurrent work. Like Go, ordinary functions can wait for communication or IO without a separate async function type. Unlike detached goroutines, Moth tasks belong to the function invocation that starts them. Static access and lifetime validation apply across every task boundary.
@@ -27,7 +25,7 @@ Scheduling operations belong to the existing `io` prelude. `io.task.yield()` vol
 ### Creating a channel
 
 [codeblock, $code "moth":
-    reader, writer Channel of String = Channel()
+    reader, writer Channel of [Char] = Channel()
 ]
 
 The annotation supplies the carried type to the constructor. Its two ordered results refer to one channel, reader first and writer second. `Channel of T` is a contextual construction contract, not a bidirectional value. The initializer is required. Direction is preserved through calls and type checking.
@@ -35,7 +33,7 @@ The annotation supplies the carried type to the constructor. Its two ordered res
 A channel is unbuffered by default. Use the same constructor for bounded buffering:
 
 [codeblock, $code "moth":
-    reader, writer Channel of String = Channel(capacity = 32)
+    reader, writer Channel of [Char] = Channel(capacity = 32)
 ]
 
 Capacity zero means rendezvous: a send completes when a receiver accepts it. Positive capacity bounds the number of queued messages. A full queue suspends a sender and an empty open queue suspends a receiver. Queued values are received in FIFO order. The capacity is a non-negative compile-time `I32`, following the count type used by collections and maps. Omitting it selects zero. Reject a negative, out-of-range or runtime-dependent capacity. Apply ordinary exact numeric receiving rules; an already typed `U32` needs an explicit valid conversion. Target and resource limits still apply. Allocation or resource exhaustion remains fatal, not a recoverable channel error. Unbounded queues are outside V1.
@@ -93,30 +91,24 @@ A top-level optional payload needs two independently representable states of abs
 
 ### Selecting a ready operation
 
-A readiness statement selects one ready channel operation. Its fair
-arbitration is distinct from ordered subjectless predicate selection. The
-enclosing syntax must make that distinction explicit before the cases are
-read. The former readiness use of bare `if { ... }` is superseded. Ordinary
-subjectless `if` retains first-success predicates and a required fallback.
+Use a `select` statement to choose fairly among ready channel operations.
+The keyword tells you how the cases compete before you read the first offer.
+Ordinary subjectless `if` checks predicates in order and requires a fallback.
 See @../branching/#pattern-matching (Pattern matching).
 
-**Open syntax decision:** `select` is the leading keyword candidate. Whether
-the final form also includes `if` remains undecided. The symbolic `if <>`
-proposal is rejected. No candidate is accepted source syntax, and readiness
-syntax implementation is blocked pending an explicit final choice. The offer,
-guard, commitment and lifetime contracts below remain accepted.
-
-These are arm fragments only. The unsettled statement opener is deliberately
-omitted:
-
 [codeblock, $code "moth":
-    case incoming = << reader if listening:
-        handle(incoming)
-    case pending >> writer:
-        io.line("sent")
-    else:
-        io.line("nothing ready")
+    select {
+        case incoming = << reader if listening:
+            handle(incoming)
+        case pending >> writer:
+            io.line("sent")
+        else:
+            io.line("nothing ready")
+    }
 ]
+
+Write `select` on its own. Both `if select` and `if <>` are invalid. A
+`select` statement cannot supply a value.
 
 A readiness block requires at least one `case`. The first case begins on the
 next logical line after the opening brace. Each arm starts a logical line
@@ -144,7 +136,7 @@ Selection commits at most one operation. Readiness and commit form one scheduler
 
 [codeblock, $code "moth":
     produce {
-        writer ChannelWriter of String -> Error!
+        writer ChannelWriter of [Char] -> Error!
     :
         "Priya" >> writer
         "Rob" >> writer
@@ -153,7 +145,7 @@ Selection commits at most one operation. Readiness and commit form one scheduler
     run {
         -> Error!
     :
-        reader, writer Channel of String = Channel()
+        reader, writer Channel of [Char] = Channel()
         >> produce(writer)
         writer.close()
 

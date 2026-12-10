@@ -20,10 +20,10 @@ In this example `"en"` supplies the fallback value.
 
 [codeblock, $code "moth":
     $config
-    language #String = "en"
+    language #[Char] = "en"
 ]
 
-`$todo` takes a compile-time String, like `$doc`. Use it to annotate a
+`$todo` takes a compile-time string, like `$doc`. Use it to annotate a
 declaration or a complete statement. The compiler checks the text without
 emitting any output for the annotation. `$doc` keeps its text as declaration
 documentation.
@@ -51,7 +51,7 @@ allocations one lifetime:
 [codeblock, $code "moth":
     $region scratch
     loop posts |post| {
-        html String into scratch = render_post(post)
+        html [Char] into scratch = render_post(post)
         use(html)
     }
 ]

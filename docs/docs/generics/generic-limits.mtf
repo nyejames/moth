@@ -21,11 +21,11 @@ A trait bound may enable the unique receiver behaviour provided by its static co
 
 [codeblock, $code "moth":
     DISPLAY_TEXT = {
-        display {This -> String},
+        display {This -> [Char]},
     }
 
     render type Item is DISPLAY_TEXT {
-        item Item -> String
+        item Item -> [Char]
     :
         return item.display()
     }

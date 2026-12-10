@@ -259,8 +259,7 @@ The tags belong to an allocation-family handle. A projection must retain or reco
 ### 2.9 Declared regions and cycles
 
 `$region name` labels each directly owned body of a standalone runtime plain
-scope, loop, statement conditional/match or readiness selection. Readiness
-source syntax remains undecided and blocked under the Channels design gate.
+scope, loop, statement conditional/match or `select` statement.
 Each body has a distinct static declared-region identity, entered only when
 selected and activated afresh on each loop iteration. Headers run before
 entry and explicit `into name` supplies membership. Plain `{ ... }` scopes
@@ -1058,7 +1057,7 @@ rather than repeatedly declaring an ancestor-owned name.
 $region request
 {
     {
-        label String into request = [: retained in request]
+        label [Char] into request = [: retained in request]
     }
     io.line(label)
 }

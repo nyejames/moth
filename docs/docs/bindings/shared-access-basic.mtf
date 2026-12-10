@@ -1,7 +1,7 @@
 A new name for an existing value doesn't automatically copy that value.
 
 [codeblock, $code "moth":
-    names [String] = ["Priya", "Rob"]
+    names [[Char]] = ["Priya", "Rob"]
     same_names = names
 ]
 

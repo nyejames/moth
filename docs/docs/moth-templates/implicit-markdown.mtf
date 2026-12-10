@@ -28,7 +28,7 @@ Moth template files escape HTML characters in Markdown text. Raw HTML tags such 
 In `$md`, backticks delimit inline code, not raw strings. Empty spans, repeated backtick runs, unmatched backticks, multiline spans, variable-length delimiters and fenced code blocks are not part of the `$md` flavour.
 
 Backticks do not escape Moth template brackets. To display literal template
-syntax in inline code, insert a quoted String. For example,
+syntax in inline code, insert a quoted string. For example,
 `["[...]"]` displays the fragment syntax. See
 @../templates/#markdown-formatting (Markdown formatting) for the full example.
 

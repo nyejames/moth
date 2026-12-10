@@ -25,7 +25,7 @@ syntax cutover. See @../progress (Progress) for current compiler support.
 
 [codeblock, $code "js":
     /**
-     * @moth.sig emphasize {text String -> String}
+     * @moth.sig emphasize {text [Char] -> [Char]}
      */
     export const emphasize = (text) => {
         return `**${text}**`;
@@ -33,7 +33,7 @@ syntax cutover. See @../progress (Progress) for current compiler support.
 
 
     /**
-     * @moth.sig join_label {prefix String, body String -> String}
+     * @moth.sig join_label {prefix [Char], body [Char] -> [Char]}
      */
     export function joinLabel(prefix, body) {
         return `${prefix}: ${body}`;
@@ -68,7 +68,7 @@ annotation to some later export:
 
 [codeblock, $code "js":
     /**
-     * @moth.sig emphasize {text String -> String}
+     * @moth.sig emphasize {text [Char] -> [Char]}
      */
     function emphasize(text) {
         return `**${text}**`;
@@ -87,11 +87,11 @@ first.
 - an optional final `Error!` channel is allowed on ordinary signatures
 - `Error!` must be final
 - `-> !` is a whole contract and cannot mix with success, optional or error slots
-- mixed forms such as `-> String, !`, `-> Error!, !` or `-> !!` are rejected
-- numeric slots spell `I32`, `I64`, `U32`, `U64`, `F32` or `F64`, alongside `Bool`, `String`, `Char` and opaque handle types
+- mixed forms such as `-> ["[Char]"], !`, `-> Error!, !` or `-> !!` are rejected
+- numeric slots spell `I32`, `I64`, `U32`, `U64`, `F32` or `F64`, alongside `Bool`, `["[Char]"]`, `Char` and opaque handle types
 - annotations do not support `I8`, `I16`, `U8`, `U16`, `F16`, `Byte` or `Dec`
 - generic signatures are rejected
-- option and collection types are rejected
+- options and collections other than the exact text type `["[Char]"]` are rejected
 - callbacks are rejected
 - multi-success returns are rejected
 - `this` receiver-shaped signatures are rejected for external package registration
@@ -112,7 +112,7 @@ validation.
 
 [codeblock, $code "js":
     /**
-     * @moth.sig halt {message String -> !}
+     * @moth.sig halt {message [Char] -> !}
      */
     export function halt(message) {
         throw new Error(message);

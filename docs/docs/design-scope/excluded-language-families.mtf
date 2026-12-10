@@ -68,13 +68,13 @@ types must use free functions.
 
 ### User-extensible map semantics
 
-User-defined `HASHABLE`, custom map hashers or comparers and user-defined keys
-for builtin maps stay outside the language. Builtin map syntax stays
-scalar-keyed. More sophisticated maps belong in packages as ordinary Custom Types.
+Custom map hashers and comparers stay outside the language. More sophisticated
+maps belong in packages as ordinary Custom Types. User-defined key conformance
+remains a possible future extension.
 
-Builtin keys remain limited to `String`, `Bool`, `Char`, fixed-width integers and
+Builtin keys remain limited to `["[Char]"]`, `Bool`, `Char`, fixed-width integers and
 `Byte`. The builtin map surface excludes the binary floats `F16`, `F32` and
-`F64`, `Dec`, Custom Types, collections, maps, traits, functions, external
+`F64`, `Dec`, Custom Types, other collections including `["[N Char]"]`, maps, traits, functions, external
 opaque types and generic parameters as key families. It also excludes hashset
 syntax, map equality, indexing syntax, mutable entry APIs, fixed-capacity maps
 and specialised map variants.

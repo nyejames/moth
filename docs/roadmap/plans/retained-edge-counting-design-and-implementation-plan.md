@@ -287,7 +287,7 @@ Repeated events can create REC pressure without a visible loop:
 
 ```moth
 add_alias {
-    index ~[String = Blob], key String, blob Blob -> Error!
+    index ~[[Char] = Blob], key [Char], blob Blob -> Error!
 :
     ~index.set(key, blob)!
 }
@@ -508,11 +508,17 @@ Maps retain both stored keys and stored values. Replacing an existing key keeps 
 | `clear` | removes all stored key and value obligations |
 | map destruction | removes all stored key and value obligations and destroys the backing-storage domain |
 
+For `[Char]` keys, keep the stored characters under shared access. A
+possible insertion requires conservative protection even when runtime
+execution selects replacement. A proven replacement or failed insertion
+adds no retained edge for the incoming key. Editing an independent `copy`
+leaves the stored key unchanged.
+
 Consider a map whose key and value point to the same allocation family:
 
 ```moth
-text = [: large value]
-values ~[String = String] = [=]
+text = "large value"
+values ~[[Char] = [Char]] = [=]
 
 ~values.set(text, text)! -- final use of text
 removed = ~values.remove("large value")!

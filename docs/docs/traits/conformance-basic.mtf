@@ -4,15 +4,15 @@ A type does not satisfy a trait because it happens to have the right methods. It
 
 [codeblock, $code "moth":
     DISPLAY_TEXT = {
-        display {This -> String},
+        display {This -> [Char]},
     }
 
     Label = (
-        text String,
+        text [Char],
     )
 
     display {
-        this Label -> String
+        this Label -> [Char]
     :
         return this.text
     }

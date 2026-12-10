@@ -131,7 +131,7 @@ SortMemory = (:
 
 It uses normal nominal Custom Type identity and fieldless-variant semantics. The compiler reserves the type
 and makes it visible wherever compiler-owned collection members are visible. Do not encode it as a
-`String`, `Bool`, integer or backend flag.
+`[Char]`, `Bool`, integer or backend flag.
 
 Representative calls:
 
@@ -236,11 +236,12 @@ F16 storage through an f32 carrier does not change the element type or stride.
 Sorting moves values without arithmetic or rerounding. D15's per-operation
 F16 completion remains the arithmetic owner's contract, not a sorting step.
 
-Initial ineligible types include `Bool`, `String`, Custom Types, options, collections, maps,
+Initial ineligible types include `Bool`, Custom Types, options, collections, maps,
 external opaque types and unconstrained generic parameters.
 
-`String` stays ineligible because Moth has no accepted natural String ordering. Do not silently pick
-UTF-8 byte, Unicode scalar, locale or JavaScript code-unit order.
+A mutable `[Char]` can sort its individual `Char` elements. A `[[Char]]`
+cannot sort its strings because Moth defines no natural text ordering.
+Do not silently pick UTF-8 byte, Unicode scalar, locale or JavaScript code-unit order.
 
 A generic body may call `sort` only when the compiler can prove a natural order under the accepted
 generic contract. V1 has no source ordering bound, so an unconstrained generic element is rejected.
@@ -416,7 +417,7 @@ promise restoration of the original order.
 - no public algorithm names
 - no comparator, key extractor, closure or function-value design
 - no public ordering trait or user-defined ordering
-- no String ordering decision
+- no text ordering decision
 - no descending-order parameter
 - no data-shape, range, cardinality or size hint
 - no exact scratch-byte limit or stable zero-allocation promise
@@ -719,7 +720,7 @@ The work is complete when:
 - `SortMemory::Automatic` and `SortMemory::Minimal` are typed compile-time API values
 - both policies survive through backend selection even when v1 maps them to one implementation
 - natural-order eligibility has one target-independent compiler owner
-- v1 adds no comparator, key, ordering trait or String order
+- v1 adds no comparator, key, ordering trait or text order
 - stable and unstable implementations meet their correctness and worst-case contracts
 - HTML-JS and HTML-Wasm lower supported reachable sorts for exact numerics, Byte and Char
 - narrow scalar storage and exact 64-bit ordering survive helper selection without semantic profiles

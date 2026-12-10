@@ -21,7 +21,7 @@ listed = sync_navigation(sidebar_id)!
     It also records the important accepted gaps and next extensions for partial package surfaces so
     later work does not need to rediscover them from implementation details.
 
-    The exact-numeric migration is delivered. Package signatures and constants use exact numeric types, Core Math uses F64 and ordinary numeric defaults use I32/F64. These changes add no HTML-Wasm package capabilities. The rows below distinguish delivered support from accepted extensions.
+    The exact-numeric migration is delivered. Package signatures and constants use exact numeric types, Core Math uses F64 and ordinary numeric defaults use I32/F64. These changes add no HTML-Wasm package capabilities. Delivered text signatures and generated constants still use Alpha `String`. They move to [$html:<code>&#91;Char&#93;</code>] at the coordinated syntax cutover.
 
     The @../ (compiler progress matrix) tracks the core language, compiler, memory work and backend
     implementation. Backend implementation progress belongs there even when a project builder consumes
@@ -404,7 +404,7 @@ listed = sync_navigation(sidebar_id)!
             [: Browser-capability [$html:<code>io.set_title</code>]]
             [: Deferred]
             [: None]
-            [: Queued Core IO call: one String-content input, no value result, HTML-JS host capability, pre-lowering rejection on unsupported reachable targets. Not a silent no-op. Current IO helpers are unchanged.]
+            [: Queued Core IO call with one [$html:<code>&#91;Char&#93;</code>] input, no value result, HTML-JS host capability, pre-lowering rejection on unsupported reachable targets. Not a silent no-op. Current IO helpers are unchanged.]
         ]
 
         [data:

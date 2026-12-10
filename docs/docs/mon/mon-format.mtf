@@ -61,7 +61,7 @@ tightening rejects missing `=` spacing and label-to-`=` line breaks that an
 earlier reader accepted.
 
 Square brackets enclose literal sequences and maps. A MON sequence keeps one
-element per written item, including when all of its elements are Strings.
+element per written item, including when all of its elements are texts.
 Nested sequences keep their boundaries. The receiving schema checks each
 element. There is no source construction inference, splicing, interpolation,
 wrapper, directive or head/body form in MON.
@@ -75,8 +75,8 @@ wrapper, directive or head/body form in MON.
 MON can read heterogeneous literal kinds and record shapes before validation.
 The schema enforces the collection element type.
 
-Maps preserve insertion order. Keys use the supported Moth map-key families:
-`String`, `Bool`, `Char`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`
+Maps preserve insertion order. The supported Moth map-key families are
+`["[Char]"]`, `Bool`, `Char`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`
 and `Byte`, with each width retaining its own range and comparison. Bare names
 are references, not key shorthand, and are invalid as
 MON map keys. The schema checks the declared key and value types. Map entries
@@ -90,13 +90,13 @@ on either side.
 Duplicate keys are rejected rather than keeping the first or last value. Keys
 compare as decoded values under the receiving key contract, so different escape
 or numeric spellings cannot evade uniqueness. A key of one declared type never
-matches another. String and Char remain distinct, and Bool is not a numeric
-key. Record labels remain identifiers, while map keys are data: a
-string-keyed map does not become a record.
+matches another. A text key and a single `Char` key remain distinct. A `Bool`
+key is never numeric. Record labels are identifiers. A map with text keys
+remains a map.
 
 An empty sequence uses `["[]"]` and an empty map uses `["[=]"]`.
 The schema checks the kind. It cannot reinterpret an empty sequence as text
-or a map. Quote an empty String as `""`.
+or a map. Quote empty text as `""`.
 
 [codeblock, $code "text":
     scores = ["Priya" = 10, "Rob" = 12],
@@ -114,21 +114,44 @@ labels, named arguments and nominal qualifiers. They also
 cover Custom Type and variant names plus schema field and payload names. Schema
 preparation and text reading enforce the rule. Validation and encoding also
 enforce it for programmatic values and defaults.
-The format rejects invalid names such as `__LoOp`,
+The format rejects invalid names such as `__LoOp`, `_Select`,
 `_U64`, `dec01` and `dec257`.
+`String`, `string` and `_string` are ordinary MON identifiers. Their spelling
+does not give a field a text schema.
+
 Invalid supplied names report `InvalidIdentifier`. Preparation projects invalid
 schema names to `InvalidSchema` and invalid default names to `InvalidDefault`.
 
-`true`, `false` and `none` remain literal values, not user names. Quoted String
-data and string map keys remain unrestricted by reserved-name matching.
+`true`, `false` and `none` remain literal values. Reserved-name matching
+does not restrict quoted text or text map keys.
 
 ### Strings and characters
 
-Strings use double quotes and Char uses single quotes. A Char decodes as
-exactly one Unicode scalar value. String contents are preserved without
-Unicode normalisation or implicit line-ending conversion. An unescaped newline
-or CRLF inside a string stays byte-for-byte content, because MON is data, not
-Moth source.
+Use double quotes for Moth text (`["[Char]"]`) and single quotes for one
+`Char`. A character decodes as exactly one Unicode scalar value. MON preserves
+text without Unicode normalisation or line-ending conversion. An unescaped
+newline or CRLF inside a string stays byte-for-byte content.
+
+[codeblock, $code "text":
+    initial = 'H',
+    greeting = "Hi",
+    blank = "",
+    words = ["Hello", "World"],
+    no_words = [],
+    one_blank = [""],
+    counts = ["Hi" = 2],
+]
+
+In Moth source, `"Hi"`, `["['H', 'i']"]` and `["[:Hi]"]` can all produce
+the same text. A producer writes that value as `"Hi"` in MON, including in a
+map key. A text schema rejects a character list, even an empty list.
+The fields `words`, `no_words` and `one_blank` all have type `["[[Char]]"]`.
+They contain two texts, no texts and one empty text respectively.
+
+The standalone Rust codec represents Moth text with `SchemaType::String`
+and `Value::String`. A Rust caller can separately declare a collection of
+`Char` elements. That schema expects a sequence of character literals.
+The codec never guesses which schema to use from the elements.
 
 MON strings accept exactly `\\`, `\"`, `\n`, `\r`, `\t` and `\u{H...}`.
 MON characters accept exactly `\\`, `\'`, `\n`, `\r`, `\t` and `\u{H...}`.
@@ -138,11 +161,9 @@ non-hex digits, surrogate values and out-of-range scalars fail. `\0`, `\xNN`,
 fixed-width `\uXXXX`, an escaped physical newline and every other unknown
 escape fail.
 
-Templates are producer syntax only and are not accepted string literals in
-MON. A folded const template and an evaluated runtime template are each an
-ordinary String that a producer quotes; an unevaluated template is not a
-serialisable value. Compile time versus runtime concerns the producer and
-never changes document validity.
+The producer must finish evaluating a template and resolve any deferred
+characters before encoding. MON never accepts template syntax. Text from a
+const template and text produced at runtime follow the same rules.
 
 ### Numeric data
 
@@ -291,7 +312,7 @@ field, element, map entry and variant payload must have a supported mapping,
 and an unsupported member makes the enclosing shape ineligible even when the
 current instance does not use it. Functions, closures, live
 handles, unresolved resource pieces and deferred computations have no
-ordinary data encoding. A completed runtime-generated String is eligible. No
+ordinary data encoding. Completed runtime-generated text is eligible. No
 mandatory serialisation trait, per-type marker, rename or skip attribute,
 custom codec hook or constructor execution participates in decoding.
 

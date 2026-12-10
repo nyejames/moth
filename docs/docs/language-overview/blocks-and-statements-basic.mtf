@@ -4,7 +4,7 @@ Calls supply arguments in parentheses.
 
 [codeblock, $code "moth":
     greet {
-        name String
+        name [Char]
     :
         io.line([: Hello, [name]!])
     }
@@ -12,7 +12,7 @@ Calls supply arguments in parentheses.
     greet("Priya")
 ]
 
-Here `name` is the function's parameter. The brackets construct a String from text and the value of `name`. The closing brace ends the function.
+Here `name` is the function's parameter. The brackets construct a string from text and the value of `name`. The closing brace ends the function.
 
 A Boolean decision puts its condition before one pair of braces. `else:`
 starts the other branch inside those braces.

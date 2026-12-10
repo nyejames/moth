@@ -104,11 +104,11 @@ the same layout or ownership model.
     ]
     [td:
         [: `&str` parameter]
-        [: Shared string input with call-scoped Rust access]
+        [: Shared `["[Char]"]` input with call-scoped Rust access]
     ]
     [td:
         [: `String` result]
-        [: An independent Moth string result]
+        [: An independent `["[Char]"]` result]
     ]
     [td:
         [: `Option<T>` for an eligible value type]
@@ -176,7 +176,7 @@ into call-owned storage when the runtime cannot safely provide a borrowed view.
 It promises correct values and lifetimes, not zero-copy access. Host code cannot
 retain a reference into guest memory after the call.
 
-String results become independent Moth storage. Rust allocator ownership,
+Rust `String` results become independent Moth storage. Rust allocator ownership,
 reference counts and raw pointers don't pass through as Moth ownership. The
 adapter follows the declared ABI and cleanup contract rather than transmuting
 Rust layouts. A Rust `repr(C)` annotation alone supplies none of that contract.

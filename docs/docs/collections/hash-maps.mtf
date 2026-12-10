@@ -4,10 +4,10 @@ Hash maps form insertion-ordered key/value groups.
 
 [codeblock, $code "moth":
     scores ~= ["Priya" = 10, "Rob" = 12]
-    empty_scores ~[String = I32] = [=]
+    empty_scores ~[[Char] = I32] = [=]
 ]
 
-A map type declares a key and value type, as in `["[String = I32]"]`.
+A map type declares a key and value type, as in `["[[Char] = I32]"]`.
 A direct `key = value` entry establishes the map kind. An equals sign inside
 a call, custom value or nested construction belongs to that inner expression.
 Every map head entry must supply a key and value. Evaluate each key, then its
@@ -26,9 +26,9 @@ See @../mon/#mon-format (MON format).
 
 ### Key contract
 
-Builtin map keys are limited to the scalar key families:
+Builtin maps accept the following key types.
 
-- `String`
+- `["[Char]"]` for text
 - `Bool`
 - `Char`
 - the fixed-width integers `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32` and `U64`
@@ -39,7 +39,7 @@ Invalid key families include:
 - the binary floats `F16`, `F32` and `F64`
 - `Dec`, `Dec0` and `Dec1` through `Dec256`
 - Custom Types
-- collections
+- all other collections, including fixed-capacity character collections
 - maps
 - traits
 - functions
@@ -54,16 +54,26 @@ A typed key never crosses a nominal or width boundary, so an `I32` key is not a
 share a physical width.
 
 Equality, hashing and MON duplicate detection all follow the declared key
-contract, so keys of different declared types never collide. `U64` keys keep
+contract. A matching hash alone never establishes equality. `U64` keys keep
 typed identity, equality, duplicate detection and hashing across their full
 range, including values above `I64` maximum.
 
 The builtin map surface does not expose user-defined `HASHABLE`, custom
 hashers or custom comparers.
 
-Every `String` key uses content equality and content hashing. Quoted and
-template-produced strings follow the same key rule because construction origin
-does not create a second string category.
+Text keys compare and hash by character content. A quoted literal, a collection
+of characters and a completed text template can all identify the same entry.
+
+[codeblock, $code "moth":
+    scores [[Char] = I32] = ["Hi" = 10]
+    letters = ['H', 'i']
+    label = [:Hi]
+
+    by_letters = scores.contains(letters)   -- true
+    by_label = scores.contains(label)       -- true
+]
+
+A single `Char` and a one-character text have different key types.
 
 Fixed-width integer key comparison is exact over each family's complete range,
 including `I64` and `U64`. `Byte` keys order as unsigned octets without
@@ -99,6 +109,37 @@ Insertion order follows these rules:
 3. Replacement keeps the existing stored key.
 4. Removing a key removes its entry from the order.
 5. Re-inserting that key appends a new entry.
+
+### Keeping a key stable
+
+Inserting a key retains shared access to its content. As long as the map can
+still read that key, runtime code cannot mutate it through the original
+binding or an alias. Otherwise a lookup could search for the key using a
+different hash from the one used at insertion.
+
+[codeblock, $code "moth":
+    key ~= "Priya"
+    scores = [key = 10]
+
+    ~key.push('!')                 -- error, scores still uses key
+    found = scores.contains("Priya")
+]
+
+Use `copy` when you want to edit the original independently.
+
+[codeblock, $code "moth":
+    key ~= "Priya"
+    stored_key = copy key
+    scores = [stored_key = 10]
+
+    ~key.push('!')
+    found = scores.contains("Priya")  -- true
+]
+
+A lookup borrows its argument only for the call. Replacing an existing
+entry keeps its original key. If a successful `set` might insert a new
+entry, the borrow checker accounts for possible retention of the incoming
+key. A failed insertion retains nothing. The normal last-use rules apply.
 
 ### Operations
 
@@ -243,8 +284,8 @@ Public summaries preserve the exit-specific effects:
 Consider a map whose key and value point to the same allocation family:
 
 [codeblock, $code "moth":
-    text = [: large value]
-    values ~[String = String] = [=]
+    text = [:large value]
+    values ~[[Char] = [Char]] = [=]
 
     ~values.set(text, text)! -- final use of text
     removed = ~values.remove("large value")!

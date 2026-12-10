@@ -20,7 +20,7 @@ must handle any inferred failure before it escapes. A fallible method
 declares a builtin `Error!` slot.
 
 [codeblock, $code "moth":
-    Digits = ( text String )
+    Digits = ( text [Char] )
 
     try_to_i32 {
         this Digits -> I32, Error!

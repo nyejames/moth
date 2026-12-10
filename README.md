@@ -50,12 +50,12 @@ Web development is the current focus. The built-in HTML project builder creates 
 
 </div>
 
-Square brackets construct text, collections and maps. These are called Templates, and they are one of Moth's many powerful features.
+Moth represents strings as collections of characters. Templates can build a collection of greetings and compose them into one HTML page.
 
 ```moth
-names [String] = ["Priya", "Rob"]
-greetings [String] = [loop names |name|:
-    [: Hello, [name]!]
+names [[Char]] = ["Priya", "Rob"]
+greetings [[Char]] = [loop names |name|:
+    [:Hello, [name]!]
 ]
 
 -- In @entry.moth, render the HTML page at startup
@@ -70,7 +70,7 @@ $runtime
 ]
 ```
 
-The first loop constructs a collection containing two greeting Strings. The second renders each String as a paragraph. These ordinary bindings run at page startup, and the source `$runtime` directive explicitly selects a runtime page fragment. The [language basics](./docs/docs/language-overview/@entry.moth) and [cheatsheet](./docs/docs/cheatsheet/moth-language-cheatsheet.mtf) describe the accepted target design. Its coordinated syntax cutover is pending, with bracket composition and spreading reopened for review. The example preserves that bracket comparison baseline. The [progress matrix](./docs/docs/progress/@entry.moth) records current compiler support.
+The first loop constructs a collection containing two greetings. The second renders each one as a paragraph. These ordinary bindings run at page startup, and the source `$runtime` directive explicitly selects a runtime page fragment. The [language basics](./docs/docs/language-overview/@entry.moth) and [cheatsheet](./docs/docs/cheatsheet/moth-language-cheatsheet.mtf) describe the accepted target design. The example uses the accepted design ahead of the coordinated compiler migration. The [progress matrix](./docs/docs/progress/@entry.moth) records current compiler support.
 
 Moth's custom flavour of Markdown can live inside normal templates, so content can capture values, compose styles and fold straight into HTML at compile time. Note the $md directive in the example above.
 

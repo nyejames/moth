@@ -28,7 +28,7 @@ listed = sync_navigation(sidebar_id)!
     Use a braced `loop` for repeated statements. Its header can test a Boolean,
     capture a present option, match a Custom Type pattern, visit collection
     elements or generate a numeric range. A loop inside square brackets
-    contributes values to a String or sequence.
+    contributes elements to a collection, including characters to a string.
 
     `break` and `continue` target the nearest loop. A `by` step is signed, so its
     sign chooses direction rather than the bounds. Range bounds and steps follow

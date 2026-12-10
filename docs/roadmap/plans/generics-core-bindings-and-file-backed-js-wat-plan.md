@@ -236,12 +236,12 @@ identity {
 }
 
 count I32 = 42
-text String = "Priya"
+text [Char] = "Priya"
 count_copy = identity(count)
 text_copy = identity(text)
 ```
 
-`identity` has separate I32 and String instances. Reusing `Item` in another function creates that function's own parameter.
+`identity` has separate `I32` and `[Char]` instances. Reusing `Item` in another function creates that function's own parameter.
 
 ```moth
 Number = NUMERIC
@@ -280,7 +280,7 @@ Pair of First, Second = (
     second Second,
 )
 
-item Pair of I32, String = Pair(42, "hello")
+item Pair of I32, [Char] = Pair(42, "hello")
 ```
 
 ```moth
@@ -291,8 +291,8 @@ Maybe of Item = (:
     Empty,
 )
 
-present Maybe of String = Maybe::Some("hello")
-absent Maybe of String = Maybe::Empty
+present Maybe of [Char] = Maybe::Some("hello")
+absent Maybe of [Char] = Maybe::Empty
 ```
 
 The list creates the nominal declaration's own parameters. Repeated uses in common fields, variant payloads and declaration-owned anonymous descendants refer to those parameters. Inline descendants retain the enclosing origin/specialisation and gain no independent generic parameter list. The list is mandatory whenever generic names occur in the nominal field/payload contract. Its order is stable independently of field or variant ordering.
@@ -326,7 +326,7 @@ Preserve same-file nominal receiver ownership, mutable access rules and the reje
 An authored generic nominal constructor requires a receiving type whose nominal identity and full type arguments are established independently of that constructor's arguments. The receiver can be an explicit local annotation, return slot, field, default, collection element or already resolved call parameter. In a generic body it may be an explicitly applied symbolic type such as `Pair of First, Second`, whose owner-local parameters are already established.
 
 ```moth
-item Pair of I32, String = Pair(42, "hello")
+item Pair of I32, [Char] = Pair(42, "hello")
 ```
 
 is valid. These are rejected:
@@ -335,13 +335,13 @@ is valid. These are rejected:
 item = Pair(42, "hello")
 
 count I32 = 42
-name String = "hello"
+name [Char] = "hello"
 item = Pair(count, name)
 ```
 
 Concrete argument types alone no longer supply the generic nominal application. Do not keep an argument-inference fallback behind the new syntax.
 
-The receiver need not be repeated in the constructor's spelling. `Pair(...)` and `Maybe::Empty` remain ordinary construction syntax. `Pair of I32, String(...)` is not new call syntax. Concrete aliases are type names, not new constructors.
+The receiver need not be repeated in the constructor's spelling. `Pair(...)` and `Maybe::Empty` remain ordinary construction syntax. `Pair of I32, [Char](...)` is not new call syntax. Concrete aliases are type names, not new constructors.
 
 Preserve the rule that every runtime anonymous literal node needs an
 established anonymous receiving type, including nonempty literals and nested
@@ -376,7 +376,7 @@ The converted generic documentation must show, with positive and negative exampl
 - A generic body using T versus a body-only generic that is absent from the signature.
 - File-local declarations used by exported functions versus forbidden import/export of those declarations.
 - Explicit contextual nominal construction versus inferred generic function calls.
-- A concrete generic instance such as `Pair of I32, String` versus the reusable generic declarations themselves.
+- A concrete generic instance such as `Pair of I32, [Char]` versus the reusable generic declarations themselves.
 
 Use standalone examples with their necessary declarations. Do not explain locality as permanent concretisation or imply that two generic names must select different types.
 
@@ -673,7 +673,7 @@ Existing JS `@moth.opaque` and `@moth.const` behaviour remains owned by their ex
 
 The semantic signature keeps positional parameters, existing access spelling, zero or one success slot and an optional final builtin Error! channel. Multiple machine results used by a registered error adapter are physical ABI details, not additional source success slots. Concrete supporting types are accepted only with a defined adapter for that profile.
 
-The ordinary scalar WAT path must support I32, U32, I64, U64, F32 and F64. Bool and Char use their compiler-owned validation adapters if the existing scalar ABI supplies them. String, opaque, optional, collection, Dec and narrow-storage signatures require explicitly delivered adapters and are not added to the ordinary WAT profile merely because the parser recognises their names. A valid language type with no adapter receives a precise profile/capability diagnostic.
+The ordinary scalar WAT path must support I32, U32, I64, U64, F32 and F64. Bool and Char use their compiler-owned validation adapters if the existing scalar ABI supplies them. Opaque, optional, collection (including `[Char]`), Dec and narrow-storage signatures require explicitly delivered adapters and are not added to the ordinary WAT profile merely because the parser recognises their names. A valid language type with no adapter receives a precise profile/capability diagnostic.
 
 An Error! annotation cannot invent a physical error convention. Accept it only with a registered adapter implementing the existing result-channel ABI for that target. Otherwise report the missing capability. Do not assume a global last-error slot, a particular multi-value tuple or a memory layout from the comment alone.
 
@@ -1307,7 +1307,7 @@ For I03-I07, use a real generic `empty` returning `[Item]` and a real source `pi
 | N03 | Bare `Pair First, Second` or old `Pair type ...` declaration | Reject replaced declaration spelling |
 | N04 | Missing, duplicate, non-generic or unused listed parameter | Precise nominal declaration diagnostic |
 | N05 | Reorder fields while keeping the `of` list unchanged | Stable type-argument interpretation and public parameter identity |
-| N06 | Explicit `Pair of I32, String` receiving a constructor | Correct exact fields and ordinary argument routing |
+| N06 | Explicit `Pair of I32, [Char]` receiving a constructor | Correct exact fields and ordinary argument routing |
 | N07 | Unannotated Pair construction using already typed arguments | Reject argument-only generic constructor inference |
 | N08 | Concrete parameter, return, field, element or default as receiver | Permit the constructor through that existing explicit applied type |
 | N09 | Payload-free generic choice variant with/without applied receiver | Resolve from the explicit type or diagnose missing context |

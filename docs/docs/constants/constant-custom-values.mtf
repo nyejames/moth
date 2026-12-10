@@ -4,7 +4,7 @@ aggregate family.
 
 [codeblock, $code "moth":
     Defaults = (
-        title String,
+        title [Char],
         year I32,
     )
 
@@ -82,7 +82,7 @@ constant uses. Custom Types add no new const-function map operations beyond
 the existing callable eligibility rules.
 
 See @#constant-folding (Constant folding) for dependency order, bounded
-evaluation and the distinction between a completed structural String and
+evaluation and the distinction between a completed structural string and
 its final output text. Exhausting a construction or graph materialisation
 budget reports a source error without publishing a partial value.
 

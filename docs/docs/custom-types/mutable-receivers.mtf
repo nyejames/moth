@@ -46,7 +46,7 @@ perform the write.
 
 [codeblock, $code "moth":
     Connection = (
-        address String,
+        address [Char],
         retries I32 = 0,
     :
         Disconnected,

@@ -41,7 +41,7 @@ Aliases do not shadow an existing visible name. A collision is a compile error.
 
 [codeblock, $code "moth":
     render {
-        -> String
+        -> [Char]
     :
         return "local"
     }

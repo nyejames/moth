@@ -28,7 +28,7 @@ listed = sync_navigation(sidebar_id)!
     # Collections and maps
 
     Collections store one element type in order. Maps associate one value type
-    with scalar keys and preserve insertion order.
+    with scalar or text keys and preserve insertion order.
 
     Both use square brackets. A direct key/value entry selects a map.
     Read and update stored items through methods. Fallible

@@ -48,7 +48,7 @@ listed = sync_navigation(sidebar_id)!
 
     [codeblock, $code "moth":
         describe {
-            size Size -> String
+            size Size -> [Char]
         :
             return [:[size.width] x [size.height]]
         }
@@ -58,15 +58,17 @@ listed = sync_navigation(sidebar_id)!
 
     The braced head after a function name declares its parameters and return type. Here `size` names the argument inside `describe`. The fields `width` and `height` belong to the value itself. The colon starts the body. The template inserts the two dimensions into text, so `caption` holds `"1280 x 720"`.
 
-    ## Read brackets with their receiving type
+    ## Keep the parts or join them
 
     [codeblock, $code "moth":
-        title = ["Moth", " Guide"]
-        parts [String] = ["Moth", " Guide"]
-        sizes [String = Size] = ["screen" = screen]
+        first = "Moth"
+        second = " Guide"
+        parts = [first, second]
+        title = [..first, ..second]
+        sizes [[Char] = Size] = ["screen" = screen]
     ]
 
-    The first two expressions contain identical text. With no other type to guide it, the all-String head joins the parts into `"Moth Guide"`. The type on `parts` asks for a collection, so it keeps two separate Strings, including the space at the start of the second one. In the third expression, the keyed entry places `screen` in a map. Passing `title` to another function later cannot turn it into a collection.
+    Each item adds one element, so `parts` holds two strings and has type `["[[Char]]"]`. Spread each string with `..` to add its characters. That gives `title` the type `["[Char]"]` and the value `"Moth Guide"`. In `sizes`, the keyed entry places `screen` in a map.
 
     ## Follow a name through a block
 
@@ -74,7 +76,7 @@ listed = sync_navigation(sidebar_id)!
         State = (: Waiting, Ready = ( size Size ) )
 
         label {
-            state State -> String
+            state State -> [Char]
         :
             return if state {
                 case Waiting:

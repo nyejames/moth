@@ -16,17 +16,17 @@ deferred-feature diagnostic. A roadmap plan owns sequencing, not semantics.
 - @../closures/ (constrained closures) with complete callable bodies at callback parameters and declared Custom Type fields
 - braced callable heads/bodies, external control headers, hard category-based naming and plain lexical scopes `{ ... }`
 - canonical `["[Char]"]` text, sharing character-collection semantics with compiler specialisation
-- shared typed structural construction, with compiler-owned deferred producers limited to `Char` and no default type for an empty or whitespace-only colon template. An explicit receiving contract supplies that type
-- declared regions (`$region name` / `into name`) on standalone runtime scopes, loops and statement conditionals/matches, with a fresh region per entered body or loop iteration
+- typed construction with element-preserving heads, one-level `..` spread, compositional bodies and typed slots. Empty bodies require a structural purpose. Deferred producers remain compiler-owned and limited to `Char`
+- declared regions (`$region name` / `into name`) on standalone runtime scopes, loops, statement conditionals/matches and `select`, with a fresh region per entered body or loop iteration
 - mandatory lifetime-region and escape validation
 - nested patterns and recursive Custom Types as separate later work, outside Custom Types V1
 - generic external package functions and types
 - package manager, versions and lockfiles
 - broader standard trait taxonomy
-- @../async (Channels V1): invocation-owned child tasks, typed directional endpoints, implicit suspension, readiness selection and host integration
+- @../async (Channels V1): invocation-owned child tasks, typed directional endpoints, implicit suspension, fair readiness selection with `select` and host integration
 - first-class filesystem path values, directory values and runtime filesystem access
 - source-file reflection and reading `.moth` source as text
-- constructing a file reference from a runtime `String`
+- constructing a file reference from runtime text
 - an extensionless resource escape syntax
 - managed plain Markdown resource links and images
 - resource transforms and content-addressed output names
@@ -121,7 +121,7 @@ V1 leaves these surfaces outside its implementation scope:
 - implicit or explicitly annotated default selection for inline anonymous variants
 - standalone untyped closure inference, general function values, const closures, default callback literals and foreign callbacks
 - a universal tuple or unit value through `()`
-- general collection/map equality, Custom Type map keys and user-defined operators
+- equality for maps and collections other than `["[Char]"]`, Custom Type map keys and user-defined operators
 
 Named types may carry anonymous children across ordinary boundaries. Exported
 anonymous constants retain their identity and eligible values can materialise
@@ -148,9 +148,8 @@ compiler needn't provide a "coming later" diagnostic.
 
 Current open questions include:
 
-- remaining bracket source details, including body shorthand or open-wrapper application and whether the `String` spelling is removed or remains reserved and rejected. Element-preserving collections, compositional bodies, explicit `...` spread, empty-wrapper absence, canonical `["[Char]"]` text and shared typed structural construction are approved. Empty or whitespace-only colon templates need an explicit receiving type. Existing detailed examples remain a superseded comparison baseline pending reconciliation
+- possible future interpolation of Custom Types through infallible cast evidence and separate trait support for hashing and map keys. Neither extension is part of V1
 - future compiler-supported body literal representations such as `["[Byte]"]`. These remain explorations rather than accepted features. Deferred producers remain compiler-owned and limited to `Char`
-- channel readiness source syntax, with `select` the leading candidate and any inclusion of `if` still undecided. Its parser implementation and keyword reservation are blocked, while readiness semantics stay accepted
 
 - default-variant syntax for inline anonymous fields, to revisit only if real usage shows useful demand
 - distinct primitive-backed nominal wrapper or newtype syntax

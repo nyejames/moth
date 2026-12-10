@@ -26,7 +26,7 @@ listed = sync_navigation(sidebar_id)!
     from wherever they are read.
 
     Moth handles this with one small surface. A file path names a file and
-    evaluates to a `String`. The compiler validates the file and remembers which
+    evaluates to a `["[Char]"]`. The compiler validates the file and remembers which
     one you meant, until a builder decides where it lands and what the URL says.
 ]
 

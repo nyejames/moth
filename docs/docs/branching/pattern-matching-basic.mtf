@@ -33,5 +33,4 @@ For independent conditions, omit the subject and use ordered cases:
 
 The first true condition wins. This form needs a final `else:`. See
 @#pattern-matching (Pattern matching) for the full selection rules.
-@../async (Channels) owns the separate readiness contract, whose enclosing
-syntax remains open.
+Use `select { ... }` for channel readiness. See @../async (Channels).

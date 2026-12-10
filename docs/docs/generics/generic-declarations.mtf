@@ -58,7 +58,7 @@ A generic parameter must be used in the public type shape of the declaration. An
 [codeblock, $code "moth":
     -- Error: parameter 'A' is declared but never used
     identity type A {
-        value String -> String
+        value [Char] -> [Char]
     :
         return value
     }

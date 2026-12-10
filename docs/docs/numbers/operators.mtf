@@ -150,7 +150,7 @@ These examples show why decimal operations round at their own result scale:
 - A `Dec` compares with the same-scale `Dec` type and with fixed integers through the exact scaling rule. Different `Dec` scales need an explicit conversion.
 - `Byte` supports equality and unsigned ordering with another `Byte`.
 - `Char` supports equality and ordering. `Bool` supports equality only.
-- `String` supports `is` and `is not`, not ordering.
+- `["[Char]"]` supports `is` and `is not`, not ordering.
 - Custom Types and options have additional equality rules in their own references.
 
 `+` adds numbers only. Use templates for string concatenation and

@@ -96,9 +96,9 @@ Braces enclose executable scopes or signatures. Canonical formatting puts a name
 
 Trait declarations keep `=` before the outer brace. Format an empty marker trait as `MARKER = {}`. The declaration binds a static method contract, not a runtime value.
 
-Control headers precede their body braces and use ordinary logical-line continuation. The opening brace stays on the control header's logical line. Plain scopes contain statements directly, including an empty `{}`. A binary conditional keeps line-initial `else:` inside the same brace pair, aligned with `if`. Arm headers in matches and subjectless selections start logical lines, canonically indented one level, with their statements another level. The first case starts the next logical line after the opening brace.
+Control headers precede their body braces and use ordinary logical-line continuation. The opening brace stays on the control header's logical line. Plain scopes contain statements directly, including an empty `{}`. A binary conditional keeps line-initial `else:` inside the same brace pair, aligned with `if`. Arm headers in matches, subjectless conditionals and `select` start logical lines, canonically indented one level, with their statements another level. The first case starts the next logical line after the opening brace.
 
-`$region name` follows ordinary source-directive attachment, with its target beginning on a later line. A plain-scope target therefore starts with `{` on its own line. The formatter preserves that attachment and does not move the directive onto its target's line. A bracket-body colon belongs to its construction. Preserve literal braces and semicolons in strings, raw bodies and embedded languages.
+`$region name` follows ordinary source-directive attachment, with its target beginning on a later line. A plain-scope target therefore starts with `{` on its own line. The formatter preserves that attachment and does not move the directive onto its target's line. Keep `..` next to its head operand. Preserve nested child boundaries, slot routing and structural colons such as `[card:]`. Never insert a spread or change an ordinary head item into a body child. Preserve literal braces and semicolons in strings, raw bodies and embedded languages.
 
 These requirements constrain future style decisions without choosing a line width, indentation width, blank-line policy or comment-reflow policy now.
 
@@ -109,10 +109,10 @@ Expand a callback signature that contains another callback parameter so each cal
 ```moth
 with_reader {
     action {
-        read {-> String},
-        -> String
+        read {-> [Char]},
+        -> [Char]
     },
-    -> String
+    -> [Char]
 :
     return action({:
         return "ready"

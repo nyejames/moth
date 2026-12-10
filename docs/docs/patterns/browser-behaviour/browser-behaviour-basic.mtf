@@ -9,7 +9,7 @@ through an explicit runtime call after the static fragments:
 [codeblock, $code "moth":
     @docs_styles sidebar, sidebar_id, sync_navigation
 
-    [sidebar]
+    [..sidebar]
 
     listed = sync_navigation(sidebar_id)!
 ]

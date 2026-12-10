@@ -8,7 +8,7 @@ A generic declaration can use the same code with more than one type. Here `A` st
     )
 ]
 
-In a `Box of I32`, the field `value` holds an I32. In a `Box of String`, it holds a String.
+In a `Box of I32`, the field `value` holds an I32. In a `Box of ["[Char]"]`, it holds a string.
 
 ### A generic function
 
@@ -26,7 +26,7 @@ The type parameter `A` connects the parameter `value` to the return type.
     word = identity("Moth")
 ]
 
-The String argument determines `A` for this call, so `word` also holds a String.
+The string argument determines `A` for this call, so `word` also holds a string.
 
 ### The placeholder is scoped
 

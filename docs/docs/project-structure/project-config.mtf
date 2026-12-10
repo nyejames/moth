@@ -35,35 +35,35 @@ The optional `project #= (...)` constant accepts these named fields:
 
     [td:
         [: `name`]
-        [: `String`]
+        [: `["[Char]"]`]
         [: The selected directory name]
         [: No]
     ]
 
     [td:
         [: `version`]
-        [: `String?`]
+        [: `["[Char]"]?`]
         [: `none`]
         [: Yes]
     ]
 
     [td:
         [: `package_libraries`]
-        [: String collection]
+        [: `["[[Char]]"]`]
         [: One library, `packages/`]
         [: No]
     ]
 
     [td:
         [: `author`]
-        [: `String?`]
+        [: `["[Char]"]?`]
         [: `none`]
         [: Yes]
     ]
 
     [td:
         [: `license`]
-        [: `String?`]
+        [: `["[Char]"]?`]
         [: `none`]
         [: Yes]
     ]
@@ -108,18 +108,18 @@ The `project` value accepts only predefined fields. The compiler rejects misspel
 
 `name`, `package_libraries`, `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb`,
 `max_errors_per_module` and `max_errors_per_project` can't depend on `$config` inputs, even through helpers.
-An omitted `name` defaults to the selected directory name, which must already be a valid Moth project identifier. For an ordinary application, `version` remains an optional, configurable `String` and doesn't have to use ObVer.
+An omitted `name` defaults to the selected directory name, which must already be a valid Moth project identifier. For an ordinary application, `version` remains an optional, configurable `["[Char]"]` and doesn't have to use ObVer.
 
 ### Package libraries @#package-libraries
 
-Declare each direct external dependency in `@config.moth` with `@name::ObVer` and an optional `as` alias. The qualifier takes a typed exact build identifier, not a String expression, setting or version range. By default, Moth looks in `packages/` under the selected project root. An unused default directory can be absent.
+Declare each direct external dependency in `@config.moth` with `@name::ObVer` and an optional `as` alias. The qualifier takes a typed exact build identifier, not a string expression, setting or version range. By default, Moth looks in `packages/` under the selected project root. An unused default directory can be absent.
 
 This example uses the accepted target collection syntax:
 
 [codeblock, $code "moth":
     @renderer::2027.2.0-debug as graphics
 
-    libraries #[String] = ["vendor", "private/dependencies"]
+    libraries #[[Char]] = ["vendor", "private/dependencies"]
     project #= (
         name = "game",
         package_libraries = libraries,
@@ -139,7 +139,7 @@ sibling packages or versions.
 Use a typed empty collection to disable external package lookup. In accepted target syntax:
 
 [codeblock, $code "moth":
-    no_libraries #[String] = []
+    no_libraries #[[Char]] = []
     project #= (package_libraries = no_libraries)
 ]
 
@@ -176,25 +176,25 @@ The recognised setting names and defaults are:
 
     [td:
         [: `dev_output`]
-        [: `String`]
+        [: `["[Char]"]`]
         [: `"_dev"`]
     ]
 
     [td:
         [: `release_output`]
-        [: `String`]
+        [: `["[Char]"]`]
         [: `"_release"`]
     ]
 
     [td:
         [: `origin`]
-        [: `String`]
+        [: `["[Char]"]`]
         [: `"/"`]
     ]
 
     [td:
         [: `page_url_style`]
-        [: `String`]
+        [: `["[Char]"]`]
         [: `"trailing_slash"`]
     ]
 
@@ -206,25 +206,25 @@ The recognised setting names and defaults are:
 
     [td:
         [: `html_lang`]
-        [: `String`]
+        [: `["[Char]"]`]
         [: `"en"`]
     ]
 
     [td:
         [: `html_title_prefix`]
-        [: `String`]
+        [: `["[Char]"]`]
         [: `""`]
     ]
 
     [td:
         [: `html_title_postfix`]
-        [: `String`]
+        [: `["[Char]"]`]
         [: `""`]
     ]
 
     [td:
         [: `html_favicon`]
-        [: `String?`]
+        [: `["[Char]"]?`]
         [: `none`]
     ]
 
@@ -254,14 +254,14 @@ The recognised setting names and defaults are:
 
     [td:
         [: `html_body_style`]
-        [: `String`]
+        [: `["[Char]"]`]
         [: `""`]
     ]
 ]
 
 `origin` takes decoded path text such as `"/café docs"`. Moth encodes it as `/caf%C3%A9%20docs` in generated URLs and dev-server redirects. A literal `%20` in the setting becomes `%2520` in a URL. The dev server redirects a request for the bare prefix to its trailing-slash root and keeps the query, so relative links resolve inside the origin. Use `/` for the site root. Other prefixes must start with `/` and cannot contain empty or dot segments, a query, a fragment, a backslash or control characters.
 
-`page_url_style` accepts `trailing_slash`, `no_trailing_slash` or `ignore`. `html_favicon` accepts a compile-time String containing an untracked URL, not necessarily a string literal. Tracked file resources belong in a direct root builder slot because `@config.moth` rejects authored file-value paths.
+`page_url_style` accepts `trailing_slash`, `no_trailing_slash` or `ignore`. `html_favicon` accepts a compile-time string containing an untracked URL, not necessarily a string literal. Tracked file resources belong in a direct root builder slot because `@config.moth` rejects authored file-value paths.
 
 Names other than the selected builder's recognised settings section remain ordinary config constants; they do not implicitly configure another builder. The active settings value is checked against the selected builder's existing schema. Synthetic single-file operations without authored `@config.moth` keep their explicit synthetic path and do not invent source settings.
 
@@ -271,7 +271,7 @@ A project can use typed external inputs alongside its top-level settings constan
 
 [codeblock, $code "moth":
     $config
-    version #String = "0.1.0"
+    version #[Char] = "0.1.0"
     project_error_limit #I32? = none
 
     project #= (

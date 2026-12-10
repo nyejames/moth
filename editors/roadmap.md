@@ -33,7 +33,7 @@ Exit: approved design, reproducible local syntax and host evidence within editor
 
 Prerequisite: completed syntax migration with settled canonical language documentation and executable source/codec fixtures. Rebase onto the resulting main, check current branch scope and record the actual baseline. Add root roadmap/index integration only when explicitly authorised at activation. Track closures after the syntax cutover and channels as a separate delivery. Do not wait for either to qualify support for the syntax the compiler already implements.
 
-Read the final source authorities, progress matrix, lexical inventory and relevant compiler ownership. Use the repository style, testing and validation routes. Reconcile draft decisions with the delivered grammar before freezing node names or fixtures.
+Read the final source authorities, progress matrix, lexical inventory and relevant compiler ownership. Use the repository style, testing and validation routes. Reconcile the preparation grammar with executable cutover cases before freezing node names. Include braced callable and trait heads, `select` offers, `through` ranges, `$runtime` and `$region` attachment, `..` spread, body children and nested wrapper applications. Check ordinary `String` names and the shared Moth and MON reservations. Preserve M0 evidence as a historical baseline.
 
 Verify and extend the initial M0 multi-root Tree-sitter prototype. Include nested Moth brackets, an implicit template body, a MON root record, code versus body comments and a malformed source witness. Try native and Wasm parser generation using pinned compatible tools. Establish stable node shapes only after tests prove they express the required boundaries.
 

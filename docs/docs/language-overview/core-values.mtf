@@ -6,7 +6,7 @@ or state it explicitly.
     count I32 = 42
     ratio F64 = 0.5
     letter Char = '🦋'
-    label String = "Moth"
+    label [Char] = "Moth"
 ]
 
 ### Core forms
@@ -14,7 +14,7 @@ or state it explicitly.
 - `true` and `false` are `Bool` values.
 - Whole-number and decimal/exponent literals receive exact numeric types through the bounded receiving contexts described at @../numbers/#numeric-literals (Numeric literals).
 - Single-quoted literals create `Char` values.
-- Quoted slices and string templates use the `String` type.
+- Double-quoted text and completed text templates default to `["[Char]"]`. An immediate fixed character collection receiver requires a proven capacity bound.
 - `none` requires an optional `T?` receiving context.
 
 ### Numeric types
@@ -30,15 +30,16 @@ literal inference, operators and conversions. The standard defaults do not set
 a minimum arithmetic width. Current implementation and backend support are
 recorded by @../progress (Progress).
 
-The Strings and characters section describes quoted literals and String templates.
+The Strings and characters section describes quoted literals and text templates.
 Options are documented with Errors and options.
 
 ### Composite values
 
-Square brackets construct collections, maps and strings. A String collection receiver keeps the names below as separate elements. A body containing text constructs a String.
+Square brackets construct collections and maps. The first example builds a
+collection of two texts. The second composes characters into a single text.
 
 [codeblock, $code "moth":
-    names [String] = ["Priya", "Rob"]
+    names [[Char]] = ["Priya", "Rob"]
 
     message = [:
         Hello from a template.

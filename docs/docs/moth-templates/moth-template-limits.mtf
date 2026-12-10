@@ -16,7 +16,7 @@ Moth template files are intentionally small. These are the confirmed restriction
 
 - A `.moth` file can contain dependency clauses, declarations, runtime code and page fragments. A `.mtf` file cannot.
 - A `.moth` file has normal Moth source scope. A `.mtf` file has a restricted flat compile-time scope.
-- A `.moth` file can produce page fragments. A `.mtf` file produces one `content #String` constant.
+- A `.moth` file can produce page fragments. A `.mtf` file produces one `content #["[Char]"]` constant.
 
 ### Differences from plain `.md`
 

@@ -214,7 +214,7 @@ a successfully transferred graph is no longer usable by the sender. This
 does not roll back operand IO or other earlier effects. A caller can catch
 an owning invocation's recoverable child error after its cleanup and join.
 A catch on an unrelated operation does not intercept asynchronous sibling
-failure or forced cancellation. Subjectless `if { ... }` requires explicit
-cases. Channel-offer arms select readiness, while ordinary predicate arms
-use ordered matching. Neither mode is a grouped catch form. See
+failure or forced cancellation. Subjectless `if { ... }` tests predicates
+in order. The separate `select { ... }` statement handles channel readiness.
+Neither statement is a grouped catch form. See
 @../branching/#pattern-matching (Pattern matching).

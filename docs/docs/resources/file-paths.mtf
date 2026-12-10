@@ -1,4 +1,4 @@
-A file path is an explicit-extension path written in expression position. Physical-target-bearing file paths name one regular file that the project owns. An accepted file path evaluates to a `String`; see @#file-values (File values) for what that string contains.
+A file path is an explicit-extension path written in expression position. Physical-target-bearing file paths name one regular file that the project owns. An accepted file path evaluates to a `["[Char]"]`; see @#file-values (File values) for what that string contains.
 
 Together with dependency clauses, which bring in source and provider files, file paths are how the compiler learns that a file participates in a build. Nothing scans rendered HTML, CSS, Markdown or arbitrary strings to rediscover files.
 
@@ -11,7 +11,7 @@ A file path is an ordinary expression.
     font  #= @fonts/cmunss.woff2
     intro #= @docs/intro.mtf
 
-    icons [String] = [
+    icons [[Char]] = [
         @icons/add.svg,
         @icons/remove.svg,
     ]
@@ -61,7 +61,7 @@ Each physical-target-bearing file path is resolved once. Repeating it in the sam
 ### Builder slot metadata uses ordinary resource paths
 
 Root builder slots use the same file-path expressions as other source code.
-A tracked favicon remains a resource-bearing `String`:
+A tracked favicon remains a resource-bearing `["[Char]"]`:
 
 [codeblock, $code "moth":
     [$in favicon:[@assets/favicon.svg]]
@@ -85,7 +85,7 @@ A file path may address only a regular file inside the current module or package
 - canonical containment rejects symlink escape
 - strict case validation reuses the source-path policy
 
-Cross-module content and resources travel through exported `String` constants or reachable function implementations. There is no public visibility table for files themselves.
+Cross-module content and resources travel through exported `["[Char]"]` constants or reachable function implementations. There is no public visibility table for files themselves.
 
 ### Rejected spellings
 
@@ -104,7 +104,7 @@ A file path in `@config.moth` is also rejected. Config is compiled before the so
 
 ### Site-root URLs
 
-Bare `@/` is the site-root URL. It is a `String` and it names no file.
+Bare `@/` is the site-root URL. It is a `["[Char]"]` and it names no file.
 
 [codeblock, $code "moth":
     home #= [$html:<a href="[@/]">Home</a>]

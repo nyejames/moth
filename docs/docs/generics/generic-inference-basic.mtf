@@ -41,6 +41,6 @@ The immediate receiving type says the result is `["[I32]"]`, so `A` becomes `I32
     envelope = Envelope(payload = (value = "Hello"))
 ]
 
-The declared field relates `payload.value` to `T`. Supplying a String therefore
-selects `Envelope of String`. Moth uses that declaration, not a guess from
+The declared field relates `payload.value` to `T`. Supplying a string therefore
+selects `Envelope of ["[Char]"]`. Moth uses that declaration, not a guess from
 another value's shape.

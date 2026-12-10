@@ -6,7 +6,7 @@ Moth doesn't allow a visible name to be redeclared.
 
     if ready {
         -- Invalid: label is already visible.
-        label String = "inner"
+        label [Char] = "inner"
     }
 ]
 

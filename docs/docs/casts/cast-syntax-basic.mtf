@@ -3,7 +3,7 @@ destination:
 
 [codeblock, $code "moth":
     count U64 = cast 42
-    label String = cast count
+    label [Char] = cast count
 ]
 
 The destination must already give a concrete type. An untyped binding cannot

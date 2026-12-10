@@ -4,8 +4,7 @@ This worked example targets the accepted end state of `moth-new-syntax`,
 including the queued Custom Types, constrained closures and declared-region
 work. It is a design example, not an executable Alpha fixture. Generic
 declarations keep the accepted `type` spelling. The separate generic redesign
-is not assumed here. Bracket composition examples preserve the previous baseline
-while default construction and spreading are reopened for review.
+is not assumed here.
 
 The program imports time entries into an active task, keeps an independent
 before snapshot and builds an HTML report. Invalid entries become report
@@ -46,8 +45,8 @@ list_item #= [$html:<li>[$slot]</li>]
 
 Task = (
     id I32,
-    title String,
-    assignee String? = none,
+    title [Char],
+    assignee [Char]? = none,
     options = (
         budget I32 = default_budget,
         urgent Bool = false,
@@ -55,28 +54,28 @@ Task = (
 :
     Queued,
     Active = (spent I32 = 0),
-    Blocked = (reason String),
+    Blocked = (reason [Char]),
     Done = (spent I32),
 )
 
 SUMMARY = {
-    summary {This -> String},
+    summary {This -> [Char]},
 }
 
 summary {
-    this Task -> String
+    this Task -> [Char]
 :
     state_text = if this {
         case Queued:
             then "queued"
         case Active |spent| if spent > this.options.budget:
-            then [: over budget ([spent] minutes)]
+            then [:over budget ([spent] minutes)]
         case Active |spent|:
-            then [: active ([spent]/[this.options.budget] minutes)]
+            then [:active ([spent]/[this.options.budget] minutes)]
         case Blocked |reason|:
-            then [: blocked: [reason]]
+            then [:blocked: [reason]]
         case Done |spent|:
-            then [: done ([spent] minutes)]
+            then [:done ([spent] minutes)]
     }
 
     attention = if {
@@ -89,16 +88,16 @@ summary {
     }
 
     person = if this.assignee is |assigned| then assigned else "unassigned"
-    return [: [this.id]. [this.title] - [state_text] - [person] - [attention]]
+    return [:[this.id]. [this.title] - [state_text] - [person] - [attention]]
 }
 
 Task must SUMMARY
 
 summaries type Item is SUMMARY {
-    items [Item] -> [String]
+    items [Item] -> [[Char]]
 :
     return [loop items |item|:
-        [: [item.summary()]]
+        [item.summary()]
     ]
 }
 
@@ -116,7 +115,7 @@ logged_minutes {
 }
 
 record_time {
-    this ~Task, raw String -> Error!
+    this ~Task, raw [Char] -> Error!
 :
     amount I32 = cast raw
     if amount <= 0 {
@@ -133,15 +132,15 @@ record_time {
 
 apply_time_entries {
     task ~Task,
-    entries [String],
-    -> I32, [String], Error!
+    entries [[Char]],
+    -> I32, [[Char]], Error!
 :
     accepted ~= 0
-    problems ~[String] = []
+    problems ~[[Char]] = []
 
     loop entries |raw, index| {
         ~task.record_time(raw) catch |err| {
-            ~problems.push([: Entry [index + 1]: [err.message]])
+            ~problems.push([:Entry [index + 1]: [err.message]])
             continue
         }
         ~accepted += 1
@@ -151,9 +150,9 @@ apply_time_entries {
 }
 
 totals_by_assignee {
-    items [Task] -> [String = I32], Error!
+    items [Task] -> [[Char] = I32], Error!
 :
-    totals ~[String = I32] = [=]
+    totals ~[[Char] = I32] = [=]
     loop items |item| {
         person = if item.assignee is |assigned| then assigned else "unassigned"
         previous = totals.get(person) catch then 0
@@ -164,29 +163,29 @@ totals_by_assignee {
 }
 
 Presenter = (
-    format {line String, marker String = "* " -> String},
+    format {line [Char], marker [Char] = "* " -> [Char]},
 )
 
 make_presenter {
-    format_line {line String, marker String -> String} into return,
+    format_line {line [Char], marker [Char] -> [Char]} into return,
     -> Presenter
 :
     return Presenter(format_line)
 }
 
 render_report {
-    heading String,
+    heading [Char],
     items [Task],
     presenter Presenter,
     accepted I32,
-    problems [String],
+    problems [[Char]],
     show_problems Bool,
-    -> String, Error!
+    -> [Char], Error!
 :
     $region scratch
     {
-        lines [String] into scratch = summaries(items)
-        totals [String = I32] into scratch = totals_by_assignee(items)!
+        lines [[Char]] into scratch = summaries(items)
+        totals [[Char] = I32] into scratch = totals_by_assignee(items)!
         priya_minutes = totals.get("Priya") catch then 0
 
         return [$html:
@@ -195,14 +194,14 @@ render_report {
             <p>Priya has logged [priya_minutes] minutes.</p>
             <ul>
                 [loop lines |line|:
-                    [list_item: [presenter.format(line)]]
+                    [list_item:[presenter.format(line)]]
                 ]
             </ul>
             [if show_problems:
                 <h2>Rejected entries</h2>
                 <ul>
                     [loop problems |problem|:
-                        [list_item: [problem]]
+                        [list_item:[problem]]
                     ]
                 </ul>
             ]
@@ -221,7 +220,7 @@ current_task ~= Task::Active(
 )
 before = copy current_task
 
-raw_minutes [String] = ["15", "bad", "20", "-5"]
+raw_minutes [[Char]] = ["15", "bad", "20", "-5"]
 accepted_count, issue_lines = apply_time_entries(~current_task, raw_minutes)!
 
 waiting_task = Task::Queued(2, "Review the parser", assignee = "Rob")
@@ -239,7 +238,7 @@ row_presenter = make_presenter({line_text, bullet:
     if line_text is "" {
         return ""
     }
-    return [bullet, run_settings.prefix, ": ", line_text]
+    return [:[bullet][run_settings.prefix]: [line_text]]
 })
 
 page = render_report(
@@ -254,7 +253,7 @@ page = render_report(
 $runtime
 [$html:<p>Before import: [before.logged_minutes()] minutes.</p>]
 $runtime
-[page]
+[..page]
 ```
 
 ## Expected result
@@ -288,7 +287,10 @@ The report contains these rows, apart from HTML layout:
   that error and continues its enclosing loop. Successful earlier updates
   stay committed.
 - **Static traits and generic code.** `summaries` requires only `SUMMARY` and
-  returns a typed sequence. Each template iteration contributes one String.
+  returns a typed sequence. Each iteration contributes one text value to
+  `[[Char]]`. Inside the report body, the same text composes character by
+  character. The direct entry fragment uses `[..page]` to spread the page
+  once. An ordinary `[page]` would instead store one whole page in a list.
 - **Retained contextual callbacks.** `into return` permits the receiving
   function to store its callback in the returned presenter. The literal binds
   both inputs and captures settings read-only. The default marker belongs to

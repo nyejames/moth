@@ -1,5 +1,5 @@
-The important boundary is **when** Moth code runs. A folded template produces an
-ordinary String. It owns no DOM element, listener or rerender job.
+The important boundary is **when** Moth code runs. A folded HTML template produces an
+ordinary string. It owns no DOM element, listener or rerender job.
 
 ### Synchronous DOM work
 

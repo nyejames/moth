@@ -75,7 +75,7 @@ every child field has an explicit or recursively derived default:
 
 [codeblock, $code "moth":
     Window = (
-        title String,
+        title [Char],
         settings = (
             visible Bool = true,
             bounds = (

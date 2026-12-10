@@ -4,7 +4,7 @@ Trait requirements describe the methods a conforming type must have. The receive
 
 [codeblock, $code "moth":
     DISPLAY_TEXT = {
-        display {This -> String},
+        display {This -> [Char]},
     }
 ]
 

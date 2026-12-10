@@ -23,11 +23,11 @@ ordinary Custom Type. This example defines its own component API.
 [codeblock, $code "moth":
     -- components/@package.moth
     $export
-    HtmlPart = ( body String, stylesheet String )
+    HtmlPart = ( body [Char], stylesheet [Char] )
 
     $export
     docs_sidebar #{
-        heading String -> HtmlPart
+        heading [Char] -> HtmlPart
     :
         return HtmlPart(
             body = [$html:<aside class="docs-sidebar"><h2>[heading]</h2></aside>],
@@ -47,8 +47,8 @@ separately. The HTML builder resolves the CSS URL for this page.
     sidebar #= docs_sidebar("Documentation")
     [$in title:Functions]
     [$in stylesheets:[sidebar.stylesheet]]
-    [sidebar.body]
-    [introduction]
+    [..sidebar.body]
+    [..introduction]
 ]
 
 Each direct `stylesheets` insert supplies one tracked CSS resource. The
