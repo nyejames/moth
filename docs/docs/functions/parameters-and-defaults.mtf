@@ -2,7 +2,7 @@ A function signature gives each value parameter a name and an exact type.
 
 [codeblock, $code "moth":
     describe {
-        prefix [Char], subject [Char] -> [Char]
+        prefix String, subject String -> String
     :
         return [:[prefix]: [subject]]
     }
@@ -15,7 +15,7 @@ callback slot declares a nested head-only braced signature. Loops, patterns
 and `catch` keep pipes for their contextual bindings.
 
 A function can declare a callback parameter such
-as `format_label {text ["[Char]"] -> ["[Char]"]}`. The callback has its own parameter
+as `format_label {text String -> String}`. The callback has its own parameter
 list inside the function's signature. A caller can supply a closure such as
 `{caption: return caption}` to that slot. See @../closures/#closures-reference (Closures)
 for capture, invocation and storage in a declared Custom Type field.
@@ -44,7 +44,7 @@ A default belongs to the declaration.
 
 [codeblock, $code "moth":
     describe {
-        prefix [Char] = "item", subject [Char] -> [Char]
+        prefix String = "item", subject String -> String
     :
         return [:[prefix]: [subject]]
     }
@@ -74,7 +74,7 @@ Accepted:
     default_prefix #= "item"
 
     describe {
-        prefix [Char] = default_prefix, subject [Char] -> [Char]
+        prefix String = default_prefix, subject String -> String
     :
         return [:[prefix]: [subject]]
     }

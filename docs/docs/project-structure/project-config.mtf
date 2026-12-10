@@ -35,35 +35,35 @@ The optional `project #= (...)` constant accepts these named fields:
 
     [td:
         [: `name`]
-        [: `["[Char]"]`]
+        [: `String`]
         [: The selected directory name]
         [: No]
     ]
 
     [td:
         [: `version`]
-        [: `["[Char]"]?`]
+        [: `String?`]
         [: `none`]
         [: Yes]
     ]
 
     [td:
         [: `package_libraries`]
-        [: `["[[Char]]"]`]
+        [: `["[String]"]`]
         [: One library, `packages/`]
         [: No]
     ]
 
     [td:
         [: `author`]
-        [: `["[Char]"]?`]
+        [: `String?`]
         [: `none`]
         [: Yes]
     ]
 
     [td:
         [: `license`]
-        [: `["[Char]"]?`]
+        [: `String?`]
         [: `none`]
         [: Yes]
     ]
@@ -108,7 +108,7 @@ The `project` value accepts only predefined fields. The compiler rejects misspel
 
 `name`, `package_libraries`, `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb`,
 `max_errors_per_module` and `max_errors_per_project` can't depend on `$config` inputs, even through helpers.
-An omitted `name` defaults to the selected directory name, which must already be a valid Moth project identifier. For an ordinary application, `version` remains an optional, configurable `["[Char]"]` and doesn't have to use ObVer.
+An omitted `name` defaults to the selected directory name, which must already be a valid Moth project identifier. For an ordinary application, `version` remains an optional, configurable `String` and doesn't have to use ObVer.
 
 ### Package libraries @#package-libraries
 
@@ -117,7 +117,7 @@ Declare each direct external dependency in `@config.moth` with `@name::ObVer` an
 [codeblock, $code "moth":
     @renderer::2027.2.0-debug as graphics
 
-    libraries #[[Char]] = ["vendor", "private/dependencies"]
+    libraries #[String] = ["vendor", "private/dependencies"]
     project #= (
         name = "game",
         package_libraries = libraries,
@@ -137,7 +137,7 @@ sibling packages or versions.
 Use a typed empty collection to disable external package lookup.
 
 [codeblock, $code "moth":
-    no_libraries #[[Char]] = []
+    no_libraries #[String] = []
     project #= (package_libraries = no_libraries)
 ]
 
@@ -172,25 +172,25 @@ The recognised setting names and defaults are:
 
     [td:
         [: `dev_output`]
-        [: `["[Char]"]`]
+        [: `String`]
         [: `"_dev"`]
     ]
 
     [td:
         [: `release_output`]
-        [: `["[Char]"]`]
+        [: `String`]
         [: `"_release"`]
     ]
 
     [td:
         [: `origin`]
-        [: `["[Char]"]`]
+        [: `String`]
         [: `"/"`]
     ]
 
     [td:
         [: `page_url_style`]
-        [: `["[Char]"]`]
+        [: `String`]
         [: `"trailing_slash"`]
     ]
 
@@ -202,25 +202,25 @@ The recognised setting names and defaults are:
 
     [td:
         [: `html_lang`]
-        [: `["[Char]"]`]
+        [: `String`]
         [: `"en"`]
     ]
 
     [td:
         [: `html_title_prefix`]
-        [: `["[Char]"]`]
+        [: `String`]
         [: `""`]
     ]
 
     [td:
         [: `html_title_postfix`]
-        [: `["[Char]"]`]
+        [: `String`]
         [: `""`]
     ]
 
     [td:
         [: `html_favicon`]
-        [: `["[Char]"]?`]
+        [: `String?`]
         [: `none`]
     ]
 
@@ -250,7 +250,7 @@ The recognised setting names and defaults are:
 
     [td:
         [: `html_body_style`]
-        [: `["[Char]"]`]
+        [: `String`]
         [: `""`]
     ]
 ]
@@ -267,7 +267,7 @@ A project can use typed external inputs alongside its top-level settings constan
 
 [codeblock, $code "moth":
     $config
-    version #[Char] = "0.1.0"
+    version #String = "0.1.0"
     project_error_limit #I32? = none
 
     project #= (

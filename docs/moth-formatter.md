@@ -110,10 +110,10 @@ Expand a callback signature that contains another callback parameter so each cal
 ```moth
 with_reader {
     action {
-        read {-> [Char]},
-        -> [Char]
+        read {-> String},
+        -> String
     },
-    -> [Char]
+    -> String
 :
     return action({:
         return "ready"

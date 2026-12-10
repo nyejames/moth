@@ -5,7 +5,7 @@ fills it. That lets you omit information already visible in the declaration.
 It also sets a limit on what can be inferred.
 
 [codeblock, $code "moth":
-    words [[Char]] = [:[""]]   -- one empty text
+    words [String] = [:[""]]   -- one empty text
     rows [[I32]] = [:[]]       -- one empty row
 ]
 

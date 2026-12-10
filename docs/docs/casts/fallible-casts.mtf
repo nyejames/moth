@@ -10,7 +10,7 @@ failure route. A compatible builtin `Error!` slot can return it. A custom
 
 [codeblock, $code "moth":
     parse_count {
-        text [Char] -> I32, Error!
+        text String -> I32, Error!
     :
         return cast text
     }

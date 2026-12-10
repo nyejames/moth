@@ -9,10 +9,10 @@ its original spelling, but reading a port number requires a valid `U16`.
 Define both methods in the same file as the type.
 
 [codeblock, $code "moth":
-    PortSetting = (text [Char])
+    PortSetting = (text String)
 
     to_string {
-        this PortSetting -> [Char]
+        this PortSetting -> String
     :
         return this.text
     }
@@ -26,7 +26,7 @@ Define both methods in the same file as the type.
     PortSetting must CASTABLE_TO_STRING, TRY_CASTABLE_TO_U16
 
     setting = PortSetting("443")
-    spelling [Char] = cast setting
+    spelling String = cast setting
     port U16 = cast setting catch then 8080
     fallback U16 = cast PortSetting("auto") catch then 8080
 ]
@@ -53,11 +53,11 @@ the success type itself is `Error`, the final slot still carries failure.
 
 The numeric targets cover signed (`I`) and unsigned (`U`) integers at
 8, 16, 32 and 64 bits and binary floats (`F`) at 16, 32 and 64 bits.
-The four other targets are `Bool`, `["[Char]"]`, `Char` and `Error`.
+The four other targets are `Bool`, `String`, `Char` and `Error`.
 For text, use `CASTABLE_TO_STRING` with `to_string` or
-`TRY_CASTABLE_TO_STRING` with `try_to_string`. Both target `["[Char]"]`,
-even in a scope that defines its own type named `String`. These traits
-enable explicit casts. Interpolation never calls a custom cast on its own.
+`TRY_CASTABLE_TO_STRING` with `try_to_string`. Both target `String`.
+Writing `["[Char]"]` selects the same method. These traits enable
+explicit casts. Interpolation never calls a custom cast on its own.
 
 `Byte` and the `Dec` family have builtin conversions only. See
 @../casts/#cast-targets (Cast targets) for the supported pairs.

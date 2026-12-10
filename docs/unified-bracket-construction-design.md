@@ -9,7 +9,7 @@ storage and lowering.
 
 Unify text templates, collection literals and map literals around square brackets. Ordered construction gains typed splicing, structural control flow and slots without creating a new runtime value category. Maps keep their separate keyed semantics.
 
-The motivating uses are binary data, ordinary sequence construction and package-defined UI trees. A package can choose its component representation and explicitly render it to `[Char]`. The compiler does not privilege a component system.
+The motivating uses are binary data, ordinary sequence construction and package-defined UI trees. A package can choose its component representation and explicitly render it to `String`. The compiler does not privilege a component system.
 
 Read sections 1-5 for construction and inference, 6-9 for evaluation and collection contracts and 10-14 for slots, wrappers and HTML. Part II describes compiler ownership. Part III maps the migration to tests and roadmap work. Examples are independent unless connected explicitly.
 
@@ -43,14 +43,14 @@ Resolve the roles from declared types and receiving contracts before generic spe
 ```moth
 first = "Moth"
 second = "docs"
-parts = [first, second]                 -- [[Char]], two texts
-page = [..first, ..second]              -- [Char], "Mothdocs"
-more = [..parts]                        -- [[Char]], still two texts
-message [Char] = [..first: [second]!]   -- "Moth docs!"
-labels [[Char]] = [first:[second]]      -- two texts
+parts = [first, second]                 -- [String], two texts
+page = [..first, ..second]              -- String, "Mothdocs"
+more = [..parts]                        -- [String], still two texts
+message String = [..first: [second]!]   -- "Moth docs!"
+labels [String] = [first:[second]]      -- two texts
 ```
 
-An ordinary `[page]` constructs a singleton `[[Char]]`. Use `[..page]` to emit the completed text as a direct HTML entry fragment. In a body, `[page]` contributes the expression `page` to that body. A bare body child requires a single expression. Both `[a, b]` and `[..a]` are invalid in that position. Use `[a]` to let the body compose a collection or `[[..a]]` to construct fresh membership before insertion. Use `[a][b]` for two children, `[:[a][b]]` for one composed child or `[[a, b]]` to supply a single collection expression where its type fits. Preserve the child boundary when folding, routing and applying `$before` and `$after`.
+An ordinary `[page]` constructs a singleton `[String]`. Use `[..page]` to emit the completed text as a direct HTML entry fragment. In a body, `[page]` contributes the expression `page` to that body. A bare body child requires a single expression. Both `[a, b]` and `[..a]` are invalid in that position. Use `[a]` to let the body compose a collection or `[[..a]]` to construct fresh membership before insertion. Use `[a][b]` for two children, `[:[a][b]]` for one composed child or `[[a, b]]` to supply a single collection expression where its type fits. Preserve the child boundary when folding, routing and applying `$before` and `$after`.
 
 Without an established receiver, an ordinary head item supplies its type, a spread supplies its element type and a body child supplies its scalar type or immediate element type. Non-whitespace raw text establishes character content. Never search deeper levels to make conflicting evidence fit. For example, with `row [I32]` and `matrix [[I32]]`, `[:[row][matrix]]` needs an explicit receiving type. Under `[[I32]]`, the row contributes one element and the matrix contributes its rows.
 
@@ -59,25 +59,25 @@ Without an established receiver, an ordinary head item supplies its type, a spre
 An immediate binding, assignment, parameter, return, field, default or collection entry can guide a fresh construction. A known wrapper supplies an output contract and receiving types for its slots. A formatter establishes character output. An annotation cannot reinterpret an existing value or change the number of levels that a spread opens.
 
 ```moth
-set_title([.."Moth", .." Patterns"]) -- parameter [Char]
-set_tags(["Moth", "Patterns"])       -- parameter [[Char]]
+set_title([.."Moth", .." Patterns"]) -- parameter String
+set_tags(["Moth", "Patterns"])       -- parameter [String]
 numbers = [1, 2]
 set_title(numbers)                   -- incompatible [I32]
 ```
 
 Resolve the immediate construction as a unit, independent of operand order. A later use cannot change a declaration's shape. The existing body-local numeric rules can still resolve raw leaves to exact types including `Byte` and `U64`. Already typed values keep their types. Reject conflicting or insufficient evidence without trying conversions, changing nesting depth or consulting the target or build profile.
 
-`[Char]` is the canonical string type. Quoted text, completed text templates and growable character collections share one type. The compiler may specialise their storage and operations while preserving observable collection behaviour.
+`String` is Moth's predefined transparent alias for `[Char]`. Use `String` for text and `[Char]` when explaining the element type. A list of texts is `[String]`, equivalently `[[Char]]`.
 
 ```moth
-letters = ['H', 'i']       -- [Char]
-text = "Hi"               -- [Char]
-words = ["Hello", "Hi"]    -- [[Char]], two elements
-same_words = [..words]    -- [[Char]], two elements
-joined = [..text, ..letters]  -- [Char], "HiHi"
+letters [Char] = ['H', 'i']
+text String = letters
+words [String] = ["Hello", text]
+same_words = [..words]        -- two texts
+joined = [..text, ..letters]  -- "HiHi"
 ```
 
-Ordinary generic collection operations apply when `T` is `Char`, under the same access and lifetime rules. Logical length counts Unicode scalars. Construction origin cannot create hidden type, equality or call-compatibility differences. Fixed-capacity character collections retain their distinct capacity contract.
+The binding `text` uses ordinary shared access. Both names refer to the same collection. Quoted literals, completed text templates and growable character collections have the same type regardless of construction. Specialised storage and operations preserve ordinary collection behaviour. Logical length counts Unicode scalars. Fixed-capacity `[N Char]` keeps its own type.
 
 ### 3. Empty constructions
 
@@ -89,7 +89,7 @@ bytes [Byte] = []
 text = ""
 fragment = [..page]
 bad [I32] = [:]          -- use []
-bad_text [Char] = [:]    -- use ""
+bad_text String = [:]    -- use ""
 redundant = [..page:]    -- use [..page]
 ```
 
@@ -103,7 +103,7 @@ one_row [[I32]] = [:[]]        -- one empty row
 one_more [[I32]] = [[]]        -- same value in an ordinary head
 missing_row [[I32]] = [:[:]]   -- suggest removing the inner colon
 missing [I32] = [:[1][:]]      -- no empty I32 exists
-words [[Char]] = [:[""]]       -- one explicitly empty text
+words [String] = [:[""]]       -- one explicitly empty text
 ```
 
 Point to the inner colon. Suggest `[]` for one empty row only when an empty collection can fill the receiving element type. For an integer element, suggest supplying an integer or omitting the child. Preserve `[card:]` and `[$in title:]`. An explicit value that happens to be empty, a false condition and a loop with zero iterations follow their own presence and wrapping rules. For an ordinary nonempty head in a body, preserve collection construction in a repair. For example, replace a nested `[1:]` with `[[1]]` to contribute a singleton row. Deleting just that colon would interpolate an integer.
@@ -118,7 +118,7 @@ Raw body text contributes characters. In a non-character body, discard formattin
 invalid [I32] = [:0 1 2]           -- raw text cannot supply integers
 numbers [I32] = [:[0][1][2]]
 names = ["Priya", "Rob"]
-greetings [[Char]] = [loop names |name|:
+greetings [String] = [loop names |name|:
     [:Hello, [name]!]
 ]
 ```
@@ -127,13 +127,13 @@ An ordinary nested template produces its own collection. Determine the child's o
 
 A structural `if` or `loop` passes the receiving context to its selected body. It adds no dimension. In `rows [[I32]] = [loop 0 to 3 |i|:[:[i][i + 1]]]` each iteration contributes one row. Keep the aggregate as one direct child for routing and wrapping. Do not flatten the child structure during folding. A wrapper or formatter sharing a control head keeps its own contract.
 
-Establish a text receiver before formatting a value. A declared `[Char]` destination, text slot, text formatter or non-whitespace raw body text can establish that context. Check the entire immediate body for raw text before checking its interpolations. In a text body or a text slot, insert a `Char` directly, compose a `[Char]` directly and format `Bool`, fixed-width integers, binary floats and decimal values with the existing builtin rules. Composing a fixed character buffer reads its elements, subject to the ordinary capacity rules. `Byte`, `Error` and optional values do not acquire automatic formatting. Formatting an integer contributes its written digits. It never treats the integer as a character code.
+Establish a text receiver before formatting a value. A declared `String` (or `[Char]`) destination, text slot, text formatter or non-whitespace raw body text can establish that context. Check the entire immediate body for raw text before checking its interpolations. In a text body or a text slot, insert a `Char` directly, compose a `String` directly and format `Bool`, fixed-width integers, binary floats and decimal values with the existing builtin rules. Composing a fixed character buffer reads its elements, subject to the ordinary capacity rules. `Byte`, `Error` and optional values do not acquire automatic formatting. Formatting an integer contributes its written digits. It never treats the integer as a character code.
 
 An ordinary head item must fit the element type, even when the construction has a text body. Formatting cannot resolve conflicting inference evidence. A text-valued sibling alone cannot turn an incompatible sibling into text. Apply the same rule in const evaluation and runtime lowering.
 
-Keep builtin interpolation separate from explicit `cast`. Interpolation supplies no target to a bare `cast` expression. A named Custom Type can explicitly convert to `[Char]` through `CASTABLE_TO_STRING`. Conformance alone never invokes user code during interpolation. The frontend needs no trait lookup for builtin formatting.
+Keep builtin interpolation separate from explicit `cast`. Interpolation supplies no target to a bare `cast` expression. A named Custom Type can explicitly convert to `String` through `CASTABLE_TO_STRING`. Conformance alone never invokes user code during interpolation. The frontend needs no trait lookup for builtin formatting.
 
-`String` is an ordinary name in Moth and MON. It has no builtin meaning or compatibility alias. User-defined types, aliases and imports named `String` resolve normally. Only an unresolved use of the exact type name `String` gets an unknown-type hint to use `[Char]`. Descriptive names such as `CASTABLE_TO_STRING` and `to_string` keep their existing meaning and always target `[Char]`.
+The built-in `String` alias occupies its name in Moth under the usual no-shadowing rule. It creates no constructor and no lexical reservation. Names such as `string` and `_string` follow the ordinary naming rules. MON accepts all three spellings as data names. `CASTABLE_TO_STRING` and `to_string` target the same type under either spelling.
 
 ### 5. Spreading, nesting and collection identity
 
@@ -155,7 +155,7 @@ All `[T]` template outputs share typed construction from individual elements, el
 
 Deferred producers remain compiler-owned and are limited to `Char` in this model. Resource and site-root anchors produce deferred character segments, never placeholder `Char` elements. Other element types can use ordinary const or runtime composition, but gain no deferred producer or custom body parser from this generalisation.
 
-Composition, storage, forwarding and spreading preserve supported deferred segments without demanding their concrete characters. Preserve authored evaluation order and capture each contribution once. Observation requires only the information the operation actually reads. For example, a `[[Char]]` containing two resource values has a known outer length of two, while either inner collection's character length requires resolution. Required const observations of unavailable characters remain diagnostics, with no implicit runtime fallback.
+Composition, storage, forwarding and spreading preserve supported deferred segments without demanding their concrete characters. Preserve authored evaluation order and capture each contribution once. Observation requires only the information the operation actually reads. For example, a `[String]` containing two resource values has a known outer length of two, while either inner collection's character length requires resolution. Required const observations of unavailable characters remain diagnostics, with no implicit runtime fallback.
 
 Keep resource resolution in its existing output-placement owner and consuming artefact context. Ordinary runtime consumers observe materialised values. TIR remains AST-local, and later consumers receive owned folded values or neutral runtime operations. Shared construction does not create runtime lazy collections, permit open helpers as ordinary elements or make suppliedness depend on output length.
 
@@ -190,7 +190,23 @@ Resolve each contribution under the declared generic contract before specialisin
 | `left [T]`, `right [T]` | `[T]` | `[..left, ..right]` | Spread each sequence once |
 | `left [T]`, `right [T]` | `[[T]]` | `[left, right]` | Store two collections |
 
-For `T = [I32]` the first row stores two integer collections. For `T = [Char]` it stores two texts. Neither specialisation introduces an implicit spread or formatting conversion. Inside a body the declared `T` still contributes one element and the declared `[T]` contributes its elements. Require an annotation when the generic contract supplies insufficient evidence. Preserve those roles through import and materialisation (section 22).
+For `T = [I32]` the first row stores two integer collections. For `T = String` (equivalently `T = [Char]`) it stores two texts. Neither specialisation introduces an implicit spread or formatting conversion. Inside a body the declared `T` still contributes one element and the declared `[T]` contributes its elements. Require an annotation when the generic contract supplies insufficient evidence. Preserve those roles through import and materialisation (section 22).
+
+The same generic function can duplicate the characters of one text or the elements of a list of texts.
+
+```moth
+duplicate type Item {
+    items [Item] -> [Item]
+:
+    return [..items, ..items]
+}
+
+message = duplicate("Hi")       -- Item = Char, result String
+pair = duplicate(["Hi"])        -- Item = String, result [String]
+same = message is "HiHi"        -- true
+```
+
+Both calls use the same spread rule. Only the first result has text equality and can serve as a map key.
 
 ### 8. Fixed capacities
 
@@ -216,7 +232,7 @@ Use ordinary range and collection-loop semantics. Avoid a general theorem prover
 
 A fixed collection type always specifies both its maximum capacity and its element type, written `[capacity T]`. The capacity must be a positive `I32` literal or a visible `#I32` constant name. A literal at a known fixed-capacity receiver takes its type from that receiver.
 
-At an immediate `[N Char]` receiver, construct a fresh quoted literal or template directly in that type. Prove the maximum in Unicode scalar values after escapes and applicable formatting. Include all emitted characters, including repeated slots. Reject unknown bounds, including unresolved resource lengths without an adequate bound. Keep existing empty fixed-binding rules. A previously typed value never changes capacity by assignment. Use `[..source]` to construct a different collection, with the same proof when the destination is fixed. This does not give fixed character collections text equality, text-key status or implicit compatibility with a `[Char]` parameter.
+At an immediate `[N Char]` receiver, construct a fresh quoted literal or template directly in that type. Prove the maximum in Unicode scalar values after escapes and applicable formatting. Include all emitted characters, including repeated slots. Reject unknown bounds, including unresolved resource lengths without an adequate bound. Keep existing empty fixed-binding rules. A previously typed value never changes capacity by assignment. Use `[..source]` to construct a different collection, with the same proof when the destination is fixed. This does not give fixed character collections text equality, text-key status or implicit compatibility with a `String` parameter.
 
 In type position `[8]` is invalid. In value position it constructs one integer element. Section 27 covers migration of capacity-only bindings.
 
@@ -229,18 +245,18 @@ These proofs are independent of profile, backend, optional proof tables and allo
 Maps use square brackets in both type and value position, but retain their separate keyed semantics. A direct key/value entry distinguishes a map from ordered construction.
 
 ```moth
-scores [[Char] = I32] = ["Priya" = 10, "Rob" = 8]
+scores [String = I32] = ["Priya" = 10, "Rob" = 8]
 chapters = ["intro" = 1, "install" = 2]
-drafts [[Char] = I32] = [=]
+drafts [String = I32] = [=]
 ```
 
 A direct entry's `=` establishes the map kind. Ignore equals signs inside call arguments, anonymous fields, slot defaults and nested constructions. Every map item must supply a key and a value. Reject sequence items, spreads and template bodies. Maps have no implicit merge.
 
 Evaluate each key, then its value, in source order. Preserve key eligibility, value typing, insertion order, iteration and duplicate/error timing. Inline map types retain their existing nesting limit. Use aliases for deeper nesting. Keep the keyed path after bracket classification, including runtime maps, publication and materialisation of folded maps and MON map data. This change adds no const-function map operations.
 
-Of the collection types, only `[Char]` supports `is`, `is not` and builtin map keys. Compare the ordered character content. Equal text must hash equally across quoted literals, character collections, completed templates and imported values. Follow that rule for lookup, replacement and duplicate detection. A required const operation that needs unresolved character content must diagnose. Text gains no ordering operators.
+Of the collection types, only `String` supports `is`, `is not` and builtin map keys. Compare the ordered character content. Equal text must hash equally across quoted literals, character collections, completed templates and imported values. Follow that rule for lookup, replacement and duplicate detection. A required const operation that needs unresolved character content must diagnose. Text gains no ordering operators.
 
-Keep `Char` as a distinct scalar key with its existing equality and ordering. A `[Char]` field remains eligible for Custom Type equality. A `[N Char]`, `[[Char]]` or `[Byte]` field does not. This decision adds no general collection equality, custom hashing or user-defined key types.
+Keep `Char` as a distinct scalar key with its existing equality and ordering. A `String` field remains eligible for Custom Type equality. A `[N Char]`, `[String]` or `[Byte]` field does not. This decision adds no general collection equality, custom hashing or user-defined key types.
 
 Use the ordinary [map storage rules](docs/collections/hash-maps.mtf) for text. Runtime borrow validation must protect every live stored key against overlapping mutation through any alias. Treat a successful `set` as potentially retaining the key whenever insertion remains possible. A proven replacement keeps the original key. Never take a hidden snapshot to legalise conflicting access. Use explicit `copy` for independence. Backend text specialisation cannot change these rules.
 
@@ -248,12 +264,12 @@ Use the ordinary [map storage rules](docs/collections/hash-maps.mtf) for text. R
 
 A slot collects ordered contributions. It does not require exactly one value. Use an ordinary parameter or Custom Type field to express an exactly-one requirement.
 
-Each positional, named or default key has one receiving type at definition. All occurrences agree. If a slot must both join text and collect texts, report both conflicting uses in the definition. A package can accept `[[Char]]` and explicitly join that collection. Callers cannot change the published contract.
+Each positional, named or default key has one receiving type at definition. All occurrences agree. If a slot must both join text and collect texts, report both conflicting uses in the definition. A package can accept `[String]` and explicitly join that collection. Callers cannot change the published contract.
 
 A named open wrapper requires a colon to apply it. `alias #= card` keeps the wrapper open. `[card]` cannot store or render the open helper. `[card:]` applies it with no body contribution, allowing defaults. `[card:[""]]` supplies empty text to a default text slot and suppresses its fallback. Only slots introduced in the new composition remain open.
 
 ```moth
-img #[Char] = [$html:<img src="[$slot 1]" style="[$slot style]" alt="[$slot]">]
+img #String = [$html:<img src="[$slot 1]" style="[$slot style]" alt="[$slot]">]
 prefix #= "Logo: "
 base #= "assets/"
 file #= "logo.svg"
@@ -266,7 +282,7 @@ logo #= [..base, ..file]
 
 In the first application the path supplies one value to position 1. The wrapper body composes its characters into the source attribute and the default slot supplies the alternative text. Preserve the path's origin until output placement. In the second, `..prefix` contributes to the outer result before the wrapper. In the third, the inner collection builds a path and supplies exactly one argument even if the path is empty.
 
-Reject `[img, ..logo:Alt]` at the dots. Suggest `[img, logo:Alt]` for an existing path. With two text operands, `[img, [base, file]:Alt]` supplies a `[[Char]]` where the slot expects text. Diagnose that mismatch and suggest spreading inside the inner construction. Never reinterpret the two texts as separate arguments.
+Reject `[img, ..logo:Alt]` at the dots. Suggest `[img, logo:Alt]` for an existing path. With two text operands, `[img, [base, file]:Alt]` supplies a `[String]` where the slot expects text. Diagnose that mismatch and suggest spreading inside the inner construction. Never reinterpret the two texts as separate arguments.
 
 Keep bare names, positive positional indices, head-only `$slot` declarations and named-only `$in` targets. Route loose head contributions after the receiver, then loose body contributions, to positional slots in ascending order. Route any remainder to the default slot or diagnose it if no such slot exists. Route each contribution before composing it. A loop occupies one position regardless of its runtime length. A nested collection argument supplies one value. Never allocate positions by counting emitted elements.
 
@@ -281,7 +297,7 @@ nav_link #= [$html:<a href="[$slot 1]"[$supplied current: aria-current="page"]>[
 [nav_link, "#templates":[$in current:]Templates]
 ```
 
-Here `current` receives `[Char]` from the enclosing wrapper, giving the empty insert its required type evidence. A guard-only slot does not create a new unit type or a special Boolean insert syntax.
+Here `current` receives `String` from the enclosing wrapper, giving the empty insert its required type evidence. A guard-only slot does not create a new unit type or a special Boolean insert syntax.
 
 Typed sequence wrappers can use the same structural slot forms as text wrappers. For example, with ordinary package-defined `HtmlNode` values:
 
@@ -343,7 +359,7 @@ links [HtmlNode] = [loop pages |page|:
 
 Use ordinary statement loops for local bindings, complex updates, early termination and checked collection insertion. Template loops retain their restricted body grammar.
 
-`$slot`, `$in`, `$supplied`, `$before`, `$after` and `$fresh` work with ordered collections and keep their placement rules. The child-only `$note` contributes no value or type evidence. The formatters `$md`, `$html`, `$css`, `$escape_html`, `$code` and `$raw` require character output. They establish `[Char]` when no capacity is supplied. Section 8 applies to an immediate fixed character receiver. Maps have no template bodies or structural directives.
+`$slot`, `$in`, `$supplied`, `$before`, `$after` and `$fresh` work with ordered collections and keep their placement rules. The child-only `$note` contributes no value or type evidence. The formatters `$md`, `$html`, `$css`, `$escape_html`, `$code` and `$raw` require character output. They establish `String` when no capacity is supplied. Section 8 applies to an immediate fixed character receiver. Maps have no template bodies or structural directives.
 
 Use the existing `StyleDirectiveSpec` registry in `src/compiler_frontend/style_directives/{specs,builtins}.rs`. Distinguish character output from general ordered output with the smallest shared requirement. Resolve it in the local type environment. Keep module-local `TypeId` values out of shared tables. Validate operands and source placement separately. Builders and packages cannot add parsing, conversion or evaluation hooks.
 
@@ -366,14 +382,14 @@ The first heading has all three style declarations. The second uses an explicit 
 A recurring group can be a named insert that targets the same slot:
 
 ```moth
-style_text #[Char] = [:[$slot style]]
+style_text #String = [:[$slot style]]
 warning #= [$in style:[style_text, heavy, slanted, red:]]
 
 [heading, warning:Breaking change]
 [span, warning:Deprecated]
 ```
 
-Test the style bundle as a regression fixture. A function can also combine a `[[Char]]` of CSS declarations into `[Char]` where styles are data. The caller still targets `style` explicitly. Returning text carries no destination.
+Test the style bundle as a regression fixture. A function can also combine a `[String]` of CSS declarations into `String` where styles are data. The caller still targets `style` explicitly. Returning text carries no destination.
 
 Reusable stylesheets stay separate tracked CSS resources. Inline `$css` remains a text formatter for inline declarations. Shared styles, selectors and responsive rules belong in CSS files. Component resource dependencies are explicit data and root contributions. No new `$stylesheet` effect, automatic ancestor routing or implicit component registration is introduced.
 
@@ -386,11 +402,11 @@ $runtime
 [..render_html(navigation)]
 ```
 
-HTML entry output has type `[Char]`. The explicit call to `render_html` crosses the library's representation boundary. The builder owns document assembly, structural resource resolution and existing stylesheet deduplication. A package may hide the rendering call within a page helper, but the compiler and HTML builder do not recognise a privileged `HtmlNode`, `HtmlPart` or `HtmlPage` type. Core packages may provide useful conventional abstractions without excluding alternative component libraries.
+HTML entry output has type `String`. The explicit call to `render_html` crosses the library's representation boundary. The builder owns document assembly, structural resource resolution and existing stylesheet deduplication. A package may hide the rendering call within a page helper, but the compiler and HTML builder do not recognise a privileged `HtmlNode`, `HtmlPart` or `HtmlPage` type. Core packages may provide useful conventional abstractions without excluding alternative component libraries.
 
 ### 14. Entry and content-source contracts
 
-Bare direct entry fragments are const-required. A parameterless `$runtime` source directive on the preceding line selects runtime evaluation of one direct body fragment even when it could fold. Both lanes require `[Char]` and preserve authored output order.
+Bare direct entry fragments are const-required. A parameterless `$runtime` source directive on the preceding line selects runtime evaluation of one direct body fragment even when it could fold. Both lanes require `String` and preserve authored output order.
 
 ```moth
 page #= [:<h1>Moth</h1>]
@@ -402,7 +418,7 @@ $runtime
 [:<footer>Documentation</footer>]
 ```
 
-At the entry root `[page]` would store one text, producing `[[Char]]`. Use `[..page]`. The text receiver also rejects `[42]`. Use `[:[42]]` for formatted digits. Render other collections or nominal nodes explicitly. Direct builder `$in` destinations have registered output contracts and remain root-only and const-required. Reject `$runtime` on those inserts. Ordinary slots cannot address the builder.
+At the entry root `[page]` would store one text, producing `[String]`. Use `[..page]`. The text receiver also rejects `[42]`. Use `[:[42]]` for formatted digits. Render other collections or nominal nodes explicitly. Direct builder `$in` destinations have registered output contracts and remain root-only and const-required. Reject `$runtime` on those inserts. Ordinary slots cannot address the builder.
 
 The `stylesheets` insert requires a single CSS origin. The HTML builder deduplicates each complete rendered `head` contribution. Concatenating head snippets loses their individual deduplication boundaries. Multi-resource and typed collection handoffs require separate design.
 
@@ -448,7 +464,7 @@ Audit the shared lexical word/token inventory, tokenizer snapshots, editor-facin
 
 ### 17. Type syntax and one bracket interpretation owner
 
-Use the canonical growable collection of `Char` as the sole semantic identity of text. Quotes, templates and lists of characters must intern, compare and cross module boundaries as the same type. Retire the separate builtin type and lexical reservation. Keep specialised representation choices local to their owners. Fixed capacity remains part of type identity.
+Use the canonical growable collection of `Char` as the sole semantic identity of text. Quotes, templates and lists of characters must intern, compare and cross module boundaries as the same type. Replace the separate text type and its lexical reservation with the predefined `String` alias. Resolve both spellings before computing generic instances, semantic fingerprints, host contracts and MON schemas. Use `String` in rendered types, explaining `[Char]` when it helps identify the expected element. Keep specialised representation choices local to their owners. Fixed capacity remains part of type identity.
 
 Trace dispatch through `ast/expressions/parse_expression_dispatch.rs` (separate curly-literal and template dispatch), `builtins/expression_parsing.rs` (`parse_curly_literal_expression`, `CurlyLiteral::Ready/Retained`) and `ast/expressions/parse_expression_templates.rs` (text template construction). `type_coercion/parse_context.rs` contains `ExpectedType`, `ExpectedCollectionContext`, `ExpectedMapContext` and `ExpectedCurlyLiteralContext`. Its `parse_expectation_for_type_id` keeps collection/map/optional and numeric context, but otherwise returns `Infer`, including for the separate builtin text type. At cutover, pass character collection evidence through the ordinary collection owner.
 
@@ -499,7 +515,7 @@ Resolve element and spread roles once in AST. Keep them distinct from structural
 - Use one slot schema with stable output and receiving types for specialised text and general collection sinks. Prefer ordinary typed operations emitted from the resolved plan over parallel handoff trees.
 - Keep each fact with its smallest consumer. Use compact typed IDs, ranges and existing view transitions. Measure any wider hot record, extra side store or retained wrapper metadata. Avoid a generic tagged value on every TIR node.
 
-Keep Text, Resource and SiteRoot as compiler-owned character producers. A `[[Char]]` can retain a deferred path as one element. Preserve its reachability and origin across forwarding, import and spread. Resolve only at the owning output destination. Checking outer membership must not demand the path's characters. A required const read, comparison or hash of unavailable character content diagnoses. No placeholder scalar, general lazy collection or package extension hook is needed.
+Keep Text, Resource and SiteRoot as compiler-owned character producers. A `[String]` can retain a deferred path as one element. Preserve its reachability and origin across forwarding, import and spread. Resolve only at the owning output destination. Checking outer membership must not demand the path's characters. A required const read, comparison or hash of unavailable character content diagnoses. No placeholder scalar, general lazy collection or package extension hook is needed.
 
 Preserve exact-view validation even for runtime classifications and inactive required bodies. Preserve lazy branch evaluation, loop ordering, slot presence and wrapper activation. Selected empty sequence output and structural no-output need a clear distinction at the structural layer; neither needs a new ordinary language value variant. Do not collapse the distinction simply because both may ultimately produce a collection of length zero.
 
@@ -558,7 +574,7 @@ HIR receives exact types, ordinary construction operations and any evidence need
 
 HIR validation cannot infer output types, inspect source syntax, reconstruct slot schemas or rerun const evaluation. Retain success/error slot contracts. Lower each contribution and any argument or element prelude once in authored order. Check `copy` capture in required const execution, HIR and generated runtime code.
 
-External signatures retain their existing text representation. Map exact `[Char]` to the existing host text contract, including `StringContent` where required. Fixed buffers and other collections do not inherit that ABI. Test read and mutation through generic collection code, content equality, hash stability and scalar length after multibyte input. Use the same logical behaviour for specialised text paths and ordinary character collection storage.
+External signatures retain their existing text representation. Map `String` and `[Char]` to the same host text contract, including `StringContent` where required. Fixed buffers and other collections do not inherit that ABI. Test read and mutation through generic collection code, content equality, hash stability and scalar length after multibyte input. Use the same logical behaviour for specialised text paths and ordinary character collection storage.
 
 Backend responsibilities follow the existing target split.
 
@@ -567,7 +583,7 @@ Backend responsibilities follow the existing target split.
 - Mixed HTML-JS/Wasm: target assignment, reachability, runtime helper imports, structural resource maps and final output remain existing link/planning responsibilities. A bracket expression does not select a backend or force JavaScript because it happens to build a user-defined HTML type.
 - Native and SDK/Lappet paths: audit any public semantic type/formatting APIs, target validation and collection layout assumptions that consume compiler results. No new foreign ABI representation follows from a delimiter change. Extend physical lowering only where an accepted operation cannot be expressed using existing validated primitives.
 
-Audit backend debug printing, generated code snapshots, HIR display and error messages for old brace spelling where they intentionally describe Moth types. Do not change Rust, WAT or JavaScript delimiters. The compiler emits ordinary values, while downstream builders continue to consume the existing `[Char]` output contract for HTML.
+Audit backend debug printing, generated code snapshots, HIR display and error messages for old brace spelling where they intentionally describe Moth types. Do not change Rust, WAT or JavaScript delimiters. The compiler emits ordinary values, while downstream builders continue to consume the existing `String` output contract for HTML.
 
 ### 25. Proposed refactor gates
 
@@ -602,19 +618,19 @@ Inspect the intended result of each bracketed expression. Check ordinary express
 | Intent | Source | Check |
 |---|---|---|
 | Integer collection | `[1, 2, 3]` | Three elements |
-| Collection of texts | `labels = ["a", "b"]` | Two elements of type `[Char]` |
-| Empty text or list of texts | `text = ""`, `labels [[Char]] = []` | Never use an empty ordinary body |
+| Collection of texts | `labels = ["a", "b"]` | Two elements of type `String` |
+| Empty text or list of texts | `text = ""`, `labels [String] = []` | Never use an empty ordinary body |
 | Existing row | `[row]` | Retain the row as one element |
 | New row with the same members | `[[..row]]` | Preserve ordinary element sharing |
 | Concatenate two collections | `[..left, ..right]` | Spread one level |
-| Interpolate an integer | `label [Char] = [:[42]]` | Use the body for formatting |
+| Interpolate an integer | `label String = [:[42]]` | Use the body for formatting |
 | Existing text entry fragment | `[..page]` | Preserve the const or runtime lane |
 | Existing wrapper | `[card:]` | Apply with no body content |
 | Positional text argument | `[img, path:Alt]` | Supply a whole path |
 | Fixed collection | `[8 I32]` | Capacity is a bound |
 | Capacity-only binding | `numbers [8 I32] = [1, 2]` | Migrate `numbers {8} = {1, 2}` by supplying the element type |
 | Map literal | `["a" = 1]` | Preserve keyed semantics |
-| Empty map | `map [[Char] = I32] = [=]` | Key and value types required |
+| Empty map | `map [String = I32] = [=]` | Key and value types required |
 | Implicit wrapper chain | `[outer:[inner:Body]]` | Preserve routing and control scope |
 
 Preserve `.length()` on collections and the `.length` property on maps. Update Moth type and value spellings in signatures, defaults, casts, traits, generics, Custom Types, configuration and resources. Preserve explicit copies and access markers. No implicit element expansion or text formatting belongs in ordinary head items.
@@ -666,7 +682,7 @@ drafts = [=],
 rows = [[1, 2], [3, 4]]
 ```
 
-The [MON format](docs/mon/mon-format.mtf) maps every completed Moth `[Char]` to quoted text, including map keys and defaults. This depends only on the resolved type. The reader rejects character lists and `[]` under a text schema. Use `""` for empty text. Here `chapters` is a `[[Char]]` containing two texts. Its empty form is `[]`. A single `Char` uses single quotes. There is no concatenation inference, spread, template body, directive, const call or wrapper application in MON.
+The [MON format](docs/mon/mon-format.mtf) uses quoted text for every completed Moth `String`, including map keys and defaults. The same rule applies when the declaration spells the type `[Char]`. The reader rejects character lists and `[]` under a text schema. Use `""` for empty text. Here `chapters` is a `[String]` containing two texts. Its empty form is `[]`. A single `Char` uses single quotes. There is no concatenation inference, spread, template body, directive, const call or wrapper application in MON.
 
 Keep the standalone Rust codec's `SchemaType::String` and `Value::String` as the text representation. An explicit Rust collection schema with `Char` elements still accepts character lists as sequence data. Do not derive that schema for Moth text or inspect collection contents to choose a representation.
 
@@ -697,7 +713,7 @@ The roadmap assigns one coordinated source cutover to the syntax migration. Keep
 2. Verify the const foundation and its prerequisite borrow-provenance correction on the activation tree as described in section 15. Recheck concurrent template, numeric, diagnostic, resource and memory changes before assigning work.
 3. Use typed bracket loops for collection construction. Immutable collection results from full statement loops remain an open design question.
 4. Use the shared repeated statement predicate loops delivered by Custom Types, including option capture. Channels owns channel receive, suspension, exhaustion, endpoint release, invocation joins and stream-draining verification.
-5. Update component and browser package proposals to use the new spelling and explicit `[Char]` output boundary. DOM handle types, typed events, Channels, constrained callbacks, lifetime ownership and host ingress retain their separate decisions and implementation prerequisites. Typed bracket construction is not a reason to make a particular Core HTML component type mandatory.
+5. Update component and browser package proposals to use the new spelling and explicit `String` output boundary. DOM handle types, typed events, Channels, constrained callbacks, lifetime ownership and host ingress retain their separate decisions and implementation prerequisites. Typed bracket construction is not a reason to make a particular Core HTML component type mandatory.
 6. Keep multi-resource stylesheets, per-snippet head deduplication, arbitrary typed builder outputs, wrapper factories, typed literal grammars and first-class open templates outside this work. Record genuine dependencies or blockers.
 7. Update affected collection, byte sequence, MON and package examples in the roadmap and downstream plans. Preserve unrelated feature commitments and target support limits.
 
@@ -715,7 +731,7 @@ Update the following as part of the coordinated work:
 - Numeric, Custom Types, access/aliasing and memory references: new type spelling and exact receiving/retention semantics wherever affected. Keep numeric-only inference policy distinct from construction-kind inference.
 - `docs/docs/directives/` and `docs/docs/template-directives/`: output-type applicability and evidence from formatters. Preserve source attachment, child-only rules and compiler ownership.
 - `docs/docs/project-structure/` and resource references: top-level const-by-default `[ ... ]`, source `$runtime` on a following direct body fragment, direct builder `$in` receiving contracts and deferred character segments. Do not revive `#[...]` or `~[...]` as direct entry spellings.
-- Core HTML/CSS package references and Moth Patterns: ordinary component types/functions, explicit node rendering to `[Char]`, flat style utilities, reusable named style bundles and explicit element nesting. Update package paths to the current `@core/...` and `@builder/...` namespace policy. Leave proposed API names labelled as such.
+- Core HTML/CSS package references and Moth Patterns: ordinary component types/functions, explicit node rendering to `String`, flat style utilities, reusable named style bundles and explicit element nesting. Update package paths to the current `@core/...` and `@builder/...` namespace policy. Leave proposed API names labelled as such.
 - `docs/docs/mon/mon-format.mtf` and its Basic companion: bracket literal data, map spelling and schema-driven distinction from executable Moth templates.
 - `docs/docs/cheatsheet/moth-language-cheatsheet.mtf` and its companion references: concise examples of the source rules. Search all documentation sources rather than only the main reference pages.
 - `docs/compiler-design-overview.md`, `docs/build-system-design.md` and `docs/compiler-data-layout-design.md` where affected: canonical type interpretation, TIR/constant/public interface boundaries, lowering handoff, source delimiter representation and compatibility. Update memory/backend authorities only for real changed contracts.
@@ -729,11 +745,11 @@ Use the current testing guide. Extend existing tests instead of duplicating equi
 
 | Gate | Required coverage |
 |---|---|
-| A: grammar and evidence | Exact type and output for scalar heads, lists of texts, `[Char]` and `[[Char]]` receivers, Byte/numeric receivers, mixed heads, directive conflicts, empty forms (`[]`, `[:]`, `[:   ]`, `[[]]`, `[=]`), both sibling-row orders, rejection of ordinary empty bodies at known types, optional presence, raw-text rejection and layout whitespace. Direct map entries vs call arguments/slot defaults, element-preserving heads, single-expression children, nested templates and independently typed operands, unchanged type suffixes. Accept fixed types with a literal or named capacity and an explicit element type. Reject capacity-only annotations even with a non-empty literal. Preserve `[T]` as a growable type and `[8]` as a value expression. Diagnostics retain original spans. Reject brace-delimited collections and maps in type and value positions. Recognise braced callable heads/bodies, head-only trait requirements, external control headers, plain scopes and region directives alongside parenthesised Custom Type declarations. A nested closure colon or newline inside a call in a bracket head must not switch the outer bracket to text mode, and its brace cannot end an external control header. |
+| A: grammar and evidence | Exact type and output for scalar heads, lists of texts, equivalent `String` and `[Char]` receivers, `[String]` receivers, Byte/numeric receivers, mixed heads, directive conflicts, empty forms (`[]`, `[:]`, `[:   ]`, `[[]]`, `[=]`), both sibling-row orders, rejection of ordinary empty bodies at known types, optional presence, raw-text rejection and layout whitespace. Direct map entries vs call arguments/slot defaults, element-preserving heads, single-expression children, nested templates and independently typed operands, unchanged type suffixes. Accept fixed types with a literal or named capacity and an explicit element type. Reject capacity-only annotations even with a non-empty literal. Preserve `[T]` as a growable type and `[8]` as a value expression. Diagnostics retain original spans. Reject brace-delimited collections and maps in type and value positions. Recognise braced callable heads/bodies, head-only trait requirements, external control headers, plain scopes and region directives alongside parenthesised Custom Type declarations. A nested closure colon or newline inside a call in a bracket head must not switch the outer bracket to text mode, and its brace cannot end an external control header. |
 | B: contribution semantics | Explicit one-level `..` in ordinary heads, automatic body composition, fixed/growable sources, fresh nested membership vs stored rows, generic store/splice specialised to scalars, text and nested collections, shared read-only referents, internal sharing after explicit graph copy, correlated branch/call provenance and illegal topology rejection. Effectful operand once, dynamic lengths, early capture before later mutation (including `copy`), failures before/after other effects. Fixed proof from length/capacity, alternatives, repeated slots, loops and nesting. Insufficient bounds rejected across profiles. Preserve empty-fixed rules. |
 | C: structural composition | Local/imported typed wrappers, named/positional/default slots, consistent repeated slot types, missing/wrong inserts, defaults vs supplied empty, guard-only validation without evaluation, conditional no-output presence, repeated runtime-slot replay, prefix content and open aliases vs applications using a colon. Reject direct slot spread and check inner spread plus whole-argument routing. Direct-child loop grouping, `$before`/`$after` and `$fresh`. Multiple style utilities accepted, second receiver diagnosed, reusable warning style and real migrated Core HTML/docs fixtures. |
 | D: semantic publication and execution | Completed constant graphs, stable public slot/output type closure, re-export identity, private types and fingerprint changes; generic materialisation keeps declared roles. Const functions cannot return open wrappers/helpers. Required const and ordinary eager/runtime paths agree on output, order and applicable failures. Debug/release parity of validated semantics; no removed speculative-fold notes/budgets. Resource-bearing values and inactive dependency references survive correctly. HIR and borrow validation cover capture and retention; JS/Wasm/native execution or explicit reachable target refusal. No target-specific construction type. |
-| E: full cutover | HTML entry `[Char]` boundary, source `$runtime` attachment and forced runtime lane, direct builder slots, existing per-origin CSS and head dedup contracts, user-defined node rendering. `.mtf`/`.md`, config and source packages. MON round trips, map order/duplicates, nested values, exact numeric schemas, `[=]`, empty data sequences, malformed delimiters, budgets and quoted braces. Source/parity fixtures, code examples, CLI scaffolds, package installation, docs build and rendered output. Verify removal of the old brace-delimited collection and map grammar, the old chain layer and the compatibility routes. |
+| E: full cutover | HTML entry `String` boundary, source `$runtime` attachment and forced runtime lane, direct builder slots, existing per-origin CSS and head dedup contracts, user-defined node rendering. `.mtf`/`.md`, config and source packages. MON round trips, map order/duplicates, nested values, exact numeric schemas, `[=]`, empty data sequences, malformed delimiters, budgets and quoted braces. Source/parity fixtures, code examples, CLI scaffolds, package installation, docs build and rendered output. Verify removal of the old brace-delimited collection and map grammar, the old chain layer and the compatibility routes. |
 
 Run the current `AGENTS.md`-routed format, lint, architecture, test, documentation, backend and benchmark gates. Verify actual definitions of `just bench-frontend-check`, `just bench-check`, `just validate` and `just validate-full` before use. Record omitted platforms/features and reasons. Section 26 owns the performance gate.
 
@@ -741,6 +757,7 @@ Run the current `AGENTS.md`-routed format, lint, architecture, test, documentati
 
 Sections 25-26 and 33 cover the main gates. Check the following interactions before switching grammar.
 
+- Compare `String` and `[Char]` in calls, generic returns, imported signatures, map keys, body and slot formatting, build inputs and host bindings. Expect identical type identities and behaviour. Check live and frozen diagnostic spellings, conflicts with the predefined name and ordinary MON labels including `String`.
 - For empty-body rejection, test every receiving site, including parameter, return, field, slot and entry fragment. Compare retained whitespace, discarded layout, supplied empties, wrapper application and controls emitting zero elements.
 - Track deferred character segments through composition, import and spread to two output destinations. Check outer counts independently of inner characters. Reject required const observations before placement. Only `Char` supports deferred producers.
 - Check grouped expressions, independent text and map children, incompatible row/scalar mixes, wrapper arguments and directive operands against one owner of each resolved role.

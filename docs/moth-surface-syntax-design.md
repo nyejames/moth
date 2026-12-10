@@ -9,6 +9,10 @@ defines how heads, bodies, slots and wrappers build values. The
 [task dashboard](moth-final-syntax-worked-example.md) brings these forms
 together with Custom Types, failure handling, traits, callbacks and regions.
 
+Use `String` for text in signatures and declarations. It is the predefined
+transparent alias for `[Char]`. For example, `[String]` is `[[Char]]` and
+`[String = I32]` maps text to integers. See [Strings and characters](docs/language-overview/strings-and-characters.mtf).
+
 ## 1. Enclosing forms and boundaries
 
 | Form | Meaning |
@@ -42,7 +46,7 @@ Body statements retain ordinary logical-line boundaries. An empty or single-stat
 
 ```moth
 greet {
-    name [Char] -> [Char]
+    name String -> String
 :
     return [: Hello, [name].]
 }
@@ -52,7 +56,7 @@ refresh {:
 }
 
 version {
-    -> [Char]
+    -> String
 :
     return "1.0"
 }
@@ -82,7 +86,7 @@ Returns are explicit. Ordinary callable result contracts admit zero or more succ
 Foreign annotations use the same head-only notation within their restricted ABI:
 
 ```js
-/** @moth.sig emphasize {text [Char] -> [Char]} */
+/** @moth.sig emphasize {text String -> String} */
 ```
 
 The spelling adds no foreign callbacks, generic signatures, async or new result ABI. Moth-facing names follow Moth naming independently of host export names. [Foreign bindings](docs/packages/external-binding-contracts.mtf)
@@ -91,9 +95,9 @@ The spelling adds no foreign callbacks, generic signatures, async or new result 
 
 ```moth
 label {
-    text [Char],
-    formatter {value [Char], prefix [Char] = "Label: " -> [Char]},
-    -> [Char]
+    text String,
+    formatter {value String, prefix String = "Label: " -> String},
+    -> String
 :
     return formatter(text)
 }
@@ -104,7 +108,7 @@ caption = label("Save", {value, prefix:
 })
 
 Button = (
-    label [Char],
+    label String,
     on_click {},
 )
 
@@ -121,8 +125,8 @@ Finite nested receiving signatures are allowed:
 
 ```moth
 with_reader {
-    action {read {-> [Char]} -> [Char]},
-    -> [Char]
+    action {read {-> String} -> String},
+    -> String
 :
     return action({: return "ready"})
 }
@@ -142,13 +146,13 @@ The [closure reference](docs/closures/closures.mtf) owns contextual admission, s
 
 ```moth
 DISPLAYABLE = {
-    display {This -> [Char]},
+    display {This -> String},
 }
 
-Label = (text [Char])
+Label = (text String)
 
 display {
-    this Label -> [Char]
+    this Label -> String
 :
     return this.text
 }
@@ -164,15 +168,15 @@ A trait declaration uses `=` followed by a head-only, comma-separated set of met
 
 ```moth
 Request = (
-    url [Char],
+    url String,
     attempts I32 = 0,
     metadata = (
-        source [Char] = "manual",
+        source String = "manual",
     ),
 :
     Pending,
-    Complete = (response [Char]),
-    Failed = (message [Char]),
+    Complete = (response String),
+    Failed = (message String),
 )
 
 pending = Request::Pending("/home")
@@ -329,7 +333,7 @@ $region scratch
 
 $region scratch
 loop names |name| {
-    message [Char] into scratch = [: Hello, [name].]
+    message String into scratch = [: Hello, [name].]
     io.line(message)
 }
 ```
@@ -355,18 +359,19 @@ Region exits preserve bulk cleanup, cycle and escape rules. An iteration ends be
 
 Structural and semantic classification precedes hard naming validation. Case may rank suggestions for malformed input, but does not select the interpretation of valid code. Every ordinary constant follows snake_case, including top-level constants. Core Math exposes `pi`, `tau`, `e`, `sqrt_2`, `ln_2` and `ln_10` with unchanged F64 values and explicit imports. No uppercase aliases are retained. Host identifiers retain their own language's naming.
 
-Unicode lexical validity and reserved-name rules remain shared with MON. Reserve `case`, `into`, `through` and `select` across ASCII case and leading underscores. Quoted text keys are data. Release `String`, `async`, `checked` and `yield` for ordinary lookup. Case checks apply to cased letters, including the first cased letter for PascalCase. Fully uncased scripts are allowed in structurally determined categories. Do not add Unicode normalisation or impose source category casing on literal MON names. Type-like generic metadata remains distinct from ordinary value constants. [Naming](docs/language-overview/comments-and-naming.mtf)
+Unicode lexical validity and reserved-name rules remain shared with MON. Reserve `case`, `into`, `through` and `select` across ASCII case and leading underscores. Quoted text keys are data. `async`, `checked` and `yield` are ordinary names. Moth predefines the exact alias `String`, so a declaration or import cannot shadow it. This is a name lookup rule. Lowercase `string` and `_string` remain available and MON permits all three spellings as names. Case checks apply to cased letters, including the first cased letter for PascalCase. Fully uncased scripts are allowed in structurally determined categories. Do not add Unicode normalisation or impose source category casing on literal MON names. Type-like generic metadata remains distinct from ordinary value constants. [Naming](docs/language-overview/comments-and-naming.mtf)
 
-MON remains literal data decoded against a prepared schema. Its Custom Type schemas preserve common/payload defaults, nominal qualifiers and explicit `none`. Compiler-derived anonymous defaults arrive as ordinary validated defaults, without codec inference or evaluation of Moth source. Bracket sequences and maps cut over with Moth. Encode exact `[Char]` as quoted text, including empty text, map keys and defaults. Use `[]` for an empty collection of texts and `[""]` for one empty text. [MON](docs/mon/mon-format.mtf)
+MON remains literal data decoded against a prepared schema. Its Custom Type schemas preserve common/payload defaults, nominal qualifiers and explicit `none`. Compiler-derived anonymous defaults arrive as ordinary validated defaults, without codec inference or evaluation of Moth source. Bracket sequences and maps cut over with Moth. Encode `String` (including the spelling `[Char]`) as quoted text, including empty text, map keys and defaults. Use `[]` for an empty collection of texts and `[""]` for one empty text. [MON](docs/mon/mon-format.mtf)
 
 ## 10. Migration and acceptance
 
 One retained grammar owner handles each delimiter/head. Reuse ordinary callable bodies, signature members and lexical scopes. A closure resets callable control/numeric ownership, while a plain scope preserves surrounding control. Keep the foreign ABI parser bounded. Later stages consume resolved types, places, operation modes and lifetime facts without reparsing source.
 
-The coordinated implementation removes old collection delimiters, colon/semicolon bodies, parenthesised declared parameters, callback pipes, Moth `=>`, outer-match `is`, declaration `must`, trait declarations without `=`, inclusive `to &`, runtime fragment `~[...]` and both earlier named-region brace spellings. Runtime entry fragments instead use the parameterless source directive `$runtime` on the preceding line. Bare fragments stay const-required and mixed fragments retain source-order assembly. The superseded all-braced control heads and colon-prefixed plain scopes are not alternate syntax. Keep contextual pipes, callable head/body colons, conformance `must`, inline if/catch and bracket template controls. Raw content and embedded languages retain their bytes. The shared lexical cutover reserves `case`, `into`, `through` and `select` and releases obsolete bare `async`, `yield` and `checked` reservations without enabling their old grammar. Neither `$region` nor `$runtime` adds a bare keyword. The shared policy releases `String` and its case and leading-underscore variants.
+The coordinated implementation removes old collection delimiters, colon/semicolon bodies, parenthesised declared parameters, callback pipes, Moth `=>`, outer-match `is`, declaration `must`, trait declarations without `=`, inclusive `to &`, runtime fragment `~[...]` and both earlier named-region brace spellings. Runtime entry fragments instead use the parameterless source directive `$runtime` on the preceding line. Bare fragments stay const-required and mixed fragments retain source-order assembly. The superseded all-braced control heads and colon-prefixed plain scopes are not alternate syntax. Keep contextual pipes, callable head/body colons, conformance `must`, inline if/catch and bracket template controls. Raw content and embedded languages retain their bytes. The shared lexical cutover reserves `case`, `into`, `through` and `select` and releases obsolete bare `async`, `yield` and `checked` reservations without enabling their old grammar. Neither `$region` nor `$runtime` adds a bare keyword. Replace the separate string type with the predefined `String` alias. Keep the name out of shared lexical reservation. Present it as a type in Moth listings.
 
 | Accepted case | Nearest rejected case or required distinction |
 |---|---|
+| `name String = ['H', 'i']` and `letters [Char] = name` | A second type identity, a cast between spellings or a user declaration shadowing `String` |
 | `work {:}` and `work()` | A declaration body without its colon, or call syntax used to declare parameters |
 | `TRAIT = {method {This},}` and `MARKER = {}` | A trait implementation body, omitted `=`, missing requirement comma or wrong category case |
 | A contextual `{value: return value}` | An independently inferred closure binding, missing receiving signature or implicit tail result |

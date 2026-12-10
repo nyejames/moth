@@ -3,7 +3,7 @@ pass that error to its caller.
 
 [codeblock, $code "moth":
     wrapper {
-        text [Char] -> I32, Error!
+        text String -> I32, Error!
     :
         value = parse_number(text)!
         return value

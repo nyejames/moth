@@ -15,10 +15,10 @@ system, architecture, backend or target.
     max_retries #I32 = 3
 
     $config
-    api_url #[Char]
+    api_url #String
 
     $config
-    label #[Char]? = none
+    label #String? = none
 ]
 
 [table:
@@ -50,7 +50,13 @@ system, architecture, backend or target.
 
 Ordinary constants still require initializers. Only a marked configuration contract may omit one. Reject inferred `#=` configuration contracts, runtime or mutable bindings, multi-bind targets, parameters, fields, function-local declarations and type-position or value-position directives.
 
-The accepted input types are `["[Char]"]`, `Bool`, `Char`, all fixed-width integers (`I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`), all fixed binary floats (`F16`, `F32`, `F64`) and one optional layer around those types. `Byte` and `Dec` remain excluded. This exact numeric input contract applies to `$config` input declarations.
+An input can be a `String`, `Bool`, `Char`, a fixed-width integer or a
+binary float. Each permits one optional layer. The numeric types are `I8`,
+`I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`, `F16`, `F32` and `F64`.
+
+The built-in spellings `String` and `["[Char]"]` declare the same input.
+Likewise, `String?` and `["[Char]?"]` agree. User-defined aliases, other
+collections, `Byte` and `Dec` are outside the input types.
 
 @../numbers/#numeric-types (Numeric types) and @../numbers/#numeric-literals (Numeric literals) own the exact ranges, direct rounding and source defaults. Build inputs use explicit contracts rather than unconstrained source defaults. Builders and physical build profiles never select numeric semantics.
 
@@ -59,11 +65,11 @@ The accepted input types are `["[Char]"]`, `Bool`, `Char`, all fixed-width integ
 Only `$config` declarations create explicit-only input contracts.
 
 - `project #= (version = "1.0")` is project metadata, not a `version` input provider.
-- An ordinary `version #["[Char]"] = "1.0"` is a helper constant, not an input provider.
+- An ordinary `version #String = "1.0"` is a helper constant, not an input provider.
 - Using `version = release_version` inside `project #= (...)` does not rename the input contract.
 - `@project` publishes only predefined project fields.
 
-Matching declarations within one compilation boundary agree on name, primitive type, optionality, required or default state and normalised default value. Each project or package boundary owns its own namespace.
+Matching declarations within one compilation boundary agree on name, resolved type, optionality, required or default state and normalised default value. Each project or package boundary owns its own namespace.
 
 ### Bootstrap versus source defaults
 
@@ -79,7 +85,7 @@ In `@config.moth`, the `$config` declaration sits at the top level and the group
 
 [codeblock, $code "moth":
     $config
-    version #[Char] = "0.1.0"
+    version #String = "0.1.0"
 
     project #= (
         version = version,
@@ -96,8 +102,8 @@ The command accepts repeated `--input name=value` arguments. It splits at the fi
 2. a complete valid whole-number literal -> retain whole-number category and spelling
 3. a complete valid decimal-point or exponent literal -> retain binary-float category and spelling
 4. a complete valid single-quoted character literal -> `Char`
-5. a complete valid double-quoted string literal -> `["[Char]"]`
-6. every other value -> `["[Char]"]`
+5. a complete valid double-quoted string literal -> `String`
+6. every other value -> `String`
 
 Numeric destination examples:
 
@@ -117,7 +123,7 @@ Numeric destination examples:
     moth build . --input "separator=':'"
 ]
 
-Anything else, including empty text after `name=`, falls back to `["[Char]"]`. A value beginning with a quote must be a complete valid literal. Malformed quoted text produces a command-input diagnostic. Bare `none` supplies the text `"none"`. Use double quotes to pass `"true"` or `"42"` as text. A `Char` requires single quotes.
+Anything else, including empty text after `name=`, falls back to `String`. A value beginning with a quote must be a complete valid literal. Malformed quoted text produces a command-input diagnostic. Bare `none` supplies the text `"none"`. Use double quotes to pass `"true"` or `"42"` as text. A `Char` requires single quotes.
 
 Omitting an input lets optional absence resolve to `none` through the contract or default. A raw CLI numeric value materialises directly as the exact contract type, including an optional's inner type, with destination range and finite-result checks. An already typed programmatic input must have the exact contract type. A concrete `T` may satisfy a matching `T?` as a present value. Typed values receive no implicit numeric conversion: a typed `I32` cannot satisfy `I64` or `F64`, even when its value fits. The raw CLI spelling `1` can satisfy either contract because it has not yet acquired a numeric type.
 

@@ -2,7 +2,7 @@ A collection loop visits values from a Moth collection. By default it walks
 from the first item to the last.
 
 [codeblock, $code "moth":
-    names [[Char]] = ["Priya", "Rob", "Emmy"]
+    names [String] = ["Priya", "Rob", "Emmy"]
 
     loop names |name, index| {
         io.line([: [index]: [name]])

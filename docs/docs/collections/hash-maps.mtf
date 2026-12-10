@@ -4,10 +4,10 @@ Hash maps form insertion-ordered key/value groups.
 
 [codeblock, $code "moth":
     scores ~= ["Priya" = 10, "Rob" = 12]
-    empty_scores ~[[Char] = I32] = [=]
+    empty_scores ~[String = I32] = [=]
 ]
 
-A map type declares a key and value type, as in `["[[Char] = I32]"]`.
+A map type declares a key and value type, as in `["[String = I32]"]`.
 A direct `key = value` entry establishes the map kind. An equals sign inside
 a call, custom value or nested construction belongs to that inner expression.
 Every map head entry must supply a key and value. Evaluate each key, then its
@@ -28,7 +28,7 @@ See @../mon/#mon-format (MON format).
 
 Builtin maps accept the following key types.
 
-- `["[Char]"]` for text
+- `String` for text
 - `Bool`
 - `Char`
 - the fixed-width integers `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32` and `U64`
@@ -61,12 +61,13 @@ range, including values above `I64` maximum.
 The builtin map surface does not expose user-defined `HASHABLE`, custom
 hashers or custom comparers.
 
-Text keys compare and hash by character content. A quoted literal, a collection
-of characters and a completed text template can all identify the same entry.
+Text keys compare and hash by character content. `String` and `["[Char]"]`
+are the same key type. A quoted literal, a list of characters and a text
+template can all identify the same entry.
 
 [codeblock, $code "moth":
-    scores [[Char] = I32] = ["Hi" = 10]
-    letters = ['H', 'i']
+    scores [String = I32] = ["Hi" = 10]
+    letters [Char] = ['H', 'i']
     label = [:Hi]
 
     by_letters = scores.contains(letters)   -- true
@@ -214,7 +215,7 @@ A key and value can refer to the same text.
 
 [codeblock, $code "moth":
     text = [:large value]
-    values ~[[Char] = [Char]] = [=]
+    values ~[String = String] = [=]
 
     ~values.set(text, text)! -- final use of text
     removed = ~values.remove("large value")!

@@ -4,7 +4,7 @@ Calls supply arguments in parentheses.
 
 [codeblock, $code "moth":
     greet {
-        name [Char]
+        name String
     :
         io.line([: Hello, [name]!])
     }

@@ -2,7 +2,7 @@ A function with an explicit typed error path marks one return slot with `!`.
 
 [codeblock, $code "moth":
     parse_number {
-        text [Char] -> I32, Error!
+        text String -> I32, Error!
     :
         if text is "" {
             return! Error("Missing number", 200)
@@ -58,11 +58,11 @@ A function may declare only an error slot:
 
 [codeblock, $code "moth":
     Failure = (
-        message [Char],
+        message String,
     )
 
     fail {
-        message [Char] -> Failure!
+        message String -> Failure!
     :
         return! Failure(message)
     }

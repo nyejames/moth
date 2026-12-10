@@ -21,7 +21,7 @@ Scheduling is cooperative. A computation that never suspends can prevent other t
 ### Creating a channel
 
 [codeblock, $code "moth":
-    reader, writer Channel of [Char] = Channel()
+    reader, writer Channel of String = Channel()
 ]
 
 The annotation supplies the carried type to the constructor. Its two ordered results refer to one channel, reader first and writer second. `Channel of T` is a contextual construction contract, not a bidirectional value. The initializer is required. Direction is preserved through calls and type checking.
@@ -29,7 +29,7 @@ The annotation supplies the carried type to the constructor. Its two ordered res
 A channel is unbuffered by default. Use the same constructor for bounded buffering:
 
 [codeblock, $code "moth":
-    reader, writer Channel of [Char] = Channel(capacity = 32)
+    reader, writer Channel of String = Channel(capacity = 32)
 ]
 
 Capacity zero means rendezvous: a send completes when a receiver accepts it. Positive capacity bounds the number of queued messages. A full queue suspends a sender and an empty open queue suspends a receiver. Queued values are received in FIFO order. The capacity is a non-negative compile-time `I32`, following the count type used by collections and maps. Omitting it selects zero. Reject a negative, out-of-range or runtime-dependent capacity. Apply ordinary exact numeric receiving rules. An already typed `U32` needs an explicit valid conversion. Target and resource limits still apply. Allocation or resource exhaustion remains fatal, not a recoverable channel error.
@@ -132,7 +132,7 @@ Selection commits at most one operation. Readiness and commit form one scheduler
 
 [codeblock, $code "moth":
     produce {
-        writer ChannelWriter of [Char] -> Error!
+        writer ChannelWriter of String -> Error!
     :
         "Priya" >> writer
         "Rob" >> writer
@@ -141,7 +141,7 @@ Selection commits at most one operation. Readiness and commit form one scheduler
     run {
         -> Error!
     :
-        reader, writer Channel of [Char] = Channel()
+        reader, writer Channel of String = Channel()
         >> produce(writer)
         writer.close()
 

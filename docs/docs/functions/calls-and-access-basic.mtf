@@ -4,7 +4,7 @@ to right. A named argument identifies its parameter by name.
 
 [codeblock, $code "moth":
     describe {
-        subject [Char], prefix [Char] = "item" -> [Char]
+        subject String, prefix String = "item" -> String
     :
         return [:[prefix]: [subject]]
     }

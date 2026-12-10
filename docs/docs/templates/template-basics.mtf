@@ -7,24 +7,25 @@ A slot takes a contribution and composes it where the wrapper declares the slot.
     first = "Moth"
     second = "docs"
 
-    parts = [first, second]                 -- [[Char]]
-    page = [..first, ..second]              -- "Mothdocs"
-    message [Char] = [..first: [second]!]   -- "Moth docs!"
-    labels [[Char]] = [first:[second]]      -- ["Moth", "docs"]
+    parts = [first, second]                -- [String]
+    page = [..first, ..second]             -- String, "Mothdocs"
+    message String = [..first: [second]!]  -- "Moth docs!"
+    labels [String] = [first:[second]]     -- ["Moth", "docs"]
 ]
 
-Each ordinary head item adds one element. Prefix a collection with `..` to add
-its elements instead. Spread opens exactly one level. Spreading `parts`
-produces two texts. To join them, use the body to compose each text.
+`String` is an alias for `["[Char]"]`. Each item in `parts` adds a whole string.
+The two dots in `page` spread each string into its characters. Spread
+opens exactly one level. Spreading `parts` gives two strings again.
+To join a list of strings, let a loop contribute each one to a text body.
 
 [codeblock, $code "moth":
-    joined [Char] = [loop parts |part|:[part]]
+    joined String = [loop parts |part|:[part]]
 ]
 
-The colon starts a body. It leaves the head items alone. In `message`, the
-spread adds the characters of `first`. The body adds a space, the characters
-of `second` and an exclamation mark. In `labels`, each element is a complete
-text. Both `first` and `second` contribute one element each.
+The colon opens a body and leaves the head items alone. The body uses the
+element type of the result. In `message` it adds a space, the characters
+in `second` and an exclamation mark. In `labels` it adds `second` as
+one string.
 
 ### One expression per body child
 
@@ -81,7 +82,7 @@ The second collects two rows. The same distinction matters for an empty row.
     single [[I32]] = [:[]]     -- one empty row
     invalid [[I32]] = [:[:]]   -- an empty body supplies no row
     numbers [I32] = [:[1][:]]  -- an empty body supplies no integer
-    words [[Char]] = [:[""]]   -- one empty text
+    words [String] = [:[""]]   -- one empty text
 ]
 
 In `single`, the child `["[]"]` builds one empty collection of integers.
@@ -167,28 +168,32 @@ text yourself.
     numbers = [:[count]]             -- [I32], one number
     label = [:Count: [count]]        -- "Count: 42"
     caption = [:[count] items]       -- "42 items"
-    digits [Char] = [:[count]]       -- "42"
+    digits String = [:[count]]       -- "42"
+    chars [Char] = [:[count]]        -- "42", same type
     paragraph = [p:[count]]          -- the paragraph slot receives text
 
-    invalid [Char] = [count]         -- an I32 cannot fill a Char element
+    invalid String = [count]         -- an I32 cannot fill a Char element
     also_invalid = [count: items]    -- the body leaves head items alone
 ]
 
-A text value next to a number does not tell Moth how to combine them.
+The annotations on `digits` and `chars` give their bodies the same
+text context. Neither spelling formats an ordinary head item.
+
+A string next to a number cannot establish the element type on its own.
 Give the body a receiving type when the values disagree.
 
 [codeblock, $code "moth":
     name = "Priya"
     count I32 = 42
     ambiguous = [:[name][count]]       -- conflicting element types
-    badge [Char] = [:[name][count]]    -- "Priya42"
+    badge String = [:[name][count]]    -- "Priya42"
 ]
 
 For a Custom Type that implements `CASTABLE_TO_STRING`, convert the value
 explicitly before inserting it. The declaration supplies the cast target.
 
 [codeblock, $code "moth":
-    spelling [Char] = cast setting
+    spelling String = cast setting
     description = [:Port: [spelling]]
 ]
 
@@ -240,7 +245,7 @@ A direct top-level template contributes output only in `@entry.moth`.
 - a direct bare [$html:<code>&#91;$in name: ...&#93;</code>] insert routes to a builder-registered destination, and `$runtime` on a named insert is invalid
 - ordinary direct const fragments and runtime body fragments render into the page body
 - an assigned or returned construction retains its resolved type
-- a direct HTML fragment receives `["[Char]"]`. Emit a completed text value with `["[..page]"]`. The ordinary `["[page]"]` would build a collection of texts
+- a direct HTML fragment receives `String`. Emit a completed text value with `["[..page]"]`. The ordinary `["[page]"]` would build a collection of texts
 
 Only a direct root insert reaches builder routing. A nested or stored insert stays
 ordinary template composition. Runtime top-level named builder inserts are not

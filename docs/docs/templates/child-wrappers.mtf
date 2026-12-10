@@ -1,7 +1,7 @@
 `$before` and `$after` add a prefix and suffix around each direct child template.
 
 [codeblock, $code "moth":
-    list #[Char] = [$before [:<li>], $after [:</li>]:
+    list #String = [$before [:<li>], $after [:</li>]:
         <ul>
             [$slot]
         </ul>
@@ -30,7 +30,7 @@ constant wrapper may expose named slots for its enclosing application.
 
 [codeblock, $code "moth":
     row #= [$html:<tr style="[$slot row_style]">]
-    rows #[Char] = [$before row, $after [$html:</tr>]:[$slot]]
+    rows #String = [$before row, $after [$html:</tr>]:[$slot]]
 
     [rows:
         [$in row_style:background: red;]
@@ -46,7 +46,7 @@ An occurrence can own a default in the wrapper value. The default applies only
 when no contribution reaches that occurrence:
 
 [codeblock, $code "moth":
-    rows #[Char] = [$before [$html:<tr style="[$slot row_style = "background: white;"]">], $after [$html:</tr>]:[$slot]]
+    rows #String = [$before [$html:<tr style="[$slot row_style = "background: white;"]">], $after [$html:</tr>]:[$slot]]
 ]
 
 Only named slots may appear in a `$before` or `$after` value. An explicit

@@ -5,7 +5,7 @@ A `.md` file is plain Markdown content. It uses a separate plain-Markdown render
 A `.md` file is rendered to HTML at compile time and exposed as one generated constant:
 
 [codeblock, $code "moth":
-    content #[Char] = "<rendered html>"
+    content #String = "<rendered html>"
 ]
 
 The renderer is CommonMark-compatible with GFM extensions. It is not the Moth md renderer used by moth template files.

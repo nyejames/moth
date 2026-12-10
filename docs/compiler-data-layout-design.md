@@ -1285,9 +1285,12 @@ lives in `diagnostic_types/type_display_snapshot_builder.rs`. One formatter in
 `datatypes/display.rs` renders spellings for both the live and snapshot paths, so user-visible
 text stays identical.
 
-The store represents the user-visible spellings supplied by the semantic type
-owner. The accepted Custom Types cutover requires these shapes without changing
-the compact record or retaining complete semantic definitions for rendering:
+Both paths render a growable collection of `Char` as `String`, including
+nested forms such as `[String]` and `[String = I32]`. A fixed collection
+retains its capacity, as in `[64 Char]`. The formatter uses the collection
+shape and its element type. It needs no distinct text tag or alias record.
+
+The compact record stays the same size. The store captures the following shapes without retaining complete semantic definitions.
 
 - builtins
 - named and hidden nominal Custom Types, with useful declaration or literal-origin context

@@ -20,8 +20,8 @@ listed = sync_navigation(sidebar_id)!
     # @core/html
 
     `@core/html` provides compile-time layout and formatting helpers through a
-    source-backed Core package. Each helper remains an ordinary exported
-    constant that folds into a `["[Char]"]`, rather than a hidden HTML syntax layer.
+    source-backed Core package. Each helper is an exported constant.
+    Applying it to constant content produces a `String` at compile time.
     The package publishes through a directly contained `@package.moth`. The
     common builder surface registers it under every builder, including custom
     SDK builders, so it is never selected by builder configuration.

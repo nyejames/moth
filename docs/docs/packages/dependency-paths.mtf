@@ -4,7 +4,7 @@ Outside `@config.moth`, a dependency path has three distinct roles:
 
 - `@module symbol` in expression position is a qualified expression reference. It selects one symbol as an operand.
 - `@module symbol, other` in statement position is an ordinary dependency clause. It binds the selected names for later statements.
-- `@file.ext` is a file value. It evaluates to a `["[Char]"]`.
+- `@file.ext` is a file value. It evaluates to a `String`.
 
 The spelling and provider rules are shared, but the roles never convert into
 each other. A clause never becomes a file value, and a file value never exposes

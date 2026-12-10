@@ -5,7 +5,7 @@ A binding names a value.
     player_name = "Priya"
 ]
 
-Here `score` holds an `I32` and `player_name` holds a `["[Char]"]`. When you leave
+Here `score` holds an `I32` and `player_name` holds a `String`. When you leave
 the type off a numeric literal, Moth can use an exact type from elsewhere in
 the same function, for example from a parameter that receives the value.
 Without that information, a whole number defaults to `I32`. A number with
@@ -17,7 +17,7 @@ context:
 
 [codeblock, $code "moth":
     score I32 = 10
-    player_name [Char] = "Priya"
+    player_name String = "Priya"
 ]
 
 Bindings stay immutable unless you mark them as mutable. An immutable binding

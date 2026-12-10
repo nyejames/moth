@@ -27,7 +27,7 @@ The compiler uses the structure to
 An ordinary collection or map literal uses typed construction. Each ordinary
 head item contributes one element unless `..` spreads it one level. A colon
 adds a body without changing that rule. In the paragraph above, the body
-receives `["[Char]"]`, so the single child `["[greet(visitor)]"]` contributes
+receives `String`, so the single child `["[greet(visitor)]"]` contributes
 the characters of the greeting. To emit that text as a direct entry fragment
 on its own, use `["[..greet(visitor)]"]`.
 
@@ -123,7 +123,7 @@ For the greeting project, the ordinary `greet` call stays runtime even with a fi
 
 ## Source-kind adapters
 
-Moth template `.mtf` and Markdown `.md` files do not invent forever-parallel compilers. They adapt into ordinary synthetic `content #["[Char]"]` declarations.
+Moth gives each template (`.mtf`) and Markdown file (`.md`) a synthetic `content #String` declaration. The two formats then use the same type and constant rules.
 
 - `.mtf` builds a private constant whose initializer is a structurally built `$md` template over the original body tokens
 - `.md` reaches the same shape after preparation renders the raw Markdown to HTML, and that rendered HTML becomes the synthetic string-literal initializer

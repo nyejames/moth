@@ -36,14 +36,16 @@ The entry file's top-level runtime code becomes a dormant compiler-owned entry. 
 
 ### Page fragments
 
-The HTML body receives `["[Char]"]`. To emit completed text at the top level, spread its characters.
+The HTML body receives `String`. To emit completed text at the top level, spread its characters.
 
 [codeblock, $code "moth":
     page #= [:<h1>Moth</h1>]
     [..page]
 ]
 
-An ordinary `["[page]"]` would construct one element of a `["[[Char]]"]`. Inside a body the same spelling inserts `page` directly.
+In ordinary code, `["[page]"]` builds a `["[String]"]` containing one
+string. Inside a text body the same spelling inserts the characters of
+`page` directly.
 
 Two forms of direct top-level template in `@entry.moth` become page fragments.
 

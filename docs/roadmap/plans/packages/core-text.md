@@ -2,10 +2,11 @@
 
 ## Role and authority
 
-`@core/text` is the portable Core package for deterministic `[Char]` inspection, exact search and
+`@core/text` is the portable Core package for deterministic `String` inspection, exact search and
 non-mutating text transformation.
 
-Canonical source semantics belong in `docs/docs/packages/core/text/` and the canonical `[Char]`,
+`String` is the predefined alias of `[Char]`. Both spellings use the same package signatures and scalar indexing.
+Source semantics belong in `docs/docs/packages/core/text/` and the `String`,
 `Char`, Error and Option references. This living plan records implementation strategy, sequencing,
 performance knowledge, blockers and later extensions. Implementation code never becomes the semantic
 authority.
@@ -92,17 +93,17 @@ Add this bounded v1 expansion:
 | `find(text, substring)` | `I32?` | first matching scalar index or `none` |
 | `find_last(text, substring)` | `I32?` | last matching scalar index or `none` |
 | `count(text, substring)` | `I32` | number of non-overlapping exact matches |
-| `slice(text, start, end)` | `[Char], Error!` | scalar-indexed half-open range `[start, end)` |
-| `trim(text)` | `[Char]` | remove Moth whitespace from both ends |
-| `trim_start(text)` | `[Char]` | remove leading Moth whitespace |
-| `trim_end(text)` | `[Char]` | remove trailing Moth whitespace |
-| `replace_all(text, substring, replacement)` | `[Char]` | literal non-overlapping replacement |
+| `slice(text, start, end)` | `String, Error!` | scalar-indexed half-open range `[start, end)` |
+| `trim(text)` | `String` | remove Moth whitespace from both ends |
+| `trim_start(text)` | `String` | remove leading Moth whitespace |
+| `trim_end(text)` | `String` | remove trailing Moth whitespace |
+| `replace_all(text, substring, replacement)` | `String` | literal non-overlapping replacement |
 
 All positions use zero-based Unicode scalar indices, the same unit as `Char` and `length`. No public
 operation exposes a JavaScript UTF-16 code-unit index or a Rust UTF-8 byte index.
 
 All text parameters use shared access. `slice`, trim functions and `replace_all`
-return fresh `[Char]` values. Keep the package transformations non-mutating.
+return fresh `String` values. Keep the package transformations non-mutating.
 Ordinary mutable character collections retain their collection operations.
 Check that `length(text)` and `text.length()` agree, including after a write
 and with non-BMP scalars. Both require observable characters.
@@ -147,7 +148,7 @@ Rules:
 - `char_at` returns `TextIndexOutOfBounds` for `index < 0` or `index >= length(text)`
 - `slice` returns `TextIndexOutOfBounds` for a negative bound or a bound greater than `length(text)`
 - `slice` returns `TextInvalidSliceRange` when `start > end`
-- a valid empty slice returns an empty `[Char]`
+- a valid empty slice returns an empty `String`
 
 JavaScript uses the existing `__moth_error_result` carrier and `BuiltinErrorCode` message/code owner.
 Do not build a Text-specific result envelope. Rust semantic helpers should represent these failures
@@ -392,7 +393,7 @@ engine-specific branches from one microbenchmark.
 
 - One scalar position unit keeps `length`, `Char`, indexing, search and slicing coherent.
 - Exact operations never normalize, case-fold or apply locale rules implicitly.
-- Text transformations return new `[Char]` values and do not add substring mutation.
+- Text transformations return new `String` values and do not add substring mutation.
 - `__moth_string_value` remains the single JS content materialisation boundary for slices and runtime templates.
 - Runtime representation details stay private to each backend.
 - Optional Core package logic stays out of the always-emitted general JS text runtime.
@@ -405,7 +406,7 @@ recorded in the capsule is the one accepted exception, and it added no API.
 
 ### Phase 0 - refresh owners and freeze contracts
 
-- [ ] Re-read canonical `[Char]`, Char, Error, Option and package references from current `main`.
+- [ ] Re-read canonical `String`, Char, Error, Option and package references from current `main`.
 - [ ] Audit the delivered `ExternalConstEvalOp`, Text Rust evaluator and final result-slot owners.
 - [ ] Audit final fallible external-call, optional-return and JS helper ABI shapes.
 - [ ] Re-run focused JS implementation benchmarks and retain only material conclusions.
@@ -494,9 +495,9 @@ are listed under Known gaps and next extensions. Runtime HTML-Wasm calls remain 
 ### Operations on collections of strings
 
 Accepted future operations include `split`, `join` and `lines`. Ordinary
-`[Char]` iteration belongs to collections.
+`String` iteration belongs to collections.
 
-These operations need stable `[[Char]]` binding signatures or a final source-backed implementation route.
+These operations need stable `[String]` binding signatures or a final source-backed implementation route.
 Do not expose opaque JS arrays, hidden iterator handles or temporary callback APIs.
 
 ### Fallible constant evaluation

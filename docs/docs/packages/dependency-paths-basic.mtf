@@ -2,7 +2,7 @@ Dependencies make names visible. A source dependency path resolves from the bind
 
 - `@card render_card` at the start of a statement is a dependency clause. It binds `render_card`.
 - `@settings site_name` inside an expression reads one value without binding it.
-- `@docs/intro.mtf` is a file value that produces a `["[Char]"]`.
+- `@docs/intro.mtf` is a file value that produces a `String`.
 
 ### Module-root-relative paths
 

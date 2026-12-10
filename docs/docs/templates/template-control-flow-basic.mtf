@@ -12,7 +12,7 @@ Set it to `false` and the result reads `Build complete.`. To include a value
 only when an option contains it, use an option capture.
 
 [codeblock, $code "moth":
-    maybe_name [Char]? = "Priya"
+    maybe_name String? = "Priya"
     message = [:Welcome[if maybe_name is |name|:, [name]]!]
 ]
 
@@ -24,7 +24,7 @@ the greeting. The outer template collects the results in order.
 
 [codeblock, $code "moth":
     greetings {
-        names [[Char]] -> [[Char]]
+        names [String] -> [String]
     :
         return [loop names |name|:
             [:Hello, [name]!]

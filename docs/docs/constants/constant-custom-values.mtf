@@ -4,7 +4,7 @@ aggregate family.
 
 [codeblock, $code "moth":
     Defaults = (
-        title [Char],
+        title String,
         year I32,
     )
 

@@ -16,7 +16,7 @@ Every operation still has one observable Moth contract. A backend chooses how to
 
 ### Console helpers
 
-Console helpers write string content to the host's output surface. Each helper takes one `["[Char]"]` value and returns nothing.
+Console helpers write string content to the host's output surface. Each helper takes one `String` value and returns nothing.
 
 [table:
     [th:
@@ -52,7 +52,7 @@ Console helpers write string content to the host's output surface. Each helper t
 
 Hosts preserve the content and order of every call. A stream-oriented host such as a terminal can realise `print` and `line` as an ordinary write and a write followed by a newline. A record-oriented host such as a browser console shows each call as its own entry, so `print` and `line` look the same there. Moth doesn't buffer output to join `print` calls or render a newline the host doesn't show.
 
-Console helpers accept `["[Char]"]`. Their parameter supplies the text context
+Console helpers accept `String`. Their parameter supplies the text context
 for a template body. Use `["io.line([:[count]])"]` to format a number. The
 ordinary head in `["io.line([count])"]` would require a `Char` element.
 
@@ -139,31 +139,31 @@ Keyboard helpers track down, pressed, released and last-transition states.
 
     [td:
         [: `key_down(input, key)`]
-        [: `Input, ["[Char]"] -> Bool`]
+        [: `Input, String -> Bool`]
         [: shared]
     ]
 
     [td:
         [: `key_pressed(input, key)`]
-        [: `Input, ["[Char]"] -> Bool`]
+        [: `Input, String -> Bool`]
         [: shared]
     ]
 
     [td:
         [: `key_released(input, key)`]
-        [: `Input, ["[Char]"] -> Bool`]
+        [: `Input, String -> Bool`]
         [: shared]
     ]
 
     [td:
         [: `last_key_pressed(input)`]
-        [: `Input -> ["[Char]"]?`]
+        [: `Input -> String?`]
         [: shared]
     ]
 
     [td:
         [: `last_key_released(input)`]
-        [: `Input -> ["[Char]"]?`]
+        [: `Input -> String?`]
         [: shared]
     ]
 ]
@@ -185,19 +185,19 @@ Pointer helpers track button state and position.
 
     [td:
         [: `pointer_down(input, button)`]
-        [: `Input, ["[Char]"] -> Bool`]
+        [: `Input, String -> Bool`]
         [: shared]
     ]
 
     [td:
         [: `pointer_pressed(input, button)`]
-        [: `Input, ["[Char]"] -> Bool`]
+        [: `Input, String -> Bool`]
         [: shared]
     ]
 
     [td:
         [: `pointer_released(input, button)`]
-        [: `Input, ["[Char]"] -> Bool`]
+        [: `Input, String -> Bool`]
         [: shared]
     ]
 
@@ -215,13 +215,13 @@ Pointer helpers track button state and position.
 
     [td:
         [: `last_pointer_pressed(input)`]
-        [: `Input -> ["[Char]"]?`]
+        [: `Input -> String?`]
         [: shared]
     ]
 
     [td:
         [: `last_pointer_released(input)`]
-        [: `Input -> ["[Char]"]?`]
+        [: `Input -> String?`]
         [: shared]
     ]
 ]
@@ -241,7 +241,7 @@ Teardown is explicit. Host garbage collection doesn't define when a handle stops
 ### Setting the title
 
 `io.set_title(text)` takes one ordinary shared
-`["[Char]"]`, returns no source-visible value and has no recoverable error channel.
+`String`, returns no source-visible value and has no recoverable error channel.
 
 [codeblock, $code "moth":
     [$in title:Initial title]

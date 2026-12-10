@@ -3,8 +3,8 @@
 `none` is the only special absent value.
 
 [codeblock, $code "moth":
-    name [Char]? = none
-    fallback [Char]? = "guest"
+    name String? = none
+    fallback String? = "guest"
 ]
 
 ### Contextual wrapping
@@ -122,7 +122,7 @@ not from the function that formed it.
 
 [codeblock, $code "moth":
     get_display_name {
-        id [Char] -> [Char]?
+        id String -> String?
     :
         user = find_user(id)?
         return user.name

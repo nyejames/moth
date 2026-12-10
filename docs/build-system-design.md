@@ -113,7 +113,7 @@ One `project` record constant supplies project identity/settings. The `project` 
 
 Only predefined fields are accepted. `@project` publishes the predefined metadata values, not build-control fields such as `package_libraries` or the diagnostic limits. Arbitrary metadata, misspellings and `metadata = ...` are errors. Reusable project constants belong in ordinary source/support packages, not an open config record.
 
-Project discovery and compiler-control fields are fixed-only. Reject `$config` dependence in `name`, `package_libraries`, `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb`, `max_errors_per_module` and `max_errors_per_project`, including through helpers. An equal folded literal does not erase input provenance. An ordinary project's optional `[Char]` version may depend on inputs and need not follow ObVer. Exact external installations have the stricter identity contract below.
+Project discovery and compiler-control fields are fixed-only. Reject `$config` dependence in `name`, `package_libraries`, `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb`, `max_errors_per_module` and `max_errors_per_project`, including through helpers. An equal folded literal does not erase input provenance. An ordinary project's optional `String` version may depend on inputs and need not follow ObVer. Exact external installations have the stricter identity contract below.
 
 There is no `entry_root`: the selected directory is both the build root and the top of the discoverable source tree. The loop limit uses one compiler-owned default and resource-bound validator, independently of source literal ranges and numeric type selection.
 
@@ -121,7 +121,7 @@ There is no `entry_root`: the selected directory is both the build root and the 
 
 `$config` takes no operand and modifies exactly one following explicitly typed top-level compile-time `#` binding. Its name is the input name, its type is the contract and its initialiser is the fallback. Only a marked binding may omit an initialiser. It follows ordinary [source-directive attachment and stacking](docs/directives/directives.mtf), with the binding on a later line and each directive validating its own eligible target.
 
-The domain is `[Char]`, `Bool`, `Char`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`, `F16`, `F32`, `F64` and one optional layer around any of these types. `Byte`, `Dec`, aliases, inferred types, other collections and records are excluded. Runtime/mutable bindings, parameters, fields, locals and multi-bind targets are ineligible. Ordinary constants still require initialisers. The build API can carry text as `PrimitiveBuildValue::String`. Publish it to Moth with the canonical `[Char]` identity.
+The domain is `String`, `Bool`, `Char`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`, `F16`, `F32`, `F64` and one optional layer around any of these types. Both `String` and `[Char]` specify the same text contract, including under `?`. The predefined alias is available at bootstrap and in selected source without a dependency. `Byte`, `Dec`, user-defined aliases, inferred types, other collections and records are excluded. Runtime/mutable bindings, parameters, fields, locals and multi-bind targets are ineligible. Ordinary constants still require initialisers. The build API can carry text as `PrimitiveBuildValue::String`. Publish it as a single Moth text type. Matching and semantic fingerprints use the resolved type, independent of spelling.
 
 A non-optional binding without an initialiser requires an input. A fallback supplies the missing value otherwise. An optional binding without an initialiser and one with `= none` share the same normalised absence default. A present optional fallback stays present.
 
@@ -143,16 +143,16 @@ Project fields and ordinary helper constants neither supply nor block same-named
 Repeated `--input name=value` arguments are split and classified before contracts are known; numeric values are not materialised yet:
 
 1. Split at the first `=` and retain later `=` characters. Require a lower_snake_case name.
-2. Recognise exact lowercase Bool, a complete signed whole-number literal, a complete decimal/exponent literal, a quoted Char or quoted `[Char]` text, in that order. Retain the original numeric spelling and whole/decimal-exponent category.
-3. Treat other text, including empty text after `=`, as `[Char]`.
+2. Recognise exact lowercase Bool, a complete signed whole-number literal, a complete decimal/exponent literal, a quoted Char or quoted `String` text, in that order. Retain the original numeric spelling and whole/decimal-exponent category.
+3. Treat other text, including empty text after `=`, as `String`.
 
 A quote-starting value must be a complete valid quoted literal. Report a malformed quoted value before applying any text fallback. Shared `moth-lexical` validates numeric grammar; once a concrete contract is known, it materialises directly to that exact destination with range/finite checks and no `i32`/`f64` intermediary.
 
-Bare `none` is `[Char]` text. Optional absence comes from omission/default resolution. A concrete typed `T` satisfies only a matching `T?` as present, with no numeric coercion or width conversion. In particular, `I32` does not satisfy `F64`; a retained whole-number CLI spelling may nevertheless materialise directly as `F64` when that exact input contract receives it.
+Bare `none` is `String` text. Optional absence comes from omission/default resolution. A concrete typed `T` satisfies only a matching `T?` as present, with no numeric coercion or width conversion. In particular, `I32` does not satisfy `F64`; a retained whole-number CLI spelling may nevertheless materialise directly as `F64` when that exact input contract receives it.
 
 For an input contract of type `U64`, `count=4_294_967_296` materialises from its spelling directly as `U64`. A contract of type `F32` can receive whole spelling `ratio=1` directly as `F32`; `count=1.0` remains a decimal/exponent spelling and is rejected by an integer receiver even though its mathematical value is integral.
 
-Use explicit quotes to force `[Char]` for ambiguous values.
+Use explicit quotes to force `String` for ambiguous values.
 
 ```bash
 moth build . --input 'label="true"'
@@ -199,15 +199,15 @@ An authored HTML directory config may contain the named `html` record. An empty 
 
 The canonical project-config reference owns the field set and defaults. Shared record validation fills defaults once. The typed HTML settings owner checks domains such as URL style, origin path, non-empty language/present favicon and output-root containment/profile conflicts.
 
-Settings consume permitted folded values without declaring inputs implicitly. An untracked favicon URL may be folded `[Char]` text. Tracked resource paths belong in direct root builder slots because config has no source graph.
+Settings consume permitted folded values without declaring inputs implicitly. An untracked favicon URL may be folded `String` text. Tracked resource paths belong in direct root builder slots because config has no source graph.
 
 Project settings and builder slot values have distinct shapes. Their explicit document fallback rules do not create a generic cross-scope inheritance or merge system. Multi-builder configuration requires structural selection rather than silently ignoring inactive records.
 
 ### Builder slots and entry roots
 
-HTML document metadata is not a root directive. The active builder registers a read-only set of named destinations. A bare direct top-level `[$in name: ...]` in `@entry.moth` is const-required and contributes to one registered destination. The compiler validates the name, folds its structural `[Char]` and records the destination, authored span and runtime insertion index in the existing fragment handoff. Other bare direct `[...]` templates must likewise fold into static body fragments. Only a parameterless source `$runtime` directive on the preceding line makes a direct template a runtime body fragment, even when foldable. It uses ordinary source-directive attachment and cannot annotate a named builder `$in` contribution. The removed direct `#[...]` and `~[...]` spellings have no aliases. The builder does not interpret source annotations or know their compiler-owned documentation identity. Nested or aliased inserts remain ordinary template composition.
+HTML document metadata is not a root directive. The active builder registers a read-only set of named destinations. A bare direct top-level `[$in name: ...]` in `@entry.moth` is const-required and contributes to one registered destination. The compiler validates the name, folds its structural `String` and records the destination, authored span and runtime insertion index in the existing fragment handoff. Other bare direct `[...]` templates must likewise fold into static body fragments. Only a parameterless source `$runtime` directive on the preceding line makes a direct template a runtime body fragment, even when foldable. It uses ordinary source-directive attachment and cannot annotate a named builder `$in` contribution. The removed direct `#[...]` and `~[...]` spellings have no aliases. The builder does not interpret source annotations or know their compiler-owned documentation identity. Nested or aliased inserts remain ordinary template composition.
 
-The HTML body and registered destinations require `[Char]`. Emit a completed text value as `[..page]`. An ordinary `[page]` builds `[[Char]]` and `[42]` supplies an integer where a character is required. Use `[:[42]]` to format it in a text body. The receiver cannot concatenate head values or stringify them. A package-defined node needs an explicit rendering call returning `[Char]`. A nested slot never receives the root destination implicitly, including inside a plain scope. The `.mtf` adapter fixes its output as `[Char]` independently of the importer.
+The HTML body and registered destinations require `String`. Emit a completed text value as `[..page]`. An ordinary `[page]` builds `[String]` and `[42]` supplies an integer where a character is required. Use `[:[42]]` to format it in a text body. The receiver cannot concatenate head values or stringify them. A package-defined node needs an explicit rendering call returning `String`. A nested slot never receives the root destination implicitly, including inside a plain scope. The `.mtf` adapter fixes its output as `String` independently of the importer.
 
 The HTML builder interprets `title`, `description`, `lang`, `favicon`, `body_style`, `stylesheets` and `head`; the default body destination stays on the ordinary fragment lane. Scalar contributions concatenate in source order, and an explicit empty value counts as supplied. An absent title falls back through the route and then the project name with the configured prefix and postfix. An absent description emits no element, while absent language, favicon and body style use builder settings. Title text and attribute values are escaped. Each `stylesheets` contribution must identify exactly one tracked CSS origin, and the builder keeps the first contribution for each stable origin. Complete `head` contributions deduplicate after URL rendering and are inserted after built-in head content. Direct top-level templates annotated with source `$runtime` contribute only to the body; runtime named builder slots remain unsupported.
 
@@ -466,7 +466,7 @@ Canonical package identity stays separate from a local alias. Aliases affect bin
 
 An exact top-level declaration in `@config.moth` names one external Moth-source package, its complete ObVer build and an optional replacement root alias. It declares the whole package for later resolution, not a symbol or namespace for config evaluation. Use the [canonical dependency-path reference](docs/packages/dependency-paths.mtf) for syntax and the [ObVer reference](docs/packages/obver.mtf) for version rules. The name is one valid project identifier and one directory component. Core, Builder and ProjectLocal packages are not selected this way. Check repeated canonical names, reserved roots and duplicate aliases in authored order. Source clauses bind declared direct roots without version qualifiers. They cannot reach transitive packages or private files. A public route stays a view of the selected facade.
 
-Validate `project.package_libraries` after config folding and before discovery. The omitted field means `<project root>/packages` only. A folded `[[Char]]` value replaces that default. An explicit empty collection disables lookup: diagnose the declarations at their authored sites without probing installations or falling back to the default. Libraries stay below the project root lexically and canonically. Reject absolute and parent paths, escapes, equal or overlapping roots and overlap with owned output. Neither `package_folders` nor implicit `/lib` discovery is supported.
+Validate `project.package_libraries` after config folding and before discovery. The omitted field means `<project root>/packages` only. A folded `[String]` value replaces that default. An explicit empty collection disables lookup: diagnose the declarations at their authored sites without probing installations or falling back to the default. Libraries stay below the project root lexically and canonically. Reject absolute and parent paths, escapes, equal or overlapping roots and overlap with owned output. Neither `package_folders` nor implicit `/lib` discovery is supported.
 
 For each declaration, probe `library/name/canonical-build` in every validated library. The resolver needs permission to list the immediate parent of each found entry whose exact stored spelling is checked, including required root files and relevant symlink targets. A successful named lookup alone does not prove spelling. Failure to list is an operational filesystem error, not a missing build. Names seen during spelling verification are not resolver candidates. No broader discovery, latest-version choice, compatibility fallback or root precedence applies. Two exact matches are ambiguous even when their contents match. Add a local-module hint only if the ordinary index already knows that name, never by scanning for one or on disabled lookup.
 
@@ -574,7 +574,7 @@ Callers own input IO and supply complete text or values plus a prepared exact sc
 
 A `.mon` file is literal data, not a compilable Moth source kind or semantic provider. It may be referenced as an ordinary resource under the explicit-extension resource rules. Parsing MON never discovers dependencies from its strings.
 
-Reader and writer share the literal format and compatibility policy. The schema determines whether a collection uses bracket notation or quoted text. In particular, a `[Char]` field or key always uses quoted text, including the empty value.
+Reader and writer share the literal format and compatibility policy. The schema determines whether a collection uses bracket notation or quoted text. In particular, a `String` field or key always uses quoted text, including the empty value.
 
 A static MON builder consumes the standalone codec and emits compile-time-known assets through ordinary resource planning, output records and manifest ownership. It needs no separate parser, resource registry or output writer.
 
@@ -642,7 +642,7 @@ For each selected entry, the builder plans:
 
 The builder slot plan interprets the registered named fragments once. It produces scalar metadata, deduplicated stylesheet `href` values in first-origin order and deduplicated complete `head` HTML. The JavaScript and HTML-Wasm document paths consume the same plan, so metadata, link order and body output stay equivalent.
 
-This is generated runtime behaviour, not execution during semantic compilation. Plain JavaScript and mixed output share one ordinary fragment insertion contract. HTML entry fragments produce `[Char]` values and retain structural resource/site-root pieces until their normal output context resolves them. Event registration, delivery and teardown belong to the consuming library or runtime.
+This is generated runtime behaviour, not execution during semantic compilation. Plain JavaScript and mixed output share one ordinary fragment insertion contract. HTML entry fragments produce `String` values and retain structural resource/site-root pieces until their normal output context resolves them. Event registration, delivery and teardown belong to the consuming library or runtime.
 
 The generated caller branches on the entry's typed outcome. Only success publishes that invocation's runtime fragments. Failure leaves static HTML in place and does not undo earlier explicit IO. Release output shows a fixed safe notice, never application `Error` markup. Development presentation stays local to the failing invocation and does not fail the completed compilation or other entries.
 
@@ -876,7 +876,7 @@ A URL context is the artefact whose resolution rules observe the string, not nec
 
 A reachable use without an assignable context is rejected before lowering. URL rendering uses the validated output path, computes a lexical relative path from the context artefact's parent, uses `/`, percent-encodes UTF-8 segments and prefixes same/descendant paths with `./`. Parent-relative `../` remains valid in output URLs. Project HTML origin is never prepended.
 
-Functions constructing structural `[Char]` values at runtime may therefore lower differently by entry context. Their normalised URL maps participate in physical variant identity, not canonical HIR, public type identity or source legality. Static fragments use the same placement authority.
+Functions constructing structural `String` values at runtime may therefore lower differently by entry context. Their normalised URL maps participate in physical variant identity, not canonical HIR, public type identity or source legality. Static fragments use the same placement authority.
 
 ### Conflicts and content IO
 

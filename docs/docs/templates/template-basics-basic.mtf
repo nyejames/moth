@@ -6,8 +6,9 @@ Inside the body, put a value in brackets where you want its text to appear.
     greeting = [:Hello, [name]!]
 ]
 
-The outer brackets build a string of type `["[Char]"]`. The inner brackets read `name` from the
-surrounding scope, so `greeting` contains `Hello, Priya!`.
+The outer brackets build a `String`, Moth's name for a collection of
+characters. The inner brackets insert the characters of `name`, so
+`greeting` contains `Hello, Priya!`.
 
 In ordinary code, `["[name]"]` builds a collection containing one text.
 Inside a body, the same brackets insert the text. To join texts without
@@ -15,8 +16,8 @@ writing a body, spread each one.
 
 [codeblock, $code "moth":
     first = "Hello, "
-    parts = [first, name]             -- two texts
-    joined = [..first, ..name]        -- "Hello, Priya"
+    parts [String] = [first, name]    -- two strings
+    joined String = [..first, ..name] -- "Hello, Priya"
 ]
 
 The part before the colon is the head. Put a formatter there when the text

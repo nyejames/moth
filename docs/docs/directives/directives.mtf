@@ -26,7 +26,7 @@ Source directives attach to one following construct:
 
     $doc [: Parses input text.]
     parse_text {
-        source [Char] -> [Char]
+        source String -> String
     :
         $todo [: Add Unicode escapes.]
         return source
@@ -45,14 +45,14 @@ instead:
 
     $export @forms
     button #{
-        label [Char] -> [Char]
+        label String -> String
     :
         return label
     }
 
     $export @forms/validation
     validate {
-        value [Char] -> [Char]
+        value String -> String
     :
         return value
     }
@@ -81,7 +81,7 @@ so two `$export` directives on the same target fail as a duplicate
 
 [codeblock, $code "moth":
     $config
-    api_url #[Char] = "https://example.com"
+    api_url #String = "https://example.com"
 ]
 
 Its name is the input key, its type is the contract and its initializer is
@@ -89,14 +89,14 @@ the fallback. Only a marked input can omit its initializer. See
 @../project-structure/#build-inputs (Build configuration values).
 
 `$doc value` documents a declaration, including an eligible local declaration.
-Its operand must evaluate at compile time to a `["[Char]"]`. The compiler attaches
+Its operand must evaluate at compile time to a `String`. The compiler attaches
 the resolved text to the declaration's semantic identity as documentation
 metadata. It does not publish a template fragment or emit runtime work.
 `$doc` does not format its argument automatically. Use [$html:<code>$doc &#91;$md: ...&#93;</code>]
 for Markdown or [$html:<code>$doc &#91;: ...&#93;</code>] for ordinary template content.
 
 `$todo value` annotates a declaration or a complete executable statement,
-including a branch, loop or return. It also requires a compile-time `["[Char]"]`
+including a branch, loop or return. It also requires a compile-time `String`
 operand. Moth checks it without emitting a diagnostic for the note itself.
 It produces no page content or runtime work.
 
@@ -154,7 +154,7 @@ invalid. The ordinary word `region` remains an identifier.
 [codeblock, $code "moth":
     $region scratch
     loop posts |post| {
-        html [Char] into scratch = render_post(post)
+        html String into scratch = render_post(post)
         use(html)
     }
 ]
@@ -181,7 +181,7 @@ separated by whitespace. Commas are not used:
 [codeblock, $code "moth":
     $doc [: Returns a greeting.] $todo [: Consider localisation.]
     greeting {
-        -> [Char]
+        -> String
     :
         return "Hello"
     }

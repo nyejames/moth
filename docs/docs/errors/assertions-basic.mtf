@@ -5,7 +5,7 @@ Use `assert` for a condition that must already be true.
     assert(index < items.length(), "index must be in bounds")
 ]
 
-The optional message has type `["[Char]"]?`. It can be a local string,
+The optional message has type `String?`. It can be a local string,
 a template or an infallible call that returns text. Moth checks the message
 even when the condition is always true. It evaluates the message only when
 the condition is false.

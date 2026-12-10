@@ -10,7 +10,7 @@ A declaration targets the declared region with the `into` keyword:
     $region request
     {
         parsed ParsedPost into request = parse_post(post)
-        html [Char] into request = render_post(parsed)
+        html String into request = render_post(parsed)
     }
 ]
 
@@ -44,7 +44,7 @@ alive as required by any references retained in the selected body.
 [codeblock, $code "moth":
     $region scratch
     loop posts |post| {
-        html [Char] into scratch = render_post(post)
+        html String into scratch = render_post(post)
         use(html)
     }
 ]
@@ -62,7 +62,7 @@ body. Those runtime bodies can contain an annotated plain scope:
     amount I32 = cast text catch |err| {
         $region scratch
         {
-            message [Char] into scratch = [: Invalid input: [err.message]]
+            message String into scratch = [: Invalid input: [err.message]]
             io.warn(message)
             then 0
         }
@@ -133,7 +133,7 @@ Write `into region_name` after the access marker or type and before `=`.
     parsed into scratch = parse_post(post)
     parsed ParsedPost into scratch = parse_post(post)
     rows ~[Row] into scratch = []
-    maybe_name [Char]? into scratch = find_name(id)?
+    maybe_name String? into scratch = find_name(id)?
 ]
 
 Prefer:
@@ -169,7 +169,7 @@ Ordinary declarations without `into` retain normal lexical visibility.
     $region request
     {
         {
-            label [Char] into request = [: retained in request]
+            label String into request = [: retained in request]
         }
 
         io.line(label)
@@ -199,7 +199,7 @@ Nested declared regions are valid.
         $region scratch
         {
             parsed ParsedPost into scratch = parse_post(post)
-            html [Char] into request = render_post(parsed, settings)
+            html String into request = render_post(parsed, settings)
         }
 
         use(html)

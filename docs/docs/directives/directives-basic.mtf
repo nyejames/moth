@@ -20,7 +20,7 @@ In this example `"en"` supplies the fallback value.
 
 [codeblock, $code "moth":
     $config
-    language #[Char] = "en"
+    language #String = "en"
 ]
 
 `$todo` takes a compile-time string, like `$doc`. Use it to annotate a
@@ -51,7 +51,7 @@ allocations one lifetime:
 [codeblock, $code "moth":
     $region scratch
     loop posts |post| {
-        html [Char] into scratch = render_post(post)
+        html String into scratch = render_post(post)
         use(html)
     }
 ]

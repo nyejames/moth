@@ -2,7 +2,7 @@ A source function forms a named top-level declaration.
 
 [codeblock, $code "moth":
     greet {
-        name [Char]
+        name String
     :
         io.line([: Hello, [name]])
     }
@@ -194,7 +194,7 @@ contract:
 
 [codeblock, $code "moth":
     fatal {
-        message [Char] -> !
+        message String -> !
     :
         assert(false, message)
     }
@@ -214,7 +214,7 @@ or a reserved keyword. It cannot mix with ordinary return slots:
 [codeblock, $code "moth":
     -- Invalid: Never mixed with a success slot
     bad {
-        -> [Char], !
+        -> String, !
     :
     }
 
@@ -226,7 +226,7 @@ or a reserved keyword. It cannot mix with ordinary return slots:
 
     -- Invalid: Never followed by another slot
     bad {
-        -> !, [Char]
+        -> !, String
     :
     }
 

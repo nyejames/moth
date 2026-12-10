@@ -16,7 +16,7 @@ A literal pattern must be compatible with the scrutinee type.
     }
 ]
 
-One statically typed match can't mix unrelated `I32`, `["[Char]"]` and `Bool`
+One statically typed match can't mix unrelated `I32`, `String` and `Bool`
 literal patterns.
 
 ### Custom Type variants

@@ -29,7 +29,7 @@ listed = sync_navigation(sidebar_id)!
     ## From a list of names to a page
 
     [codeblock, $code "moth":
-        names [[Char]] = ["Priya", "Rob"]
+        names [String] = ["Priya", "Rob"]
 
         $runtime
         [$html, loop names |name|:
@@ -37,10 +37,10 @@ listed = sync_navigation(sidebar_id)!
         ]
     ]
 
-    The first pair of brackets builds a list. Each name is itself a
-    collection of characters. The loop builds one piece of text, with
-    a paragraph for each name. Inside the body, `["[name]"]` contributes
-    the characters of that name.
+    `["[String]"]` is a list of strings. Each `String` is itself a
+    collection of characters, also written `["[Char]"]`. The loop builds
+    one page, with a paragraph for each name. Inside the body,
+    `["[name]"]` contributes the characters of that name.
 
     At the top level, templates are constant by default. `$runtime` asks
     the page to produce this fragment at startup. You can mix both kinds

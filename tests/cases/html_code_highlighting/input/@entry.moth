@@ -126,8 +126,8 @@
         io = "plain variable"
         error_message #= Error("failed")
         return! value
-        String = (text [Char])
-        casted_text [Char] = cast 'x'
+        string String = ['H', 'i']
+        casted_text String = cast 'x'
 
         -- final placement, decimal scales and error markers
         parsed ParsedPost into scratch = parse_post(post)!

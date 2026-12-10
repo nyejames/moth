@@ -1,7 +1,7 @@
 A growable collection can gain and lose items.
 
 [codeblock, $code "moth":
-    names ~[[Char]] = []
+    names ~[String] = []
 
     ~names.push("Priya")
 ]
@@ -14,7 +14,7 @@ fixed-size collection is the one that can be full.
 An immutable collection can still be read:
 
 [codeblock, $code "moth":
-    names [[Char]] = ["Priya", "Rob"]
+    names [String] = ["Priya", "Rob"]
 
     first = names.get(0) catch {
         then "guest"

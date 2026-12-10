@@ -39,8 +39,8 @@ list_item #= [$html:<li>[$slot]</li>]
 
 Task = (
     id I32,
-    title [Char],
-    assignee [Char]? = none,
+    title String,
+    assignee String? = none,
     options = (
         budget I32 = default_budget,
         urgent Bool = false,
@@ -48,16 +48,16 @@ Task = (
 :
     Queued,
     Active = (spent I32 = 0),
-    Blocked = (reason [Char]),
+    Blocked = (reason String),
     Done = (spent I32),
 )
 
 SUMMARY = {
-    summary {This -> [Char]},
+    summary {This -> String},
 }
 
 summary {
-    this Task -> [Char]
+    this Task -> String
 :
     state_text = if this {
         case Queued:
@@ -88,7 +88,7 @@ summary {
 Task must SUMMARY
 
 summaries type Item is SUMMARY {
-    items [Item] -> [[Char]]
+    items [Item] -> [String]
 :
     return [loop items |item|:
         [item.summary()]
@@ -109,7 +109,7 @@ logged_minutes {
 }
 
 record_time {
-    this ~Task, raw [Char] -> Error!
+    this ~Task, raw String -> Error!
 :
     amount I32 = cast raw
     if amount <= 0 {
@@ -126,11 +126,11 @@ record_time {
 
 apply_time_entries {
     task ~Task,
-    entries [[Char]],
-    -> I32, [[Char]], Error!
+    entries [String],
+    -> I32, [String], Error!
 :
     accepted ~= 0
-    problems ~[[Char]] = []
+    problems ~[String] = []
 
     loop entries |raw, index| {
         ~task.record_time(raw) catch |err| {
@@ -144,9 +144,9 @@ apply_time_entries {
 }
 
 totals_by_assignee {
-    items [Task] -> [[Char] = I32], Error!
+    items [Task] -> [String = I32], Error!
 :
-    totals ~[[Char] = I32] = [=]
+    totals ~[String = I32] = [=]
     loop items |item| {
         person = if item.assignee is |assigned| then assigned else "unassigned"
         previous = totals.get(person) catch then 0
@@ -157,29 +157,29 @@ totals_by_assignee {
 }
 
 Presenter = (
-    format {line [Char], marker [Char] = "* " -> [Char]},
+    format {line String, marker String = "* " -> String},
 )
 
 make_presenter {
-    format_line {line [Char], marker [Char] -> [Char]} into return,
+    format_line {line String, marker String -> String} into return,
     -> Presenter
 :
     return Presenter(format_line)
 }
 
 render_report {
-    heading [Char],
+    heading String,
     items [Task],
     presenter Presenter,
     accepted I32,
-    problems [[Char]],
+    problems [String],
     show_problems Bool,
-    -> [Char], Error!
+    -> String, Error!
 :
     $region scratch
     {
-        lines [[Char]] into scratch = summaries(items)
-        totals [[Char] = I32] into scratch = totals_by_assignee(items)!
+        lines [String] into scratch = summaries(items)
+        totals [String = I32] into scratch = totals_by_assignee(items)!
         priya_minutes = totals.get("Priya") catch then 0
 
         return [$html:
@@ -214,7 +214,7 @@ current_task ~= Task::Active(
 )
 before = copy current_task
 
-raw_minutes [[Char]] = ["15", "bad", "20", "-5"]
+raw_minutes [String] = ["15", "bad", "20", "-5"]
 accepted_count, issue_lines = apply_time_entries(~current_task, raw_minutes)!
 
 waiting_task = Task::Queued(2, "Review the parser", assignee = "Rob")
@@ -281,9 +281,9 @@ The report contains these rows, apart from HTML layout:
   that error and continues its enclosing loop. Successful earlier updates
   stay committed.
 - **Static traits and generic code.** `summaries` requires only `SUMMARY` and
-  returns a typed sequence. Each iteration contributes one text value to
-  `[[Char]]`. Inside the report body, the same text composes character by
-  character. The direct entry fragment uses `[..page]` to spread the page
+  returns `[String]`. Each iteration adds one summary to the list. Inside
+  the report body, each `String` contributes its characters because its
+  type is `[Char]`. The direct entry fragment uses `[..page]` to spread the page
   once. An ordinary `[page]` would instead store one whole page in a list.
 - **Retained contextual callbacks.** `into return` permits the receiving
   function to store its callback in the returned presenter. The literal binds

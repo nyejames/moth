@@ -42,13 +42,13 @@ The foreign implementation's own identifier keeps its host-language spelling.
     retry_count = 3
 
     load_profile {
-        user_id [Char] -> [Char]
+        user_id String -> String
     :
         return "profile"
     }
 
     UserProfile = (
-        display_name [Char],
+        display_name String,
     )
 ]
 
@@ -103,10 +103,13 @@ as `dec01` and `dec257`. `DecBox` remains an ordinary name.
 Only `Dec` and `Dec0` through `Dec256` name decimal types. A name can
 therefore be reserved without naming a valid type.
 
-`String`, `Int`, `Uint`, `Float` and `Number` are ordinary user names.
-Use `["[Char]"]` for text. A declaration named `String` follows the same
-lookup rules as any other type or alias. MON permits these names as labels
-and qualifiers. See @../mon/#mon-format (MON format).
+Moth predefines `String` as a transparent alias for `["[Char]"]`.
+A declaration, alias or import cannot shadow that name. The spelling
+is case-sensitive. You can name a value `string` or `_string`.
+
+MON has no Moth type bindings. It permits `String`, `string` and `_string`
+as labels and qualifiers. `Int`, `Uint`, `Float` and `Number` are ordinary
+user names in both languages. See @../mon/#mon-format (MON format).
 
 ### Configuration names
 
@@ -122,7 +125,7 @@ and leading-underscore variants. This also applies to MON names.
 
 [codeblock, $code "moth":
     Import = (
-        source [Char],
+        source String,
     )
 ]
 

@@ -2,10 +2,10 @@ You can teach `cast` how to convert a Custom Type you declare. For
 example, a label can supply its text whenever a cast asks for a string.
 
 [codeblock, $code "moth":
-    Label = (text [Char])
+    Label = (text String)
 
     to_string {
-        this Label -> [Char]
+        this Label -> String
     :
         return this.text
     }
@@ -13,7 +13,7 @@ example, a label can supply its text whenever a cast asks for a string.
     Label must CASTABLE_TO_STRING
 
     label = Label("Settings")
-    caption [Char] = cast label
+    caption String = cast label
 ]
 
 The annotation on `caption` sets the target. The method supplies the text

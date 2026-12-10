@@ -10,8 +10,8 @@ returns completed values. It cannot return an unresolved insert or an open
 wrapper.
 
 [codeblock, $code "moth":
-    sections #[[Char]] = ["Introduction", "Reference"]
-    navigation #[[Char]] = [..sections, "Examples"]
+    sections #[String] = ["Introduction", "Reference"]
+    navigation #[String] = [..sections, "Examples"]
 ]
 
 [codeblock, $code "moth":
@@ -22,7 +22,7 @@ wrapper.
     ]
 ]
 
-This creates a compile-time `["[Char]"]` value. A template assigned to a binding or
+This creates a compile-time `String` value. A template assigned to a binding or
 returned from a function remains a value and does not become a page fragment by itself.
 
 ### Direct top-level const fragments
@@ -40,7 +40,7 @@ The file makes its directory entry-eligible, so metadata-only pages remain valid
     ]
 ]
 
-An HTML entry expects `["[Char]"]`. To emit the completed heading above, write
+An HTML entry expects `String`. To emit the completed heading above, write
 `["[..heading]"]`. A numeric insert inside a text body formats as text. An
 ordinary head item still contributes one element, so it must be a `Char`.
 
@@ -172,7 +172,7 @@ Runtime template control flow remains owned by @../templates/#template-control-f
 
 ### MON data boundary
 
-A completed text template has type `["[Char]"]`. MON encodes it as quoted
+A completed text template has type `String`. MON encodes it as quoted
 text once all its characters are known. Resolve any resource anchors before
 encoding. An unevaluated template cannot be serialised. The same rules apply
 to runtime and compile-time values. See @../mon/#mon-format (MON format).

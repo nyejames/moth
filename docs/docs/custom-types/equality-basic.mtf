@@ -13,7 +13,7 @@ its possible fields support equality.
 compare their selected tag and active payload.
 
 Every possible field matters when deciding whether equality is available.
-Text fields of type `["[Char]"]` compare by character content. Any other
+Text fields of type `String` compare by character content. Any other
 collection, a map or a callback disables equality for the whole type, even
 in an inactive variant. Pattern matching still works.
 

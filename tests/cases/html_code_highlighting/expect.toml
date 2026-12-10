@@ -33,7 +33,7 @@ must_contain = [
     "<span class='moth-code-delimiter'>[</span><span class='moth-code-operator'>..</span>label",
     "<span class='moth-code-type'>ChannelWriter</span> <span class='moth-code-keyword'>of</span> <span class='moth-code-delimiter'>[</span><span class='moth-code-type'>Char</span>",
     "<span class='moth-code-keyword'>select</span> <span class='moth-code-delimiter'>{</span>",
-    "<span class='moth-code-nominal'>String</span> <span class='moth-code-operator'>=</span>",
+    "string <span class='moth-code-type'>String</span> <span class='moth-code-operator'>=</span>",
     "<span class='moth-code-operator'>&gt;&gt;</span> writer",
     "<span class='moth-code-keyword'>return</span><span class='moth-code-error'>!</span> value",
     "<span class='moth-code-keyword'>cast</span>",

@@ -5,7 +5,7 @@ between pipes.
     Status = (:
         Ready,
         Failed = (
-            message [Char] = "unknown error",
+            message String = "unknown error",
             code I32 = 0,
         ),
     )

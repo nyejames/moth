@@ -92,7 +92,7 @@ fields requires them even when defaults supply every value.
         retry_count I32 = 0,
     :
         Ready,
-        Failed = (message [Char] = "unknown error"),
+        Failed = (message String = "unknown error"),
     )
 
     north = Direction::North

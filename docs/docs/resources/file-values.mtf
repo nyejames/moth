@@ -1,4 +1,4 @@
-A file path written in expression position evaluates to a `["[Char]"]`. There is no `Path` type. The file kind decides how that string is built, and the compiler keeps enough structure inside it to write correct links later.
+A file path written in expression position evaluates to a `String`. There is no `Path` type. The file kind decides how that string is built, and the compiler keeps enough structure inside it to write correct links later.
 
 An explicit extension makes the path a file value. The same `@` spelling without an extension names a dependency provider. A path followed by one symbol in expression position is a qualified reference, not a file value:
 
@@ -23,11 +23,11 @@ The qualified reference selects one declaration and produces its ordinary value.
 - any other accepted file evaluates to a resource-bearing string
 - a `.moth` path has no file value at all
 
-Every accepted file value above has language type `["[Char]"]`. Nothing exposes a file object, a filesystem handle or an output path to the program.
+Every accepted file value above has language type `String`. Nothing exposes a file object, a filesystem handle or an output path to the program.
 
 ### Builder slot metadata uses ordinary resource values
 
-A direct root builder slot can receive a resource-bearing `["[Char]"]`, such as a
+A direct root builder slot can receive a resource-bearing `String`, such as a
 favicon:
 
 [codeblock, $code "moth":
@@ -75,13 +75,13 @@ Source text is never exposed as a string. A source kind may be a file value only
 
 ### Resource strings are ordinary strings
 
-A resource file value is a normal `["[Char]"]`, so ordinary string rules apply.
+A resource file value is a normal `String`, so ordinary string rules apply.
 
 [codeblock, $code "moth":
     logo = @assets/logo.svg
 
     logo_for {
-        name [Char] -> [Char]
+        name String -> String
     :
         if name is "main" {
             return @assets/main.svg
@@ -90,7 +90,7 @@ A resource file value is a normal `["[Char]"]`, so ordinary string rules apply.
         }
     }
 
-    logos [[Char]] = [ @assets/main.svg, @assets/fallback.svg ]
+    logos [String] = [ @assets/main.svg, @assets/fallback.svg ]
 ]
 
 It may be mutable, a parameter, a return, an optional, a collection element, a map value, an exported constant or a runtime value. Nothing is rejected merely because a string names a resource.
@@ -111,14 +111,15 @@ relative links.
 unknown. Composition, export and spread preserve each resource anchor.
 
 [codeblock, $code "moth":
-    icons #= [@assets/main.svg, @assets/fallback.svg]
-    logo #= @assets/main.svg
-    link #= [..logo, .."?size=2"]
+    icons #[String] = [@assets/main.svg, @assets/fallback.svg]
+    logo #String = @assets/main.svg
+    link #String = [..logo, .."?size=2"]
 ]
 
-`icons` has two elements. Counting them requires no URL. Counting the
-characters of `link` needs the rendered URL, so a required compile-time
-observation of that length fails while placement is unresolved.
+`icons.length()` is 2. It counts strings, so neither URL needs to be
+known. `link.length()` counts characters. It needs the rendered URL, so
+a required compile-time call fails while placement is unresolved. Writing
+`["[Char]"]` instead of `String` preserves the same resource and length rules.
 
 The consequences are:
 
@@ -165,7 +166,7 @@ A file value obeys filesystem ownership, so it cannot reach into a child module'
     intro #= @docs/intro.mtf
 ]
 
-A consumer binds those as ordinary exported `["[Char]"]` constants. Aliases and re-exports preserve the resource behind the string, so the link still renders correctly from the consumer's own pages.
+A consumer binds those as ordinary exported `String` constants. Aliases and re-exports preserve the resource behind the string, so the link still renders correctly from the consumer's own pages.
 
 ### Moth templates and Markdown
 

@@ -39,9 +39,9 @@ names and emitted helper names cannot drift.
 | Keyboard | `input.key_down`, `input.key_pressed`, `input.key_released`, `input.last_key_pressed`, `input.last_key_released` | shared `Input` plus `String` key `-> Bool`, or `Input -> String?` |
 | Pointer | `input.pointer_down`, `input.pointer_pressed`, `input.pointer_released`, `input.pointer_x`, `input.pointer_y`, `input.last_pointer_pressed`, `input.last_pointer_released` | shared `Input` plus `String` button `-> Bool`, `Input -> F64` or `Input -> String?` |
 
-The table records Alpha signatures. At the syntax cutover, use `[Char]` for
-source text and `[Char]?` for optional text. Preserve the `StringContent`
-binding identity and check that the console accepts text but rejects other
+Keep the `String` and `String?` source signatures at cutover. Resolve
+`String` to `[Char]` and preserve the `StringContent` binding identity.
+Check that the console accepts either text spelling but rejects other
 collections and unformatted values.
 
 The delivered exact numeric cutover gives pointer coordinates F64 contracts.

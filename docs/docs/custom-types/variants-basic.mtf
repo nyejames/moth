@@ -18,10 +18,10 @@ Common fields belong to every variant:
 
 [codeblock, $code "moth":
     Request = (
-        url [Char],
+        url String,
     :
         Pending,
-        Complete = (response [Char]),
+        Complete = (response String),
     )
 
     pending = Request::Pending("/status")

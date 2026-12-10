@@ -4,14 +4,14 @@ Use square brackets for an ordered collection. Each item adds one element.
     scores = [10, 20, 30]
     first = "Build"
     second = " log"
-    parts = [first, second]
-    title = [..first, ..second]
+    parts [String] = [first, second]
+    title String = [..first, ..second]
     empty ~[I32] = []
 ]
 
-`parts` holds two texts. A string is a collection of characters, so spreading
-each text with `..` adds its characters to `title`. The result is `"Build log"`.
-Spreading `parts` itself would give two texts again.
+`String` is another name for `["[Char]"]`. Each item in `parts` is a whole
+string. Spreading `first` and `second` adds their characters to `title`,
+giving `"Build log"`. Spreading `parts` itself would give two strings again.
 
 An empty collection needs type information. Here the annotation tells Moth
 that `empty` will hold integers. Read or update an element with `get` and

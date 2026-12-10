@@ -67,7 +67,7 @@ MON can read heterogeneous literal kinds and record shapes before validation.
 The schema enforces the collection element type.
 
 Maps preserve insertion order. The supported Moth map-key families are
-`["[Char]"]`, `Bool`, `Char`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`
+`String`, `Bool`, `Char`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`
 and `Byte`, with each width retaining its own range and comparison. Bare names
 are references, not key shorthand, and are invalid as
 MON map keys. The schema checks the declared key and value types. Map entries
@@ -115,8 +115,7 @@ does not restrict quoted text or text map keys.
 
 ### Strings and characters
 
-Use double quotes for Moth text (`["[Char]"]`) and single quotes for one
-`Char`. A character decodes as exactly one Unicode scalar value. MON preserves
+Use double quotes for Moth text and single quotes for one `Char`. A character decodes as exactly one Unicode scalar value. MON preserves
 text without Unicode normalisation or line-ending conversion. An unescaped
 newline or CRLF inside a string stays byte-for-byte content.
 
@@ -133,8 +132,11 @@ newline or CRLF inside a string stays byte-for-byte content.
 In Moth source, `"Hi"`, `["['H', 'i']"]` and `["[:Hi]"]` can all produce
 the same text. A producer writes that value as `"Hi"` in MON, including in a
 map key. A text schema rejects a character list, even an empty list.
-The fields `words`, `no_words` and `one_blank` all have type `["[[Char]]"]`.
+The fields `words`, `no_words` and `one_blank` all have type `["[String]"]`.
 They contain two texts, no texts and one empty text respectively.
+
+A Moth field declared as `String` or `["[Char]"]` always uses the same
+quoted representation. This also applies to defaults and map keys.
 
 A standalone schema can explicitly request a sequence of character
 literals. This is a distinct data format from quoted text. A reader follows

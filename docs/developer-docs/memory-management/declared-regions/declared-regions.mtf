@@ -117,7 +117,7 @@ Use scalar IDs, indexes or keys to model cycles in source data.
     $region request
     {
         parsed ParsedPost into request = parse_post(post)
-        html [Char] into request = render_post(parsed)
+        html String into request = render_post(parsed)
     }
 ]
 
@@ -171,7 +171,7 @@ iteration to survive into the next.
 [codeblock, $code "moth":
     $region scratch
     loop posts |post| {
-        html [Char] into scratch = render_post(post)
+        html String into scratch = render_post(post)
         use(html)
     }
 ]
@@ -202,7 +202,7 @@ not produce its own warning, and warning selection adds no reachability pass.
 [codeblock, $code "moth":
     $region scratch
     if ready {
-        message [Char] into scratch = render_message()
+        message String into scratch = render_message()
         io.line(message)
     else:
         io.line("Waiting")
@@ -235,7 +235,7 @@ guarantee of source-level unwinding. See @../../../docs/async (Channels) and
     parsed into scratch = parse_post(post)
     parsed ParsedPost into scratch = parse_post(post)
     rows ~[Row] into scratch = []
-    maybe_name [Char]? into scratch = find_name(id)?
+    maybe_name String? into scratch = find_name(id)?
 ]
 
 `into region_name` appears after access or type syntax and before `=`.
@@ -287,7 +287,7 @@ Valid nested placement:
         $region scratch
         {
             parsed ParsedPost into scratch = parse_post(post)
-            html [Char] into request = render_post(parsed)
+            html String into request = render_post(parsed)
         }
 
         use(html)
@@ -300,7 +300,7 @@ Plain scopes are also transparent to ancestor placement:
     $region request
     {
         {
-            html [Char] into request = render_post(post)
+            html String into request = render_post(post)
         }
 
         use(html)
@@ -316,7 +316,7 @@ Invalid branch placement:
     $region request
     {
         if condition {
-            html [Char] into request = render_post() -- invalid in V1
+            html String into request = render_post() -- invalid in V1
         }
 
         use(html)
@@ -328,7 +328,7 @@ Conditional replacement:
 [codeblock, $code "moth":
     $region request
     {
-        html [Char] into request = if condition {
+        html String into request = if condition {
             then render_post()
         else:
             then render_fallback()
@@ -342,7 +342,7 @@ Invalid loop placement:
     $region request
     {
         loop posts |post| {
-            html [Char] into request = render_post(post) -- invalid repeated declaration
+            html String into request = render_post(post) -- invalid repeated declaration
         }
     }
 ]
@@ -375,7 +375,7 @@ Nested declared regions are valid.
         $region scratch
         {
             parsed ParsedPost into scratch = parse_post(post)
-            html [Char] into request = render_post(parsed, settings)
+            html String into request = render_post(parsed, settings)
         }
 
         use(html)
@@ -465,8 +465,8 @@ Backend GC representation does not legalise these cases.
     {
         $region scratch
         {
-            label [Char] into scratch = [: temporary]
-            saved [Char] into request = copy label
+            label String into scratch = [: temporary]
+            saved String into request = copy label
         }
 
         use(saved)
@@ -481,7 +481,7 @@ An interior alias rooted in declared-region-owned storage cannot escape its decl
 
 [codeblock, $code "moth":
     load_name {
-        id [Char] -> [Char], Error!
+        id String -> String, Error!
     :
         $region scratch
         {

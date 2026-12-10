@@ -4,7 +4,7 @@ For example:
 
 [codeblock, $code "moth":
     $config
-    api_url #[Char]
+    api_url #String
 ]
 
 Only a marked `$config` input can omit an initializer: a required non-optional input
@@ -13,8 +13,8 @@ then reports a missing-input error, while an optional input resolves to absence.
 [codeblock, $code "moth":
     site_name #= "Moth"
     major_version #I32 = 1
-    names #[[Char]] = ["Priya", "Rob"]
-    maybe_name #[Char]? = none
+    names #[String] = ["Priya", "Rob"]
+    maybe_name #String? = none
 ]
 
 ### Declaration forms

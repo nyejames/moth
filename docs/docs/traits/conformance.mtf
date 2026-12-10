@@ -4,11 +4,11 @@ A conformance declaration states that a type implements one or more traits. Matc
 
 [codeblock, $code "moth":
     Label = (
-        text [Char],
+        text String,
     )
 
     display {
-        this Label -> [Char]
+        this Label -> String
     :
         return this.text
     }
@@ -69,11 +69,11 @@ A generic type declared in the same file may declare conformance. The trait requ
     )
 
     DISPLAY_TEXT = {
-        display {This -> [Char]},
+        display {This -> String},
     }
 
     display type A {
-        this Box of A -> [Char]
+        this Box of A -> String
     :
         return [: box]
     }

@@ -105,7 +105,7 @@ Known inline declarations can supply immediate generic evidence:
 ]
 
 The declaration relates `payload.value` to `T`, so the supplied string solves
-`T` as `["[Char]"]`. The literal constructs the declared hidden child type. This
+`T` as `String`. The literal constructs the declared hidden child type. This
 uses known structure rather than inferring a shape from another value or
 inspecting a function body. A same-shaped anonymous value from a distinct const origin
 does not convert to that child type.
@@ -128,12 +128,15 @@ See @../custom-types/#construction-and-fields (Construction and fields).
     :
         return [..left, ..right]
     }
+
+    parts = pair("Moth", "docs")     -- [String]
+    title = join("Moth", "docs")     -- "Mothdocs"
 ]
 
-`pair` returns two elements. If `T` is `["[Char]"]`, those elements are two
-strings. `join` spreads each input once. If the inputs are strings, `T` is
-`Char` and the result is one string. Specialisation preserves the meaning
-of each head item.
+`pair` takes two elements, so `T` is `String`. Its result contains two
+strings. `join` takes two collections. Since `String` is `["[Char]"]`,
+`T` is `Char` and the result is one string. The arguments supply all the
+type information in both calls.
 
 ### Never generic calls
 
@@ -171,7 +174,7 @@ Generic functions may return optional or fallible values when the concrete envel
         return! err
     }
 
-    maybe_name [Char]? = wrap_optional("Priya")
+    maybe_name String? = wrap_optional("Priya")
 
     value = always_fail(7, Error("bad")) catch |err| then 0
 ]

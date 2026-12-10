@@ -1,9 +1,14 @@
-A string is a collection of characters. Write its type as `["[Char]"]` and use
-double quotes for text.
+Use `String` for text and `Char` for one character. A string is a
+collection of characters. These two values are equal.
 
 [codeblock, $code "moth":
-    greeting = "Hello"
+    greeting String = "Hi"
+    letters [Char] = ['H', 'i']
+    same = greeting is letters    -- true
 ]
+
+`String` is a built-in alias for `["[Char]"]`. Both names mean the same
+type. Use double quotes for a string and single quotes for a character.
 
 Write each literal backslash as a pair of backslashes inside double quotes.
 
@@ -11,23 +16,14 @@ Write each literal backslash as a pair of backslashes inside double quotes.
     windows_path = "C:\\docs\\site"
 ]
 
-Use single quotes for one Unicode scalar value:
+Each `Char` holds one Unicode scalar value. Some symbols you see on
+screen use more than one scalar, so they need a string.
 
-[codeblock, $code "moth":
-    seedling = '🦋'
-]
-
-`Char` follows scalar values rather than UTF-16 code units. A user-perceived
-character made from more than one scalar value needs a `["[Char]"]`.
-
-Use a template when text needs values or a larger structure:
+Insert an expression in a template body to include its value in the text.
 
 [codeblock, $code "moth":
     name = "Priya"
-
-    greeting = [:
-        Hello, [name]
-    ]
+    welcome = [:Hello, [name]!]   -- "Hello, Priya!"
 ]
 
 ### Joining strings
@@ -38,9 +34,9 @@ each one with `..` so it contributes its characters.
 [codeblock, $code "moth":
     first = "Hello, "
     second = "world"
-    parts = [first, second]         -- two strings
-    message = [..first, ..second]   -- "Hello, world"
-    greeting = [:[first][second]!]  -- "Hello, world!"
+    parts [String] = [first, second]     -- two strings
+    message String = [..first, ..second] -- "Hello, world"
+    greeting = [:[first][second]!]       -- "Hello, world!"
 ]
 
 In a text body, insert each string directly. The body already collects

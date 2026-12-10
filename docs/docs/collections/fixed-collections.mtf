@@ -4,7 +4,7 @@
     values [3 I32] = [10, 20]
 
     capacity #I32 = 4
-    scratch ~[capacity [Char]] = []
+    scratch ~[capacity String] = []
 ]
 
 ### Type identity
@@ -44,7 +44,7 @@ Name the calculation first:
 [codeblock, $code "moth":
     base #I32 = 4
     larger_capacity #I32 = base + 2
-    values ~[larger_capacity [Char]] = []
+    values ~[larger_capacity String] = []
 ]
 
 ### Proving a construction fits
@@ -85,16 +85,18 @@ escapes. A newline escape occupies one position.
     name [16 Char] = "Priya"
     greeting [24 Char] = [:Hello, [name]!]
     code [4 Char] = "MOTH"
-    text [Char] = [..code]
+    text String = [..code]
 
     too_long [4 Char] = "Hello"  -- five characters
-    invalid [Char] = code        -- different collection types
+    invalid String = code        -- different collection types
 ]
 
 The greeting fits even at the maximum name length. The prefix contributes
 seven characters, the name at most sixteen and the suffix one. The actual
 result contains thirteen characters. Spread builds a new growable text
-from the four elements in `code`.
+from the four elements in `code`. `String` names the growable collection
+`["[Char]"]`. A fixed `["[4 Char]"]` has its own type, even when full.
+A `["[4 String]"]` holds up to four whole strings.
 
 An existing growable text with no proven maximum cannot fill a fixed
 buffer in one construction. Use checked insertion when the length is

@@ -213,7 +213,7 @@ Consider a map whose key and value point to the same allocation family:
 
 [codeblock, $code "moth":
     text = [:large value]
-    values ~[[Char] = [Char]] = [=]
+    values ~[String = String] = [=]
 
     ~values.set(text, text)! -- final use of text
     removed = ~values.remove("large value")!

@@ -34,11 +34,11 @@ its receiver:
 [codeblock, $code "moth":
     Status = (:
         Ready,
-        Failed = (message [Char]),
+        Failed = (message String),
     )
 
     describe {
-        this Status -> [Char]
+        this Status -> String
     :
         return if this {
             case Ready:

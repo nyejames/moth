@@ -3,11 +3,11 @@ Captures name declared common or payload fields, in any order.
 
 [codeblock, $code "moth":
     Request = (
-        url [Char],
+        url String,
     :
         Pending,
-        Complete = (response [Char]),
-        Failed = (reason [Char], code I32 = 0),
+        Complete = (response String),
+        Failed = (reason String, code I32 = 0),
     )
 
     request = Request::Failed("/status", "offline", 503)

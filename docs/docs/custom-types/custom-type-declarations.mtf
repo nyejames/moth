@@ -4,15 +4,15 @@ A variant can add fields that exist only while that variant is selected.
 
 [codeblock, $code "moth":
     Request = (
-        url [Char],
+        url String,
         retries I32 = 0,
     :
         Pending,
         Complete = (
-            response [Char],
+            response String,
         ),
         Failed = (
-            reason [Char],
+            reason String,
             code I32 = 0,
         ),
     )
@@ -64,7 +64,7 @@ default:
 
 [codeblock, $code "moth":
     Player = (
-        name [Char],
+        name String,
         score I32 = 0,
     )
 ]
@@ -73,7 +73,7 @@ An inline anonymous field declares its own complete Custom Type:
 
 [codeblock, $code "moth":
     Window = (
-        title [Char],
+        title String,
         bounds = (
             width I32,
             height I32,
@@ -92,7 +92,7 @@ A callback field declares a head-only braced signature:
 
 [codeblock, $code "moth":
     Editor = (
-        on_message {text [Char]},
+        on_message {text String},
     )
 ]
 

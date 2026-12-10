@@ -73,7 +73,7 @@ Bind individual symbols or the whole namespace:
 
     [td:
         [: `get_canvas`]
-        [: `id ["[Char]"]`]
+        [: `id String`]
         [: `CanvasElement, Error!`]
         [: shared]
     ]
@@ -87,21 +87,21 @@ Bind individual symbols or the whole namespace:
 
     [td:
         [: `get_image`]
-        [: `id ["[Char]"]`]
+        [: `id String`]
         [: `CanvasImage, Error!`]
         [: shared]
     ]
 
     [td:
         [: `create_image`]
-        [: `src ["[Char]"]`]
+        [: `src String`]
         [: `CanvasImage`]
         [: shared]
     ]
 
     [td:
         [: `create_image_with_size`]
-        [: `src ["[Char]"], width I32, height I32`]
+        [: `src String, width I32, height I32`]
         [: `CanvasImage`]
         [: shared]
     ]
@@ -165,21 +165,21 @@ Bind individual symbols or the whole namespace:
     [td:
         [: `to_data_url`]
         [: `canvas CanvasElement`]
-        [: `["[Char]"], Error!`]
+        [: `String, Error!`]
         [: shared]
     ]
 
     [td:
         [: `to_data_url_type`]
-        [: `canvas CanvasElement, mime_type ["[Char]"]`]
-        [: `["[Char]"], Error!`]
+        [: `canvas CanvasElement, mime_type String`]
+        [: `String, Error!`]
         [: shared]
     ]
 
     [td:
         [: `to_data_url_quality`]
-        [: `canvas CanvasElement, mime_type ["[Char]"], quality F64`]
-        [: `["[Char]"], Error!`]
+        [: `canvas CanvasElement, mime_type String, quality F64`]
+        [: `String, Error!`]
         [: shared]
     ]
 ]
@@ -313,14 +313,14 @@ Bind individual symbols or the whole namespace:
 
     [td:
         [: `set_fill_style`]
-        [: `ctx ~Canvas2d, color ["[Char]"]`]
+        [: `ctx ~Canvas2d, color String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_stroke_style`]
-        [: `ctx ~Canvas2d, color ["[Char]"]`]
+        [: `ctx ~Canvas2d, color String`]
         [: void]
         [: mutable]
     ]
@@ -373,7 +373,7 @@ Bind individual symbols or the whole namespace:
 
     [td:
         [: `set_global_composite_operation`]
-        [: `ctx ~Canvas2d, operation ["[Char]"]`]
+        [: `ctx ~Canvas2d, operation String`]
         [: void]
         [: mutable]
     ]
@@ -398,14 +398,14 @@ Bind individual symbols or the whole namespace:
 
     [td:
         [: `set_line_cap`]
-        [: `ctx ~Canvas2d, line_cap ["[Char]"]`]
+        [: `ctx ~Canvas2d, line_cap String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_line_join`]
-        [: `ctx ~Canvas2d, line_join ["[Char]"]`]
+        [: `ctx ~Canvas2d, line_join String`]
         [: void]
         [: mutable]
     ]
@@ -451,77 +451,77 @@ Bind individual symbols or the whole namespace:
 
     [td:
         [: `set_font`]
-        [: `ctx ~Canvas2d, font ["[Char]"]`]
+        [: `ctx ~Canvas2d, font String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_text_align`]
-        [: `ctx ~Canvas2d, align ["[Char]"]`]
+        [: `ctx ~Canvas2d, align String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_text_baseline`]
-        [: `ctx ~Canvas2d, baseline ["[Char]"]`]
+        [: `ctx ~Canvas2d, baseline String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_direction`]
-        [: `ctx ~Canvas2d, direction ["[Char]"]`]
+        [: `ctx ~Canvas2d, direction String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_letter_spacing`]
-        [: `ctx ~Canvas2d, spacing ["[Char]"]`]
+        [: `ctx ~Canvas2d, spacing String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_word_spacing`]
-        [: `ctx ~Canvas2d, spacing ["[Char]"]`]
+        [: `ctx ~Canvas2d, spacing String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_font_kerning`]
-        [: `ctx ~Canvas2d, kerning ["[Char]"]`]
+        [: `ctx ~Canvas2d, kerning String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_font_stretch`]
-        [: `ctx ~Canvas2d, stretch ["[Char]"]`]
+        [: `ctx ~Canvas2d, stretch String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_font_variant_caps`]
-        [: `ctx ~Canvas2d, caps ["[Char]"]`]
+        [: `ctx ~Canvas2d, caps String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_text_rendering`]
-        [: `ctx ~Canvas2d, rendering ["[Char]"]`]
+        [: `ctx ~Canvas2d, rendering String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_lang`]
-        [: `ctx ~Canvas2d, lang ["[Char]"]`]
+        [: `ctx ~Canvas2d, lang String`]
         [: void]
         [: mutable]
     ]
@@ -546,21 +546,21 @@ Bind individual symbols or the whole namespace:
 
     [td:
         [: `set_image_smoothing_quality`]
-        [: `ctx ~Canvas2d, quality ["[Char]"]`]
+        [: `ctx ~Canvas2d, quality String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_filter`]
-        [: `ctx ~Canvas2d, filter ["[Char]"]`]
+        [: `ctx ~Canvas2d, filter String`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `set_shadow_color`]
-        [: `ctx ~Canvas2d, color ["[Char]"]`]
+        [: `ctx ~Canvas2d, color String`]
         [: void]
         [: mutable]
     ]
@@ -807,35 +807,35 @@ Bind individual symbols or the whole namespace:
 
     [td:
         [: `fill_text`]
-        [: `ctx ~Canvas2d, text ["[Char]"], x F64, y F64`]
+        [: `ctx ~Canvas2d, text String, x F64, y F64`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `fill_text_max_width`]
-        [: `ctx ~Canvas2d, text ["[Char]"], x F64, y F64, max_width F64`]
+        [: `ctx ~Canvas2d, text String, x F64, y F64, max_width F64`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `stroke_text`]
-        [: `ctx ~Canvas2d, text ["[Char]"], x F64, y F64`]
+        [: `ctx ~Canvas2d, text String, x F64, y F64`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `stroke_text_max_width`]
-        [: `ctx ~Canvas2d, text ["[Char]"], x F64, y F64, max_width F64`]
+        [: `ctx ~Canvas2d, text String, x F64, y F64, max_width F64`]
         [: void]
         [: mutable]
     ]
 
     [td:
         [: `measure_text`]
-        [: `ctx Canvas2d, text ["[Char]"]`]
+        [: `ctx Canvas2d, text String`]
         [: `CanvasTextMetrics`]
         [: shared]
     ]
@@ -934,7 +934,7 @@ Bind individual symbols or the whole namespace:
 
     [td:
         [: `add_color_stop`]
-        [: `gradient ~CanvasGradient, offset F64, color ["[Char]"]`]
+        [: `gradient ~CanvasGradient, offset F64, color String`]
         [: `Error!`]
         [: mutable]
     ]
@@ -952,14 +952,14 @@ Bind individual symbols or the whole namespace:
 
     [td:
         [: `create_pattern`]
-        [: `ctx Canvas2d, image CanvasImage, repetition ["[Char]"]`]
+        [: `ctx Canvas2d, image CanvasImage, repetition String`]
         [: `CanvasPattern, Error!`]
         [: shared]
     ]
 
     [td:
         [: `create_canvas_pattern`]
-        [: `ctx Canvas2d, canvas CanvasElement, repetition ["[Char]"]`]
+        [: `ctx Canvas2d, canvas CanvasElement, repetition String`]
         [: `CanvasPattern, Error!`]
         [: shared]
     ]

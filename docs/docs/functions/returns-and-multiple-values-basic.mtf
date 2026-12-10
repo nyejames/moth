@@ -12,7 +12,7 @@ A function can return more than one success value:
 
 [codeblock, $code "moth":
     pair {
-        -> [Char], I32
+        -> String, I32
     :
         return "Priya", 2
     }

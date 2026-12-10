@@ -10,12 +10,12 @@ rejects reachable calls.
 Every getter reads the browser on each call. These are synchronous snapshots,
 not cached build values or subscriptions.
 
-- `url {-> ["[Char]"]}`: full browser address
-- `path {-> ["[Char]"]}`: location pathname
-- `origin {-> ["[Char]"]}`: location origin
-- `query {-> ["[Char]"]}`: location search, including `?` when present
-- `fragment {-> ["[Char]"]}`: location hash, including `#` when present
-- `title {-> ["[Char]"]}`: document title
+- `url {-> String}`: full browser address
+- `path {-> String}`: location pathname
+- `origin {-> String}`: location origin
+- `query {-> String}`: location search, including `?` when present
+- `fragment {-> String}`: location hash, including `#` when present
+- `title {-> String}`: document title
 - `viewport_width {-> I32}`: viewport width in CSS pixels
 - `viewport_height {-> I32}`: viewport height in CSS pixels
 - `pixel_ratio {-> F64}`: device pixel ratio
@@ -31,7 +31,7 @@ at compile time use @../site (@builder/web/site)'s `site.url` instead.
 
 ### Navigation synchronisation
 
-`sync_navigation {root_id ["[Char]"] -> Bool, Error!}` updates active links and a
+`sync_navigation {root_id String -> Bool, Error!}` updates active links and a
 breadcrumb under the identified root. It requires these descendants:
 
 - `data-page-home` on a home anchor supplying the first breadcrumb link

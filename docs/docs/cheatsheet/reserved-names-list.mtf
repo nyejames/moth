@@ -19,7 +19,9 @@ Moth and MON share these lexical reservations. Source declarations separately en
 - **Binary floats:** `F16`, `F32`, `F64`
 - **Decimals:** `Dec`, `Dec0` through `Dec256`
 
-Text has type `["[Char]"]`. The name `String` is available to users in Moth and MON. The `STRING` suffix in a cast trait denotes this character collection.
+`String` is the predefined alias for `["[Char]"]`. Moth's no-shadowing
+rule protects the exact alias. You can still use `string` and `_string`
+as value names. MON permits all three names.
 
 All spellings of `Dec` followed by ASCII digits are reserved, even invalid types such as `Dec01` and `Dec257`.
 

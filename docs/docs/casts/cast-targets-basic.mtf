@@ -5,7 +5,7 @@ Builtin cast targets include eleven fixed numeric types:
 - `F16`, `F32`, `F64`
 
 `Byte`, `Dec` and `Dec0` through `Dec256` remain separate targets. `Bool`,
-`["[Char]"]`, `Char` and `Error` also have builtin conversion policies.
+`String`, `Char` and `Error` also have builtin conversion policies.
 
 Same-type casts are invalid. `Byte` remains distinct from `U8`, and no cast
 silently changes one into the other.

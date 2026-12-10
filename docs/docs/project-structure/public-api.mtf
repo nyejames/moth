@@ -8,7 +8,7 @@ instead.
 [codeblock, $code "moth":
     -- @mod.moth
     private_helper {
-        -> [Char]
+        -> String
     :
         return "private"
     }
@@ -18,7 +18,7 @@ instead.
 
     $export
     render {
-        -> [Char]
+        -> String
     :
         return private_helper()
     }
@@ -55,21 +55,21 @@ facade root stays the default:
 
     $export @forms
     button #{
-        label [Char] -> [Char]
+        label String -> String
     :
         return label
     }
 
     $export @forms
     badge #{
-        label [Char] -> [Char]
+        label String -> String
     :
         return [:badge:[label]]
     }
 
     $export @forms/validation
     validate {
-        value [Char] -> [Char]
+        value String -> String
     :
         return value
     }

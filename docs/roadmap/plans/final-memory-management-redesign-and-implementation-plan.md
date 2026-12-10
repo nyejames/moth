@@ -1057,7 +1057,7 @@ rather than repeatedly declaring an ancestor-owned name.
 $region request
 {
     {
-        label [Char] into request = [: retained in request]
+        label String into request = [: retained in request]
     }
     io.line(label)
 }

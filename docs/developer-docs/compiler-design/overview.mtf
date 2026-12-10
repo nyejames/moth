@@ -24,7 +24,7 @@ compiler_walkthrough/
 greeting_prefix #= "Hello"
 
 greet {
-    name [Char] -> [Char]
+    name String -> String
 :
     return [:[greeting_prefix], [name]!]
 }

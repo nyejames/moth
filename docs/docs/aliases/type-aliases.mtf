@@ -4,22 +4,33 @@ A type alias is a compile-time name for an existing type. It introduces no runti
 
 [codeblock, $code "moth":
     UserId as I32
-    Names as [[Char]]
-    MaybeName as [Char]?
-    TextBox as Box of [Char]
+    Names as [String]
+    MaybeName as String?
+    TextBox as Box of String
 ]
 
 The syntax is `AliasName as ExistingType`. Alias names follow type-name casing. The target may be any valid type expression that resolves to a concrete semantic type.
 
-### Exact type alias contract
+### What transparency means
 
-- A type alias is a compile-time name for an existing type.
-- Aliases are transparent: an alias and its target denote the same `TypeId`.
-- Aliases do not create nominal identity.
-- Alias and target values are type-compatible in both directions.
-- Aliases are valid in type positions such as parameters, fields, returns and local annotations.
-- Aliases are not ordinary values. They cannot be assigned, passed, copied or used in expression position.
-- `as` in a type-alias declaration is not a cast.
+Moth predefines `String` with the meaning of `String as ["[Char]"]`.
+You can use either spelling without an import. You cannot redeclare
+the predefined name.
+
+[codeblock, $code "moth":
+    Heading as String
+    heading Heading = "Moth"
+    letters [Char] = heading
+    title String = letters
+]
+
+All three bindings have the same type. Changing the annotation neither
+copies the value nor changes its operations. For example, `Box of String`
+and `Box of ["[Char]"]` are the same generic instance.
+
+Use aliases in type positions such as parameters, fields, returns and
+local annotations. A type alias has no value of its own. It cannot be
+assigned, passed or called. The `as` declaration requires no cast.
 
 ### Valid targets
 
@@ -27,11 +38,11 @@ An alias target may be:
 
 - a builtin scalar such as `I32`, `U32`, `F64`, `Bool` or `Char`
 - a named Custom Type declared in the same file
-- an option such as `["[Char]?"]`
-- a growable collection such as `["[[Char]]"]`
+- an option such as `String?`
+- a growable collection such as `["[String]"]`
 - a fixed collection such as `["[4 I32]"]`
-- a hashmap such as `["[[Char] = I32]"]`
-- a fully concrete generic instance such as `Box of ["[Char]"]`
+- a hashmap such as `["[String = I32]"]`
+- a fully concrete generic instance such as `Box of String`
 - a dependency-bound type, dependency-bound type alias or external package type
 
 Concrete generic aliases are supported. Parameterized aliases and partial generic application are outside the current language scope.
@@ -73,7 +84,7 @@ Aliases may target externally provided types when those types are valid in type 
 An alias can provide the explicit element type needed by an empty collection or map literal.
 
 [codeblock, $code "moth":
-    Names as [[Char]]
+    Names as [String]
 
     names Names = []
 ]
@@ -83,7 +94,7 @@ An alias can provide the explicit element type needed by an empty collection or 
 Aliases may chain through other aliases. The chain remains transparent and resolves to the final target type.
 
 [codeblock, $code "moth":
-    Name as [Char]
+    Name as String
     Names as [Name]
 
     names Names = ["Priya"]
@@ -101,7 +112,7 @@ For a field-only type, construct through the named type declaration:
 
 [codeblock, $code "moth":
     Person = (
-        name [Char],
+        name String,
     )
 
     MainPerson as Person
@@ -118,7 +129,7 @@ For a type with variants, qualify construction with the named type declaration:
 [codeblock, $code "moth":
     Status = (:
         Ready,
-        Failed = (message [Char]),
+        Failed = (message String),
     )
 
     State as Status

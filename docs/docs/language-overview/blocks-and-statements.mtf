@@ -105,7 +105,7 @@ or scope. Commas do not separate statements or match arms.
 
 [codeblock, $code "moth":
     caption {
-        ready Bool -> [Char]
+        ready Bool -> String
     :
         label = if ready {
             then "Ready"

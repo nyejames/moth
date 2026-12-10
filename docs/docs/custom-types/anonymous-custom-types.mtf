@@ -13,7 +13,7 @@ An inline field declaration supplies a stable hidden type for that field:
 
 [codeblock, $code "moth":
     Window = (
-        title [Char],
+        title String,
         bounds = (
             width I32,
             height I32,
@@ -67,7 +67,7 @@ field values:
 
 [codeblock, $code "moth":
     invalid_values {
-        title [Char]
+        title String
     :
         -- Rejected: neither literal has an established receiving type.
         from_input = (title = title)
@@ -210,7 +210,7 @@ still apply.
 
 Inline anonymous declarations inherit the named owner's generic parameters.
 Their identity includes the declaration origin and enclosing concrete
-specialisation. Corresponding children of `Envelope of ["[Char]"]` and
+specialisation. Corresponding children of `Envelope of String` and
 `Envelope of I32` are different types, even when that child's own fields
 are concrete.
 
@@ -225,7 +225,7 @@ are concrete.
 ]
 
 The declared relationship between `payload.value` and `T` supports
-ordinary immediate inference of `["[Char]"]`. It does not infer undeclared
+ordinary immediate inference of `String`. It does not infer undeclared
 structure or inspect a function body. A contextual literal in a generic body
 receives the specialised declaration identity rather than defining a new one. See
 @../generics/#generic-inference (Generic inference).

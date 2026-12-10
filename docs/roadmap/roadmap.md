@@ -38,7 +38,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Const foundation integration](./plans/const-functions-evaluation-foundation-and-semantics-plan.md) - **Required before source cutover.** Verify profile-independent semantics, bounded const storage, C4 graph publication, C5 integration and production provenance/access on the actual syntax activation tree. Verify direct and re-exported callable-built named aggregates separately from exported collection graphs. Runtime static borrow checking remains separate from const dynamic access validation. The [completed preparation handoff](./evidence/frontend-preparation-findings.md#pre-syntax-closeout-and-syntax-activation-handoff) assigns the activation checks without claiming they passed.
 
-- [Moth syntax migration](./plans/moth-new-syntax-implementation-plan.md) - **Design accepted, implementation awaits an explicit go-ahead.** Requires completed Wiring removal, verified profile-independent const graph publication and production access facts. Establish the integrated syntax branch as the primary development branch before source cutover. This is the sole grammar and corpus coordinator for braced callable heads, external control headers, plain `{ ... }` scopes, `$region name` binder/attachment, Custom Type declarations, brackets, MON, traits, contextual closures and hard source-category naming. Rename the Moth-facing Core Math constants to snake_case in that cutover. Closure execution and later runtime capabilities keep their separate gates. Unify text as `[Char]` with explicit `..` head spread, receiving-type body and slot composition and compiler-owned deferred character content. Reserve `select` in source and MON and parse its statement form during cutover.
+- [Moth syntax migration](./plans/moth-new-syntax-implementation-plan.md) - **Design accepted, implementation awaits an explicit go-ahead.** Requires completed Wiring removal, verified profile-independent const graph publication and production access facts. Establish the integrated syntax branch as the primary development branch before source cutover. This is the sole grammar and corpus coordinator for braced callable heads, external control headers, plain `{ ... }` scopes, `$region name` binder/attachment, Custom Type declarations, brackets, MON, traits, contextual closures and hard source-category naming. Rename the Moth-facing Core Math constants to snake_case in that cutover. Closure execution and later runtime capabilities keep their separate gates. Use `String` as the predefined transparent alias for growable `[Char]`. Preserve explicit `..` head spread, receiving-type body and slot composition and compiler-owned deferred character content. Reserve `select` in source and MON and parse its statement form during cutover.
 
 - [Custom Types](./plans/custom-types-implementation-plan.md) - **Documentation prepared, implementation queued.** In the coordinated syntax work, consume shared retained declarations and consolidate nominal identity, common fields, variants, anonymous values, defaults, const/runtime materialisation, mutation, named pattern places and repeated predicate loops. Ordered subjectless predicates reuse the same pattern and guard owners. Require an established receiver for every runtime anonymous literal node, preserving declaration-owned children and const-owned identities with eligible runtime materialisation. Implementation consumes the delivered bounded const graph, production provenance/borrow and compact typed-construction capabilities on the primary development branch. Callable grammar and corpus migration stay with the syntax coordinator. Closures, Channels execution and full Wasm aggregates retain their own gates.
 
@@ -129,7 +129,7 @@ routes direct const root inserts only; it does not register runtime resources.
 `$required` is a much later candidate whose value and exact behaviour need
 reconsideration; `$unique` is also deferred. Neither is accepted or implemented.
 Loop-level uniqueness is excluded, and const-function implementation is outside
-the builder slots work. A typed component tree reaches an HTML entry only through explicit rendering to `[Char]`. A stylesheet insert still contributes one tracked CSS origin, and head deduplication compares each complete rendered contribution. Arbitrary typed builder output, multi-resource stylesheet inserts and finer head deduplication need separate design.
+the builder slots work. A typed component tree reaches an HTML entry only through explicit rendering to `String`. A stylesheet insert still contributes one tracked CSS origin, and head deduplication compares each complete rendered contribution. Arbitrary typed builder output, multi-resource stylesheet inserts and finer head deduplication need separate design.
 
 ## Compiler data-layout follow-ups
 
@@ -228,7 +228,7 @@ Constrained closures cover explicit reads and synchronous callback invocation af
 
 ## Hash map follow-ups
 
-Retain scalar keys and `[Char]` text keys. The remaining work includes
+Retain scalar keys and `String` keys. The remaining work includes
 
 - Wasm runtime and lowering for the builtin map
 - possible read-only map iteration without custom equality, custom hashers or mutable entry APIs

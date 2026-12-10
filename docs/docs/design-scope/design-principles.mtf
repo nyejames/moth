@@ -20,7 +20,7 @@ the body immediately.
 
 [codeblock, $code "moth":
     greet {
-        name [Char]
+        name String
     :
         io.line([:Hello, [name]!])
     }
@@ -43,10 +43,11 @@ asking every caller to repeat that default.
 
     labels = [first, second]         -- two texts
     title = [..first, ' ', ..second] -- one text
-    heading [Char] = [..first: [second]]
+    heading String = [..first: [second]]
 ]
 
-The difference between `labels` and `title` is one level of collection.
+`String` means `["[Char]"]`. The type of `labels` is `["[String]"]` and
+the type of `title` is `String`.
 Each ordinary head item contributes one element. The two dots contribute
 the members of a collection. The body in `heading` contributes a space and
 the characters in `second`. Opening the body leaves the head rule unchanged.

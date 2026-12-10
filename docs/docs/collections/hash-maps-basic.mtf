@@ -34,5 +34,5 @@ Maps remember insertion order.
     count = scores.length
 ]
 
-Builtin keys are `["[Char]"]`, `Bool`, `Char`, fixed-width integers and `Byte`.
+Builtin keys are `String`, `Bool`, `Char`, fixed-width integers and `Byte`.
 Binary floats, `Dec` and `DecN` are not key types.

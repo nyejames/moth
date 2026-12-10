@@ -212,7 +212,7 @@ fn code_formatter_wraps_an_opaque_only_body() {
 #[test]
 fn moth_highlighter_uses_final_syntax_word_roles() {
     let highlighted = highlight_code_html(
-        "if case into select through import return assert is not and or Int Uint Float I8 I16 I32 I64 U8 U16 U32 U64 Byte F16 F32 F64 Dec Dec0 Dec1 Dec256 Bool String Char None True False async yield checked block group region",
+        "if case into select through import return assert is not and or Int Uint Float I8 I16 I32 I64 U8 U16 U32 U64 Byte F16 F32 F64 Dec Dec0 Dec1 Dec256 Bool String string _string Char None True False async yield checked block group region",
         CodeLanguage::Moth,
     );
 
@@ -244,7 +244,7 @@ fn moth_highlighter_uses_final_syntax_word_roles() {
 
     for word in [
         "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "Byte", "F16", "F32", "F64", "Dec",
-        "Dec0", "Dec1", "Dec256", "Bool", "Char", "None", "True", "False",
+        "Dec0", "Dec1", "Dec256", "Bool", "String", "Char", "None", "True", "False",
     ] {
         assert!(
             highlighted.contains(&format!("<span class='moth-code-type'>{word}</span>")),
@@ -252,10 +252,10 @@ fn moth_highlighter_uses_final_syntax_word_roles() {
         );
     }
 
-    for word in ["Int", "Uint", "Float", "String"] {
+    for word in ["Int", "Uint", "Float", "string", "_string"] {
         assert!(
             !highlighted.contains(&format!("<span class='moth-code-type'>{word}</span>")),
-            "removed builtin {word} must not keep a type role: {highlighted}"
+            "ordinary name {word} must not have a type role: {highlighted}"
         );
     }
 
@@ -395,7 +395,7 @@ fn moth_scanner_does_not_invent_equality_or_logical_operators() {
 fn moth_punctuation_forms_word_boundaries() {
     assert_eq!(
         highlight_code_html("String,", CodeLanguage::Moth),
-        "<span class='moth-code-nominal'>String</span>,"
+        "<span class='moth-code-type'>String</span>,"
     );
 
     assert_eq!(

@@ -3,7 +3,7 @@ marker requires its contents to finish during compilation.
 
 [codeblock, $code "moth":
     Defaults = (
-        title [Char],
+        title String,
         year I32,
     )
 

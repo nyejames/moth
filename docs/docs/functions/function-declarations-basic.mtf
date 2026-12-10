@@ -2,7 +2,7 @@ A function gives a reusable block of code a name.
 
 [codeblock, $code "moth":
     greet {
-        name [Char]
+        name String
     :
         io.line([: Hello, [name]])
     }
@@ -34,7 +34,7 @@ Write `-> !` when the function never returns:
 
 [codeblock, $code "moth":
     fatal {
-        message [Char] -> !
+        message String -> !
     :
         assert(false, message)
     }

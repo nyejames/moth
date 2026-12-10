@@ -70,7 +70,7 @@ types must use free functions.
 Custom map hashers and comparers stay outside the language. More sophisticated
 maps belong in packages as ordinary Custom Types.
 
-Builtin keys remain limited to `["[Char]"]`, `Bool`, `Char`, fixed-width integers and
+Builtin keys remain limited to `String`, `Bool`, `Char`, fixed-width integers and
 `Byte`. The builtin map surface excludes the binary floats `F16`, `F32` and
 `F64`, `Dec`, Custom Types, other collections including `["[N Char]"]`, maps, traits, functions, external
 opaque types and generic parameters as key families. It also excludes hashset

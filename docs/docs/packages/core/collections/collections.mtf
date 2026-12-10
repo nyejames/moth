@@ -7,7 +7,7 @@ the receiver. You don't import `@core/collections`.
 - `~values.set(index, value)` replaces one element and returns no value.
 - `~values.remove(index)` removes and returns one element.
 - `~values.push(value)` appends one element and returns no value.
-- `length()` returns the number of elements as `I32`. For `["[Char]"]` it counts Unicode scalar values.
+- `length()` returns the number of elements as `I32`. For `String` it counts Unicode scalar values.
 
 Indices are zero-based `I32` values. An invalid index fails through `Error!`.
 On a fixed collection, `push` fails through `Error!` only when the collection

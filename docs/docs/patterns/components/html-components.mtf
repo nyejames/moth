@@ -10,7 +10,7 @@ turn those descriptions into an HTML string for an entry.
     heavy #= [$in style:font-weight: 700;]
     red #= [$in style:color: red;]
 
-    style_text #[Char] = [:[$slot style]]
+    style_text #String = [:[$slot style]]
     warning #= [$in style:[style_text, heavy, red:]]
 
     [heading, warning:Breaking change]

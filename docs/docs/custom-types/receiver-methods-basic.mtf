@@ -3,7 +3,7 @@ that value the receiver. Declare the method at top level in the same file
 as the named Custom Type and name its first parameter `this`.
 
 [codeblock, $code "moth":
-    Player = (name [Char], score I32 = 0)
+    Player = (name String, score I32 = 0)
 
     qualifies {
         this Player, minimum I32 -> Bool

@@ -4,7 +4,7 @@ itself adds no collection dimension.
 
 [codeblock, $code "moth":
     greet {
-        names [[Char]] -> [[Char]]
+        names [String] -> [String]
     :
         return [loop names |name|:
             [:Hello, [name]!]
@@ -64,7 +64,7 @@ For richer decisions in `.moth` code, choose a value with ordinary
 value-producing `if` and then interpolate it:
 
 [codeblock, $code "moth":
-    maybe_name [Char]? = none
+    maybe_name String? = none
     name = if maybe_name is |present_name| then present_name else "guest"
     greeting = [: Hello, [name]]
 ]

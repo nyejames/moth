@@ -2,7 +2,7 @@ An inline field can group related values without a separate type name:
 
 [codeblock, $code "moth":
     Window = (
-        title [Char],
+        title String,
         bounds = (
             width I32,
             height I32,

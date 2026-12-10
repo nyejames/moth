@@ -100,11 +100,11 @@ the same layout or ownership model.
     ]
     [td:
         [: `&str` parameter]
-        [: Shared `["[Char]"]` input with call-scoped Rust access]
+        [: Shared `String` input with call-scoped Rust access]
     ]
     [td:
         [: `String` result]
-        [: An independent `["[Char]"]` result]
+        [: An independent Moth `String` result]
     ]
     [td:
         [: `Option<T>` for an eligible value type]

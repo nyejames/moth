@@ -42,7 +42,7 @@ separate requirements. See @../language-overview/#blocks-and-statements
 
 [codeblock, $code "moth":
     NAMED = {
-        name {This -> [Char]},
+        name {This -> String},
         id {This -> I32},
     }
 ]

@@ -1,5 +1,5 @@
 A file path in an expression names one regular file in your project.
-Include its extension. The result is a `["[Char]"]`. See @#file-values
+Include its extension. The result is a `String`. See @#file-values
 (File values) for what the text contains.
 
 Together with dependency clauses, which bring in source and provider files, file paths are how the compiler learns that a file participates in a build. Nothing scans rendered HTML, CSS, Markdown or arbitrary strings to rediscover files.
@@ -13,7 +13,7 @@ A file path is an ordinary expression.
     font  #= @fonts/cmunss.woff2
     intro #= @docs/intro.mtf
 
-    icons [[Char]] = [
+    icons [String] = [
         @icons/add.svg,
         @icons/remove.svg,
     ]
@@ -63,7 +63,7 @@ Repeating a file path in the same module refers to the same file.
 ### Builder slot metadata uses ordinary resource paths
 
 Root builder slots use the same file-path expressions as other source code.
-A tracked favicon remains a resource-bearing `["[Char]"]`:
+A tracked favicon remains a resource-bearing `String`:
 
 [codeblock, $code "moth":
     [$in favicon:[@assets/favicon.svg]]
@@ -86,7 +86,7 @@ A file path may address only a regular file inside the current module or package
 - canonical containment rejects symlink escape
 - strict case validation reuses the source-path policy
 
-Cross-module content and resources travel through exported `["[Char]"]` constants or reachable function implementations. There is no public visibility table for files themselves.
+Cross-module content and resources travel through exported `String` constants or reachable function implementations. There is no public visibility table for files themselves.
 
 ### Rejected spellings
 
@@ -105,7 +105,7 @@ A file path in `@config.moth` is also rejected. Config is compiled before the so
 
 ### Site-root URLs
 
-Bare `@/` is the site-root URL. It is a `["[Char]"]` and it names no file.
+Bare `@/` is the site-root URL. It is a `String` and it names no file.
 
 [codeblock, $code "moth":
     home #= [$html:<a href="[@/]">Home</a>]

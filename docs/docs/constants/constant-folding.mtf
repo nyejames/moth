@@ -39,7 +39,7 @@ Circular constant dependencies are compilation errors. That includes a cycle for
 
 ### Structural values fold without final text
 
-A file path and the bare site root `@/` fold to values of type `["[Char]"]`.
+A file path and the bare site root `@/` fold to values of type `String`.
 The compiler preserves an anchor for each URL until the builder knows
 where the output will go.
 
@@ -65,10 +65,10 @@ Folding must preserve the semantics of the operations being evaluated. Required 
 Examples:
 
 - a statically known checked-numeric failure is a compile-time diagnostic
-- `["[Char]"] -> I32`, `["[Char]"] -> U32` and `F64 -> I32` enforce the complete source and target conversion rules.
+- `String -> I32`, `String -> U32` and `F64 -> I32` enforce the complete source and target conversion rules.
 - Fixed-width numeric targets enforce their own declared ranges and precision.
-- `["[Char]"] -> F64` rejects non-finite materialisation.
-- `F64 -> ["[Char]"]` uses Moth's stable formatter.
+- `String -> F64` rejects non-finite materialisation.
+- `F64 -> String` uses Moth's stable formatter.
 - Compile-time and runtime template interpolation use the same F64 formatting.
 
 The compiler must not change the result of a shared operation by folding it. A required const function has no runtime body. Its deliberate access exception is described in @../functions/#function-declarations (Function declarations).

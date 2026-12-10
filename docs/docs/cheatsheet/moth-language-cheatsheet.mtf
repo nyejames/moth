@@ -10,12 +10,12 @@ the name holds. A marker tells you when the value is available or who can
 change it.
 
 [codeblock, $code "moth":
-    title = "Moth"             -- inferred [Char]
+    title = "Moth"             -- inferred String
     width I32 = 800            -- explicit type
     height #I32 = 600          -- compile-time value
     double_height #= height * 2
     count ~= 0                 -- mutable binding
-    names ~[[Char]] = []       -- mutable collection of texts
+    names ~[String] = []       -- mutable collection of texts
     ~count += 1                -- write an existing binding
 ]
 
@@ -48,7 +48,7 @@ Keep `{:` together when there are no parameters or results.
 
 [codeblock, $code "moth":
     greet {
-        name [Char], prefix [Char] = "Hello" -> [Char]
+        name String, prefix String = "Hello" -> String
     :
         return [:[prefix], [name]!]
     }
@@ -97,7 +97,7 @@ A function with `-> !` never returns. See @../functions (Functions) and
     quotient = 7 // 2         -- 3, truncates towards zero
     average = 7 / 2           -- 3.5, F64
     remainder = 7 % 2         -- 1
-    text [Char] = cast count
+    text String = cast count
     parsed I32 = cast text catch then 0
 ]
 
@@ -113,7 +113,7 @@ Parentheses list fields in a declaration and supply arguments at a call.
 A method takes `this` first. The value before the dot supplies that argument.
 
 [codeblock, $code "moth":
-    Person = (name [Char], age I32 = 0)
+    Person = (name String, age I32 = 0)
 
     birthday {
         this ~Person
@@ -130,11 +130,11 @@ Fields before the colon belong to every variant. Select a variant with
 
 [codeblock, $code "moth":
     Request = (
-        url [Char],
+        url String,
     :
         Pending,
-        Complete = (response [Char]),
-        Failed = (reason [Char]),
+        Complete = (response String),
+        Failed = (reason String),
     )
 
     request = Request::Failed("/guide", reason = "offline")
@@ -216,11 +216,11 @@ error. Postfix `?` propagates absence to an optional result. Postfix `!`
 propagates a compatible error.
 
 [codeblock, $code "moth":
-    maybe_name [Char]? = "Priya"
+    maybe_name String? = "Priya"
     display = if maybe_name is |name| then name else "guest"
 
     lookup {
-        id [Char] -> [Char], Error!
+        id String -> String, Error!
     :
         if id is "" {
             return! Error("Missing id", 404)
@@ -252,25 +252,24 @@ An ordinary head item contributes one element. Prefix a collection with
     flat = [..left, ..right]      -- [I32], four integers
     fixed [4 I32] = [1, 2]       -- at most four integers
 
-    first = "Moth"
+    first String = "Moth"
     second = "docs"
-    parts = [first, second]       -- [[Char]], two texts
-    joined = [..first, ..second]  -- [Char], "Mothdocs"
-    message = [..first: [second]!] -- "Moth docs!"
+    parts [String] = [first, second]    -- two strings
+    joined String = [..first, ..second] -- "Mothdocs"
+    letters [Char] = first              -- same type, no conversion
 ]
 
-A string is a `["[Char]"]`. Each `Char` is one Unicode scalar. Text
-compares by content. A fixed character buffer has its own capacity and
-needs a proven bound. Use `["[]"]` with a known element type or `""` for empty
-text. Spread adds elements in order. It never flattens their contents a
-second time.
+`String` is a transparent alias for `["[Char]"]`. Each `Char` is one
+Unicode scalar. Strings compare by content. A fixed buffer such as
+`["[32 Char]"]` has a different type and needs a proven bound. Use
+`["[]"]` with a known element type or `""` for empty text.
 
 [codeblock, $code "moth":
-    scores ~[[Char] = I32] = [=]
+    scores ~[String = I32] = [=]
     ~scores.set("Priya", 10)!
     score = scores.get("Priya") catch then 0
     entries = scores.length        -- map property
-    letters = first.length()      -- collection method
+    length = first.length()        -- collection method
 ]
 
 Maps keep insertion order. Keys can be text, `Char`, `Bool`, `Byte` or
@@ -284,8 +283,8 @@ insert one expression. A body collecting `T` takes one `T` or the elements
 of a collection of `T`. A loop passes that context to each iteration.
 
 [codeblock, $code "moth":
-    greetings [[Char]] = [loop names |name|:[:Hello, [name]!]]
-    page [Char] = [loop greetings |line|:[line]]
+    greetings [String] = [loop names |name|:[:Hello, [name]!]]
+    page String = [loop greetings |line|:[line]]
     blank_row [[I32]] = [:[]]    -- one empty row
 ]
 
@@ -317,22 +316,22 @@ A trait names the operations a generic can use.
 [codeblock, $code "moth":
     UserId as I32
     Box type Item = (value Item)
-    example Box of [Char] = Box("Moth")
+    example Box of String = Box("Moth")
 
     DISPLAY_TEXT = {
-        display {This -> [Char]},
+        display {This -> String},
     }
 
-    Label = (text [Char])
+    Label = (text String)
     display {
-        this Label -> [Char]
+        this Label -> String
     :
         return this.text
     }
     Label must DISPLAY_TEXT
 
     render type Item is DISPLAY_TEXT {
-        item Item -> [Char]
+        item Item -> String
     :
         return item.display()
     }
@@ -344,7 +343,7 @@ types and the caller supplies the body.
 
 [codeblock, $code "moth":
     label {
-        caption [Char], format {text [Char] -> [Char]} -> [Char]
+        caption String, format {text String -> String} -> String
     :
         return format(caption)
     }
@@ -364,7 +363,7 @@ before returning. A successful send transfers an independent graph. Send
 an eligible `copy` to keep using the original. Scalars pass by value.
 
 [codeblock, $code "moth":
-    reader, writer Channel of [Char] = Channel()
+    reader, writer Channel of String = Channel()
     >> produce(writer)
     writer.close()
     loop << reader is |name| { io.line(name) }

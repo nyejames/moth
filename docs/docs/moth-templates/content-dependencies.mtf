@@ -22,7 +22,7 @@ Use `as` to give the bound content a local name. This is the standard form when 
 
 ### Compile-time string semantics
 
-The bound `content` is a `#["[Char]"]` compile-time constant. It has already folded by the time the declaring file uses it. It is not a runtime value.
+The bound `content` is a `#String` compile-time constant. It has already folded by the time the declaring file uses it. It is not a runtime value.
 
 ### Use in a page or template
 

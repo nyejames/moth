@@ -2,7 +2,7 @@ Parameters describe the values a function needs.
 
 [codeblock, $code "moth":
     greet {
-        name [Char], excited Bool
+        name String, excited Bool
     :
         if excited {
             io.line([: Hello, [name]!])
@@ -16,7 +16,7 @@ A default lets the caller omit an argument. The parameter keeps its declared typ
 
 [codeblock, $code "moth":
     describe {
-        prefix [Char] = "item", subject [Char] -> [Char]
+        prefix String = "item", subject String -> String
     :
         return [:[prefix]: [subject]]
     }

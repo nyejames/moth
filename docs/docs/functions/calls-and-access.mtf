@@ -111,7 +111,7 @@ statement:
 
 [codeblock, $code "moth":
     fatal {
-        message [Char] -> !
+        message String -> !
     :
         assert(false, message)
     }
@@ -126,7 +126,7 @@ It is invalid in every value-consuming position:
 
 [codeblock, $code "moth":
     -- Invalid: Never call used as a value
-    value [Char] = fatal("x")
+    value String = fatal("x")
     return fatal("x")
     consume(fatal("x"))
     if fatal("x") {
@@ -175,7 +175,7 @@ A shared parameter receives an ordinary argument without `~`.
 
 [codeblock, $code "moth":
     show {
-        value [Char]
+        value String
     :
         io.line(value)
     }

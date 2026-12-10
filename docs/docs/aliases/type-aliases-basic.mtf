@@ -1,4 +1,11 @@
-A type alias gives an existing type a clearer name. It does not create a new type.
+An alias gives an existing type another name. You've already used one
+if you've written `String`. Moth supplies that name for `["[Char]"]`.
+You can give a collection of strings a name of your own.
+
+[codeblock, $code "moth":
+    Names as [String]
+    names Names = ["Priya", "Rob"]
+]
 
 ### When to use a type alias
 
@@ -6,8 +13,8 @@ Use a type alias when a type annotation would be repetitive or when a name carri
 
 [codeblock, $code "moth":
     UserId as I32
-    HtmlFragment as [Char]
-    RouteParts as [[Char]]
+    HtmlFragment as String
+    RouteParts as [String]
 ]
 
 ### Aliases are transparent
@@ -40,13 +47,3 @@ constructors. An alias preserves an existing identity.
 ]
 
 `UserId` is `I32`. `User` is a separate type.
-
-### One collection alias
-
-An alias can name a collection type.
-
-[codeblock, $code "moth":
-    Names as [[Char]]
-
-    names Names = ["Priya", "Rob"]
-]

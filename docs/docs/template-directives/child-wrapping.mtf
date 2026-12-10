@@ -12,7 +12,7 @@ default applies when the caller supplies nothing.
 
 [codeblock, $code "moth":
     open_row #= [$html:<tr class="[$slot row_class = "normal"]">]
-    rows #[Char] = [$before open_row, $after "</tr>":[$slot]]
+    rows #String = [$before open_row, $after "</tr>":[$slot]]
     result = [rows:[$in row_class:summary][:<td>Total</td>]]
 ]
 

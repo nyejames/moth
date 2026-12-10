@@ -683,7 +683,7 @@ impl<'source> CodeScanner<'source> {
 fn final_moth_word_class(word: &str) -> Option<SourceWordClass> {
     match word {
         "case" | "into" | "select" | "through" => Some(SourceWordClass::Keyword),
-        "async" | "yield" | "checked" | "String" => None,
+        "async" | "yield" | "checked" => None,
         "Channel" | "ChannelReader" | "ChannelWriter" => Some(SourceWordClass::BuiltinType),
         _ => classify_source_word(word).map(|word| word.class()),
     }

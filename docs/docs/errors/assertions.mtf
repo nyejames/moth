@@ -1,7 +1,7 @@
 `assert` checks an invariant. It takes a condition and an optional message.
 
 [codeblock, $code "moth":
-    assert {condition Bool, message [Char]? = none}
+    assert {condition Bool, message String? = none}
 ]
 
 `assert` is a statement. You cannot import it or shadow its name.
@@ -25,8 +25,8 @@
 
 - The condition must resolve to `Bool`.
 - The condition is required.
-- The message resolves to `["[Char]"]?` and defaults to `none`.
-- A `["[Char]"]` promotes to `["[Char]"]?` through ordinary contextual coercion.
+- The message resolves to `String?` and defaults to `none`.
+- A `String` promotes to `String?` through ordinary contextual coercion.
 - `none` selects the default failure text, `"assertion failed"`.
 - A present message may be an ordinary infallible expression, including a
   local string, runtime template or infallible string-producing call.

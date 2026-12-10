@@ -7,13 +7,16 @@ supply the immediate receiving type.
     labels = ["Build", "Test"]
     letters = ['H', 'i']
     bytes [Byte] = [77, 79]
-    scores [[Char] = I32] = ["Priya" = 10]
+    scores [String = I32] = ["Priya" = 10]
 ]
 
-Each ordinary item contributes one element. The two texts in `labels`
-give it type `["[[Char]]"]`. The two characters in `letters` give it type
-`["[Char]"]`. A direct key and value entry establishes a map. An equals sign
-inside an argument or nested construction belongs to that expression.
+Each ordinary item contributes one element. `letters` holds two `Char`
+values. Its type is `String`, the built-in alias for `["[Char]"]`.
+The two elements in `labels` are whole strings. Its type is `["[String]"]`,
+which you can also write as `["[[Char]]"]`.
+
+A direct key and value entry establishes a map. An equals sign inside an
+argument or nested construction belongs to that expression.
 
 A declaration fixes the collection's shape. Later uses cannot reinterpret
 it. Within a known shape, raw numeric leaves can still receive exact numeric
@@ -79,13 +82,13 @@ and @../templates/#template-control-flow (Template control flow) for loops.
 ### Empty values and bodies
 
 [codeblock, $code "moth":
-    title [Char] = []
-    labels [[Char]] = []
+    title String = []
+    labels [String] = []
     blank [I32] = []
     no_rows [[I32]] = []
     one_row [[I32]] = [:[]]
     other_rows = [[], [1, 2]]
-    scores [[Char] = I32] = [=]
+    scores [String = I32] = [=]
 ]
 
 An empty collection needs type evidence. In the head of `other_rows`, the

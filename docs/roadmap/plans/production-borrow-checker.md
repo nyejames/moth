@@ -176,9 +176,9 @@ Replace the four provenance-related local root sets and the prototype's extra pa
 - **Transfers:** Capture RHS, jump inputs and call arguments before ordered writes or outcome selection. Consume HIR's `Define`/`Update` and authored evaluation order. Split alternatives only where an ambiguous destination or effect changes the answer. Strongly replace an edge only for an exact target. Builtin success can add, replace or detach an edge. Failed operations preserve their pre-commit edges unless their contract says otherwise. Use resolved builtin identities, not spellings.
 - **Stored observations:** A live `get` loan covers its collection or map receiver, even if the observed child and written entry would be disjoint. `remove` carries detached child provenance, not that loan. A retained shared edge can keep an observation live. An internal shared edge of an owned copy records identity but does not issue a loan by itself.
 
-At the `[Char]` cutover, exercise the same retained-edge rules for text
-keys. A possible insertion protects the incoming key against mutation
-while the map may still observe it. A lookup, proven replacement or failed
+At the syntax cutover, exercise the same retained-edge rules for text
+keys under both `String` and `[Char]`. A possible insertion protects the
+incoming key against mutation while the map may still observe it. A lookup, proven replacement or failed
 insertion adds no retained key edge. Check an independent `copy` as the
 positive editing control.
 

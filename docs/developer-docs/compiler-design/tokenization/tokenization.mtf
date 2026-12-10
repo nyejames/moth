@@ -62,7 +62,10 @@ Not every file starts in the same lexical mode.
 
 The compiler recognises these three source kinds. A builder cannot install another source language.
 
-Those paths converge. Moth template preparation synthesises an ordinary private `content #["[Char]"]` declaration whose initializer is a Markdown template over the body tokens. Markdown preparation reaches the same shape by a blunter route: it renders the raw Markdown to HTML first, then hands that HTML over as a synthetic string literal. Later stages see ordinary declarations, not a forever-special document dialect in HIR.
+Both paths produce one private `content #String` declaration. A Moth template
+uses a Markdown template over the body tokens as its initialiser. Plain
+Markdown first renders to HTML and supplies that HTML as a string literal.
+Both use ordinary declaration checking and lowering.
 
 The greeting project uses `.moth` files. Document kinds still matter because the same compiler owners serve docs sites and content dependencies without a second semantic pipeline.
 
@@ -104,7 +107,7 @@ The greeting project uses `.moth` files. Document kinds still matter because the
             [$in href: ../declarations-dependencies-and-ordering/]
             [$in eyebrow: Converged]
             [$in title: One ordinary declaration]
-            Document kinds arrive as a private `content #["[Char]"]` constant. From here nothing downstream can tell them apart.
+            Both document kinds supply a private `content #String` constant.
         ]
     ]
 

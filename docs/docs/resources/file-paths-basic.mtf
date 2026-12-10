@@ -17,7 +17,7 @@ An extension is required, and it tells the compiler what kind of file you mean.
     intro #= @docs/intro.mtf
 ]
 
-`@images/logo` has no extension and is rejected. `.mtf` and `.md` files give you their content. Every other accepted extension names a resource-bearing `["[Char]"]`, copied into your site when something you actually build uses it. `.moth` files are different: they hold declarations, so you bring those in with a dependency clause instead.
+`@images/logo` has no extension and is rejected. `.mtf` and `.md` files give you their content. Every other accepted extension names a resource-bearing `String`, copied into your site when something you actually build uses it. `.moth` files are different: they hold declarations, so you bring those in with a dependency clause instead.
 
 ### Linking to your own pages
 
@@ -41,5 +41,5 @@ The compiler leaves strings alone. It never copies, rewrites or watches them.
 
 Direct root builder slots use the same module-root-relative resource paths as
 other source expressions. A tracked favicon remains a resource-bearing
-`["[Char]"]` and does not create a page URL, make `.moth` a file value, or remove
+`String` and does not create a page URL, make `.moth` a file value, or remove
 the `@config.moth` path prohibition.

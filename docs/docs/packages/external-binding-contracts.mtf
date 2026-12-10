@@ -24,14 +24,14 @@ JavaScript supplies the implementation.
 
 [codeblock, $code "js":
     /**
-     * @moth.sig emphasize {text [Char] -> [Char]}
+     * @moth.sig emphasize {text String -> String}
      */
     export const emphasize = (text) => {
         return `**${text}**`;
     };
 
     /**
-     * @moth.sig join_label {prefix [Char], body [Char] -> [Char]}
+     * @moth.sig join_label {prefix String, body String -> String}
      */
     export function joinLabel(prefix, body) {
         return `${prefix}: ${body}`;
@@ -66,7 +66,7 @@ annotation to some later export:
 
 [codeblock, $code "js":
     /**
-     * @moth.sig emphasize {text [Char] -> [Char]}
+     * @moth.sig emphasize {text String -> String}
      */
     function emphasize(text) {
         return `**${text}**`;
@@ -85,11 +85,12 @@ first.
 - an optional final `Error!` channel is allowed on ordinary signatures
 - `Error!` must be final
 - `-> !` is a whole contract and cannot mix with success, optional or error slots
-- mixed forms such as `-> ["[Char]"], !`, `-> Error!, !` or `-> !!` are rejected
-- numeric slots spell `I32`, `I64`, `U32`, `U64`, `F32` or `F64`, alongside `Bool`, `["[Char]"]`, `Char` and opaque handle types
+- mixed forms such as `-> String, !`, `-> Error!, !` or `-> !!` are rejected
+- numeric slots spell `I32`, `I64`, `U32`, `U64`, `F32` or `F64`, alongside `Bool`, `String`, `Char` and opaque handle types
 - annotations do not support `I8`, `I16`, `U8`, `U16`, `F16`, `Byte` or `Dec`
 - generic signatures are rejected
-- options and collections other than the exact text type `["[Char]"]` are rejected
+- `String` and `["[Char]"]` name the same text parameter or result
+- annotations cannot use user-defined Moth aliases, optional values or other collection types
 - callbacks are rejected
 - multi-success returns are rejected
 - `this` receiver-shaped signatures are rejected for external package registration
@@ -110,7 +111,7 @@ validation.
 
 [codeblock, $code "js":
     /**
-     * @moth.sig halt {message [Char] -> !}
+     * @moth.sig halt {message String -> !}
      */
     export function halt(message) {
         throw new Error(message);
@@ -145,7 +146,6 @@ Constant-only dependencies contribute semantic inputs without emitting their Jav
 - property accessors
 - callbacks
 - async functions
-- options and collections other than `["[Char]"]` in JS signatures
 - generic external type
 - receiver methods
 - multi-success JS returns

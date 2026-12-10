@@ -304,8 +304,10 @@ data is self-contained literal data only, and a MON reader never evaluates Moth
 expressions, including foldable ones. The standalone Rust codec in `crates/moth-mon/` returns owned values. Its public API is available through `moth_mon` and the identical `moth::mon` re-export.
 `crates/moth-lexical/` owns shared identifier, reserved-word
 and numeric-text facts without compiler tokens, type lookup or arithmetic.
-Compiler source-category case rules do not constrain MON field names.
+Moth type lookup supplies the predefined `String` alias for `["[Char]"]`.
+The shared lexer leaves the name available to MON. Compiler source-category
+case rules do not constrain MON field names.
 Source call-argument and declaration parsers remain compiler-local. The real-source
 suite at `src/compiler_tests/mon_syntax_parity/` checks the common notation under
 equivalent exact receiving types.
-MON uses brackets for sequences and maps. The prepared schema supplies common and payload defaults. Text fields, defaults and keys use quoted text for `["[Char]"]`, regardless of how a Moth program constructed the value.
+MON uses brackets for sequences and maps. The prepared schema supplies common and payload defaults. Text fields, defaults and keys use quoted text for `String`, regardless of how a Moth program constructed the value.

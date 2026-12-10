@@ -40,7 +40,7 @@ the destination. Several utilities can target the same receiving wrapper.
 
 The heading receives `font-weight: 700;color: red;` in that order. To style
 only part of the heading, apply an element wrapper inside its body and pass the
-utility to that nested wrapper. A function returning `["[Char]"]` can supply CSS text. Its caller still chooses a destination with `$in style`.
+utility to that nested wrapper. A function returning `String` can supply CSS text. Its caller still chooses a destination with `$in style`.
 
 ### Presence, output and evaluation
 

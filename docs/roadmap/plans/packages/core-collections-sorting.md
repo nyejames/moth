@@ -131,7 +131,7 @@ SortMemory = (:
 
 It uses normal nominal Custom Type identity and fieldless-variant semantics. The compiler reserves the type
 and makes it visible wherever compiler-owned collection members are visible. Do not encode it as a
-`[Char]`, `Bool`, integer or backend flag.
+`String`, `Bool`, integer or backend flag.
 
 Representative calls:
 
@@ -239,7 +239,7 @@ F16 completion remains the arithmetic owner's contract, not a sorting step.
 Initial ineligible types include `Bool`, Custom Types, options, collections, maps,
 external opaque types and unconstrained generic parameters.
 
-A mutable `[Char]` can sort its individual `Char` elements. A `[[Char]]`
+A mutable `String` is a `[Char]` and can sort its individual characters. A `[String]`
 cannot sort its strings because Moth defines no natural text ordering.
 Do not silently pick UTF-8 byte, Unicode scalar, locale or JavaScript code-unit order.
 

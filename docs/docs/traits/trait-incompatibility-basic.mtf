@@ -4,17 +4,17 @@ Some trait contracts are mutually exclusive. A type cannot claim both.
 
 [codeblock, $code "moth":
     TEXT = {
-        text {This -> [Char]},
+        text {This -> String},
     }
 
     FALLIBLE_TEXT = {
-        try_text {This -> [Char], Error!},
+        try_text {This -> String, Error!},
     }
 
     TEXT must not FALLIBLE_TEXT
 ]
 
-`TEXT` promises a `["[Char]"]` directly. `FALLIBLE_TEXT` promises a `["[Char]"]` or an error. A type cannot be both at once.
+`TEXT` promises a `String` directly. `FALLIBLE_TEXT` promises a `String` or an error. A type cannot be both at once.
 
 ### Symmetric
 

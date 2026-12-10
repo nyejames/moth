@@ -4,7 +4,7 @@ Declarations are private by default. In `@mod.moth` and `@package.moth`, place `
 
 [codeblock, $code "moth":
     private_helper {
-        -> [Char]
+        -> String
     :
         return "private"
     }
@@ -14,7 +14,7 @@ Declarations are private by default. In `@mod.moth` and `@package.moth`, place `
 
     $export
     render {
-        -> [Char]
+        -> String
     :
         return private_helper()
     }

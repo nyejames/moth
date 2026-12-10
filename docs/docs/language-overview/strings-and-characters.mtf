@@ -1,19 +1,43 @@
-A string has type `["[Char]"]`. The word "string" describes this collection.
-Moth provides no builtin type named `String`. Each element is a `Char`, one Unicode scalar
-value. Double quotes, a list of characters and a completed text template
-can all produce the same value.
+Use `String` for text. Moth defines it as a transparent alias for
+`["[Char]"]`, a growable collection of Unicode scalar values. The two
+spellings name exactly the same type.
 
 [codeblock, $code "moth":
-    quoted = "Hi"
-    letters = ['H', 'i']
+    quoted String = "Hi"
+    letters [Char] = ['H', 'i']
     greeting = [:Hi]
 
-    name = "Priya"
-    message = [:Hello, [name]]
+    characters [Char] = quoted
+    message String = letters
+    same = characters is message    -- true
 ]
 
-All three ways of writing `"Hi"` work with the same parameters, return types,
-fields, generic collection operations, casts and IO calls.
+A quoted literal, a list of characters and a text template can all produce
+the same string. Switching the type spelling requires no cast and makes
+no copy. Use `["[Char]"]` when you want to draw attention to the elements.
+The usual rules for shared access and mutation apply to both spellings.
+
+### Strings in generic code
+
+A function that takes a collection can work on a string. Look at the
+element type to see what the function repeats.
+
+[codeblock, $code "moth":
+    duplicate type Item {
+        items [Item] -> [Item]
+    :
+        return [..items, ..items]
+    }
+
+    numbers = duplicate([1, 2])        -- [1, 2, 1, 2]
+    echo String = duplicate("Hi")      -- "HiHi"
+    words [String] = duplicate(["Hi"]) -- ["Hi", "Hi"]
+]
+
+In `duplicate("Hi")`, `Item` is `Char`. The result is a collection of
+characters, so it is still a `String`. In the last call, `Item` is itself
+`String`. The function repeats whole strings. Spread opens one level in
+both calls. See @../generics/ (Generics) and @../aliases/#type-aliases (Type aliases).
 
 ### Quoted text
 
@@ -40,7 +64,7 @@ character have different types.
 
 [codeblock, $code "moth":
     letter Char = 'H'
-    text [Char] = "H"
+    text String = "H"
     count = text.length()   -- 1
 ]
 
@@ -55,9 +79,9 @@ fits. An existing string keeps its type. See
 [codeblock, $code "moth":
     first = "Hello, "
     second = "world"
-    parts = [first, second]            -- two texts
-    joined = [..first, ..second]       -- "Hello, world"
-    greeting = [:[first][second]!]     -- "Hello, world!"
+    parts [String] = [first, second]    -- two strings
+    joined String = [..first, ..second] -- "Hello, world"
+    greeting = [:[first][second]!]      -- "Hello, world!"
 ]
 
 Each unspread head item contributes one element. `..` adds the elements of a
@@ -71,21 +95,19 @@ formatting, control flow and how slots compose text.
 
 ### Equality
 
-Text supports `is` and `is not`. Two texts are equal when they contain the
-same characters in the same order. Text has no ordering operators. Individual
-`Char` values support both equality and ordering.
+Strings support `is` and `is not`. Two strings are equal when they
+contain the same characters in the same order, regardless of how you
+constructed them. Leading spaces and differences in case count.
 
 [codeblock, $code "moth":
-    quoted = "Hi"
-    letters = ['H', 'i']
-    template = [:Hi]
-
-    same = quoted is letters          -- true
-    also_same = letters is template   -- true
-    different = quoted is not " Hi"   -- true, leading space
+    same = "Hi" is [:Hi]              -- true
+    different = "Hi" is not " Hi"     -- true
 ]
 
-Only `["[Char]"]` has this capability among collections. It also supports
+Strings have no ordering operators. Individual `Char` values support
+both equality and ordering.
+
+Among collections only `String` has content equality. It also supports
 @../collections/#hash-maps (Hash map) keys and participates in
 @../custom-types/#equality (Custom Type equality).
 
@@ -104,7 +126,18 @@ Mutation needs exclusive access. If a map still needs the text as a key,
 use `copy` when storing the key to keep editing the original independently.
 See @../collections/#hash-maps (Hash maps) for examples.
 
-### Template body text
+### Formatting a value in a body
+
+An ordinary head takes elements. A body or slot that expects text can also
+format supported values. The choice of type spelling makes no difference.
+
+[codeblock, $code "moth":
+    count I32 = 42
+    numbers = [count]              -- a collection of integers
+    digits String = [:[count]]     -- "42"
+    chars [Char] = [:[count]]      -- "42"
+    invalid String = [count]       -- an integer is not a Char
+]
 
 In a template body, backticks, backslashes and physical newlines reach the
 active formatter as body text. Backticks do not delimit raw string literals

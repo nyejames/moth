@@ -1,14 +1,14 @@
 `["[T]"]` is a growable collection of `T`.
 
 [codeblock, $code "moth":
-    names ~[[Char]] = []
+    names ~[String] = []
     values [I32] = [1, 2, 3]
 ]
 
 ### Contract
 
 - The element type is part of semantic type identity.
-- A growable `["[I32]"]` is not compatible with `["[[Char]]"]`.
+- A growable `["[I32]"]` is not compatible with `["[String]"]`.
 - Growable and fixed collections are different types.
 - A mutable binding is required for operations that change the collection.
 - An immutable growable collection remains readable but cannot be mutated through that binding.
@@ -20,10 +20,17 @@ value. Allocation exhaustion is unrecoverable and traps rather than entering
 `Error!`, so growable `push` takes neither postfix `!` nor `catch`.
 
 [codeblock, $code "moth":
-    names ~[[Char]] = []
+    names ~[String] = []
 
     ~names.push("Priya")
+
+    greeting ~String = "Hello"
+    ~greeting.push('!')
 ]
+
+Each call appends one element. The element type of `names` is `String`.
+The element type of `greeting` is `Char`, so the second call takes a single
+character.
 
 Handling a growable push is a compile-time error:
 

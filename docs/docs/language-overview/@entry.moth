@@ -48,7 +48,7 @@ listed = sync_navigation(sidebar_id)!
 
     [codeblock, $code "moth":
         describe {
-            size Size -> [Char]
+            size Size -> String
         :
             return [:[size.width] x [size.height]]
         }
@@ -65,10 +65,15 @@ listed = sync_navigation(sidebar_id)!
         second = " Guide"
         parts = [first, second]
         title = [..first, ..second]
-        sizes [[Char] = Size] = ["screen" = screen]
+        sizes [String = Size] = ["screen" = screen]
     ]
 
-    Each item adds one element, so `parts` holds two strings and has type `["[[Char]]"]`. Spread each string with `..` to add its characters. That gives `title` the type `["[Char]"]` and the value `"Moth Guide"`. In `sizes`, the keyed entry places `screen` in a map.
+    `String` is a built-in alias for `["[Char]"]`, a collection of
+    characters. Each ordinary head item adds one element, so `parts` is
+    a `["[String]"]` containing two strings. Spread each string with `..`
+    to add its characters. That gives `title` the type `String` and the
+    value `"Moth Guide"`. The keyed entry in `sizes` maps one string to a
+    `Size`.
 
     ## Follow a name through a block
 
@@ -76,7 +81,7 @@ listed = sync_navigation(sidebar_id)!
         State = (: Waiting, Ready = ( size Size ) )
 
         label {
-            state State -> [Char]
+            state State -> String
         :
             return if state {
                 case Waiting:

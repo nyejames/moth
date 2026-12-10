@@ -20,11 +20,14 @@ The [documentation site](./docs/) is itself a Moth project.
 
 ## From collections to a page
 
-Moth represents strings as collections of characters. Templates can build a collection of greetings and compose them into one HTML page.
+`String` is Moth's name for `[Char]`, a growable collection of Unicode
+characters. A single pair of brackets around `String` gives you a list
+of strings. Here one template builds that list and another turns it into
+an HTML page.
 
 ```moth
-names [[Char]] = ["Priya", "Rob"]
-greetings [[Char]] = [loop names |name|:
+names [String] = ["Priya", "Rob"]
+greetings [String] = [loop names |name|:
     [:Hello, [name]!]
 ]
 

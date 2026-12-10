@@ -8,7 +8,7 @@ A generic declaration can use the same code with more than one type. Here `A` st
     )
 ]
 
-In a `Box of I32`, the field `value` holds an I32. In a `Box of ["[Char]"]`, it holds a string.
+In a `Box of I32`, the field `value` holds an I32. In a `Box of String`, it holds a string.
 
 ### A generic function
 

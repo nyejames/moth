@@ -4,11 +4,11 @@ A trait names a behaviour that a type can promise to provide.
 
 [codeblock, $code "moth":
     DISPLAY_TEXT = {
-        display {This -> [Char]},
+        display {This -> String},
     }
 ]
 
-This says: any type that claims to be `DISPLAY_TEXT` must provide a `display` method that returns a `["[Char]"]`.
+This says: any type that claims to be `DISPLAY_TEXT` must provide a `display` method that returns a `String`.
 
 The `=` connects the trait name to its requirements. Requirements use head-only
 braces and are separated by commas. A trailing comma is allowed. Trait names

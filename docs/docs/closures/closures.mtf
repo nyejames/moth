@@ -9,7 +9,7 @@ same rules.
 
 [codeblock, $code "moth":
     row_label {
-        title [Char], format_label {text [Char] -> [Char]} -> [Char]
+        title String, format_label {text String -> String} -> String
     :
         return format_label(text = title)
     }
@@ -26,7 +26,7 @@ and captures `prefix` from its surrounding scope. Literal binders obey the
 ordinary no-shadowing rule.
 
 A receiving signature is a head-only brace pair, such as
-`format_label {text ["[Char]"] -> ["[Char]"]}` or `on_click {}`. A literal uses braces
+`format_label {text String -> String}` or `on_click {}`. A literal uses braces
 with an obligatory colon between its contextual parameter names and body.
 A zero-input literal uses `{: ...}`. Commas separate parameters and result
 slots, with optional trailing commas at list boundaries. Head newlines are
@@ -57,8 +57,8 @@ completeness and terminality rules.
 
 [codeblock, $code "moth":
     read_pair {
-        reader {-> [Char], I32, Error!},
-        -> [Char], I32, Error!
+        reader {-> String, I32, Error!},
+        -> String, I32, Error!
     :
         return reader()!
     }
@@ -89,8 +89,8 @@ with defaults.
 
 [codeblock, $code "moth":
     render {
-        format {text [Char], prefix [Char] = "Label: " -> [Char]},
-        -> [Char]
+        format {text String, prefix String = "Label: " -> String},
+        -> String
     :
         return format("Save")
     }
@@ -112,7 +112,7 @@ Callback signatures may contain finitely nested callback parameters:
 
 [codeblock, $code "moth":
     with_reader {
-        action {read {-> [Char]} -> [Char]} -> [Char]
+        action {read {-> String} -> String} -> String
     :
         return action({:
             return "ready"
@@ -167,7 +167,7 @@ work in the body. See @../bindings/#explicit-copies (Explicit copies).
 
 A callback parameter can grant permission to store or forward the callback
 into a particular owner. The annotation follows its head-only signature, as
-in `handler {text ["[Char]"] -> EditMessage} into return`. Every path that keeps
+in `handler {text String -> EditMessage} into return`. Every path that keeps
 it must use the declared destination.
 
 - `into this` permits storage in the writable receiver.
@@ -186,8 +186,8 @@ A retained handler cannot capture an outside place exclusively. Lend mutable
 state as an argument each time the handler is called:
 
 [codeblock, $code "moth":
-    Draft = (title [Char])
-    Editor = (on_edit {model ~Draft, text [Char]})
+    Draft = (title String)
+    Editor = (on_edit {model ~Draft, text String})
 
     editor = Editor({target, entered:
         ~target.title = entered
@@ -207,7 +207,7 @@ A declared anonymous child can contain a callback slot:
 [codeblock, $code "moth":
     Editor = (
         hooks = (
-            on_message {text [Char]},
+            on_message {text String},
         ),
     :
         Ready,
@@ -250,7 +250,7 @@ field such as `copy panel.row.title` can still be copied. An ordinary binding
 or a legal return can refer to the same owner.
 
 [codeblock, $code "moth":
-    Suggestion = (suggest {-> [Char]?})
+    Suggestion = (suggest {-> String?})
 
     disabled Suggestion? = none
     installed Suggestion? = Suggestion({:
@@ -263,7 +263,7 @@ or a legal return can refer to the same owner.
 
 `disabled` has no handler. `installed` holds a handler that returns text.
 `no_suggestion` also has a handler, but calling `no_suggestion.suggest()`
-returns `none`. The `?` on `["[Char]"]?` belongs to the result. The field itself
+returns `none`. The `?` on `String?` belongs to the result. The field itself
 requires a callback, so `Suggestion(none)` is invalid.
 
 ### Using a borrowed result
