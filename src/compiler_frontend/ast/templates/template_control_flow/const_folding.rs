@@ -1,11 +1,8 @@
-//! Const loop folding mechanics for template control flow.
+//! Compile-time loop cursors and template fold bindings.
 //!
-//! WHAT: Drives compile-time numeric range iteration and collection iteration for
-//!       const-required template loops, and builds the per-iteration fold bindings
-//!       that template folding substitutes into body expressions.
-//!
-//! WHY: const-loop header and binding mechanics have a focused owner, leaving
-//! `template_folding.rs` responsible for fold orchestration and final value-boundary policy.
+//! Const templates use range and collection cursors to expand their bodies. Const
+//! function statements share the range cursor but can exit before advancing a stalled
+//! counter. This module owns cursor arithmetic and leaves body execution to its callers.
 
 use crate::compiler_frontend::ast::ast_nodes::{
     Declaration, LoopBindings, RangeEndKind, RangeLoopSpec,

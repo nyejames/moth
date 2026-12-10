@@ -1871,9 +1871,7 @@ fn range_cursor_rounds_float16_step_accumulation() {
 #[test]
 fn range_cursor_rejects_non_progressing_float32_range() {
     // 16777217 is not representable at F32 precision, so a step of 1.0 rounds back to
-    // 16777216. The source-level bounds diagnostic may occur during construction or
-    // cursor advancement, so consume up to the normal template iteration limit without
-    // pinning its timing.
+    // 16777216.
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
     let range = RangeLoopSpec {
@@ -1936,38 +1934,28 @@ fn range_cursor_rejects_non_progressing_float16_range() {
     );
 }
 
-/// Advances one range cursor to its non-progressing source diagnostic.
-///
-/// WHAT: accepts either construction or advancement failure because both carry the
-///       same step-level reason.
-/// WHY: the range owns its endpoint and no-progress rules, so the test must not pin
-///      which stage detects the stall.
+/// A stalled template range must fail before its body can use the first counter,
+/// whether construction or the first advance detects the stall.
 fn expect_non_progressing_range(
     expressions: &AstExpressionBuilder,
     constants: &ConstValueStore,
     range: RangeLoopSpec,
     context: &str,
 ) -> TemplateError {
-    let mut cursor = match ConstRangeCursor::new(
+    match ConstRangeCursor::new(
         &range,
         expressions,
         constants,
         crate::compiler_frontend::module_compilation::DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
         None,
         None,
-    ) {
-        Err(error) => return error,
-        Ok(cursor) => cursor,
-    };
-    for _ in 0..crate::compiler_frontend::module_compilation::DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS
+    )
+    .and_then(|mut cursor| cursor.next_counter())
     {
-        match cursor.next_counter() {
-            Err(error) => return error,
-            Ok(Some(_)) => {}
-            Ok(None) => panic!("{context} must not exhaust the range normally"),
-        }
+        Err(error) => error,
+        Ok(Some(_)) => panic!("{context} must fail before yielding a template counter"),
+        Ok(None) => panic!("{context} must not exhaust the range normally"),
     }
-    panic!("{context} must fail within the template iteration limit")
 }
 
 fn assert_range_step_diagnostic(
