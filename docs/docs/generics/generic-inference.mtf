@@ -56,7 +56,7 @@ Outside the bounded numeric-origin relation above, later use does not infer a
 generic parameter. In particular, inference does not search:
 
 - later mutation or later reads to create an otherwise missing type
-- whole-program uses, another function body or HIR
+- whole-program uses or another function body
 - borrow validation or trait implementations
 - distant return uses
 - an outer call's parameter context into a nested generic call
@@ -111,7 +111,7 @@ inspecting a function body. A same-shaped anonymous value from a distinct const 
 does not convert to that child type.
 
 Defaults do not supply missing generic evidence. A default whose typing,
-evaluation or construction depends on a generic parameter is outside V1.
+evaluation or construction depends on a generic parameter is invalid.
 See @../custom-types/#construction-and-fields (Construction and fields).
 
 ### Constructing generic sequences

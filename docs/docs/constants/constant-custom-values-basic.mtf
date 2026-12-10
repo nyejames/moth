@@ -41,7 +41,3 @@ literal instead needs an established receiving type, including nested and
 nonempty literals. Ordinary `=` cannot invent one merely because its fields
 could fold. See
 @../custom-types/#anonymous-custom-types (Anonymous custom types).
-
-This is the accepted Custom Types contract. Whole-value unification awaits
-the coordinated compiler cutover. See @../progress (Progress) for current
-support.

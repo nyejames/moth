@@ -61,7 +61,7 @@ including an irrefutable common-field pattern. The inline form keeps bare
 
 ### Receiving sites
 
-Value-producing control flow is accepted only at these closed receiving sites:
+A block can supply values directly to these sites.
 
 - declarations
 - assignments
@@ -74,9 +74,7 @@ unmarked, as in `~count, message = if ready { ... }`. The results are read befor
 existing targets are written. See @../functions/#returns-and-multiple-values
 (Returns and multiple values) for the receiving rules.
 
-It is not a general expression form. Nested `then` receivers are deferred.
-
-A value-producing block is invalid directly inside:
+A value-producing block cannot appear directly inside another `then` or in the following positions.
 
 - function arguments
 - operator operands
@@ -139,7 +137,7 @@ Both branches must satisfy normal completeness, receiving arity and type rules f
     }
 ]
 
-The selected body keeps its child scope. Calls and other executable work from the inactive body do not reach generated materialisation, HIR or later analysis.
+The selected body keeps its child scope. The inactive body does no work.
 
 Option-present and Custom Type predicates use the same receiving-site model
 and the rules in @#patterns-and-exhaustiveness (Patterns and exhaustiveness).

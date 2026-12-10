@@ -28,12 +28,9 @@ listed = sync_navigation(sidebar_id)!
     # Templates
 
     Use a template to put a name into a greeting, fill a card with content or
-    produce a list from a loop. Square brackets enclose the construction. A
-    colon opens its body. A text body produces a collection of characters.
-
-    The Alpha compiler supports text templates. General collection templates,
-    including sequence slots and child wrappers, belong to the bracket design
-    described in @../collections (Collections and maps).
+    build a list in a loop. Text is a collection of characters. The same
+    brackets build collections of other types, and the same slot rules
+    let you compose both. See @../collections (Collections and maps).
 
     @#template-directives Find every formatter and structural directive in
     the @../template-directives (Template directives reference).

@@ -4,7 +4,7 @@
 @docs_styles navbar, section, language_theme_head, sidebar, sync_navigation, sidebar_id
 
 [$in title:["Language cheatsheet"]]
-[$in description:["A single page, compact reference for the full Moth language surface."]]
+[$in description:["Moth syntax at a glance, with examples and links to the language reference."]]
 [$in head:[language_theme_head]]
 
 [navbar]
@@ -13,14 +13,15 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Moth language cheatsheet
 
-    Moth is a small, statically typed language with bracket construction,
-    explicit mutable access and mandatory borrow and lifetime validation.
+    Look for the name, the inputs and the body. Parentheses supply
+    arguments, braces enclose code and square brackets build collections.
+    Each example stands on its own unless it refers to the one above.
 ]
 
 [section, cheatsheet_content]
 
-[section:
-    # Reserved names and directives
-    
+[section, $md:
+    ## Reserved names and directives @#reserved-names
+
     [reserved_names_list]
 ]

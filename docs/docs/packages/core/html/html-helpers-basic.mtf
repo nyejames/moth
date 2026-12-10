@@ -63,5 +63,5 @@ profiles share the same palette.
     set_fill_style(~context, "red")
     fill_rect(~context, 10.0, 10.0, 50.0, 50.0)
 ]
-For the full export surface and deferred additions,
+For the full export surface,
 see @#html-helpers (@core/html advanced).

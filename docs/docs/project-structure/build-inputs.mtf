@@ -1,6 +1,7 @@
-CLI numeric inputs retain their raw spelling until an exact contract selects the destination. `$config` contracts use the same exact numeric input rules. See @../progress (Progress) for implementation status.
-
-Build configuration values are typed primitive values resolved before module AST execution semantics are finalised. They can represent schema-approved settings and similar stable semantic configuration. They do not represent project identity, source-discovery settings, operating-system, architecture, backend or target identity.
+Use `$config` for typed compile-time settings. A numeric command-line
+argument keeps its spelling until the declared type determines its value.
+These settings cannot select project identity, source discovery, operating
+system, architecture, backend or target.
 
 ### `$config` declarations
 
@@ -140,7 +141,7 @@ Ordinary `if` is the only conditional source form. There is no `$config if`.
     }
 ]
 
-Both branches remain valid Moth source and complete frontend validation, including unknown directives. A known Bool selects the executable branch before HIR. This does not condition imports, declarations, exports or package topology. Future `$feature` is a separate pre-graph structural-selection contract.
+Moth checks both branches, including their directives. A constant `Bool` selects which branch runs. It cannot change imports, declarations, exports or package structure.
 
 ### Platform boundary
 

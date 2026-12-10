@@ -165,28 +165,15 @@ A fallible operation with no success values does not need `then`. The error
 binding is immutable, visible only in the handler and cannot shadow another
 visible name. Its type follows the compatible producers described above.
 
-Validate these rules even for a handler later erased as unreachable.
+Moth checks a handler even when it can prove the handler cannot run.
+Names, types, access, casts, generic bounds, required constants and all-path
+returns must still be valid. For example, a handler cannot hide an invalid
+cast or a statically invalid arithmetic operation.
 
-Every handler gets ordinary validation even if it cannot run. Validate names,
-types, access, casts, generic evidence, required constant expressions and
-all-path value or terminality rules. A handler cannot hide an unsupported
-cast, incompatible fallback or statically invalid numeric operation.
+A handler proven unreachable creates no runtime work, captures or target
+requirements. Imports and declaration visibility still apply.
 
-### Unreachable handler erasure
-
-Wait until semantic typing and the applicable failure-summary convergence
-prove that recovery cannot execute. Then remove the handler's executable
-contribution through the existing construction/finalisation owner. Emit no
-handler work, runtime captures, inactive generic requests, reachable backend
-requirements or executable link facts. Preserve source graph membership and
-ordinary declaration and visibility validation.
-
-Do not prune a handler because a provisional failure summary appears empty.
-Revalidate rewritten HIR and recompute affected borrow, proof and link facts
-before publication. Later optional lowerer optimisation may remove checks or
-blocks without changing source acceptance.
-
-### Existing recovery boundaries
+### Recovery boundaries
 
 - `catch` and postfix `!` or optional `?` conflict on the same expression. Postfix `!` remains ordinary function-call propagation.
 - Explicit propagation exits the function and does not target the nearest catch.
@@ -205,9 +192,9 @@ for several statements.
 `then` and closed receiving sites are specified by
 @../branching/#value-producing-if (Value-producing if).
 
-### Deferred Channels recovery
+### Recovering from channel failures
 
-The accepted @../async (Channels) send operator is an implicit builtin
+The @../async (Channels) send operator is an implicit builtin
 failure producer. `message >> writer catch { ... }` uses ordinary no-success
 recovery. An uncommitted graph remains available on the failure path, while
 a successfully transferred graph is no longer usable by the sender. This

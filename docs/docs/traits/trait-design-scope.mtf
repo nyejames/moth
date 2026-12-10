@@ -37,14 +37,6 @@ runtime heterogeneity.
     )
 ]
 
-Static traits are backend-independent. Backends do not receive trait objects, erased dispatch or runtime evidence tables.
-
-### Deferred
-
-- static non-method requirements
-- additional compiler-owned builtin conformance families beyond the current closed core-cast evidence table
-- broader standard trait taxonomy that does not create runtime trait values
-
 ### Outside scope
 
 - default methods
@@ -60,8 +52,6 @@ Static traits are backend-independent. Backends do not receive trait objects, er
 - operator integration
 - automatic primitive conformance
 - derive-style hashing, ordering, formatting, iteration or serialization families
-
-Do not treat compiler-owned test-only or scaffold traits as public language features.
 
 ### Concepts related to trait design scope
 

@@ -15,12 +15,10 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Create a project builder in Rust
 
-    A project builder connects Moth to an application environment. This guide
-    presents the accepted target design through a small Wasm package builder,
-    then explains source packages, Rust bindings, configuration, directives
-    and runtime output. See
-    @../../docs/progress/packages-and-builders (current SDK coverage)
-    for the delivered prototype.
+    A project builder connects Moth to an application environment. Follow a
+    small Wasm package builder through source packages, Rust bindings,
+    configuration, directives and runtime output. See the
+    @../../docs/progress/packages-and-builders (progress matrix) for SDK coverage.
 
     The compiler owns language semantics. Your builder owns its application
     contract and uses the public SDK to request validated compilation and

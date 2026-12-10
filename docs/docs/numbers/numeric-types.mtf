@@ -60,11 +60,8 @@ floats also require an explicit conversion to mix.
 
 Builtin lengths, capacities and positional indices use `I32`, including
 automatically supplied collection and range positions. Their maximum count
-reaches `2_147_483_647`, subject to stricter target or resource limits. A future
-change follows a language-wide default-integer change, not an independent
-builder or API choice. Range counters keep their separately selected exact
-domain. Physical allocation sizes and address calculations follow the
-compiler's checked storage policy, not source count arithmetic.
+reaches `2_147_483_647`, subject to stricter target or resource limits. A range
+counter keeps its own exact numeric type.
 
 ### `Byte`
 
@@ -109,6 +106,3 @@ MON remains schema-directed literal data, not a source-body inference engine.
 Its parser keeps integer and decimal/exponent categories lossless until the
 schema selects an exact destination. Rust `Integer` and `Decimal` data families
 do not add Moth source types. See @../mon/#mon-format (MON format).
-
-The Progress matrix owns current compiler and backend support:
-@../progress (Progress).

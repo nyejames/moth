@@ -104,5 +104,4 @@ Use `cast` when converting to `Error` rather than constructing one:
 ]
 
 See @./#cast-targets (Cast targets) and @./#fallible-casts (Fallible casts)
-for conversion policy and failure delivery. The Progress matrix owns current
-compiler and backend support: @../progress (Progress).
+for conversion policy and failure delivery.

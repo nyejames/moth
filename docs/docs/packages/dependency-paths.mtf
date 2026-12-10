@@ -41,7 +41,7 @@ In ordinary source, bind a declared package without the qualifier:
 
 Ordinary source clauses, qualified expressions and file values don't accept a package build qualifier. External package roots come only from direct declarations in the owning project or package. A package's transitive dependencies stay private to the package that declares them.
 
-V1 requires permission to list the immediate parent of a found entry so Moth
+Moth requires permission to list the immediate parent of a found entry so Moth
 can verify its stored spelling. Moth checks the requested names only, not
 sibling builds as candidates. See @../project-structure/#project-config
 (Project config) for library settings and how to disable lookup without probes.
@@ -76,7 +76,7 @@ A qualified reference creates an early provider-dependency fact, not a dependenc
 - **Support package**: scoped `@package.moth` packages are depended on by package name. Consumers never encode ancestor paths. A support-only child remains importable only by eligible consumers through its support surface. Public routes from that support facade appear under the package name, such as `@shared/validation`.
 - **Declared external source package**: `@graphics` binds a directly declared package by its source-visible root. Public routes sit below that root. Neither the installed path nor the version appears in the source dependency path.
 - **Entry-only child module**: an entry-only directory has no importable normal interface. A dependency that requests one receives a missing-surface diagnostic. The entry is never activated.
-- **Core binding-backed package**: `@core/math`, `@core/text` and current peers are registered by the builder.
+- **Core binding-backed package**: `@core/math`, `@core/text` and other Core packages are registered by the builder.
 - **Core source-backed package**: `@core/html` and `@core/css` are compiler-provided Moth source packages and the fixed template prelude providers. Each publishes through a directly contained `@package.moth`. A source package that publishes routes exposes them beneath its registered package path, never as a new package root.
 - **Builder source-backed package**: `@builder/web/site` belongs to the HTML builder and publishes through a directly contained `@package.moth`. A `forms` route on that package is reached as `@builder/web/site/forms`.
 - **Builder binding-backed package**: `@builder/web/canvas` is a builder-owned runtime package with no source facade.

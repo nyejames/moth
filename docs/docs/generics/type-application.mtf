@@ -25,7 +25,7 @@ Concrete generic instances are created with `of` in type position.
 
 ### Nested `of` boundary
 
-Nested inline `of` applications are rejected. Use a named concrete alias for any nested shape the current compiler rejects.
+Use a named concrete alias for nested `of` applications. Moth permits one inline application at a time.
 
 [codeblock, $code "moth":
     -- Error

@@ -1,175 +1,83 @@
-Moth keeps the source language small. Compiler complexity is acceptable when it
-makes the programmer-facing model simpler, safer and more predictable. Keep
-source behaviour statically resolved and locally inspectable. For example, a bracket
-construction can take its type from the binding, parameter or field that receives it.
-Once a binding holds a collection of strings, a call expecting one string
-cannot silently concatenate them. Hide backend
-optimisation behind stable semantics so implementation techniques do not become
-source-language obligations.
+### Read a call at the call site
 
-### Central bias
+When you review a call, you need to know what can change and what happens
+if it fails. Moth puts both decisions where you pass the arguments.
 
-- keep the source language small, explicit and statically inspectable
-- prefer constrained built-in mechanisms over general metaprogramming
-- prefer static resolution over runtime dynamism
-- keep backend optimisations hidden behind stable source semantics
-- avoid features that need pervasive solver-heavy reasoning
-
-### Preferred constrained mechanisms
-
-[table:
-    [th:
-        [: Need]
-        [: Preferred mechanism]
-    ]
-
-    [td:
-        [: Compile-time generation]
-        [: Templates, constants and compiler-owned directives]
-    ]
-
-    [td:
-        [: Static reuse]
-        [: Generic functions and explicit trait bounds]
-    ]
-
-    [td:
-        [: Runtime heterogeneity]
-        [: Custom Types with variants]
-    ]
-
-    [td:
-        [: Expected failure]
-        [: `Error!`, postfix propagation and `catch`]
-    ]
-
-    [td:
-        [: Invariant failure]
-        [: `assert`]
-    ]
-
-    [td:
-        [: Explicit result-like domain values]
-        [: Custom Types with variants]
-    ]
-
-    [td:
-        [: Platform integration]
-        [: Builder packages, external packages and source-backed packages expose stable capability semantics. Project builders and backends resolve those semantics to platform-specific artefacts.]
-    ]
-
-    [td:
-        [: Memory safety]
-        [: Mandatory borrow validation plus mandatory lifetime-topology validation. Static proof is the baseline; a garbage-collected representation is one permitted physical representation, never the correctness mechanism.]
-    ]
-
-    [td:
-        [: Mutation]
-        [: Explicit exclusive access rather than implicit mutation]
-    ]
-
-    [td:
-        [: Ownership]
-        [: Compiler-inferred affine cleanup transfer rather than source-visible move or lifetime syntax]
-    ]
-
-    [td:
-        [: Release memory]
-        [: Backends that advertise full memory control lower release builds without a tracing collector. This is a backend capability, not a source or project mode.]
-    ]
-
-    [td:
-        [: Declared bulk lifetimes]
-        [: Accepted deferred `$region name` / `into name` declared lifetime regions]
-    ]
-
-    [td:
-        [: Performance]
-        [: Hidden compiler and backend optimisation]
-    ]
+[codeblock, $code "moth":
+    import_rows(~report, rows)!
 ]
 
-### Platform-agnostic source and builder ownership
+`~report` grants exclusive access to the report. The call can read `rows`
+through shared access. The final `!` passes failure to the caller. Replace it
+with `catch` to handle the error here. A function's signature states what
+it requires. Each call shows how the caller meets those requirements.
 
-Source expresses stable semantics rather than target identity. Source cannot
-inspect the OS, architecture, backend or physical target, and cannot condition
-imports, declarations, exports or bodies on target identity. Ordinary `$config`
-values and static `if` are not structural selection mechanisms: they cannot
-remove declarations or dependencies. The closed `project` schema and explicit
-builder capabilities likewise do not expose physical target identity.
+### Reuse a form when the same rule applies
 
-Future `$feature` is the separate structural direction. It may select source
-structure before graph and declaration publication using bootstrap-known feature
-data and the high-level selected-builder identity. Known feature names must be
-distinguished from enabled features so a typo cannot silently disable code; its
-predicate, nesting and config-declaration grammar belongs to a future plan.
+A named function and a callback both enclose code in braces. A colon divides
+the signature from the work. With no parameters or results you can start
+the body immediately.
 
-Builders cannot expose target identity as pseudo-config values. Builder identity
-is not physical target identity. A selected builder may expose stable capability
-APIs, compiler target validation rejects unsupported reachable capability use,
-and backends realise builder-owned target partition and output policy. This is
-intentional outside-scope policy, not merely deferred syntax.
+[codeblock, $code "moth":
+    greet {
+        name [Char]
+    :
+        io.line([:Hello, [name]!])
+    }
 
-### Directive and representation boundaries
+    refresh {:
+        io.line("Refreshing")
+    }
+]
 
-Compiler-known general directives are an accepted direction for language and
-structural semantics. Arbitrary user macros and builder directives that
-transform AST are excluded; constrained builder capabilities may provide
-schemas, packages, source capabilities and output policies without rewriting
-language semantics or adding directive names.
+A function call, a constructor and a method call take arguments in
+parentheses. Each can name later arguments after supplying the first ones
+by position. The same rule lets you add a field with a default without
+asking every caller to repeat that default.
 
-Excluded source regions will not resolve their contained directives against
-the active directive surface. They still need a sound structural
-boundary. A future plan must address directive-controlled template lexing
-before arbitrary unknown syntax can be skipped.
+### Keep the element visible
 
-Future `$layout` constrains representation while preserving nominal identity.
-C order alone is not a complete ABI contract, and SoA is not automatically a
-scalar layout option. The `$export` source directive marks public declarations and direct-selection
-re-exports in the two facade roots. See @../project-structure/#public-api (Public API).
+[codeblock, $code "moth":
+    first = "Moth"
+    second = "docs"
 
-`$test` is a deferred root-purpose direction; its runner, command and
-lifecycle details are undefined. A separate custom-metadata directive remains
-open design. The `project` configuration schema stays closed in the meantime.
+    labels = [first, second]         -- two texts
+    title = [..first, ' ', ..second] -- one text
+    heading [Char] = [..first: [second]]
+]
 
-### Literal data and small tooling
+The difference between `labels` and `title` is one level of collection.
+Each ordinary head item contributes one element. The two dots contribute
+the members of a collection. The body in `heading` contributes a space and
+the characters in `second`. Opening the body leaves the head rule unchanged.
 
-MON serialised data follows the same bias: strict literal-only documents over one root record, ordinary data shapes with closed records, and a small implemented Rust-only codec with deterministic writing and bounded first errors. Sharing notation grants no implicit nominal conversion, no dynamic schema surface and no automatic serialisation for every source value. Full compile-time authoring and self-contained data stay distinct surfaces. The Rust-only `moth::mon` codec is implemented; Moth-native integration remains deferred separately. See @../mon/#mon-format (MON format) and @#deferred-and-outside-scope (Deferred, open and outside scope).
+This distinction matters when passing a value on. If you pass `labels` to
+a function expecting one text, the function has no way to know whether
+to separate the labels with spaces, commas or line breaks. Compose them
+where you know the answer. See @../templates/#head-and-body (Head and body).
 
-### Design review questions
+### Put each choice in one place
 
-- Does this introduce a new source category when an existing mechanism is enough?
-- Does it make behaviour more implicit?
-- Does it need whole-program or solver-heavy reasoning?
-- Does it introduce erased runtime machinery?
-- Does it leak backend representation?
-- Does it expose optimisation mechanics?
-- Is it accepted but unimplemented, undecided or intentionally excluded?
-- Does it make code harder to inspect locally?
-- Does this let source observe or branch on a physical target, backend or runtime platform that should remain builder-owned?
+- To choose between a fixed set of representations at runtime, declare
+  @../custom-types/ (variants). Put data shared by every case in common
+  fields. A match makes the fields specific to one case available there.
+- To reuse an operation across types, name its requirements in a
+  @../traits/ (trait). A generic function can rely on those requirements
+  without inspecting a value's runtime type.
+- To pass behaviour to a library, supply a @../closures/ (closure) where
+  the library declares the signature. The declaration explains the inputs
+  and results even when the callback body contains several statements.
+- To share data with a different tool, use @../mon/#mon-format (MON).
+  A schema supplies field types and defaults. Reading a literal document
+  never runs a Moth expression.
 
-### LLM-aware design
+### Keep source independent of the platform
 
-Coding agents are increasingly becoming a part of coding workflows. 
+A package describes a capability such as writing a line. The builder maps
+that capability to the platform. Changing the target cannot change which
+operations are legal or which errors they report.
 
-Moth is designed to be strict and provide clear and fast feedback to coding agents.
-
-Developers can focus more on high level design, architecture or important implementation detailed, while agents handle the busy work.
-
-Good languages for the future should be easy to review and strict about what the code should look like and how it's structured.
-This means developers can worry less about whether their code is reliable / memory safe / structured correctly / using the correct patterns or idioms.
-
-A small syntax, strict rules, opinionated design, fast tooling and good diagnostics give agents less space to make mistakes or drift from ideomatic code.
-
-Compiler diagnostics should carry stable codes, structured facts and source metadata for editors, development servers and coding agents.
-
-Moth has very little training data, but this may be useful later: 
-examples can grow around the language that exists and agents will have to follow your codebase style more strictly. 
-No legacy patterns to pollute generated output.
-
-See @https://github.com/nyejames/moth/blob/main/HUMANS.md (HUMANS.md) for more general stances and opinions on getting good output out of LLMs.
-
-### Read next on design principles
-
-- @#deferred-and-outside-scope (Deferred, open and outside scope)
-- @#excluded-language-families (Excluded language families)
+Moth checks access and lifetimes on every target. Give a group of values a
+shared lifetime with `$region` and request placement with `into` when the
+lifetime matters to the program. Otherwise, ordinary bindings let Moth
+infer it. See @../memory/ (Memory).

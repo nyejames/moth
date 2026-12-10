@@ -1,6 +1,6 @@
 `@core/html` provides compile-time HTML markup helpers as a universal Core package with MothSource backing. It publishes through a directly contained `@package.moth`, and the compiler reads ordinary Moth source from `packages/core/html/@package.moth`. See @../../#package-origins-and-backing (Package origins and backing) for origin and backing rules.
 
-`@core/html` ships as a skeleton. Its exports cover common HTML tags, formatting helpers and table components. Basic style inserts belong to `@core/css`, while browser drawing stays in the builder-specific `@builder/web/canvas` package.
+The package exports common HTML tags, formatting helpers and table components. Basic style inserts belong to `@core/css`, while browser drawing stays in the builder-specific `@builder/web/canvas` package.
 
 ### The fixed template prelude
 
@@ -209,21 +209,11 @@ The `canvas` markup helper remains in `@core/html`. Drawing functions and opaque
     fill_rect(~context, 10.0, 10.0, 50.0, 50.0)
 ]
 
-### Backend behaviour
-
-The compile-time constants need no runtime assets. They fold into HTML strings during compilation.
-
-Calls to `@builder/web/canvas` emit JavaScript runtime assets when reachable. See @../../builder/canvas/ (@builder/web/canvas) for the runtime asset contract.
-
 ### Unsupported source forms
 
 - Direct symbol-path clauses such as `@core/html/p` face rejection. Use direct selections or a namespace clause.
 - `@core/html` exposes no runtime canvas types. `Canvas2d` comes from `@builder/web/canvas`.
 - Only compile-time constants are visible inside `.mtf` files. Functions and types require an explicit dependency clause in `.moth` files.
-
-### Deferred surfaces
-
-`@core/html` ships as a skeleton. Future expansions include richer semantic tag coverage and standard slots. Higher-level layouts, components and additional style systems belong in separate packages. See @../../../progress (progress matrix) for current status.
 
 ### Related concepts
 

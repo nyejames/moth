@@ -10,7 +10,11 @@ feature or roadmap commitment for it.
 
 ## Core contract
 
-A future checked scope would change analysis effort, not the language's safety law.
+A checked scope would allow more analysis effort under the same safety
+rules. Shared and exclusive access must still be compatible. Duplicating an
+existing graph requires `copy`. Transferring cleanup requires a complete
+final-use proof. Each allocation still needs one legal owner and valid
+retained edges. Garbage collection cannot rescue an invalid program.
 
 [codeblock, $code "text":
     ordinary scope
@@ -248,4 +252,3 @@ semantic category.
 
 - @../borrow-validation (Borrow validation)
 - @../boracle (Boracle reference solver)
-- @../../../docs/design-scope/#checked-proof-budget-blocks-proposal (Future proposal: checked proof-budget blocks)

@@ -90,16 +90,14 @@ Receiver methods on one concrete generic instance remain rejected.
 
 Concrete instantiation with trait bounds requires reusable evidence for each concrete argument. See @../traits/#generic-trait-bounds (Generic trait bounds).
 
-### Deferred and rejected surfaces
+### Boundaries
 
-- Recursive generic nominal types are rejected.
-- Receiver methods on concrete instances are rejected.
-- Generic external package functions and types are deferred.
+Moth rejects recursive generic types.
 
 A named Custom Type containing anonymous children remains an ordinary named
 type in permitted collection, option and generic positions. This does not let
 a standalone hidden value become an arbitrary generic argument. Generic-dependent
-defaults and generic const evaluation remain outside Custom Types V1.
+defaults and generic const evaluation are invalid.
 
 Implicit failure follows the closed module boundary: an exported generic instance without an error slot must discharge it. See @../errors (Errors) for failure delivery.
 

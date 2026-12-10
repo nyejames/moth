@@ -1,10 +1,6 @@
-## Channels V1 reference @#channel-reference
+## Channels reference @#channel-reference
 
-Channels V1 defines the following accepted end-state behaviour. Compiler and
-runtime delivery are pending. See @#channel-guide (the short guide) for an introduction
-and @../progress (Progress) for target support.
-
-Moth uses cooperative tasks and typed channels for concurrent work. Like Go, ordinary functions can wait for communication or IO without a separate async function type. Unlike detached goroutines, Moth tasks belong to the function invocation that starts them. Static access and lifetime validation apply across every task boundary.
+Ordinary functions can wait for communication or IO without a separate async function type. Each child task belongs to the invocation that starts it. The @#channel-guide (short guide) shows how to connect a sender and a receiver.
 
 ### Tasks and suspension
 
@@ -14,13 +10,13 @@ A task is one resumable execution of ordinary Moth functions. Start a child task
     >> worker(writer)
 ]
 
-The caller evaluates the receiver and written arguments once in source order, including named arguments. Argument names determine which formal slot receives each captured value. Only after preparation succeeds does the caller establish the child's obligations and make it runnable. A failed argument starts no child. Spawning is a statement, not an expression producing a task handle. The child begins independently when scheduled. Its direct target has zero ordinary success slots. A Never-returning target (`-> !`) is invalid for V1 dispatch. Use channels for results. A child may return builtin `Error!`. Map custom errors in an ordinary wrapper before dispatch.
+The caller evaluates the receiver and written arguments once in source order, including named arguments. Argument names determine which formal slot receives each captured value. Only after preparation succeeds does the caller establish the child's obligations and make it runnable. A failed argument starts no child. Spawning is a statement, not an expression producing a task handle. The child begins independently when scheduled. Its direct target has zero ordinary success slots. A Never-returning target (`-> !`) is invalid for dispatch. Use channels for results. A child may return builtin `Error!`. Map custom errors in an ordinary wrapper before dispatch.
 
-Ordinary calls execute on the current task and can suspend transitively without annotations or call-site markers. Returning from an ordinary call means that invocation and its children have completed. The entry invocation also runs under a task-capable, builder-owned execution lifecycle. Purely synchronous code needs no task machinery when none is reachable.
+An ordinary call runs on the current task. It may suspend through another call. When the call returns, the invocation and its children have finished. These rules also apply to the entry function.
 
-A scheduler runs one Moth task at a time in V1. A task can suspend on channel communication, selection, an approved host operation, voluntary yielding or its function's child-completion boundary. A call that may suspend need not suspend on every execution. Spawning makes work runnable rather than implicitly waiting for it. A non-yielding computation can prevent other tasks or host events from progressing. V1 does not promise preemption or parallel execution.
+Moth runs one task at a time. A task can suspend on a channel operation, a host operation or a wait for its children. Starting a child makes it runnable. It does not guarantee that the child runs immediately.
 
-Scheduling operations belong to the existing `io` prelude. `io.task.yield()` voluntarily gives another ready task or the host a scheduling opportunity. It does not yield a value or create a generator. Ordinary function signatures need no async or await modifier. Task dispatch needs no enclosing async block, spawn keyword or standalone yield statement.
+Scheduling is cooperative. A computation that never suspends can prevent other tasks and host events from progressing. Call `io.task.yield()` to give another ready task or the host a turn. The call produces no value.
 
 ### Creating a channel
 
@@ -36,17 +32,17 @@ A channel is unbuffered by default. Use the same constructor for bounded bufferi
     reader, writer Channel of [Char] = Channel(capacity = 32)
 ]
 
-Capacity zero means rendezvous: a send completes when a receiver accepts it. Positive capacity bounds the number of queued messages. A full queue suspends a sender and an empty open queue suspends a receiver. Queued values are received in FIFO order. The capacity is a non-negative compile-time `I32`, following the count type used by collections and maps. Omitting it selects zero. Reject a negative, out-of-range or runtime-dependent capacity. Apply ordinary exact numeric receiving rules; an already typed `U32` needs an explicit valid conversion. Target and resource limits still apply. Allocation or resource exhaustion remains fatal, not a recoverable channel error. Unbounded queues are outside V1.
+Capacity zero means rendezvous: a send completes when a receiver accepts it. Positive capacity bounds the number of queued messages. A full queue suspends a sender and an empty open queue suspends a receiver. Queued values are received in FIFO order. The capacity is a non-negative compile-time `I32`, following the count type used by collections and maps. Omitting it selects zero. Reject a negative, out-of-range or runtime-dependent capacity. Apply ordinary exact numeric receiving rules. An already typed `U32` needs an explicit valid conversion. Target and resource limits still apply. Allocation or resource exhaustion remains fatal, not a recoverable channel error.
 
 Multiple producers and consumers may use one channel. Every message is delivered to exactly one receiver, not broadcast. Directional endpoint parameters use the compiler-owned heads `ChannelReader of T` and `ChannelWriter of T`. They use exact carried-type identity and the existing generic inference rules. They are capabilities, not ordinary shared mutable queues. They need no `~` for communication. `~` retains its ordinary exclusive-access meaning.
 
 #### Endpoint lifetimes
 
-Each live sending or receiving capability contributes a logical endpoint obligation. Ordinary calls and child-task dispatch may establish scoped endpoint obligations for their receiving parameters. An invocation cannot release an obligation still needed by another invocation. An endpoint can be forwarded to a compatible parameter, including a child task. Creating, passing, explicitly releasing and automatically releasing these obligations are compiler-known operations, not general reference counting.
+Passing an endpoint to a function or dispatching a child gives that invocation its own scoped right to use the channel. Releasing one endpoint leaves the others usable.
 
-`writer.close()` releases the writer's obligation. `reader.close()` releases the reader's obligation. Neither forcibly closes another task's endpoint. A helper that accepts a scoped writer and calls `writer.close()` releases its own parameter obligation. Its caller can still use the original writer. Using a released endpoint is an error. Automatic release follows the source scope exit, including an authored plain `{ ... }` scope. An optimiser or garbage collector cannot close an endpoint early just because the local has had its last use. Closing the last writer prevents further sends and wakes receivers. Already accepted messages remain available until drained. Closing the last reader prevents further delivery, wakes blocked senders with a recoverable error and releases undeliverable queued values.
+`writer.close()` releases the writer. `reader.close()` releases the reader. Neither forcibly closes another task's endpoint. A helper that accepts a scoped writer and calls `writer.close()` releases its own writer. Its caller can still use the original writer. Using a released endpoint is an error. Automatic release follows the source scope exit, including an authored plain `{ ... }` scope. The last use of a local does not close it early. Closing the last writer prevents further sends and wakes receivers. Already accepted messages remain available until drained. Closing the last reader prevents further delivery, wakes blocked senders with a recoverable error and releases undeliverable queued values.
 
-The memory and compiler authorities must preserve this logical release behavior independently of physical representation. The endpoint obligation representation and exact parameter/local-position rules are a pre-implementation checkpoint: the conservative V1 baseline is scoped local and parameter capabilities, separate obligations on calls and dispatch, no endpoint escape through ordinary aggregates, return slots, retained callback environments or messages. Ordinary payload graphs are not granted these capabilities. The implementation plan must confirm the precise release sites and alias behavior before executable support.
+Keep endpoints in local bindings or parameters. They cannot escape through return values, aggregates, retained callbacks or channel messages.
 
 ### Sending
 
@@ -87,7 +83,7 @@ The ordinary binding, assignment, option inspection and postfix `?` rules apply.
 
 The loop reevaluates the receive on each attempt, binds a fresh present payload and exits on absence. This uses the general statement-level repeated-option loop, not a channel iterator or generator.
 
-A top-level optional payload needs two independently representable states of absence (a sent absence and end-of-stream). V1 must not flatten them. Until a nested-option contract is accepted, use a nominal Custom Type wrapping the optional payload instead. Nested optionals are a separate language design, not a hidden channel result shape.
+A receive uses `none` to mean the channel has drained. To send an optional value, wrap it in a Custom Type. That way a message containing `none` stays distinct from end-of-stream. A channel cannot carry an optional payload directly.
 
 ### Selecting a ready operation
 
@@ -157,7 +153,7 @@ Selection commits at most one operation. Readiness and commit form one scheduler
     run()!
 ]
 
-Every function invocation owns the child tasks it starts, including tasks started from nested branches or loops. The owner waits for all children on normal fallthrough or return, including an optional early return. A return value is staged until that join succeeds. No task may outlive the invocation that owns it. There is no detached task, public future, task-handle result or explicit task-group syntax in V1.
+Every function invocation owns the child tasks it starts, including tasks started from nested branches or loops. The owner waits for all children on normal fallthrough or return, including an optional early return. A return value is staged until that join succeeds. No task may outlive the invocation that owns it. There is no detached task, public future, task-handle result or explicit task-group syntax.
 
 Plain lexical scopes and named regions do not introduce another task owner
 or join. They preserve the enclosing invocation's ownership while performing
@@ -183,22 +179,18 @@ Child failure becomes an implicit builtin failure of the owning invocation, not 
 
 ### Memory and access
 
-Send and task dispatch must consume validated access, provenance and lifetime facts. Ordinary payloads cannot form arbitrary shared reference graphs across independently ending tasks. V1 uses independent message graphs, ordinary scalar values and compiler-proven legal task arguments. Cross-task ordinary mutable aliasing is forbidden. The memory-foundation checkpoint must establish the exact scoped immutable-borrow/transfer contract for dispatch, including transitive retained edges and calls that send their parameters.
+A message carries a scalar or an independently transferable graph. Task arguments must respect the lifetime of every value they refer to, including references held inside other values. Tasks cannot share mutable access.
 
-The compiler assigns a legal bounded lifetime owner before execution. A send moves affine cleanup responsibility at its successful commit, not the semantic lifetime owner. The channel owns queued payload obligations until receive or teardown. Failed or losing operations preserve uncommitted responsibilities. Declared-region-owned graphs cannot transfer independently. Copy or construct independent storage where legal. Endpoint obligations and pending scheduler registrations have their own bounded lifecycle, separate from counted ordinary aliases.
+A successful send passes cleanup responsibility to the channel until another task receives the value or the channel releases it. This does not extend the value's lifetime. Failed and losing sends leave that responsibility with the sender. Data owned by a declared region cannot transfer independently. Construct a fresh value or use an eligible `copy`. See @../memory/#declared-regions (Declared regions).
 
-Suspension retains live values and access obligations. It never grants fresh exclusive authority or legitimises a dangling reference. Borrow and lifetime validation must cover normal returns, implicit joining, errors and cancellation. The cooperative task model preserves non-atomic REC. Physical cleanup strategies do not change observable endpoint closure or source legality, including on a GC-native backend.
-
-See @../../developer-docs/memory-management (Memory management).
+Suspending a task preserves its live values and access restrictions through resumption, joining and cancellation. Suspension never grants new write access.
 
 ### Host IO and constraints
 
-Host integration is part of V1, not a future alternative execution model. The existing `io` prelude and focused host packages provide ordinary operations for waiting on timers and host IO. Trusted runtime adapters turn host completions and events into typed independent values and scheduler wake-ups, including scoped channel ingress. Browser callbacks and native wake-up mechanisms are runtime implementation details. A host must not re-enter a running Moth execution or retain an ordinary Moth reference beyond its validated boundary. Registrations belong to a real invocation or builder lifecycle, have cancellation and teardown rules and cannot wake a destroyed instance.
+The `io` prelude and host packages provide operations for waiting on timers and host IO. A host can wake a suspended task or send an independent value through a scoped channel. It cannot re-enter a running Moth execution or keep a reference beyond its lifetime. Registrations belong to an invocation or a builder lifecycle. Cancellation and teardown prevent a late event from waking a destroyed instance.
 
 The compiler infers whether a callable may suspend, including transitive calls and its implicit join. Ordinary runtime functions require no annotation. The optional compiler-owned `$no_suspend` constraint requests proof that the annotated function cannot suspend on any reachable path. It does not enable a different execution mode, require callers to annotate themselves or imply that the function is infallible. Unknown foreign effects cannot establish the guarantee. Const functions remain compile-time only and cannot use Channels, task operations or runtime IO.
 
-### Progress and limits
+### Deadlock
 
-A blocked task is not automatically an error. A scheduler with no runnable work and no possible internal or registered host wake-up must diagnose a proven deadlock. The runtime retains enough bounded task, channel and wait identity to explain blocked sends, receives, selections and joins. A live timer or external event source can legitimately keep a task suspended. V1 does not promise general static deadlock freedom, termination or detection of every partial protocol deadlock.
-
-V1 includes bounded queues, multi-producer and multi-consumer endpoints, selection, cancellation, host integration and global deadlock reporting. Finer task groups, richer partial-deadlock analysis, protocol/session types and truly parallel tasks remain separate proposals. The separate @../closures/ (closure design) covers synchronous Moth callbacks. Channel messages must still meet the independent-transfer rules. First-class futures, shared mutable task graphs, unbounded queues and alternative async syntax remain outside V1.
+A blocked task may still make progress if a timer or external event can wake it. Moth reports a deadlock when no task can run and no internal or registered host event can wake one. The report identifies blocked sends, receives, selections and joins. This check cannot detect every stalled group of tasks while other work remains runnable.

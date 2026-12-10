@@ -204,84 +204,13 @@ key. A failed insertion retains nothing. The normal last-use rules apply.
 A live shared value returned by `get` prevents mutation of the same map until
 that shared access is no longer used.
 
-### Retained-edge effects of maps
+### What a map keeps alive
 
-Builtin maps are part of Moth's trusted dynamic-storage substrate. The compiler
-knows the retained-edge summary contributed by every stored key and value. A
-scalar can contribute zero obligations, a direct heap-backed value can
-contribute one, and an inline aggregate that physically stores several handles
-can contribute several direct obligations.
+Each entry retains both its key and its value. A lookup borrows its search
+key. Replacing a value keeps the original stored key. A failed operation
+leaves every entry unchanged and retains neither a new key nor a new value.
 
-A summary may also describe nested retention, so the compiler knows what a
-stored value structurally contains. That is a description, not a count.
-Obligations are the **direct** edges between final allocation families: a
-separately allocated child owns its own outgoing edges, and an allocation
-reachable only through such a child is never counted again by the map. If layout
-refinement instead packs a child inline into the map's storage, its handles
-become direct map edges and do count.
-
-The table describes each operation's successful path. Maps retain both stored
-keys and stored values. Replacing an existing key keeps the stored key and
-changes only the stored value. The lookup key remains a temporary borrowed
-alias unless the operation inserts it as a new stored key.
-
-[table:
-    [th:
-        [: Operation]
-        [: Retained-edge effect]
-    ]
-    [td:
-        [: `get` or `contains`]
-        [: creates a temporary lookup alias and adds no persistent obligation]
-    ]
-    [td:
-        [: new-key `set`]
-        [: adds the stored key's obligations and the new value's obligations]
-    ]
-    [td:
-        [: existing-key `set`]
-        [: keeps the existing stored key, removes the old value's obligations and adds the new value's obligations. The incoming lookup key is not retained]
-    ]
-    [td:
-        [: `remove`]
-        [: removes the stored key's and stored value's obligations. The value becomes a detached stored result, but the stored key does not]
-    ]
-    [td:
-        [: `clear`]
-        [: removes all stored key and value obligations]
-    ]
-    [td:
-        [: map destruction]
-        [: removes all stored key and value obligations and destroys the backing-storage domain]
-    ]
-]
-
-A stored scalar contributes no direct obligation, a directly heap-backed value
-contributes one, and an inline aggregate contributes one per physically stored
-handle. Nested retention remains a description rather than an additional count,
-so the summary covers aggregates without new map vocabulary.
-
-### Committed and failed map operations
-
-A builtin map mutation commits its retained-edge effects atomically on the
-successful path. A failed operation preserves the original entry structure and
-all cleanup obligations. A failed lookup or `remove` destroys no obligation. A
-failed insertion retains neither the incoming key nor the incoming value. A
-failed replacement leaves the stored key and old value obligations intact.
-Count changes happen after the operation reaches its semantic commit point.
-
-Public summaries preserve the exit-specific effects:
-
-[codeblock, $code "text":
-    success:
-        remove old value obligations when present
-        add new key and value obligations when inserting
-
-    error:
-        no retention change
-]
-
-Consider a map whose key and value point to the same allocation family:
+A key and value can refer to the same text.
 
 [codeblock, $code "moth":
     text = [:large value]
@@ -291,38 +220,18 @@ Consider a map whose key and value point to the same allocation family:
     removed = ~values.remove("large value")!
 ]
 
-The new-key insertion creates two direct persistent obligations to the same
-allocation family, one from the stored key and one from the stored value.
-Because this was the final use of `text`, its existing cleanup obligation can be
-reused for exactly one of those two stored references. The second is a genuinely
-new obligation.
+Inserting `text` stores two references. Removing the entry releases its
+key and returns its value. The binding `removed` can still read the text.
 
-Existing-key replacement keeps the stored key, so an equal-content lookup key
-does not add another obligation. The lookup string passed to `remove` is a
-temporary borrowed alias, not an obligation to the stored family.
-
-Removal drops the stored key obligation and reclassifies the stored value
-obligation into the result when affine responsibility can move there. One
-removed reference can become the result's obligation; the other simply
-disappears.
-
-`clear` kills the map's complete retention domain. If no other live alias or
-retention domain can retain a target allocation family, the call becomes that
-family's final cleanup frontier. The map itself may continue to live. Declared-region-owned
-allocation storage still remains until declared-region exit.
-
-See @../memory/#declared-regions (Declared regions) for the `$region name`
-and `into name` contract.
-
-Future map APIs must preserve narrow, analysable destruction effects. The full
-contract is explained for users in
-@../memory/#automatic-cleanup-and-retained-edges (Automatic cleanup and retained
-edges). Compiler implementation details live in
-@../../developer-docs/memory-management/retained-edge-counting (Retained Edge Counting).
+Calling `clear` releases every entry while the map stays usable. Other
+live references can keep the former keys and values alive. Storage in a
+declared region lasts until that region exits. See @../memory/#declared-regions
+(Declared regions) and @../memory/#automatic-cleanup-and-retained-edges
+(Automatic cleanup and retained edges).
 
 ### Compile-time map values
 
-Supported folded map values retain their ordinary exact key/value identities and publication rules. Custom Type unification preserves them when a map is nested in an eligible constant or default. It adds no new const-function map operations or map evaluator. Required const callables keep their declared eligibility limits.
+A map in a constant or field default keeps its exact key and value types. Const functions follow the restrictions in @../functions/#function-declarations (Function declarations).
 
 ### Outside the builtin map surface
 
@@ -330,7 +239,6 @@ Supported folded map values retain their ordinary exact key/value identities and
 - map equality
 - indexing syntax
 - mutable entry APIs
-- new const-function map operations beyond the delivered const surface
 - fixed-capacity maps
 - specialised map variants
 - user-defined key types
@@ -341,7 +249,3 @@ More sophisticated maps belong in ordinary package Custom Types.
 
 Map types nested more than two levels deep inline are rejected by the parser.
 Use a named type alias for deeper nesting.
-
-The current builtin map runtime path is HTML-JS. Targets without map lowering
-reject reachable map use before backend lowering. Use the progress matrix for
-current target coverage.

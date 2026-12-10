@@ -188,17 +188,6 @@ a named Custom Type just because a MON schema accepts corresponding record data.
 Constructor arguments and anonymous field entries in Moth source can contain expressions. MON serialised data is self-contained literal data only. A MON
 reader never evaluates Moth expressions, including foldable ones.
 
-@../mon/#mon-format (MON format) owns the serialised literal-data contract:
-one root record, literal-only values, strict numeric conversion, qualifiers,
-defaults and bounded first errors. This reference owns the shared notation and
-the distinction between grouping, supplied arguments and anonymous
-construction.
-
-The standalone `moth_mon` codec serves independent Rust callers. Compiler
-clients can use the same API and Rust types through the convenience re-export
-`moth::mon`. The engine or application supplies its own data schema.
-
-Full compile-time Moth authoring expressions and the self-contained serialised
-representation are distinct surfaces.
-
-Formatting and serialisation use their own explicit operations.
+See @../mon/#mon-format (MON format) for literal data, numeric conversion,
+qualifiers and defaults. Formatting a value as text and serialising it
+as MON are separate operations.

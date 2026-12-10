@@ -5,8 +5,7 @@ double quotes for text.
     greeting = "Hello"
 ]
 
-Expression-position backtick strings aren't implemented. Use an ordinary string
-with escapes when the text contains backslashes:
+Write each literal backslash as a pair of backslashes inside double quotes.
 
 [codeblock, $code "moth":
     windows_path = "C:\\docs\\site"

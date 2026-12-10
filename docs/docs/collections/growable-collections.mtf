@@ -15,7 +15,7 @@
 - `length()` returns the current logical number of items.
 - The element type is not widened by later mutation.
 
-Growable `push` is infallible in the accepted source contract and returns no
+Growable `push` is infallible and returns no
 value. Allocation exhaustion is unrecoverable and traps rather than entering
 `Error!`, so growable `push` takes neither postfix `!` nor `catch`.
 

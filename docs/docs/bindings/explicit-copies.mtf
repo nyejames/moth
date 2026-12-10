@@ -15,14 +15,14 @@
 The operand must be a place with stable storage:
 
 - a visible value binding
-- a field projection such as `copy config.title`
+- a field projection such as `copy settings.title`
 - a parenthesised place such as `copy (items)`
 
 Literals, templates, constructor calls, function calls and computed
 expressions are not copy targets.
 
 [codeblock, $code "moth":
-    copied_title = copy config.title
+    copied_title = copy settings.title
     copied_items = copy (items)
 ]
 

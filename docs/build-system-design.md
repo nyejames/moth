@@ -1,14 +1,12 @@
 # Moth Build System Design
 
-> **Final design only.** This document specifies accepted build-system design, regardless of implementation progress. Status, migration steps and backend coverage belong in the roadmap and progress matrices. `V1` identifies a deliberately bounded feature contract, not unfinished implementation. Mark genuinely unsettled design explicitly.
-
 The build system selects commands/capabilities, bootstraps configuration, discovers source, constructs project/package graphs, schedules compiler services, plans linked artefacts and owns output writing.
 
-Official execution is limited to Lappet-hosted native Wasm and browser JavaScript/HTML5 with integrated Wasm where useful. A future full-stack builder composes these two environments. Check, LSP and other compiler tools are overlays, not additional execution backends. The SDK can compose supported capabilities, packages and outputs, but it is not an open runtime or compiler-backend plugin system.
+Official execution is limited to Lappet-hosted native Wasm and browser JavaScript/HTML5 with integrated Wasm where useful. A full-stack builder composes these two environments. Check, LSP and other compiler tools are overlays, not additional execution backends. The SDK can compose supported capabilities, packages and outputs, but it is not an open runtime or compiler-backend plugin system.
 
 `docs/compiler-design-overview.md` owns semantic identities, compiler stages, artefact contents, generated semantics, fingerprint domains and validation. Its authority rules and companion references apply here. This document owns orchestration and build policy, not another definition of compiler facts.
 
-Accepted plans resolve design gaps and explicit supersession. Implementation behaviour never overrides them. Preserve unique accepted contracts in permanent owners before retiring a plan. Exact public configuration-directive signatures belong in the canonical project-structure references; directive grammar and extension limits belong in `docs/docs/directives/directives.mtf`; architecture and consequential validation rules stay here.
+The project-structure references define configuration directives. `docs/docs/directives/directives.mtf` defines directive grammar and extension limits. This document defines the build system's responsibilities for applying and validating those contracts.
 
 ## Task-reading guide
 
@@ -59,7 +57,7 @@ The selected builder does not supply or propagate a semantic numeric profile. It
 
 The capability surface contains mandatory Core source roots, builder source-backed packages, binding-backed packages, import providers, runtime requirements, optional source kinds, primitive build globals and target-affinity/capability metadata. Directives are not part of it: the compiler defines every directive and every builder sees the same set.
 
-Template constant scope is not a configurable capability. `.mtf` is a fixed compiler-supported source kind under every builder alongside `.moth`, so a builder cannot disable, reassign or substitute it. The compiler authority's Stage 2 source-kind section owns its implicit public-constant prelude. The common builder surface registers the official `@core/html` and `@core/css` Core/MothSource roots through `SourcePackageRegistry` for every builder, including custom SDK builders. Builders cannot register any package below the reserved `core/` prefix or add arbitrary symbols to `.mtf` scope, and their own source and binding registrations stay below the Builder-owned `builder/` prefix. The bare `@core` and `@builder` roots are not importable. They may register optional source kinds; plain Markdown `.md` is the only one currently registered.
+Template constant scope is not a configurable capability. `.mtf` is a fixed compiler-supported source kind under every builder alongside `.moth`, so a builder cannot disable, reassign or substitute it. The compiler authority's Stage 2 source-kind section owns its implicit public-constant prelude. The common builder surface registers the official `@core/html` and `@core/css` Core/MothSource roots through `SourcePackageRegistry` for every builder, including custom SDK builders. Builders cannot register any package below the reserved `core/` prefix or add arbitrary symbols to `.mtf` scope, and their own source and binding registrations stay below the Builder-owned `builder/` prefix. The bare `@core` and `@builder` roots are not importable. The optional source-kind registry supports plain Markdown `.md`.
 
 Compiler-shipped package files resolve once per process under one directory: the Core source package roots `@core/html` and `@core/css` at `packages/core/html/` and `packages/core/css/`, the Builder source package root `@builder/web/site` at `packages/builder/web/site/` and the runtime JavaScript assets for the `@builder/web/canvas`, `@builder/web/graphics` and `@builder/web/page` binding packages under `packages/builder/web/`. That directory is `packages/` beside the canonical executable when it exists, which is the release archive layout, and otherwise the `packages/` directory of the source checkout that compiled the binary. The choice covers the whole set, so files are never mixed between an installation and the checkout. Shipped-set membership is explicit registration provenance, never inferred from the selected directory, a package prefix or a canonical symlink target. A host built on the compiler crate, including an SDK builder, ships the same `packages/` directory beside its executable when it runs outside that checkout. Missing structure, a file or directory read whose cause contradicts the installed layout (not found, permission denied, a directory where a file belongs or a file where a directory belongs) and source text that is not valid UTF-8 are typed `InfrastructureFailure`s reporting the incomplete package set when the compiler contributes the registration to that shipped set. They are never authored source diagnostics or a reason to read the file from elsewhere. Transient I/O such as descriptor exhaustion stays an ordinary infrastructure failure. Shipped sources are UTF-8 by construction, so undecodable bytes there mean a damaged installation; ordinary registrations keep the path-named non-UTF-8 source diagnostic.
 
@@ -213,9 +211,9 @@ The HTML body and registered destinations require `[Char]`. Emit a completed tex
 
 The HTML builder interprets `title`, `description`, `lang`, `favicon`, `body_style`, `stylesheets` and `head`; the default body destination stays on the ordinary fragment lane. Scalar contributions concatenate in source order, and an explicit empty value counts as supplied. An absent title falls back through the route and then the project name with the configured prefix and postfix. An absent description emits no element, while absent language, favicon and body style use builder settings. Title text and attribute values are escaped. Each `stylesheets` contribution must identify exactly one tracked CSS origin, and the builder keeps the first contribution for each stable origin. Complete `head` contributions deduplicate after URL rendering and are inserted after built-in head content. Direct top-level templates annotated with source `$runtime` contribute only to the body; runtime named builder slots remain unsupported.
 
-No root-purpose directive exists. Entry eligibility is a source-structural fact: a directory containing `@entry.moth` is an entry module. Empty, static-only and metadata-only entries count. `@mod.moth` and `@package.moth` never become entries. Importing a module or package never activates its entry. HTML V1 selects at most one directory-derived route per `@entry` directory and derives it from directory position, never from source activity, rendered length, a direct `$in`, a special page filename or non-empty HIR. A project needs no homepage, and descendant-only entries are valid.
+No root-purpose directive exists. Entry eligibility is a source-structural fact: a directory containing `@entry.moth` is an entry module. Empty, static-only and metadata-only entries count. `@mod.moth` and `@package.moth` never become entries. Importing a module or package never activates its entry. The HTML builder selects at most one directory-derived route per `@entry` directory and derives it from directory position, never from source activity, rendered length, a direct `$in`, a special page filename or non-empty HIR. A project needs no homepage, and descendant-only entries are valid.
 
-Retained runtime-fragment counts and const-fragment facts still feed fragment assembly and JS/Wasm runtime emission for an entry the build system selected. Named builder contributions keep their tracked resources live without a rendered-HTML scan. `$test` remains separate future work with its own selection, lifecycle and failure contract.
+An entry's runtime-fragment counts and const-fragment facts drive fragment assembly and JS/Wasm emission. Named builder contributions keep their tracked resources live without a rendered-HTML scan.
 
 ### Fixed bootstrap order
 
@@ -470,13 +468,13 @@ An exact top-level declaration in `@config.moth` names one external Moth-source 
 
 Validate `project.package_libraries` after config folding and before discovery. The omitted field means `<project root>/packages` only. A folded `[[Char]]` value replaces that default. An explicit empty collection disables lookup: diagnose the declarations at their authored sites without probing installations or falling back to the default. Libraries stay below the project root lexically and canonically. Reject absolute and parent paths, escapes, equal or overlapping roots and overlap with owned output. Neither `package_folders` nor implicit `/lib` discovery is supported.
 
-For each declaration, probe `library/name/canonical-build` in every validated library. V1 requires permission to list the immediate parent of each found entry whose exact stored spelling is checked, including required root files and relevant symlink targets. A successful named lookup alone does not prove spelling. Failure to list is an operational filesystem error, not a missing build. Names seen during spelling verification are not resolver candidates. No broader discovery, latest-version choice, compatibility fallback or root precedence applies. Two exact matches are ambiguous even when their contents match. Add a local-module hint only if the ordinary index already knows that name, never by scanning for one or on disabled lookup.
+For each declaration, probe `library/name/canonical-build` in every validated library. The resolver needs permission to list the immediate parent of each found entry whose exact stored spelling is checked, including required root files and relevant symlink targets. A successful named lookup alone does not prove spelling. Failure to list is an operational filesystem error, not a missing build. Names seen during spelling verification are not resolver candidates. No broader discovery, latest-version choice, compatibility fallback or root precedence applies. Two exact matches are ambiguous even when their contents match. Add a local-module hint only if the ordinary index already knows that name, never by scanning for one or on disabled lookup.
 
 The selected version directory must contain `@config.moth` and a directly contained `@package.moth`. The package config supplies fixed `project.name` and canonical `project.version` matching the selected identity. Use the invoking project's validated libraries for the entire closure and reject attempts to set `package_libraries` in a selected dependency. Each package has its own config, private project globals and graph. Its config uses the active builder's schema and required settings, but its builder settings do not replace the invoking project's settings or control its outputs. Distinct selected trees cannot share or nest within each other or the already registered source package trees.
 
 Bootstrap hands the same typed, immutable exact source catalogue to Stage 0 for CLI and builder SDK clients. Each selected build carries its canonical identity, root, private config, live config source owner and boundary-local direct bindings with their authored declaration provenance. Stage 0 constructs canonical graphs from this handoff and feeds existing public-interface, link and compatibility owners. The full exact build, including its label, forms part of stable package, artefact and resource identity. The alias and physical path are not identity inputs. Preserve deterministic graph order independently of search-root or directory-entry order. Exact numeric, ABI and capability checks remain in the existing compatibility owners. An incompatible artefact is rebuilt or rejected, not adapted by guessing.
 
-The compiler resolves manually installed source builds without manager admission. The [package-manager design](../crates/lappet/docs/package-manager.md) owns future acquisition, managed-package classification and admission. The compiler does not create global libraries, fetch or update packages, solve ranges or read lockfiles. A manager must consume the exact compiler-owned declaration and catalogue contract, not introduce a separate source grammar or resolver.
+The compiler resolves manually installed source builds without manager admission. The [package-manager design](../crates/lappet/docs/package-manager.md) owns acquisition, managed-package classification and admission. The compiler does not create global libraries, fetch or update packages, solve ranges or read lockfiles. A manager must consume the exact compiler-owned declaration and catalogue contract, not introduce a separate source grammar or resolver.
 
 ### Core and Builder source package graphs
 
@@ -522,7 +520,7 @@ A budget-stopped request is distinct from a diagnosed or blocked module. Unvisit
 
 The `project` record supplies two compiler-control settings, `max_errors_per_module` and `max_errors_per_project`. The project-config reference owns their defaults and validation. Config bootstrap validates both once and projects compact options. The frontend receives only the module allowance and the command scheduler owns the project threshold. Neither setting allocates storage in proportion to its value.
 
-Before valid project settings exist, bootstrap uses the compiler defaults and gives config/bootstrap diagnostics no manufactured semantic module owner. Invalid configuration cannot partially install its own limits. Before and during module discovery, the request's project threshold governs early errors without inventing module identities for them. Directory discovery currently prepares every module before semantic scheduling and ends the request at the first diagnosed preparation, which returns at most one module allowance, so the threshold first changes admission after discovery. A synthetic single-file request compiles its source packages first and prepares its one module only if the threshold has not been reached. Every request, including a development rebuild, starts with zero counts and recomputes omitted settings from defaults.
+Before valid project settings exist, bootstrap uses the compiler defaults and gives config/bootstrap diagnostics no manufactured semantic module owner. Invalid configuration cannot partially install its own limits. Before and during module discovery, the request's project threshold governs early errors without inventing module identities for them. Directory discovery prepares every module before semantic scheduling and ends the request at the first diagnosed preparation, which returns at most one module allowance, so the threshold first changes admission after discovery. A synthetic single-file request compiles its source packages first and prepares its one module only if the threshold has not been reached. Every request, including a development rebuild, starts with zero counts and recomputes omitted settings from defaults.
 
 After discovery, each module applies its own allowance under the compiler's `Diagnostic recovery and error budgets` rules. Check-only units attributed to one canonical module share its allowance. Generated failures belong to the requesting module transaction. A dependency package's module setting may govern its own modules, but its project threshold cannot reset the invoking command's total.
 
@@ -532,7 +530,7 @@ For example, a returned total of 28 followed by a module with five retained erro
 
 A budget-stopped `build`, `dev` or `check` request leaves the unadmitted remainder of its selected graph unvisited and remains failed. The command policies below describe the complete work of an unstopped request.
 
-The threshold is checked between actual admissions, not after eagerly enqueueing the remaining project. A cheap job description is not running semantic work. Parallel groups settle and merge canonically before any threshold-dependent admission. Semantic module compilation is serial today, so admissions happen at boundary entry, before each ready module after blocked dependants are classified, before each source package, before each check-only unit and before the synthetic single-file module is prepared. The only overshoot is the batch of the job already admitted. Directory discovery prepares files serially. File preparation runs in parallel only for a synthetic single-file module, and the module allowance is applied after its chunks settle in canonical order. A future parallel module scheduler must define deterministic group membership and admission independently of completion order. Sorting race-selected diagnostics afterwards is insufficient. Counting stays at the scheduler owner, never in tokenizer, expression or diagnostic hot paths.
+The threshold is checked between actual admissions, not after eagerly enqueueing the remaining project. A cheap job description is not running semantic work. Parallel groups settle and merge canonically before any threshold-dependent admission. With serial module compilation, admissions happen at boundary entry, before each ready module after blocked dependants are classified, before each source package, before each check-only unit and before the synthetic single-file module is prepared. The only overshoot is the batch of the job already admitted. Directory discovery prepares files serially. File preparation runs in parallel only for a synthetic single-file module, and the module allowance is applied after its chunks settle in canonical order. A parallel module scheduler must define deterministic group membership and admission independently of completion order. Sorting race-selected diagnostics afterwards is insufficient. Counting stays at the scheduler owner, never in tokenizer, expression or diagnostic hot paths.
 
 Stopped scheduling still returns and finalises every live span owner, identity delta and diagnostic context, including those of discarded diagnostics. Generated-request deduplication and atomic publication are unchanged. Successful scheduling adds only cheap policy state at its owner. CLI and editor display limits are separate tooling policy and never promise analysis the compiler skipped.
 
@@ -572,13 +570,13 @@ Check and LSP-style analysis overlay the selected builder's capabilities. They m
 
 The standalone Rust crate `moth-mon` owns the MON literal-data codec, with `moth::mon` as the supported convenience re-export of the same API and types. It consumes shared `moth-lexical` policies without depending on compiler or build services. Its ownership, schema and error contracts live in the compiler design's `Rust-only MON service`.
 
-Callers own input IO and supply complete text or values plus a prepared exact schema. Compiler/build callers pass the exact receiver types required by their contracts. Independent Rust callers select explicit schema receiver types; neither path selects a semantic numeric profile. The codec returns owned results and performs no input/output writing. Crate extraction creates no new builder, command, tooling overlay or compilable source kind.
+Callers own input IO and supply complete text or values plus a prepared exact schema. Compiler/build callers pass the exact receiver types required by their contracts. Independent Rust callers select explicit schema receiver types; neither path selects a semantic numeric profile. The codec returns owned results and performs no input/output writing. The codec is independent of builder, command, tooling overlay and compilable source kind.
 
 A `.mon` file is literal data, not a compilable Moth source kind or semantic provider. It may be referenced as an ordinary resource under the explicit-extension resource rules. Parsing MON never discovers dependencies from its strings.
 
-The migration changes the literal-data format for both the reader and the writer. The codec and its consumers follow the existing format and package compatibility policy.
+Reader and writer share the literal format and compatibility policy. The schema determines whether a collection uses bracket notation or quoted text. In particular, a `[Char]` field or key always uses quoted text, including the empty value.
 
-The accepted static MON builder direction consumes the standalone codec and emits compile-time-known assets through ordinary resource planning, output records and manifest ownership. Exact command/directive and Moth-native integration contracts remain open. This direction creates no alternate parser, resource registry or output-writing path.
+A static MON builder consumes the standalone codec and emits compile-time-known assets through ordinary resource planning, output records and manifest ownership. It needs no separate parser, resource registry or output writer.
 
 ## Generated-function boundary
 
@@ -604,7 +602,7 @@ Entry candidates are exactly the project-local modules with an `@entry.moth` roo
 
 Entry selection may be empty. An empty selection creates no `EntryAssembly`, and the selected builder decides whether the project is a valid output target.
 
-An entry module may support multiple entry assemblies under a builder's contract. HTML V1 defines at most one directory-derived route entry per `@entry` directory. A root-level entry maps to `index.html` and a nested entry maps to `<directory>/index.html`. No filename-derived page identity or arbitrary route override exists.
+An entry module may support multiple entry assemblies under a builder's contract. The HTML builder defines at most one directory-derived route entry per `@entry` directory. A root-level entry maps to `index.html` and a nested entry maps to `<directory>/index.html`. No filename-derived page identity or arbitrary route override exists.
 
 ### Entry assembly
 
@@ -656,7 +654,7 @@ Compile-time diagnostics, compiler operational failures, compiler bugs and a com
 
 Runtime fragment results for one invocation stay staged until success. On error, discard unpublished results and never read undefined success slots. Staging is not a transaction over the DOM or application state: earlier explicit IO, title changes and host calls remain done. A wholly static page does not gain mandatory runtime code merely because the entry contract permits `Error!`. Wrappers stay reachability-driven. An error handler covers this invocation only, not later callbacks.
 
-Release presentation uses a small generic startup-failure notice, escaped as text and independent of the failed application template. It does not place the raw application `Error` message in public page content. Development presentation is specified under `Development entry-error reports`. See the progress matrix for current support.
+Release presentation uses a small generic startup-failure notice, escaped as text and independent of the failed application template. It does not place the raw application `Error` message in public page content. Development presentation is specified under `Development entry-error reports`.
 
 ### Development entry-error reports
 
@@ -675,7 +673,7 @@ page and failed build version; non-HTML assets remain available from the last-kn
 
 The shipped `moth` binary includes this host, so root `[profile.release]` and `[profile.profiling]`
 use `panic = "unwind"`; debug/test policy remains unchanged. The unwind policy lets the owning worker
-boundary render compiler-bug reports and discard failed worker state. The current failure and worker
+boundary render compiler-bug reports and discard failed worker state. The failure and worker
 contract is defined in `docs/compiler-data-layout-design.md` under `Tooling host isolation`.
 
 A page from generation N can fetch JavaScript or Wasm companions after generation N+1 publishes. Each response captures one generation, but separate requests do not pin an output batch. Reports retain the page's generation N and the server rejects them as stale after N+1.
@@ -789,7 +787,7 @@ After lowering, a builder may verify that an artefact contains no tracing runtim
 
 ### Structured task execution
 
-Channels V1 uses builder-owned execution lifecycle roots, one cooperative
+Channel execution uses builder-owned execution lifecycle roots, one cooperative
 scheduler per execution instance and compiler-validated task, channel and
 host-registration requirements. The builder supplies capabilities and lifecycle
 inputs, not source suspension or ownership decisions. Target validation checks
@@ -816,7 +814,7 @@ WIT components remain foreign bindings with private runtime memory and closed va
 
 Wasm lowering consumes the explicit function/import/export/capability/layout and validated memory plans. The runtime supports allocator, inferred/declared-region, REC counter and destruction-plan requirements selected by those plans. Lowering encodes planned obligations/discharge sites rather than inventing generic retain/release operations.
 
-Wasm LIR is structured and backend-owned, not another frontend semantic authority. The architecture has no durable dispatcher-loop backend, per-semantic-module memory, `moth_start` export, helper-export booleans or unconditional `I32`-to-`i64` bridge. Existing exact `I64`/`U64` lowering cases remain governed by the current backend contract; this architecture adds no Wasm capabilities.
+Wasm LIR is structured and backend-owned, not another frontend semantic authority. The architecture has no durable dispatcher-loop backend, per-semantic-module memory, `moth_start` export, helper-export booleans or unconditional `I32`-to-`i64` bridge. The numeric backend contract governs exact `I64` and `U64` lowering.
 
 ### Lowerer use cases
 
@@ -918,7 +916,7 @@ Entries relink or regenerate when their implementation, dormant-root, runtime-de
 
 Configuration and exact typed-input dependence use existing fingerprint domains, including private implementation and compatibility. Fingerprints carry the canonical exact numeric type and value wherever those facts affect semantics; there is no numeric-profile dimension. Static Bool selection creates no new fingerprint family and never changes declaration identity. Project-field dependencies remain field-granular. Documentation-only changes update documentation/editor indexes without invalidating semantic consumers or executable variants.
 
-Diagnostic limits are request policy, not semantic reuse identity. Changing them invalidates no successful semantic artefact, and reused successful modules consume no error allowance. A changed module whose current compilation failed or was skipped never reuses an old success, and a failed request emits no partial project output. Future diagnostic replay must validate source/dependency identity, policy and coverage separately. A report truncated at one allowance is not complete after the allowance rises. A legitimately replayed diagnostic counts once in the new request.
+Diagnostic limits are request policy, not semantic reuse identity. Changing them invalidates no successful semantic artefact, and reused successful modules consume no error allowance. A changed module whose current compilation failed or was skipped never reuses an old success, and a failed request emits no partial project output. Diagnostic replay must validate source/dependency identity, policy and coverage separately. A report truncated at one allowance is not complete after the allowance rises. A legitimately replayed diagnostic counts once in the new request.
 
 The cache-reuse validation gate requires evidence that a semantic or physical cache reused an artefact before testing invalidation. Cover private effect/body changes, public contracts, entry outcome changes, generated sidecars and backend/profile/ABI compatibility against that demonstrated reuse. A cold recompilation or a writer's skipped-unchanged result alone cannot satisfy this gate. Rebuild/write/serve tests prove current output freshness separately, including exact entry cause codes and diagnosed exports without treating old successful output as the new result.
 
@@ -932,14 +930,13 @@ URL maps and site-root policies follow the same physical/output separation. Reso
 
 Persisted modules, packages and generated artefacts preserve the same semantic boundaries. Reuse requires compatible compiler artefact/language versions, stable project/package identity, source/config fingerprints containing their exact typed facts, dependency interface fingerprints, used Core/Builder capabilities, frontend feature selection, relevant ABI/layout policy and generated request identity where applicable.
 
-A grammar cutover changes language compatibility. Changes to an exported typed wrapper, constructor default, callback receiving name/default or exported constant name change the public semantic fingerprint used by consumers. These facts use the existing fingerprint owners rather than another compatibility domain.
+Grammar changes affect language compatibility. Changes to an exported typed wrapper, constructor default, callback receiving name or default, or exported constant name change the public semantic fingerprint used by consumers.
 
-The Custom Types cutover also changes compatible semantic and MON schema
-representations. Existing fingerprint owners include canonical hidden origins,
-ordered common and payload fields, defaults, callback contracts and frozen
-graph sharing where observable. Reuse cannot equate separately declared types
-or distinct equal allocations by shape. This creates no additional cache key
-family or compatibility migration path.
+Custom Type identity and MON schema compatibility include canonical hidden
+origins, ordered common and payload fields, defaults, callback contracts and
+observable sharing in frozen graphs. Reuse cannot equate separately declared
+types or distinct equal allocations by shape. These facts belong to the
+existing semantic fingerprints.
 
 Persisted physical variants also require the complete validated physical identity, including memory-plan and applicable URL-map/site-root fingerprints. Process-local IDs and absolute paths are not compatibility keys. Canonical identities and self-contained or remappable lookup data preserve meaning across processes.
 

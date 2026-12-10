@@ -10,7 +10,7 @@ Growable collections use `["[T]"]`. Fixed collections use `["[N T]"]` with a com
     fixed_values ~[2 I32] = []
 ]
 
-Non-empty literals infer their element type from their items. Empty literals need an explicit collection type.
+An ordinary item contributes one element. A spread contributes each of its elements. Empty literals need a known collection type.
 
 ### Common methods
 
@@ -41,4 +41,4 @@ Collection methods use receiver syntax. `get`, `set` and `remove` take the falli
 ]
 
 `push` appends after the last element. `get` reads at an index. `set` replaces an element. `remove` takes an element out and shifts later elements down. `length` returns the logical length, not the fixed capacity.
-For the full language rules around collection literals, mutability and fixed capacity, see @../../../collections (Collections). For the binding-backed contract behind these methods, see @./ (Core collections advanced).
+For the full language rules around collection literals, mutability and fixed capacity, see @../../../collections (Collections). For the method contracts, see @./ (Core collections advanced).

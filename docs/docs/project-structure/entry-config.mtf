@@ -38,7 +38,9 @@ line to make one direct entry template a runtime body fragment. Unmarked direct
 output must fold, while ordinary assigned or nested templates retain their
 usual rules. `$runtime` cannot annotate a named builder contribution.
 
-The compiler accepts the active builder's read-only destination schema. It validates that a direct root insert targets a registered name and folds the contribution to a structural value, but it does not know HTML slot meaning. The builder validates slot-specific content and assembles the document. Both the JavaScript and HTML-Wasm paths consume the same builder slot plan, so metadata fallbacks, stylesheet order and body output remain equivalent.
+Each direct insert must name a slot that the active builder declares.
+The builder checks its content. JavaScript and HTML-Wasm builds share the
+same metadata defaults, stylesheet order and body output.
 
 Repeated `title`, `description`, `lang`, `favicon` and `body_style` contributions concatenate in source order. Template body whitespace remains part of each value, including a space immediately after `:`. A supplied empty value counts as present. An absent title uses the route, then project name, with the configured title prefix and postfix. An absent description emits no description element. Absent language, favicon and body style use the HTML builder defaults.
 
@@ -46,7 +48,7 @@ The builder escapes title text and attribute values. It inserts `head` as raw HT
 
 Each `stylesheets` contribution must contain exactly one tracked CSS resource and optional formatting whitespace. Plain paths, external URLs, site-root values, non-CSS resources and combined resources are invalid. The builder deduplicates by stable resource origin, keeps the first occurrence and renders the URL relative to each output page. Use `head` for an external stylesheet.
 
-Resource and site-root pieces retain their identity through folding and output planning. Named contributions keep their tracked resources live, including on metadata-only pages. The builder does not scan rendered HTML for paths. The former `page_title`, `page_description`, `page_lang`, `page_favicon`, `page_body_style` and `page_head` names are ordinary constants with no implicit document effect.
+Resource and site-root pieces retain their identity through folding and output planning. Named contributions keep their tracked resources live, including on metadata-only pages. The builder does not scan rendered HTML for paths. The names `page_title`, `page_description`, `page_lang`, `page_favicon`, `page_body_style` and `page_head` names are ordinary constants with no implicit document effect.
 
 ### Entry selection
 

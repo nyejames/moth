@@ -70,12 +70,6 @@ All parameters use shared access. No function requires mutable access. `length` 
 `text.length(name)` and the collection method `name.length()` count the same
 Unicode scalars. Surrogate pairs in the runtime encoding do not inflate the count.
 
-HTML-JS implements this contract with scalar-value iteration, so BMP and
-non-BMP characters each contribute one count. The return type is `I32`
-and the package stays infallible. HTML-Wasm still lacks a runtime lowering
-for this package; see @../../../progress (progress matrix) for current target
-availability.
-
 ### Compile-time evaluation
 
 All five functions evaluate at compile time when every argument is a compile-time `["[Char]"]` with known content. The compiler evaluates them with the same contract as the runtime helpers, including the scalar-value length unit.
@@ -90,17 +84,11 @@ All five functions evaluate at compile time when every argument is a compile-tim
 
 Folding applies wherever a constant value is accepted or available: `#` constants, operator operands, parameter defaults, static `if` conditions and template interpolation. A call with a runtime argument stays a runtime call. It is rejected where a constant is required, such as a `#` constant initialiser.
 
-A fully folded call needs no runtime helper, so it also builds on HTML-Wasm. A call that remains at runtime still needs the target lowering. Exported constants publish their computed values, and importing modules use those values directly.
-
 ### Unsupported source forms
 
 - Direct symbol-path clauses such as `@core/text/length` face rejection. Use direct selections or a namespace clause.
 - Named arguments lack support. Binding-backed calls stay positional-only.
 - The package does not expose receiver methods, opaque types or `Error!` channels.
-
-### Deferred surfaces
-
-Deferred package features include splitting and joining helpers, case conversion, trimming, replacement, regular expressions, Unicode normalisation and non-JS lowerings. See @../../../progress (progress matrix) for current status.
 
 ### Related concepts
 

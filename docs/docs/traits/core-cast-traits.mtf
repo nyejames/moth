@@ -78,4 +78,4 @@ escape, including inferred failure. A fallible method reports a builtin
 `Error`. A custom error needs an explicit mapping to that type. The cast
 uses ordinary error handling. Only an ordinary fallible call takes the
 postfix propagation marker. Moth resolves cast evidence during type
-checking, before lowering. These traits can't introduce new cast targets.
+checking. These traits can't introduce new cast targets.

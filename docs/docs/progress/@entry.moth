@@ -16,22 +16,23 @@ green #= [$css "inline": background-color: rgb(109, 232, 138); color: black;]
 listed = sync_navigation(sidebar_id)!
 [title, center: PROGRESS MATRIX]
 [section, $md:
-    This page tracks current implementation and target status for Moth's accepted core language,
-    compiler, build-system and backend design. Package APIs and project-builder-specific behaviour
-    are tracked separately in @./packages-and-builders (Packages and Builders Progress).
+    The guides describe Moth's syntax and semantics. This matrix tells you
+    which examples the compiler can run. See @./packages-and-builders
+    (Packages and Builders Progress) for package APIs and project builders.
 
-    The language reference uses the accepted syntax, including Custom Types, braced callable heads and pipe-based field captures. The compiler and standalone MON reader on this branch still use the preceding grammar. Rows marked implemented describe capabilities on that compiler. The coordinated syntax and Custom Types cutover is pending and follows the integrated const and borrow foundations when this branch becomes primary. The accepted trait declarations, `through` ranges, receiver-directed runtime records, `$runtime` fragment directive and shared reservation of `select` await that migration.
+    ## Reading the examples
 
-    Accepted deferred surfaces may appear here. Open design questions and outside-scope
-    mechanisms do not. Permanent language exclusions live in @../design-scope (Design scope).
+    Alpha still uses the earlier grammar and a separate `String` type.
+    Support below refers to that compiler unless a row says otherwise.
+    The coordinated Moth and MON migration covers braced callables, Custom
+    Types, trait declarations, captures, `through` ranges, `["[Char]"]` text,
+    bracket construction and the `$runtime` fragment directive. It also
+    reserves `select`. Channel execution, closure execution and declared
+    regions have their own rows.
 
-    Invalid-form diagnostic coverage may appear inside the row for the intended feature. This
-    page is not a full language reference, roadmap, exclusion inventory or test manifest.
-
-    The compiler and memory design references may describe accepted end-state architecture that
-    has not fully landed. This matrix determines general compiler support today. For live borrow
-    checker implementation and Boracle work, use @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/production-borrow-checker.md (the production borrow checker tracker)
-    rather than maintaining a second status inventory here.
+    See @../design-scope/ (Design scope) for the language boundaries and
+    @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/production-borrow-checker.md (the borrow checker tracker)
+    for production proof and Boracle work.
 
     Exact numeric types are delivered. The integration suite, harness, benchmarks, first-party sources and executable documentation use exact numeric types, and the harness rejects the retired `numeric_profile` key. The delivered cast and external-boundary contracts use one plain `cast` spelling, exact source/target evidence, occurrence-local authored safety catches and precision-aware foreign float validation. The frontend and HTML-JS use exact-width numeric identities, I32/F64 defaults, type-preserving equal-width arithmetic and body-local numeric constraints through known shapes, generic signatures and direct generic constructors. Receiver conflicts report their witnesses in authored order. Handler fallback constraints participate before defaulting, while every authored group receives validation without dead groups contributing to inference. Core Math, Random and Text registrations use exact F64/I32 types, and numeric proofs carry no profile stamp. Build inputs accept every fixed integer and binary-float contract and keep command numbers as literals until the exact contract materialises them; MON exposes only exact-width values; no numeric profile selection remains. HTML-Wasm rejects every user aggregate holding a fixed-width scalar before lowering, and it cannot interpolate a runtime Bool into a template.
 
@@ -287,7 +288,7 @@ template comment, valid only as a template-body child. Presentation roles previe
             [: Deferred]
             [: None for the coordinated cutover]
             [: Frontend / MON / backends]
-            [$md: The accepted design uses [$html:<code>&#91;Char&#93;</code>] for text. Ordinary head items each add one element. Explicit `..` contributes members. Body children and slots compose by their receiving type. Empty bodies need a structural purpose. Alpha retains its separate `String` type, template rules and codec.]
+            [$md: Moth and MON still need `String` released as an ordinary name and text represented as `["[Char]"]`. Source work includes single-element head items, one-level `..` spread, body and slot composition by receiving type, empty-body diagnostics and character-only deferred producers. MON shares the literal subset. It never evaluates a template.]
         ]
 
         [data:
@@ -415,7 +416,7 @@ template comment, valid only as a template-body child. Presentation roles previe
             [: Deferred]
             [: Targeted lexer, statement-classification, deferred-diagnostic, anonymous-declared-region rejection and reclaimed-identifier coverage.]
             [: Frontend / HIR / lifetime analysis / all backends]
-            [: The current Alpha recognises earlier named region colon headers and reports a deferred-feature diagnostic. The accepted grammar uses [$html:<code>$region name</code>] on an eligible following runtime statement. A region needs a name. Full declared-region parsing, [$html:<code>into name</code>] placement, HIR metadata, topology and backend support remain deferred. Declared regions are hard count-free bulk lifetimes whose owned storage is never released individually.]
+            [: The current Alpha recognises earlier named region colon headers and reports a deferred-feature diagnostic. The accepted grammar uses [$html:<code>$region name</code>] on a runtime scope, loop, statement conditional, statement match or [$html:<code>select</code>]. Each entered body or loop iteration gets a fresh named region. Full declared-region parsing, [$html:<code>into name</code>] placement, HIR metadata, topology and backend support remain deferred. Declared regions are hard count-free bulk lifetimes whose owned storage is never released individually.]
         ]
 
         [data:
@@ -503,7 +504,7 @@ template comment, valid only as a template-body child. Presentation roles previe
             [: Deferred]
             [: None]
             [: Async / lifetime planning / full-control backends]
-            [$md: Accepted V1 semantics, no compiler or runtime implementation. Directional `Channel()` results, symbolic dispatch/send/receive, function-owned join/cancellation, inferred suspension, bounded buffering, logical closure, selection and host-integrated HTML-JS. The accepted `select` statement offers sends and receives with an optional nonblocking fallback. Mandatory memory safety foundations precede runtime delivery. The later full Wasm backend must implement the common validated execution and memory handoff. See @../async (Channels).]
+            [$md: Parsing `select` and executing Channels are separate milestones. Pending support covers directional endpoints, dispatch, transferring sends, receives, bounded buffering, closure, fair selection, host integration and invocation-owned join and cancellation. The `$no_suspend` proof includes reachable calls, implicit joins and cleanup. Runtime delivery depends on validated access and lifetime facts. Full Wasm must consume the same execution and memory contract. See @../async (Channels).]
         ]
 
         [data:
@@ -552,6 +553,14 @@ template comment, valid only as a template-body child. Presentation roles previe
             [: Broad prepared-reference and Stage 0 physical-input resolution, fixed-point content discovery, AST String/file-kind semantics, structural Resource/SiteRoot flow, public/generated/service boundaries, provider JS identity, output-link planning, boundary, symlink, missing-watch, config-rejection and ordinary user-defined [$html:<code>Path</code>] coverage.]
             [: Frontend / HTML builder]
             [: Every physical-target-bearing non-dependency path token is classified during retained preparation and resolved once during Stage 0. Referenced [$html:<code>.mtf</code>] and [$html:<code>.md</code>] sources extend preparation to a fixed point; ordinary resources produce byte-free physical input and watch records; [$html:<code>SourceKindNoFileValue</code>] for [$html:<code>.moth</code>] plus extensionless and site-root rows remain no-physical-target outcomes for AST. AST interprets published outcomes as ordinary [$html:<code>String</code>] values, including structural Resource/SiteRoot pieces. Direct [$html:<code>.mtf</code>] compilation consumes the same Stage 0 facts, provider JS assets share resource identity and IO authority and CSS validation preserves opaque anchors. Config bootstrap rejects file-value paths. The superseded source-visible [$html:<code>Path</code>] type is gone, so [$html:<code>Path</code>] is an ordinary user identifier.]
+        ]
+
+        [data:
+            [: Resource and filesystem extensions]
+            [: Deferred]
+            [: None for these extensions]
+            [: Frontend / packages / builders]
+            [: File references do not yet provide runtime filesystem access, first-class file and directory paths, access to source text, paths from runtime text or an escape for extensionless resources. Managed Markdown links and images, resource transforms and content-addressed output names are separate from resolving a source path.]
         ]
 
         [data:

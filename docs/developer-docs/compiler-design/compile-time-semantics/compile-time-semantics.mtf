@@ -42,7 +42,7 @@ Stage 4 specialises ordinary executable work from resolved configuration values:
 - a known `Bool` selects the active executable branch after source discovery
 - no declaration, dependency or export topology changes
 
-Stage 4 adds no config-value branch node. HIR never redoes the decision, and Moth source has no platform-conditional source mechanism. Future compiler-owned `$feature` is a separate deferred structural-selection mechanism: it may select source structure before graph and declaration publication, but it is not another evaluator.
+Stage 4 resolves the condition from the folded value. The choice neither changes the declarations in the source graph nor adds a special config node to HIR.
 
 [@diagrams diagram:
     [$in label: What leaves the runtime program entirely]
@@ -91,7 +91,7 @@ Stage 4 adds no config-value branch node. HIR never redoes the decision, and Mot
             [$in href: ../hir/]
             [$in eyebrow: Completed]
             [$in title: Values cross the boundary]
-            HIR receives completed values or their ordinary runtime materialisation, with no second const evaluation or config-specific value type. Future `$feature` selection remains a separate pre-graph concern.
+            HIR receives completed values or their ordinary runtime materialisation, with no second const evaluation or config-specific value type.
         ]
     ]
 ]
@@ -150,7 +150,7 @@ builtin `Error!` slot or private same-module lane, not a separate cast channel.
 
 Numbers look simple until every layer invents its own rules.
 
-Accepted ownership splits cleanly:
+The compiler divides numeric work by stage.
 
 - **`moth-lexical`** owns shared spelling grammar and category, direct destination materialisation, exact fixed scalar identities and precision-aware formatting for the compiler and MON. It owns neither compiler type lookup nor a numeric runtime.
 - **AST** owns body-local numeric inference, operator selection, constant evaluation, checked failure rules and cast evidence. Compiler-owned decimal coefficients and arithmetic keep their own allocation and dependencies.
@@ -171,9 +171,7 @@ operation result.
 
 The canonical numeric and cast references own language semantics. Target
 validation checks reachable operations against backend capabilities, including
-genuinely unsupported decimal, conversion or recovery paths. The
-@../../../docs/progress (Progress matrix) owns implementation and backend
-coverage rather than this ownership contract.
+genuinely unsupported decimal, conversion or recovery paths.
 
 ## Const functions
 
@@ -184,7 +182,7 @@ signature, compiles the statement body, classifies every reachable expression
 and prepares catch handlers once. A refused declaration reports a source
 diagnostic instead of leaving a runtime path.
 
-The accepted const access model uses one bounded interpreter-owned live storage domain for a required evaluation and its nested calls. Reference handles preserve places and allocation identity. Successful overlapping writes invalidate earlier immutable reference generations, while multiple mutable aliases may coexist. The interpreter checks actual uses and ordinary permissions, not hypothetical paths or runtime lifetime topology. Only validated finite data crosses the folded-value publication boundary. There is no const HIR or runtime borrow summary. The Access and aliasing reference owns the full contract. See the progress matrix for implementation status.
+Const execution uses one bounded interpreter-owned live storage domain for a required evaluation and its nested calls. Reference handles preserve places and allocation identity. Successful overlapping writes invalidate earlier immutable reference generations, while multiple mutable aliases may coexist. The interpreter checks actual uses and ordinary permissions, not hypothetical paths or runtime lifetime topology. Only validated finite data crosses the folded-value publication boundary. There is no const HIR or runtime borrow summary. The Access and aliasing reference owns the full contract.
 
 Ordinary functions are never evaluated at compile time, in any build profile.
 A call to an ordinary function stays a runtime call even when every argument
@@ -216,13 +214,6 @@ Do not re-teach diagnostic transport here. The semantic rejection is the point.
 **Benefit:** HIR and backends receive fewer open-ended semantic questions. Parallel targets share one answered story.
 
 **Cost:** less runtime dynamism and more compile-time rejection when evidence is missing.
-
-## Roadmap and current status
-
-- **Accepted design:** AST owns constants, generic inference, traits, casts and concrete requests.
-- **Implementation coverage:** the @../../../docs/progress (Progress matrix) records constants, casts, generics, trait evidence and backend support.
-- **Queued work:** the accepted general-directive/config migration and capability-checked runtime title mutation.
-- **Deferred or outside scope:** structural `$feature` selection, trait objects and broad runtime reflection.
 
 ## Exit state
 

@@ -10,7 +10,7 @@
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
-    Compiled Moth calls registered Rust host functions, and Rust calls builder-selected Moth exports, through one closed value boundary. Accepted design with implementation deferred.
+    Compiled Moth calls registered Rust host functions and Rust calls builder-selected Moth exports through the same closed value boundary.
 ]
 
 [section, reference_content]

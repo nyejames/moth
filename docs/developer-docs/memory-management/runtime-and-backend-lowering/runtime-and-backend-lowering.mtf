@@ -417,12 +417,11 @@ A future resource-capable profile requires a separate complete design for
 identity, transfer, teardown, callbacks, async suspension, reentrancy, cycles
 and failures. It is not part of V1.
 
-
 ## JavaScript lowering
 
 - Host references realise validated aliases.
 - JS does not weaken topology.
-- Explicit copy remains graph-independent semantically even if current implementation lags.
+- Explicit copies have independent value graphs.
 - Ownership-specific advisory facts may be ignored.
 - JS host behaviour must not silently mutate shared aliases or duplicate values contrary to Moth semantics.
 - Builder-owned state follows its explicit lifecycle roots. Runtime reachability may realise only already-validated retention.
@@ -443,10 +442,6 @@ and failures. It is not part of V1.
 - The unified ownership ABI applies across ownership-aware calls.
 - Source semantics remain backend independent.
 
-### Current implementation debt
-
-`src/backends/wasm/hir_to_lir/ownership.rs` is the ownership projection seam, and Wasm LIR includes conditional `DropIfOwned` plus reserved retained-edge transition support. The current direct path from borrow-checker advisory drop sites to `DropIfOwned` remains scaffolding: final lowering must consume a validated memory plan and support affine, inferred-region, declared-region and REC strategies. Treat the present implementation as migration debt, not as the accepted architecture.
-
 ## Runtime ownership metadata
 
 - two tag bits on allocation-family handles: affine responsibility and REC representation
@@ -456,7 +451,7 @@ and failures. It is not part of V1.
 - propagation of ownership metadata through calls
 - no source-visible owned/borrowed overload
 - scalar values need not use tagged handles
-- representation details can evolve while preserving the accepted contract
+- representation details can evolve while preserving the memory contract
 
 ## Planned discharge and retained-edge transitions
 
@@ -498,7 +493,7 @@ Backends may consume:
 - external boundary classifications
 - canonical exact numeric types, operation domains and failure facts already carried by HIR
 
-Advisory drop sites never form final backend input. The current Wasm path that consumes them remains explicitly labelled implementation debt above.
+Advisory drop sites never form final backend input.
 
 Backends must not:
 
@@ -570,9 +565,8 @@ Conservative retention is valid. Semantic divergence isn't. In a capable full-co
 
 - Treating the JS path as semantically weaker because it uses GC.
 - Treating GC as permission for invalid topology.
-- Presenting current Wasm scaffolding as the whole accepted memory architecture.
 - Treating every runtime value as a tagged heap pointer.
-- Lowering advisory drops without checking ownership.
+- Lowering advisory drops without a validated cleanup plan.
 - Freeing captured or builder-owned state before its validated lifetime ends.
 - Treating imprecise cleanup placement as an error.
 - Treating missing topology proof as backend GC fallback.

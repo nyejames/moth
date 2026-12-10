@@ -18,9 +18,6 @@ listed = sync_navigation(sidebar_id)!
     A const function can construct the value, and the entry can compose
     several components into a page.
 
-    The examples define package-level component helpers. A description of an
-    HTML node can live entirely in ordinary Moth data. See the @../../progress (progress matrix)
-    for the currently available language and package surface.
 ]
 
 [section:

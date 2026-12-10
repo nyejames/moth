@@ -1,333 +1,68 @@
-This cheatsheet describes Moth's accepted target syntax. The @../progress (progress matrix) lists the forms the current compiler accepts. Examples are independent unless explicitly connected. For a first reading, start with @../language-overview (Language basics).
+Jump to @#declarations (bindings), @#functions (functions), @#numbers (numbers),
+@#types (Custom Types), @#control (control flow), @#failure (failure),
+@#collections (collections), @#templates (templates), @#reuse (generic code),
+@#channels (channels), @#projects (projects) or @#reserved-names (reserved names).
 
-## Read the building blocks
+## Reading a declaration @#declarations
 
-Moth reuses a few forms so you can work out what code does from the surrounding declaration, the call or the arm you are reading. Follow the width and height through this example.
-
-[codeblock, $code "moth":
-    Size = ( width I32, height I32 = 720 )
-
-    WindowEvent = (:
-        Opened,
-        Resized = ( width I32, height I32 = 720 ),
-    )
-
-    describe {
-        event WindowEvent -> [Char]
-    :
-        return if event {
-            case Opened: then "opened"
-            case Resized |width, height|: then [:[width] x [height]]
-        }
-    }
-
-    size = Size(1280)
-    label = describe(WindowEvent::Resized(1280))
-]
-
-- **Declarations and parameters.** `Name = (...)` declares a Custom Type. A mandatory colon separates common fields from variants, whose payload declarations use `Variant = (...)`. Named functions enclose parameters, results and the body in braces, with a colon before the body. Callback and trait method signatures use head-only braces.
-- **Contextual bindings.** Pipes name values supplied by patterns, loops, option tests and `catch`. A callback signature such as `transform {item I32 -> I32}` supplies types to a contextual closure such as `{n: return n + offset}`. The literal names its argument and captures `offset`.
-- **Constructors and calls.** Parentheses supply arguments. Both constructors in the example use the declared height of 720. A named argument selects a field or parameter. Parentheses containing named entries construct an anonymous custom value. MON uses this constructor syntax for literal data.
-- **Variants and patterns.** `WindowEvent::Resized(1280)` selects a variant and constructs a value. In the match, `Resized |width, height|` selects the stored fields by name for that arm.
-- **Brackets.** A bracket construction can produce a collection, including text, or a map. Here the colon introduces a text body and the nested brackets insert its values. The call returns `"1280 x 720"`.
-- **Blocks and branches.** Control headers precede their braces. A full match starts with `if subject {` and its first `case` starts the next logical line. Each case requires a body. A final statement fallback may be empty. A binary conditional puts a line-initial `else:` inside the same brace pair. Inline conditionals keep `then ... else ...`.
-- **Results.** `then` supplies a result to the enclosing value-producing control. `return` exits the current function or closure invocation. Callable bodies have no implicit trailing-expression return.
-
-## Names and statements
-
-- `--` starts a line comment in code. In template bodies it is text. To discard template content, use `$note` as a child of a template body.
-- Names never shadow visible values, types, aliases, dependencies or builtins, including in parameters and child scopes.
-  Separate scopes may reuse names when neither sees the other.
-- Functions, methods, ordinary values, constants, fields, parameters, captures, regions and namespaces use `snake_case`. This includes top-level and exported constants.
-- Custom Types, variants, type aliases and generic parameters use `PascalCase`. Traits use `UPPER_CASE`. Import aliases and public renames follow the resolved symbol category.
-- Structure and context determine a declaration's category before naming is checked. Wrong case is a hard diagnostic and does not change the declaration's meaning. `#` changes evaluation time, not category. Type-like generic metadata retains type naming.
-- Identifiers start with a letter or `_` and continue with letters, digits or `_`. Unicode letters are allowed.
-  Case rules apply to cased letters. Fully uncased alphabetic names remain valid in structurally determined categories.
-  Leading underscores and ASCII case changes can't escape reserved names, including `none`/`None` and `Config`.
-- MON shares lexical validity and reserved-name rules, with no Unicode normalisation. Source-category casing does not restrict MON data names.
-- Ordinary names such as `project`, `block`, `group` and `region` are not keywords. `$config` and `@project` have their own meanings.
-- In statement position, `{ ... }` creates a plain lexical scope, including empty `{}`. `$region scratch` annotates an eligible runtime scope or control to declare body lifetimes. Anonymous regions, `into _` and control-flow labels are invalid.
-
-A callable or control's opening brace stays on its introducer's logical line. A control header ends at the body brace at its own nesting depth, following ordinary logical-line continuation. Nested closure arguments keep their own braces inside call parentheses. Commas separate parameters, result slots and trait requirements, with trailing commas allowed at their list boundaries. Head newlines are whitespace. Canonical named functions put the signature on the next line and the colon on its own line. For an empty head, with no parameters and no return contract, keep the colon beside the opening brace as `name {:`. Small receiving signatures may remain inline. Body newlines separate statements. Binary `else:` aligns with `if`, while match arms are indented inside it.
-
-Symbolic binary operators and assignment require spaces on both sides. Keep compound tokens together:
+Read from left to right. The name comes first. An optional type says what
+the name holds. A marker tells you when the value is available or who can
+change it.
 
 [codeblock, $code "moth":
-    count ~= 0
-    ~count = left + right
-    ~count += 1
-    ~count //= 2
-    -- Invalid spacing: ~count=1, left+right, ~count+=1, count ~ = 0
+    title = "Moth"             -- inferred [Char]
+    width I32 = 800            -- explicit type
+    height #I32 = 600          -- compile-time value
+    double_height #= height * 2
+    count ~= 0                 -- mutable binding
+    names ~[[Char]] = []       -- mutable collection of texts
+    ~count += 1                -- write an existing binding
 ]
 
-## Values, bindings and constants
+Use `snake_case` for values, constants and functions, `PascalCase` for types
+and variants and `UPPER_CASE` for traits. A name can't shadow a visible name.
+Newlines separate statements. Put spaces around binary operators and
+assignments. In code, `--` starts a line comment.
 
-[codeblock, $code "moth":
-    name = "Priya"  -- inferred and immutable
-    age I32 = 30    -- explicitly typed
-    ready Bool = true
-    letter Char = 'm'
-
-    count ~= 0            -- mutable
-    names ~[[Char]] = []  -- mutable collection
-    ~count = 1            -- reassignment, not a new binding
-
-    site_name #= "Moth"  -- compile-time constant
-    version #I32 = 1
-]
-
-`~` grants write access without changing the type. `#` requires a compile-time value and can't combine with `~`.
-Ordinary declarations and constants need initialisers. Constants may use earlier same-file or imported constants,
-without forward references or cycles.
-
-### Strings and characters
-
-A string is a collection of `Char` values. Its canonical type is `["[Char]"]`.
-Moth does not reserve the name `String`. Use `..` to join existing text
-in a collection head. Inside a body, insert one expression at a time.
-
-[codeblock, $code "moth":
-    name = "Priya"
-    prefix = "Hello, "
-    parts = [prefix, name]          -- two texts
-    joined = [..prefix, ..name]     -- "Hello, Priya"
-    greeting = [:Hello, [name].]
-    same = "Moth" is [:Moth]
-    word ~= "Hi"
-    ~word.push('!')
-    length = word.length()          -- 3 Unicode scalars
-]
-
-Text supports equality by content and ordinary collection operations. Text has
-no ordering. `Char` supports equality and ordering. `Bool` supports equality only.
-
-### Constant Custom Type values
-
-[codeblock, $code "moth":
-    settings #= (
-        title = "Moth",
-        window = (width = 800, height = 600),
-    )
-    width #= settings.window.width
-    runtime_settings = settings
-    empty_value #= ()
-    runtime_empty = empty_value
-]
-
-`#` requires compile-time evaluation while preserving the same Custom Type identity and field rules. Eligible whole values materialise at runtime with fresh owned storage, preserving sharing inside each materialisation. Later ordinary aliases keep normal reference semantics. Unsupported compile-time-only members prevent whole-value materialisation and identify the offending member.
-
-Exported anonymous constants retain their defining identity. Named constant values retain their methods after materialisation. Core functions with an explicit constant-evaluation contract and declared const functions can fold calls. Ordinary function calls stay runtime calls in every build profile. MON decodes literal data against a receiving schema.
-
-## References, copies and lifetimes
-
-Existing values use shared read-only access when bound, passed, returned or stored. In runtime code a live shared alias blocks overlapping mutation. The compiler follows the *last use*, not just lexical scope.
+### Shared and mutable access
 
 [codeblock, $code "moth":
     items ~= [1, 2]
-    view = items    -- shared read-only alias
-    size = view.length()
-    ~items.push(3)  -- valid: view is no longer used
-
-    independent ~= copy items  -- independent deep copy
-    members = [..items]        -- new collection with the same elements
+    view = items                -- shared access
+    size = view.length()        -- last use of view
+    ~items.push(3)
+    same ~= items               -- writes through to items
+    ~same.push(4)
+    independent ~= copy items   -- independent contents
 ]
 
-A mutable declaration from an existing mutable *place* creates a write-through alias.
-A value returned from a function gets a separate caller binding, even if it shares storage:
+Shared access lasts through its last use. A write requires exclusive
+access. `copy` duplicates a copyable binding or field, preserving sharing
+inside the copy. A spread builds new membership and can still share elements.
+See @../bindings (Bindings) and @../memory (Memory and lifetimes).
+
+## Functions and calls @#functions
+
+A function puts its signature inside braces. The colon starts the body.
+Keep `{:` together when there are no parameters or results.
 
 [codeblock, $code "moth":
-    same_items {
-        value [I32] -> [I32]
+    greet {
+        name [Char], prefix [Char] = "Hello" -> [Char]
     :
-        return value
+        return [:[prefix], [name]!]
     }
 
-    original ~= [1]
-    writer ~= original
-    ~writer = [2]  -- also changes original
-
-    returned ~= same_items(original)
-    ~returned = [3]  -- original still holds [2]
-]
-
-`copy` deep-copies a binding, field or parenthesised place. It preserves internal sharing but shares no mutable allocation with the source.
-Every member must be copyable. Opaque handles and resources need an independent-copy contract.
-Literals, templates and computed results are not copyable places.
-
-In runtime code, `~place` grants exclusive access for one operation, without copying or moving. Stored references must outlive their containers.
-Field and element aliases also retain their containing storage. Moth has no explicit reference types, lifetime annotations or move operator.
-Runtime access and lifetime checks apply to every build profile. Required const functions instead use dynamic generational access checks with bounded interpreter-owned storage.
-
-Further detail: @../memory (Memory).
-
-## Numbers and operators
-
-- Signed integers: `I8`, `I16`, `I32`, `I64`
-- Unsigned integers: `U8`, `U16`, `U32`, `U64`
-- Binary floats: `F16`, `F32`, `F64`
-- Decimal: `Dec`/`Dec0`, `Dec1` through `Dec256`
-- `Byte`: an octet with comparison but no arithmetic
-
-### Literals and inference
-
-Whole literals default to `I32` and decimal/exponent literals to `F64` when unconstrained. Magnitude never widens a default.
-An exact receiver can type a literal directly as `U64`, `F32`, `Dec` or another supported type.
-
-**Moth infers unresolved numeric literals across an entire function body**, including later uses.
-Annotations, parameters, return types, fields and writes can constrain them before defaults apply.
-Unlike Rust's broader inference, later uses can't retype a completed Moth expression.
-
-[codeblock, $code "moth":
-    accept_u64 {
-        value U64
-    :
+    refresh {:
+        io.line("Refreshing")
     }
 
-    count = 4_294_967_296
-    accept_u64(count)  -- this later use resolves count as U64
-
-    base I32 = 10
-    total I64 = base + 1      -- base stays I32, raw 1 receives I64
-    small U8 = 200
-    samples [F32] = [1, 2.5]  -- raw mixed literals receive F32
-    ordinary = 42             -- I32
-    fraction = 0.5            -- F64
-
-    seed = 1
-    twice = seed + seed  -- completed I32 expression
-    -- accept_u64(twice)      -- invalid: later receiver can't retype the addition
+    greeting = greet("Priya", prefix = "Welcome")
 ]
 
-Raw numeric literals can inherit a type through arithmetic, collection elements and an established generic argument/result relationship.
-Empty containers still need a type. Constants resolve when declared rather than from later runtime uses.
-
-Use lowercase `e` and underscores between digits. Radix notation, suffixes, uppercase `E`, unary `+` and spaced unary minus are invalid.
-Decimal/exponent literals can't initialise integers or `Byte`, even when whole. Unsigned types and `Byte` reject negative literals.
-
-### Arithmetic and comparison
-
-[codeblock, $code "moth":
-    a I8 = 10
-    b U8 = 20
-    sum I16 = a + b       -- smallest signed type containing both ranges
-    quotient F64 = a / a  -- / produces F64 for integers
-    integral I8 = a // a  -- // truncates towards zero
-]
-
-Equal fixed integer types preserve their width (`I8 + I8 -> I8`). Mixed integer types use the smallest available type covering both operand ranges.
-Thus `I8 + U8 -> I16`, while `I64 + U64` has no common arithmetic type. Fixed floats preserve the wider of their operand precisions.
-Fixed integers and floats don't mix implicitly. `Dec` follows its separate scale rules below.
-
-Arithmetic checks the **selected result type** at every step. Integer overflow is recoverable.
-Binary floats round at their own precision and reject non-finite results, even for intermediate operations. Subnormals and signed zero are valid.
-Fixed-integer comparisons remain exact, including `I64` against `U64`.
-
-`//` truncates towards zero, `%` follows the dividend's sign and integer `/` returns `F64`.
-Float division uses `/`. Unary `-` applies to signed numbers, not `U*` or `Byte`.
-
-Cast operands **before** arithmetic when wider calculations are needed. Casting the result can't undo an earlier overflow.
-Compound assignments check both the operation and destination write-back before committing. RHS `catch` doesn't handle that write-back.
-
-### Byte and Dec
-
-`Byte` accepts whole values from `0` to `255`. It supports equality and unsigned ordering, but not arithmetic or range iteration.
-Convert through `U8` when doing numeric work.
-
-`DecN` represents exact decimal scale `N`. `Dec` is `Dec0`. `Dec01` and scales greater than `256` are invalid.
-Literals must fit their declared scale exactly.
-
-- Same-scale addition, subtraction and negation are exact. Multiplication, positive-scale division and exponentiation round half to even at the
-  result scale.
-- Scale zero supports `//` and `%`, not `/`. Positive scales support `/` and `%`, not `//`.
-- `DecN ^ I32` takes a non-negative exponent. Fixed integers combine exactly with the decimal operand's scale.
-  Mixed decimal scales require an explicit cast.
-- Binary floats and `Byte` never mix implicitly with `Dec`. Formatting uses ordinary decimal text without exponent notation.
-
-See @../numbers (Numbers) for exact operator domains and inference rules.
-
-## Explicit casts
-
-`cast` converts between supported types, taking its target from an **immediate typed receiver** such as a declaration, return or parameter.
-The operand keeps its own type. An untyped declaration or later use can't supply a missing cast target.
-
-[codeblock, $code "moth":
-    octet U8 = 42
-    count U64 = cast octet  -- infallible widening
-    label [Char] = cast count
-
-    narrow_sum {
-        left U32, right U32 -> U8
-    :
-        value U8 = cast (left + right) catch then 0
-        return value
-    }
-]
-
-The `catch` above covers both addition overflow and narrowing failure. A cast of the *result* can't prevent earlier arithmetic from failing.
-
-### Conversion rules
-
-- Integer conversions preserve values and check range. Integer-to-float may round or fail when `F16` can't represent a finite result.
-- Float-to-integer truncates towards zero, then checks range.
-- Float precision narrowing rounds once to the target precision and fails if the result is not finite. Widening is infallible.
-- Integers convert exactly to `DecN`, and widening decimal scale is exact. Narrowing scale or converting to integer requires exactness.
-- Numeric text parsing must consume the complete string without surrounding whitespace. Formatting numbers as text is infallible.
-- `["[Char]"] -> Bool` accepts `true` or `false` after trimming whitespace. `["[Char]"] -> Char` requires one Unicode scalar.
-- `Byte` converts through `U8`. `Char` converts to/from its `I32` Unicode scalar value.
-  `["[Char]"] -> Error` and `Error -> ["[Char]"]` use the error message.
-
-Fallibility depends on the **source and target types**, even for values known to fit.
-Custom conversions use explicit trait conformance (see **Custom cast conformance**).
-
-A `T?` cast target casts into `T` then wraps the result. Its handler must supply `T`, not `none`:
-
-[codeblock, $code "moth":
-    parse_optional {
-        text [Char] -> I32?
-    :
-        value I32 = cast text catch {
-            return none
-        }
-        return value
-    }
-]
-
-Fallible casts follow ordinary implicit failure rules: handle them with `catch` or builtin `Error!`.
-Custom error types need explicit recovery or mapping. Postfix `!` is for declared fallible calls.
-
-## Functions and calls
-
-[codeblock, $code "moth":
-    describe {
-        prefix [Char] = "item", subject [Char] -> [Char]
-    :
-        return [: [prefix]: [subject]]
-    }
-
-    label = describe(subject = "apple")
-    other_label = describe("fruit", subject = "pear")
-]
-
-Parameters and results occupy the braced head before its required colon. A zero-input declaration leaves the parameter list empty. Calls use parentheses, including `work()`. Positional arguments precede named ones.
-A named argument may skip a default, which must be compile-time evaluable and can't refer to other parameters.
-Builtin and host calls use positional arguments. Omit `->` for no success or error results. A function with only a failure slot writes `-> Error!`.
-A const function writes `#{` after its name. Every call must receive compile-time constants and is executed by the compiler:
-
-[codeblock, $code "moth":
-    double #{
-        value I32 -> I32
-    :
-        return value * 2
-    }
-
-    label #= [: result [double(21)]]
-]
-
-Const declarations handle immutable ordinary-value parameters and one or more ordinary success slots. Their reference and copy semantics remain the same, but multiple mutable aliases may coexist inside const execution. A successful overlapping mutation invalidates existing immutable references. Later use of a stale reference is a compilation error on the executed path. Unused references need no lifetime proof, and unexecuted paths have no dynamic access verdict. Mutation permissions still apply. No IO, async or external mutable state is allowed. A required const call that cannot execute is a source error, not a runtime fallback. See @../functions/#function-declarations (Function declarations) for the full contract and @../progress (Progress) for support.
-Ordinary function calls stay runtime calls in every build profile, even with constant arguments.
-
-
-Mutable parameters require `~place` for existing mutable storage, including named arguments. Fresh values and explicit copies stay unmarked:
+Calls and constructors take positional arguments first, then named ones.
+Defaults are compile-time values. A mutable parameter requests access and
+the caller marks the existing value that grants it.
 
 [codeblock, $code "moth":
     increment {
@@ -336,342 +71,46 @@ Mutable parameters require `~place` for existing mutable storage, including name
         ~value += 1
     }
 
-    count ~= 1
-    increment(~count)
-    increment(value = ~count)
-    increment(copy count)
-    increment(1)
+    total ~= 0
+    increment(~total)
 ]
 
-Shared parameters reject `~`. Mutable receiver calls require `~` on an existing mutable place and can't use a fresh value as the receiver.
+Write `name #{` for a compile-time function. Its arguments must be constant.
+An ordinary function still runs at runtime when passed constants.
+Multiple results bind separately, as in
+`name, score = best_result()`. Write `~score` to update an existing target.
+A function with `-> !` never returns. See @../functions (Functions) and
+@../constants (Constants).
 
-Multiple return slots remain **separate results, not a tuple**:
+## Numbers and conversions @#numbers
+
+- Integers use `I8`, `I16`, `I32`, `I64` and the corresponding unsigned `U` types.
+- Binary floats use `F16`, `F32` or `F64`. Integers and floats need explicit conversion to mix.
+- Decimal scales run from `Dec0` to `Dec256`. `Dec` means `Dec0`.
+- `Byte` stores an octet. Convert through `U8` for arithmetic.
 
 [codeblock, $code "moth":
-    pair {
-        -> [Char], I32
-    :
-        return "Priya", 2
-    }
-
-    name, count = pair()
+    count = 42                -- I32 by default
+    ratio = 0.5               -- F64 by default
+    price Dec2 = 12.50
+    samples [F32] = [1, 2.5]
+    quotient = 7 // 2         -- 3, truncates towards zero
+    average = 7 / 2           -- 3.5, F64
+    remainder = 7 % 2         -- 1
+    text [Char] = cast count
+    parsed I32 = cast text catch then 0
 ]
 
-Receive every result through a matching multi-bind, return or value-producing block.
-Prefix each existing target with `~`, as in `~count, message = next()`. Unmarked targets define new bindings, while prefixed targets update existing mutable bindings.
-All right-hand results evaluate once before writes to existing targets. Every reachable success path must return the declared values or terminate.
-There is no `Void` type and a no-success function may fall through.
-
-### Never-returning calls: `-> !`
-
-[codeblock, $code "moth":
-    fatal {
-        message [Char] -> !
-    :
-        assert(false, message)
-    }
-
-    require_name {
-        ready Bool -> [Char]
-    :
-        name = if ready {
-            then "Priya"
-        else:
-            fatal("name unavailable")
-        }
-        return name
-    }
-]
-
-`-> !` is a whole callable contract, not a value type or a suffix on a type.
-It cannot mix with success, optional or error slots. Every reachable path must
-diverge. Propagating an error or option doesn't count. These calls terminate
-their statement or branch and can't be received as values or handled with `!`,
-`?` or `catch`. Only an explicit `-> !` signature makes callers see divergence.
-
-## Options: `T?`, `none` and postfix `?`
-
-`T?` holds either `T` or `none`, without an `Option` constructor. `none` requires an immediate optional type context.
-Optional values never unwrap implicitly.
-
-[codeblock, $code "moth":
-    find_name {
-        id [Char] -> [Char]?
-    :
-        if id is "" {
-            return none
-        }
-        return "Priya"
-    }
-
-    load_label {
-        id [Char] -> [Char]?
-    :
-        name = find_name(id)?  -- absent: return none immediately
-        return [: User: [name]]
-    }
-]
-
-Postfix `?` unwraps or propagates absence. Its function needs exactly one compatible optional success slot. It can't combine with `catch`.
-Inspect or capture a present value with `is`:
-
-[codeblock, $code "moth":
-    maybe_name [Char]? = "Priya"
-    label = if maybe_name is |name| then name else "guest"
-
-    if maybe_name is none {
-        io.line("missing")
-    }
-
-    if maybe_name {
-        case "Priya": io.line("admin")
-        case |name|: io.line(name)
-        case none: io.line("guest")
-    }
-]
-
-Options support equality when their inner type does, but no ordering. There is no general fallback operator. Use a producing `if` or match.
-
-## Errors, propagation and recovery
-
-A final `E!` result slot declares typed failure. `return!` returns an error, postfix `!` propagates a compatible error and `catch` handles it.
-
-[codeblock, $code "moth":
-    load_user {
-        id [Char] -> [Char], F64, Error!
-    :
-        if id is "" {
-            return! Error("Missing id", 404)
-        }
-        return "Priya", 1.0
-    }
-
-    load_summary {
-        id [Char] -> [Char], Error!
-    :
-        name, score = load_user(id)!
-        return [: [name]: [score]]
-    }
-
-    name, score = load_user("") catch |err| {
-        io.warn(err.message)
-        then "guest", 0.0
-    }
-]
-
-`Error` has `message ["[Char]"]` and `code U32 = 0`. Code `0` is still an error. Custom error types are ordinary nominal types.
-An error-only `-> Error!` function succeeds by reaching the end. Error channels aren't first-class `Result` values.
-Use Custom Type variants for domain-level alternatives.
-
-### Implicit failure
-
-Checked numeric operations and casts can fail even without a written `E!` on the immediate expression.
-Within a module, **private functions can propagate these failures without postfix `!` at every private call**.
-A builtin `Error!` boundary turns them into `Error`. An exported function without an error slot must handle them,
-while a custom `E!` requires local recovery or explicit mapping.
-
-[codeblock, $code "moth":
-    product {
-        left I32, right I32 -> I32
-    :
-        return left * right  -- implicit failure can travel through private calls
-    }
-
-    $export
-    checked_product {
-        left I32, right I32 -> I32, Error!
-    :
-        return product(left, right)
-    }
-
-    $export
-    product_or_zero {
-        left I32, right I32 -> I32
-    :
-        return product(left, right) catch then 0
-    }
-]
-
-These boundaries also apply to methods, generic functions and re-exports. Ordinary top-level entry work has a builtin `Error!` contract.
-A transparent alias of `Error` retains builtin behaviour, but a custom wrapper doesn't.
-
-[codeblock, $code "moth":
-    GeometryError = (:
-        InvalidDimensions,
-    )
-
-    area {
-        width I32, height I32 -> I32, GeometryError!
-    :
-        result = width * height catch {
-            return! GeometryError::InvalidDimensions
-        }
-        return result
-    }
-]
-
-### Whole-expression catch
-
-`catch` protects the selected **whole expression**, including nested calls, receivers and arithmetic, rather than only the last operation.
-It evaluates work once, stops at the first failure and preserves earlier side effects. A handler's own failure propagates outward.
-
-[codeblock, $code "moth":
-    increment_or_zero {
-        value I8 -> I8
-    :
-        return value + 1 catch then 0
-    }
-]
-
-`catch` is valid for casts, arithmetic, actual recoverable failures and expressions containing at least two calls at the selected level.
-For example, `source.first().second()` qualifies, while `outer(inner())` needs an actually fallible call.
-The compiler may still prove an eligible expression infallible.
-
-Use `catch then value`, `catch |err| then value`, `catch { ... }` or `catch |err| { ... }`.
-Handlers supply matching values or leave through valid control flow. Their error binding is immutable and local.
-`catch` handles compatible errors, not assertions, allocation exhaustion or unexpected host faults.
-
-For compound assignment, RHS `catch` doesn't cover the update itself.
-To recover the entire update, compute the replacement and any narrowing cast under `catch` before assigning, or use a helper.
-
-### Assertions
-
-`assert` checks invariants in every build and aborts unrecoverably on failure:
-
-[codeblock, $code "moth":
-    assert(ready)
-    assert(condition = ready, message = "must be ready")
-]
-
-`assert` is statement-only, with a `Bool` condition and optional `["[Char]"]?` message. Omission uses `"assertion failed"`.
-The message is checked even when the condition is statically true, but evaluated only on failure.
-Handle failing message expressions first. Assertion messages can't propagate errors or return.
-`assert(false)` terminates, and assertion failures can't be caught.
-
-## Branching and value-producing blocks
-
-Conditions use `Bool`. A statement `else:` is optional. Nest an `if` or use matching instead of `else if`.
-A single brace pair follows the condition and encloses both branches. The opening brace starts the first branch and a line-initial `else:` starts its sibling scope.
-
-[codeblock, $code "moth":
-    label = if ready then "ready" else "waiting"
-
-    score_label = if score {
-        case < 0: then "invalid"
-        case 0: then "zero"
-        case >= 90: then "excellent"
-        else: then "other"
-    }
-
-    status_label, status_score = if ready {
-        then "ready", 1
-    else:
-        io.warn("waiting")
-        then "waiting", 0
-    }
-]
-
-`then` supplies results to an immediate declaration, assignment or return, including multiple slots.
-Value-producing blocks can't appear inside calls, collections or other expressions. Every reachable path must produce matching results or terminate.
-A producing binary `if` needs an `else:`. Inline `then ... else ...` stays on one logical line.
-
-A full match starts with `if value {`. Its first `case` begins the next logical line. It evaluates the subject once, then checks the arms in source order. Each `case pattern:` starts a logical line. A guard goes before the colon and can use the pattern captures. The final `else:` handles remaining cases.
-A bodyless `else:` ignores remaining cases in a statement match.
-
-- Ordinary matches need `else:`. A Custom Type match may omit it when unguarded arms cover every variant. Guarded arms add no coverage, but do not prevent later unguarded arms from making the match exhaustive.
-- An option match may omit it with both unguarded `none` and `|name|` arms. Literal matches alone don't cover every present value.
-- Relational patterns work with numbers, `Byte` and `Char`, not `["[Char]"]`. Patterns match the subject's type.
-
-A compile-time-known `if` selects its branch only after both sides have been checked. This doesn't remove declarations, exports or file dependencies.
-
-### Ordered subjectless predicates
-
-Use `if { ... }` to select the first successful independent condition:
-
-[codeblock, $code "moth":
-    action = if {
-        case health <= 0:
-            then "retreat"
-
-        case enemy_visible:
-            then "attack"
-
-        else:
-            then "wait"
-    }
-]
-
-Each reached case checks a Bool or single-pattern predicate, such as `request is Complete |response|`. Captures and guards follow ordinary pattern rules. Later predicates don't run after a winner. At least one case and a final `else:` are required. Only a statement fallback may be empty.
-
-Use `select` for fair channel readiness. A decision cannot mix ordinary predicates and offers. A receive inside an ordinary predicate still executes that receive and may wait.
-
-## Loops
-
-[codeblock, $code "moth":
-    count ~= 0
-    names [[Char]] = ["Priya", "Rob"]
-
-    loop count < 3 {  -- condition checked before each iteration
-        ~count += 1
-    }
-
-    loop names |name, index| {  -- read-only element and optional I32 source index
-        io.line([: [index]: [name]])
-    }
-
-    loop 0 to 10 by 2 |value| {
-        io.line([: [value]])
-    }
-]
-
-Collection loops capture their source and length once, then evaluate an optional signed step once. The item binding is immutable, the optional second binding is the actual `I32` source index and a map is not a collection-loop source.
-`break` exits the nearest loop, `continue` advances it and neither takes values or labels.
-
-Ranges exclude the endpoint with `to` and include it with `through`. `loop to n { ... }` begins at zero.
-`by` supplies a signed `I8` through `I64` step whose sign chooses direction, so a wrong-direction range is empty. An omitted step is one, while a range using a binary float needs a float step.
-Bounds and steps evaluate once. A literal zero step is rejected during compilation, and any other zero step fails before the first iteration. Floating steps that can't make progress also fail.
-Inclusive endpoints and descending ranges stop without overflowing. `Byte` and `Dec` have no range iteration.
-
-Omitting a statement loop's condition means `true`:
-
-[codeblock, $code "moth":
-    count ~= 0
-    loop {
-        ~count += 1
-        if count is 3 {
-            break
-        }
-    }
-]
-
-`loop { ... }` has the same scopes and exits as `loop true { ... }`. Without a reachable break targeting it, execution cannot continue after the loop. A body return or error still leaves its callable, so the lack of a break alone does not prove Never. Const statement loops use ordinary execution budgets. Bracket `["[loop: ...]"]` is invalid.
-
-### Repeated option capture
-
-[codeblock, $code "moth":
-    loop ~scanner.next_token() is |token| {
-        inspect(token)
-    }
-]
-
-An option-producing header runs before every attempted iteration, binding one shared present payload or exiting on `none`. A mutable capture requires an eligible existing mutable place. Custom Type predicate loops use the same per-attempt matching rule.
-`continue` reevaluates the header, while `break` doesn't. It implies no special `next` method or consumption rule.
-
-### Constructing a collection with a loop
-
-[codeblock, $code "moth":
-    greetings {
-        names [[Char]] -> [[Char]]
-    :
-        return [loop names |name|:
-            [: Hello, [name]!]
-        ]
-    }
-]
-
-The loop body contributes one text for each name. A conditional child can skip a contribution and several children can contribute during one iteration. Layout whitespace between children contributes nothing to a sequence. Put raw text inside a nested text template. Use a braced statement loop for mutation, `break` or `continue`.
-
-## Custom Types and receiver methods
+Uses in the same body can constrain a numeric literal before it defaults.
+A completed expression keeps its type. `cast` needs an immediate target
+such as a typed binding, parameter or return slot. To widen a calculation,
+cast its operands before the operation. See @../numbers (Numbers) and
+@../casts (Casts).
+
+## Custom Types @#types
+
+Parentheses list fields in a declaration and supply arguments at a call.
+A method takes `this` first. The value before the dot supplies that argument.
 
 [codeblock, $code "moth":
     Person = (name [Char], age I32 = 0)
@@ -682,172 +121,214 @@ The loop body contributes one text for each name. A conditional child can skip a
         ~this.age += 1
     }
 
-    display_name {
-        this Person -> [Char]
-    :
-        return this.name
-    }
-
-    person ~= Person(name = "Priya", age = 30)
+    person ~= Person("Priya", age = 30)
     ~person.birthday()
-    person_name = person.display_name()
 ]
 
-A Custom Type has ordered common fields and an optional closed set of variants. Fields have explicit types or inline anonymous declarations. Explicit defaults are checked at declaration, including unused defaults. Optional fields without defaults remain required. Field-slot mutation requires a mutable parent place and retains the access permissions of stored references.
-
-Receiver methods are top-level functions starting with `this T` or `this ~T`, defined in the named type's file. They belong to the whole type and are visible wherever it is visible. Mutable calls use `~place.method(...)`. A mutable method can replace its caller's whole value with `~this = replacement`, provided no live borrow is invalidated.
-
-### Variants and common fields
+Fields before the colon belong to every variant. Select a variant with
+`::` and capture its fields by name between pipes.
 
 [codeblock, $code "moth":
     Request = (
         url [Char],
-        attempts I32 = 0,
     :
         Pending,
         Complete = (response [Char]),
-        Failed = (reason [Char], code I32 = 503),
+        Failed = (reason [Char]),
     )
 
-    pending = Request::Pending("/home")
-    failed Request = ::Failed(url = "/home", reason = "offline")
-
-    if failed {
-        case Pending: io.line("pending")
+    request = Request::Failed("/guide", reason = "offline")
+    if request {
+        case Pending: io.line(request.url)
         case Complete |response|: io.line(response)
-        case Failed |code, reason as message|: io.error([: [code]: [message]])
+        case Failed |reason as message|: io.warn(message)
     }
 ]
 
-The colon is mandatory and a variant section contains at least one variant. Common fields exist in every alternative. A type with variants requires variant selection even when it has only one. It has no `Request(...)` constructor. Positional slots are common fields first, then the selected payload. Supplied expressions run once in authored order. Common and payload field names cannot collide.
+If the receiving type is known, write `::Failed(...)`. A variant with no
+common or payload fields takes no parentheses. Fields with defaults
+still count, so use `()` when you supply none of them.
 
-Count common and selected payload fields together. Zero fields use bare `Type::Variant`. Any fields require parentheses, even if all are defaulted. A payload declaration is non-empty, so write `Pending`, not `Pending = ()`. Keep `Type::Variant` together without whitespace around `::`.
-
-Common fields support dot access. Patterns select common and active payload fields by name in any order, with omissions allowed. `as` renames a capture and `|~code|` requests a mutable alias from an eligible existing place. Guard captures are read-only until the guard succeeds. Proven disjoint side effects are allowed and false-guard effects persist. A live payload alias prevents replacement of its subject or tag. A common-only predicate uses `if value is |url| { ... }`. See @../branching (Branching) for coverage and guards.
-
-### Anonymous custom types
+A runtime anonymous constructor needs a receiving type at every level. The field
+declaration supplies the identity of `size` below. A constant can also
+introduce its own anonymous type.
 
 [codeblock, $code "moth":
-    Window = (
-        title [Char],
-        size = (width I32 = 800, height I32 = 600),
-    )
-
-    window = Window("Moth")
-    wide = Window("Moth", size = (width = 1280))
-    settings #= (name = "Priya", details = (active = true))
-    local = settings
-    Container = (child = ())
-    container = Container(child = ())
+    Window = (size = (width I32, height I32 = 720))
+    window = Window(size = (width = 1280))
+    settings #= (title = "Moth", enabled = true)
 ]
 
-The inline `size` declaration owns a hidden nominal type. Because all its leaves have defaults, the field may be omitted. A named child field still requires an explicit default. An inline child with variants remains required in V1. Supplying a nested literal applies that child's own defaults, never a deep merge with a parent default. Defaults cannot depend on generic parameters.
+Matching fields alone never make two declarations the same type.
+See @../custom-types (Custom Types).
 
-A fresh literal under a known anonymous receiver constructs that receiver's exact type. Runtime values cannot invent anonymous types, even when their initialisers could fold. Const literal sites can establish hidden identities that later materialise at runtime. Equal-shaped existing values never coerce and named types still require named constructors.
+## Branches and loops @#control
 
-Every runtime anonymous literal node requires an established receiver, including nested nodes. Within an executable body, `empty = ()`, `holder = (child = ())` and `person = (name = "Priya")` lack that receiving type and are invalid. Named empty declarations such as `Marker = ()`, inline empty declarations, contextual `()` construction and const empty values remain valid. `Marker()` constructs the named type and materialising an existing empty constant preserves its hidden type. There is no universal unit type.
+`if` tests a condition. A subject followed by `case` arms matches a value.
+With no subject, `if` tests predicates in order and requires a final
+`else:`. Start the first case on the next line. `then` supplies a result
+to the enclosing expression. `return` leaves the function.
 
-Hidden children travel inside named enclosing values across function and module boundaries. Exported anonymous constants retain their defining identity. A hidden type has no independently authored signature, method, conformance or generic argument spelling. See @../custom-types/#anonymous-custom-types (Anonymous custom types) for boundary details.
+[codeblock, $code "moth":
+    label = if ready then "ready" else "waiting"
 
-### Equality and copy
+    if ready {
+        refresh()
+    else:
+        io.line("Waiting")
+    }
 
-Equality requires the same nominal identity and eligible types in every common field and every variant. It compares common fields, the active tag and active payload. Scalars, text, Dec, eligible Custom Types and options qualify. Other collections, maps, callbacks and opaque handles remain excluded. There is no Custom Type ordering or graph-equality extension.
+    grade = if score {
+        case < 0: then "invalid"
+        case >= 90: then "excellent"
+        else: then "other"
+    }
 
-Copy eligibility also checks every possible field. A copy duplicates the active graph, preserves sharing within that graph and shares no mutable allocation with its source. An unsupported inactive alternative still disables whole-value copy, while an eligible field projection may be copied separately.
+    action = if {
+        case paused: then "wait"
+        case ready: then "start"
+        else: then "prepare"
+    }
+]
 
-## Type aliases and generics
+A loop uses the same pipes to name values that enter its body.
+
+[codeblock, $code "moth":
+    loop names |name, index| { io.line([:[index]. [name]]) }
+    loop 0 to 6 by 2 |i| { visit(i) }       -- 0, 2, 4
+    loop 3 through 1 by -1 |i| { visit(i) } -- 3, 2, 1
+    loop ~scanner.next_token() is |token| { consume(token) }
+    loop running { tick() }
+    loop { if finished { break } }
+]
+
+`to` excludes the end and `through` includes it. `continue` starts the next
+iteration. A plain brace pair limits local names. `$region scratch` on
+a scope, loop, statement conditional, statement match or `select` gives
+each entered body a lifetime. Use `into scratch` on a fresh allocation to place it there.
+See @../branching (Branching), @../loops (Loops) and
+@../memory/#declared-regions (Declared regions).
+
+## Absence and failure @#failure
+
+`T?` can hold a `T` or `none`. A final `E!` result declares a possible
+error. Postfix `?` propagates absence to an optional result. Postfix `!`
+propagates a compatible error.
+
+[codeblock, $code "moth":
+    maybe_name [Char]? = "Priya"
+    display = if maybe_name is |name| then name else "guest"
+
+    lookup {
+        id [Char] -> [Char], Error!
+    :
+        if id is "" {
+            return! Error("Missing id", 404)
+        }
+        return "Priya"
+    }
+
+    user = lookup("") catch |err| {
+        io.warn(err.message)
+        then "guest"
+    }
+]
+
+`catch` protects the whole expression. Work stops at the first failure and
+earlier effects stand. Checked arithmetic and fallible casts can fail
+implicitly. Private calls can pass those failures on. A public boundary
+must recover, expose `Error!` or map the failure explicitly. `assert` marks
+an invariant whose failure stops execution. See @../errors (Errors and options).
+
+## Collections and text @#collections
+
+An ordinary head item contributes one element. Prefix a collection with
+`..` to contribute its members in order. Each spread opens one level.
+
+[codeblock, $code "moth":
+    left = [1, 2]
+    right = [3, 4]
+    rows = [left, right]          -- [[I32]], two rows
+    flat = [..left, ..right]      -- [I32], four integers
+    fixed [4 I32] = [1, 2]       -- at most four integers
+
+    first = "Moth"
+    second = "docs"
+    parts = [first, second]       -- [[Char]], two texts
+    joined = [..first, ..second]  -- [Char], "Mothdocs"
+    message = [..first: [second]!] -- "Moth docs!"
+]
+
+A string is a `["[Char]"]`. Each `Char` is one Unicode scalar. Text
+compares by content. A fixed character buffer has its own capacity and
+needs a proven bound. Use `["[]"]` with a known element type or `""` for empty
+text. Spread adds elements in order. It never flattens their contents a
+second time.
+
+[codeblock, $code "moth":
+    scores ~[[Char] = I32] = [=]
+    ~scores.set("Priya", 10)!
+    score = scores.get("Priya") catch then 0
+    entries = scores.length        -- map property
+    letters = first.length()      -- collection method
+]
+
+Maps keep insertion order. Keys can be text, `Char`, `Bool`, `Byte` or
+fixed-width integers. A stored key must stay unchanged while the map can
+read it. See @../collections (Collections and maps).
+
+## Templates and slots @#templates
+
+A colon opens a body and leaves head items alone. In a body, brackets
+insert one expression. A body collecting `T` takes one `T` or the elements
+of a collection of `T`. A loop passes that context to each iteration.
+
+[codeblock, $code "moth":
+    greetings [[Char]] = [loop names |name|:[:Hello, [name]!]]
+    page [Char] = [loop greetings |line|:[line]]
+    blank_row [[I32]] = [:[]]    -- one empty row
+]
+
+A text body can format numbers and Booleans. A wrapper routes each argument
+to a slot. The slot composes it just as a body would.
+
+[codeblock, $code "moth":
+    img #= [$html:<img src="[$slot 1]" alt="[$slot]">]
+    [img, @assets/logo.svg:Moth logo]
+
+    card #= [$html:<h2>[$slot title = "Draft"]</h2>[$slot = "Body"]]
+    [card:]                      -- both defaults
+    [card:[$in title:]]          -- empty title, default body
+    [card:[""]]                  -- default title, empty body text
+]
+
+The image path fills one position. To assemble a path from two texts, write
+`["[img, [..base, ..file]:Alt]"]`. Spread belongs inside the construction,
+never on a slot argument. A bare `["[:]"]` is invalid even with a known
+type. An empty colon body needs a structural purpose such as `["[card:]"]`.
+Apply one wrapper per head and nest additional wrappers explicitly.
+See @../templates (Templates) and @../template-directives (Template directives).
+
+## Reusing behaviour @#reuse
+
+An alias gives a type another name. A generic introduces a type parameter.
+A trait names the operations a generic can use.
 
 [codeblock, $code "moth":
     UserId as I32
-    Names as [[Char]]
-    MaybeName as [Char]?
-    User = ( id I32 )
-]
+    Box type Item = (value Item)
+    example Box of [Char] = Box("Moth")
 
-Aliases are transparent (`UserId` is `I32`). Named Custom Types have their own identity regardless of matching fields.
-Aliases may chain but not cycle and they create no new constructors.
-
-[codeblock, $code "moth":
-    identity type A {
-        value A -> A
-    :
-        return value
-    }
-
-    Box type A = ( value A )
-    Maybe type A = (:
-        Some = ( value A ),
-        Empty,
-    )
-
-    get type A {
-        this Box of A -> A
-    :
-        return this.value
-    }
-
-    empty type A {
-        -> [A]
-    :
-        return []
-    }
-
-    accept_u64 {
-        value U64
-    :
-    }
-
-    box Box of [Char] = Box("Moth")
-    value = identity(1)
-    accept_u64(value)      -- later use resolves an existing numeric origin
-    items [I32] = empty()  -- immediate receiver supplies the generic result
-    missing Maybe of [Char] = Maybe::Empty
-]
-
-Generics apply to top-level Custom Types and free functions. Hidden children belong to their enclosing concrete instance. Defaults may be concrete inside a generic declaration but cannot depend on its type parameters.
-Function type arguments come from call arguments or an immediately expected result, such as `["items [I32] = empty()"]`.
-As with ordinary numeric inference, an unresolved numeric literal can gain its type from later uses when the signature preserves it.
-Generic inference uses the declared signature, rather than the callee's body.
-
-Use `of` to name concrete generic types. Nested `of` applications need an alias:
-
-[codeblock, $code "moth":
-    Pair type A, B = ( first A, second B )
-    StringIntPair as Pair of [Char], I32
-    paired Box of StringIntPair = Box(Pair("count", 3))
-]
-
-`["[Box of [Char]]"]` is valid with a single `of` application. Generic receiver methods use their type's generic parameters.
-Generic values can be passed, stored and returned without bounds:
-
-[codeblock, $code "moth":
-    make_box type A {
-        value A -> Box of A
-    :
-        return Box(value)
-    }
-
-    boxed Box of [Char] = make_box("hello")
-]
-
-Operations that depend on `A`, such as comparing or displaying it, need trait bounds (see **Traits and conformance**).
-The braced callable head preserves this `type`/`of` model. The later generic redesign remains separately planned.
-
-## Traits and conformance
-
-[codeblock, $code "moth":
     DISPLAY_TEXT = {
         display {This -> [Char]},
     }
 
-    Label = ( text [Char] )
-
+    Label = (text [Char])
     display {
         this Label -> [Char]
     :
         return this.text
     }
-
     Label must DISPLAY_TEXT
 
     render type Item is DISPLAY_TEXT {
@@ -857,559 +338,87 @@ The braced callable head preserves this `type`/`of` model. The later generic red
     }
 ]
 
-Traits are **compile-time contracts**. A type conforms with `Type must TRAIT` beside its declaration and matching methods.
-Declarations require `=` before the outer braces. Requirements are comma-separated head-only signatures. Trailing commas and empty marker traits such as `MARKER = {}` are valid. Generic bounds use `is`, as in `type Item is DISPLAY_TEXT and NAMED`.
-Conformance travels with the type, so callers can use bounded functions without importing the trait separately.
-
-Requirements use `This` or `~This` receivers and may return `This` directly, but can't wrap `This` in another type.
-Signatures must match, including access and results.
-Traits are resolved statically. Use Custom Type variants to represent runtime alternatives between concrete types.
-
-`READABLE must not WRITABLE` makes the traits incompatible.
-
-### Custom cast conformance
-
-A source type opts into a user-defined cast by declaring conformance to a Core cast trait and implementing its required method.
-
-[codeblock, $code "moth":
-    Label = ( text [Char] )
-
-    to_string {
-        this Label -> [Char]
-    :
-        return this.text
-    }
-
-    Label must CASTABLE_TO_STRING
-
-    label = Label("Moth")
-    text [Char] = cast label
-]
-
-For an I32 conversion, the infallible method returns an I32. The fallible method also declares an error slot. See @../traits/#core-cast-traits (Core cast traits) for the supported targets and worked examples.
-Other fixed numeric targets follow the same pattern, alongside supported `Bool`, `["[Char]"]`, `Char` and `Error` casts.
-A source/target pair can conform to only one of the infallible or fallible variants. `Byte` and `Dec` have no custom numeric casts.
-
-## Collections
-
-[codeblock, $code "moth":
-    names ~[[Char]] = ["Priya", "Rob"]   -- growable collection of strings
-    empty ~[I32] = []               -- typed empty collection
-    fixed ~[3 I32] = [10, 20]       -- capacity 3
-    capacity #I32 = 4
-    labels [capacity [Char]] = ["a", "b"]
-
-    size = names.length()
-    ~names.push("Emmy")
-    first = names.get(0)!  -- shared read-only element
-    ~names.set(0, "Huw")!
-    removed = ~names.remove(1)!
-    ~names.clear()
-]
-
-`["[T]"]` grows dynamically. `["[N T]"]` has fixed maximum capacity `N`, which is part of its type. `N` is a positive `I32` literal or bare `#I32` constant.
-Length, capacity and indexes use `I32`. Use methods for element access. Only text supports builtin equality among collections.
-
-[codeblock, $code "moth":
-    raw_bytes [Byte] = [77, 79, 84, 72]
-    first = [1, 2]
-    second = [3, 4]
-    flat = [..first, ..second]         -- four integers
-    rows = [first, second]             -- two rows
-    again = [..rows]                   -- still two rows
-    code [4 Char] = "MOTH"
-    text = [..code]
-    blank [Char] = []
-    one_empty_row [[I32]] = [[]]
-]
-
-An ordinary head item adds one element. Spread expands exactly one collection level. Each spread reads its operand once where written. A new outer collection retains ordinary sharing of its elements. A direct keyed entry establishes a map.
-
-A fixed receiver needs a proven upper bound for every contribution, including formatting and repeated slots. A fresh quoted literal or template can build a fixed character buffer when it fits. Existing values keep their type.
-
-Empty collections require evidence. A sibling row can supply it in either order. Empty maps use `["[=]"]` with known key and value types. Ordinary empty template bodies are invalid even with an explicit result type.
-
-`get` returns a shared element. `set` replaces, `push` appends, `remove` returns and shifts elements and `clear` empties the collection.
-Invalid indexes fail without changing contents. Fixed `push` fails when full. Growable `push` only fails fatally on allocation exhaustion.
-Use normal `Error!` handling for recoverable collection failures. Live element aliases block conflicting mutation.
-
-## Hash maps
-
-[codeblock, $code "moth":
-    scores ~[[Char] = I32] = ["Priya" = 10, "Rob" = 8]
-    empty_scores ~[[Char] = I32] = [=]
-
-    found = scores.contains("Priya")
-    score = scores.get("Priya") catch then 0
-    ~scores.set("Emmy", 5) catch {
-        io.warn("update failed")
-    }
-]
-
-`["[Key = Value]"]` uses one key/value form throughout. Direct head entries associate one key with one value. Use `["[=]"]` for an empty map with a known key and value type. Maps accept neither sequence splices nor template bodies.
-Keys may be `["[Char]"]`, `Bool`, `Char`, `Byte` or a fixed-width integer, but not floats, `Dec` or user-defined types.
-Types are exact. Numeric promotion can't change an existing key or value type.
-
-`get` fails for a missing key, `contains` returns `Bool` and `set` inserts or replaces.
-`remove` returns and removes a value, while `clear` empties the map. `length` is an `I32` property **without parentheses**.
-Keys are borrowed and `get` returns a shared read-only value, so a live alias blocks conflicting mutation.
-
-Replacing a key preserves its position. Removing and reinserting moves it to the end.
-Maps have no square-bracket indexing or collection-loop iteration. Nesting beyond two inline map levels needs an alias.
-
-## Plain scopes and declared regions
-
-A plain statement scope limits local names while preserving surrounding `return`, `break`, `continue` and `then` targets:
-
-[codeblock, $code "moth":
-    {
-        temporary = calculate()
-        inspect(temporary)
-    }
-]
-
-It follows lexical visibility and no-shadowing, produces no implicit result and creates no declared allocation region, bulk cleanup or task join. Ordinary inferred storage may outlive a local binding when lifetime proof permits it. Source-scope endpoint release still applies. Plain scopes do not permit nested named definitions or runtime work in configuration files.
-
-Most lifetimes are inferred. Use `$region name` when allocations need an explicit shared lifetime, particularly for reference cycles or bulk cleanup.
-The directive takes a bare `snake_case` name and labels each directly owned body of the following standalone runtime plain scope, loop or statement conditional/match. It enters only the selected body. Only explicit `into name` places eligible storage there.
-
-[codeblock, $code "moth":
-    $region request
-    {
-        $region scratch
-        {
-            temporary [Char] into scratch = [: temporary]
-            {
-                saved [Char] into request = copy temporary
-            }
-        }
-
-        io.line(saved)
-    }
-]
-
-`into` targets the current or an enclosing region and places eligible fresh storage or an independent `copy`.
-The explicit destination owns the binding's visibility. Current-body placement is valid, including in an annotated branch or loop. Ancestor placement permits straight-line nested regions and plain scopes, but rejects any conditional, repeated or callable boundary strictly between the declaration and destination body. For conditional construction, use a value-producing `if`, match or `catch` at the destination.
-
-[codeblock, $code "moth":
-    $region scratch
-    loop posts |post| {
-        html [Char] into scratch = render_post(post)
-        use(html)
-    }
-]
-
-Every entered iteration starts a fresh region and closes it before the next step or condition, including after `continue`. Header work runs before body-region entry and cannot name the new region. Header values and captures retain ordinary ownership and backing lifetimes.
-
-Labels follow no-shadowing, including header captures. One unused-region warning appears at the directive only when none of its bodies has a valid authored placement targeting it. Permitted nested placements count, while unused alternatives add no warning.
-
-Only the listed statement forms are direct targets. Other runtime bodies, such as functions, closures and catches, can contain annotated plain scopes that preserve surrounding control-flow targets. Declared regions remain runtime-only.
-
-Storage is reclaimed together on ordinary region exit, including recoverable failure and cooperative cancellation. Region exit adds no child-task join or fatal-trap unwinding guarantee.
-Region-owned values can't escape or retain shorter-lived storage. A reference cycle must belong entirely to one declared region.
-Reassignment preserves region ownership. Use `copy` to introduce independent storage from another region.
-
-Regions are neither values nor types. See @../memory/#declared-regions (Declared regions) for the full contract.
-
-## Templates
-
-A colon separates the head from its body. The body of a collection of `T` accepts either one `T` or the members of a collection of `T`. A nested template produces its own collection. A structural `if` or `loop` inherits the surrounding context. Resolve the contribution role before generic specialisation.
-
-[codeblock, $code "moth":
-    content = [$md:# Hello [name]]
-    literal = [: ["[brackets]"]]
-    label = [:Count: [42]]
-    numbers = [:[42]]                  -- one integer
-    caption [Char] = [:[42]]           -- "42"
-    rows [[I32]] = [:[]]               -- one empty row
-]
-
-Only a text body or text slot with an established receiver formats eligible builtin values automatically. A plain head item always has to fit its element type. A body child inserts one expression. Use two children for separate contributions or one nested template to group them. A `.mtf` source starts in an implicit compile-time `$md` body exported as `content #["[Char]"]`. See @../moth-templates (Moth template files).
-
-### Directives and formatting
-
-Directives are compiler-defined operations written `$name`, `$name value` or one named `$name key = value` where the directive's contract allows it.
-Builders add no directives. The parenthesised call spelling `$name(...)` is rejected.
-Some format templates, while others mark declarations or declare build inputs (see @../directives (Directives)).
-
-`$md` formats Markdown. `$raw` preserves text and whitespace. `$note` discards template comments only as a child of a template body. `$doc` and `$todo` annotate source declarations or statements.
-The compiler provides `$html`, `$css`, `$escape_html` and `$code` (optionally `$code "language"`) under every builder. `$code` highlights literal code.
-Formatters require text output and apply to their own templates. Structural template directives work with typed collections under their usual placement rules. Incompatible formatters can't share a head.
-
-### Slots and wrappers
-
-[codeblock, $code "moth":
-    card #= [:
-        <h1>[$slot title = "Untitled"]</h1>
-        <section>[$slot]</section>
-    ]
-    [card:
-        [$in title:Welcome]
-        Hello, [name].
-    ]
-
-    first #= [:first=[$slot label = "One"]|second=[$slot label = "Two"]|body=[$slot = "Empty body"]]
-    [first:]
-    [first:[$in label:Chosen]]
-
-    image #= [: <img src="[$slot 1]" alt="[$slot]">]
-    [image, "logo.png":Moth logo]
-    [image, [..base, ..file]:Moth logo]
-
-    list #= [$before [:<li>], $after [:</li>]: <ul>[$slot]</ul>]
-    [list: [: one] [$fresh: [: two]]]
-]
-
-`$slot`, `$slot name` and `$slot 1` declare default, named and positional slots. Each key has one receiving type, and each occurrence may carry a completed compile-time default of that type. `$in name:` fills one named slot. Names and positions are bare tokens, so `$in` has no text-expression or positional form.
-`$supplied name:` renders its body once when routing supplied that key, counts an explicitly empty insert, ignores occurrence defaults and never evaluates a payload that only guards consume. Its key uses the `$slot` named, positional and default targets, and only a formatter may share its head.
-A routed contribution, including an explicitly empty one, suppresses the occurrence default. Missing slots without a default render empty, repeated slots replay content without reevaluating a contribution, multiple contributions keep their order and unassigned loose content is an error.
-Apply one wrapper with a colon. An empty application such as `["[card:]"]` leaves the default slot absent. An explicit empty insert suppresses its fallback. Keep a wrapper open with `alias #= card`. A slot receives each argument whole, then composes it at the destination. Direct argument spread is invalid. The inner collection in the second image example builds one path for one slot.
-`$before` and `$after` take one bare operand and wrap direct children with compatible output. Their operands may contain named slots only. Each directive may appear once per head. `$fresh` skips one parent wrapper. Structurally absent output produces no wrapper, while a selected empty result is wrapped.
-At the top level of an active entry root, a direct const `$in` supplies a builder slot. See @../template-directives/ (Template directives) for the individual directives, their operands and where you can use them.
-
-### Template control flow
-
-Templates support a single-body `if` and `loop`, written last in the head. More complex decisions belong in ordinary Moth code.
-
-[codeblock, $code "moth":
-    [card, if maybe_name is |name|:
-        Hello [name]
-    ]
-
-    [loop items |item, index|:
-        [index]: [item]
-    ]
-]
-
-An `if` body renders when its condition is true or its option is present, with a captured value available only in that body.
-Loops contribute their bodies in order, concatenating text or adding sequence elements according to the receiver. The optional second binding is the actual collection source index or the range iteration ordinal.
-Template control flow supports `if` and `loop` only, without `else`, `break` or `continue`.
-
-A loop-head wrapper wraps the whole loop once. Place per-item wrappers inside the body.
-Const templates check every body for compile-time evaluation, including inactive branches.
-Constant loops have a configurable iteration limit.
-
-### Moth Markdown
-
-`$md` supports headings, paragraphs, lists, emphasis, links and same-line paired backtick code, while escaping raw HTML.
-Use `$code` for code blocks and `@core/html` helpers for tables. In `.moth` files, import `@core/html table, th, td`.
-The facade-root `@core/html` and `@core/css` constants are available automatically in `.mtf` files. Public routes stay out of the prelude:
-
-[codeblock, $code "moth":
-    [table, [th: [: Name] [: Score]]:
-        [td: [: Priya] [: 10]]
-    ]
-]
-
-A bare `@#id` marker on a heading, paragraph or list item sets its HTML `id`. The marker is zero-width. A marker-only paragraph renders a standalone empty `span`. IDs preserve authored case and Unicode, and the compiler does not check page-wide uniqueness or resolve fragment targets. A labelled link such as `@#hello (Hello)` stays a link. Unmarked headings have no `id`. Plain `.md` does not use section markers.
-
-Links use `@./path (label)`, `@/route (label)` or `@https://example.com (label)`.
-The target and label may be separated by spaces, tabs and **at most one newline** (including CRLF). Other content breaks the link.
-Link targets don't themselves create file dependencies.
-
-See @../templates (Templates).
-
-## Channels and readiness
-
-Channels V1 defines invocation-owned tasks and typed endpoints. The following forms describe the accepted design ahead of runtime delivery.
-
-[codeblock, $code "moth":
-    reader, writer Channel of [Char] = Channel()
-    >> produce(writer)
-    incoming = << reader
-]
-
-Prefix `>>` dispatches a direct call as a child task. Infix `>>` sends a value, and prefix `<<` receives an optional result. Ordinary calls remain on the current task and can suspend. Each invocation joins its children on exit.
-
-Use `select` for fair readiness arbitration. A selection is a statement with at least one offer.
-
-[codeblock, $code "moth":
-    select {
-        case incoming = << reader if listening:
-            handle(incoming)
-        case pending >> writer:
-            io.line("sent")
-        else:
-            io.line("nothing ready")
-    }
-]
-
-Guards enable candidates and enabled operands prepare once in source order. A receive binding holds an optional result and belongs only to the winning body. The guard cannot read that prospective binding.
-
-One fair selection atomically commits at most one operation. Losing arms leave their channels alone. A final fallback runs immediately if none is ready. Omit it to wait. After the last writer closes and the buffer drains, receives stay ready with `none`. Ordinary predicate cases use ordered selection instead and cannot mix with offers. See @../async (Channels and readiness) for endpoint release, failed sends and task lifetimes.
-
-## Closures
-
-Constrained closures are accepted design awaiting implementation after the syntax migration. Declare a head-only callback signature on a parameter or declared Custom Type field, including a common field, payload field or anonymous child field. A contextual literal supplies its input names and a full ordinary body:
+Write `MARKER = {}` for a trait without requirements. A callback also
+declares its signature in braces. The receiving parameter supplies the
+types and the caller supplies the body.
 
 [codeblock, $code "moth":
     label {
-        caption [Char],
-        format {text [Char], ending [Char] = "!" -> [Char]},
-        -> [Char]
+        caption [Char], format {text [Char] -> [Char]} -> [Char]
     :
         return format(caption)
     }
 
     prefix = "Action: "
-    save = label("Save", {name, ending:
-        caption = [..prefix, ..name]
-        return [..caption, ..ending]
-    })
+    save = label("Save", {name: return [..prefix, ..name]})
 ]
 
-`save` contains `"Action: Save!"`. The receiving declaration supplies types, access and results. It owns the compile-time default, which invocation fills before the body runs. The literal names every argument, including defaulted inputs, and captures `prefix` from its surrounding scope. Names and defaults govern calls through that receiver, not executable signature compatibility. Callback slots themselves remain required and have no default closure literal.
+See @../aliases (Aliases), @../generics (Generics), @../traits (Traits)
+and @../closures (Closures).
 
-A body may declare locals, loop, branch, recover and return early. Its result contract permits zero or more success slots with an optional final typed error slot, or whole Never `-> !`. Returns are explicit. `return`, `return!`, `?` and `!` leave that invocation. `break`, `continue` and `then` cannot target outside the closure. The body owns its numeric inference and begins with checked arithmetic, independent of the formation site's fast mode. Its eligible statements may carry numeric constraints.
+## Channels and tasks @#channels
 
-Receiving signatures can nest finitely:
+Prefix `>>` starts a child call. Infix `>>` sends a value. Prefix `<<`
+receives an optional value. The invocation that starts a child joins it
+before returning. A successful send transfers an independent graph. Send
+an eligible `copy` to keep using the original. Scalars pass by value.
 
 [codeblock, $code "moth":
-    with_reader {
-        action {read {-> [Char]} -> [Char]} -> [Char]
-    :
-        return action({: return "ready"})
+    reader, writer Channel of [Char] = Channel()
+    >> produce(writer)
+    writer.close()
+    loop << reader is |name| { io.line(name) }
+]
+
+Use `select` to offer operations without committing to the first one.
+
+[codeblock, $code "moth":
+    select {
+        case incoming = << input if listening:
+            if incoming is |name| { io.line(name) }
+        case pending >> output:
+            io.line("Sent")
+        else:
+            io.line("Nothing ready")
     }
-
-    message = with_reader({read:
-        return read()
-    })
 ]
 
-A plain callback parameter lasts for the receiving call. `into return` may retain it in that callable's single returned owner. Nested retention destinations resolve in their immediate containing signature. Retaining an outer callback grants no permission to retain callbacks supplied during later invocations.
+The guard enables an offer. Selection is fair and commits at most one ready operation.
+Omit `else:` to wait. A receive in an ordinary `if` runs when reached
+and may wait. See @../async (Channels and tasks).
 
-Closures require an immediate receiving signature and synchronous invocation proof. They are non-copyable and have no standalone inferred function type or const form. Shared captures follow ordinary lifetime rules. Retained exclusive captures remain prohibited. See @../closures/#closures-reference (Closures) for mutable capture, borrowed results, forwarding and retention.
-
-## Dependencies and aliases
-
-Moth has no `import` keyword. Use a top-level `@path` to bind names or namespaces:
+## Files and projects @#projects
 
 [codeblock, $code "moth":
-    @core/math sin, cos, pi
-    @components render as render_component, Button as UiButton
+    @core/math pi, sin
     @core/text as text
-    @vendor/drawing.js as drawing
+    @components render as render_component
 ]
 
-`as` after one selection renames that binding. After the path it binds a namespace without selections.
-Bare `@core/math` binds `math`, used as `math.sin(1.0)`. Namespaces are not first-class values. Selections are flat names, not path components.
-Core Math constants are `pi`, `tau`, `e`, `sqrt_2`, `ln_2` and `ln_10`. They retain their `F64` values and require explicit imports. Uppercase aliases are not provided.
-A facade may publish names under public routes. Name the route under the facade, such as `@child/forms Button`. A bare `@child/forms` binds a shallow namespace of that route's direct members only, not root members or deeper routes. `@core/html as html` doesn't enable `html.tables.cells`.
+`@mod.moth` publishes a module API. `@package.moth` publishes a package
+API. In either facade, put `$export` above a declaration or direct selection
+to publish it. `@config.moth` holds project settings and exact external
+package dependencies. `$config` marks a typed constant as a build input.
 
-Paths resolve relative to the **module root**, not the importing file. Omit `.moth`, `.mtf` and `.md` extensions for source dependencies,
-but retain extensions for providers such as `.js`. A path may bind an owned helper, visible child module, support package or declared direct dependency.
-Module boundaries expose only exports. `@./`, `@/` and `../` are invalid dependency paths.
-Root filenames (`@mod.moth`, `@package.moth`, `@entry.moth`) can't be imported directly. Depend on the module directory. The build-only `@config.moth` is not importable either. `@core` and `@builder` are reserved package namespace roots, so Core imports start below `@core/` and Builder imports below `@builder/`. Neither root alone names an importable package.
-
-An expression reads one provider symbol as `@settings site_name`. Keep the path and symbol on the same physical line. The read creates no local
-binding, so it can't shadow a local name. A route-qualified read such as `@child/forms button("go")` also binds no name. At the start of a statement, `@settings site_name, other` is a dependency clause instead. `@file.ext` is a
-file value, not a dependency.
-
-Selections are file-local and can't shadow existing names. Commas permit multiline selection lists, with the path and first selection on the same
-line. Source clauses bind available providers. They don't acquire or install packages.
-
-See @../packages (Packages and dependencies).
-
-## File values and resources
-
-An explicit-extension file value is an ordinary `["[Char]"]`, not a separate path type:
+`@entry.moth` owns top-level work. An HTML page combines static and
+runtime fragments in source order. A direct `$in` supplies static metadata.
+Use `$runtime` on the preceding line for a fragment that runs at startup.
 
 [codeblock, $code "moth":
-    logo #= @assets/logo.svg
-    image #= [$html:<img src="[logo]" alt="Moth">]
+    [$in title:Guide]
+    page #= [:<h1>Moth</h1>]
+    [..page]
+
+    visitor = "Priya"
+    $runtime
+    [:Welcome, [visitor]!]
 ]
 
-`.mtf` and `.md` provide content strings. Other accepted extensions provide resource strings that can be stored, passed, returned and exported.
-`.moth` has **no file value**. Paths resolve from the module root and can't cross private module or package boundaries.
-Export a text value to share a resource across them.
-
-Resource URLs receive their final characters from the consuming output. Constants can carry resources, but compile-time operations can't inspect an
-unresolved URL. Physical targets must exist even in inactive branches. Only resources actually used in output are emitted.
-
-Bare `@/` is a site-root string, not a file or valid dependency path. Ordinary absolute paths, `@./`, parent traversal and physical file values in
-`@config.moth` are invalid.
-
-See @../resources (File paths and resource values).
-
-## Modules, exports and packages
-
-A directory recognises exactly three optional root files. `@mod.moth` publishes the normal API, `@package.moth` publishes a scoped support API or
-the external project package API and `@entry.moth` owns page runtime work. Any subset works. The build-only `@config.moth` is a reserved filename,
-not a root. Apart from that reserved name, other `@*.moth` and `+*.moth` spellings are rejected.
-Helpers in ordinary `.moth` files are shared by every root, while each root keeps its own declarations:
-
-[codeblock, $code "moth":
-    private_label #= "Moth"
-
-    $export
-    greeting #= "Hello"
-
-    $export
-    render {
-        -> [Char]
-    :
-        return [: [greeting], [private_label]]
-    }
-
-    $export
-    @core/math pi
-
-    $export @forms
-    form_label #= "Form"
-]
-
-A facade uses `$export` before each public declaration or direct-selection re-export. Unmarked items stay private.
-Add one `@route` operand to publish under a public route, or omit it for the facade root. One target has one public destination, so repeating `$export` on it is a duplicate even when the routes differ.
-Runtime statements, fragments and whole namespaces aren't exports. Public signatures can't expose private types or required private trait evidence.
-Methods are visible wherever their receiver type is visible. They can't be imported or exported separately.
-
-An `@package.moth` root creates a named support package, such as `shared/@package.moth` exposed as `@shared`.
-Its `$export` declarations let normal sibling modules share selected code while keeping helpers private.
-It is visible to its nearest normal-position owner and normal siblings/descendants in that scope. An entry-only owner still counts as normal-position.
-Same-scope support siblings can't depend on each other.
-
-An optional project-root `@package.moth` exposes the project's **external** package API as an ordinary support surface. Internal modules can't import it
-as a private back door. Neither exported signatures nor reachable exported implementations may depend on private `@project` values. Without it, the
-project has no external package API, even with `@mod.moth`.
-
-Every registered Moth-source package publishes its external API through a directly contained `@package.moth`. A `@mod.moth` alone does not register one,
-and binding-backed packages have no source facade.
-
-For example, a project might contain:
-
-[codeblock, $code "text":
-    my-site/
-      @config.moth
-      @entry.moth
-      @package.moth          -- external package API
-      helpers.moth
-      tools/format.moth
-      vendor/format.js
-      shared/
-        @package.moth
-        badge.moth
-      pages/
-        @mod.moth
-        article/
-          @mod.moth
-]
-
-From `@entry.moth`, imports can bind:
-
-[codeblock, $code "moth":
-    @tools/format format_title   -- ordinary file, same module
-    @pages page_heading          -- child module's exported name
-    @shared badge                -- support package's exported name
-    @core/math pi                -- Core package
-    @core/html table             -- Core HTML package
-    @graphics draw               -- declared external package's exported name
-    @vendor/format.js emphasize  -- builder-provided JS binding
-]
-
-The nested `pages/article/@mod.moth` can import the same support package and Core packages:
-
-[codeblock, $code "moth":
-    @shared badge
-    @core/html table
-]
-
-Even an ordinary file nested under `tools/` imports `@tools/format`, because paths always start at its module root.
-The `@pages` and `@shared` imports see only their exported facades.
-`@graphics` assumes the exact dependency declaration below and a facade that exports `draw`. The `.js` binding requires an HTML builder capable of importing JavaScript.
-
-See @../project-structure (Project structure) and @../packages (Package visibility).
-
-## Directives and project configuration
-
-Template-head items, including directives and expressions, always use commas. Source directives may share one line or occupy consecutive lines
-without commas. They all attach independently to the same following-line construct, regardless of directive order. Repeating a directive name
-on one target is invalid. Comments may intervene, but a blank line breaks attachment and no directive skips an unsuitable target.
-`$export` publishes eligible declarations or direct-selection re-exports in facades, at the facade root or under one `@route` operand. `$config` marks a typed build input and takes no operand.
-`$doc` documents a declaration and `$todo` annotates a declaration or executable statement. Both require one compile-time text operand,
-usually a template. `$doc` applies no implicit Markdown formatting. Source directives stop at the next outer source directive token, not at
-nested template-head directives. No directive uses a function-style argument list.
-
-`$fast_math`, `$safe_math` and `$infallible` are parameterless numeric constraints on a function or complete statement. Ordinary arithmetic
-stays checked. `$fast_math` selects portable fast fixed-integer and binary-float semantics, where numeric failure traps instead of taking an
-implicit recoverable `Error` edge. It never makes `cast`, comparisons, Dec or unrelated calls fast. `$safe_math` proves that no reachable
-computation uses fast semantics, including through calls and fast range guards. `$infallible` proves that no recoverable error escapes its
-boundary and no reachable Moth panic or trap runs. These guarantees never promise successful arithmetic, prove termination or cover resource
-exhaustion and external termination. `catch` never handles a trap.
-See @../directives/#constraints (Constraints) and @../../developer-docs/numeric-backend-contract (Numeric backend contract).
-
-An authored project-root `@config.moth` contains compile-time values and configuration. Anonymous custom values hold the project settings and the selected
-builder's settings. Config can declare exact external package builds but can't import their symbols or evaluate package code. Source imports, functions and runtime work belong in ordinary modules:
-
-[codeblock, $code "moth":
-    @renderer::2027.2-debug as graphics
-
-    project #= (
-        name = "my_site",
-    )
-    html #= ()
-]
-
-`project` accepts an optional `name`, `version` and the other predefined fields. An omitted name uses the selected directory name, which must be a
-valid Moth project identifier. The selected directory is the source root, with no `entry_root` setting.
-`html #= ()` configures HTML output, not source-level target selection. Its default output folders are `_dev` and `_release`, with `origin = "/"`.
-
-`@renderer::2027.2-debug as graphics` uses a typed exact ObVer qualifier, not a string expression or range. It selects only the labelled `2027.2-debug` build, not `2027.2`. A request with a zero micro counter, such as `2027.2.0-debug`, selects the canonical `2027.2-debug` build. Source uses the replacement root `@graphics`, not `@renderer`, and never repeats the version qualifier. Only direct dependencies bind in source.
-
-Moth uses the local `packages/` library by default. To replace it, assign a compile-time collection of texts that doesn't depend on `$config` inputs to `project.package_libraries`. This example uses the accepted target collection syntax:
-
-[codeblock, $code "moth":
-    libraries #[[Char]] = ["vendor"]
-    project #= (package_libraries = libraries)
-]
-
-An explicit empty collection disables lookup without probing candidates or falling back to the default. Moth checks only requested builds. It doesn't discover or download packages or choose versions for you. See @../packages/#dependency-paths (Dependency paths) and @../project-structure/#project-config (Project config) for the library rules and current Alpha syntax.
-
-### Build inputs
-
-`$config` marks one **explicitly typed top-level compile-time `#` binding**, in `@config.moth` or a selected source module, as a build input.
-The binding name is the input key, its declared type is the receiving contract and the initializer supplies the fallback. Without an initializer,
-an ordinary input is required while an optional input defaults to `none`. `$config` takes no operand and only a marked binding may omit its initializer.
-Input contracts use an ordinary `#T` annotation.
-
-[codeblock, $code "moth":
-    $config
-    api_url #[Char]
-
-    $config
-    analytics #Bool = false
-
-    $config
-    label #[Char]?
-]
-
-Inputs support `["[Char]"]`, `Bool`, `Char`, exact fixed-width integers, binary floats and one optional layer.
-`Byte`, `Dec`, mutable bindings and inferred `#=` declarations can't be inputs.
-Source-module input defaults must be primitive literals or `none`, while `@config.moth` may use earlier compile-time helpers.
-
-[codeblock, $code "bash":
-    moth build . --input api_url=https://example.com --input analytics=true
-    moth build . --input count=4_294_967_296
-    moth build . --input 'label="true"'
-]
-
-CLI numeric spellings are resolved directly against their declared exact type, without an `I32`/`F64` intermediary.
-Quotes distinguish a string such as `"true"` from the Bool `true`. Inputs sharing a name in a project/package must agree on type,
-optionality and fallback. Dependencies resolve their own inputs without inheriting the consuming project's values.
-
-Project metadata is available only through explicit imports:
-
-[codeblock, $code "moth":
-    @project version
-    footer #= [: Version [version]]
-]
-
-`@project` exposes predefined metadata, not `package_libraries`, private config helpers or input declarations.
-Input-dependent values can't determine `name`, `package_libraries` or `template_const_loop_iteration_limit`.
-
-See @../project-structure/#project-config (Project configuration), @../project-structure/#build-inputs (Build inputs) and
-@../directives (Directives).
-
-## Commands and project builders
+A `.mtf` file supplies Markdown content as a constant named `content`.
+MON stores literal data against a schema. Text uses double quotes even
+when empty. See @../project-structure (Project structure), @../packages
+(Packages), @../resources (Resources), @../moth-templates (Template files)
+and @../mon (MON).
 
 [codeblock, $code "bash":
     moth new html my-site
@@ -1418,101 +427,3 @@ See @../project-structure/#project-config (Project configuration), @../project-s
     moth dev .
     moth build . --release
 ]
-
-`check` validates the project and required target capabilities without writing output. `dev` serves the development build.
-`build --release` writes configured release output.
-
-Modular project builders supply packages, capabilities and output conventions. HTML turns `@entry` directories into documents and routes.
-Other builders, such as Lappet, supply their own packages and decide how to consume top-level work.
-Source can't query the OS, architecture, backend or physical target. The selected target must support every reachable required capability.
-
-## Pages and top-level work
-
-The **HTML project builder** turns every `@entry.moth` directory into a document and route. Entry eligibility follows file presence, so an empty,
-static-only or metadata-only entry still counts. `@mod.moth` and `@package.moth` never become pages.
-
-For an HTML page:
-
-[codeblock, $code "moth":
-    [$in title:Moth]
-    [$in description:A language for creating reliable software]
-    [$in stylesheets:[@assets/site.css]]
-    [$in head:<meta name="theme-color" content="#ffffff">]
-
-    [$md:
-        # Welcome
-    ]
-
-    name = "Moth"
-    $runtime
-    [: Hello, [name].]
-]
-
-Direct top-level const `$in` inserts route to builder-registered destinations. The HTML builder registers `title`, `description`, `lang`, `favicon`, `body_style`, `stylesheets` and `head`.
-The HTML body receives text. Emit completed text as `["[..page]"]`. Other sequences, maps and nominal nodes require explicit rendering. Ordinary const and runtime text fragments render into the body. Scalar metadata contributions concatenate and never raise a cardinality error, an explicitly empty value stays present, a missing value uses the builder fallback, each stylesheet insert needs one tracked CSS resource, and the builder deduplicates stylesheet links by stable origin. `head` is raw HTML after built-in head content and deduplicates identical complete contributions.
-Only direct root inserts route. Nested, stored and aliased inserts remain template composition. Runtime top-level named builder inserts are not supported. Old `page_*` names are ordinary constants with no implicit metadata effect.
-Helpers, `@mod.moth` and `@package.moth` facades and `@config.moth` cannot supply entry contributions.
-
-Bare direct [$html:<code>&#91;...&#93;</code>] is const-required and becomes static HTML. A parameterless source `$runtime` directive on the preceding line makes one direct body fragment runtime even when foldable. Ordinary source-directive attachment applies and runtime named builder `$in` contributions remain invalid. Runtime-dependent bare
-entry fragments are errors, not runtime fallbacks. The former direct [$html:<code>#&#91;...&#93;</code>] and [$html:<code>~&#91;...&#93;</code>] spellings are removed. Ordinary assigned or nested templates keep
-their own const/runtime rules. Runtime work runs once at page startup and publishes runtime fragments only after success.
-An error leaves static fragments in place but doesn't roll back earlier side effects.
-The release page shows a generic failure notice, not application error text.
-
-Routes derive from directory structure: `guide/@entry.moth` creates `guide/index.html`. Root filenames have no route significance.
-HTML `build` and `dev` need at least one `@entry.moth` anywhere below the selected project root, not necessarily a homepage. `check` accepts a project
-with no entries. Development launch opens the real homepage when present, otherwise the first route in alphabetical order. It never invents one.
-
-See @../project-structure (Pages and entry behaviour) and @../project-structure/#entry-config (Entry metadata and builder slots).
-
-## Core IO and foreign functions
-
-The prelude exposes `io` from `@core/io`: `io.print`, `io.line`, `io.debug`, `io.warn` and `io.error` accept a single `["[Char]"]`.
-Format other types with templates:
-
-[codeblock, $code "moth":
-    count = 3
-    io.line([: Count: [count]])
-]
-
-`io.set_title(text)` changes live title text on a host that advertises the title capability. It takes one `["[Char]"]` and returns no source-visible result. The direct const `title` builder slot supplies the initial static page title.
-
-Foreign packages depend on the selected builder and target. For example, the HTML builder can bind JavaScript files to typed Moth functions:
-
-[codeblock, $code "js":
-    /**
-     * @moth.sig emphasize {text [Char] -> [Char]}
-     */
-    export function emphasize(text) {
-        return `**${text}**`;
-    }
-]
-
-[codeblock, $code "moth":
-    @vendor/format.js emphasize
-
-    label {
-        text [Char] -> [Char]
-    :
-        return emphasize(text)
-    }
-]
-
-Annotations declare head-only typed Moth signatures independently of JavaScript export names, without an implementation colon.
-They accept positional typed parameters, up to one success result with an optional `Error!`, or whole Never `-> !`.
-Foreign calls check supported value conversions, including exact numeric types and finite float results.
-`@moth.opaque` declares foreign handles and `@moth.const` declares supported static exports.
-Foreign code can't retain borrowed Moth storage.
-
-JavaScript bindings provide typed free functions without callbacks or async. Use ordinary Moth wrapper types for methods.
-Other builders need their own providers and supported ABIs. Lappet, for example, doesn't execute JavaScript.
-
-A future annotated `.wat` provider may use the same head-only `@moth.sig` notation within its own restricted ABI. The syntax change does not enable that provider or extend the JavaScript ABI.
-WIT describes a separate foreign Wasm component boundary. Native Moth packages use Moth interfaces rather than WIT.
-
-See @../packages/core/io (Core IO) and @../packages (Foreign binding contracts).
-
-## Further reference
-
-For full syntax and semantic details, see @../language-overview (Language overview), @../memory (Memory) and the topic references above.
-For deliberately excluded features and future language directions, see @../design-scope (Design scope).

@@ -1442,7 +1442,7 @@ Publish final-design contracts in their permanent owners during Phase 0 and keep
 | `docs/docs/aliases/type-aliases.mtf` | Preserve concrete aliases and explain that reusable generic copying/aliasing is excluded, with no reversal of ordinary alias syntax |
 | Binding and constant references | Separate generic declaration metadata from ordinary runtime or folded values, including the specific `#Type` role and invalid `Type` forms |
 | Numeric, cast and error references | Show generic uses of existing exact semantics without changing D15, generic-cast exclusions or ordinary explicit call-error handling |
-| `docs/docs/design-scope/deferred-and-outside-scope.mtf` | Replace the provisional Numeric and generic extensions handoff with the accepted V1 design and precise remaining extensions |
+| `docs/docs/design-scope/deferred-and-outside-scope.mtf` | Check Numeric and generic extensions against the precise capability and inference limits. Keep coverage in Progress and open extensions in the roadmap |
 | `docs/docs/design-scope/excluded-language-families.mtf` | Narrow previous blanket exclusions only for this closed design, retaining user-defined type-set languages, generic aliases, reflection, body-inferred limits, operator overloading and conditional error signatures as excluded/outside this work |
 | `docs/docs/packages/external-binding-contracts.mtf` | Common annotation semantics, ordinary JS/WAT capability profiles, trusted registration distinction, explicit adapters and exact failure/integrity boundaries |
 | A focused WAT topic under `docs/docs/packages/`, with package page composition | End-to-end scalar file, Moth import, signature validation, helper imports, target capability and unsupported representation examples |

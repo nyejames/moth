@@ -278,8 +278,7 @@ at the shared external `F64` boundary before ordinary Moth code observes it.
 That boundary is a fatal integrity guard, not implicit built-in failure: it halts
 unless a declared builtin `Error!` contract returns it, with code 304 for a
 non-finite result. `NaN`, positive infinity and negative infinity never become
-valid Moth `F64` values. See @../../../progress (Progress) for current compiler
-support.
+valid Moth `F64` values.
 
 This guard adds no recoverable adapter for a foreign implementation that throws
 unexpectedly or otherwise violates its declared value contract.
@@ -339,28 +338,18 @@ the nearest `F64` to its mathematical value.
 
 All parameters use shared access. No function requires mutable access. Every function returns a fresh `F64` value.
 
-### Backend behaviour
-
-HTML-JS lowers each function to a JavaScript `Math` expression. `clamp` lowers to `Math.min(Math.max(x, min), max)`. Constants fold into the expression at compile time.
-
-HTML-Wasm lacks a Wasm lowering for these functions. See @../../../progress (progress matrix) for current target availability.
-
 ### Unsupported source forms
 
 - Direct symbol-path clauses such as `@core/math/sin` face rejection. Use direct selections or a namespace clause.
 - Named arguments lack support. Binding-backed calls stay positional-only.
 - The package does not expose receiver methods, opaque types or `Error!` channels.
 
-### Deferred surfaces
+### Numeric types
 
-This package has an `F64`-only API. It provides no `F16`/`F32` overloads or
-generic Math API. An `F64` parameter receives an `F64` value, not an implicit
-conversion from a bound integer or narrower float. Use plain `cast` at a
-concrete typed receiver when conversion is needed. A cast around an `F64`
-result doesn't add native lower-precision support. Richer Math and Wasm
-lowerings remain deferred. Fast Math has a separate contract and doesn't change
-these regular helpers. See @../../../casts (Casts) and
-@../../../progress/packages-and-builders (Packages and builders progress).
+These functions take `F64`. Bound integers and narrower floats need an
+explicit `cast` at a concrete typed receiver. Casting the result changes
+its type after the operation. The calculation still uses `F64`.
+See @../../../casts (Casts).
 
 ### Related concepts
 

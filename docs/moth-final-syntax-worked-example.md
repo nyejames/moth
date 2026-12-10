@@ -1,10 +1,4 @@
-# A task dashboard in final Moth syntax
-
-This worked example targets the accepted end state of `moth-new-syntax`,
-including the queued Custom Types, constrained closures and declared-region
-work. It is a design example, not an executable Alpha fixture. Generic
-declarations keep the accepted `type` spelling. The separate generic redesign
-is not assumed here.
+# A task dashboard in Moth
 
 The program imports time entries into an active task, keeps an independent
 before snapshot and builds an HTML report. Invalid entries become report

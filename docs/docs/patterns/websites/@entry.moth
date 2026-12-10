@@ -17,8 +17,6 @@ listed = sync_navigation(sidebar_id)!
     shared package for code used across pages. Moth's source tree determines
     which modules may depend on each other and which entries produce output.
 
-    These examples use the final language design. The
-    @../../progress (progress matrix) records current implementation support.
 ]
 
 [section:

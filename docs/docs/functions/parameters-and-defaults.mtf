@@ -14,7 +14,7 @@ A named function declares parameter names and types in its braced head. A
 callback slot declares a nested head-only braced signature. Loops, patterns
 and `catch` keep pipes for their contextual bindings.
 
-The planned closure design lets a function declare a callback parameter such
+A function can declare a callback parameter such
 as `format_label {text ["[Char]"] -> ["[Char]"]}`. The callback has its own parameter
 list inside the function's signature. A caller can supply a closure such as
 `{caption: return caption}` to that slot. See @../closures/#closures-reference (Closures)

@@ -24,15 +24,15 @@ region. The ordinary word `region` remains an identifier.
 
 ### Which bodies get a region
 
-`$region` attaches to the immediately following standalone runtime plain
-scope, loop or statement conditional/match:
+Put `$region` immediately above a runtime statement that owns a body.
 
 [table:
     [th: [: Target] [: Region lifetime]]
     [td: [: Plain scope] [: One activation when the scope runs]]
     [td: [: Statement loop] [: Fresh activation for each entered iteration]]
     [td: [: Binary statement `if`] [: The selected branch only]]
-    [td: [: Statement match or subjectless selection] [: The selected arm only]]
+    [td: [: Statement match or subjectless `if`] [: The selected arm only]]
+    [td: [: `select`] [: The chosen offer's arm or the `else:` body]]
 ]
 
 Each directly owned body gets its own region. Nested bodies do not receive
@@ -75,20 +75,20 @@ types, traits, signatures and templates.
 
 ### Bulk cleanup and cycles
 
-A declared region forms one deliberate allocation and cleanup domain. Every declared-region-owned allocation remains under that declared region until declared-region exit. Last-use analysis still checks access inside the declared region, but it never shortens declared-region-owned storage or releases one child early. The declared region reclaims its contents together in one bulk cleanup. Because declared-region-owned storage is reclaimed in bulk, it carries no REC counter.
-
-Count-free is a property of what the declared region owns, not of every reference written inside it. A reference from declared-region-owned storage to a value the same declared region owns is free. An external REC target is different. A reference from declared-region-owned storage to a value owned outside the region that the compiler chose to count is still a counted reference to that outside value. At declared-region exit, the compiler releases those outgoing references to outside values first, then reclaims the declared region's own storage in bulk.
+The region reclaims all its storage together at exit. Last use still matters
+for access inside the region. It cannot release a member early. If a member
+holds a reference to a value outside the region, the region releases that
+reference before it reclaims its own storage.
 
 The rule that direct source-created cycles require one declared region follows from that bulk lifetime. A declared region provides the only source mechanism for constructing a direct reference cycle. Every member of the cycle must belong to the same declared region. Inferred regions never become cyclic, and a copied cyclic graph must enter one declared region as a whole.
 
 ### Names, membership and exits
 
-- `into region_name` appears only on declaration receiving boundaries in V1
+- Use `into region_name` only on a declaration
 - Placement may target the current declared region or a lexically enclosing ancestor declared region
 - Placement may not target a sibling, child, unrelated declared region or builder lifecycle root by spelling its name
 - Declared regions cannot be passed, returned, stored, imported, exported, compared or used as values
 - Declared-region identity is not a type, field, parameter, generic argument, trait, allocator object or lifetime annotation
-- Declared-region identity must not enter `TypeId` or a source signature
 - Region closure occurs on fallthrough, `continue`, `break`, return, recovery exit, recoverable failure and cooperative cancellation
 
 The name is local to each body and cannot collide with a visible value, type,
@@ -127,7 +127,7 @@ guarantee. See @../async (Channels and readiness) and
 
 ### `into` declaration position
 
-`into region_name` appears after access or type syntax and before `=`. V1 has no expression-site placement. Declarations are the only placement surface.
+Write `into region_name` after the access marker or type and before `=`.
 
 [codeblock, $code "moth":
     parsed into scratch = parse_post(post)
@@ -143,22 +143,20 @@ Prefer:
     ~rows.push(row)
 ]
 
-Do not initially add:
+A call argument has no place to declare region membership.
 
 [codeblock, $code "moth":
-    -- INVALID: expression-site placement is not supported in V1
+    -- INVALID: placement belongs on a declaration
     ~rows.push(parse_row(raw) into scratch)
 ]
 
-Placement stays attached to closed receiving boundaries.
-
 ### Destination scope and visibility
 
-A declaration targeting an ancestor declared region is a narrow V1 escape mechanism, not a general definite-assignment system.
+A declaration can target an outer region through straight-line code.
 
 - A declaration targeting an ancestor declared region is legal through straight-line nested declared regions and plain lexical scopes that execute at most once
 - A declaration may target its current body region, including an annotated loop body or selected branch
-- Ancestor placement is invalid when a conditional, repeated or callable boundary lies strictly between the declaration and the destination body, including intervening `if` branches, match arms, `catch` branches, loops and closure bodies
+- Ancestor placement is invalid when a conditional, repeated or callable boundary lies strictly between the declaration and the destination body, including intervening `if` branches, match or `select` arms, `catch` branches, loops and closure bodies
 - A statically known `if true { ... }` is still conditional syntax for this rule and does not make ancestor placement legal
 - Conditional production must use one declaration in the destination scope whose initializer is a value-producing `if`, match or `catch`
 - A statement loop can fill a collection already owned by the destination region through ordinary exclusive access
@@ -218,11 +216,9 @@ For a child declared region nested in a parent declared region:
 
 A declared region has one lexical entry and explicit exits. Values placed into the declared region cannot escape it. The compiler must not silently widen a declared region. A child declared region ends before its parent.
 
-### No declared-region transfer in V1
+### Crossing a region boundary
 
-V1 has no declared-region extraction, declared-region adoption or unrestricted declared-region transfer. A value crosses from a shorter-lived declared region into a longer-lived declared region only by producing independent storage in the destination lifetime or by invoking a fresh producer that allocates directly into the destination.
-
-Use one of:
+A value cannot change regions. To keep a result after the inner region ends, choose one of the following.
 
 - allocate the result directly into the destination declared region
 - `copy` into the destination declared region
@@ -245,11 +241,9 @@ Invalid escapes include:
 - keeping a map lookup, collection element or field alias live after declared-region exit
 - creating a longer-lived retained edge into the declared region
 
-Backend GC representation does not legalise these cases.
-
 ### Reassignment inside a declared region
 
-V1 has no `into` placement on reassignment. A mutable binding already owned by a declared region may be reassigned only with:
+`into` belongs on declarations. A mutable binding owned by a region accepts the following replacements.
 
 - a fresh result root valid for that same declared region
 - an independent copy allocated into that declared region
@@ -257,32 +251,12 @@ V1 has no `into` placement on reassignment. A mutable binding already owned by a
 
 Reassignment does not let a declared-region-owned binding switch into a borrowed alias of ancestor, sibling or external storage. Reusing or rebinding a value already owned by the same declared region at final use does not transfer individual cleanup responsibility. The declared region remains responsible for cleanup. Use a separate ordinary alias binding for an ancestor or external value.
 
-### Calls and hidden result destinations
+### Returning a fresh value
 
-Functions whose result root is fresh may allocate that root directly into a caller-selected destination. The function summary classifies the result root as fresh and records retained-edge constraints separately.
-
-A hidden destination:
-
-- is not part of the source signature
-- is not a region parameter visible to generics or callers
-- is not a source lifetime parameter
-- may be ignored by a GC backend
-- lets an optimising backend allocate a fresh result root directly into the caller's region when every retained edge is legal
-
-Hidden result destinations do not become source signature parameters.
-
-### V1 restrictions
-
-- no expression-site placement
-- no `into` placement on reassignment
-- no declared-region extraction or declared-region adoption
-- no unrestricted declared-region-to-declared-region adoption
-- no anonymous declared region
-- no control-flow labels
-
-### Why declared regions exist
-
-Declared regions give authors explicit control over one allocation and cleanup domain without exposing reference types, pointer syntax or manual memory management. Their defining performance property comes from predictable bulk cleanup: the compiler can reclaim the declared region together at exit instead of releasing children one by one. The compiler validates declared region topology as part of its mandatory lifetime-region analysis.
+A function can create a fresh result directly in the caller's region.
+The caller writes `into` on the receiving declaration. The function needs
+no region parameter. Any references the result retains must still live at
+least as long as the destination region.
 
 ### Read next on declared regions
 
@@ -292,5 +266,3 @@ Declared regions give authors explicit control over one allocation and cleanup d
 
 For the formal declared region semantics, see
 @../../developer-docs/memory-management/declared-regions (Declared regions).
-For implementation sequencing, see
-@https://github.com/nyejames/moth/blob/main/docs/roadmap/roadmap.md (Roadmap).

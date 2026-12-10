@@ -93,7 +93,7 @@ listed = sync_navigation(sidebar_id)!
 
     The match subject precedes the braces. Both arms belong to the same match block, but only the `Ready` arm can use its capture. `then` supplies the chosen arm's result and `return` sends it back to the caller. Braces also enclose callable signatures and trait requirements, so their role follows the surrounding construct.
 
-    You will see the same building blocks in other places. A loop, an option test or a `catch` uses pipes to give an incoming value a local name. Closures planned after the syntax migration use a braced head and body. In `{item: return item.title}`, the callback signature supplies the type of `item`. A generic parameter lets a declaration work with several types. `$region name` declares a storage lifetime for an eligible runtime body and `$md` selects formatting for a text construction. The @../cheatsheet (cheatsheet) collects the forms, and the @../progress (progress matrix) tracks compiler support.
+    Pipes give a local name to a value supplied by a loop, pattern or `catch`. A closure uses the same braced head and body as a function. In `{item: return item.title}` the callback signature supplies the type of `item`. See the @../cheatsheet (cheatsheet) for more examples.
 ]
 
 [section:

@@ -6,7 +6,7 @@ This index routes contributors to the canonical directive contract and its compi
 
 - `docs/docs/directives/directives.mtf` owns the two attachment locations, one-operand grammar, validation and diagnostics.
 - `docs/docs/directives/constraints.mtf` owns `$fast_math`, `$safe_math` and `$infallible` placement, meanings, proof policy, external evidence and user-visible trap boundary.
-- `docs/docs/directives/directives-basic.mtf` presents the short accepted surface.
+- `docs/docs/directives/directives-basic.mtf` presents a brief introduction.
 - `docs/docs/template-directives/template-directives.mtf` owns head syntax and child comments. The adjacent `slots.mtf`, `child-wrapping.mtf` and `formatters.mtf` cover individual directives.
 - `docs/docs/project-structure/public-api.mtf` owns `$export` targets and public API contracts. `docs/docs/packages/public-reexports.mtf` owns public selection semantics.
 - `docs/docs/project-structure/project-config.mtf` owns configuration settings. `docs/docs/project-structure/build-inputs.mtf` owns `$config` inputs. `docs/docs/project-structure/entry-config.mtf` owns builder slots.
@@ -24,4 +24,4 @@ This index routes contributors to the canonical directive contract and its compi
 
 - `docs/docs/progress/@entry.moth` reports what actually works.
 - `docs/roadmap/roadmap.md` owns implementation sequencing.
-- `docs/docs/design-scope/` owns accepted, deferred and excluded boundaries.
+- `docs/docs/design-scope/` covers language boundaries.

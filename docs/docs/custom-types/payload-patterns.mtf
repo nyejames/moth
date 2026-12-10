@@ -145,11 +145,10 @@ Direct `request.reason` access remains invalid, even after a constructor
 or preceding condition identifies `Failed`. Fields repeated across every
 variant become common only when declared before the colon.
 
-Nested patterns, recursive nested coverage, destructuring assignment and
-pattern parameters are outside V1. A nested value can be captured and matched
-in a separate statement.
+Capture a nested value and match it in a separate statement. Patterns cannot
+nest, bind parameters or perform destructuring assignment.
 
-When callback fields are delivered, a capture borrows a callable slot.
+Capturing a callback field borrows a callable slot.
 Invocation, call-bounded forwarding and mutable replacement retain the
 @../closures/ (closure contract). They do not create a first-class function
 value or relax retention, captured lifetime, borrowed result or suspension

@@ -63,9 +63,8 @@ Pointer helpers report button state and coordinates.
 
 Buttons use `"left"`, `"middle"` and `"right"`. Coordinates are `F64` values measured from the top-left of the page's visible area, with Y increasing downward.
 
-`io.set_title` is an accepted queued helper that sets the title of the current host
-surface, such as the browser document title. It takes one `["[Char]"]` and returns no
-source-visible result. Reachable calls on hosts without a title capability are
-rejected before lowering. See @./ (Core IO advanced) for the capability contract.
+`io.set_title(text)` sets the title of the current host surface, such as the
+browser document title. It takes one `["[Char]"]` and returns no value.
+Reachable calls require a host that can set a title.
 
-For the full contract including host capabilities, backend behaviour, teardown rules and scope boundaries, see @./ (Core IO advanced).
+See @./ (Core IO advanced) for input, teardown and task scheduling.

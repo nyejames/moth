@@ -181,6 +181,3 @@ and @../../developer-docs/numeric-backend-contract (Numeric backend contract).
 Const range loops diagnose statically known zero and no-progress steps while
 folding. @../constants/#const-templates (Const templates) owns those compile-time
 rules.
-
-@../progress (Progress) records target support separately from these range
-semantics.

@@ -70,9 +70,7 @@ A function may declare only an error slot:
 
 ### Implicit failure at function boundaries
 
-Checked numeric work produces implicit built-in failure. It neither wraps nor
-implicitly panics. The enclosing handler or function contract delivers that
-failure under the accepted rules:
+Checked arithmetic can fail without an explicit error return. The function signature determines where that failure goes.
 
 - A private function with no error slot infers and propagates it within the same module.
 - A built-in `Error!` slot materialises the corresponding `Error` when failure escapes local handling.
@@ -84,7 +82,6 @@ also covers receiver methods, generics and re-exports. A transparent alias of
 `Error` keeps its built-in identity; an unrelated wrapper does not. User-defined
 failure-conversion traits, error-conversion hooks and generic adapter searches
 are outside Moth's design scope, so mapping into a custom error stays explicit.
-Current compiler support remains documented by @../progress (Progress).
 
 Map implicit failure into a custom error with `catch` and `return!`:
 

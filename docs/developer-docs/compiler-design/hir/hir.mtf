@@ -54,13 +54,13 @@ canonical types nor failure delivery and cannot grant target capabilities.
 
 ## Runtime template work
 
-The Alpha compiler lowers a runtime String template to ordinary HIR operations:
+The greeting becomes ordinary HIR operations.
 
-- runtime string construction
+- character collection construction
 - template control flow as ordinary CFG
 - slot accumulators and appends where needed
 
-In the accepted redesign, a sequence construction reaches HIR with its element type and contribution roles resolved. HIR preserves each read at its written position and the lazy control flow of selected children. Backends see ordinary typed construction. Compile-time entry fragments and TIR itself do **not** enter HIR. Folded fragment metadata lives in module metadata lanes. HIR validation checks executable fragment operations only.
+A collection construction reaches HIR with its element type and contribution roles resolved. HIR preserves each read at its written position and the lazy control flow of selected children. Backends see ordinary typed construction. Compile-time entry fragments and TIR itself do **not** enter HIR. Folded fragment metadata lives in module metadata lanes. HIR validation checks executable fragment operations only.
 
 The greeting's runtime pieces, if any remain dynamic, look like ordinary operations over strings and calls. Static compile-time fragment text stays metadata until the HTML builder inserts it.
 
@@ -72,7 +72,7 @@ Direct calls use explicit target classes:
 - stable cross-module function identity
 - stable binding-backed external function identity
 
-Generated concrete functions add another stable target class once materialised. In the accepted closure design, formation identifies the private body for linking and gathers its captures. Calling a callback takes its environment and invocation arguments and runs the body.
+Generated concrete functions add another stable target class once materialised. Closure formation identifies the private body for linking and gathers its captures. Calling a callback takes its environment and invocation arguments and runs the body.
 
 HIR stores no dependency aliases as semantic authority and no backend runtime names as identity. Beside HIR, the compiler records **per-function link facts**: call edges, helper and capability needs, numeric and cast operation presence, resource uses, project-context provenance and generated-function requests. Statement-level numeric safety belongs to the separate `NumericProofs` side table paired with executable HIR.
 
@@ -142,13 +142,6 @@ Keep internal failures separate from source diagnostics. Authors did not "misuse
 **Benefit:** analyses and targets share one validated runtime representation. A borrow bug fixed once stays fixed for every backend.
 
 **Cost:** lowering must materialise temporaries and preserve more explicit state.
-
-## Roadmap and current status
-
-- **Accepted design:** HIR forms the first backend-facing semantic IR.
-- **Current implementation:** progress rows for HIR and backend handoff.
-- **Queued work:** mixed backend plans may add structured derived Wasm views.
-- **Deferred or outside scope:** TIR, generic solving and source dependencies inside HIR.
 
 ## Exit state
 

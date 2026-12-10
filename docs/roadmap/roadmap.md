@@ -310,6 +310,52 @@ This work remains deferred and does not reactivate paused programmes.
 
 # Future Design Notes
 
+## Open language questions
+
+These are design questions. Keep them out of the implementation matrices
+until their contracts are settled.
+
+- Keep automatic interpolation and map-key eligibility separate. Extending
+  either to Custom Types needs its own evidence rules. Another literal body
+  representation such as `[Byte]` would need its own grammar. Only the
+  compiler can defer character contributions.
+- Revisit default selection for an inline anonymous variant only with a
+  concrete use case. Primitive-backed nominal wrappers and references to
+  monomorphic, non-capturing named functions are independent questions.
+  Transparent aliases preserve identity.
+- Decimal ranges, rounded scale changes, lossy binary-float conversions,
+  bitwise operations, explicit wrapping controls and byte-buffer encoding
+  APIs each need precise behaviour. Grouped handlers, rewind, richer
+  effects and assertion trap optimisations remain exploratory.
+- [Proof-budget research](../developer-docs/memory-management/checked-proof-budget-research/checked-proof-budget-research.mtf)
+  considers deeper static analysis. It reserves no source syntax. Preserve
+  the same safety rules and runtime behaviour at every analysis budget.
+
+## Boundaries for deferred work
+
+- Structural feature selection uses bootstrap-known input and builder
+  identity. Diagnose unknown names separately from disabled features.
+  Specify predicate syntax, nesting and configuration declarations before
+  activation. Skipping an inactive region needs reliable structural and
+  template boundaries even when its directives are unavailable. Ordinary
+  `$config` values and static `if` cannot prune declarations or imports.
+- Layout constraints preserve nominal identity. C field order alone cannot
+  define an ABI, and splitting fields into arrays requires separate design.
+  Keep test-root purpose separate from `$export`. Custom metadata is open.
+  The `project` schema stays closed.
+- The [generics plan](plans/generics-core-bindings-and-file-backed-js-wat-plan.md)
+  owns closed numeric capabilities, immediate concrete context for nested
+  calls and type-parametric bindings. Preserve real division, decimal scale
+  and declared failure boundaries. Avoid body-inferred bounds, arbitrary
+  result-based inference and conditional generic error signatures.
+- Moth-native MON should share lexical policy, constructor syntax and the
+  standalone codec. Keep traversal and escape decoding local to MON. The
+  integration covers schema derivation, checked anonymous values, explicit
+  encoding and decoding, `$mon` and static assets. Dynamic schemas, streaming,
+  binary formats, borrowed public views, graph identity, automatic migrations,
+  custom serialisation hooks, field transforms and byte-canonical output
+  need separate use cases.
+
 ## Possible additional constraints
 
 The delivered constraints foundation implements `$fast_math`, `$safe_math`

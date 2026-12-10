@@ -4,7 +4,7 @@
 
 Every selected module compiles into an immutable module artefact. Only a module with `@entry.moth` owns dormant root runtime, direct page fragments and an implicit `start`. An API facade may declare functions and constants but rejects top-level runtime statements, direct fragments and builder slots.
 
-The entry still has its built-in `Error!` contract. Checked numeric failure propagates to that contract, and compatible top-level postfix `!` is legal. Custom typed errors still need explicit recovery. A generated terminal handler closes the entry boundary, so an unhandled built-in failure does not become an implicit panic. See @../progress (Progress) for compiler support.
+The entry still has its built-in `Error!` contract. Checked numeric failure propagates to that contract, and compatible top-level postfix `!` is legal. Custom typed errors still need explicit recovery. At the entry boundary the host reports an unhandled built-in failure without an implicit panic.
 
 ### Entry eligibility and activation
 
@@ -67,8 +67,7 @@ file's default nor annotates ordinary assigned, returned or nested templates.
 Those values retain their enclosing const or runtime context.
 
 Runtime fragments use only the default body lane. A direct named `$in` is
-const-required and cannot carry `$runtime`. The former `~` and `#` fragment
-prefixes are invalid. See @../directives (Directives) for attachment,
+const-required and cannot carry `$runtime`. See @../directives (Directives) for attachment,
 stacking and diagnostics.
 
 Each direct fragment ends its physical line. A comment may follow it, but any
@@ -76,13 +75,18 @@ other code on that line, including a second fragment, a binding or a call, is
 rejected with guidance to move that code to the next line. Fragments on
 separate lines still join in source order.
 
-The builder preserves source order between static and runtime fragments. Static fragments remain in the document even when startup fails. Runtime fragments use generated slots, and the entry boundary fills those slots only after successful startup. Failure publishes none of that invocation's runtime fragments. This is not rewind: other side effects do not roll back.
+The builder keeps static and runtime fragments in source order. It publishes
+the runtime fragments together after successful startup. If startup fails,
+the static fragments remain and none of that invocation's runtime fragments
+appear. Other side effects still take effect.
 
-The generated terminal handler presents a generic safe release notice, not the application's `Error` message as HTML. Development presentation, including the three startup categories and invocation-local reporting, is owned by `docs/build-system-design.md` > `Development entry-error reports` and summarised at @../../developer-docs/compiler-design/html-assembly-and-output/#document-shell-and-fragments (HTML assembly).
+Release builds show a generic notice to avoid rendering the application's
+`Error` message as HTML. For development reports see
+@../../developer-docs/compiler-design/html-assembly-and-output/#document-shell-and-fragments (HTML assembly).
 
 ### Metadata-only and empty pages
 
-An entry with only direct const builder slot contributions still produces a complete document. A page containing only resource-bearing metadata also emits the resources it uses without non-empty executable HIR, an artificial fragment or generated runtime code.
+An entry with only direct const builder slot contributions still produces a complete document. A page containing only resource-bearing metadata also emits the resources it uses without a body fragment or runtime code.
 
 An empty `@entry.moth` produces the builder's ordinary default document for its route. The route exists because the entry file exists.
 

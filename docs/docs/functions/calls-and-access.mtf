@@ -95,15 +95,14 @@ Exported signatures stay closed and must discharge failure or declare a
 compatible error slot. See @#returns-and-multiple-values (Returns and multiple
 values) for the contract.
 
-### Deferred Channels execution
+### Calls and tasks
 
-Ordinary runtime calls can suspend transitively under the accepted @../async (Channels)
-model. They need no source suspension marker. Prefix `>>` on a direct call
-creates a child task rather than returning a result; its owning invocation
-joins on success or cancels and joins on failure. Child errors become
-implicit builtin failure at the owning invocation boundary. The existing
-explicit typed-error syntax remains unchanged. Required const evaluation
-cannot execute these runtime operations.
+Calling `worker(writer)` runs the function on the current task. The call can
+suspend even through another function. Writing `>> worker(writer)` starts a
+child task instead. The parent invocation joins its children before returning.
+On failure it cancels and joins them. A child error reaches the parent as
+an implicit built-in failure. See @../async (Channels). These operations
+require runtime execution.
 
 ### Never calls
 
@@ -215,7 +214,7 @@ A fresh rvalue can satisfy a mutable parameter without source `~`:
 
 Literals, templates, constructor calls, computed values and legal `copy`
 expressions are fresh. Writing `~` on them is invalid because `~` is place-only
-access syntax. See @../progress (Progress) for target support.
+access syntax.
 
 Binding mutability and call-site access are separate. See
 @../bindings/#mutable-bindings (Mutable bindings).

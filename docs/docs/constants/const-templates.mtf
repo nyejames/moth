@@ -32,9 +32,7 @@ It must fold even if an ordinary template expression in the same position would
 be runtime-dependent. Put `$runtime` on the preceding line to request a runtime
 body fragment. It takes no operand and attaches to exactly one direct entry
 fragment under the ordinary source-directive rules.
-The file's presence makes its directory entry-eligible, so metadata-only pages
-remain valid. The former `~` and `#` fragment prefixes have no compatibility
-aliases.
+The file makes its directory entry-eligible, so metadata-only pages remain valid.
 
 [codeblock, $code "moth":
     [$md:
@@ -46,13 +44,7 @@ An HTML entry expects `["[Char]"]`. To emit the completed heading above, write
 `["[..heading]"]`. A numeric insert inside a text body formats as text. An
 ordinary head item still contributes one element, so it must be a `Char`.
 
-The bare direct form in the entry file:
-
-- is valid only as top-level entry fragment syntax
-- must fully fold, reporting a constant-required diagnostic for runtime dependence
-- records its position relative to direct fragments annotated with `$runtime`
-- is handed to the project builder
-- never becomes HIR runtime code
+The builder keeps const and runtime fragments in source order. Only the runtime fragments execute at startup.
 
 ### Builder slot contributions
 
@@ -164,13 +156,7 @@ The maximum accepted configured value is `1_000_000`.
 The configured value must be a positive folded `I32`. Zero, negative values and
 values above `1_000_000` are rejected.
 
-The limit counts visited iterations, not source positions. A literal zero step
-is rejected by the loop header with `MOTH-SYNTAX-0029`. A step that folds to
-zero is rejected with `MOTH-SYNTAX-0022`
-(`invalid_template_structure.template_loop_step_is_zero`), even when the source
-is empty or the range would visit nothing. A const float range step that rounds
-back to the current counter is rejected with `MOTH-SYNTAX-0022`
-(`invalid_template_structure.template_loop_step_no_progress`).
+The limit counts visited iterations. A literal or folded zero step is invalid even when the loop would visit nothing. A floating-point range must also make progress after rounding.
 
 A const conditional loop folds to no-output only when its condition is
 compile-time `false`.

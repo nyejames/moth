@@ -137,7 +137,9 @@ Contributor routing for compiler and build handoffs lives in
 `docs/docs/directives/overview.mtf`. That file is not a public page import.
 The Template directives references above own template head syntax and the
 individual directives. `docs/docs/directives/directives.mtf` owns independent same-line source annotation stacking, unique directive names,
-`$doc`/`$todo` declaration or statement attachment and `$region`'s bare label operand and eligible direct targets.
+`$doc`/`$todo` declaration or statement attachment and the bare label on `$region name`.
+The directive applies to a standalone runtime scope, loop, statement conditional,
+statement match or `select`.
 `docs/docs/directives/constraints.mtf` owns `$fast_math`, `$safe_math` and
 `$infallible` placement, meanings, proof policy, trusted external evidence and
 the trap boundary. `docs/developer-docs/numeric-backend-contract/` owns the
@@ -145,10 +147,9 @@ ordinary and fast numeric operation contract consumed by backends. Exact named
 `project` and active-builder configuration fields plus the `$config` input contract stay in the
 project-structure references. Root file roles are fixed at `@mod.moth`,
 `@package.moth` and `@entry.moth`. A source annotation never selects an entry.
-Capability-checked runtime title mutation remains deferred.
+`$runtime` attaches to one direct entry body fragment. Capability-checked title mutation belongs to the `@core/io` contract.
 
 ### Constants and compile-time behaviour
-
 
 - `docs/docs/constants/constant-bindings.mtf`
 - `docs/docs/constants/constant-folding.mtf`
@@ -196,7 +197,7 @@ and body rules, with independent callable control targets and numeric inference.
 
 ### Channels
 
-`docs/docs/async/channels.mtf` owns the accepted Channels V1 contract for invocation-owned tasks, typed endpoints, guarded readiness selection, failure, cancellation, host IO and lifetimes. The short guide at `docs/docs/async/@entry.moth` introduces the syntax. Compiler and runtime delivery are pending.
+`docs/docs/async/channels.mtf` owns the Channels contract for invocation-owned tasks, typed endpoints, guarded readiness selection, failure, cancellation, host IO and lifetimes. The short guide at `docs/docs/async/@entry.moth` introduces the syntax.
 
 ### Project structure
 
@@ -242,8 +243,7 @@ topic navigation.
 
 ## Design scope
 
-The public Design Scope route forms the sole authority for accepted, open and
-excluded language boundaries:
+The public Design Scope route explains the principles and limits of the language.
 
 - `docs/docs/design-scope/design-principles.mtf`
 - `docs/docs/design-scope/deferred-and-outside-scope.mtf`
@@ -299,23 +299,13 @@ For MON work, read `language-overview/mon-syntax.mtf`, `functions/calls-and-acce
 `constants/constant-custom-values.mtf` and `custom-types/anonymous-custom-types.mtf` under `docs/docs/`
 together with the durable literal-data format authority `docs/docs/mon/mon-format.mtf`
 (and teaching `mon-format-basic.mtf`). Call routing, source type completion and literal-data validation keep distinct owners. Compile-time and runtime Custom Type values share nominal identity and completed field contracts. Moth MON source
-syntax allows ordinary expressions according to the receiving context; MON serialised
+syntax allows ordinary expressions according to the receiving context. MON serialised
 data is self-contained literal data only, and a MON reader never evaluates Moth
-expressions, including foldable ones. The literal-data format and implemented
-Rust API/ownership contract are available at `moth_mon`, also deliberately
-re-exported as `moth::mon` from `src/lib.rs` with the same API and Rust types.
-The standalone owner is `crates/moth-mon/`. The service is executable from
-another Rust crate and returns owned values, but compiled Moth programs have no
-runtime codec support. Its exact public operations and types are documented in
-the standalone crate. `crates/moth-lexical/` owns shared identifier, reserved-word
+expressions, including foldable ones. The standalone Rust codec in `crates/moth-mon/` returns owned values. Its public API is available through `moth_mon` and the identical `moth::mon` re-export.
+`crates/moth-lexical/` owns shared identifier, reserved-word
 and numeric-text facts without compiler tokens, type lookup or arithmetic.
 Compiler source-category case rules do not constrain MON field names.
 Source call-argument and declaration parsers remain compiler-local. The real-source
 suite at `src/compiler_tests/mon_syntax_parity/` checks the common notation under
 equivalent exact receiving types.
-The accepted format uses square brackets for literal sequences and maps.
-The Alpha source parser and the standalone codec still require a coordinated
-cutover, including empty maps, unified Custom Type schemas and common/payload defaults. Unicode escapes
-beyond the existing five and contextual `::Variant` source construction have
-separate parity gaps. Moth-native `$mon`, schema extraction and the static
-asset builder remain planned work.
+MON uses brackets for sequences and maps. The prepared schema supplies common and payload defaults. Text fields, defaults and keys use quoted text for `["[Char]"]`, regardless of how a Moth program constructed the value.

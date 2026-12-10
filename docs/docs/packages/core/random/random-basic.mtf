@@ -19,4 +19,4 @@ Bind the functions you need with a direct-selection clause.
 - `random_int(min, max)` returns an `I32` from `min` to `max` inclusive
 
 If `min` exceeds `max` in `random_int`, the bounds swap.
-For the full function contract, backend behaviour and deferred surfaces, see @./ (Core random advanced).
+For the full function contract, see @./ (Core random advanced).

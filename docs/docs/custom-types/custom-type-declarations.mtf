@@ -22,10 +22,6 @@ A variant can add fields that exist only while that variant is selected.
 has `url` and `retries`. Only a failed request has `reason` and `code`.
 The colon separates common fields from variants.
 
-These pages describe accepted design awaiting the coordinated compiler
-cutover. See @../progress (Progress) for the source forms and backend
-capabilities available today.
-
 ### Declaration forms
 
 Parentheses enclose declared members. Without a colon, every member is a
@@ -101,8 +97,7 @@ A callback field declares a head-only braced signature:
 ]
 
 Declared callback slots may appear in common fields, variant payloads and
-declaration-owned anonymous types. Callback execution remains part of the
-separate @../closures/ (closure implementation).
+declaration-owned anonymous types. See @../closures/ (Closures).
 
 Field access follows the containing place. Ordinary fields use
 `name Type` or `name Type = default`, with no per-field mutability

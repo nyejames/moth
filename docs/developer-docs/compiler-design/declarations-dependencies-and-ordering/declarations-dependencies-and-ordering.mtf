@@ -69,6 +69,15 @@ A dependency-bound declaration is never a node in the consumer's local declarati
     ]
 ]
 
+## Source directives
+
+A contiguous run of source directives belongs to one following declaration or
+statement. Retain each directive and its span at the target. For example,
+`$export` controls visibility while `$doc` carries documentation. At the
+entry root, `$runtime` selects a direct body fragment for runtime evaluation.
+A bare fragment must fold. Resolving attachment here keeps later consumers
+from having to infer intent from line breaks.
+
 ## Binding retained dependencies
 
 `PreparedHeaderSyntax` exists **before** providers compile. Dependency shells wait with their source locations intact.
@@ -137,13 +146,6 @@ Final prose and rendering of diagnostics wait for the diagnostics article. Here 
 **Benefit:** source locations, identities and graph scheduling stay aligned. Parallel workers can prepare shells early and bind later.
 
 **Cost:** prepared syntax carries more metadata across the build boundary.
-
-## Roadmap and current status
-
-- **Accepted design:** `PreparedHeaderSyntax`, `BoundModuleHeaders` and distinct relationship classes. The parameterless source directive `$runtime` on the preceding line selects one direct entry body fragment for runtime evaluation.
-- **Current implementation:** header and dependency progress rows.
-- **Delivered:** `$config`, `$export`, `$doc` and `$todo` source modifiers attach through one contiguous directive run to their eligible targets, with retained input, visibility and declaration documentation facts. Bare direct entry templates are const-required. The current Alpha still uses the `~` prefix for runtime fragments rather than the accepted `$runtime` directive. Use the progress matrix for current support.
-- **Deferred or outside scope:** this page does not teach body type checking.
 
 ## Compiler references
 

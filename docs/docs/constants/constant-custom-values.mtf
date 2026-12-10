@@ -13,9 +13,7 @@ aggregate family.
 ]
 
 `defaults` retains the named `Defaults` identity. Anonymous constants
-likewise retain their hidden nominal identity. The accepted unification and
-whole-value materialisation described here await the Custom Types cutover.
-See @../progress (Progress) for current support.
+likewise retain their hidden nominal identity.
 
 ### Compile-time construction
 

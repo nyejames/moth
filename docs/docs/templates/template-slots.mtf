@@ -32,9 +32,9 @@ Use `..` when building a collection. Applying it directly to a slot argument
 is an error. If the path comes in two pieces, first build one path.
 
 [codeblock, $code "moth":
-    base = "images/"
-    file = "logo.svg"
-    logo = [..base, ..file]
+    base #= "images/"
+    file #= "logo.svg"
+    logo #= [..base, ..file]
 
     [img, logo:Alt]
     [img, [..base, ..file]:Alt]

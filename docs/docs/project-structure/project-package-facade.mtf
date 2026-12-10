@@ -24,17 +24,12 @@ Support roots and the project package facade reject root runtime and page fragme
 
 ### Project package assembly
 
-The compiler produces one immutable module artefact with optional normal and support interfaces. `ProjectPackageAssembly` is a separate link plan over:
+The package exposes the support facade and its selected descendant APIs.
+Each public name keeps its route relative to that facade. Reachable functions
+and their runtime requirements must be valid for the selected target.
 
-- the selected support interface
-- selected descendant public interfaces
-- reachable generated functions
-- package runtime requirements permitted by the target
-
-Package assembly records each public binding beneath its facade-relative route.
-It never recompiles or mutates the facade. To consume the project as an exact
-source dependency, install its source in a package library. A package assembly
-alone does not install anything.
+To consume the project as an exact source dependency, install its source
+in a package library. Building the package alone doesn't install it.
 
 Without a project-root `@package.moth`, the project has no external package interface to assemble, even when it has `@mod.moth`.
 
@@ -42,21 +37,20 @@ The facade package identity comes from the `project` value's `name` field.
 
 ### External package eligibility
 
-The build system rejects any declaration whose public semantic facts or reachable executable implementation directly or transitively depend on private `@project`. This includes an exported function that calls a private project-dependent helper.
-
-The validator does not treat implementation-only dependence as a reusable package specialisation mechanism.
+A public declaration can't depend on private `@project` values, even
+indirectly. This includes an exported function that calls a private helper
+which reads project settings.
 
 ### Registered package surfaces
 
 Every registered Moth-source package publishes its external API through a directly contained `@package.moth`. A `@mod.moth` alone never satisfies registration, though it may still own a separate internal normal-position scope. The external project package follows the same facade rule. Binding-backed packages have no source facade.
 
-For example, `packages/core/html/@package.moth`, `packages/core/css/@package.moth` and `packages/builder/web/site/@package.moth` publish their package surfaces. A compiler-shipped set that has lost a required facade is damaged and reports an infrastructure failure. A malformed third-party registered package reports a structure diagnostic naming `@package.moth`. A registered source package's public routes sit beneath its registered package path and never create another package root.
+For example, `packages/core/html/@package.moth`, `packages/core/css/@package.moth` and `packages/builder/web/site/@package.moth` publish their package surfaces. A missing required facade in a bundled package indicates a damaged installation. For a third-party package, Moth reports a structure error naming `@package.moth`. A registered source package's public routes sit beneath its registered package path and never create another package root.
 
 Importing a package never activates its entry. A builder that registers a source package publishes that package's declared API surface, not a project facade.
 
 ### Dependency package facades
 
-A dependency package exposes its facade and immutable artefacts to consumers.
 An exact source build exposes its facade-root names and public routes beneath
 the direct dependency's source-visible root. Consumers never see the package's
 private `@project` or its transitive roots. See

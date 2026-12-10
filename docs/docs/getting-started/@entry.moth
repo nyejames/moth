@@ -18,12 +18,9 @@
 [sidebar]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
-    # Getting Started with moth
+    # Getting started with Moth
 
-    `moth` compiles and tools Moth projects.
-    You use it from the command line to create projects, check them, build them and run the hot-reloading dev server.
-
-    This page describes the current CLI. The language guides teach the accepted final syntax, whose compiler cutover is pending. Use the @../progress (progress matrix) to check current language and backend support.
+    Use `moth` to create a project, check its source, build it and run the hot-reloading dev server.
 
     If you are running the compiler from the repository instead of an installed `moth` binary, use `cargo run --` before the same commands:
 
@@ -60,7 +57,7 @@ listed = sync_navigation(sidebar_id)!
 
         [data:
             [$md:`check .`]
-            [: Runs project discovery, frontend compilation, type checking, HIR lowering and borrow validation without writing build artefacts.]
+            [: Checks the project for errors without writing build artefacts.]
             [$md: Add `--terse` for compact one-line diagnostics.]
         ]
 
@@ -325,14 +322,9 @@ listed = sync_navigation(sidebar_id)!
         moth check . --terse
     ]
 
-    Current Alpha terse diagnostics have a compact shape:
-
     [codeblock, $code "bash":
         E|type|@entry.moth|4:12|Expected Bool, found I32|help=Use a Bool expression here.
-        W|identifier_naming_convention|button.moth|1:1|Dependency alias case mismatch
     ]
-
-    The naming warning above reflects the current compiler. The accepted syntax makes category naming a hard diagnostic after the declaration or imported symbol has been classified. Ordinary constants use `snake_case`, including top-level constants. See @../language-overview/#comments-and-naming (Comments and naming).
 ]
 
 [section, $md:
@@ -431,7 +423,7 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     ## Warnings
 
-    Warnings identify source that can compile but deserves attention, such as malformed HTML or CSS template content. The current Alpha also warns about some naming mismatches. The accepted naming rules reject those mismatches after the syntax cutover. Use `moth check .` to review current diagnostics without writing build output.
+    Warnings flag code that can compile but deserves attention, such as malformed HTML or CSS template content. Use `moth check .` to review diagnostics without writing build output.
 ]
 
 [section:

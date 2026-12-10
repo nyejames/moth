@@ -71,7 +71,7 @@ The optional `project #= (...)` constant accepts these named fields:
     [td:
         [: `template_const_loop_iteration_limit`]
         [: `I32`]
-        [: The existing compiler-owned default]
+        [: The compiler default]
         [: No]
     ]
 
@@ -114,8 +114,6 @@ An omitted `name` defaults to the selected directory name, which must already be
 
 Declare each direct external dependency in `@config.moth` with `@name::ObVer` and an optional `as` alias. The qualifier takes a typed exact build identifier, not a string expression, setting or version range. By default, Moth looks in `packages/` under the selected project root. An unused default directory can be absent.
 
-This example uses the accepted target collection syntax:
-
 [codeblock, $code "moth":
     @renderer::2027.2.0-debug as graphics
 
@@ -130,20 +128,18 @@ The request `2027.2.0-debug` normalises to `2027.2-debug`. Moth looks for `rende
 
 An explicit collection replaces the default. Each library must stay within the project root, even after resolving symlinks. Absolute paths, `..`, the project root itself and overlaps with another library or an owned output location aren't allowed. The ordinary project source index excludes library subtrees. Their files don't become ordinary source imports or file values.
 
-V1 requires permission to list the immediate parent of each found entry whose
+Moth requires permission to list the immediate parent of each found entry whose
 stored spelling Moth checks. This includes package and build directory names
 and required root filenames, even on case-insensitive filesystems. Search-only
 access isn't enough. Moth verifies the requested names without discovering
 sibling packages or versions.
 
-Use a typed empty collection to disable external package lookup. In accepted target syntax:
+Use a typed empty collection to disable external package lookup.
 
 [codeblock, $code "moth":
     no_libraries #[[Char]] = []
     project #= (package_libraries = no_libraries)
 ]
-
-The current Alpha spells these two collection bindings `libraries #{String} = {"vendor", "private/dependencies"}` and `no_libraries #{String} = {}`. The rest of each example stays the same.
 
 With no libraries, Moth reports an error at each exact dependency declaration without probing candidate paths or falling back to the default. Moth has no global dependency library and doesn't discover, download or choose builds for you.
 

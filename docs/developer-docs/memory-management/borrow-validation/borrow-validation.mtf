@@ -147,7 +147,7 @@ baseline keeps that capability conservative until canonical semantics adopt the 
 
 ## The last-use contract
 
-These points are locked accepted design and are independent of the solver used to derive them.
+Every solver must preserve these requirements.
 
 1. Last-use analysis produces path-sensitive future-use and last-use classifications for the stable downstream handoff and is central to memory precision.
 2. Alias activity is path-sensitive and non-lexical for shared aliases and exclusive aliases with reachable holder uses; the reference baseline remains conservative for an issued but never-used exclusive capability while elision is experimental.
@@ -230,13 +230,11 @@ An optional transfer candidate is valid only with the relevant path-sensitive pr
 
 Inferred transfer is optional. When safe transfer isn't proven on every relevant path, the operation remains a borrow. Failure to prove an ownership optimisation must not make an otherwise valid source program invalid.
 
-Transfer proof failure isn't a source diagnostic. Path-dependent optional transfer always backs off to borrowing in the accepted design.
-
 ## No ordinary mandatory-consuming operation
 
-Current source syntax has no mandatory-consuming ordinary-value operation. There is no move keyword, consuming parameter spelling or owned signature variant.
+Ordinary function calls have no move keyword, consuming parameter spelling or owned signature variant.
 
-A user-facing use-after-consumption diagnostic is reserved for a future accepted mandatory-consuming surface. It isn't valid for ordinary optional transfer.
+An optional transfer can never cause a use-after-consumption diagnostic. A successful channel send commits a mandatory transfer. A failed send or losing `select` arm preserves the graph, including when a wrapper sends a parameter.
 
 Internal inconsistent-analysis or impossible metadata uses `InfrastructureFailure`.
 
@@ -281,11 +279,7 @@ The read-only side-table handoff carries every fact listed under `Stable downstr
 
 These facts are read-only outputs keyed by HIR identity. They don't become a second semantic IR and must not mutate HIR. A solver may use additional internal state or tooling statistics, but consumers depend on the semantic facts rather than that storage.
 
-### Current scaffolding debt
-
-The alpha side table may emit advisory `DropIfOwned` drop candidates. `DropIfOwned` names the current Wasm scaffolding instruction and its migration debt only. These candidates aren't stable handoff facts, lifetime topology, exact release permission or final cleanup decisions.
-
-The permanent conceptual conditional operation is `discharge_if_owned`. The memory planner owns final transfer, discharge, destroy and bulk-reclaim plans.
+The memory planner owns final transfer, discharge, destruction and bulk reclamation. An advisory drop candidate alone cannot authorise `discharge_if_owned`.
 
 ## Callback captures and results
 
@@ -344,10 +338,6 @@ Boracle is a permanent reference solver and experiment facility. It may improve 
 
 Missing optional transfer proof falls back to borrowing. Missing mandatory topology proof remains a topology diagnostic rather than a physical-strategy fallback.
 
-## Live implementation status
-
-The source, verified implementation inventory, known alpha precision limits, performance evidence and ongoing work are maintained in `docs/roadmap/plans/production-borrow-checker.md`. The stable contract above governs any replacement algorithm. This reference does not duplicate the changing implementation description.
-
 ## Diagnostics
 
 - Access conflicts remain user-facing typed `DiagnosticDraft` values.
@@ -397,15 +387,14 @@ The source, verified implementation inventory, known alpha precision limits, per
 - @https://github.com/nyejames/moth/blob/main/docs/compiler-design-overview.md (Compiler HIR generation): validated HIR input
 - @https://github.com/nyejames/moth/blob/main/docs/compiler-design-overview.md (Compiler borrow validation): module ownership and exported call effects
 
-## Deferred Channels integration
+## Channels integration
 
-The accepted source contract at `docs/docs/async/channels.mtf` requires
+The source contract at `docs/docs/async/channels.mtf` requires
 outcome-sensitive mandatory transfer at successful send, preservation on
 failure and losing selection arms, validated task arguments, suspension-live
-loans and explicit logical endpoint releases. The production foundation and
-Channels implementation must extend the shared borrow facts and Boracle
-input, preserving the separate topology owner. Suspension alone is not an
-alias conflict, but a conflicting access by another reachable task is never
-legal. No channel-specific checker, runtime GC proof or optional transfer
+loans and explicit logical endpoint releases. These obligations appear in the
+shared borrow facts and Boracle input. Lifetime topology retains its separate
+owner. Suspension alone permits a loan to remain live. Conflicting access by
+another reachable task is illegal. No channel-specific checker, runtime GC proof or optional transfer
 heuristic can establish this mandatory legality. Required const bodies keep
 their separate interpreter access contract.

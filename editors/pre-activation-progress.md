@@ -341,15 +341,25 @@ The four macOS arm64 lanes passed in the local validation clone at `b62945e06283
 
 ## Activation handoff
 
-Preparation targets the exact [syntax authority `feb4779b83abfac2173f4e7b453bd47e2590f3d0`](https://github.com/nyejames/moth/tree/feb4779b83abfac2173f4e7b453bd47e2590f3d0). Once the migration lands, rebase only with approval, read the delivered references and run differential fixtures before extending ordinary grammar coverage.
+After the migration lands, rebase only with approval. At [M1](roadmap.md#m1---activate-and-de-risk-the-architecture), compare editor trees and captures with the source and codec fixtures from [syntax migration phase 4G](../docs/roadmap/plans/moth-new-syntax-implementation-plan.md#4g-convert-the-corpus-by-semantic-intent). Use the delivered references for expected syntax. Keep compiler validation and execution support separate from editor recognition.
 
-| Witness to reconcile | Authority and future gate |
+- **4A and 4C.** Check braced callable heads, contextual `{names: body}` closures, `TRAIT = { ... }`, external control headers, `through` ranges and line-initial arms. Use the malformed cases below to test recovery. Reject `=>` as a closure or arm delimiter.
+- **4B and 4D.** Check the shared Moth and MON reservations for `case`, `into`, `select` and `through`. Allow ordinary names `String`, `async`, `checked` and `yield`. Recheck MON records, bracket sequences, maps and quoted text against the codec.
+- **4E and 4F.** Compare an ordinary `[name]` with a body child, `[..name]` with a slot argument and `[card:]` with an ordinary empty body. Check formatter and directive boundaries, including preceding-line `$runtime` and `$region name`. Distinguish ordered `if` arms from `select` offers.
+
+### Preparation witnesses
+
+Preparation targeted the exact [syntax authority `feb4779b83abfac2173f4e7b453bd47e2590f3d0`](https://github.com/nyejames/moth/tree/feb4779b83abfac2173f4e7b453bd47e2590f3d0). The table preserves that revision's observations, syntax and phase numbers. Use the mapping above when replaying these cases.
+
+| Original witness | Pinned authority and original gate |
 |---|---|
 | `label = if ready then 1 +` followed by `2 else 0` on a new code line | [Value-producing `if`](https://github.com/nyejames/moth/blob/feb4779b83abfac2173f4e7b453bd47e2590f3d0/docs/docs/branching/value-producing-if.mtf) and migration 4B.1. Test logical line boundaries, exact arm colons at the owning depth and receiver exclusions together. Ordinary arithmetic continuation does not settle inline producer layout. |
 | Invalid `case {}`, `_ {}` and stray `else { … }` or `{ … }` can recover as an outer region or close an inner function early. Else-only match, two same-line `case` arms and `+ -- pending` before a later arm have recovery differences. Malformed `-> Error!, I32 {}` can expose a suffix region. | [Surface syntax S2, S7–S9](https://github.com/nyejames/moth/blob/feb4779b83abfac2173f4e7b453bd47e2590f3d0/docs/moth-surface-syntax-design.md) and migration 4A–4B and 4E. Compare the violated syntax, surviving enclosing construct and following statement. A tolerant CST does not indicate compiler acceptance. |
 | `$doc "First" "Extra"` reports an internal error but can still expose a `target`. `$css` is balanced in the pinned compiler but the editor proves live interpolation and inline declarations. By lead decision, `$supplied` and `$fresh` inherit MTF Markdown unless they have their own formatter. | [Source directives](https://github.com/nyejames/moth/blob/feb4779b83abfac2173f4e7b453bd47e2590f3d0/docs/docs/directives/directives.mtf), [formatters](https://github.com/nyejames/moth/blob/feb4779b83abfac2173f4e7b453bd47e2590f3d0/docs/docs/template-directives/formatters.mtf), unified bracket B16/B25/B34 and migration 4A/4C and Phase 6. Reconcile authored mode selection with actual tokenizer and directive registry; keep compiler validation separate from presentation. |
 | `case` and `into` are reserved at cutover; `async`, `checked` and `yield` are ordinary destination names. MON braces, record/map entry layout, nominal and choice adjacency and literal-only validity still need compiler/codec parity. | [Syntax migration](https://github.com/nyejames/moth/blob/feb4779b83abfac2173f4e7b453bd47e2590f3d0/docs/roadmap/plans/moth-new-syntax-implementation-plan.md), S9 and 4B.4/4D. Use the MON differential table above and the delivered `moth-lexical` inventory. Keep schema, widths, duplicates and qualifier resolution with the codec. |
 | Closure signatures and `=>`, channel `<<`/`>>` and expressionless readiness arms are not implemented by the editor grammar. Named regions have syntax only. | [Closures](https://github.com/nyejames/moth/blob/feb4779b83abfac2173f4e7b453bd47e2590f3d0/docs/docs/closures/closures.mtf), [Channels V1](https://github.com/nyejames/moth/blob/feb4779b83abfac2173f4e7b453bd47e2590f3d0/docs/docs/async/channels.mtf) and migration 4E. Follow their own deliveries, not a speculative editor dialect. |
+
+### Remaining activation gates
 
 Review the [role coverage](highlighting.md#pre-activation-coverage) and actual host gates before marking M1–M4 or M6 complete. The [roadmap status](roadmap.md) separates preparation-complete, activation-ready, integrated merge-ready and release-qualified. Remaining activation gates and accepted limitations:
 

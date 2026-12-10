@@ -1,6 +1,4 @@
-Moth template files are intentionally small. These are the confirmed restrictions and deferred surfaces.
-
-### Confirmed restrictions
+### What a template file can contain
 
 - **Implicit const-required evaluation**: the entire `.mtf` body must fold at compile time. There is no runtime path.
 - **No normal top-level declarations**: a `.mtf` file does not contain authored dependency clauses, functions, Custom Types, type aliases or trait declarations. Text that looks like a declaration is template body content, not a compiled declaration.

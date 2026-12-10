@@ -13,11 +13,7 @@ can all produce the same value.
 ]
 
 All three ways of writing `"Hi"` work with the same parameters, return types,
-fields, generic collection operations, casts and IO calls. The compiler can
-specialise text storage and use the host's `StringContent` representation at
-an external boundary. This preserves the element type and access rules.
-
-For current compiler and backend support see @../progress (Progress matrix).
+fields, generic collection operations, casts and IO calls.
 
 ### Quoted text
 

@@ -16,17 +16,14 @@ declaration becomes owned by that region only when it uses `into request`.
 The directive takes one bare `snake_case` name. An ordinary declaration inside
 the body keeps normal inferred lifetime behaviour.
 
-The annotation can also target a loop, conditional or match used as a
-statement. Each selected body gets its own region. A loop creates a fresh
-activation for each entered iteration and closes it before advancing. Headers
+The annotation can also target a loop, statement `if` or `select`. Each
+selected body gets its own region. A loop creates a fresh region for each
+entered iteration and closes it before advancing. Headers
 run before region entry, and their values and captures keep ordinary ownership.
 The annotation never places them into a region implicitly.
 
-Every declared-region-owned value stays with the declared region until it exits. Last-use
-analysis still checks access, but it never releases one declared-region-owned allocation early.
-The declared region reclaims its contents together in one bulk cleanup. Declared-region-owned
-storage carries no REC counter because the declared region never releases one child on
-its own.
+The region reclaims all its storage together at exit. Last-use analysis
+still checks access inside the region.
 
 A declared region also provides Moth's only source mechanism for direct reference cycles.
 Every member of a cycle must belong to the same declared region. Inferred regions never
@@ -48,4 +45,3 @@ region. A conditional, repeated or callable boundary strictly between the
 declaration and destination body prevents that placement, even when an `if`
 condition is known to be `true`. See @#declared-regions (Declared regions) for
 eligible targets, placement and escape rules.
-

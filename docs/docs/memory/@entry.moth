@@ -27,14 +27,10 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Memory and lifetimes
 
-    Moth shares existing values by default, requires explicit copies and infers
-    safe cleanup transfers. Unlike Rust, it exposes no reference types,
-    lifetime parameters or move syntax. Unlike a conventional garbage-collected
-    language, its accepted design proves memory safety statically: alias and
-    lifetime-topology validation are mandatory on every backend, and backends
-    with full memory control produce release builds with no tracing collector.
-
-    These pages explain source behaviour. The @../../developer-docs/memory-management (memory model) defines borrow validation and backend lowering.
+    Moth shares existing values by default. Use `copy` to make an independent
+    value and `~` to request exclusive access. Moth checks how long each
+    reference can live and reclaims storage automatically. When several
+    values should share one lifetime, use `$region` to name it.
 ]
 
 [section:

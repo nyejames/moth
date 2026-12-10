@@ -97,9 +97,8 @@ for Markdown or [$html:<code>$doc &#91;: ...&#93;</code>] for ordinary template 
 
 `$todo value` annotates a declaration or a complete executable statement,
 including a branch, loop or return. It also requires a compile-time `["[Char]"]`
-operand. It is validated and discarded for now, without a runtime effect,
-builder output or automatic diagnostic. A future consumer can add a use without
-changing its source syntax.
+operand. Moth checks it without emitting a diagnostic for the note itself.
+It produces no page content or runtime work.
 
 `$doc` and `$todo` are source directives, not template-head directives.
 `$note` is the template-only comment directive and works only as a child of a
@@ -146,7 +145,7 @@ This directive changes evaluation placement, not mutability or access.
 
 `$region name` declares a named lifetime for each directly owned executable
 body of the following standalone runtime plain scope, loop, statement
-conditional/match or readiness selection. It takes exactly one bare
+conditional, match or `select`. It takes exactly one bare
 `snake_case` identifier, not a constant expression. The identifier introduces
 the label rather than looking up a value. `_`, quoted strings, calls, named
 operands and extra operands are
@@ -160,7 +159,7 @@ invalid. The ordinary word `region` remains an identifier.
     }
 ]
 
-Each entered iteration has a fresh region. A conditional or match enters only
+Each entered iteration has a fresh region. A conditional, match or `select` enters only
 its selected body's region. Headers run before entry, and membership requires
 explicit `into name`. The directive cannot attach directly to a function,
 closure, catch, value-producing control, individual `case` or `else`, type, trait or
@@ -246,9 +245,3 @@ Module roles come from `@mod.moth`, `@package.moth` and `@entry.moth`
 filenames. Project and builder settings are anonymous custom values in
 `@config.moth`, a reserved build-only filename with no module role. Source
 files and builders cannot register directives or use them as macros.
-
-### Compiler references
-
-- @https://github.com/nyejames/moth/blob/main/src/compiler_frontend/style_directives/specs.rs (Directive specification)
-- @https://github.com/nyejames/moth/blob/main/src/compiler_frontend/headers/file_parser.rs (Top-level attachment)
-- @https://github.com/nyejames/moth/blob/main/src/compiler_frontend/ast/statements/body_dispatch.rs (Statement attachment)

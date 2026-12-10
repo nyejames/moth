@@ -37,10 +37,6 @@ listed = sync_navigation(sidebar_id)!
     belong to every value, while an optional variant section describes
     alternatives with their own payloads. Named and anonymous types share
     the same construction, access and copy rules.
-
-    These pages show the accepted design and final grammar. The coordinated
-    compiler cutover is pending. See @../progress (Progress) for current
-    implementation and backend support.
 ]
 
 [section:

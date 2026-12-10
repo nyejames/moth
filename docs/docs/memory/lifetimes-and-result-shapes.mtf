@@ -1,26 +1,10 @@
-### Accepted mandatory topology, deferred validation
+### One owner for each allocation
 
-The accepted runtime language contract requires mandatory, backend-independent
-lifetime-region and escape validation. Required const execution instead owns bounded temporary storage and checks actual accesses under the generational contract in @#reference-semantics (Reference semantics). That validation remains deferred in the
-current compiler. Once implemented, it will prove every retained reference
-legal under one lifetime owner, and GC won't bypass it.
-
-After that proof succeeds, the compiler selects a physical strategy for each
-allocation: stack placement, cleanup at a proven final use, an inferred region,
-bulk release with a declared region, selective Retained Edge Counting or a
-garbage-collected representation. REC may handle a runtime-dependent number of
-persistent stored edges that disappear independently when a region would retain
-storage materially beyond its useful lifetime. Strategy selection changes memory
-quality, never program behaviour and never which programs are valid. When no
-narrower strategy applies, storage remains under its owning region until that
-region ends.
-
-Backends that advertise full memory control lower release builds with no tracing
-collector. That is a property of the backend, not a mode you select in source or
-project config.
-
-The rules below define the accepted end state rather than current compiler
-enforcement. Use the progress matrix for implementation status.
+Every runtime allocation has one lifetime owner. A stored reference is
+valid only if its target lives at least as long as the value holding it.
+Every target checks this rule, even when it uses garbage collection.
+Compile-time code uses bounded temporary storage and checks each access
+as it runs. See @#reference-semantics (Reference semantics).
 
 ### One semantic lifetime owner
 
@@ -91,7 +75,7 @@ An alias result reuses an existing root or projection. Shared bindings, field ac
 
 Interior projections remain rooted in their containing allocation family. Returning, storing or escaping a projection retains that family. A projection doesn't silently become an independent allocation or independent copy.
 
-Interior projection detachment means moving a projected field out of its containing allocation family. It remains deferred until field-sensitive splitting has established separate ownership. This restriction does not prohibit a container-detached result from `remove`, which kills a collection-retained edge and returns the already-stored value under ordinary lifetime rules.
+You cannot move a field out of its containing allocation. Use `copy` for an independent value. A collection can still return a stored element through `remove` because removal ends the collection's reference to that element.
 
 ### Result binding versus allocation identity
 
@@ -123,30 +107,24 @@ Maps own their entry structure while keys and values follow the same shared/copy
 
 ### Return and multi-return aliasing
 
-Function lifetime summaries cover fresh result roots, parameter aliases, projection aliases, detached stored results, result-to-result aliases, independent result graphs, retained-parameter constraints, persistent-retention effects, retention cardinality, whole-domain kills, outcome-sensitive success and error effects and required outlives relationships.
-
-Multiple return values may alias one allocation when they remain under one caller lifetime owner. A caller may place a fresh result root directly into a destination region only when every retained edge in the result is legal for that destination.
-
-Current multi-return analysis may conservatively treat each projected result as
-aliasing any parameter root returned by the function. It may reject a mutation
-that more precise per-result analysis could prove independent.
+Multiple results can share one allocation under one caller lifetime owner.
+If a projected result may refer to a parameter, keep that parameter available
+until the result's last use. Placing a fresh result in a region is safe only
+if all references it retains are valid for that region.
 
 ### Cycles
 
-Cross-region cycles are invalid. Every strongly connected allocation graph must belong to one lifetime region. A declared region is the only source mechanism for building a direct cycle: the compiler never invents a cyclic region on your behalf. `copy` preserves internal alias topology, but copying a cycle into an ordinary inferred region remains invalid. Direct source construction of cyclic graphs is deferred with the rest of declared-region implementation.
+Every member of a cycle must belong to the same declared region. Moth never infers a cyclic region. `copy` preserves internal sharing, so a copied cycle also needs one declared region.
 
 ### Builder-owned lifetimes
 
-Page, mount, request, frame and arena roots are accepted future inputs to lifetime topology. They
-obey the same retained-edge rule as source regions when a builder-owned consumer retains Moth
-values. Builders supply lifecycle roots but cannot change source legality. Future observation and
-event lifecycles need a separate accepted contract before they become memory-planning inputs.
+When a builder retains a Moth value, it supplies the lifetime of the consumer, such as a page, request or frame. The same lifetime rules apply.
 
 ### External boundaries
 
 External bindings use closed semantic boundary profiles. They don't expose arbitrary user-defined lifetime graphs.
 
-WIT value-only V1 imports lower shared reads into independent component values and lift results into independent Moth result graphs. No Moth alias, lifetime owner or destruction responsibility crosses the component boundary.
+WIT value-only imports receive independent values and return independent results. No Moth alias, lifetime owner or cleanup obligation crosses the component boundary.
 
 Restricted host-binding profiles let ordinary Moth values cross by value, while host code may not retain references into ordinary Moth storage and opaque handles represent foreign identities rather than Moth reference types.
 

@@ -3,7 +3,7 @@
 @docs_styles navbar, section, language_theme_head, doc_level, doc_pager, sidebar, sync_navigation, sidebar_id
 
 [$in title:Browser behaviour]
-[$in description:Separate static HTML from runtime DOM operations and future typed event delivery.]
+[$in description:Separate static HTML from runtime DOM operations and typed event delivery.]
 [$in head:[language_theme_head]]
 
 [navbar]
@@ -13,14 +13,10 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Browser behaviour
 
-    Static components describe the page. Ordinary runtime functions
-    interact with the live browser. Moth's intended DOM and Events
-    packages make that separation explicit, while keeping application
-    logic in Moth rather than handwritten JavaScript.
+    A component describes what to display. A runtime call changes the live
+    document. Keeping the two separate lets you reuse the same markup on a
+    static page and on a page that responds to input.
 
-    The synchronous `@builder/web/dom` package and the later event-to-Channel
-    bridge are future design. See the @../../progress (progress matrix)
-    for current capabilities.
 ]
 
 [section:

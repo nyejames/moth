@@ -10,10 +10,6 @@ Declared-region identity is semantic lifetime metadata. It is not a value, type,
 
 **Moth is reference-semantic by default, copy-explicit and move-inferred. It omits explicit reference types and lifetime syntax, not references themselves.**
 
-## Status
-
-Accepted end-state design with implementation deferred. This page is the canonical semantic authority for `$region name` / `into name`. Implementation sequencing, prerequisites and deferred optimisation investigations live in `docs/roadmap/roadmap.md`. Current implementation support lives in the progress matrix.
-
 ## Relationship to the general memory model
 
 Declared regions extend, rather than replace, Moth's existing memory model:
@@ -21,7 +17,7 @@ Declared regions extend, rather than replace, Moth's existing memory model:
 - Existing values use shared read-only access by default.
 - Independent duplication uses explicit `copy`.
 - Mutation requires explicit exclusive access.
-- Ownership transfer is compiler-inferred and optional.
+- Ordinary ownership transfer is compiler-inferred and optional. A committed channel send requires transfer.
 - Borrow validation is mandatory and backend-independent.
 - Lifetime-region and escape validation is mandatory and backend-independent.
 - HIR remains the backend-facing semantic IR.
@@ -68,8 +64,6 @@ The one semantic region responsible for keeping an allocation alive and eventual
 
 ## Hard count-free bulk lifetimes
 
-These rules are locked accepted design.
-
 1. A declared region is one hard semantic lifetime and one bulk cleanup domain.
 2. Direct source-created reference cycles are legal only inside one declared region.
 3. Inferred-region analysis never invents a cyclic region.
@@ -115,7 +109,7 @@ A declared region is the only source mechanism for direct retained-edge cycles i
 
 Cycles inside one declared region are safe without a cycle collector because the declared region's bulk exit reclaims every member together, regardless of the edges between them. Cross-region cycles remain invalid, and the compiler never invents a cyclic inferred region to accept one.
 
-Direct source construction of cyclic graphs remains deferred with the rest of declared-region implementation.
+Use scalar IDs, indexes or keys to model cycles in source data.
 
 ## Region directive and body ownership
 
@@ -570,8 +564,7 @@ Deferred work includes:
 - direct reference-cycle construction inside one declared region
 - field-sensitive region splitting
 - physical region layout and runtime ABI encoding
-
-Final-use interior projection detachment from an allocation family is not accepted current design and is not part of the first declared-region implementation. It remains deferred follow-up tracked in `docs/roadmap/roadmap.md`.
+- detachment of interior projections at final use
 
 ## Related reading
 

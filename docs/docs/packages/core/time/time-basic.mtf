@@ -54,5 +54,4 @@ Use `Timestamp` for real-world UTC instants that may be logged, stored or exchan
 
 Timestamps compose too: `timestamp_offset` moves an instant by a duration and `timestamp_difference` measures the duration between two instants.
 
-For the full function list, backend behaviour and deferred surfaces, see @./ (Core time advanced).
-
+For the full function list, see @./ (Core time advanced).

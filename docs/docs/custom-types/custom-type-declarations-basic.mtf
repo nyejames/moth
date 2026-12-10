@@ -29,6 +29,3 @@ the common fields.
 
 Both variants have a URL. Only `Complete` has a response.
 Declaring another type with the same fields still creates a different type.
-
-The examples show the accepted syntax. The compiler cutover is pending.
-See @../progress (Progress) for current support.

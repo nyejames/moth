@@ -22,22 +22,7 @@ can read the other. See @../language-overview/ (Language basics) for examples.
 
 A program uses Moth and the packages its builder provides. The compiler and builder turn that program into JavaScript, Wasm or another artefact. The same source rules apply on each target.
 
-### Directives stay constrained
+### Keep data and code distinct
 
-Compiler-known directives may carry language or structural meaning. Arbitrary
-macros and builder AST transformations do not. Ordinary `$config` values and
-static `if` cannot remove declarations or dependencies.
-
-Future `$feature` is the separate structural mechanism. It selects source
-structure before graph publication from bootstrap-known data and the selected
-builder identity. The compiler must distinguish a known but disabled feature from an unknown
-name so a typo cannot silently disable code. The full rules for predicates,
-nesting and configuration declarations remain open.
-
-### Target and representation boundaries
-
-Source cannot query a physical target, OS, architecture or backend. Builder
-identity is not physical target identity. Excluded regions still need a sound
-structural boundary before unknown syntax can be skipped.
-
-The proposed `$layout` directive would constrain how a type is stored while preserving its identity. The proposed `$test` root purpose also remains deferred. Today `$export` marks public declarations and re-exports on a facade. Project configuration uses a closed value schema. Custom metadata remains an open question.
+A `$config` input supplies a value. Changing it can change the result of a
+computation. It cannot make an import or a declaration disappear.

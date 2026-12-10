@@ -2,8 +2,6 @@
 @design-principles-basic content as design_principles_basic
 @deferred-and-outside-scope content as deferred_and_outside_scope
 @deferred-and-outside-scope-basic content as deferred_and_outside_scope_basic
-@checked-proof-budget-blocks-proposal content as checked_proof_budget_blocks_proposal
-@checked-proof-budget-blocks-proposal-basic content as checked_proof_budget_blocks_proposal_basic
 @excluded-language-families content as excluded_language_families
 @excluded-language-families-basic content as excluded_language_families_basic
 @docs_styles navbar,
@@ -16,7 +14,7 @@
     sidebar_id
 
 [$in title:["Design scope"]]
-[$in description:["Moth's design principles, deferred features, open questions and intentionally excluded language families."]]
+[$in description:["How Moth keeps calls, data and control flow explicit."]]
 [$in head:[language_theme_head]]
 
 [navbar]
@@ -25,14 +23,12 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Design scope
 
-    Moth distinguishes three outcomes for a proposed feature. Accepted
-    deferred work belongs to the language design but still awaits implementation.
-    Open design questions have no accepted contract yet. Features outside scope
-    conflict with the language design.
+    A small set of forms does most of the work in Moth. The same brackets
+    build a list of numbers or a page of text. A function and a constructor
+    take arguments in the same order. These choices let you read unfamiliar
+    code using rules you already know.
 
-    These distinctions prevent an unsupported feature from looking like a design
-    promise, and they explain why Moth chooses constrained templates, Custom
-    Type variants and static traits.
+    See @../progress/ (Progress) for compiler and target support.
 ]
 
 [section:
@@ -48,20 +44,10 @@ listed = sync_navigation(sidebar_id)!
 [section:
     [doc_level:
         [$in key:deferred-and-outside-scope]
-        [$in title:Deferred, open and outside scope]
+        [$in title:Where the rules apply]
         [$in advanced:[deferred_and_outside_scope]]
 
         [deferred_and_outside_scope_basic]
-    ]
-]
-
-[section:
-    [doc_level:
-        [$in key:checked-proof-budget-blocks-proposal]
-        [$in title:Future proposal: checked proof-budget blocks]
-        [$in advanced:[checked_proof_budget_blocks_proposal]]
-
-        [checked_proof_budget_blocks_proposal_basic]
     ]
 ]
 

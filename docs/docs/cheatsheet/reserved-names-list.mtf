@@ -9,7 +9,8 @@ Moth and MON share these lexical reservations. Source declarations separately en
 - **Word operators:** `is`, `not`, `and`, `or`
 - **Literals:** `true`, `false`, `none`
 
-`this` and `This` are distinct source words. `return!` is an attached form of `return`. The accepted `into` spelling places allocations in declared regions and names a retention destination on a callback slot. See @../closures/ (Closures). A line-initial `case` introduces a subject match, ordered predicate or readiness arm. The keywords `case`, `select`, `into` and `through` follow the shared reservation rule, including in MON. The bare words `async`, `yield` and `checked` are ordinary names in the target grammar. The syntax cutover retires their obsolete keyword paths. The `$checked` proof-budget directive remains a separate open proposal.
+`this` names the receiver. `This` names its type in a trait requirement.
+`return!` returns a failure. `async`, `yield` and `checked` are ordinary names.
 
 ### Builtin types
 
@@ -18,11 +19,11 @@ Moth and MON share these lexical reservations. Source declarations separately en
 - **Binary floats:** `F16`, `F32`, `F64`
 - **Decimals:** `Dec`, `Dec0` through `Dec256`
 
-Text has type `["[Char]"]`. The name `String` is available to users in Moth and MON. The cast traits below retain their descriptive `STRING` suffix.
+Text has type `["[Char]"]`. The name `String` is available to users in Moth and MON. The `STRING` suffix in a cast trait denotes this character collection.
 
 All spellings of `Dec` followed by ASCII digits are reserved, even invalid types such as `Dec01` and `Dec257`.
 
-### Other compiler-owned names
+### Special names
 
 - `Error` - builtin error type.
 - `Config` - reserved name under the shared lexical policy, including `config` and leading-underscore forms.
@@ -30,11 +31,9 @@ All spellings of `Dec` followed by ASCII digits are reserved, even invalid types
 - `CASTABLE_TO_T`, `TRY_CASTABLE_TO_T` - builtin cast-trait families, replacing `T` with one of:
   `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`, `F16`, `F32`, `F64`, `BOOL`, `STRING`, `CHAR`, `ERROR`.
 
-The `@project` dependency root is reserved for project globals.
-
-The `@core` and `@builder` package namespace roots are reserved. Package imports start below them, for example `@core/math` and `@builder/web/site`, and neither root alone names an importable package. A project-local importable name cannot claim either root.
-
-`@config.moth` is the reserved build-only project config filename. It is not a module root, helper, entry or importable dependency. `@Config.moth` is invalid.
+`@project` names project globals. `@core` and `@builder` reserve package roots.
+Import a package below the root, as in `@core/math`. `@config.moth` holds
+project configuration.
 
 ### Core template directives
 
@@ -53,24 +52,17 @@ The `@core` and `@builder` package namespace roots are reserved. Package imports
 
 ### Source directives
 
-- `$export` - marks one public declaration or direct-selection re-export in `@mod.moth` or `@package.moth`.
-- `$config` - marks one explicitly typed top-level compile-time `#` binding as a build input.
-- `$runtime` - run one direct entry body fragment at startup. Named builder inserts remain compile-time contributions.
-- `$region` - label each directly owned body of an eligible runtime statement with one bare name.
-- `$doc` - attach one compile-time text value as documentation to a following declaration.
-- `$todo` - annotate a following declaration or executable statement with one compile-time text value, with no runtime effect.
-- `$fast_math`, `$safe_math` and `$infallible` - select numeric behaviour or require a proof about arithmetic or escaping failure. See @../directives/#constraints (Numeric constraints) for the rules.
+Put directives above their target. Separate them with spaces or newlines.
+A comment may intervene. A blank line breaks attachment. Use commas between
+items inside template heads.
 
-`$config` takes no operand. `$export` takes no operand or one bare `@route`
-path. Source directives may share a line or occupy consecutive lines without
-commas. All apply to the same following-line target regardless of order.
-Duplicate directive names are always invalid.
-Comment-only lines may intervene, but a blank physical line breaks attachment.
-Template heads continue to require commas between directives and expressions.
-All directives are compiler-owned and available under every builder where valid.
+- `$export` publishes a declaration or direct selection, optionally under one `@route`.
+- `$config` marks a typed top-level constant as a build input.
+- `$runtime` runs one direct entry body fragment at startup.
+- `$region name` labels the lifetime of each directly owned body.
+- `$doc` documents a declaration. `$todo` annotates a declaration or statement. Each takes one compile-time text value.
+- `$fast_math` wraps eligible integer operations and traps other fast arithmetic failures. `$safe_math` rules out reachable fast arithmetic.
+- `$infallible` rules out escaping recoverable errors and reachable Moth panics and traps.
+- `$no_suspend` requires a function to finish without suspending, including when joining children.
 
-No `$project`, `$builder` or `$html_builder` directive exists. Project and builder settings use ordinary named compile-time anonymous custom values in `@config.moth`.
-
-The former `$page` design is superseded and there is no `$entry` directive. Entry eligibility comes from the `@entry.moth` file role. HTML metadata uses direct top-level const `$in` builder slots in that entry.
-
-See @../directives (Directives) and @../template-directives/ (Template directives) for their syntax and use.
+See @../directives (Directives) and @../async (Channels).

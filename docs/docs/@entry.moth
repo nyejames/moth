@@ -10,13 +10,11 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Documentation
 
-    Start with @./language-overview (Language basics) to see how field lists, braced callable heads, constructors and brackets fit together. The @./cheatsheet (cheatsheet) collects the same forms for reference.
+    Start with @./language-overview (Language basics) for a short program
+    or use the @./cheatsheet (cheatsheet) to look up a form.
 
-    These pages describe the accepted final syntax. The coordinated compiler and MON cutover is pending. Closures, Channels and later generic work retain their separate implementation gates.
-
-    The @./progress (compiler progress matrix) tracks current language, compiler and backend coverage.
-    The @./progress/packages-and-builders (packages and builders progress matrix) tracks first-party
-    packages and project-builder capabilities.
+    For tool support, see @./progress (Language and compiler progress)
+    and @./progress/packages-and-builders (Packages and builders).
 
     ## Start here
 
@@ -37,7 +35,7 @@ listed = sync_navigation(sidebar_id)!
     15. @./aliases (Aliases)
     16. @./generics (Generics)
     17. @./traits (Traits)
-    18. @./closures (Closures, planned)
+    18. @./closures (Closures)
     19. @./memory (Memory and lifetimes)
 
     ## Projects and content
@@ -58,7 +56,7 @@ listed = sync_navigation(sidebar_id)!
 
     ## Quick reference
 
-    - @./cheatsheet (Language cheatsheet): the whole language surface on one page
+    - @./cheatsheet (Language cheatsheet): examples and reserved names
 
     ## Compiler internals
 
@@ -69,7 +67,7 @@ listed = sync_navigation(sidebar_id)!
     - @../developer-docs/memory-management (Memory management)
     - @../developer-docs/style-guide (Development standards)
 
-    ## Tasks and native runtime design
+    ## Tasks and native runtime
 
     - @./async (Channels and tasks)
     - @./lappet (Lappet native runtime and package infrastructure)

@@ -183,13 +183,6 @@ Diagnostic transport and rendering wait for the diagnostics article. The semanti
 
 **Cost:** source needs explicit disambiguation and casts in more cases.
 
-## Roadmap and current status
-
-- **Accepted design:** AST resolves source meaning and emits typed semantic facts.
-- **Current implementation:** progress rows for type, coercion and language coverage.
-- **Queued work:** unified Custom Types add declaration-owned anonymous identities, contextual literal construction and shared field patterns at this same semantic boundary.
-- **Deferred or outside scope:** HIR and backend type reconstruction from source.
-
 ## Exit state
 
 You leave with a typed AST, semantic identities and checked executable bodies. Next: which static computations disappear before HIR, and which become explicit data.

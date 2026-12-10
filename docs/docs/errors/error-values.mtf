@@ -23,14 +23,11 @@ Its public fields:
 - `Error` is reserved by the language.
 - `ErrorKind`, `ErrorLocation` and `StackFrame` remain ordinary user-available names.
 
-The Progress matrix owns current compiler and backend support:
-@../progress (Progress).
-
 `Error!` in a function signature marks an error return channel. It does not
 create a panic path and it is not a separate ordinary value type.
 
 Custom Types and other compatible types may also be used as explicit error
-slot types. Under the accepted implicit-failure contract, built-in `Error!`
+slot types. A built-in `Error!` slot
 materialises escaping checked failure. A custom `E!` slot requires local
 recovery or explicit mapping instead.
 
@@ -42,7 +39,6 @@ need not construct an observable `Error` for implicit failure.
 
 Transparent aliases preserve `Error`'s built-in identity. A wrapper or an
 unrelated custom type does not gain automatic conversion. See
-@./#catch-and-recovery (Catch and recovery) for compatibility rules and
-@../progress (Progress) for current compiler support.
+@./#catch-and-recovery (Catch and recovery) for compatibility rules.
 
 Casts between `["[Char]"]` and `Error` are documented by @../casts (Casts).

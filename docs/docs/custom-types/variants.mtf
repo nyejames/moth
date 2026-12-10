@@ -159,7 +159,6 @@ the remaining values when it is invoked:
 The declared callback receiver supplies the parameter type. Each invocation
 constructs an ordinary `WindowEvent`. The call
 `WindowEvent::Resized(1, 1280)` instead uses its height default immediately.
-Closure execution remains pending.
 
 ### MON variant data
 

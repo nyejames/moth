@@ -1,6 +1,6 @@
 # Memory management overview
 
-This directory is the single source of truth for accepted Moth program memory semantics.
+This directory defines Moth program memory semantics.
 
 Companion authorities:
 
@@ -21,17 +21,13 @@ readonly views and whole-value replacement respects live projections.
 @./access-and-aliasing (Access and aliasing) owns the complete contract,
 including const selection witnesses and independent frozen-value materialisation.
 
-These pages record the accepted memory model and target backend architecture. They include design decisions that are not yet implemented, particularly around lifetime-topology validation, retained-edge liveness, declared regions, Retained Edge Counting and collector-free backend lowering.
-
-They are not an implementation-status report. Use `docs/docs/progress/@entry.moth` for general support, and `docs/roadmap/plans/production-borrow-checker.md` for the verified current borrow-checker inventory and its work queue.
-
 ## The model in one paragraph
 
 Moth is reference-semantic. Existing values use shared, read-only access by default. Copies are explicit. Runtime code is statically memory-safe: mutation requires explicit exclusive access, transfer is inferred and mandatory borrow and lifetime-topology validation prove one semantic lifetime owner for every allocation family and legal retained edges. A collector cannot substitute for that proof. Required const execution is sequential and bounded. It preserves reference semantics and mutation permissions but allows overlapping mutable aliases, invalidates overlapping immutable references on mutation and diagnoses subsequent stale use dynamically. Interpreter-owned storage cannot escape. The Access and aliasing reference owns the full const contract.
 
 Garbage collection is a permitted physical representation of a topology that has already been proven legal. It is not the semantic correctness baseline. GC cannot legalise an invalid or unproven topology, and a release build on a backend that advertises full memory control must not fall back to a tracing collector.
 
-**Region** is Moth's general semantic lifetime-owner concept. An **inferred region** is chosen by the compiler. A **declared region** is a hard lifetime introduced by `$region name`, with explicit membership through `into name`. The directive labels each directly owned body of a standalone runtime scope, loop or statement conditional/match. A selected body gets its own region and each loop iteration starts a fresh activation. A declared region is not necessarily a physical arena.
+**Region** is Moth's general semantic lifetime-owner concept. An **inferred region** is chosen by the compiler. A **declared region** is a hard lifetime introduced by `$region name`, with explicit membership through `into name`. The directive labels each directly owned body of a standalone runtime scope, loop, statement conditional, statement match or `select`. A selected body gets its own region and each loop iteration starts a fresh activation. A declared region is not necessarily a physical arena.
 
 A plain statement scope `{ ... }` controls binding visibility and preserves
 enclosing control-flow targets. It creates no declared region or task join.
@@ -216,22 +212,18 @@ A full-control backend can therefore reclaim every remaining allocation in `R` w
 
 ## Structured task and channel memory boundary
 
-The accepted deferred Channels V1 contract is @../../docs/async (Channels).
+@../../docs/async (Channels) defines the task and channel contract.
 Task invocation, channel queue, pending-operation and approved host registration
 lifecycles participate in the ordinary single-owner topology. Successful send
-commits mandatory affine transfer of an independent graph; failed or losing
+commits mandatory affine transfer of an independent graph. Failed or losing
 operations preserve responsibility. Logical endpoint release and cancellation
 cleanup are observable lifecycle events, separate from physical reclamation.
 Suspension does not weaken access, provenance, outlives or declared-region
 rules. Non-atomic REC remains task-local under the cooperative model.
 
-Before executable Channels, close the memory design brief and deliver the
-production borrow/provenance/retention and mandatory topology foundations,
-including a conservative validated GC-native plan for HTML-JS. The remaining
-physical strategies consume the Channels continuation and cleanup requirements
-after delivery. Do not implement a second checker or use GC to legalise an
-unproven graph. The roadmap owns the sequencing; this directory owns proof and
-physical memory contracts.
+The ordinary borrow, provenance, retention and topology checks cover channels.
+Every physical plan, including a conservative GC-native plan for HTML-JS,
+consumes the same validated continuation and cleanup requirements.
 
 ## Goals and tradeoffs
 

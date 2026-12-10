@@ -44,5 +44,5 @@ Undefined or infinite results fail the shared finite-result boundary rather
 than returning `NaN` or infinity. That boundary is a fatal integrity guard,
 not an ordinary `catch`able failure: it halts execution unless an enclosing
 declared builtin `Error!` contract returns it.
-For the full function list, backend behaviour and deferred surfaces, see @./
+For the full function list, see @./
 (Core math advanced).

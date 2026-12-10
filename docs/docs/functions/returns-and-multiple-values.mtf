@@ -190,14 +190,12 @@ A named Custom Type can carry declaration-owned anonymous children across a
 function boundary. This adds no source spelling for a standalone hidden return
 type. See @../custom-types/#anonymous-custom-types (Anonymous custom types).
 
-External alias metadata describes whether a foreign result aliases an argument
-allocation. It does not expose binding references to source code and does not
-allow host code to return a Moth binding cell.
+A foreign result can alias an argument value when its contract permits it. A host cannot return a Moth binding itself.
 
 ### Fallible and multiple returns
 
 Fallible success values may alias a parameter allocation. Multiple return values
 may alias parameters or each other. Each returned value enters its own caller
 binding, defined only on the successful path. The separate error channel defines
-no success value on failure. Any physical result carrier belongs to the target
-ABI and proves neither fresh allocations nor disjoint results. Runtime lowering preserves those allocation relationships. Nested const calls and value-producing receivers likewise preserve live result relationships under the const access contract.
+no success value on failure. Nested const calls and value-producing blocks
+preserve these relationships under the const access rules.

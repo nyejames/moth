@@ -15,7 +15,7 @@ Bootstrap starts with the **command**, not with `@config.moth`.
 
 The command selects:
 
-- the active **artefact builder** (today the HTML builder arrives implicitly on the CLI)
+- the active **artefact builder**, such as the HTML builder
 - the active **build profile**
 - **tooling overlays** such as `check`
 - explicit **build inputs**
@@ -26,18 +26,18 @@ The selected builder exposes a **capability surface** before config compilation:
 - source-backed Core and Builder packages
 - binding-backed packages
 - external import providers
-- supported source file kinds
+- optional source kinds alongside the fixed `.moth` and `.mtf` kinds
 - builder-provided primitive globals
 - target-affinity and capability metadata
 
-Directives are compiler-owned and join no builder surface. Unknown directives error and known-but-unavailable forms receive a deferred-feature diagnostic; there is no inactive-builder ignore policy. Multi-builder projects wait for future structural `$feature` selection.
+The compiler resolves directives. It diagnoses unknown names and distinguishes known directives whose capabilities are unavailable. Switching builders cannot silently disable a directive.
 
 The command chooses what kind of project this build is allowed to be. That choice decides which source kinds, packages and targets the project may use.
 
 The three commands also differ in how far they run:
 
 - **`build`** compiles the entry, package and provider union, then lowers and writes outputs when it succeeds.
-- **`dev`** compiles its complete graph on the first build. Rebuilds are currently fresh rather than incremental.
+- **`dev`** compiles the graph on the first build. On a rebuild, it uses fingerprints to determine which successful artefacts remain valid.
 - **`check`** casts the widest net, taking in every discovered module plus check-only orphans and package surfaces. It plans and validates all the way through the `ValidatedMemoryPlan`, then stops before lowering or writing anything.
 
 [@diagrams diagram:
@@ -126,11 +126,11 @@ tokenization
 
 Then config **stops**. No borrow checker. No backend.
 
-The accepted shape contains explicit `$config` declarations, at most one `project` constant and an optional `html` constant for an HTML project. It may also contain private helper constants, scalars and other foldable values allowed by the single-file compile-time surface. An empty or omitted `html` value supplies its defaults.
+Configuration contains explicit `$config` declarations, at most one `project` constant and an optional `html` constant for an HTML project. It may also contain private helper constants, scalars and other foldable values allowed by the single-file compile-time surface. An empty or omitted `html` value supplies its defaults.
 
 Config rejects every other dependency clause, runtime declarations, functions, traits, entry fragments and `$export`. It doesn't select the builder.
 
-The accepted starter shape is:
+A minimal HTML project can use the following settings.
 
 [codeblock, $code "moth":
 project #= (
@@ -256,13 +256,6 @@ The command and config service report these as structured diagnostics. Entry eli
 **Benefit:** the project contract stays visible and bounded before discovery. Tools can validate schema without executing arbitrary host code.
 
 **Cost:** users lose general host-code build hooks and must fit builder schemas.
-
-## Roadmap and current status
-
-- **Accepted design:** one self-contained `@config.moth` service with explicit `$config` contracts, strict `project` and active-builder anonymous custom values, separate bootstrap input results and typed exact package declarations, and a specialised `ProjectGlobalsInterface`.
-- **Current implementation:** grouped parenthesised `@config.moth`, `$config` input declarations, exact package declarations and local libraries, typed `--input` for build, check and dev, ordinary static `if` integration and immutable explicit `@project`.
-- **Queued work:** capability-checked runtime title mutation. Builder slots own initial document metadata and entries come from `@entry.moth` presence.
-- **Deferred or outside scope:** structural `$feature` selection, importing symbols into config and a general Moth build-script system.
 
 ## Exit state
 

@@ -53,8 +53,6 @@ Moth has no source-level:
 - explicit move keyword or operator
 - separate borrowed and owned function signatures
 
-These are permanent design boundaries, not merely unimplemented features.
-
 ### Backend representation doesn't change source semantics
 
 A backend may represent a shared alias as a pointer, a handle, a GC reference or direct scalar storage. The source rule stays fixed: ordinary binding creates shared access to the same value, never an implicit copy.

@@ -57,7 +57,7 @@ Select fields in any order and omit fields the arm doesn't need. A bare
 - `~field` requests a mutable capture. Combine the forms as `~field as local_name`.
 - Repeated source fields, repeated local names and ordinary shadowing violations are invalid.
 - `field = name`, positional captures and `_` placeholders are invalid.
-- Nested patterns, recursive pattern coverage and destructuring assignment remain outside V1.
+- Capture a nested value and match it separately. Patterns cannot nest or perform destructuring assignment.
 
 An unmarked capture is a shared alias or observation of the selected storage.
 It does not copy the field. A mutable capture writes through to an eligible
@@ -156,9 +156,7 @@ other full-match pattern positions is invalid syntax.
     }
 ]
 
-General bare-name capture has been removed from full-match positions, and
-`["[Char]"]` is not a relational pattern subject. See @../progress (Progress) for
-current backend and coverage status.
+A bare name cannot capture a value in a full match. Text supports equality, so you can match a literal. It does not support relational patterns.
 
 ### Exhaustiveness
 

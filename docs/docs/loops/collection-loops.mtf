@@ -102,6 +102,3 @@ A statement loop executes the statements inside braces. To collect output, place
 ]
 
 The conditional child contributes only positive items. Each iteration can contribute zero, one or several elements. In a sequence body, formatting whitespace between child constructions contributes nothing. A string child can contribute one text element. Use a braced loop when the body needs local declarations, mutation, `break` or `continue`.
-
-@../progress (Progress) records target support, including current HTML-Wasm
-collection limits, separately from these collection semantics.

@@ -12,10 +12,6 @@ The ownership boundary has three layers:
 - The compiler-owned memory planner owns physical decisions: REC selection, the post-refinement direct family graph, the concrete per-family obligation transition at each semantic commit, root-to-edge and edge-to-root reclassification, transition fusion by target family and cleanup and destruction plans.
 - Backend REC lowering owns encoding only: tag extraction and masking, counter load and checked update and zero test where the plan requires them, the planned iterative destruction worklist and target-specific instruction and runtime-helper selection. Lowering never independently decides count transitions.
 
-## Status
-
-Accepted end-state design with implementation deferred. This page is the canonical technical authority for REC inside the memory model. Sequencing and active work items live in `docs/roadmap/roadmap.md`. Current implementation support lives in the progress matrix.
-
 ## Why REC exists
 
 Last-use analysis, affine cleanup responsibility and inferred regions handle most values without any runtime bookkeeping. REC covers the remaining narrow case:
@@ -215,8 +211,6 @@ Maps retain both stored keys and stored values. Replacing an existing key keeps 
 
 Consider a map whose key and value point to the same allocation family:
 
-Source `["[=]"]` is accepted empty-map syntax but is not implemented yet; see @../../../docs/progress (Progress matrix) for current support.
-
 [codeblock, $code "moth":
     text = [:large value]
     values ~[[Char] = [Char]] = [=]
@@ -405,7 +399,7 @@ Only REC-selected allocation families carry a counter. There is no global side t
 
 - one target-word-sized unsigned count
 - `u32` on Wasm32 and `u64` on ordinary 64-bit native targets
-- non-atomic under the accepted concurrency model
+- non-atomic under the concurrency model
 - underflow traps as an invariant failure rather than permitting a double free
 - overflow is checked and traps rather than wrapping
 
@@ -553,7 +547,6 @@ Temporary aliases cannot race the count to zero, because borrow validation alrea
 ## Common direct-handle count transitions
 
 This table is a shorthand for the planner's normalised per-family transitions. `N` is the number of direct persistent edges into the target family `F` that the operation creates or removes. In the common direct-handle case `N` is `1`.
-
 
 [table:
     [th:
@@ -749,7 +742,7 @@ Ordinary foreign boundaries remain closed and value-only. REC does not create a 
 ### Required properties
 
 - Unselected affine, region and declared-region families carry no REC counter.
-- REC-selected families carry one inline target-word-sized non-atomic counter under the accepted task model.
+- REC-selected families carry one inline target-word-sized non-atomic counter under the task model.
 - Local aliases, parameters, projections, read-only calls and `get()` borrows cause no counter traffic.
 - Final-use root-to-edge and detached-result edge-to-root reclassification may have zero net counter traffic.
 - Fresh hidden-destination construction may start directly with one persistent obligation.
@@ -770,7 +763,7 @@ These remain for the later implementation plan and benchmarks:
 - exact base-mask hoisting strategy
 - exact local tag-test specialisation threshold
 - exact deletion worklist inline capacity
-- whole-function cloning or monomorphisation policy beyond the accepted default of local handling
+- whole-function cloning or monomorphisation policy beyond the default of local handling
 - target-specific instruction sequences
 - profile-guided strategy selection
 

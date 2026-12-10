@@ -1,12 +1,6 @@
-`$fast_math`, `$safe_math` and `$infallible` are compiler-owned numeric
-constraints. They refine how a function or complete statement computes and
-which numeric guarantees it exposes. Ordinary checked arithmetic stays the
-default, so a program needs no constraint to get the existing checked
-behaviour.
-
-Each constraint adds one guarantee. It does not make every operation succeed,
-make a call faster or widen target support. The Progress matrix owns
-implementation status: @../progress (Progress).
+`$fast_math` selects arithmetic behaviour. `$safe_math` and `$infallible`
+ask Moth to prove different guarantees about a function or complete statement.
+Arithmetic is checked by default.
 
 ### Placement and reach
 
@@ -57,7 +51,7 @@ caller-authored operands, binding initialisers, right-hand expressions and
 compound write-backs in that scope. A callee body keeps its own contract, and a
 call never propagates the caller's mode into the callee. Explicit `cast`,
 comparisons, logical operations, assertions, collection operations, memory
-checks and foreign validation keep their current contracts.
+checks and foreign validation follow their usual rules.
 
 ### Closure bodies
 
@@ -166,22 +160,15 @@ external float result, a store conversion that can trap, an unproved fast trap
 or an escaping recoverable edge rejects `$infallible`. The check follows direct,
 generic, recursive and module calls through the existing monotone convergence.
 
-Semantic reachability is checked after profile-independent static selection,
-before any optional optimisation can erase evidence. A selected fast operation
-counts even when an allowed deterministic Stage 4 pure fold or later dead-result
-elimination removes it. Required compile-time execution may diagnose statically
-invalid arithmetic before runtime HIR exists. This does not weaken `$infallible`:
-the compiled runtime has no escaping error or semantic trap from an operation
-successfully evaluated at compile time. `$safe_math` remains a guarantee about
-selected arithmetic semantics, not merely arithmetic instructions remaining
-after folding.
+A selected fast operation counts against `$safe_math` even if its result
+folds to a constant or goes unused. Invalid arithmetic evaluated at compile
+time can stop compilation. A successful compile-time calculation cannot trap
+or return an error at runtime.
 
-Inactive ordinary branches still receive their required syntax and type
-validation. Mandatory catch, assertion and authored fast-use validation survives
-semantic selection as specified by its owning rules. Optional folding of ordinary
-runtime functions cannot contribute to static selection, change constraints or
-remove call provenance before verification. With identical semantic inputs,
-debug and release must receive equivalent constraint verdicts and validated HIR.
+Inactive branches still undergo syntax and type checks. Their catches,
+assertions and authored uses of fast arithmetic must meet the same validation
+rules. Optimisation cannot change static selection or constraint checks.
+Debug and release builds apply the same rules.
 
 Private and exported annotations are checked at their declaration, even when
 no selected caller reaches the function. Facades, public interfaces and
@@ -203,15 +190,11 @@ automatically. A trusted callable with known fast behaviour fails `$safe_math`.
 A trusted callable with possible traps or escaping errors fails `$infallible`.
 An unknown callable fails both guarantees when reachable, including through a
 Moth-source wrapper. Unused foreign imports do not taint unrelated functions.
-The compiler propagates the evidence through ordinary call summaries, facades
-and public interfaces before target optimisation can discard it.
 
 This evidence concerns Moth semantic traps and recoverable errors, including
 required compiler-generated foreign value guards. Native host panics,
 operational adapter faults and external termination remain separate runtime
-faults outside the `$infallible` proof. Approval of a Rust implementation
-requires separate review of those risks rather than treating the directive as
-a promise that arbitrary Rust execution cannot panic.
+faults outside the `$infallible` proof.
 
 Declared guarantees, known positive hazards, proved absence and provisional or
 unknown summaries stay distinct. An unknown summary cannot prove absence for
@@ -227,11 +210,7 @@ invocation publishes none of its runtime fragments.
 
 A trap ends the current guest call and invalidates the execution instance
 selected by the builder's lifecycle. That instance cannot run later Moth code.
-The host may construct a replacement instance. The quarantine contract and
-the JavaScript and Wasm transport rules, including the rule that no reset
-helper exists, belong to
-@../../developer-docs/numeric-backend-contract (Numeric backend contract)
-and `crates/lappet/docs/host-abi.md` > `Faults`.
+The host may construct a replacement instance.
 
 ### Examples
 
@@ -298,13 +277,10 @@ The division failure is caught, but the handler's checked `left - 1` can
 overflow when `left` is `I32` minimum. That failure escapes the `$infallible`
 boundary.
 
-### Deferred Channels constraint
+### Preventing suspension
 
-The accepted Channels V1 design adds `$no_suspend` as an optional function,
-method and generic-function guarantee. It requires proof that reachable
-execution, including implicit child joins and cancellation cleanup, cannot
-suspend. It does not grant suspension permission, change ordinary call syntax
-or imply `$infallible`. Use canonical inferred suspension summaries and trusted
-provider evidence, including recursion and concrete materialisations. Unknown
-external effects cannot prove absence. Ordinary runtime functions remain
-unannotated. See @../async (Channels). This constraint is not implemented.
+Use `$no_suspend` on a function, method or generic function to require that it
+cannot suspend. Moth checks every reachable call, including recursive calls,
+implicit child joins and cancellation cleanup. Unknown external effects
+prevent that proof. Ordinary functions need no suspension marker. The
+constraint leaves failure handling unchanged. See @../async (Channels).

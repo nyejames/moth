@@ -80,8 +80,8 @@ base ten and writes zero as `0`.
 
 No modulo, wrapping or saturating conversion exists.
 
-Explicit casts retain these checks inside any future fast-math scope. Such a
-scope cannot relax conversion range, exactness or finite-result rules.
+Explicit casts keep the same range, exactness and finite-result checks
+inside a `$fast_math` scope.
 
 ### Optional receiving contexts
 
@@ -99,6 +99,3 @@ source values never unwrap automatically.
         return value
     }
 ]
-
-The Progress matrix owns current compiler and backend support:
-@../progress (Progress).

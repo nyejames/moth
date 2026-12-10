@@ -32,24 +32,13 @@ Explicit casts use plain `cast`. A fallible conversion follows ordinary
 implicit or typed error delivery, with local `catch` or a compatible function
 boundary. See @../casts (Casts) for its target and evidence rules.
 
-### Removed forms
-
-Old inline fallback and bang-handler spellings are invalid.
-
-[codeblock, $code "moth":
-    -- INVALID: old inline fallback and bang-handler spellings
-    value = parse_number(text)!0
-    value = parse_number(text) err!
-]
-
-Use `catch then ...` or a block `catch { ... }` handler for recovery.
+Use `catch then ...` or a block `catch { ... }` for local recovery.
 
 ### Implicit private propagation
 
-Checked numeric failure is compiler-owned control flow, not a first-class
-source-visible `Error!` expression. Under the accepted contract, private
-functions without an error slot infer and propagate it within the same semantic
-module. Their internal callers do not add postfix `!`.
+Private functions without an error slot infer and propagate checked numeric
+failure within the same module. Their callers need no postfix `!` for that
+failure.
 
 [codeblock, $code "moth":
     product {
@@ -81,10 +70,9 @@ Calling it with small values in one consumer does not repair its public contract
 A custom `E!` function must recover locally or map implicit failure explicitly
 with `catch` and `return!`. It receives no automatic conversion or hidden extra
 channel. Explicit typed errors still require `!` or an applicable catch.
-See @./#error-returns (Error returns) for the boundary rules and @../progress
-(Progress) for current compiler support.
+See @./#error-returns (Error returns) for the boundary rules.
 
-### Deferred Channels failures
+### Channel failures
 
 Under @../async (Channels), a send without a receiving endpoint and a
 recoverable child-task failure at its owning invocation are implicit builtin

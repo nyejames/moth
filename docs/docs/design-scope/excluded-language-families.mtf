@@ -1,6 +1,5 @@
-This file forms the exhaustive inventory of language mechanisms outside
-Moth's design scope. A listed feature needs an explicit change to the language
-philosophy before implementation.
+These limits keep the meaning of a call, an operator or a type predictable
+when you add a package or change the target.
 
 ### Macros and broad metaprogramming
 
@@ -12,7 +11,7 @@ configuration, but they cannot become a user-extensible macro system.
 
 ### General function values and higher-order polymorphism
 
-The accepted @../closures/ (closure design) restricts each literal to a
+Moth restricts each @../closures/ (closure literal) to a
 declared callback parameter or Custom Type field, including declared anonymous
 children and variant payloads. Complete closure bodies and finite nested
 callback signatures remain part of that constrained model. General function values,
@@ -69,8 +68,7 @@ types must use free functions.
 ### User-extensible map semantics
 
 Custom map hashers and comparers stay outside the language. More sophisticated
-maps belong in packages as ordinary Custom Types. User-defined key conformance
-remains a possible future extension.
+maps belong in packages as ordinary Custom Types.
 
 Builtin keys remain limited to `["[Char]"]`, `Bool`, `Char`, fixed-width integers and
 `Byte`. The builtin map surface excludes the binary floats `F16`, `F32` and
@@ -78,10 +76,6 @@ Builtin keys remain limited to `["[Char]"]`, `Bool`, `Char`, fixed-width integer
 opaque types and generic parameters as key families. It also excludes hashset
 syntax, map equality, indexing syntax, mutable entry APIs, fixed-capacity maps
 and specialised map variants.
-
-Existing folded map values keep their ordinary support. Additional
-const-function map operations and map feature expansion are outside Custom
-Types V1.
 
 ### First-class result values
 
@@ -113,18 +107,17 @@ evidence stays compiler-owned and explicit.
 
 User-defined failure-conversion traits, error-conversion hooks and generic
 adapter searches stay outside the language. Only canonical `Error` receives
-implicit failure automatically; a custom error needs explicit mapping. Public
+implicit failure automatically. A custom error needs explicit mapping. Public
 bare-failure signatures such as a `fails` marker, a third escaping error
 channel and unchecked modes that bypass numeric checks are also outside scope.
-Portable fast semantics through `$fast_math` are accepted design and keep
+The `$fast_math` directive preserves
 Moth's exact widths, finite-value checks and Dec behaviour.
 
 ### Exceptions and catchable panic systems
 
 Expected failures use `Error!`. Invariants use `assert`. Moth has no public
-exception or catchable panic system. The two lanes stay distinct: `Error!`
-handles recoverable failure and `assert` handles impossible invariant
-violation.
+exception or catchable panic system. Allocation or stack exhaustion is fatal. A growable collection's `push`
+therefore needs no recovery branch for allocation failure.
 
 ### Reflection and type introspection
 
@@ -156,14 +149,13 @@ outside scope.
 
 Plain lexical scopes use `{ ... }`, including empty `{}`. `$region name`
 gives each directly owned body of an eligible runtime statement a named
-declared region, with explicit `into name` placement. The label names a
-lifetime, not a control-flow target. A plain scope creates no declared region,
+declared region, with explicit `into name` placement. The label names a lifetime. Loop exits ignore it. A plain scope creates no declared region,
 bulk allocation lifetime or task join. Anonymous declared regions and
 `into _` remain outside scope.
 
 Arbitrary statement labels, labelled `break`, labelled `continue` and `goto`
 remain outside scope. Unlabelled loop exits stay structural and target the
-nearest enclosing loop. Channels V1 owns child tasks by function invocation.
+nearest enclosing loop. Each child task belongs to the invocation that started it.
 Detached tasks, source futures and user-selected schedulers are outside that model.
 
 ### Source-visible RC and dynamic shared ownership
@@ -172,9 +164,8 @@ Source-visible RC, retain/release, weak ownership, finalisers and unrestricted
 dynamic shared ownership stay outside the language. Diagnostics, common declared
 regions, `copy` and builder lifecycle roots replace source-level RC.
 
-Retained Edge Counting is a compiler-selected physical representation for
-already-legal topology. It is not source syntax, not a type, and no program can
-name, observe or request a counter. There is no source REC.
+A program cannot name, observe or request a reference counter. Storage
+choices cannot make an invalid lifetime valid.
 
 ### Inferred cyclic regions
 
@@ -204,33 +195,12 @@ source semantics. In particular, the language has no:
 - backend-dependent language legality or observable semantics
 - use of ordinary `$config` or static `if` to recreate these mechanisms
 
-Ordinary `$config` values and static `if` cannot remove declarations or
-dependencies. Future `$feature` is the separate structural direction: it may
-select source structure before graph and declaration publication using
-bootstrap-known feature data and high-level selected-builder identity. Known
-feature names must be distinguished from enabled features so typos cannot
-silently disable code; predicate, nesting and config-declaration grammar
-belongs to the future plan.
-
-Builder identity is not physical target identity. The replacement is builder
-capability surfaces, target-contract validation, external/builder packages and
-backend-owned lowering and artefact policy. Excluded regions will not resolve
-contained directives against the active surface, but they still need a
-sound structural boundary. Directive-controlled template lexing must be
-addressed before arbitrary unknown syntax can be skipped.
-
-### Deferred structural directives
-
-Future `$layout` constrains representation while preserving nominal identity.
-C order alone is not a complete ABI contract, and SoA is not automatically a
-scalar layout option. `$export` marks public declarations and direct-selection re-exports in public
-facades. See @../project-structure/#public-api (Public API).
-
-`$test` is a deferred root-purpose direction. Runner, command and lifecycle
-details are not yet defined. A separate custom-metadata directive remains open
-design. The closed `project` configuration schema remains the interim boundary.
+Use a package to request a capability. A builder supplies packages and
+maps them to the platform. It cannot change the meaning of an operator,
+add a directive or relax a safety rule. A public facade uses `$export` to
+publish a declaration or direct selection. See @../project-structure/#public-api (Public API).
 
 ### Read next on excluded language families
 
 - @#design-principles (Design principles)
-- @#deferred-and-outside-scope (Deferred, open and outside scope)
+- @#deferred-and-outside-scope (Where the rules apply)

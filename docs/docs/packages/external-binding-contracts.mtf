@@ -1,6 +1,6 @@
-External binding packages expose typed functions, constants and opaque types implemented outside Moth. The HTML builder currently supports annotated project-local JavaScript files; WIT component imports are deferred.
+External binding packages expose typed functions, constants and opaque types implemented outside Moth. The HTML builder accepts annotated project-local JavaScript files.
 
-The intended foreign implementation families are native Rust host bindings
+Foreign bindings include native Rust host bindings
 through Lappet, browser-only JavaScript bindings and Wasm bindings. User-owned
 foreign implementations are untrusted for `$safe_math` and `$infallible`
 proofs. Compiler-maintained packages or approved vendored Rust libraries can have
@@ -13,9 +13,8 @@ See @#package-origins-and-backing (Package origins and backing) and
 
 The HTML builder supports annotated single-file `.js` dependency clauses through `@moth.opaque`, `@moth.sig` and `@moth.const`. `@moth.sig` declares each exposed function and `@moth.const` declares each literal-backed constant. `@moth.opaque` is required only when signatures use foreign opaque handle types. A function-only module may use `@moth.sig` without `@moth.opaque` and a constant-only module may use `@moth.const` on its own. JavaScript export names are runtime implementation details. Moth names come from annotations.
 
-The examples use the accepted head-only braced signatures. They contain no
-implementation colon. The annotation parser changes with the coordinated
-syntax cutover. See @../progress (Progress) for current compiler support.
+Write the signature inside braces. Omit the colon and body because
+JavaScript supplies the implementation.
 
 [codeblock, $code "moth":
     @vendor/drawing.js as drawing
@@ -30,7 +29,6 @@ syntax cutover. See @../progress (Progress) for current compiler support.
     export const emphasize = (text) => {
         return `**${text}**`;
     };
-
 
     /**
      * @moth.sig join_label {prefix [Char], body [Char] -> [Char]}
@@ -134,7 +132,7 @@ Each annotation accepts one `export const` declarator with an unsigned decimal i
 
 Unannotated constants, leading-zero spellings other than `0`, numeric separators, alternate radices, signs, fractions, exponents, BigInt suffixes, arithmetic, references, property reads, calls, multiple declarators and non-`U32` constant annotations remain rejected. `@moth.sig` cannot annotate a literal constant and `@moth.const` cannot annotate a callable export. Duplicate Moth names across functions, constants and opaque types, and duplicate JavaScript export names, also produce diagnostics.
 
-Constant-only dependencies contribute semantic inputs without emitting their JavaScript asset, wrappers or authored runtime imports. A literal change still invalidates its semantic users even when no asset is emitted, so a `4` to `5` edit rebuilds what depends on it. A dependency with reachable functions retains the normal runtime asset once. Nested annotation names and nominal foreign enum domains remain pending.
+Constant-only dependencies contribute semantic inputs without emitting their JavaScript asset, wrappers or authored runtime imports. A literal change still invalidates its semantic users even when no asset is emitted, so a `4` to `5` edit rebuilds what depends on it. A dependency with reachable functions retains the normal runtime asset once.
 
 #### Rejected JavaScript features
 
@@ -147,14 +145,14 @@ Constant-only dependencies contribute semantic inputs without emitting their Jav
 - property accessors
 - callbacks
 - async functions
-- collections or options in JS signatures
+- options and collections other than `["[Char]"]` in JS signatures
 - generic external type
 - receiver methods
 - multi-success JS returns
 
 ### Restricted host-binding profile
 
-Existing Core, Builder and JavaScript-backed bindings follow a restricted host-binding profile:
+Core, Builder and JavaScript-backed bindings follow a restricted host-binding profile:
 
 - ordinary Moth values cross by value
 - host code may not retain references into ordinary Moth storage
@@ -162,9 +160,9 @@ Existing Core, Builder and JavaScript-backed bindings follow a restricted host-b
 
 Observable external resources require explicit close or teardown. Host finalisation timing does not define language behaviour.
 
-### Compiler-generated runtime error exports
+### Runtime error exports
 
-`@moth/runtime` exposes `mothOk` and `mothErr` unchanged alongside five named numeric error exports. The names are `MOTH_ERROR_UNSUPPORTED`, `MOTH_ERROR_HOST_INVALID_ARGUMENT`, `MOTH_ERROR_HOST_RESOURCE_NOT_FOUND`, `MOTH_ERROR_HOST_RESOURCE_UNAVAILABLE` and `MOTH_ERROR_HOST_OPERATION_FAILED`. `BuiltinErrorCode` owns their values and one association generates both the validated exported-name list and the numeric JavaScript declarations. Package assets import them by name and never copy numbers into a second table or static asset.
+`@moth/runtime` exposes `mothOk` and `mothErr` alongside five named numeric error exports. The names are `MOTH_ERROR_UNSUPPORTED`, `MOTH_ERROR_HOST_INVALID_ARGUMENT`, `MOTH_ERROR_HOST_RESOURCE_NOT_FOUND`, `MOTH_ERROR_HOST_RESOURCE_UNAVAILABLE` and `MOTH_ERROR_HOST_OPERATION_FAILED`. Import these by name to avoid duplicating the numeric codes.
 
 ### Numeric signature types
 
@@ -184,14 +182,9 @@ Moth-owned finite-value checks, including the shared external binary-float
 boundary with code `304`, are fatal integrity guards, not implicit built-in failure:
 they halt unless a declared builtin `Error!` contract returns them. This changes
 failure delivery, not numeric validity or the foreign signature.
-See @../errors (Errors) and @../progress (Progress) for the contract and current
-support.
-
-Validation uses the resolved exact result type and precision for every
-supported result shape, not a package-name test. Unsupported shapes retain
-their capability rejection. Validate only successful payloads and preserve a
-valid returned Error's code, message and identity. Authored safety catch never
-creates an Error producer or makes a fatal integrity guard recoverable.
+Only successful payloads undergo numeric validation. A returned `Error`
+keeps its code, message and identity. A safety `catch` cannot recover from a
+fatal integrity guard. See @../errors (Errors).
 
 Compile-time external constants also retain their declared exact scalar type.
 Projection validates range and finiteness before publishing a Moth value, so
@@ -200,48 +193,25 @@ value. Compile-time invalidity produces a diagnostic, not a runtime handler
 outcome. This registry contract doesn't expand the annotated JavaScript
 constant subset beyond literal `U32`.
 
-Exact types don't expand target capabilities. The
-@../progress/packages-and-builders (packages and builders progress matrix)
-records package availability. Constant-only JavaScript dependencies need no
-runtime asset, while reachable JavaScript-backed functions still need a
-supported lowering. WIT, collections, options, callbacks and async retain
-their existing capability limits.
-
 Fallible JavaScript bindings project `error.code` onto Moth's `U32` field.
 The wrapper reads the foreign code once and accepts JavaScript Number integers
 from `0` through `4294967295`. It normalises integer `-0` to `0` and uses
 code `0` for missing or invalid codes.
-The existing adapter for declared fallible JavaScript bindings turns exceptions
+The adapter for declared fallible JavaScript bindings turns exceptions
 thrown by the export into builtin `Error` values with code `0`. Their message
 uses a truthy `message` property or stringifies the thrown value, including
-`null` and `undefined`. Current invalid-wrapper handling remains
-build-mode-specific; see @../progress (Progress). Implicit numeric failure adds
-no automatic recoverable adapter for unexpected foreign throws or other
-violations of a declared value contract.
+`null` and `undefined`. Implicit numeric failure cannot recover from unexpected foreign exceptions
+or violations of the declared value contract.
 
-### Deferred WIT component support
+### Wasm components
 
-WIT is the required foreign interface for precompiled, general-purpose Wasm
-components. It does not encode Moth module or package semantic interfaces.
-`MothSource` packages keep their Moth interfaces even when their physical
-output is Wasm. Arbitrary compiled Wasm has no direct untyped import path.
+Precompiled, general-purpose Wasm components require a value-only WIT
+interface. Arbitrary compiled Wasm has no untyped import path. Moth source
+packages keep their Moth interfaces even when compiled to Wasm.
 
-The HTML builder does not currently load WIT component imports. Component discovery and projection into binding-backed package metadata are deferred; no WIT component loader contract is delivered here.
-
-### Future constrained WAT bindings
-
-A separate future direct-WAT facility may let a project author small,
-specialised Wasm routines under a Moth-defined binding contract without WIT.
-It will be deliberately narrower than general component imports, with the
-compiler owning its interface, permitted operations and validated adapters.
-It is similar in purpose to inline assembly, but its source form, ABI and
-exact limits are not yet accepted. The planned annotated file-backed scalar
-WAT provider remains a bounded provider mechanism, not unrestricted Wasm
-interop. More expressive precompiled Wasm uses WIT.
-
-### Deferred WIT surfaces
-
-No WIT component contract is delivered for resources, callbacks, async operations, futures, streams, shared-memory views, raw pointers, returned aliases or retained Moth references.
+The WIT interface excludes resources, callbacks, async operations, futures,
+streams, shared-memory views, raw pointers, returned aliases and retained
+Moth references.
 
 ### Concepts related to external binding contracts
 

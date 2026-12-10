@@ -1,6 +1,3 @@
-The accepted closure design follows the syntax migration. Compiler support is
-pending. See @../progress (Compiler progress).
-
 ### Declaring and invoking a callback
 
 A callback parameter or declared Custom Type field supplies a signature. The

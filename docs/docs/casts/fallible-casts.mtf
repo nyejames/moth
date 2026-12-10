@@ -101,5 +101,4 @@ The handler produces `T`, so `then none` remains invalid. Optional source
 values do not unwrap automatically.
 
 See @./#cast-evidence (Cast evidence), @./#cast-targets (Cast targets) and
-@../errors/#catch-and-recovery (Catch and recovery). The Progress matrix owns
-current compiler and backend support: @../progress (Progress).
+@../errors/#catch-and-recovery (Catch and recovery).

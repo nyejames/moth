@@ -197,11 +197,10 @@ These boundaries introduce no spelling for an independently authored hidden
 parameter type, result type, alias or trait-conformance target. Anonymous
 types have no directly attached methods.
 
-V1 does not admit a standalone hidden value as an arbitrary generic argument
-or independently infer anonymous collection or map element types. It adds
-no inline type syntax in arbitrary type expressions. A named type containing
-anonymous children can occupy otherwise valid collection, option and generic
-positions through its visible named boundary.
+A hidden value cannot independently determine a collection or map element type,
+or serve as an arbitrary generic argument. Inline type declarations belong to
+declared fields. A named type containing anonymous children can appear in
+collection, option and generic positions through the named type.
 
 Publishing a hidden child with its named owner or constant does not make an
 unrelated private named type public. Ordinary public-interface restrictions

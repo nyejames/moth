@@ -58,7 +58,7 @@ allocations one lifetime:
 
 Each entered iteration gets a fresh region, which closes before the loop
 advances. The source and its captures keep their ordinary ownership.
-`$region` also accepts plain scopes and statement conditionals or matches.
+`$region` also accepts plain scopes, statement `if` and `select`.
 See @../memory/#declared-regions (Declared regions) for placement and cleanup.
 
 ### Operands

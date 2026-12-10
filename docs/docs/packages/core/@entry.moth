@@ -1,7 +1,7 @@
 @docs_styles navbar, section, language_theme_head, doc_pager, sidebar, sync_navigation, sidebar_id
 
 [$in title:["Core packages"]]
-[$in description:["Overview of Moth Core packages and their current HTML/JS support."]]
+[$in description:["Overview of Moth Core packages and the capabilities they use."]]
 [$in head:[language_theme_head]]
 
 [navbar]
@@ -33,9 +33,7 @@ listed = sync_navigation(sidebar_id)!
     they need. The reserved `io` namespace alone does not guarantee that a custom
     host implements its operations.
 
-    The @../../progress/packages-and-builders (packages and builders progress
-    matrix) records current availability and implementation gaps. @../../lappet
-    (Lappet) describes planned native Core support and official package admission.
+    See @../../lappet (Lappet) for native hosts and package admission.
 
     ## Package pages
 

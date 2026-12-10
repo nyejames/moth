@@ -1,14 +1,13 @@
-# Moth Final Surface Syntax
+# Moth surface syntax
 
-**Accepted surface | Updated 10 December 2026**
+Read a declaration from the name to its inputs and then its body. Follow the
+same boundaries in calls, constructors and templates. Each example stands
+alone unless it refers to an earlier declaration.
 
-This record describes the final language surface for the coordinated syntax migration. The canonical topic references linked below own each feature's complete semantics. [Unified Bracket Construction](unified-bracket-construction-design.md) owns construction, splicing, slots and wrappers. Examples here use the accepted target grammar and are independent unless a later example explicitly uses an earlier declaration.
-
-Text has type `[Char]`. Ordinary bracket heads store one element per item. Use `..` to expand one collection level. Bodies and slots compose under their receiving type. A plain empty colon body is invalid even with a declared type. Keep structural applications such as `[card:]` and `[$in title:]`. See [Template basics](docs/templates/template-basics.mtf) and [Collection literals](docs/collections/collection-literals.mtf). The spelling `String` follows ordinary name lookup. Only compiler-owned character producers may defer resource resolution. Standalone `select` introduces a channel readiness statement.
-
-The public source cutover follows hard removal of Wire and Route, completed profile-independent const publication and production provenance/access prerequisites. It starts after the integrated syntax branch becomes the primary development branch. Closure execution, Channels and physical memory delivery retain their own capability gates. Publishing this design does not claim compiler support.
-
-The [task dashboard worked example](moth-final-syntax-worked-example.md) combines the accepted syntax, Custom Types, error handling, traits, retained callbacks and declared regions in one small program. It assumes those later capability gates have also landed.
+[Unified bracket construction](unified-bracket-construction-design.md)
+defines how heads, bodies, slots and wrappers build values. The
+[task dashboard](moth-final-syntax-worked-example.md) brings these forms
+together with Custom Types, failure handling, traits, callbacks and regions.
 
 ## 1. Enclosing forms and boundaries
 
@@ -184,7 +183,7 @@ Common fields exist in every variant. A variant section requires its colon and a
 
 Named and anonymous Custom Types remain nominal. Inline children derive stable hidden identities from their owning declaration. Const literal sites may establish their own identities. Runtime values cannot invent anonymous types, even when their initialisers could be folded. A fresh runtime literal under a known anonymous receiver constructs that exact type, while an existing equal-shaped value never converts implicitly. Named types retain named constructors.
 
-Recursive inline field-only defaults remain available when every leaf defaults. Named child fields need explicit defaults. Inline variant-bearing fields remain required in V1 and no variant is selected implicitly. Defaults cannot depend on generic parameters. A supplied nested literal uses its child's defaults, without deep-merging a parent default.
+Recursive inline field-only defaults remain available when every leaf defaults. Named child fields need explicit defaults. An inline field with variants requires explicit selection. Defaults cannot depend on generic parameters. A supplied nested literal uses its child's defaults, without deep-merging a parent default.
 
 Every runtime anonymous literal node needs an established receiving type, recursively:
 
@@ -339,7 +338,7 @@ Plain scopes reuse lexical visibility and no-shadowing. They preserve surroundin
 
 `$region` takes one bare `snake_case` name and follows ordinary source-directive attachment. It introduces a label, rather than evaluating an operand. Its immediate target must be a standalone runtime plain scope, loop, statement conditional/match or readiness selection. It does not search inside a declaration, assignment or expression for a body. Functions, closures, catches, value-producing controls, individual arms, types and templates are not direct targets. An eligible annotated plain scope inside an executable body remains available.
 
-Each directly owned body gets its own declared-region identity. A plain scope enters once, a loop enters a fresh activation on each iteration and a conditional or match enters only its selected body. Header, source, subject, pattern, guard and offer evaluation happen before entry and cannot name the new region. Their values keep ordinary ownership and any required backing lifetimes. The annotation does not recursively turn nested bodies into regions. For a lifetime spanning an entire loop, annotate an enclosing plain scope.
+Each directly owned body gets its own declared-region identity. A plain scope enters once, a loop enters a fresh activation on each iteration and a conditional, match or `select` enters only its selected body. Header, source, subject, pattern, guard and offer evaluation happen before entry and cannot name the new region. Their values keep ordinary ownership and any required backing lifetimes. The annotation does not recursively turn nested bodies into regions. For a lifetime spanning an entire loop, annotate an enclosing plain scope.
 
 Only explicit `into name` places fresh storage or an independent copy there. Current-body placement is valid. Ancestor placement remains invalid when a conditional, repeated or callable boundary lies strictly between the declaration and destination body. Straight-line plain scopes remain transparent to permitted placement and destination visibility. Check label collisions in each body's environment, including its captures. One unused-region warning belongs to the directive only when none of its labelled bodies contains a valid authored placement targeting it.
 
@@ -386,4 +385,4 @@ The coordinated implementation removes old collection delimiters, colon/semicolo
 | Nested callback inside a call inside a bracket head | Its colon/newlines must not switch the surrounding bracket into text mode |
 | Source naming diagnostics | MON names remain governed by lexical/schema rules and embedded host names remain unchanged |
 
-At activation, inventory the real executable corpus rather than pinning a test count. Preserve each case's semantic purpose, expected stage, stable diagnostic reason and runtime/target outcome. A former semantic negative cannot count as preserved merely because it now fails parsing. Carry assigned syntax bug closures and audit gates through the coordinated implementation. Migrate executable packages, scaffolds, foreign annotations and fixtures with the compiler cutover. Publish source and codec cases for the [editor activation](../editors/roadmap.md) that follows. The documentation highlighter previews accepted syntax in listings. Remove its temporary word overrides when the shared lexical inventory catches up.
+At activation, inventory the real executable corpus rather than pinning a test count. Preserve each case's semantic purpose, expected stage, stable diagnostic reason and runtime/target outcome. A former semantic negative cannot count as preserved merely because it now fails parsing. Carry assigned syntax bug closures and audit gates through the coordinated implementation. Migrate executable packages, scaffolds, foreign annotations and fixtures with the compiler cutover. Publish source and codec cases for the [editor activation](../editors/roadmap.md) that follows. The documentation highlighter highlights the new syntax in listings. Remove its temporary word overrides when the shared lexical inventory catches up.

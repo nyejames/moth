@@ -30,11 +30,5 @@ this routing file.
 - `docs/docs/memory/` explains reference, copy, borrow and lifetime rules.
 - `docs/developer-docs/memory-management/` owns the formal memory model.
 - `docs/docs/mon/mon-format.mtf` owns literal-data decoding and encoding.
-- `docs/docs/design-scope/` owns accepted deferred work and excluded language boundaries.
-
-## Status
-
-These references describe the accepted Custom Types contract and final source
-grammar. The coordinated compiler cutover is pending. Current executable
-support and backend limits remain in `docs/docs/progress/@entry.moth`.
-Rendering a quoted example does not establish compiler support.
+- `docs/docs/design-scope/` describes language boundaries.
+- `docs/docs/progress/@entry.moth` tracks compiler and target support.

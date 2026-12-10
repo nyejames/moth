@@ -16,8 +16,7 @@ On failure, `wrapper` returns the error immediately.
 
 The surrounding function needs a compatible error return slot.
 
-Implicit numeric failure follows a different accepted rule. A private function
-without an error slot propagates it to callers within the same module without
-postfix `!`. An `Error!` function turns escaping implicit failure into `Error`;
-an exported function without an error slot must recover locally.
-See @../progress (Progress) for current compiler support.
+A private function without an error slot propagates implicit numeric failure
+within the same module. Its callers need no postfix `!` for that failure.
+An `Error!` slot exposes the failure as an `Error`. An exported function
+without an error slot must recover locally.

@@ -46,7 +46,7 @@ behind a facade when several pages need the same public surface. Keep private
 markup helpers close to the package's implementation. Move a declaration into a
 child module when that module has its own meaningful public API.
 
-Do not use an old `+*.moth` root or invent page names such as `@functions.moth`.
+Names such as `+page.moth` and `@functions.moth` are invalid.
 Only `@mod.moth`, `@package.moth` and `@entry.moth` establish root roles.
 
 ### Why the entry stays simple

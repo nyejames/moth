@@ -1,12 +1,10 @@
 # Moth Compiler Design Overview
 
-> **Final design only.** This document specifies accepted compiler design, regardless of implementation progress. Status, migration steps and backend coverage belong in the roadmap and progress matrices. `V1` identifies a deliberately bounded feature contract, not unfinished implementation. Mark genuinely unsettled design explicitly.
-
-Moth is a high-level language with typed bracket construction and composable text templates. Its compiler is a staged, backend-neutral library used by project tools, development servers, tooling overlays and builders. Backend neutrality preserves one source meaning across a closed set of official execution families: native Wasm hosted by Lappet, and browser JavaScript/HTML5 with optional integrated Wasm. The future full-stack environment composes these families. A native machine-code backend or arbitrary third-party runtime is not an official design target.
+Moth is a high-level language with typed bracket construction and composable text templates. Its compiler is a staged, backend-neutral library used by project tools, development servers, tooling overlays and builders. Backend neutrality preserves one source meaning across a closed set of official execution families: native Wasm hosted by Lappet, and browser JavaScript/HTML5 with optional integrated Wasm. The full-stack environment composes these families. A native machine-code backend or arbitrary third-party runtime is not an official design target.
 
 This document owns core compiler architecture, semantic ownership and cross-stage contracts. `docs/build-system-design.md` owns bootstrap, Stage 0 graphs, project and package topology, command policy, linking and output orchestration. Read both for cross-boundary work.
 
-Accepted roadmap plans and their approved design decisions resolve gaps or conflicts in these references. Apply explicit supersession within its stated scope, not an assumption that any newer file overrides every older authority. Before retiring a plan, preserve its unique accepted contracts in their permanent owners and update references. Implementation behaviour and progress labels do not override design.
+The language and architecture references define the contracts that plans implement. A plan can record an explicit change within its stated scope. Carry those decisions into the owning references before retiring the plan.
 
 Companion authorities:
 
@@ -15,8 +13,8 @@ Companion authorities:
 - [Wasm optimisation](developer-docs/wasm-optimisation/overview.mtf) routes to the authority for backend optimisation goals, pass placement and the policy shared with Lappet. Language semantics and validated memory contracts remain with their existing owners.
 - `docs/developer-docs/memory-management/overview.mtf` routes to reference semantics, access validation, lifetime topology and physical memory contracts. Its permanent contracts take precedence over measurement reports and implementation proposals.
 - `docs/docs/directives/directives.mtf` owns directive grammar and extension limits. `docs/docs/mon/mon-format.mtf` owns MON literal-data semantics.
-- `docs/docs/design-scope/` owns accepted and excluded language boundaries. `docs/developer-docs/style-guide/style-guide.mtf` owns implementation standards.
-- `docs/roadmap/roadmap.md` and its plans record accepted work, sequencing and open design. `docs/docs/progress/@entry.moth` and the packages-and-builders matrix record support.
+- `docs/docs/design-scope/` defines language scope and exclusions. `docs/developer-docs/style-guide/style-guide.mtf` owns implementation standards.
+- `docs/roadmap/roadmap.md` and its plans record work, sequencing and open questions. `docs/docs/progress/@entry.moth` and the packages-and-builders matrix record support.
 
 Educational compiler pages explain these contracts without overriding them. Routine internal API details belong in owning modules and doc comments. Use `index.md` to locate code rather than treating a source-path inventory as architecture.
 
@@ -34,7 +32,7 @@ For every compiler task, read the authority text and `Architectural invariants`.
 | Fingerprints and compiler reuse facts | `Fingerprints and reuse facts` | Build design > `Incremental and persistent artefacts` |
 | Generics and generated sidecars | `Generated concrete functions` and Stage 4 > `Generics` | Build design > `Generated-function boundary` |
 | Tokens, headers, source kinds and local ordering | Relevant Stage 1, 2 or 3 section | Build design > `Prepared-source orchestration` |
-| Typing, calls, directives, constants or casts | Relevant Stage 4 subsection | The feature's accepted language contract |
+| Typing, calls, directives, constants or casts | Relevant Stage 4 subsection | The feature's language contract |
 | Custom Types, hidden nominal origins, defaults or patterns | `Type identity`, `Public semantic interfaces` and Stage 4 > `Custom Types` | [Custom Type reference](docs/custom-types/custom-type-declarations.mtf), constant-value and memory references |
 | Multiple results and Core constant evaluation | Stage 4 > `Result slots and receiving boundaries` and `Core external constant evaluation` | Stage 5 > `Result channels` and routed memory references |
 | Callable Never contracts, standalone Never calls or HIR `NeverCall` | Stage 4 > `Callable return contracts` and Stage 5 > `Never functions and terminating calls` | Canonical function, call, trait, generic and external-binding references |
@@ -301,7 +299,7 @@ Compiler-owned builtins define language operations, builtin type policy, runtime
 
 Binding-backed packages expose stable package/symbol identities, opaque types, constants and free functions. They may have recursive package-local namespaces but do not expose source-defined receiver methods. Source-owned wrapper types supply method APIs over external handles. Source-module namespace records stay shallow and field-access-only.
 
-Binding metadata maps to imports, helpers, glue or native operations after HIR. WIT component discovery validates a supported foreign profile and projects it once into canonical Moth types and binding identities. AST and HIR carry no WIT syntax. The value-only V1 profile crosses independent semantic values, retains no Moth reference and returns independent Moth result graphs. Backend planning retains the closed boundary classification needed for Canonical ABI lowering.
+Binding metadata maps to imports, helpers, glue or native operations after HIR. WIT component discovery validates a supported foreign profile and projects it once into canonical Moth types and binding identities. AST and HIR carry no WIT syntax. The value-only profile crosses independent semantic values, retains no Moth reference and returns independent Moth result graphs. Backend planning retains the closed boundary classification needed for Canonical ABI lowering.
 
 Foreign `s8` through `s64` and `u8` through `u64` map to explicit `I*` and `U*` types. Foreign `f32`/`f64` map to `F32`/`F64`. `u8` does not imply `Byte`. The baseline WIT profile has no `f16` primitive, so `F16` needs an explicit foreign conversion or bit-representation contract. Foreign ABI carriers never select or rewrite a Moth-native Core or Builder type.
 
@@ -435,7 +433,7 @@ Stage 0 belongs to the build system. It selects graphs, source sets, provider or
 
 Tokenization recognises lexical forms and records exact source locations, string/template delimiter context, numeric spelling, operator/assignment spacing and recognised directive syntax. Retained tokens belong to their source. Later consumers use bounded ranges and typed handles rather than cloned token vectors.
 
-In the accepted grammar, the lexer tracks balanced delimiters and the transition from a bracket head into body text. A colon or newline inside a nested callable head or body cannot start the surrounding template body. Recognise `..` as a single spread token in expression syntax. Paths, quoted strings, literal template text and embedded CSS or JavaScript retain their own delimiter rules. These boundaries require neither semantic types nor identifier casing.
+The lexer tracks balanced delimiters and the transition from a bracket head into body text. A colon or newline inside a nested callable head or body cannot start the surrounding template body. Recognise `..` as a single spread token in expression syntax. Paths, quoted strings, literal template text and embedded CSS or JavaScript retain their own delimiter rules. These boundaries require neither semantic types nor identifier casing.
 
 The neutral numeric spelling and destination-aware materialisation service belongs to `moth-lexical`. Tokenization retains source-local spelling so the compiler can select that service for its receiving type, rather than assigning every literal an `i32` or `f64` value early.
 
@@ -456,7 +454,7 @@ Preparation is the sole owner of module-wide top-level declaration discovery. `P
 - tokens or source-kind payloads and source locations
 - dependency/re-export clauses, direct selections and aliases
 - declaration shells for constants, functions, Custom Types, aliases, traits and conformances
-- source directive runs and their authored names, operand ranges and target attachment, including `$config` input-contract shells, `$export` visibility with its optional facade-relative public route `$doc`/`$todo` annotation syntax and `$runtime` attachment to direct entry fragments
+- source directive runs and their authored names, operand ranges and target attachment, including `$config` input-contract shells, `$export` visibility with its optional facade-relative public route, `$doc`/`$todo` annotation syntax and `$runtime` attachment to direct entry fragments
 - entry-root const fragments and slot contributions with balanced template ranges
 - root-local declaration and visibility scope facts for each present root
 - dormant entry-root body separation and compile-time fragment placement information
@@ -478,7 +476,9 @@ Preparation neither checks executable bodies nor folds expressions. It attaches 
 
 Runs targeting executable entry work stay with the retained dormant body. The source-directive owner retains `$region`'s required bare label and its span as a declaration-name operand, not an expression to fold or a dependency reference. AST applies that attachment to the eligible statement's existing body scopes. It does not search descendants for a suitable target or inherit a region label through numeric-constraint flags.
 
-At an executable direct entry-root statement boundary, a bare `TEMPLATE_HEAD` begins a const-required synthetic fragment declaration. A parameterless source `$runtime` directive attached through the ordinary preceding-line run marks one following direct entry body fragment as runtime. Preparation resolves this attachment before partitioning const and runtime fragments, retains the target span and rejects named builder `$in` targets. It uses the same run, duplicate and boundary rules as other source directives, without a second fragment-prefix parser. Both captures leave the cursor after the closing bracket. In the entry root the next token must end the line or the file. Retired semicolon closers receive their syntax diagnostic. Other code reports MOTH-SYNTAX-0030 at its first token, because each top-level construct starts its own line. Other file roles keep their own fragment rejection, which names the unsupported construct rather than its layout. No runtime fallback is inferred from an unmarked template and the old direct `#[...]` and `~[...]` spellings are invalid. Preparation retains directive operands and template ranges for their existing AST expression/TIR owners rather than parsing a parallel argument language. File classification reads retained tokens and dense path rows, not surrounding expressions.
+At an executable entry-root statement boundary, a bare `TEMPLATE_HEAD` starts a const-required synthetic fragment declaration. A parameterless `$runtime` directive on a preceding line marks one direct body fragment for runtime evaluation. Resolve attachment before partitioning fragments, retain the target span and reject `$runtime` on a named builder `$in`. The ordinary source-directive parser handles stacking, duplicates and attachment. Unmarked fragments must fold.
+
+Both fragment forms leave the cursor after the closing bracket. The next token must end the line or file. Diagnose a semicolon as an invalid closer. Other trailing code on the same line reports MOTH-SYNTAX-0030 at its first token. In other file roles, identify the unsupported fragment before checking layout. Retain directive operands and template ranges for the AST expression and TIR owners. File classification reads retained tokens and dense path rows without inspecting surrounding expressions.
 
 The config dependency-clause lane retains one typed ObVer build, one canonical package name, its optional root alias and the authored spans. It uses the owned frontend path and header grammar, not a build-side parser. This declaration is a bootstrap input, not an ordinary structural provider reference, file reference or symbol binding. Ordinary source can bind selected roots but cannot qualify them with a build. This config form does not change Custom Type variant construction.
 
@@ -561,13 +561,13 @@ The typed abstract syntax tree (AST) stage consumes sorted shells and bound visi
 
 Its owners cover body-local declarations, generic inference/evidence, traits/conformances, casts, file values, callback contracts, TIR and builder root slot contributions. Root slot facts enter the non-HIR lane through ordinary visibility, never through downstream constant-name scans.
 
-In the accepted block grammar, a binary `if condition { ... }` has sibling branch scopes inside one brace pair, with an optional line-initial `else:`. A first significant `case` after the opening brace selects full matching before the subject is checked as a Bool. The subject evaluates once. Each line-initial `case` owns its scope, with pattern captures available to its guard and body. The arm-list parser recognises headers at their active depth, including the first case on the next logical line. Commas never delimit arms. External headers retain ordinary logical-line expression continuation. The body's opening brace belongs to the control's own nesting depth, so braces inside a parenthesised callback argument cannot end the outer header. Reuse the expression and delimiter owners without a competing scan or parse retry.
+A binary `if condition { ... }` has sibling branch scopes inside one brace pair, with an optional line-initial `else:`. A first significant `case` after the opening brace selects full matching before the subject is checked as a Bool. The subject evaluates once. Each line-initial `case` owns its scope, with pattern captures available to its guard and body. The arm-list parser recognises headers at their active depth, including the first case on the next logical line. Commas never delimit arms. External headers retain ordinary logical-line expression continuation. The body's opening brace belongs to the control's own nesting depth, so braces inside a parenthesised callback argument cannot end the outer header. Reuse the expression and delimiter owners without a competing scan or parse retry.
 
 Subjectless `if { ... }` tries ordinary Bool and single-pattern predicates in order and requires a final `else:`. A receive in a predicate can wait. Standalone `select { ... }` accepts only channel offers in its cases. AST scopes a receive binding to the winning body. Visit arms in source order without suspension. Evaluate each guard once and prepare the operands once only if enabled. Then fairly commit at most one ready operation atomically. With none ready, take the optional `else:` immediately or wait.
 
 Plain `{ ... }` scopes reuse ordinary lexical visibility and no-shadowing while preserving surrounding callable, loop and `then` targets. They produce no implicit value, declared lifetime identity, bulk cleanup or child-task join. Existing source-scope endpoint release still applies. `$region name` adds declared lifetime metadata to the directly owned bodies of an eligible runtime statement. Plain scopes are valid ordinary statement forms, including in const bodies, without granting new named-definition, config or entry-fragment permissions.
 
-Ranges use exclusive `to` and inclusive `through`, with `by` retaining its step contract. The removed `to &` form leaves `&` unassigned. The statement loop parser normalises `loop { ... }` to the existing `loop true { ... }` contract. Ordinary exit analysis consumes self-targeting breaks and continues while preserving body returns and failures. This creates no separate loop IR or implicit yield. Block recovery uses `catch |err| { ... }` or unbound `catch { ... }` through the existing handler and value-production owners. Bracket template controls retain their own grammar and restrictions. Child dispatch and join belong to the callable invocation, independent of a block or declared region.
+Ranges use exclusive `to` and inclusive `through`, with `by` retaining its step contract. The `&` character has no operator role. The statement loop parser normalises `loop { ... }` to the existing `loop true { ... }` contract. Ordinary exit analysis consumes self-targeting breaks and continues while preserving body returns and failures. This creates no separate loop IR or implicit yield. Block recovery uses `catch |err| { ... }` or unbound `catch { ... }` through the existing handler and value-production owners. Bracket template controls retain their own grammar and restrictions. Child dispatch and join belong to the callable invocation, independent of a block or declared region.
 
 Synthetic control-flow scopes take their identity from the module's path interner. The
 compiler-only component cannot collide with a source binding, and unrelated or parallel
@@ -633,19 +633,14 @@ existing deterministic traversal and owners. Readiness alone cannot mark it done
 Diagnostics preserve meaningful dependency and local validation order. A consumer
 checks its own contract and prerequisites in the order defined by its semantic
 owner. Argument labels precede the operands they admit, and a failed prerequisite
-precedes dependent work. Historical precedence between independent compiler
-phases is not a compatibility contract. For example, trait validation may report
-an unknown type before an unrelated invalid constant that an older readiness
-prefix happened to visit first. Fixing that error must expose the independent
-failure. Changed order remains deterministic and is recorded in focused tests.
+precedes dependent work. Independent errors follow deterministic traversal
+order. For example, trait validation can report an unknown type before an
+unrelated invalid constant. Fixing the first error must expose the second.
 
-Remove duplicate readiness work when its consumers migrate. Preserve one writer
-for each fact, existing affected-consumer wakeups and publication boundaries.
-This contract needs no universal query engine, parallel readiness registry or
-diagnostic buffering to reproduce historical phase precedence. It does not
-broaden ordinary-body recovery or change provider ordering, failure lanes or
-source and diagnostic lifetimes. No pending semantic work crosses a boundary
-that promises a completed immutable artefact.
+Each readiness fact has one writer. Its publication wakes only affected
+consumers. Readiness preserves ordinary-body recovery, provider ordering,
+failure lanes and source and diagnostic lifetimes. No pending semantic work
+crosses a boundary that promises a completed immutable artefact.
 
 #### Ordinary-body diagnostic recovery
 
@@ -661,7 +656,7 @@ Before admitting each additional body, AST checks the module error allowance and
 
 Once emission records any error, AST captures the collected body diagnostics once and returns the diagnosed outcome. It skips finalisation, generated-request draining, HIR, borrow validation, generated completion and every later stage that needs a valid AST.
 
-Broader AST or statement recovery is deferred separately. It would need its own isolation evidence and bounded work accounting before it could extend this boundary.
+Recovery stops at the body boundary. Statement-level recovery would require its own isolation proof and work budget.
 
 #### Dependencies and visibility
 
@@ -679,9 +674,9 @@ Compiler and binding-backed calls use the same rule. AST carries `TypeId` throug
 
 #### Bracket construction
 
-[Unified Bracket Construction](unified-bracket-construction-design.md) defines the accepted roles. The expression owner resolves them once from local evidence, an immediate receiver, a wrapper contract or a directive. Fix construction kind and nesting before numeric leaf inference. Each ordinary head item stores one element. Only `..xs` expands one level. A colon leaves these roles unchanged. Direct map entries keep their own key and value contract.
+[Unified Bracket Construction](unified-bracket-construction-design.md) defines the contribution roles. The expression owner resolves them once from local evidence, an immediate receiver, a wrapper contract or a directive. Fix construction kind and nesting before numeric leaf inference. Each ordinary head item stores one element. In a head, only `..xs` expands one level. A colon leaves these roles unchanged. Direct map entries keep their own key and value contract.
 
-A body child supplies one expression or structural contribution. For element type `T`, compose one `T` or the members of a compatible sequence of `T`. Infer from immediate evidence only. An ordinary nested construction produces its own value. A structural `if` or `loop` inherits the receiving context. Resolve these roles before specialisation, so a generic element stays one element. Only an established text body or text slot can format eligible builtins implicitly. Keep `CASTABLE_TO_STRING` and `TRY_CASTABLE_TO_STRING` evidence for explicit casts to `[Char]`.
+Inside a body, `[x]` inserts one expression. To construct a collection as the child expression, use `[[x, y]]`. Its result then follows the ordinary body rule. Reject `[x, y]` and `[..x]` as bare body children. For element type `T`, compose one `T` or the members of a compatible sequence of `T`. Infer from immediate evidence only. An ordinary nested construction produces its own value. A structural `if` or `loop` inherits the receiving context. Resolve these roles before specialisation, so a generic element stays one element. Only an established character body or text slot can format `Bool`, fixed-width integers, binary floats and decimals implicitly. Direct character contributions and character collections already fit. `Byte` and `Error` require explicit conversion. Keep `CASTABLE_TO_STRING` and `TRY_CASTABLE_TO_STRING` evidence for explicit casts to `[Char]`.
 
 Reject ordinary empty colon bodies even with a known receiver. Preserve structural absence, explicitly supplied empty values, meaningful whitespace and controls that emit nothing. Simple collections and maps use ordinary typed construction. Fixed capacity requires a conservative upper bound on every path, including repetition. Measure fresh quoted or constructed `[N Char]` in Unicode scalars. An unknown bound, including one dependent on unresolved placement, is a source error in every profile.
 
@@ -734,7 +729,7 @@ Source misuse receives a typed arity/type diagnostic at its receiving site. A co
 
 AST constructs one numeric resolution state per executable body, including the body root and nested control flow. A binding has one static type. The state is numeric-only and construction-owned: it retains unresolved literal origins, lexical category/spelling handles and source-span witnesses, plus eligible numeric constraints. It is not a general unknown type, a placeholder `TypeId`, a second AST or a durable expression recipe. Resolved structure remains fixed while numeric leaves are pending.
 
-Represent an unresolved numeric origin explicitly. `None`, `TypeId(0)`, a removed builtin identity or a valid-looking `I32` type cannot stand for that origin. Known composite structure with pending numeric leaves remains construction-owned until completion can intern its canonical type.
+Represent an unresolved numeric origin explicitly. `None`, `TypeId(0)` or a concrete type such as `I32` cannot stand for that origin. Known composite structure with pending numeric leaves remains construction-owned until completion can intern its canonical type.
 
 Constraints come only from eligible exact receiving boundaries and numeric equalities: annotations, writes/copies of one binding, concrete parameter and result slots, fields, typed collection entries, value-producing receivers, and equality links through copies or an existing numeric generic parameter. No value/range guesses, trait/effect/backend choices, search over conversions or callee-body inspection choose a type. One generic signature can connect existing numeric origins; each concrete generic body gets its own state.
 
@@ -788,7 +783,7 @@ Pending storage grows only with authored work under the existing resource policy
 
 A binding may advertise a compiler-owned typed constant-evaluation operation beside its backend lowerings. AST dispatches that operation through the resolved stable binding identity into compiler-owned Rust evaluation. Package spelling, helper names, arbitrary callbacks, JavaScript execution and source purity annotations are not dispatch mechanisms.
 
-V1 permits trusted Core-origin registrations only. Parameters use shared access, success slots have the accepted fresh-result classification, no error channel exists and the complete signature matches the operation's supported value contract. Ordered multiple results and supported optionals follow ordinary result-slot rules. A V1 slot holds a builtin Text, I32 or Bool leaf with at most one optional layer, so the operation's own slot table and the call's registered success types fully determine each stored value's type. Zero or several folded results replace the call with one ordinary constant result block. Opaque handles, unresolved types and unsupported value representations are ineligible. An invalid trusted registration or evaluator result is a compiler bug, not a fold refusal.
+Only trusted Core registrations can supply these evaluators. Parameters use shared access, success slots have the fresh-result classification, no error channel exists and the complete signature matches the operation's supported value contract. Ordered multiple results and supported optionals follow ordinary result-slot rules. A slot holds a `[Char]`, `I32` or `Bool` value with at most one optional layer, so the operation's own slot table and the call's registered success types fully determine each stored value's type. Zero or several folded results replace the call with one ordinary constant result block. Opaque handles, unresolved types and unsupported value representations are ineligible. An invalid trusted registration or evaluator result is a compiler bug, not a fold refusal.
 
 Required and opportunistic folding share one evaluator and ordinary constant owners. Normal visibility, argument order, access checks, arity and source handling syntax are validated first. Evaluation requires genuine compile-time inputs with the concrete data the operation observes. Shared access alone is not constness.
 
@@ -798,13 +793,13 @@ A fully folded call contributes no runtime call, helper or asset requirement, bu
 
 A missing evaluator or runtime argument produces a required-constant diagnostic where constness is required and retains the runtime call otherwise. The same distinction applies to a bounded evaluation refusal. An observing operation on an unresolved structural resource string cannot guess its characters: required folding diagnoses it, while opportunistic evaluation keeps the runtime operation. Checked-value failures retain the language's established compile-time failure policy rather than silently becoming runtime work.
 
-Operations use deterministic work/output limits and checked capacities through the shared constant-evaluation owner. Refusal carries a typed reason and produces no partial output. Optional absence remains an ordinary successful value, distinct from refusal, zero results and an error channel. Fallible calls, mutable execution, arbitrary source-function interpretation and user-selected evaluators are outside V1.
+Operations use deterministic work/output limits and checked capacities through the shared constant-evaluation owner. Refusal carries a typed reason and produces no partial output. Optional absence remains an ordinary successful value, distinct from refusal, zero results and an error channel. The trusted evaluator interface excludes fallible calls, mutable execution, arbitrary source-function interpretation and user-selected evaluators.
 
 The closed operation vocabulary contains only registered operations with real consumers. Registration checks the complete signature before installation, and evaluation validates every returned slot. Provider JavaScript, Builder and Dependency registrations cannot select compiler-owned Rust evaluation. A runtime call may retain individually folded arguments without losing their evaluation order or effects.
 
 #### Custom Types
 
-The [Custom Type references](docs/custom-types/custom-type-declarations.mtf) own exact syntax and observable behaviour. Stage 4 completes the single nominal definition described under `Type identity`. A declaration has ordered common fields and may add a closed variant set. Declaration-owned anonymous fields recursively use that definition. Variants have no independent type, generic parameters or receiver namespace. The accepted declared-recursion boundary remains unchanged.
+The [Custom Type references](docs/custom-types/custom-type-declarations.mtf) own exact syntax and observable behaviour. Stage 4 completes the single nominal definition described under `Type identity`. A declaration has ordered common fields and may add a closed variant set. Declaration-owned anonymous fields recursively use that definition. Variants have no independent type, generic parameters or receiver namespace. Direct and mutual recursion in type declarations are excluded.
 
 One constructor finisher consumes a borrowed view of common fields followed by the selected payload fields. It validates positional and named routing, duplicates, unknown labels, exact receiving types and required fields. Supplied expressions execute once in authored order before their values occupy declaration-ordered slots. Raw numeric leaves receive their declared exact type through the ordinary numeric owner. Optional fields without defaults remain required, and a supplied `none` is never replaced. Named field-only types require their named constructor. A variant-bearing type always selects a variant. Parentheses depend on the selected value's total common-plus-payload field count, not payload arity alone.
 
@@ -814,7 +809,7 @@ Defaults cannot depend on generic parameters for their type, evaluation or value
 
 Every runtime anonymous literal node requires an established anonymous receiver, recursively, regardless of whether its initialisers could fold. A required-const literal can create the const-literal-owned nominal origin described under `Type identity`. Nested values complete before parent fields. Initialisers use the surrounding scope and run once in source order. Labels create no local bindings. Named empty declarations, declaration-owned empty children and required-const empty values remain valid. Existing anonymous constants may materialise at runtime with their already established nominal types. These rules create no universal unit or tuple type, and constness remains an evaluation boundary rather than a separate type family.
 
-An established hidden receiver types a fresh anonymous literal, including fresh branches of a value-producing conditional. An existing value retains its own identity. Runtime branch literals without an established receiver fail at the missing receiving contract instead of inventing independent types, while distinct const origins never unify by shape. Declared nested field relationships may infer an enclosing generic argument through the existing immediate inference owner. The compiler introduces no general row inference, implicit conversion to named types or inference of a closed variant set. Standalone hidden generic arguments remain outside V1. Runtime collection and map elements cannot create independently inferred anonymous types. `Public semantic interfaces` owns the permitted named-parent and exported-constant crossings.
+An established hidden receiver types a fresh anonymous literal, including fresh branches of a value-producing conditional. An existing value retains its own identity. Runtime branch literals without an established receiver fail at the missing receiving contract instead of inventing independent types, while distinct const origins never unify by shape. Declared nested field relationships may infer an enclosing generic argument through the existing immediate inference owner. The compiler introduces no general row inference, implicit conversion to named types or inference of a closed variant set. A standalone hidden type cannot serve as an independent generic argument. Runtime collection and map elements cannot create independently inferred anonymous types. `Public semantic interfaces` owns the permitted named-parent and exported-constant crossings.
 
 Common fields project directly. Payload fields require a successful resolved pattern, including when another expression already reveals the selected tag. AST records a field selector that distinguishes common storage from a selected variant's payload storage. One pattern resolver serves subject matches, single-predicate conditionals, ordered subjectless predicate cases, repeated statement predicate loops and existing conditional template heads. It validates the exact qualifier, selected field names, optional renames, access requests, duplicate selections, local names and scope rules. Capture order is independent of declaration order and omitted fields create no capture. A common-only pattern is irrefutable for the exact Custom Type. Nested destructuring and positional all-field capture are outside this contract.
 
@@ -862,7 +857,7 @@ The contract is exact on functions, receiver methods, callback signatures and cl
 
 A declared Never body is valid only when every reachable path in the specialised active AST diverges. Fall-through, `return`, `return!` and postfix `!`/`?` that return to the caller do not satisfy it. Proof sources are compile-time-false assertions, standalone Never calls, normalised-true loops with no reachable self-targeting `break`, lexical scopes, branches and exhaustive matches. Collection and range loops stay conservatively finite. Recursive Never proof cycles that depend on their own unvalidated contracts are rejected with `MOTH-RULE-0055` (`invalid_return_shape.never_proof_depends_on_cycle`) rather than accepted or raised as a compiler bug. A cycle that closes through a trait-bound call in a generic body is rejected after materialisation; see `Generics`.
 
-An unannotated user function whose specialised body always diverges is rejected. The diagnostic offers `-> !` as the permanent-divergence choice and an ordinary type as the temporary-placeholder choice. Explicitly typed ordinary functions may currently diverge without becoming Never to callers. The compiler-owned entry is exempt.
+An unannotated user function whose specialised body always diverges is rejected. The diagnostic offers `-> !` as the permanent-divergence choice and an ordinary type as the temporary-placeholder choice. Explicitly typed ordinary functions may diverge without becoming Never to callers. The compiler-owned entry is exempt.
 
 Implicit built-in failure that can escape a Never body is a closed-boundary diagnostic. The body handles it locally. A Never call has no failure successor.
 
@@ -946,7 +941,7 @@ Folding requires `Composed` or later. AST-to-HIR handoff requires `Finalized`.
 
 An exact `TirView` is the structural read authority after parser emission. Its `TirViewIdentity` contains the module-local root, phase and complete value context. The context contains only the optional expression, slot-resolution and wrapper-context overlay IDs, whose payloads remain owned by the module store. This identity determines effective reads, preparation and cycle detection. Consumers do not carry parallel authority tokens, store identities, context tables or overlay stacks outside the view.
 
-Template folding keeps borrowed fold inputs and has no fold cache: each consumer folds the prepared view it holds. An owned-folder signature copied inputs and slowed matched timings, and fold-key normalisation cost more than the low reuse a cache would see. Reopen these choices only with a new causal hypothesis and complete lifetime and invalidation evidence.
+Each consumer folds its borrowed prepared view directly. There is no fold cache. Reuse of identical views is too low to justify copying inputs or normalising overlay chains for keys. A cache would need evidence of a net benefit and a complete lifetime and invalidation contract.
 
 Recursive consumers use two explicit view transitions:
 
@@ -1052,7 +1047,7 @@ The direct `.mtf` service has no containing output artefact or route. It returns
 
 #### Constrained closures
 
-The [closure reference](docs/closures/closures.mtf) owns the accepted source contract. An immediate callback parameter or declared common or payload field supplies a closure literal's signature, including fields of declaration-owned anonymous Custom Types. Formation remains contextual and runtime-only. AST resolves invocation parameters and lexical captures once, then checks the ordinary statement body through the existing callable owners. The full return contract permits zero, one or multiple success slots, an optional final error slot or whole Never. Returns and propagation exit this invocation, with no implicit tail result. Fresh callable control targets prevent `return`, `break`, `continue` and `then` from escaping into the forming body.
+The [closure reference](docs/closures/closures.mtf) owns the source contract. An immediate callback parameter or declared common or payload field supplies a closure literal's signature, including fields of declaration-owned anonymous Custom Types. Formation remains contextual and runtime-only. AST resolves invocation parameters and lexical captures once, then checks the ordinary statement body through the existing callable owners. The full return contract permits zero, one or multiple success slots, an optional final error slot or whole Never. Returns and propagation exit this invocation, with no implicit tail result. Fresh callable control targets prevent `return`, `break`, `continue` and `then` from escaping into the forming body.
 
 Each closure body owns its numeric inference state and begins in ordinary checked arithmetic. Captured values retain their established types. Formation-site arithmetic mode does not leak across the callable boundary, while eligible statements in the body may apply their own constraints. This independence does not make a nested closure an additional diagnostic-recovery root.
 
@@ -1075,7 +1070,7 @@ numeric, cast, collection and template semantics retain their established owners
 
 Callable type/access contracts, executable bodies and parameter defaults have distinct completion prerequisites. A supplied argument needs its slot contract and execution needs the callee body, while omission also requires the relevant default. A default may call a function that calls the original function with that argument supplied when these required facts are acyclic. Every authored default still receives validation and required folding before final publication. Recursive const executable call graphs and genuine prerequisite cycles remain rejected. A cycle diagnostic names the required fact that closes the cycle and shows a bounded authored dependency chain, including an omitted argument or capacity reference where it creates the edge. Re-entering a declaration alone is not proof of a cycle.
 
-The accepted const access contract lives in `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf` > `Const execution: generational access validation`. The interpreter preserves real reference relationships, including projected places, shared aggregate children, binding cells and allocation identity. Its attempt-local storage distinguishes live reference handles from immutable value IDs. A checked mutation clock (or equivalent generation facts) tracks successful overlapping writes. Mutable aliases may coexist, while subsequent use of an invalidated immutable reference is a non-catchable source diagnostic. Static type, eligibility and mutation permissions remain authoritative. No runtime HIR, static borrow or lifetime proof, affine transfer, REC or physical planning is required for const bodies. Unexecuted bodies and paths receive normal static checks but no dynamic access verdict.
+The const access contract lives in `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf` > `Const execution: generational access validation`. The interpreter preserves real reference relationships, including projected places, shared aggregate children, binding cells and allocation identity. Its attempt-local storage distinguishes live reference handles from immutable value IDs. A checked mutation clock (or equivalent generation facts) tracks successful overlapping writes. Mutable aliases may coexist, while subsequent use of an invalidated immutable reference is a non-catchable source diagnostic. Static type, eligibility and mutation permissions remain authoritative. No runtime HIR, static borrow or lifetime proof, affine transfer, REC or physical planning is required for const bodies. Unexecuted bodies and paths receive normal static checks but no dynamic access verdict.
 
 Nested calls, value blocks, handlers and templates resolve actual storage and preserve reference identity and access witnesses until the surrounding evaluation's required publication boundary. Freeze validated finite data into the existing folded-value owner, preserving exact types, slot order, provenance and internal allocation sharing across fields and result slots. Equal contents do not imply shared allocation identity. Frozen allocation identities remain distinct from interned equal content and expression IDs. The published graph owns its data and contains no live storage, handles, generations or donor-local identities. HIR materialises each shared allocation once within each independent receiving occurrence and exposes those relationships to ordinary borrow and lifetime validation. Runtime receiving modes determine access to the new allocations.
 
@@ -1113,7 +1108,7 @@ advantage over backend tools; it does not change accepted source or the validate
 
 #### Channels boundary
 
-`docs/docs/async/channels.mtf` owns accepted V1 source semantics. The
+`docs/docs/async/channels.mtf` defines the channel operations. The
 compiler resolves contextual two-result channel construction, directional
 endpoint contracts, direct-call child dispatch and send/receive through the ordinary typed
 expression, callable and statement owners. `select` uses the same typed owners for
@@ -1141,10 +1136,9 @@ instantiates actual invocation, channel and approved host lifecycle owners
 without inventing an escape or relaxing single-owner legality. The compiler
 publishes backend-neutral continuation and cleanup requirements with the
 ordinary memory requirements. Backends consume those validated facts and the
-selected physical memory/target plan. The precise continuation representation
-and host ABI require the Channels architecture checkpoint and evidence;
-synchronous functions retain normal call lowering where no suspension is
-reachable. No profile-dependent semantic acceptance or optional GC proof.
+selected physical memory/target plan. Continuation representation and host ABI obligations must be settled in the validated target and memory contracts before lowering.
+Synchronous functions retain normal call lowering where no suspension is
+reachable. Source validity is independent of build profile and GC strategy.
 
 ### Stage 5: HIR and validation
 
@@ -1221,7 +1215,7 @@ HIR makes implicit-failure edges, handler joins and built-in `Error` materialisa
 
 The private same-module failure lane uses the same explicit success/error control-flow contract. Any shared physical carrier belongs to the target ABI only. The lane adds no public or foreign result contract, global last-error variable, semantic aggregate or fabricated payload extraction. Pruning waits until all relevant source/generated failure summaries converge and the private lane is installed; a missing provisional summary is not evidence of infallibility. It removes unreachable handler HIR and dead executable contributions, calls, captures, generated requests, link facts and capability requirements. The rewritten HIR is revalidated and affected borrow, numeric-proof and link analyses are refreshed before publication.
 
-JavaScript may pack results into a private array/object and external wrappers may translate their success/error envelope at the ABI boundary. Supported Wasm scalar results, including mixed I32/F32/I64/F64 slots, use native ordered function types, calls and returns independently of the reserved multi-value request toggle. Unsupported aggregate, handle, fallible and optional-alias/variant capabilities retain their normal target diagnostics until their lowering contracts exist. ABI storage alone creates no source allocation family and merges no result lifetimes.
+JavaScript may pack results into a private array/object and external wrappers may translate their success/error envelope at the ABI boundary. Supported Wasm scalar results, including mixed I32/F32/I64/F64 slots, use native ordered function types, calls and returns independently of the reserved multi-value request toggle. Target validation diagnoses any aggregate, handle, fallible or optional-alias/variant operation outside the selected lowering contract. ABI storage alone creates no source allocation family and merges no result lifetimes.
 
 #### Never functions and terminating calls
 
@@ -1285,8 +1279,6 @@ Closure formation records a private executable identity and its resolved environ
 Borrow validation resolves calls to access/effect summaries. Target validation and lowerers resolve executable targets through explicit graph, capability and link-plan inputs.
 
 ### Stage 6: borrow validation
-
-The live production implementation status, borrow-analysis performance investigations and Boracle-to-production implementation decisions are tracked in `docs/roadmap/plans/production-borrow-checker.md`. This section defines the solver-independent end-state handoff, not a running inventory of alpha code.
 
 Borrow validation runs for the runtime executable bodies of every canonical module and generated concrete function. Required source const functions use the Stage 4 access contract instead and never enter validation-only HIR. It enforces shared/exclusive access, mutable call access, conservative collection/map aliasing, control-flow joins and no-later-use proof for optional transfers. Retaining a `[Char]` map key protects its shared storage while retained. A possible insertion through `set` requires conservative protection. A lookup, proven replacement of the value or failed insertion does not retain the incoming key. Independent edits require an explicit copy.
 
@@ -1430,7 +1422,7 @@ An assertion message needing runtime construction requires a target that can exe
 
 Reachable site-root strings and browser document-title calls likewise require explicit host policies/capabilities. A backend name alone does not prove a browser host or a meaningful site root.
 
-Target validation precedes physical memory planning. A failed physical refinement falls back conservatively without reopening source or target validity. Accepted `$layout` direction constrains representation without creating another nominal type category. Its exact field/layout contract remains open design, so consumers must not invent one.
+Target validation precedes physical memory planning. A failed physical refinement falls back conservatively without reopening source or target validity. A compiler-owned `$layout` constraint governs representation while preserving nominal identity. Consumers can rely only on layout facts supplied by the validated contract.
 
 ## Backend-facing compiler handoff
 
@@ -1452,7 +1444,7 @@ Lowerers implement language-owned operations with native instructions or helpers
 
 Lowerers are selected from the official native Wasm and browser JavaScript/Wasm implementations. They can specialise validated operations for those targets, including generated JavaScript-to-Wasm call glue, without exposing open-ended backend semantics or an LLVM-style native target SDK. The build system retains its constrained project-builder interface for composing supported targets and output policy.
 
-Lowerers consume `HirTerminator::NeverCall` and `HirFunctionReturnContract::Never`, not result absence. A Never function has a zero-result ABI. JavaScript emits the call exactly once, then throws `Moth \`-> !\` function returned unexpectedly`. External Never glue wrappers throw if the import returns. JavaScript lowering covers local, cross-module, generated and binding-backed Never targets. Current Wasm emits a result-less `call` followed by `unreachable` for targets that pass its ordinary call-target validation. Structured LIR must not invent Never from missing results.
+Lowerers consume `HirTerminator::NeverCall` and `HirFunctionReturnContract::Never`, not result absence. A Never function has a zero-result ABI. JavaScript emits the call exactly once, then throws `Moth \`-> !\` function returned unexpectedly`. External Never glue wrappers throw if the import returns. JavaScript lowering covers local, cross-module, generated and binding-backed Never targets. Wasm emits a result-less `call` followed by `unreachable` for targets that pass its ordinary call-target validation. Structured LIR must not invent Never from missing results.
 
 ### Numeric scalar storage and carriers
 
@@ -1467,7 +1459,7 @@ Scalar metadata alone creates no allocation family and moves no aggregate-layout
 The standalone Rust crate `moth-mon` owns the isolated literal-data codec. Its allowed dependency direction is `moth` -> `moth-mon` -> `moth-lexical`, with a direct `moth` -> `moth-lexical` edge. Neither extracted crate depends on `moth` or `xtask`, including development and build dependencies. Independent Rust consumers depend on `moth-mon` without linking the compiler. The supported `pub use moth_mon as mon;` convenience re-export exposes the same API and Rust types, not a wrapper or second implementation. Canonical Rust API documentation belongs to `moth-mon`. The codec receives complete caller-supplied text or values and a prepared exact schema, then returns owned data or encoded text. It performs no project discovery, file IO, module compilation, expression evaluation or backend lowering.
 
 `moth-lexical` also owns the shared identifier character rules, source-word
-inventory and reserved user-name predicate. Reserve `select` under the same rules in Moth and MON. `String` is an ordinary name with no builtin or alias. Only an unresolved exact `String` in a type position can prompt a `[Char]` suggestion. Source-category casing remains a
+inventory and reserved user-name predicate. Reserve `case`, `into`, `select` and `through` under the same rules in Moth and MON. `String` is an ordinary name with no builtin or alias. Only an unresolved exact `String` in a type position can prompt a `[Char]` suggestion. Source-category casing remains a
 compiler check and does not restrict MON field names. Its numeric ownership appears
 under `Stage 5: HIR and validation` > `Numeric ownership`.
 
@@ -1488,13 +1480,13 @@ The literal reader uses a bounded MON cursor, not AST expression parsing, compil
 
 A caller prepares and validates its finite schema/default tree once, then reuses it immutably. A Custom Type schema owns common fields, an optional closed variant set and an optional qualifier. It stores common fields once and prepares the common-plus-selected-payload lookup used by decoding, programmatic validation, completion and writing. Schema eligibility includes every possible field. Owned decoded values remain valid after the caller releases input, with no public borrowed document view, alias preservation or cyclic value graph. Internal borrowing during a call is permitted.
 
-MON is schema-directed literal data, not source inference. A prepared schema records concrete receiver contracts, never a stored source semantic profile or `Schema::with_profile` selection. Explicit-width schema variants retain their own range/precision limits. `SchemaType::Integer` names the MON receiver contract, not the removed Moth source `Int`; lossless `Integer` and `Decimal` value data remain owned MON values without source-type aliases. Shared `moth-lexical` materialisation applies the chosen receiver directly, while MON preserves its independent bounded parsing, finite/default checks, negative zero, integer map-key identity, insertion order, duplicate-key behavior and owned output/error contexts.
+MON is schema-directed literal data, not source inference. A prepared schema records concrete receiver contracts, never a stored source semantic profile or `Schema::with_profile` selection. Explicit-width schema variants retain their own range/precision limits. `SchemaType::Integer` names the MON receiver contract. Lossless `Integer` and `Decimal` data remain owned MON values without source-type aliases. Shared `moth-lexical` materialisation applies the chosen receiver directly, while MON preserves its independent bounded parsing, finite/default checks, negative zero, integer map-key identity, insertion order, duplicate-key behavior and owned output/error contexts.
 
 ### Publication and receiving contracts
 
-Document/value encoders share one writer. Moth `[Char]` uses the quoted text schema exclusively, including empty text and map keys. A standalone Rust schema can separately request a sequence of characters. Never infer one schema from the other. The accepted codec grammar reads bracketed sequences and keyed maps, with `[=]` for the empty map. The literal syntax identifies the container kind. The prepared schema checks element, key and value types and supplies validated defaults for omitted common or selected payload fields. Selected Custom Type values follow the same total-field parenthesis rule as source construction. A qualifier must match the schema, while an anonymous schema adds no synthetic qualifier. Wrappers, spreads and calls never execute in MON. Optionality alone does not allow omission. Supplied `none` is not replaced and nested values do not deep-merge with defaults.
+Document/value encoders share one writer. Moth `[Char]` uses the quoted text schema exclusively, including empty text and map keys. A standalone Rust schema can separately request a sequence of characters. Never infer one schema from the other. The codec reads bracketed sequences and keyed maps, with `[=]` for the empty map. The literal syntax identifies the container kind. The prepared schema checks element, key and value types and supplies validated defaults for omitted common or selected payload fields. Selected Custom Type values follow the same total-field parenthesis rule as source construction. A qualifier must match the schema, while an anonymous schema adds no synthetic qualifier. Wrappers, spreads and calls never execute in MON. Optionality alone does not allow omission. Supplied `none` is not replaced and nested values do not deep-merge with defaults.
 
-A standalone host field marked required stays required even when every field of its child schema has a default. Only the source compiler's declaration completion derives inline anonymous defaults, then supplies their completed values to a future extraction boundary. MON adds no default-variant selection or source evaluator. The document root remains a field record, distinct from the unified nominal schema. A codec data-record schema and the existing `Value::Record` physical shape remain valid and do not reintroduce a separate Moth source family.
+A standalone host field marked required stays required even when every field of its child schema has a default. Only the source compiler's declaration completion derives inline anonymous defaults and supplies the completed values at schema extraction. MON adds no default-variant selection or source evaluator. The document root remains a field record, distinct from the unified nominal schema. A codec data-record schema and the existing `Value::Record` physical shape remain valid and do not reintroduce a separate Moth source family.
 
 Resource and site-root pieces must have final characters before conversion to MON data. Unresolved anchors fail conversion. The codec exposes no Resource value and never reconstructs dependencies from strings.
 
@@ -1506,4 +1498,4 @@ Writing is deterministic for the same ordered value, schema and encoder version,
 
 ### Moth-native integration boundary
 
-Moth-native encode/decode, `$mon` convenience, automatic schemas from ordinary Moth types and static MON assets are accepted extensions. They reuse this codec and normal output ownership without serialization traits, another literal parser or hidden schema/runtime state in strings/templates. Exact directive/command syntax and schema-extraction/runtime handoffs remain open design. Dynamic schemas, public borrowed views, streaming and canonical-byte services require a separately accepted use case.
+Moth-native encoding, decoding, `$mon`, schema extraction from ordinary Moth types and static assets share the same codec and normal output ownership. The codec has no serialization traits, second literal parser or hidden schema state in text. Its public API takes prepared schemas and complete inputs. It excludes dynamic schemas, borrowed document views, streaming and canonical-byte services.

@@ -31,17 +31,16 @@ A trait bound may enable the unique receiver behaviour provided by its static co
     }
 ]
 
-### Current implementation limits
+### Forms Moth rejects
 
 - explicit call-site generic syntax
 - inline generic parameter sugar such as `value type A`
 - recursive generic types
 - receiver methods on concrete instances
-- generic external package functions and types
-- nested inline `of` applications beyond the accepted single application
+- nested inline `of` applications
 - public `Option`/`Result` constructors
 
-### Custom Types V1 boundaries
+### Custom Types
 
 Standalone hidden anonymous values cannot serve as arbitrary generic arguments.
 A named type can contain declaration-owned anonymous children and still serve
@@ -50,7 +49,7 @@ parameters. Their defaults must be semantically independent of those parameters.
 See @../custom-types/#anonymous-custom-types (Anonymous custom types) and
 @../custom-types/#construction-and-fields (Construction and fields).
 
-### Outside generic design scope
+### Other limits
 
 - generic function values
 - higher-order polymorphism
@@ -68,13 +67,8 @@ See @../custom-types/#anonymous-custom-types (Anonymous custom types) and
 - specialization
 - associated types
 
-Deferred surfaces may land in future Alpha iterations. Outside-scope surfaces require an explicit language-philosophy change before they can be added.
-
-The planned @../closures/ (closure design) takes its signature from a declared
-callback slot. A narrower design for references to named, monomorphic,
-non-capturing functions remains an open question.
+A @../closures/ (closure) takes its signature from a declared callback slot.
 
 ### Concepts related to generic limits
 
 - For trait bounds see @../traits/#generic-trait-bounds (Generic trait bounds).
-- For the current implementation status see @../progress (Progress matrix).

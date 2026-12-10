@@ -16,9 +16,7 @@ Owners:
 
 The semantic rules are unchanged. A fallible call runs once and takes either its success edge or its error edge. Ordered success slots stay separate from the single error channel. No `Result` value, tuple or semantic aggregate is manufactured at the boundary.
 
-## Status
-
-Accepted design with implementation deferred. The Wasm backend lowers no registered host-binding import and has no fallible, Error or boundary-handle lowering. No `ValidatedMemoryPlan` producer exists either. These layouts are the target contract for that producer. They don't authorise a temporary memory planner, a guessed layout or an executable artefact with placeholder ABI facts. Current support lives in the progress matrix.
+Executable artefacts require a validated memory plan and complete ABI facts for each binding. A guessed layout or placeholder cannot satisfy this boundary.
 
 ## Profile and conventions
 
@@ -514,16 +512,16 @@ A deferred family needs its own approved layout before any binding accepts it. A
 
 ## Compiler prerequisites
 
-The Wasm producer must deliver these before any native host call executes:
+A native host call requires all of the following.
 
-1. A `ValidatedMemoryPlan` producer for the boundary's string, frame and scope allocations.
+1. A `ValidatedMemoryPlan` covering the boundary's string, frame and scope allocations.
 2. Registry validation of the restricted host profile, including the V1 support table above and the package-path `#` rule.
 3. Host-import lowering from canonical binding identity to the import names above.
 4. Fallible-call lowering through `out_frame` and `status`, plus builtin `Error` value lowering.
-5. `i64` resource-token carriage, replacing today's `i32` handle comment on `ExternalAbiType::Handle`.
+5. `i64` resource tokens at the host boundary.
 6. The `staged_text_take` import and the call-scope helper exports.
 7. Builder-selected export wrappers and the manifest.
-8. Moving the compiler's existing `host.assertion_failed` import into the reserved helper namespace with a frozen span-based signature. Today it takes an `i32` string handle and the HTML builder's JavaScript bootstrap implements it, so that host moves with it.
+8. A reserved assertion-failure helper with a fixed span-based signature shared with the HTML builder's JavaScript bootstrap.
 
 ## Related reading
 

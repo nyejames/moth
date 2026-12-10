@@ -2,9 +2,8 @@
 
 This README guides humans and agents editing `docs/docs/patterns/`. The pages
 are a user-facing introduction to building larger Moth programs and an
-**authority for intended composition patterns**. They describe the accepted
-final design, including work not yet implemented. They are not an alternate
-language grammar or a status matrix.
+**authority for intended composition patterns**. Write examples in the language described by the topic references.
+Keep implementation status in the progress matrices.
 
 ## Why this section exists
 
@@ -149,16 +148,14 @@ Each pattern page should contain:
 - An **Advanced** explanation of dependency boundaries, tradeoffs, relevant
   compiler/builder ownership, error/lifetime behaviour and what to avoid.
 - Links to the canonical language, packages and project docs for exact rules.
-- A clear local note before conceptual code that uses unimplemented features.
-  Use present tense for settled semantics. Use "planned", "proposed" or
-  "illustrative" for unsettled package APIs.
 - A meaningful next-page link or entry pager.
 
-Prefer complete, idiomatic examples over disconnected signatures. A code block
-should have one clear purpose, no obsolete syntax and no invented type
-conversions. A proposed declaration can be useful, but label it as proposed and
-do not imply it compiles on the current alpha. Avoid offering two equally
-prominent ways to do the same common task.
+Describe language and package behaviour in the present tense. Keep support
+status in the progress matrix. Omit speculative API signatures. Show how an
+application divides responsibilities when exact package signatures are open.
+
+Prefer complete, idiomatic examples. Give each block one clear purpose and
+show the simplest way to achieve it.
 
 Show literal fragment syntax in prose as a quoted string, such as
 `["[...]"]` or `["[$in title:...]"]`. Backticks don't protect square brackets
@@ -194,9 +191,10 @@ Before publishing changes, confirm:
 
 1. Syntax uses bare `[...]` for const-required direct entry fragments and
    preceding-line `$runtime` for runtime body fragments,
-   `name #{parameters -> results: body}` for const functions and `$export`
+   `#{` for const functions with the signature on its own line and `$export`
    with the three current roots. Callback slots use head-only braces and
-   contextual literals use `{names: body}` with explicit returns.
+   contextual literals use `{names: body}` with explicit returns. A function
+   with no arguments or returns opens with `{:`.
 2. Code imports legal packages through their correct facade and respects
    same-module versus cross-module visibility.
 3. `.mtf` examples use documented source/formatting rules and links.
@@ -206,13 +204,5 @@ Before publishing changes, confirm:
 6. Basic and Advanced sections complement rather than repeat each other.
 7. Sidebar and entry links resolve to real pages. Run the documentation gate
    from `docs/developer-docs/style-guide/validation.mtf` when available.
-8. Any new public API suggestion is explicitly labelled and discussed with
-   the project lead before it becomes an accepted package contract.
-
-## Planned next work
-
-This guide intentionally precedes two separate design/implementation plans:
-one for a minimal `@builder/web/dom` synchronous package and one for deferred
-`@builder/web/events`/Channel host ingress. Do not treat their implementation as part
-of this documentation PR. The component library API is also a future
-`@core/html` source-package design task.
+8. Discuss new public API suggestions with the project lead before including
+   them in an example.

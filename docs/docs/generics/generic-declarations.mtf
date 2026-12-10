@@ -37,7 +37,7 @@ change the ordinary @../custom-types/#custom-type-declarations (Custom Type gram
 - Inline anonymous field declarations inherit the enclosing type parameters and have no separate generic header.
 - Inline parameter sugar such as `value type A` is rejected.
 - Generic parameters do not create type values.
-- Generic declarations are resolved before HIR.
+- The body must work for every type permitted by its bounds.
 - Implicit failure follows the closed module boundary: an exported generic without an error slot must handle it locally, while a private generic propagates it within the same module. See @../errors (Errors).
 - A generic function may declare `-> !`. The contract is exact after
   specialisation, like any other callable.
@@ -76,10 +76,6 @@ Generic parameters belong in the declaration header, not inside ordinary paramet
         return value
     }
 ]
-
-### Compiler stage note
-
-Header parsing records generic parameter lists and declaration metadata. AST resolves generic signatures to canonical type identities, validates generic bodies against unconstrained parameters and emits concrete instances before HIR generation. HIR never carries unresolved generic calls.
 
 ### Concepts related to generic declarations
 

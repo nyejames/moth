@@ -57,9 +57,7 @@ listed = sync_navigation(sidebar_id)!
 ]
 
 [section, $md:
-    ## Design docs vs current support
+    ## Implementation and planning
 
-    Developer documentation describes accepted end-state architecture. Some pages define design that the compiler and backends are still converging on.
-
-    Use the @../docs/progress (progress matrix) to see what is implemented, partial, experimental or still missing. Use the @https://github.com/nyejames/moth/blob/main/docs/roadmap/roadmap.md (roadmap) for sequencing and proposals not yet accepted as design.
+    Use the @../docs/progress (progress matrix) for compiler and backend support and the @https://github.com/nyejames/moth/blob/main/docs/roadmap/roadmap.md (roadmap) for sequencing and proposals.
 ]

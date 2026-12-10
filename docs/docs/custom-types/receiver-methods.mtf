@@ -121,4 +121,4 @@ A value carries its type's usable const methods without a separate binding
 for the type name. Mutable and generic const methods remain outside this
 contract. Anonymous types cannot declare const methods. See
 @../functions/#function-declarations (Function declarations) for const callable
-eligibility and @../progress (Progress) for current implementation support.
+eligibility.

@@ -1,12 +1,13 @@
 # Moth Formatter Design
 
-> **Future design direction.** This document records accepted design decisions for the official Moth source formatter, including its keyboard-accessibility input alternatives. It defines the intended contract independently of current implementation status.
->
-> This is a design authority, not a roadmap item or an implementation plan. Formatting style, internal structure and command-line details remain open where this document does not settle them.
+Moth keeps one canonical spelling for each construct. The formatter converts
+a small set of keyboard-accessibility alternatives to canonical punctuation
+and lays out code so you can follow nested scopes.
 
-Moth keeps one canonical source spelling for each language construct. The official formatter will make that source easier to write and maintain without introducing alternative syntax into the language. In particular, it will convert a small, reserved set of keyboard-accessibility characters into canonical punctuation.
-
-This document owns formatter policy and the reserved input-alternative mapping. The [language references](developer-docs/language/overview.mtf) continue to own valid source syntax, the [compiler design](compiler-design-overview.md) owns compilation and diagnostics, and the [build-system design](build-system-design.md) owns command orchestration. An implementation plan will resolve the remaining technical details when formatter work begins.
+This document owns formatting policy and the input mapping. The
+[language reference](developer-docs/language/overview.mtf) defines valid source,
+the [compiler design](compiler-design-overview.md) covers diagnostics and the
+[build-system design](build-system-design.md) covers command orchestration.
 
 ## Goals and boundaries
 
@@ -31,13 +32,13 @@ Moth accepts only its canonical punctuation in compilable source. Keyboard alter
 
 The formatter recognises an alternative in a syntactic position, replaces it with the designated canonical character and writes canonical source. Normal compilation never performs this conversion, including when building or checking a project that has not opted into formatting.
 
-The accepted mapping for formatter V1 is:
+The formatter recognises three alternatives.
 
 - `§` (section sign, U+00A7) becomes `~` for mutability and exclusive access. It helps layouts where the section sign is easier to reach than tilde.
 - `¡` (inverted exclamation mark, U+00A1) becomes `~`. It provides an accessible choice on Spanish layouts where neither tilde nor section sign is convenient.
 - `°` (degree sign, U+00B0) becomes `^` for exponentiation. It helps layouts where caret is a dead key, notably German keyboards.
 
-All three alternatives are confirmed V1 design requirements unless an explicit later decision supersedes them. They are reserved from future Moth syntax to protect their use by official tooling. The mapping is fixed by the language/toolchain design, not inferred from the user's operating system or keyboard layout.
+All three alternatives are reserved for tooling. The mapping is the same on every operating system and keyboard layout.
 
 For example, the formatter converts these invalid input spellings:
 
@@ -157,8 +158,6 @@ The following questions stay open for later formatter design work:
 - **Tooling surface:** path selection, check-only operation, configuration, formatter-on-save integration and opt-in pre-build execution.
 - **`|` accessibility:** European layouts can make pipes cumbersome in contextual loop, pattern and catch captures. Evaluate whether a reserved input alternative would materially help new programmers.
 - **Backslash (`\`):** a potential compact-keyboard alternative for `|` or `~`, with `|` worth considering first. Backslash already has a defined role in quoted-string escapes and literal template text. **It is not reserved as an alternative.** Reopen only after checking keyboard coverage and lexical safety.
-- **Other punctuation:** revisit further alternatives only when keyboard evidence and usage frequency justify the extra reservation. The three accepted V1 mappings do not imply a general-purpose user-configurable character substitution system.
+- **Other punctuation:** revisit further alternatives only when keyboard evidence and usage frequency justify the extra reservation. The three mappings are fixed.
 
 Supporting 40% and smaller keyboards through additional syntax alternatives is outside this design's goals. Those keyboards typically require layers for many common programming characters, making a language-specific replacement catalogue an unsuitable solution.
-
-This document records accepted policy. Future implementation plans should turn the settled rules into precise behaviour and tests without silently deciding the deferred questions.

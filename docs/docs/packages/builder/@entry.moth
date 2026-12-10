@@ -24,9 +24,7 @@ listed = sync_navigation(sidebar_id)!
     rendering through `@builder/web/graphics` and live browser state through
     `@builder/web/page`. The universal `@core/html` and `@core/css` Core
     packages are available under every builder and documented in
-    @../core/ (Core packages). The
-    @../../progress/packages-and-builders (packages and builders progress matrix)
-    records current support and accepted next gaps.
+    @../core/ (Core packages).
 
     ## Package pages
 

@@ -77,8 +77,6 @@ Core semantics. Official browser and native environments provide the canonical
 Core catalogue, including its documented host-capability gates. Custom builders
 may provide a subset or no public Core implementation. Reserved Core identities
 and the `io` prelude keep their meaning even when an operation is unavailable.
-The progress matrix records current implementation gaps separately from this
-design contract.
 
 The mandatory Core source packages `@core/html` and `@core/css` are an exception to
 builder-selected availability. The common builder surface registers both roots
@@ -86,7 +84,7 @@ under every builder, including custom SDK builders, because they supply
 compiler-level template helpers rather than host capabilities. A builder cannot
 replace either root or register a package under its prefix.
 
-The future official package manager classifies managed Moth-source packages as
+The official package manager classifies managed Moth-source packages as
 no-core or Core-dependent over their complete dependency closure. Official
 certified environments may consume both. Custom builders receive no-core
 packages only, even when they use Lappet or implement all Core APIs. Certification
@@ -94,7 +92,7 @@ is a Moth project decision, not inferred from matching signatures.
 
 Compiler-internal helpers and the unused `io` prelude do not make a package
 Core-dependent. No-core still requires support for the language features it
-executes. Managed Builder-dependent and foreign-code packages are deferred.
+executes. The manager excludes packages that depend on Builder APIs or ship foreign code.
 Local and builder-supplied packages retain their normal compiler rules. See
 @../lappet (Lappet) for scope and the package-manager design.
 
@@ -102,11 +100,11 @@ Local and builder-supplied packages retain their normal compiler rules. See
 
 Binding-backed packages expose free functions, constants and opaque types. They don't expose source-style receiver methods. Use a source-backed wrapper type for method-style APIs. External calls are positional-only because named arguments and default parameters are source-function features.
 
-The HTML-Wasm mode has a stricter backend surface. A reachable JS-backed package needs a Wasm lowering before that backend can use it.
+HTML-Wasm requires a Wasm implementation of each reachable JavaScript-backed operation.
 
-### No package manager yet
+### Selecting installed packages
 
-Moth selects only exact builds you declare and already have in a configured package library. It doesn't discover dependencies, pick versions, download packages, update them or write a lockfile. See @#dependency-paths (Dependency paths) and @../project-structure/#project-config (Project config).
+The compiler selects only exact builds you declare and already have in a configured package library. It doesn't discover dependencies, pick versions, download packages, update them or write a lockfile. See @#dependency-paths (Dependency paths) and @../project-structure/#project-config (Project config).
 
 ### Concepts related to package origins and backing
 

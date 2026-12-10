@@ -40,8 +40,7 @@ listed = sync_navigation(sidebar_id)!
     Eligibility does not create a failure effect. Assertions, resource exhaustion
     and fatal foreign-value integrity guards stay outside `catch`. A foreign
     integrity failure returned through a declared builtin `Error!` slot remains
-    a typed `Error` and can be caught under ordinary compatibility rules. The
-    Progress matrix owns current support: @../progress (Progress).
+    a typed `Error` and can be caught under ordinary compatibility rules.
 ]
 
 [section:

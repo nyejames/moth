@@ -1,19 +1,19 @@
 # Declared regions
 
-Accepted deferred `$region name` / `into name` semantics, count-free bulk lifetimes and the requirement that direct cycles use one declared region.
+Declared regions use `$region name` and `into name` for count-free bulk lifetimes. Direct reference cycles require one declared region.
 
 **Moth is reference-semantic by default, copy-explicit and move-inferred. It omits explicit reference types and lifetime syntax, not references themselves.**
 
 ## Contract
 
-- Input: accepted `$region name` attachments and declaration receiving-boundary placement
+- Input: `$region name` attachments and declaration receiving-boundary placement
 - Output: declared lifetime-owner, placement, destination-scope and declared-region-exit semantics
 - Decides: declared-region identity, legal placement syntax, destination binding visibility, nested declared-region retained-edge rules, cycle legality and declared-region escape rules
 - Must not decide: current implementation support, borrow-checker algorithm, physical arena representation, backend allocation or implementation order
 - Invariant: a declared region is a hard, count-free semantic lifetime boundary that cannot be silently widened, and its storage is never released individually
 
 `$region name` labels the directly owned bodies of a standalone runtime plain
-scope, loop or statement conditional/match. Each selected body has its own
+scope, loop, statement conditional, statement match or `select`. Each selected body has its own
 region, with a fresh activation for every loop iteration. Headers run before
 entry. Membership still requires `into name`. One unused-region warning covers
 the annotation when none of its bodies has a valid authored placement.
@@ -27,8 +27,6 @@ to their owning callable invocation. Scope exits release logical endpoints
 where required without introducing a join.
 
 Count-free describes the declared region's own allocation families. A retained edge stored inside a declared region whose target is an externally owned REC family is still a counted persistent edge into that external family, released at declared-region exit before bulk reclamation.
-
-The current Alpha recognises the earlier colon header and reports a deferred feature. The region directive, placement, topology and cleanup await implementation.
 
 ## Read next
 

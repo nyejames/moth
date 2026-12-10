@@ -143,7 +143,7 @@ names the selected executable and its version.
 
 ## Wasm lowering
 
-The accepted final Wasm design uses a **structured** path:
+Wasm lowering follows a **structured** path.
 
 1. optionally derive a structured HIR view (not a second semantic authority)
 2. lower into backend-owned structured **LIR** (a lower IR)
@@ -186,7 +186,7 @@ storage contract.
 
 ## Shared runtime and wrappers
 
-Accepted HTML mixed-target design wants **page-local shared Wasm runtime and memory** rather than a scatter of isolated memories per module as the end state. Page-local shared Wasm runtime/memory applies to Moth-linked variants only. Imported WIT components use component-private memory and value conversion.
+Moth-linked Wasm variants on the same page share **one runtime and one memory**. Imported WIT components own private memory and exchange values through conversion.
 
 JavaScript companion facades and wrappers call Wasm exports through explicit handles and layout rules. The bridge is data, not guesswork.
 
@@ -204,8 +204,7 @@ Numeric proof elision is independent of failure delivery. Wasm marks an ordinary
 
 Each target consumes only the proof classes its lowerer supports. Missing proof
 retains checks, and proof elision never grants a missing cast, decimal or
-recoverable-failure capability. The @../../../docs/progress (Progress matrix)
-records backend coverage and genuine deferred lowering gaps.
+recoverable-failure capability.
 
 Every backend answers to the same validation, and optimisation must preserve observable behaviour and the same accepted program set.
 
@@ -228,12 +227,6 @@ Target validation must diagnose user-facing target failures before lowering star
 **Benefit:** source behaviour remains shared across JavaScript and Wasm.
 
 **Cost:** each backend needs a faithful ABI and runtime implementation.
-
-## Roadmap and current status
-
-- **Accepted design:** backend-neutral frontend, structured Wasm path and central output records.
-- **Implementation coverage:** the @../../../docs/progress (Progress matrix) owns target coverage and experimental backend status.
-- **Deferred backend work:** the Wasm implementation plan owns genuine remaining structured-control-flow, shared-runtime and memory-lowering gaps. These do not select numeric identities or permit weaker numeric semantics.
 
 ## Exit state
 

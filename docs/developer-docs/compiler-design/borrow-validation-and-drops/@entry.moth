@@ -11,7 +11,7 @@
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
-    Data-flow over HIR enforces shared and exclusive access, infers moves and publishes solver-independent facts beside unchanged HIR. The advisory drop candidates it also records are current scaffolding, not the final cleanup authority.
+    Borrow validation proves which accesses can coexist and when a value has its last use. It records the results beside HIR. The memory planner uses them to decide how to clean up storage.
 ]
 
 [section, reference_content]
@@ -19,4 +19,3 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     @../ (Compiler design) / @../memory-management-and-gc (Previous) / @../module-artefacts-and-reuse (Next)
 ]
-

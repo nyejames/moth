@@ -231,7 +231,7 @@ These are analysis/lowering facts only, not required exact Rust enum names and n
 
 Retained Edge Counting is permitted as a narrow physical representation for statically legal topology with runtime-many persistent retained edges. The memory planner selects it for eligible families, and backend lowering encodes the selected layout and planned transitions. Source-visible RC, explicit retain/release APIs, weak ownership, finalizers or dynamic shared-ownership semantics remain outside the language design.
 
-Compatible extension points within the accepted memory model:
+Compatible extension points within the memory model:
 
 - stronger future-use precision
 - inferred region allocation and region epochs
@@ -262,7 +262,7 @@ These must preserve source-language semantics and the unified ownership contract
 - Using advisory sites as exact lifetimes or complete topology proof.
 - Requiring ownership proof for correctness.
 - Allowing ownership optimisation to change alias behaviour.
-- Introducing an ordinary source-visible mandatory-consuming function API. Channel send is the accepted mandatory-transfer boundary: commitment transfers the graph, failed or losing operations preserve it. Ordinary call summaries must preserve those outcome-sensitive requirements when a wrapper sends its parameter. See @../../../docs/async (Channels).
+- Introducing an ordinary source-visible mandatory-consuming function API. A committed channel send transfers the graph. Failed or losing operations preserve it. Ordinary call summaries must preserve those outcome-sensitive requirements when a wrapper sends its parameter. See @../../../docs/async (Channels).
 
 ## Related reading
 

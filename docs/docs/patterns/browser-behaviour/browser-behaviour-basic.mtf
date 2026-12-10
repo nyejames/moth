@@ -1,7 +1,7 @@
 A static HTML component produces markup. Its behaviour starts only when the
 selected page's runtime code asks for it.
 
-### Start with the initializer already in use
+### Initialise a sidebar
 
 Moth's documentation sidebar marks the active link and builds its breadcrumb
 through an explicit runtime call after the static fragments:
@@ -24,34 +24,16 @@ Moth receiving an event. Reach for browser-native HTML and CSS whenever the
 behaviour needs no application logic. A script that repeats a browser feature
 adds state to keep in sync for no gain.
 
-### The intended DOM boundary
+### Separate events from rendering
 
-The planned `@builder/web/dom` package will provide typed operations for finding
-elements, reading properties and geometry, setting attributes and updating the
-live document. Ordinary Moth functions will own the page-specific algorithm:
+A sidebar can use the same layout calculation when it first appears and
+when the browser window changes size. Measure the navbar, calculate the
+offset and set a CSS property on the sidebar. A resize event only tells
+the page when to run that calculation again.
 
-[codeblock, $code "text":
-    const component   -> static HTML and tracked CSS
-    @entry runtime    -> explicit init function
-    init function     -> @builder/web/dom operations
-    browser DOM       -> visible page update
-]
+Keep the page's layout rules in ordinary Moth functions. Let the host read
+the document and report changes. Use @../../async/ (Channels and tasks) to
+carry typed messages to the code that updates the page.
 
-For example, a future sidebar initializer can measure the navbar and set a CSS
-custom property that controls the sidebar's top edge. That algorithm belongs to
-the docs package. The generic DOM binding supplies primitives, such as a
-measured rectangle.
-
-This is a **future package boundary**, not a claim that `@builder/web/dom` is available
-today. The browser adapter will still use JavaScript internally. Application
-code should not need to embed JavaScript source or script listeners in its
-component templates.
-
-### Later: event-driven updates
-
-The intended `@builder/web/events` package will connect browser events to typed Moth
-messages and Channels. A sidebar could then react to scroll, resize and user
-expansion without an authored JavaScript file. Until the Channel and
-host-ingress runtime exists, that behaviour stays deferred.
-
-See @../../packages/builder/page/ (@builder/web/page) and @../../async/ (Channels and tasks).
+See @../../packages/builder/page/ (@builder/web/page) for navigation and
+page state.

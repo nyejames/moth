@@ -1,10 +1,10 @@
 # Building and writing the final page
 
-Every earlier stage produced records. The HTML builder's job is to turn the right records into one working document and a safe output set without rediscovering source structure or letting each backend spray files into the tree. This is harvest time, not another season of growth from seed.
+The HTML builder assembles the document from compiled records. Backends return assets as data, so the output writer can check names and ownership before it touches any files.
 
-The Alpha builder currently receives grouped `html` settings and direct const root builder slot contributions. The resolved `html` settings described here are accepted handoff facts; output ownership, fragment order and resource rules remain shared. Entries come from `@entry.moth` presence, not authored activity or a source directive.
+The builder receives resolved `html` settings and direct compile-time builder slot contributions. A directory becomes an entry when it contains `@entry.moth`. A page made entirely of folded text is just as eligible as a page with runtime work.
 
-This is the last primary stop on the chronological route. The fragment at the end is still:
+For the greeting project, the resulting HTML contains the following paragraph.
 
 [codeblock, $code "html":
 <p>Hello, Priya!</p>
@@ -227,13 +227,6 @@ Backend generation failures belong to the backend article. Assembly failures bel
 **Benefit:** output ownership stays auditable and repeatable.
 
 **Cost:** builders must declare every produced file and ownership transition.
-
-## Roadmap and current status
-
-- **Accepted design:** build-system-owned output writing and manifests, and structural resource anchors the builder lowers once placement and a URL context exist.
-- **Current implementation:** HTML, resource and backend progress rows. Resource linking uses structural Resource/SiteRoot pieces, exact live-origin unions and builder-owned URL contexts.
-- **Queued work:** `html_project_backend_wasm_final_implementation_plan.md` for the mixed backend, and capability-checked runtime title mutation. Builder slots own initial document metadata and entry selection uses `@entry.moth` presence.
-- **Deferred or outside scope:** backend-owned output directories, content-addressed output names and general resource transformation pipelines. Stale artefact cleanup itself is accepted and current, scoped to manifest paths the selected builder and profile own.
 
 ## Exit state
 

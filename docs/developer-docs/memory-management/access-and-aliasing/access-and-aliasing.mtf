@@ -467,7 +467,7 @@ rule lives in `docs/docs/bindings/shadowing.mtf`.
 - @../ (Memory management): concise memory-model contract
 - @../borrow-validation (Borrow validation): how shared and exclusive access are checked
 - @../lifetime-regions-and-escape-validation (Lifetime regions and escape validation): retained edges, escapes and region topology
-- @../declared-regions (Declared regions): accepted `$region name` / `into name` placement and destination lifetimes
+- @../declared-regions (Declared regions): `$region name` / `into name` placement and destination lifetimes
 - @../ownership-and-drops (Affine ownership and drops): affine cleanup responsibility after access validation
 - @../retained-edge-counting (Retained Edge Counting): why ordinary aliases are never counted
 - @../../language/ (Language reference): canonical source syntax and semantics

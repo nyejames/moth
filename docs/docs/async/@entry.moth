@@ -2,7 +2,7 @@
 @docs_styles navbar, section, codeblock, theme_head, sidebar, sync_navigation, sidebar_id
 
 [$in title:["Channels and readiness"]]
-[$in description:["Child tasks, typed channels, sends, receives and readiness selection in Moth's Channels V1 design."]]
+[$in description:["Start child tasks, send and receive typed messages and select a ready channel operation."]]
 [$in head:[theme_head]]
 
 [navbar]
@@ -11,7 +11,7 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Channels and readiness @#channel-guide
 
-    A typed channel lets one task send a value to another. A function invocation owns the child tasks it starts and joins them before it returns. These examples describe the accepted Channels V1 behaviour. The compiler and runtime still need to implement it. Read the @#channel-reference (full Channels V1 reference) for the complete contract.
+    A typed channel lets one task send a value to another. A function waits for the children it starts before returning. See the @#channel-reference (Channels reference) for the rules on waiting, cancellation and cleanup.
 
     ## Send and receive
 
@@ -93,7 +93,6 @@ listed = sync_navigation(sidebar_id)!
 
     Storage placed with `into` belongs to its declared region until bulk cleanup. To send data from such a region, construct a fresh transferable value or an eligible independent `copy`. Closing a region reclaims its storage. The function invocation owns the child join.
 
-    The accepted memory contract uses cooperative, single-threaded scheduling and non-atomic retained-edge counts. @../../developer-docs/memory-management (Memory management) describes the underlying lifetime rules. See @../progress (Progress) for implementation status.
 ]
 
 [section:[channels_reference]]

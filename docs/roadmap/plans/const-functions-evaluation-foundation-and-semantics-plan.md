@@ -1286,7 +1286,7 @@ For each landed semantic feature, update the existing Const functions row in `do
 
 ### Deferred, open and outside scope
 
-Use `docs/docs/design-scope/deferred-and-outside-scope.mtf` to distinguish:
+Describe the language limits in `docs/docs/design-scope/deferred-and-outside-scope.mtf`. Keep implementation status in Progress and open questions in the roadmap. Distinguish these cases.
 
 1. **Accepted deferred implementation:** a feature with an approved exact contract whose compiler support remains incomplete. Include matrix coverage only when the accepted contract warrants it.
 2. **Open design:** mutable const parameters, const error channels, const Never, zero-result const functions and executable recursion until a later design explicitly settles their meaning. The accepted non-recursive default/body completion rule is separate. Do not promise these open features in the progress matrix.
@@ -1298,7 +1298,7 @@ If Phase 6 defers stepped loops, record the exact unmet parity rule or architect
 
 ### Plan retirement
 
-Once all accepted work has completed, migrate any unique permanent contracts from this plan into the canonical owners. Retain unresolved design decisions under the proper deferred/open reference, not as stale plan tasks. Remove this plan and its roadmap entry in the same completing commit. Git history preserves the completed work.
+Once all accepted work has completed, migrate any unique permanent contracts from this plan into the canonical owners. Retain unresolved design decisions in the roadmap or a linked research note, not as stale plan tasks. Remove this plan and its roadmap entry in the same completing commit. Git history preserves the completed work.
 
 ## Verification commands and test ownership
 
