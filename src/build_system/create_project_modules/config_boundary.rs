@@ -404,6 +404,7 @@ pub(super) fn input_contract_facts(
 /// Build the immutable synthetic `@project` provider from one effective project-field snapshot.
 pub(super) fn build_project_globals_interface(
     config: &Config,
+    selected_identity: Option<&StablePackageIdentity>,
     fields: &[EffectiveProjectField],
 ) -> Result<Option<ProjectGlobalsInterface>, InfrastructureFailure> {
     if !config.entry_dir.is_dir() {
@@ -425,7 +426,9 @@ pub(super) fn build_project_globals_interface(
         })
         .collect();
     ProjectGlobalsInterface::new(
-        StablePackageIdentity::project_local(&config.project_name),
+        selected_identity
+            .cloned()
+            .unwrap_or_else(|| StablePackageIdentity::project_local(&config.project_name)),
         project_fields,
     )
     .map(Some)

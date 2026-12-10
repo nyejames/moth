@@ -1,14 +1,12 @@
 //! Project config compilation service tests.
 //!
-//! WHAT: the service's standalone contract — one authored source in, owned folded declarations,
-//!       authored key-name spans and the live source-span builder out.
-//! WHY:  the config dialect's rejections are owned by the `config_*` integration cases, which run a
-//!       whole build and assert exact diagnostic codes. What those cases cannot show is that config
-//!       compilation is a compiler entry point at all: that it needs no `Config`, no build-system
-//!       state and no filesystem access to produce the values Stage 0 applies, and that its
-//!       dialect rejections happen inside the service before any declaration is handed back.
+//! The service compiles a standalone source to owned folded values and package requests with
+//! authored spans. Unlike the build integration tests, these tests can inspect that handoff
+//! without constructing a project or resolving any packages.
 
-use super::{CompiledConfigSource, ConfigCompilationRequest, compile_config_source};
+use super::{
+    CompiledConfigSource, ConfigCompilationOutcome, ConfigCompilationRequest, compile_config_source,
+};
 use crate::builder_surface::{BuilderSurface, SourceFileKind};
 use crate::compiler_frontend::compiler_errors::{CompilationOutcome, CompilationResult};
 use crate::compiler_frontend::compiler_messages::DiagnosticSeverity;
@@ -16,11 +14,12 @@ use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::UnknownValueNameView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::{
-    InvalidConfigCode, InvalidConfigView,
+    InvalidConfigCode, InvalidConfigView, InvalidDependencyClauseView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
     InvalidNumberLiteralView, NumberLiteralCode,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicFoldedValue};
@@ -1589,5 +1588,354 @@ fn preparation_config_diagnostics_retain_their_original_source_spans() {
             !outcome.span_builder.is_empty(),
             "the original table must retain the long token"
         );
+    }
+}
+
+fn compile_config_dependency_source(
+    source: &str,
+    strings: &mut StringTable,
+) -> ConfigCompilationOutcome {
+    let surface = BuilderSurface::with_mandatory_core();
+    compile_config_source(
+        ConfigCompilationRequest {
+            authored_path: Path::new("@config.moth"),
+            file_id: SourceId::COMPILATION_ROOT,
+            source_code: source,
+            style_directives: &StyleDirectiveRegistry::built_ins(),
+            binding_packages: &surface.binding_packages,
+            build_config_inputs: &Default::default(),
+            builder_config_globals: &Default::default(),
+            project_field_config_policies: surface
+                .config_schemas
+                .project()
+                .project_field_config_policies(),
+        },
+        strings,
+    )
+}
+
+fn with_config_dependency_error(
+    source: &str,
+    check: impl FnOnce(
+        DiagnosticRenderContext<'_>,
+        crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView<'_>,
+        &ExtendedSpanBuilder,
+    ),
+) {
+    let mut strings = StringTable::new();
+    let outcome = compile_config_dependency_source(source, &mut strings);
+    let failure = match outcome.result {
+        Err(failure) => failure,
+        Ok(_) => panic!("expected a dependency diagnostic for {source:?}"),
+    };
+    let boundary = config_failure_boundary(failure);
+    let mut diagnostics =
+        config_failure_reports(&boundary).iter_severity(DiagnosticSeverity::Error);
+    let (report, diagnostic) = diagnostics
+        .next()
+        .expect("expected a dependency diagnostic");
+    assert!(diagnostics.next().is_none(), "{source}");
+    assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0019", "{source}");
+    check(
+        DiagnosticRenderContext::for_report(report),
+        diagnostic,
+        &outcome.span_builder,
+    );
+}
+
+fn authored_dependency_text<'source>(
+    source: &'source str,
+    site: SiteRef,
+    spans: &ExtendedSpanBuilder,
+) -> &'source str {
+    let SiteRef::Local(span) = site else {
+        panic!("the diagnostic must point into the config source");
+    };
+    assert_eq!(span.source(), SourceId::COMPILATION_ROOT);
+    let range = span.resolve_with(spans.resolver_for(span.source()));
+    &source[range.start() as usize..range.end() as usize]
+}
+
+fn assert_config_dependency_error(source: &str, reason: &str, text: &str) {
+    let expected_reason = format!("invalid_dependency_clause.{reason}");
+    with_config_dependency_error(source, |_, diagnostic, spans| {
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some(expected_reason.as_str()),
+            "{source}"
+        );
+        assert_eq!(
+            authored_dependency_text(source, diagnostic.primary_site(), spans),
+            text,
+            "{source}"
+        );
+    });
+}
+
+#[test]
+fn hands_off_exact_package_builds_in_authored_order_with_separate_spans() {
+    let source = "\
+@zeta::2027.2-debug as alpha
+@config::2027.2.0-debug as settings
+@alpha::2027.2 as zeta
+@bare::2026.32.0-nightly-- chosen build
+alpha #= \"draft\"
+project #= (
+    version = alpha,
+)
+";
+    let mut strings = StringTable::new();
+    let outcome = compile_config_dependency_source(source, &mut strings);
+    let compiled_config = outcome
+        .result
+        .expect("exact package requests must not affect config folding");
+    let declarations = &compiled_config.external_package_declarations;
+    let authored_text =
+        |span| authored_dependency_text(source, SiteRef::Local(span), &outcome.span_builder);
+
+    assert_eq!(
+        declarations
+            .iter()
+            .map(|declaration| {
+                (
+                    declaration.package_name.as_str(),
+                    declaration.build.as_str(),
+                    authored_text(declaration.path_span),
+                    authored_text(declaration.qualifier_span),
+                    declaration
+                        .alias
+                        .as_ref()
+                        .map(|alias| (alias.name.as_str(), authored_text(alias.span))),
+                )
+            })
+            .collect::<Vec<_>>(),
+        [
+            (
+                "zeta",
+                "2027.2-debug",
+                "@zeta",
+                "2027.2-debug",
+                Some(("alpha", "alpha")),
+            ),
+            (
+                "config",
+                "2027.2-debug",
+                "@config",
+                "2027.2.0-debug",
+                Some(("settings", "settings")),
+            ),
+            (
+                "alpha",
+                "2027.2",
+                "@alpha",
+                "2027.2",
+                Some(("zeta", "zeta")),
+            ),
+            (
+                "bare",
+                "2026.32-nightly",
+                "@bare",
+                "2026.32.0-nightly",
+                None
+            ),
+        ]
+    );
+    assert_eq!(declarations[0].build, declarations[1].build);
+    assert_ne!(declarations[0].build, declarations[2].build);
+
+    let project = compiled_config
+        .declarations
+        .iter()
+        .find(|declaration| strings.resolve(declaration.name) == "project")
+        .expect("the project record must still fold");
+    let PublicFoldedValue::Record(fields) = &project.value else {
+        panic!("project value must be a record");
+    };
+    assert_eq!(
+        fields[0].value,
+        PublicFoldedValue::String(OwnedFoldedString::Text("draft".to_owned())),
+    );
+}
+
+#[test]
+fn external_package_alias_does_not_create_a_config_namespace() {
+    let mut strings = StringTable::new();
+    let outcome = compile_config_dependency_source(
+        "@renderer::2027.2 as graphics\nvalue #= graphics.member\n",
+        &mut strings,
+    );
+    let failure = outcome
+        .result
+        .err()
+        .expect("graphics is not a config binding");
+    let boundary = config_failure_boundary(failure);
+    let (report, diagnostic) = config_failure_reports(&boundary)
+        .iter_severity(DiagnosticSeverity::Error)
+        .find(|(_, view)| view.descriptor().code == "MOTH-RULE-0034")
+        .expect("the undeclared alias should produce an unknown-value diagnostic");
+    let facts = diagnostic
+        .family_view::<UnknownValueNameView>()
+        .expect("the diagnostic should retain the missing name");
+    assert_eq!(
+        DiagnosticRenderContext::for_report(report)
+            .string_table
+            .resolve(facts.name),
+        "graphics"
+    );
+}
+
+#[test]
+fn unqualified_config_dependency_preserves_its_diagnostic_and_path_span() {
+    assert_config_dependency_error(
+        "@lib module_member\n",
+        "dependency_clause_not_allowed",
+        "@lib",
+    );
+}
+
+#[test]
+fn invalid_obver_reports_the_authored_qualifier() {
+    for (qualifier, reason) in [
+        ("0000.2", "invalid_build_year"),
+        ("2027-13.2", "invalid_build_month"),
+        ("2027-02-29.2", "invalid_build_day"),
+        ("2027.02", "build_counter_leading_zero"),
+        ("2027.2.01", "build_counter_leading_zero"),
+        ("2027.1000000", "build_counter_out_of_range"),
+        ("2027.2.1000000", "build_counter_out_of_range"),
+        ("2027.2-1debug", "invalid_build_label_start"),
+        ("2027.2-deBug", "invalid_build_label_character"),
+        ("2027.2-débug", "invalid_build_label_character"),
+        ("2027.2-debug🦋", "invalid_build_label_character"),
+        ("2027.2-de__bug", "invalid_build_label_underscore"),
+    ] {
+        assert_config_dependency_error(&format!("@renderer::{qualifier}\n"), reason, qualifier);
+    }
+}
+
+#[test]
+fn duplicate_package_names_report_both_exact_builds_and_spans() {
+    for (previous, current, previous_exact, current_exact, aliases) in [
+        ("2026.32.0", "2026.32", "2026.32", "2026.32", ("", "")),
+        (
+            "2027.2",
+            "2027.2-debug",
+            "2027.2",
+            "2027.2-debug",
+            (" as one", " as two"),
+        ),
+    ] {
+        let source = format!(
+            "@renderer::{previous}{}\n@renderer::{current}{}\n",
+            aliases.0, aliases.1
+        );
+        with_config_dependency_error(&source, |context, diagnostic, spans| {
+            assert_eq!(
+                diagnostic.reason_key(),
+                Some("invalid_dependency_clause.duplicate_external_package_name")
+            );
+            let facts = diagnostic
+                .family_view::<InvalidDependencyClauseView>()
+                .unwrap();
+            assert_eq!(
+                context.string_table.resolve(facts.previous_build.unwrap()),
+                previous_exact
+            );
+            assert_eq!(
+                context.string_table.resolve(facts.duplicate_build.unwrap()),
+                current_exact
+            );
+            assert_eq!(
+                authored_dependency_text(&source, diagnostic.primary_site(), spans),
+                current
+            );
+            let first = diagnostic.durable_labels().next().unwrap();
+            assert_eq!(
+                authored_dependency_text(&source, first.site, spans),
+                previous
+            );
+        });
+    }
+}
+
+#[test]
+fn detects_import_root_collisions_after_alias_replacement() {
+    assert_config_dependency_error(
+        "@first::2027.2 as renderer\n@renderer::2027.2-debug\n",
+        "duplicate_external_package_root",
+        "@renderer",
+    );
+    assert_config_dependency_error(
+        "@first::2027.2 as graphics\n@second::2027.2 as Graphics\n",
+        "duplicate_external_package_root",
+        "Graphics",
+    );
+}
+
+#[test]
+fn rejects_case_variants_of_reserved_package_names_and_aliases() {
+    for root in ["CoRe", "BuILder", "ProJect"] {
+        let path = format!("@{root}");
+        assert_config_dependency_error(
+            &format!("{path}::2027.2 as graphics\n"),
+            "reserved_external_package_root",
+            &path,
+        );
+        assert_config_dependency_error(
+            &format!("@renderer::2027.2 as {root}\n"),
+            "reserved_external_package_root",
+            root,
+        );
+    }
+}
+
+#[test]
+fn rejects_reserved_language_names_as_effective_import_roots() {
+    assert_config_dependency_error(
+        "@renderer::2027.2 as _none\n",
+        "reserved_external_package_binding_name",
+        "_none",
+    );
+    assert_config_dependency_error(
+        "@config::2027.2\n",
+        "reserved_external_package_binding_name",
+        "@config",
+    );
+}
+
+#[test]
+fn rejects_unsupported_config_dependency_shapes() {
+    for (source, reason, span) in [
+        (
+            "@renderer/forms::2027.2\n",
+            "external_package_name_required",
+            "@renderer/forms",
+        ),
+        (
+            "@renderer.js::2027.2 as graphics\n",
+            "external_package_name_required",
+            "@renderer.js",
+        ),
+        (
+            "@renderer::2027.2 draw\n",
+            "external_package_selections_not_allowed",
+            "draw",
+        ),
+        (
+            "@renderer::2027.2 as graphics draw\n",
+            "namespace_alias_with_selections",
+            "draw",
+        ),
+        ("@renderer::latest\n", "expected_build_qualifier", "::"),
+        ("@renderer :: latest\n", "expected_build_qualifier", "::"),
+        ("@renderer ::2027.2\n", "expected_build_qualifier", "::"),
+        ("@renderer ::🦋\n", "expected_build_qualifier", "::"),
+        (
+            "renderer #= @renderer::2027.2\n",
+            "build_qualifier_not_allowed",
+            "2027.2",
+        ),
+    ] {
+        assert_config_dependency_error(source, reason, span);
     }
 }

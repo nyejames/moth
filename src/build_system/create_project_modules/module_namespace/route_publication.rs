@@ -13,6 +13,7 @@ use super::super::source_package_discovery::SourcePackageBoundaryIndexes;
 use super::super::source_tree_index::SourceTreeIndex;
 use super::{ModuleNamespace, ModuleNamespaceSet, NamespaceEntry};
 
+use crate::build_system::package_selection::PackageRootBindings;
 use crate::builder_surface::package_metadata::package_paths_overlap;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{imports, token_lexical};
@@ -266,6 +267,68 @@ impl RoutePublicationFailure {
 pub(in crate::build_system::create_project_modules) type PackageRouteSources<'a> =
     BTreeMap<&'a str, &'a SourceDatabase>;
 
+/// Validate exact package roots where their declaring boundary attaches its routes.
+///
+/// Every virtual route below a selected package starts at its one-component binding.
+/// Rejecting overlap at that root also rules out overlap with any published route:
+/// a local route needs a visible base entry and shared package routes keep their
+/// registered prefix. Transitive packages contribute no claim here.
+pub(super) fn validate_package_root_bindings(
+    namespaces: &[ModuleNamespace],
+    bindings: Option<&PackageRootBindings>,
+    package_boundary_indexes: &SourcePackageBoundaryIndexes,
+    binding_package_paths: &BTreeSet<String>,
+    collision_site: Option<RouteCollisionSite<'_>>,
+    selected_source_texts: Option<&mut SelectedSourceTextMap>,
+) -> Result<(), RoutePublicationFailure> {
+    let Some(bindings) = bindings else {
+        return Ok(());
+    };
+    // The lookup map sorts by alias; diagnostics must select the first authored collision.
+    let first_collision = bindings
+        .iter()
+        .filter_map(|(root, binding)| {
+            let local_claim = namespaces.iter().find_map(|namespace| {
+                namespace
+                    .entries
+                    .iter()
+                    .find(|(key, _)| package_paths_overlap(key, root))
+            });
+            let overlaps = local_claim.is_some()
+                || package_boundary_indexes
+                    .shared_prefixes()
+                    .chain(binding_package_paths.iter().map(String::as_str))
+                    .any(|prefix| package_paths_overlap(prefix, root));
+            overlaps.then_some((root, binding, local_claim))
+        })
+        .min_by_key(|(_, binding, _)| binding.declaration_index);
+    let Some((root, binding, local_claim)) = first_collision else {
+        return Ok(());
+    };
+
+    // The binding span comes from the consumer's config, and any local competitor also
+    // belongs to the consumer's database.
+    let related_span = match (local_claim, collision_site) {
+        (Some((_, entry)), Some(site)) => Some(
+            project_local_claim_span(
+                entry,
+                site.source_tree_index,
+                site.source_files,
+                selected_source_texts,
+            )
+            .ok_or_else(|| unavailable_collision_site_failure(root, Vec::new()))?,
+        ),
+        _ => None,
+    };
+    Err(route_collision_failure(RouteCollision {
+        route_key: root.to_owned(),
+        span: binding.span,
+        related_span,
+        related_package: None,
+        registered_package_prefix: None,
+    }))
+}
+
 /// Insert every declared route of every visible facade into one boundary's module namespaces.
 ///
 /// WHAT: for each consumer namespace, plans `<facade-key>/<route>` entries only for facades whose
@@ -289,8 +352,7 @@ pub(super) fn insert_facade_route_entries(
     mut selected_source_texts: Option<&mut SelectedSourceTextMap>,
 ) -> Result<Option<RouteCollision>, RoutePublicationFailure> {
     let registered_source_package_paths = package_boundary_indexes
-        .iter()
-        .map(|(prefix, _)| prefix)
+        .shared_prefixes()
         .collect::<Vec<_>>();
 
     for module_id in identities.module_ids() {
@@ -480,13 +542,13 @@ pub(super) fn validate_package_route_prefix_collisions(
 ) -> Result<(), RoutePublicationFailure> {
     // One folded index per prefix set converts the per-route prefix scan from O(P + B) to
     // O(log(P + B)). Folded keys keep the same case-insensitive boundary rule.
-    let source_prefixes = package_boundary_indexes
-        .iter()
-        .map(|(package_prefix, _)| package_prefix)
-        .fold(BTreeMap::new(), |mut index, prefix| {
-            index.entry(fold_route_spelling(prefix)).or_insert(prefix);
-            index
-        });
+    let source_prefixes =
+        package_boundary_indexes
+            .shared_prefixes()
+            .fold(BTreeMap::new(), |mut index, prefix| {
+                index.entry(fold_route_spelling(prefix)).or_insert(prefix);
+                index
+            });
     let binding_prefixes = binding_package_paths.iter().map(String::as_str).fold(
         BTreeMap::new(),
         |mut index, prefix| {
@@ -495,6 +557,9 @@ pub(super) fn validate_package_route_prefix_collisions(
         },
     );
     for (package_prefix, routes) in package_public_routes {
+        if package_boundary_indexes.is_exact_package(package_prefix) {
+            continue;
+        }
         for (route_spelling, published_span) in routes {
             let route_key = format!("{package_prefix}/{route_spelling}");
             let Some(related_prefix) =
@@ -917,6 +982,9 @@ pub(super) fn validate_package_route_namespace_collisions<'a>(
     }
     let mut best = None;
     for (package_prefix, routes) in package_public_routes {
+        if package_boundary_indexes.is_exact_package(package_prefix) {
+            continue;
+        }
         for (route_spelling, published_span) in routes {
             let route_key = format!("{package_prefix}/{route_spelling}");
             let folded = fold_route_spelling(&route_key);
@@ -1047,6 +1115,9 @@ pub(super) fn validate_published_package_routes_against_consumers(
     mut selected_source_texts: Option<&mut SelectedSourceTextMap>,
 ) -> Result<(), RoutePublicationFailure> {
     for (package_prefix, routes) in package_public_routes {
+        if package_boundary_indexes.is_exact_package(package_prefix) {
+            continue;
+        }
         validate_package_route_claims(
             namespaces.iter().copied(),
             package_prefix,

@@ -1,14 +1,20 @@
 use super::create_project_modules_tests::{diagnosed_reports, successful_compilation_value};
 use super::*;
 use crate::build_system::create_project_modules::ProjectFrontendCompilation;
-use crate::compiler_frontend::compiler_messages::DiagnosticSeverity;
+use crate::build_system::project_config::{LoadedProjectConfig, compile_selected_package_config};
+use crate::compiler_frontend::build_config::{
+    BuildCommandLocation, BuildConfigInputEntry, BuildConfigInputSet, BuildConfigValueLocation,
+    BuildInputName, PrimitiveBuildValue,
+};
 use crate::compiler_frontend::compiler_messages::ValueReceiverContext;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::InvalidValueReceiverView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::{
-    InvalidConfigCode, InvalidConfigView,
+    InvalidConfigCode, InvalidConfigView, decode_invalid_config,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::InvalidPathView;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
+use crate::compiler_frontend::compiler_messages::{DiagnosticSeverity, InvalidConfigReason};
+use crate::compiler_frontend::semantic_identity::ExactPackageBuild;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use std::num::NonZeroU32;
 
@@ -219,11 +225,11 @@ fn config_span_tables_finalize_for_success_and_diagnosed_results() {
             &mut string_table,
         );
         let source_database = if diagnosed {
-            let failure = project_config_failure_result(
-                result.expect_err("invalid output settings should diagnose"),
-                source_builder.take(),
-                &string_table,
-            );
+            let Err(failure) = result else {
+                panic!("invalid output settings should diagnose");
+            };
+            let failure =
+                project_config_failure_result(failure, source_builder.take(), &string_table);
             let failure = assert_project_config_identity(
                 failure,
                 "MOTH-CONFIG-0001",
@@ -329,7 +335,7 @@ fn loads_canonical_config_file_from_project_root() {
     let _path_fork = PathInternerFork::empty();
     let mut source_builder = Some(SourceDatabaseBuilder::new(SourceDatabase::empty()));
 
-    let validated_output_settings = load_project_config(
+    let loaded = load_project_config(
         &mut config,
         &services,
         &mut source_builder,
@@ -344,12 +350,13 @@ fn loads_canonical_config_file_from_project_root() {
         crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator::with_root_string_table(string_table);
     let frontend = successful_compilation_value(compile_project_frontend_with_inputs(
         &mut config,
-        validated_output_settings.as_ref(),
+        loaded.outputs.as_ref(),
         &style_directives,
         &mut frontend_surface,
         &mut warning_owner,
         &mut project_source_files,
         &mut source_builder,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     ));
@@ -502,14 +509,20 @@ fn directory_projects_default_a_missing_config() {
     let _path_fork = PathInternerFork::empty();
     let mut source_builder = Some(SourceDatabaseBuilder::new(SourceDatabase::empty()));
 
-    let outputs = load_project_config(
+    let loaded = load_project_config(
         &mut config,
         &services,
         &mut source_builder,
         &mut string_table,
     )
-    .unwrap_or_else(|_| panic!("a directory project without @config.moth uses generated defaults"))
-    .expect("directory output defaults should validate");
+    .unwrap_or_else(|_| panic!("a directory project without @config.moth uses generated defaults"));
+    assert_eq!(
+        loaded.authored_libraries, None,
+        "omission uses the default library"
+    );
+    let outputs = loaded
+        .outputs
+        .expect("directory output defaults should validate");
     assert_eq!(config.project_name, "docs");
     assert_eq!(config.version, None, "no implicit version may be invented");
     assert_eq!(outputs.dev.resolved_path, root.join("_dev"));
@@ -546,6 +559,7 @@ fn directory_project_with_minimal_config_uses_directory_name_and_defaults() {
         &mut string_table,
     )
     .unwrap_or_else(|_| panic!("a minimal config should load"))
+    .outputs
     .expect("directory output defaults should validate");
     assert_eq!(config.project_name, "docs");
     assert_eq!(config.version, None);
@@ -571,13 +585,14 @@ fn directory_project_with_invalid_name_requires_explicit_project_name() {
     let mut string_table = StringTable::new();
     let mut source_builder = Some(SourceDatabaseBuilder::new(SourceDatabase::empty()));
 
-    let failure = load_project_config(
+    let Err(failure) = load_project_config(
         &mut config,
         &services,
         &mut source_builder,
         &mut string_table,
-    )
-    .expect_err("a hyphenated directory name is not a valid project identifier");
+    ) else {
+        panic!("a hyphenated directory name is not a valid project identifier");
+    };
     let failure = match failure {
         crate::build_system::project_config::ProjectConfigFailure::Prepared(failure) => failure,
         _ => panic!("expected a prepared config diagnostic"),
@@ -874,6 +889,277 @@ fn rejects_project_local_config_dependency_even_when_module_root_exists() {
         "MOTH-SYNTAX-0019",
         Some("invalid_dependency_clause.dependency_clause_not_allowed"),
     );
+}
+
+#[test]
+fn config_loader_hands_off_exact_declarations_and_folded_package_libraries() {
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let config_path = temp.path().join(settings::CONFIG_FILE_NAME);
+    fs::write(
+        &config_path,
+        "\
+@renderer::2027.2-debug as graphics
+@assets::2026.32.0
+private_root #= \"private/dependencies\"
+$config
+release_version #String = \"internal version\"
+project #= (
+    name = \"game\",
+    version = release_version,
+    package_libraries = {private_root, \"vendor\"},
+)
+",
+    )
+    .expect("should write config");
+
+    let (config, loaded) = load_config_for_path_test(temp.path());
+    let loaded = loaded.unwrap_or_else(|_| panic!("fixed controls and exact requests must load"));
+    let requests: Vec<_> = loaded
+        .declarations
+        .iter()
+        .map(|request| {
+            (
+                request.package_name.as_str(),
+                request.build.as_str(),
+                request.alias.as_ref().map(|alias| alias.name.as_str()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        requests,
+        [
+            ("renderer", "2027.2-debug", Some("graphics")),
+            ("assets", "2026.32", None)
+        ]
+    );
+    assert_eq!(
+        loaded
+            .authored_libraries
+            .expect("the authored roots must reach bootstrap"),
+        ["private/dependencies", "vendor"]
+    );
+    assert_eq!(config.project_name, "game");
+    assert_eq!(config.version.as_deref(), Some("internal version"));
+
+    fs::write(
+        &config_path,
+        "nothing #{String} = {}\nproject #= (name = \"game\", package_libraries = nothing)\n",
+    )
+    .expect("should write config with explicit empty roots");
+    let (_, loaded) = load_config_for_path_test(temp.path());
+    let loaded = loaded.unwrap_or_else(|_| panic!("the empty collection must be accepted"));
+    assert_eq!(loaded.authored_libraries, Some(Vec::new()));
+}
+
+#[test]
+fn selected_package_config_uses_its_own_source_and_ignores_consumer_inputs() {
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let project_root = fs::canonicalize(temp.path()).expect("invoking root should canonicalize");
+    let root = temp.path().join("packages/renderer/2027.2-debug");
+    fs::create_dir_all(&root).expect("should create selected build directory");
+    let path = root.join(settings::CONFIG_FILE_NAME);
+    let source = "\
+@assets::2026.32
+$config
+credit #String = \"package default\"
+project #= (name = \"renderer\", version = \"2027.2-debug\", author = credit)
+";
+    fs::write(&path, source).expect("should write selected package config");
+
+    let mut config = Config::new(root);
+    let mut consumer_inputs = BuildConfigInputSet::new();
+    consumer_inputs
+        .insert(BuildConfigInputEntry::new(
+            BuildInputName::new("credit").expect("valid input name"),
+            PrimitiveBuildValue::String("consumer override".into()),
+            BuildConfigValueLocation::Command(BuildCommandLocation::new(0)),
+        ))
+        .expect("unique consumer input");
+    let style_directives = test_style_directives();
+    let surface = crate::builder_surface::BuilderSurface::with_mandatory_core();
+    let services = ProjectConfigParseServices {
+        style_directives: &style_directives,
+        frontend_surface: &surface,
+        build_config_inputs: &consumer_inputs,
+    };
+    let build = ExactPackageBuild::parse("2027.2-debug").expect("canonical exact request");
+    let mut sources = Some(SourceDatabaseBuilder::new(SourceDatabase::empty()));
+    let mut strings = StringTable::new();
+    let loaded = compile_selected_package_config(
+        &mut config,
+        &path,
+        &services,
+        &mut sources,
+        &mut strings,
+        "renderer",
+        &build,
+        &project_root,
+    )
+    .unwrap_or_else(|_| panic!("matching package metadata should load"));
+
+    assert_eq!(config.project_name, "renderer");
+    assert_eq!(config.version.as_deref(), Some("2027.2-debug"));
+    assert_eq!(config.author.as_deref(), Some("package default"));
+    assert!(loaded.outputs.is_none(), "a package is not an output owner");
+    let [request] = loaded.declarations.as_slice() else {
+        panic!("the package's direct dependency should reach the selector");
+    };
+    assert_eq!(
+        (request.package_name.as_str(), request.build.as_str()),
+        ("assets", "2026.32")
+    );
+    let mut sources = sources.expect("success retains the package source owner");
+    let id = sources
+        .config_source_id()
+        .expect("package config was registered");
+    assert_eq!(request.path_span.source(), id);
+    sources
+        .assemble_finalized_tables()
+        .expect("package spans should assemble");
+    let sources = sources.finish().expect("package spans should finish");
+    let canonical = fs::canonicalize(&path).expect("package config has a canonical path");
+    assert_eq!(
+        sources
+            .get_by_canonical_path(&canonical)
+            .map(|slot| slot.id),
+        Some(id)
+    );
+    assert_eq!(sources.retained_text(id), Some(source));
+}
+
+#[test]
+fn selected_package_config_diagnoses_authored_identity_and_library_policy() {
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let root = temp.path().join("packages/renderer/2027.2-debug");
+    fs::create_dir_all(&root).expect("should create selected build directory");
+    let path = root.join(settings::CONFIG_FILE_NAME);
+    let build = ExactPackageBuild::parse("2027.2-debug").expect("canonical exact request");
+    let style_directives = test_style_directives();
+    let surface = crate::builder_surface::BuilderSurface::with_mandatory_core();
+    let inputs = BuildConfigInputSet::new();
+    let services = ProjectConfigParseServices {
+        style_directives: &style_directives,
+        frontend_surface: &surface,
+        build_config_inputs: &inputs,
+    };
+    let project_root = fs::canonicalize(temp.path()).expect("invoking root should canonicalize");
+    for (source, reason, span_text, mismatch) in [
+        (
+            "project #= (name = \"renderer\", version = \"2027.2\")\n",
+            "invalid_config.invalid_project_setting_value",
+            "\"2027.2\"",
+            Some(("2027.2", "2027.2-debug")),
+        ),
+        (
+            "project #= (name = \"renderer\", version = \"2027.2.0-debug\")\n",
+            "invalid_config.invalid_project_setting_value",
+            "\"2027.2.0-debug\"",
+            Some(("2027.2.0-debug", "2027.2-debug")),
+        ),
+        (
+            "project #= (name = \"other\", version = \"2027.2-debug\")\n",
+            "invalid_config.invalid_project_setting_value",
+            "\"other\"",
+            Some(("other", "renderer")),
+        ),
+        (
+            "project #= (name = \"renderer\")\n",
+            "invalid_config.missing_required_record_field",
+            "project",
+            None,
+        ),
+        (
+            "project #= (version = \"2027.2-debug\")\n",
+            "invalid_config.missing_required_record_field",
+            "project",
+            None,
+        ),
+        (
+            "$config\nrequested #String = \"2027.2-debug\"\nproject #= (name = \"renderer\", version = requested)\n",
+            "invalid_config.config_qualifier_fixed_field",
+            "\"2027.2-debug\"",
+            None,
+        ),
+        (
+            "empty_roots #{String} = {}\nproject #= (name = \"renderer\", version = \"2027.2-debug\", package_libraries = empty_roots)\n",
+            "invalid_config.unknown_record_field",
+            "{",
+            None,
+        ),
+    ] {
+        fs::write(&path, source).expect("should write selected package config");
+        let mut config = Config::new(root.clone());
+        let mut sources = Some(SourceDatabaseBuilder::new(SourceDatabase::empty()));
+        let mut strings = StringTable::new();
+        let Err(failure) = compile_selected_package_config(
+            &mut config,
+            &path,
+            &services,
+            &mut sources,
+            &mut strings,
+            "renderer",
+            &build,
+            &project_root,
+        ) else {
+            panic!("selected config should diagnose: {source}");
+        };
+        let failure = project_config_failure_result(failure, sources, &strings);
+        let failure = assert_project_config_identity(failure, "MOTH-CONFIG-0001", Some(reason));
+        assert_primary_span_text(&failure, &path, span_text);
+        if let Some((authored, requested)) = mismatch {
+            let (report, diagnostic) = diagnosed_reports(&failure)
+                .iter_severity(DiagnosticSeverity::Error)
+                .next()
+                .expect("identity mismatch must diagnose");
+            let context = DiagnosticRenderContext::for_report(report);
+            let position = context
+                .site_position(diagnostic.primary_site())
+                .expect("authored field site should resolve");
+            assert_eq!(
+                position.path,
+                Path::new("packages/renderer/2027.2-debug/@config.moth")
+            );
+            let view = diagnostic
+                .family_view::<InvalidConfigView>()
+                .expect("typed config diagnostic");
+            let Some((_, InvalidConfigReason::InvalidProjectSettingValue { value, expected })) =
+                decode_invalid_config(&view, diagnostic.string_ids())
+            else {
+                panic!("identity mismatch must retain authored and requested values");
+            };
+            assert_eq!(context.string_table.resolve(value), authored);
+            assert_eq!(context.string_table.resolve(expected), requested);
+        }
+    }
+}
+
+#[test]
+fn package_libraries_reject_wrong_elements_and_indirect_config_inputs() {
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let path = temp.path().join(settings::CONFIG_FILE_NAME);
+    for (source, reason, span_text) in [
+        (
+            "project #= (package_libraries = {42})\n",
+            "invalid_config.invalid_config_value_shape",
+            "{",
+        ),
+        (
+            "empty_roots #{I32} = {}\nproject #= (package_libraries = empty_roots)\n",
+            "invalid_config.invalid_config_value_shape",
+            "{",
+        ),
+        (
+            "$config\nroot_name #String = \"vendor\"\nroots #= {root_name}\nproject #= (package_libraries = roots)\n",
+            "invalid_config.config_qualifier_fixed_field",
+            "{",
+        ),
+    ] {
+        fs::write(&path, source).expect("should write config");
+        let mut config = Config::new(temp.path().to_path_buf());
+        let failure = parse_project_config_for_test(&mut config, &path, &test_style_directives());
+        let failure = assert_project_config_identity(failure, "MOTH-CONFIG-0001", Some(reason));
+        assert_primary_span_text(&failure, &path, span_text);
+    }
 }
 
 #[test]
@@ -1538,10 +1824,7 @@ fn load_config_for_path_test(
     root: &Path,
 ) -> (
     Config,
-    Result<
-        Option<crate::build_system::output::ValidatedDirectoryOutputSettings>,
-        crate::build_system::project_config::ProjectConfigFailure,
-    >,
+    Result<LoadedProjectConfig, crate::build_system::project_config::ProjectConfigFailure>,
 ) {
     let mut config = Config::new(root.to_path_buf());
     let style_directives = test_style_directives();
@@ -1598,7 +1881,7 @@ fn compile_directory_project_with_loaded_config(
     };
     let mut string_table = StringTable::new();
     let mut source_builder = Some(SourceDatabaseBuilder::new(SourceDatabase::empty()));
-    let validated_output_settings = load_project_config(
+    let loaded = load_project_config(
         &mut config,
         &services,
         &mut source_builder,
@@ -1610,12 +1893,13 @@ fn compile_directory_project_with_loaded_config(
         crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator::with_root_string_table(string_table);
     compile_project_frontend_with_inputs(
         &mut config,
-        validated_output_settings.as_ref(),
+        loaded.outputs.as_ref(),
         &style_directives,
         &mut frontend_surface,
         &mut warning_owner,
         &mut project_source_files,
         &mut source_builder,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     )
@@ -1636,10 +1920,10 @@ fn dangling_config_symlink_diagnoses_instead_of_defaulting() {
     .expect("should create dangling config symlink");
 
     let (config, result) = load_config_for_path_test(&root);
-    assert_config_path_infrastructure_error(
-        result.expect_err("a dangling config symlink must not use defaults"),
-        "Failed to canonicalize config path",
-    );
+    let Err(failure) = result else {
+        panic!("a dangling config symlink must not use defaults");
+    };
+    assert_config_path_infrastructure_error(failure, "Failed to canonicalize config path");
     assert_eq!(
         config.project_name, "",
         "a broken config source must not invent a project name"
@@ -1691,8 +1975,11 @@ fn config_symlink_outside_the_selected_root_diagnoses() {
         .expect("should create external config symlink");
 
     let (config, result) = load_config_for_path_test(&root);
+    let Err(failure) = result else {
+        panic!("an external config symlink must not configure this project");
+    };
     assert_config_path_infrastructure_error(
-        result.expect_err("an external config symlink must not configure this project"),
+        failure,
         "@config.moth resolves outside the selected project directory",
     );
     assert_eq!(config.project_name, "");
@@ -1752,7 +2039,7 @@ fn in_root_config_symlink_completes_directory_build() {
     };
     let mut string_table = StringTable::new();
     let mut source_builder = Some(SourceDatabaseBuilder::new(SourceDatabase::empty()));
-    let validated_output_settings = load_project_config(
+    let loaded = load_project_config(
         &mut config,
         &services,
         &mut source_builder,
@@ -1782,12 +2069,13 @@ fn in_root_config_symlink_completes_directory_build() {
         crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator::with_root_string_table(string_table);
     let frontend = successful_compilation_value(compile_project_frontend_with_inputs(
         &mut config,
-        validated_output_settings.as_ref(),
+        loaded.outputs.as_ref(),
         &style_directives,
         &mut frontend_surface,
         &mut warning_owner,
         &mut project_source_files,
         &mut source_builder,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     ));

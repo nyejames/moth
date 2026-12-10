@@ -1180,7 +1180,7 @@ Core Math constants are `pi`, `tau`, `e`, `sqrt_2`, `ln_2` and `ln_10`. They ret
 A facade may publish names under public routes. Name the route under the facade, such as `@child/forms Button`. A bare `@child/forms` binds a shallow namespace of that route's direct members only, not root members or deeper routes. `@core/html as html` doesn't enable `html.tables.cells`.
 
 Paths resolve relative to the **module root**, not the importing file. Omit `.moth`, `.mtf` and `.md` extensions for source dependencies,
-but retain extensions for providers such as `.js`. A path may bind an owned helper, visible child module or support package.
+but retain extensions for providers such as `.js`. A path may bind an owned helper, visible child module, support package or declared direct dependency.
 Module boundaries expose only exports. `@./`, `@/` and `../` are invalid dependency paths.
 Root filenames (`@mod.moth`, `@package.moth`, `@entry.moth`) can't be imported directly. Depend on the module directory. The build-only `@config.moth` is not importable either. `@core` and `@builder` are reserved package namespace roots, so Core imports start below `@core/` and Builder imports below `@builder/`. Neither root alone names an importable package.
 
@@ -1285,7 +1285,7 @@ From `@entry.moth`, imports can bind:
     @shared badge                -- support package's exported name
     @core/math pi                -- Core package
     @core/html table             -- Core HTML package
-    @charts plot                 -- registered external dependency
+    @graphics draw               -- declared external package's exported name
     @vendor/format.js emphasize  -- builder-provided JS binding
 ]
 
@@ -1298,7 +1298,7 @@ The nested `pages/article/@mod.moth` can import the same support package and Cor
 
 Even an ordinary file nested under `tools/` imports `@tools/format`, because paths always start at its module root.
 The `@pages` and `@shared` imports see only their exported facades.
-`@charts` assumes a declared project dependency. The `.js` binding requires an HTML builder capable of importing JavaScript.
+`@graphics` assumes the exact dependency declaration below and a facade that exports `draw`. The `.js` binding requires an HTML builder capable of importing JavaScript.
 
 See @../project-structure (Project structure) and @../packages (Package visibility).
 
@@ -1321,9 +1321,11 @@ exhaustion and external termination. `catch` never handles a trap.
 See @../directives/#constraints (Constraints) and @../../developer-docs/numeric-backend-contract (Numeric backend contract).
 
 An authored project-root `@config.moth` contains compile-time values and configuration. Anonymous custom values hold the project settings and the selected
-builder's settings. Source imports, functions and runtime work belong in ordinary modules:
+builder's settings. Config can declare exact external package builds but can't import their symbols or evaluate package code. Source imports, functions and runtime work belong in ordinary modules:
 
 [codeblock, $code "moth":
+    @renderer::2027.2-debug as graphics
+
     project #= (
         name = "my_site",
     )
@@ -1333,6 +1335,17 @@ builder's settings. Source imports, functions and runtime work belong in ordinar
 `project` accepts an optional `name`, `version` and the other predefined fields. An omitted name uses the selected directory name, which must be a
 valid Moth project identifier. The selected directory is the source root, with no `entry_root` setting.
 `html #= ()` configures HTML output, not source-level target selection. Its default output folders are `_dev` and `_release`, with `origin = "/"`.
+
+`@renderer::2027.2-debug as graphics` uses a typed exact ObVer qualifier, not a string expression or range. It selects only the labelled `2027.2-debug` build, not `2027.2`. A request with a zero micro counter, such as `2027.2.0-debug`, selects the canonical `2027.2-debug` build. Source uses the replacement root `@graphics`, not `@renderer`, and never repeats the version qualifier. Only direct dependencies bind in source.
+
+Moth uses the local `packages/` library by default. To replace it, assign a compile-time collection of Strings that doesn't depend on `$config` inputs to `project.package_libraries`. This example uses the accepted target collection syntax:
+
+[codeblock, $code "moth":
+    libraries #[String] = ["vendor"]
+    project #= (package_libraries = libraries)
+]
+
+An explicit empty collection disables lookup without probing candidates or falling back to the default. Moth checks only requested builds. It doesn't discover or download packages or choose versions for you. See @../packages/#dependency-paths (Dependency paths) and @../project-structure/#project-config (Project config) for the library rules and current Alpha syntax.
 
 ### Build inputs
 
@@ -1364,7 +1377,7 @@ Source-module input defaults must be primitive literals or `none`, while `@confi
 
 CLI numeric spellings are resolved directly against their declared exact type, without an `I32`/`F64` intermediary.
 Quotes distinguish a String such as `"true"` from the Bool `true`. Inputs sharing a name in a project/package must agree on type,
-optionality and fallback. Dependencies resolve their own inputs.
+optionality and fallback. Dependencies resolve their own inputs without inheriting the consuming project's values.
 
 Project metadata is available only through explicit imports:
 
@@ -1373,8 +1386,8 @@ Project metadata is available only through explicit imports:
     footer #= [: Version [version]]
 ]
 
-`@project` exposes predefined fields, not arbitrary config helpers or inputs.
-Input-dependent values can't determine `name` or `template_const_loop_iteration_limit`.
+`@project` exposes predefined metadata, not `package_libraries`, private config helpers or input declarations.
+Input-dependent values can't determine `name`, `package_libraries` or `template_const_loop_iteration_limit`.
 
 See @../project-structure/#project-config (Project configuration), @../project-structure/#build-inputs (Build inputs) and
 @../directives (Directives).

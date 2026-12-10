@@ -16,6 +16,8 @@ use crate::build_system::create_project_modules::source_loading::{
     SourceReadError, registered_source_read_error, retained_source_error,
 };
 use crate::build_system::output::{OutputRootSettings, ValidatedDirectoryOutputSettings};
+use crate::build_system::path_validation::exact_entry_exists;
+use crate::builder_surface::config_schema::ProjectFieldConfigPolicy;
 use crate::builder_surface::{BuilderSurface, SourceFileKind};
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
@@ -31,14 +33,16 @@ use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnos
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, DiagnosticBag, InvalidConfigReason, PreparedFailure,
 };
+use crate::compiler_frontend::headers::ExternalPackageDeclaration;
 use crate::compiler_frontend::module_compilation::{
     ConstExecutionLimits, DEFAULT_MAX_ERRORS_PER_MODULE,
 };
+use crate::compiler_frontend::semantic_identity::ExactPackageBuild;
 use crate::compiler_frontend::single_source_compilation::{
     CompiledConfigSource, ConfigCompilationOutcome, ConfigCompilationRequest, compile_config_source,
 };
 use crate::compiler_frontend::source::{
-    SourceDatabase, SourceDatabaseBuilder, SourceDatabaseError, SourceKind,
+    LocalSpan, SourceDatabase, SourceDatabaseBuilder, SourceDatabaseError, SourceKind, SourceSpan,
 };
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -50,6 +54,24 @@ use crate::projects::settings::{
 use moth_lexical::identifier::is_identifier;
 use std::path::Path;
 use std::sync::Arc;
+
+/// Folded build controls and direct package requests, separate from published project fields.
+#[derive(Default)]
+pub(crate) struct LoadedProjectConfig {
+    pub(crate) outputs: Option<ValidatedDirectoryOutputSettings>,
+    pub(crate) declarations: Vec<ExternalPackageDeclaration>,
+    pub(crate) authored_libraries: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy)]
+enum ProjectConfigMode<'a> {
+    Project,
+    SelectedPackage {
+        name: &'a str,
+        build: &'a ExactPackageBuild,
+        project_root: &'a Path,
+    },
+}
 
 pub(crate) enum ProjectConfigFailure {
     Prepared(PreparedFailure),
@@ -101,8 +123,7 @@ fn capture_root_diagnostics(
 /// WHAT: bundles the style directives and the complete builder surface (external packages,
 /// source-backed packages, and config keys) that config parsing needs.
 /// WHY: `bootstrap_project_build` already computes `BuilderSurface` before config loading. Threading
-/// it through config parsing keeps selected capability metadata available while config dependency
-/// syntax remains rejected by the config parser.
+/// it through config parsing keeps selected capability metadata available before provider discovery.
 pub(crate) struct ProjectConfigParseServices<'a> {
     pub style_directives: &'a StyleDirectiveRegistry,
     pub frontend_surface: &'a BuilderSurface,
@@ -118,12 +139,12 @@ pub(crate) struct ProjectConfigParseServices<'a> {
 ///
 /// Directory projects treat `@config.moth` as optional. Single-file compilation keeps its separate
 /// no-config policy because `entry_dir` is not a directory.
-pub fn load_project_config(
+pub(crate) fn load_project_config(
     config: &mut Config,
     services: &ProjectConfigParseServices<'_>,
     project_source_builder: &mut Option<SourceDatabaseBuilder>,
     string_table: &mut StringTable,
-) -> Result<Option<ValidatedDirectoryOutputSettings>, ProjectConfigFailure> {
+) -> Result<LoadedProjectConfig, ProjectConfigFailure> {
     if let Some(source_builder) = project_source_builder.as_mut() {
         source_builder.clear_config_source_id();
     }
@@ -133,7 +154,7 @@ pub fn load_project_config(
     // `<file>/@config.moth` path. Directory projects alone select an authored config.
     if !config.entry_dir.is_dir() {
         reset_project_config_state(config);
-        return Ok(None);
+        return Ok(LoadedProjectConfig::default());
     }
 
     let config_exists = match std::fs::symlink_metadata(&config_path) {
@@ -143,7 +164,8 @@ pub fn load_project_config(
                 false
             } else {
                 // The reserved spelling is exact even on case-insensitive filesystems.
-                exact_config_entry_exists(&config.entry_dir)?
+                exact_entry_exists(&config.entry_dir, CONFIG_FILE_NAME.as_ref())
+                    .map_err(PreparedFailure::from)?
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
@@ -182,8 +204,11 @@ pub fn load_project_config(
                 .map_err(ProjectConfigFailure::Prepared)?;
         }
 
-        return validate_directory_output_settings_if_needed(config, string_table)
-            .map_err(ProjectConfigFailure::Prepared);
+        let outputs = validate_directory_output_settings_if_needed(config, string_table)?;
+        return Ok(LoadedProjectConfig {
+            outputs,
+            ..LoadedProjectConfig::default()
+        });
     }
 
     if project_source_builder.is_none() {
@@ -194,7 +219,7 @@ pub fn load_project_config(
         .into());
     }
 
-    let outputs = compile_project_config_file(
+    let loaded = compile_project_config_file(
         config,
         &config_path,
         services,
@@ -205,31 +230,7 @@ pub fn load_project_config(
         apply_directory_name_default(config, string_table)
             .map_err(ProjectConfigFailure::Prepared)?;
     }
-    Ok(outputs)
-}
-
-/// Whether the selected root has a directory entry named exactly `@config.moth`.
-///
-/// WHAT: scans the root's directory entries and compares each stored child name with
-///       `CONFIG_FILE_NAME`.
-/// WHY: a filesystem lookup can resolve a differently-cased sibling on case-insensitive volumes.
-///      The reserved filename is exact-case, so `@Config.moth` must stay an invalid root marker
-///      instead of silently selecting a differently-spelled config source.
-fn exact_config_entry_exists(entry_dir: &Path) -> Result<bool, PreparedFailure> {
-    let inspection_failure = |error: std::io::Error| {
-        PreparedFailure::from(InfrastructureFailure::filesystem(
-            CompilerStage::ProjectBuildAssembly,
-            entry_dir,
-            format!("Failed to inspect the project root for '@config.moth': {error}"),
-        ))
-    };
-
-    for entry in std::fs::read_dir(entry_dir).map_err(inspection_failure)? {
-        if entry.map_err(inspection_failure)?.file_name() == CONFIG_FILE_NAME {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(loaded)
 }
 
 /// Clear authored project/config state so one reload cannot retain another config's facts.
@@ -242,6 +243,7 @@ fn reset_project_config_state(config: &mut Config) {
     config.project_field_config_dependencies.clear();
     config.setting_spans.clear();
     config.output_roots = OutputRootSettings::default();
+    config.validated_package_libraries.clear();
     config.builder_settings = BuilderSettings::default();
     config.max_errors_per_module = Some(DEFAULT_MAX_ERRORS_PER_MODULE);
     config.max_errors_per_project = Some(DEFAULT_MAX_ERRORS_PER_PROJECT);
@@ -326,7 +328,57 @@ pub(crate) fn compile_project_config_file(
     services: &ProjectConfigParseServices<'_>,
     project_source_builder: &mut Option<SourceDatabaseBuilder>,
     string_table: &mut StringTable,
-) -> Result<Option<ValidatedDirectoryOutputSettings>, ProjectConfigFailure> {
+) -> Result<LoadedProjectConfig, ProjectConfigFailure> {
+    compile_config_file(
+        config,
+        config_path,
+        services,
+        project_source_builder,
+        string_table,
+        ProjectConfigMode::Project,
+    )
+}
+
+/// Load an already selected package's required config using its own mutable compilation owners.
+///
+/// The selector checks the reserved file's presence before calling so a missing config is
+/// diagnosed in the declaring boundary. Command/API inputs belong to the consumer, not this build.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "selected metadata and its diagnostic root are independent of the mutable package owners"
+)]
+pub(crate) fn compile_selected_package_config(
+    config: &mut Config,
+    config_path: &Path,
+    services: &ProjectConfigParseServices<'_>,
+    project_source_builder: &mut Option<SourceDatabaseBuilder>,
+    string_table: &mut StringTable,
+    expected_name: &str,
+    expected_build: &ExactPackageBuild,
+    project_root: &Path,
+) -> Result<LoadedProjectConfig, ProjectConfigFailure> {
+    compile_config_file(
+        config,
+        config_path,
+        services,
+        project_source_builder,
+        string_table,
+        ProjectConfigMode::SelectedPackage {
+            name: expected_name,
+            build: expected_build,
+            project_root,
+        },
+    )
+}
+
+fn compile_config_file(
+    config: &mut Config,
+    config_path: &Path,
+    services: &ProjectConfigParseServices<'_>,
+    project_source_builder: &mut Option<SourceDatabaseBuilder>,
+    string_table: &mut StringTable,
+    mode: ProjectConfigMode<'_>,
+) -> Result<LoadedProjectConfig, ProjectConfigFailure> {
     reset_project_config_state(config);
     let source_builder = project_source_builder.as_mut().ok_or_else(|| {
         PreparedFailure::from(InfrastructureFailure::internal(
@@ -358,15 +410,23 @@ pub(crate) fn compile_project_config_file(
         .into());
     }
 
-    // Register config before tokenization so its retained syntax and diagnostics share the
-    // project identity context with every source discovered later. Config lives at the selected
-    // project root, so its own directory roots the logical path and yields a bare `@config.moth`.
+    // Config ordinarily uses its own directory for logical paths. Selected package diagnostics
+    // report the installed location relative to the invoking project, without sharing its owner.
+    let project_config_path;
+    let logical_anchor = match mode {
+        ProjectConfigMode::Project => canonical_config_path.as_path(),
+        ProjectConfigMode::SelectedPackage { project_root, .. } => {
+            // Insert's fallback roots logical paths at the parent of its entry-file anchor.
+            project_config_path = project_root.join(CONFIG_FILE_NAME);
+            &project_config_path
+        }
+    };
     let config_file_id = source_builder
         .sources_mut()
         .insert(
             canonical_config_path.clone(),
             SourceKind::Compiler(SourceFileKind::Moth),
-            &canonical_config_path,
+            logical_anchor,
             None,
             string_table,
         )
@@ -431,6 +491,20 @@ pub(crate) fn compile_project_config_file(
                 "registered config source lost its retained source text",
             ))
         })?;
+    let empty_inputs = BuildConfigInputSet::new();
+    let mut project_field_config_policies = services
+        .frontend_surface
+        .config_schemas
+        .project()
+        .project_field_config_policies();
+    let build_config_inputs = match mode {
+        ProjectConfigMode::Project => services.build_config_inputs,
+        ProjectConfigMode::SelectedPackage { .. } => {
+            project_field_config_policies
+                .insert("version".into(), ProjectFieldConfigPolicy::FixedOnly);
+            &empty_inputs
+        }
+    };
     let ConfigCompilationOutcome {
         result,
         file_id: outcome_file_id,
@@ -442,22 +516,25 @@ pub(crate) fn compile_project_config_file(
             source_code,
             style_directives: services.style_directives,
             binding_packages: &services.frontend_surface.binding_packages,
-            build_config_inputs: services.build_config_inputs,
+            build_config_inputs,
             builder_config_globals: services.frontend_surface.config_globals(),
-            project_field_config_policies: services
-                .frontend_surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
+            project_field_config_policies,
         },
         string_table,
     );
     let mut compiler_failure = None;
     let validated_config = match result {
         Ok(compiled_config) => Some(
-            validate_and_apply_compiled_config(config, &compiled_config, services, string_table)
-                .map(|settings| (compiled_config, settings))
-                .map_err(ProjectConfigFailure::Prepared),
+            validate_and_apply_compiled_config(
+                config,
+                &compiled_config,
+                services,
+                string_table,
+                mode,
+                SourceSpan::new(config_file_id, LocalSpan::source_start()),
+            )
+            .map(|settings| (compiled_config, settings))
+            .map_err(ProjectConfigFailure::Prepared),
         ),
         Err(failure) => {
             compiler_failure = Some(failure);
@@ -513,15 +590,17 @@ pub(crate) fn compile_project_config_file(
         };
     }
 
-    let validated_config =
-        validated_config.expect("a successful config compilation has a validation outcome");
-    let (compiled_config, validated_output_settings) = validated_config?;
+    let (compiled_config, (outputs, authored_libraries)) =
+        validated_config.expect("a successful config compilation has a validation outcome")?;
 
-    // Retain compiler-owned provenance until the build boundary projects source providers,
-    // receiving fields and the private input-contract records.
+    // Keep the compiler-owned input provenance for this boundary's own @project interface.
     config.config_resolution_records = compiled_config.resolution_records;
     config.project_field_config_dependencies = compiled_config.project_field_dependencies;
-    Ok(validated_output_settings)
+    Ok(LoadedProjectConfig {
+        outputs,
+        declarations: compiled_config.external_package_declarations,
+        authored_libraries,
+    })
 }
 
 fn finalize_compiler_diagnostic_failure(
@@ -547,7 +626,15 @@ fn validate_and_apply_compiled_config(
     compiled_config: &CompiledConfigSource,
     services: &ProjectConfigParseServices<'_>,
     string_table: &mut StringTable,
-) -> Result<Option<ValidatedDirectoryOutputSettings>, PreparedFailure> {
+    mode: ProjectConfigMode<'_>,
+    config_start: SourceSpan,
+) -> Result<
+    (
+        Option<ValidatedDirectoryOutputSettings>,
+        Option<Vec<String>>,
+    ),
+    PreparedFailure,
+> {
     let mut errors = Vec::new();
     let validation_result = {
         let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
@@ -558,18 +645,34 @@ fn validate_and_apply_compiled_config(
             &mut diagnostic_strings,
         )
     };
-    match validation_result {
-        Ok(()) => {}
+    let authored_libraries = match validation_result {
+        Ok(libraries) => libraries,
         Err(ConfigApplyError::Diagnostics(mut validation_errors)) => {
             errors.append(&mut validation_errors);
+            None
         }
         Err(ConfigApplyError::Compiler(error)) => {
             return Err(PreparedFailure::from(error));
         }
+    };
+
+    if errors.is_empty()
+        && let ProjectConfigMode::SelectedPackage { name, build, .. } = mode
+    {
+        let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
+        errors = validation::validate_selected_package_metadata(
+            config,
+            compiled_config,
+            authored_libraries.is_some(),
+            name,
+            build,
+            config_start,
+            &mut diagnostic_strings,
+        );
     }
 
-    // Output policy needs the completed config values, even when another field was diagnosed.
-    let validated_output_settings = if config.entry_dir.is_dir() {
+    // Only the consuming project owns directory outputs. Keep selected package config private.
+    let outputs = if matches!(mode, ProjectConfigMode::Project) && config.entry_dir.is_dir() {
         let output_settings = {
             let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
             validate_directory_output_settings(config, &mut diagnostic_strings)
@@ -586,7 +689,7 @@ fn validate_and_apply_compiled_config(
     };
 
     if errors.is_empty() {
-        Ok(validated_output_settings)
+        Ok((outputs, authored_libraries))
     } else {
         Err(capture_root_diagnostics(errors, string_table))
     }

@@ -863,15 +863,14 @@ fn handle_provider_capable_dependency(
         .map(|resolution| resolution.source_tree_index().package_set_membership())
         .unwrap_or(PackageSetMembership::Ordinary);
 
-    // `@project` is a reserved synthetic provider, not a source/package path. Keep the exact
-    // root out of filesystem discovery and external-package registration only for the owning
-    // project boundary. Source packages and synthetic file builds diagnose this reserved path.
+    // The synthetic provider belongs to the owning directory boundary. Only an application
+    // or an exact source package with its own config publishes it.
     if is_project_globals_namespace(dependency_path, path_fork, string_table) {
-        let is_owning_project_root = resolution
+        let allows_project_globals = resolution
             .as_ref()
-            .is_some_and(|resolution| resolution.is_project_boundary());
+            .is_some_and(|resolution| resolution.allows_project_globals());
         if is_project_globals_dependency(dependency_path, path_fork, string_table)
-            && is_owning_project_root
+            && allows_project_globals
         {
             return Ok(DependencyPolicyAction::Skip);
         }

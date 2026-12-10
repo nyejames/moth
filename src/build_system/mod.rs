@@ -12,6 +12,8 @@ pub(crate) mod build;
 pub(crate) mod build_profile;
 pub(crate) mod create_project_modules;
 pub(crate) mod output;
+pub(crate) mod package_libraries;
+pub(crate) mod package_selection;
 pub(crate) mod path_validation;
 pub(crate) mod project_config;
 pub(crate) mod resource_unions;

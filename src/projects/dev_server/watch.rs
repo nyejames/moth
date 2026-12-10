@@ -5,6 +5,8 @@
 //! WHY: rebuild coordination should react to concrete source changes without re-scanning broad
 //! unrelated trees on every loop iteration.
 
+use crate::build_system::package_libraries::ValidatedPackageLibrary;
+use crate::build_system::path_validation::exact_entry_exists;
 use crate::compiler_frontend::paths::path_normalization::directory_name_is_hidden;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use crate::projects::settings::{CONFIG_FILE_NAME, Config};
@@ -15,35 +17,55 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
 const WATCH_DEBOUNCE_WINDOW: Duration = Duration::from_millis(50);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct WatchScope {
     pub output_dir: PathBuf,
     pub targets: Vec<WatchTarget>,
+    pub(super) config_entry: Option<PathBuf>,
+    pub(super) package_libraries: Vec<ValidatedPackageLibrary>,
+    pub(super) observed_library_spellings: Arc<Mutex<Vec<PathBuf>>>,
 }
+
+impl PartialEq for WatchScope {
+    fn eq(&self, other: &Self) -> bool {
+        self.output_dir == other.output_dir
+            && self.targets == other.targets
+            && self.config_entry == other.config_entry
+            && self.package_libraries == other.package_libraries
+    }
+}
+
+impl Eq for WatchScope {}
 
 impl WatchScope {
     pub fn derive(entry_target: &Path, config: Option<&Config>, output_dir: &Path) -> Self {
         let mut scope = Self {
             output_dir: canonical_if_exists(output_dir),
             targets: Vec::new(),
+            config_entry: None,
+            package_libraries: Vec::new(),
+            observed_library_spellings: Default::default(),
         };
 
         if entry_target.is_dir() {
-            let Some(config) = config else {
-                scope.watch_directory_or_parent(entry_target);
-                return scope;
-            };
-            let project_root = canonical_if_exists(&config.entry_dir);
-            scope.watch_exact_file_or_parent(&project_root.join(CONFIG_FILE_NAME));
-            scope.watch_directory_or_parent(&config.entry_dir);
+            let entry_dir = config.map_or(entry_target, |config| {
+                scope
+                    .package_libraries
+                    .clone_from(&config.validated_package_libraries);
+                &config.entry_dir
+            });
+            let project_root = canonical_if_exists(entry_dir);
+            let config_entry = project_root.join(CONFIG_FILE_NAME);
+            scope.config_entry = Some(config_entry);
+            scope.watch_directory_or_parent(entry_dir);
             return scope;
         }
 
@@ -59,34 +81,183 @@ impl WatchScope {
         scope
     }
 
+    #[cfg(test)]
     pub fn watches_path(&self, path: &Path) -> bool {
-        if should_ignore_path(path, &self.output_dir) {
-            return false;
-        }
-
-        self.targets.iter().any(|target| target.matches(path))
+        let config = self.config_fingerprint().ok().flatten();
+        self.watches_event_path(path, config.as_ref())
     }
 
-    fn watch_exact_file_or_parent(&mut self, target_path: &Path) {
-        if target_path.is_file() {
-            let canonical = canonical_if_exists(target_path);
-            self.push_target(WatchTarget {
-                watch_path: canonical.clone(),
-                interest_path: Some(canonical),
-                recursive: false,
+    pub(super) fn watches_event(
+        &self,
+        event: &Event,
+        previous_config: &mut Option<ConfigFingerprint>,
+    ) -> bool {
+        if !is_actionable_event(event) {
+            return false;
+        }
+        if let Ok(config) = self.config_fingerprint()
+            && config != *previous_config
+        {
+            *previous_config = config;
+            return true;
+        }
+        event
+            .paths
+            .iter()
+            .any(|path| self.watches_event_path(path, previous_config.as_ref()))
+    }
+
+    fn watches_event_path(&self, path: &Path, config: Option<&ConfigFingerprint>) -> bool {
+        if self.config_entry.as_deref() == Some(path) {
+            return true;
+        }
+        let canonical = match path.canonicalize() {
+            Ok(canonical) => Some(canonical),
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && !self.package_libraries.is_empty() =>
+            {
+                canonicalize_missing_watch_path(path)
+            }
+            Err(_) => None,
+        };
+        let ignored = should_ignore_path(path, &self.output_dir)
+            || self.excludes_package_path(path, true)
+            || canonical.as_deref().is_some_and(|canonical| {
+                canonical != path && self.excludes_package_path(canonical, true)
             });
+        if !ignored
+            && self
+                .targets
+                .iter()
+                .any(|target| target.matches(path, canonical.as_deref()))
+        {
+            return true;
+        }
+        config
+            .and_then(|config| config.target.as_ref())
+            .is_some_and(|(target, _)| path == target)
+    }
+
+    /// Observe the config independently of the ordinary tree. Directory moves and intermediate
+    /// symlink edits can change its resolved identity without directly touching either file.
+    pub(super) fn config_fingerprint(&self) -> io::Result<Option<ConfigFingerprint>> {
+        let Some(entry) = self.config_entry.as_deref() else {
+            return Ok(None);
+        };
+        let metadata = match entry.symlink_metadata() {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if metadata.is_dir() {
+            return Ok(None);
+        }
+        let authored = fingerprint_from_modified(metadata.modified(), metadata.len(), entry)?;
+        let target = if metadata.is_symlink()
+            && entry.parent().is_some_and(|parent| {
+                exact_entry_exists(parent, CONFIG_FILE_NAME.as_ref()).unwrap_or(false)
+            }) {
+            entry
+                .canonicalize()
+                .ok()
+                .filter(|target| entry.parent().is_some_and(|root| target.starts_with(root)))
+        } else {
+            None
+        };
+        let target = if let Some(target) = target
+            && let Ok(metadata) = target.metadata()
+            && metadata.is_file()
+        {
+            let fingerprint =
+                fingerprint_from_modified(metadata.modified(), metadata.len(), &target)?;
+            Some((target, fingerprint))
+        } else {
+            None
+        };
+        Ok(Some(ConfigFingerprint { authored, target }))
+    }
+
+    fn excludes_package_path(&self, path: &Path, verify_spelling: bool) -> bool {
+        if self
+            .package_libraries
+            .iter()
+            .any(|library| library.contains_path(path))
+        {
+            return true;
+        }
+        if self.package_libraries.is_empty() {
+            return false;
+        }
+        let root = self.config_entry.as_deref().and_then(Path::parent);
+        let Some(root) = root.filter(|root| path.starts_with(root)) else {
+            return false;
+        };
+        let mut observed = self
+            .observed_library_spellings
+            .lock()
+            .expect("watch exclusions lock");
+        // Remember seen spellings for removal events; live names must still be checked
+        // because an ancestor can be replaced by a case-sensitive directory.
+        if observed.iter().any(|library| {
+            path.starts_with(library)
+                && library
+                    .symlink_metadata()
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        }) {
+            return true;
+        }
+        if !verify_spelling {
+            return false;
+        }
+        let path_depth = path.components().count();
+        for fixed in self.library_paths() {
+            let Some(steps) = path_depth.checked_sub(fixed.components().count()) else {
+                continue;
+            };
+            let Some(candidate) = path.ancestors().nth(steps) else {
+                continue;
+            };
+            // Comparing stored entries avoids treating a bind mount (same inode, separate
+            // directory entry) or a new symlink target as part of the validated exclusion.
+            if lexical_entry_id(fixed).is_some_and(|id| lexical_entry_id(candidate) == Some(id))
+                && stored_library_spelling(root, fixed).as_deref() == Some(candidate)
+            {
+                if !observed.iter().any(|observed| observed == candidate) {
+                    observed.push(candidate.to_path_buf());
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    fn library_paths(&self) -> impl Iterator<Item = &Path> {
+        self.package_libraries.iter().flat_map(|library| {
+            std::iter::once(library.canonical.as_path())
+                .chain((library.lexical != library.canonical).then_some(library.lexical.as_path()))
+        })
+    }
+
+    fn remember_present_library_spellings(&self) {
+        if self.package_libraries.is_empty() {
             return;
         }
-
-        let watch_path = target_path
-            .parent()
-            .map(canonical_if_exists)
-            .unwrap_or_else(|| PathBuf::from("."));
-        self.push_target(WatchTarget {
-            watch_path,
-            interest_path: Some(target_path.to_path_buf()),
-            recursive: false,
-        });
+        let Some(root) = self.config_entry.as_deref().and_then(Path::parent) else {
+            return;
+        };
+        let mut observed = self
+            .observed_library_spellings
+            .lock()
+            .expect("watch exclusions lock");
+        for fixed in self.library_paths() {
+            if let Some(stored) = stored_library_spelling(root, fixed)
+                && stored != fixed
+                && !observed.contains(&stored)
+            {
+                observed.push(stored);
+            }
+        }
     }
 
     fn watch_directory_or_parent(&mut self, target_path: &Path) {
@@ -124,6 +295,79 @@ impl WatchScope {
     }
 }
 
+/// Learn names already present when notify starts; a removal may be the first event received.
+fn stored_library_spelling(root: &Path, fixed: &Path) -> Option<PathBuf> {
+    let mut stored = root.to_path_buf();
+    let mut components = fixed.strip_prefix(root).ok()?.components().peekable();
+    while let Some(component) = components.next() {
+        let expected = component.as_os_str();
+        let id = lexical_entry_id(&stored.join(expected))?;
+        let mut aliased = None;
+        let mut ambiguous = false;
+        let mut exact = None;
+        for entry in fs::read_dir(&stored).ok()?.filter_map(Result::ok) {
+            if entry.file_name() == expected {
+                exact = Some(entry);
+                break;
+            }
+            if lexical_entry_id(&entry.path()) == Some(id) {
+                ambiguous |= aliased.replace(entry).is_some();
+            }
+        }
+        let entry = exact.or_else(|| aliased.filter(|_| !ambiguous))?;
+        if components.peek().is_some() && !entry.file_type().ok()?.is_dir() {
+            return None;
+        }
+        stored.push(entry.file_name());
+    }
+    Some(stored)
+}
+
+#[cfg(unix)]
+fn lexical_entry_id(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = path.symlink_metadata().ok()?;
+    if !metadata.is_dir() && !(metadata.is_symlink() && metadata.nlink() == 1) {
+        return None;
+    }
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn lexical_entry_id(path: &Path) -> Option<(u64, u64)> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        GetFileInformationByHandle,
+    };
+
+    let metadata = path.symlink_metadata().ok()?;
+    if !metadata.is_dir() && !metadata.is_symlink() {
+        return None;
+    }
+    let file = fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
+        return None;
+    }
+    if metadata.is_symlink() && information.nNumberOfLinks != 1 {
+        return None;
+    }
+    let index =
+        (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow);
+    Some((u64::from(information.dwVolumeSerialNumber), index))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn lexical_entry_id(_: &Path) -> Option<(u64, u64)> {
+    None
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchTarget {
     pub watch_path: PathBuf,
@@ -132,14 +376,14 @@ pub struct WatchTarget {
 }
 
 impl WatchTarget {
-    fn matches(&self, path: &Path) -> bool {
+    fn matches(&self, path: &Path, canonical: Option<&Path>) -> bool {
         if let Some(interest_path) = &self.interest_path {
             return path == interest_path;
         }
 
         if self.recursive {
             return path.starts_with(&self.watch_path)
-                && !path_enters_hidden_directory(path, &self.watch_path, path.is_dir());
+                && !path_enters_hidden_directory(path, canonical, &self.watch_path, path.is_dir());
         }
 
         path == self.watch_path || path.parent() == Some(self.watch_path.as_path())
@@ -150,7 +394,12 @@ impl WatchTarget {
 ///
 /// Only a known directory contributes its final component. Files and removed paths still check
 /// their ancestry, so an underscore-prefixed file in a visible directory stays watchable.
-fn path_enters_hidden_directory(path: &Path, watch_root: &Path, is_directory: bool) -> bool {
+fn path_enters_hidden_directory(
+    path: &Path,
+    canonical: Option<&Path>,
+    watch_root: &Path,
+    is_directory: bool,
+) -> bool {
     let has_hidden_directory = |candidate: &Path| {
         let Ok(relative) = candidate.strip_prefix(watch_root) else {
             return false;
@@ -167,11 +416,48 @@ fn path_enters_hidden_directory(path: &Path, watch_root: &Path, is_directory: bo
         })
     };
 
-    has_hidden_directory(path)
-        || path
-            .canonicalize()
-            .ok()
-            .is_some_and(|canonical| has_hidden_directory(&canonical))
+    has_hidden_directory(path) || canonical.is_some_and(has_hidden_directory)
+}
+
+/// A removal can leave a dangling alias as the deepest existing ancestor. Retain the alias
+/// target and the missing suffix so notify filtering still sees the library boundary.
+fn canonicalize_missing_watch_path(path: &Path) -> Option<PathBuf> {
+    const MAX_SYMLINK_FOLLOWS: usize = 40;
+
+    let mut resolved_alias = None;
+    'resolve: for _ in 0..=MAX_SYMLINK_FOLLOWS {
+        let path = resolved_alias.as_deref().unwrap_or(path);
+        for ancestor in path.ancestors() {
+            match ancestor.canonicalize() {
+                Ok(canonical) if ancestor == path => return Some(canonical),
+                Ok(canonical) => return Some(canonical.join(path.strip_prefix(ancestor).ok()?)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => return None,
+            }
+
+            match fs::symlink_metadata(ancestor) {
+                Ok(metadata) if metadata.is_symlink() => {
+                    let target = fs::read_link(ancestor).ok()?;
+                    let target = if target.is_absolute() {
+                        target
+                    } else {
+                        ancestor.parent()?.join(target)
+                    };
+                    resolved_alias = Some(if ancestor == path {
+                        target
+                    } else {
+                        target.join(path.strip_prefix(ancestor).ok()?)
+                    });
+                    continue 'resolve;
+                }
+                Ok(_) => return None,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => return None,
+            }
+        }
+        return None;
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,12 +466,26 @@ pub struct FileFingerprint {
     pub len: u64,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct ConfigFingerprint {
+    authored: FileFingerprint,
+    target: Option<(PathBuf, FileFingerprint)>,
+}
+
+#[derive(Default)]
+pub struct WatchSnapshot {
+    config: Option<ConfigFingerprint>,
+    files: HashMap<PathBuf, FileFingerprint>,
+}
+
 pub struct WatchSession {
     scope: WatchScope,
     revision: Arc<AtomicU64>,
     receiver: Receiver<()>,
+    sender: SyncSender<()>,
     stop_signal: Arc<AtomicBool>,
     backend: WatchBackend,
+    poll_interval: Duration,
 }
 
 enum WatchBackend {
@@ -220,7 +520,7 @@ impl WatchSession {
                 let join_handle = start_polling_backend(
                     scope.clone(),
                     Arc::clone(&revision),
-                    sender,
+                    sender.clone(),
                     Arc::clone(&stop_signal),
                     poll_interval,
                 );
@@ -234,8 +534,10 @@ impl WatchSession {
             scope,
             revision,
             receiver,
+            sender,
             stop_signal,
             backend,
+            poll_interval,
         }
     }
 
@@ -243,8 +545,27 @@ impl WatchSession {
         self.revision.load(Ordering::Relaxed)
     }
 
+    pub(super) fn queue_reconciliation(&self) {
+        signal_change(&self.revision, &self.sender);
+    }
+
+    #[cfg(test)]
     pub fn scope(&self) -> &WatchScope {
         &self.scope
+    }
+
+    /// Install new coverage before reconciling files that could have changed during the build.
+    pub(super) fn adopt_scope(&mut self, scope: WatchScope) -> bool {
+        if scope == self.scope {
+            return false;
+        }
+        #[cfg(test)]
+        if matches!(self.backend, WatchBackend::Manual) {
+            self.scope = scope;
+            return true;
+        }
+        *self = Self::start(scope, self.poll_interval);
+        true
     }
 
     pub fn wait_for_stable_change(&self, last_seen_revision: u64) -> io::Result<u64> {
@@ -278,8 +599,10 @@ impl WatchSession {
             scope,
             revision: Arc::clone(&revision),
             receiver,
+            sender: sender.clone(),
             stop_signal,
             backend: WatchBackend::Manual,
+            poll_interval: Duration::ZERO,
         };
         let trigger = ManualWatchTrigger { revision, sender };
         (session, trigger)
@@ -319,10 +642,12 @@ fn start_notify_backend(
     sender: SyncSender<()>,
     stop_signal: Arc<AtomicBool>,
 ) -> notify::Result<RecommendedWatcher> {
+    scope.remember_present_library_spellings();
     let callback_scope = scope.clone();
     let callback_revision = Arc::clone(&revision);
     let callback_sender = sender;
     let callback_stop_signal = stop_signal;
+    let mut config = scope.config_fingerprint().ok().flatten();
 
     let mut watcher = notify::recommended_watcher(move |event_result: notify::Result<Event>| {
         if callback_stop_signal.load(Ordering::Relaxed) {
@@ -332,14 +657,7 @@ fn start_notify_backend(
         let Ok(event) = event_result else {
             return;
         };
-        if !is_actionable_event(&event) {
-            return;
-        }
-        if event
-            .paths
-            .iter()
-            .any(|path| callback_scope.watches_path(path))
-        {
+        if callback_scope.watches_event(&event, &mut config) {
             signal_change(&callback_revision, &callback_sender);
         }
     })?;
@@ -352,6 +670,7 @@ fn start_notify_backend(
         };
         watcher.watch(&target.watch_path, recursive_mode)?;
     }
+    scope.remember_present_library_spellings();
 
     Ok(watcher)
 }
@@ -363,18 +682,17 @@ fn start_polling_backend(
     stop_signal: Arc<AtomicBool>,
     poll_interval: Duration,
 ) -> JoinHandle<()> {
+    let mut known_fingerprints = match collect_fingerprints(&scope) {
+        Ok(fingerprints) => fingerprints,
+        Err(error) => {
+            say!(
+                Yellow "Dev server watch warning: failed to collect initial polling fingerprints: ",
+                Yellow error.to_string()
+            );
+            WatchSnapshot::default()
+        }
+    };
     thread::spawn(move || {
-        let mut known_fingerprints = match collect_fingerprints(&scope) {
-            Ok(fingerprints) => fingerprints,
-            Err(error) => {
-                say!(
-                    Yellow "Dev server watch warning: failed to collect initial polling fingerprints: ",
-                    Yellow error.to_string()
-                );
-                HashMap::new()
-            }
-        };
-
         while !stop_signal.load(Ordering::Relaxed) {
             thread::sleep(poll_interval);
 
@@ -440,36 +758,54 @@ fn fingerprint_timestamp_error(path: &Path, error: io::Error) -> io::Error {
     )
 }
 
-pub fn collect_fingerprints(scope: &WatchScope) -> io::Result<HashMap<PathBuf, FileFingerprint>> {
+pub fn collect_fingerprints(scope: &WatchScope) -> io::Result<WatchSnapshot> {
+    let config = scope.config_fingerprint()?;
     let mut fingerprints = HashMap::new();
 
     for target in &scope.targets {
         if let Some(interest_path) = &target.interest_path {
-            collect_exact_path_fingerprint(interest_path, &scope.output_dir, &mut fingerprints)?;
+            collect_exact_path_fingerprint(interest_path, scope, &mut fingerprints)?;
             continue;
         }
 
         collect_directory_fingerprints(
             &target.watch_path,
             target.recursive,
-            &scope.output_dir,
+            scope,
             &mut fingerprints,
         )?;
     }
 
-    Ok(fingerprints)
+    Ok(WatchSnapshot {
+        config,
+        files: fingerprints,
+    })
 }
 
 fn collect_exact_path_fingerprint(
     target_path: &Path,
-    output_dir: &Path,
+    scope: &WatchScope,
     fingerprints: &mut HashMap<PathBuf, FileFingerprint>,
 ) -> io::Result<()> {
-    if should_ignore_path(target_path, output_dir) {
+    if should_ignore_path(target_path, &scope.output_dir)
+        || scope.excludes_package_path(target_path, false)
+        || (!scope.package_libraries.is_empty()
+            && target_path
+                .canonicalize()
+                .is_ok_and(|path| scope.excludes_package_path(&path, false)))
+    {
         return Ok(());
     }
 
-    let metadata = match fs::metadata(target_path) {
+    record_file_fingerprint(target_path, fs::metadata(target_path), fingerprints)
+}
+
+fn record_file_fingerprint(
+    target_path: &Path,
+    metadata: io::Result<fs::Metadata>,
+    fingerprints: &mut HashMap<PathBuf, FileFingerprint>,
+) -> io::Result<()> {
+    let metadata = match metadata {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
@@ -484,7 +820,7 @@ fn collect_exact_path_fingerprint(
 fn collect_directory_fingerprints(
     root: &Path,
     recursive: bool,
-    output_dir: &Path,
+    scope: &WatchScope,
     fingerprints: &mut HashMap<PathBuf, FileFingerprint>,
 ) -> io::Result<()> {
     if !root.exists() {
@@ -493,7 +829,9 @@ fn collect_directory_fingerprints(
 
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir_path) = stack.pop() {
-        if should_ignore_path(&dir_path, output_dir) {
+        if should_ignore_path(&dir_path, &scope.output_dir)
+            || scope.excludes_package_path(&dir_path, true)
+        {
             continue;
         }
 
@@ -501,10 +839,30 @@ fn collect_directory_fingerprints(
         for entry_result in entries {
             let entry = entry_result?;
             let path = entry.path();
+            if should_ignore_path(&path, &scope.output_dir)
+                || scope.excludes_package_path(&path, false)
+            {
+                continue;
+            }
             let metadata = entry.metadata()?;
+            if scope.config_entry.as_deref() == Some(path.as_path()) && !metadata.is_dir() {
+                continue;
+            }
 
-            if should_ignore_path(&path, output_dir)
-                || path_enters_hidden_directory(&path, root, metadata.is_dir())
+            let canonical = if metadata.is_symlink() {
+                path.canonicalize().ok()
+            } else {
+                None
+            };
+            if canonical
+                .as_deref()
+                .is_some_and(|path| scope.excludes_package_path(path, false))
+                || path_enters_hidden_directory(
+                    &path,
+                    canonical.as_deref(),
+                    root,
+                    metadata.is_dir(),
+                )
             {
                 continue;
             }
@@ -531,20 +889,8 @@ fn collect_directory_fingerprints(
     Ok(())
 }
 
-pub fn detect_changes(
-    previous: &HashMap<PathBuf, FileFingerprint>,
-    current: &HashMap<PathBuf, FileFingerprint>,
-) -> bool {
-    if previous.len() != current.len() {
-        return true;
-    }
-
-    previous
-        .iter()
-        .any(|(path, previous_fingerprint)| match current.get(path) {
-            Some(current_fingerprint) => current_fingerprint != previous_fingerprint,
-            None => true,
-        })
+pub fn detect_changes(previous: &WatchSnapshot, current: &WatchSnapshot) -> bool {
+    previous.config != current.config || previous.files != current.files
 }
 
 pub fn should_ignore_path(path: &Path, output_dir: &Path) -> bool {

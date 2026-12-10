@@ -234,6 +234,7 @@ fn unreadable_shipped_check_only_source_reports_a_damaged_set() {
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &build_config_inputs,
         super::FrontendCompilationMode::Check,
     );
@@ -475,6 +476,7 @@ mod non_utf8_filesystem_identity {
         let mut string_table = StringTable::new();
         let failure = super::source_package_discovery::build_source_package_boundary_indexes(
             &source_packages,
+            None,
             &crate::builder_surface::SourceFileKindRegistry::default(),
             &crate::builder_surface::external_import_providers::registry::
                 ExternalImportProviderRegistry::default(),
@@ -672,6 +674,7 @@ mod source_package_boundary_indexes_tests {
     > {
         super::source_package_discovery::build_source_package_boundary_indexes(
             source_packages,
+            None,
             &crate::builder_surface::SourceFileKindRegistry::default(),
             &crate::builder_surface::external_import_providers::registry::
                 ExternalImportProviderRegistry::default(),
@@ -1441,6 +1444,7 @@ mod source_package_boundary_indexes_tests {
         let mut string_table = StringTable::new();
         let indexes = super::source_package_discovery::build_source_package_boundary_indexes(
             &source_packages,
+            None,
             &crate::builder_surface::SourceFileKindRegistry::default(),
             &providers,
             &mut string_table,
@@ -1540,6 +1544,7 @@ mod non_utf8_package_boundary_candidate_tests {
     > {
         super::source_package_discovery::build_source_package_boundary_indexes(
             source_packages,
+            None,
             &crate::builder_surface::SourceFileKindRegistry::default(),
             &crate::builder_surface::external_import_providers::registry::
                 ExternalImportProviderRegistry::default(),
@@ -2442,6 +2447,55 @@ mod module_identity_tests {
                 &fs::canonicalize(&marker).expect("marker directory should canonicalize"),
             );
         }
+    }
+
+    #[test]
+    fn package_library_directories_are_excluded_before_module_marker_classification() {
+        use crate::build_system::package_libraries::validate_package_libraries;
+
+        let temp = tempfile::tempdir().expect("project root");
+        let root = temp.path().canonicalize().expect("canonical project root");
+        let library = root.join("@assets.moth");
+        fs::create_dir(&library).expect("marker-shaped package library");
+        fs::write(library.join("@package.moth"), "").expect("library source");
+        let entry = root.join("@entry.moth");
+        fs::write(&entry, "").expect("project entry");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("@assets.moth", root.join("@mod.moth"))
+            .expect("marker-shaped alias into the library");
+
+        let mut config = Config::new(root.clone());
+        let mut strings = StringTable::new();
+        config.validated_package_libraries = validate_package_libraries(
+            &root,
+            Some(&["@assets.moth".to_owned()]),
+            None,
+            None,
+            &mut strings,
+        )
+        .expect("marker-shaped library should validate");
+        let index = super::source_tree_index::SourceTreeIndex::discover(
+            root,
+            super::source_tree_index::SourceTreeProjectContext {
+                validated_output_settings: None,
+                config_source: None,
+            },
+            &config,
+            &SourcePackageRegistry::default(),
+            &crate::builder_surface::SourceFileKindRegistry::default(),
+            &crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry::default(),
+            &mut strings,
+        )
+        .expect("neither a package library nor its alias is a module marker");
+        assert_eq!(
+            index
+                .sources()
+                .iter()
+                .map(|source| source.canonical_path())
+                .collect::<Vec<_>>(),
+            [entry.as_path()],
+            "only the ordinary project entry belongs to the source inventory"
+        );
     }
 
     #[test]

@@ -97,6 +97,7 @@ fn check_only_oversized_selected_source(package: bool) {
         &mut warning_owner,
         &mut source_files,
         &mut source_builder,
+        Default::default(),
         &BuildConfigInputSet::new(),
         FrontendCompilationMode::Check,
     );
@@ -328,6 +329,7 @@ fn source_package_config_inputs_are_isolated_from_project_inputs() {
         &mut warning_owner,
         &mut None,
         &mut None,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     );
@@ -2238,6 +2240,7 @@ html #= ()\n",
         &mut warning_owner,
         &mut None,
         &mut None,
+        Default::default(),
         &BuildConfigInputSet::new(),
         FrontendCompilationMode::Canonical,
     );
@@ -2412,6 +2415,7 @@ outer type T |value T| -> T:
         &mut warning_owner,
         &mut None,
         &mut None,
+        Default::default(),
         &BuildConfigInputSet::new(),
         FrontendCompilationMode::Canonical,
     );
@@ -4040,6 +4044,7 @@ fn source_package_diagnostic_uses_package_snapshot_for_colliding_logical_path() 
         &mut warning_owner,
         &mut None,
         &mut None,
+        Default::default(),
         &BuildConfigInputSet::new(),
         FrontendCompilationMode::Canonical,
     );
@@ -4892,13 +4897,13 @@ fn project_and_project_local_package_sharing_a_name_are_rejected() {
     };
     let mut source_builder = Some(SourceDatabaseBuilder::new(SourceDatabase::empty()));
     let mut string_table = StringTable::new();
-    let validated_output_settings = match load_project_config(
+    let loaded = match load_project_config(
         &mut config,
         &services,
         &mut source_builder,
         &mut string_table,
     ) {
-        Ok(settings) => settings,
+        Ok(loaded) => loaded,
         Err(_) => panic!("the real config bootstrap should parse the project name"),
     };
     assert_eq!(config.project_name, "tools");
@@ -4910,12 +4915,13 @@ fn project_and_project_local_package_sharing_a_name_are_rejected() {
     let mut project_source_files = None;
     let result = compile_project_frontend_with_inputs(
         &mut config,
-        validated_output_settings.as_ref(),
+        loaded.outputs.as_ref(),
         &style_directives,
         &mut frontend_surface,
         &mut warning_owner,
         &mut project_source_files,
         &mut source_builder,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     );
@@ -5101,6 +5107,7 @@ fn routed_registered_const_call_folds_from_nested_check_only_content() {
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Check,
     ));

@@ -158,6 +158,7 @@ fn compile_raw_fixed_f64_fixture(
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     );

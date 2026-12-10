@@ -301,6 +301,12 @@ fn compiler_project_record_schema() -> ConfigSchema {
     schema
         .register_field(
             root,
+            ConfigSchemaField::string_collection("package_libraries"),
+        )
+        .expect("project schema is under construction");
+    schema
+        .register_field(
+            root,
             ConfigSchemaField::optional("author", ConfigFieldShape::String).configurable(),
         )
         .expect("project schema is under construction");

@@ -155,6 +155,7 @@ fn build_project_path_resolver(
             validated_output_settings: None,
             config_source: None,
         },
+        Default::default(),
         builder_source_packages,
         source_file_kinds,
         &external_import_providers,
@@ -722,6 +723,7 @@ fn discover_modules_for_test_with_resource_inputs(
         crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable::new();
     let source_package_boundary_indexes = match build_source_package_boundary_indexes(
         &crate::builder_surface::SourcePackageRegistry::default(),
+        None,
         resolver.source_file_kinds(),
         &external_import_providers,
         &mut string_table,
@@ -857,6 +859,7 @@ fn discover_modules_for_test_with_providers(
         crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable::new();
     let source_package_boundary_indexes = match build_source_package_boundary_indexes(
         &crate::builder_surface::SourcePackageRegistry::default(),
+        None,
         resolver.source_file_kinds(),
         external_import_providers,
         &mut string_table,
@@ -1007,6 +1010,7 @@ fn with_namespace_resolution_and_routes(
         super::project_module_graph::ProjectModuleGraph::from_source_tree_index(&source_tree_index);
     let source_package_boundary_indexes = build_source_package_boundary_indexes(
         source_packages,
+        None,
         resolver.source_file_kinds(),
         &external_import_providers,
         &mut string_table,
@@ -1455,6 +1459,7 @@ pub(super) fn discover_modules_and_graph_for_test_with_check_only_snapshot(
         crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable::new();
     let source_package_boundary_indexes = build_source_package_boundary_indexes(
         source_packages,
+        None,
         resolver.source_file_kinds(),
         providers,
         &mut string_table,
@@ -1875,14 +1880,20 @@ fn write_cross_module_project(
 }
 
 pub(super) fn compiled_package(prefix: &str) -> CompiledSourcePackage {
-    use crate::compiler_frontend::semantic_identity::{
-        ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
-    };
+    compiled_package_with_identity(
+        crate::compiler_frontend::semantic_identity::StablePackageIdentity::source_package(
+            PackageOrigin::ProjectLocal,
+            prefix,
+        ),
+    )
+}
 
-    let package_identity = StablePackageIdentity::source_package(
-        crate::builder_surface::PackageOrigin::ProjectLocal,
-        prefix,
-    );
+fn compiled_package_with_identity(
+    package_identity: crate::compiler_frontend::semantic_identity::StablePackageIdentity,
+) -> CompiledSourcePackage {
+    use crate::compiler_frontend::semantic_identity::{ModuleRootRole, StableModuleOriginIdentity};
+
+    let prefix = package_identity.name();
     let origin = StableModuleOriginIdentity::from_portable_path(
         package_identity.clone(),
         format!("{prefix}/@mod.moth"),

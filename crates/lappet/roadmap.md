@@ -18,12 +18,12 @@ that foundation. This gate applies before native readiness work and milestones
   contract crate and the native binding handoff are delivered. The `lappet`
   crate has a Wasmtime runtime and host boundary tables. It has no host adapter
   yet.
-- Current milestone: the native readiness and hardening prerequisite is queued
-  behind the compiler's exact ObVer package-resolution foundation. No further
-  Lappet roadmap milestone is currently startable.
-- Blockers: compiler-owned package libraries and dependency graphs must land
-  first. Selected Rust export adapters also require the compiler's native
-  host ABI capabilities listed under [Waiting on main](#waiting-on-main).
+- Current milestone: the native readiness and hardening prerequisite remains
+  queued. The exact ObVer package resolver is compiler work, not a delivered
+  Lappet milestone. The [sequencing gate](#waiting-on-main) still applies.
+- Blockers: the compiler-owned foundation must land on `main`. Selected Rust
+  export adapters also require the compiler's native host ABI capabilities
+  listed under [Waiting on main](#waiting-on-main).
 - Next action: after the compiler prerequisite lands, sync and verify the
   earlier runtime findings, apply focused corrections and complete the Core
   implementation/conformance inventory for approval.
@@ -51,7 +51,7 @@ compiler crate.
 | Prerequisite | Native readiness and hardening | Lappet runtime, Core and host contracts | After the compiler package-resolution foundation is delivered | [Phased plan](../../docs/roadmap/plans/lappet-native-readiness-and-hardening-plan.md) |
 | 6 | Establish official Core conformance | Lappet, Core references | Prerequisite, milestones 3 and 5 and its own checkpoint | Write when the checkpoint is approved |
 | 7 | Connect real Moth applications | Lappet, public compiler services | Prerequisite and the compiler's native host ABI prerequisites | Write when the gate opens |
-| 8 | Consume compiler-resolved package catalog | Lappet package infrastructure | Prerequisite and delivered compiler package-resolution foundation | Write when the consumer checkpoint is approved |
+| 8 | Consume compiler-resolved package catalog | Lappet package infrastructure | Prerequisite and delivered compiler package-resolution foundation and compatibility facts | Write when the consumer checkpoint is approved |
 | 9 | Package eligibility and dependency evidence | Lappet, compiler facts | Milestone 8 | Write when the checkpoint is approved |
 | 10 | Remote admission | Lappet | Milestone 9 and its checkpoint | Write when the checkpoint is approved |
 
@@ -103,24 +103,23 @@ decisions live in [the runtime design](docs/design.md) and
 [the package-manager design](docs/package-manager.md).
 
 **Accepted compiler dependency foundation:** `@config.moth` declares an exact
-external ObVer build through `@package::2026.32.5`. `as` replaces the visible
-root without changing canonical identity. A fixed project-local `packages/`
-library is the default. Explicit fixed-only configuration can replace it with
-other project-local libraries. No global directory is created or searched.
-The compiler inspects only declared exact builds under
-`library/package_name/version/`. Duplicate matches are errors, not precedence.
-Each package version must have a matching name/version and `@package.moth`.
-Registered library subtrees are outside the consumer's source index, and each
-package gets its own config, graph and private globals. Direct-only dependency
-visibility applies across the entire closure. The package's compiler-produced
-catalogue is the sole source of graph and compatibility facts. `::` is a
-provider-build qualifier conceptually, but only exact external ObVer selection
-in config is supported in V1. Ordinary imports never select builds or override
-module compilation settings.
+external ObVer build through `@package::2026.32.5` without binding symbols in
+config. `as` replaces the visible root without changing canonical identity.
+The default project-local library is `packages/`. Fixed `project.package_libraries`
+settings can replace it. An explicit empty collection disables lookup without
+probes or fallback. The resolver checks only declared exact builds under
+`library/package_name/version/` and requires permission to list the immediate
+parent when checking the exact stored spelling of a found entry. A listing
+failure is operational, not a missing build. No discovery or global lookup
+applies. Duplicate matches are errors, not precedence.
 
-The precise fixed-only package-library field spelling and empty-list handling
-remain a compiler implementation checkpoint. Those questions do not reopen
-Lappet's declaration syntax, version policy or catalogue ownership.
+Each package version must have a matching name/version and `@package.moth`.
+Registered libraries stay outside the consumer's source index, and each package
+gets its own config, graph and private globals. Direct-only visibility applies
+across the entire closure. The compiler owns the typed catalogue and
+compatibility facts. V1 supports `::` only for exact external ObVer selection
+in config. Ordinary imports never select builds or override module compilation
+settings.
 
 **Remaining Lappet checkpoints:** (1) the complete Core provider and host
 capability/conformance matrix, including opaque Core result representation and
@@ -819,42 +818,36 @@ against the public embedding API rather than documenting hypothetical calls.
 
 ## 8. Consume compiler-resolved package catalog
 
-This lane is independent of Wasmtime. The compiler now owns the package
-declaration, local library selection and canonical catalogue foundations as a
-separately sequenced implementation item. Lappet must not reimplement them.
+The compiler already selects installed Moth-source builds by exact ObVer before
+Stage 0. Its [declaration and resolver contract](../../docs/build-system-design.md#project-dependency-declarations-and-resolver-input)
+owns syntax, alias replacement, project-local libraries and the typed catalogue
+handoff. This compiler foundation does not deliver milestone 8 for Lappet.
+The package lane remains independent of Wasmtime.
 
-**Prerequisites.** The compiler delivers exact ObVer-qualified declarations
-in `@config.moth`, project-local library selection, source exclusion and a
-deterministic immutable resolved package graph. It also supplies canonical
-public interfaces, separate dependency config/input scopes and stable package,
-capability and ABI fingerprints. The common native readiness gate must be
-complete before this milestone begins.
+**Prerequisites.** Complete the common native readiness gate and use the
+delivered compiler foundation for exact declarations, local libraries, source
+exclusion and deterministic graphs. Use the compiler's canonical public
+interfaces, isolated dependency config/input scopes, exact numeric identities
+and stable package, capability and ABI fingerprints.
 
-**Checkpoint.** Identify the first real Lappet package consumer of that
-catalogue and the minimal existing compiler/builder API it needs. Confirm how
-the future manager receives the selected package/build identities and
-compatibility facts without a new resolver, path scanner or parallel graph.
-The package manager does not create a global directory, download anything or
-implicitly add packages to a project in this milestone. If the compiler
-catalogue is already sufficient, delete the redundant proposed adapter rather
-than create a future-only wrapper.
+**Checkpoint.** Identify the first real Lappet package consumer and confirm
+which existing compiler/builder API supplies its package identities and
+compatibility facts. If the catalogue already suffices, drop any proposed
+adapter rather than create a future-only wrapper.
 
-**Delivery.** Connect the needed manager-facing package records through the
-approved compiler API when a real consumer is present. Preserve the compiler
-catalogue's exact ObVer build identities, aliases, direct dependency edges,
-source/compatible-precompiled metadata and immutable public-interface facts.
-Keep any future managed package installation separate from local manual package
-resolution. Do not parse `@config.moth`, reconstruct package identity,
-search `packages/` again or introduce version ranges, lockfiles or
-source-specific fallback paths.
+**Delivery.** Connect that consumer through the approved compiler API. Preserve
+exact ObVer identities, aliases, direct dependency edges, metadata for source or
+compatible precompiled artefacts and immutable public-interface facts. Do not
+reparse `@config.moth`, reconstruct identity, rescan libraries or build a parallel
+resolver or graph. Keep compiler resolution of manually installed builds
+separate from managed acquisition, version solving, lockfiles and remote
+admission.
 
-**Evidence.** Tests cover exact build identity and labels, public namespace
-routes, aliases, declared direct-only visibility, independent package configs,
-private project globals, diamond graphs, deterministic graph order, source
-boundary isolation, incompatible cached artefacts and output resource
-identity. Demonstrate that a manager consumer cannot access an undeclared
-transitive dependency or alter a compiler-selected package by spelling its
-path differently. Do not repeat compiler tests solely to add a second owner.
+**Evidence.** Show that the consumer cannot access an undeclared transitive
+dependency or change a compiler-selected package through an alternative path
+spelling. Use the compiler's existing evidence for identity, visibility,
+private config and globals, deterministic graphs, boundary isolation,
+compatibility and resource identity rather than duplicating those tests.
 
 ## 9. Derive package eligibility and dependency evidence
 

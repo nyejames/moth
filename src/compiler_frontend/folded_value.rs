@@ -446,15 +446,23 @@ fn folded_string_bytes(string: &OwnedFoldedString) -> usize {
             OwnedFoldedStringPiece::Text(text) => text.len(),
             OwnedFoldedStringPiece::SiteRoot => 0,
             OwnedFoldedStringPiece::Resource(origin) => {
-                let owner_bytes = match origin.owner() {
+                let (package, owner_path) = match origin.owner() {
                     StableResourceOwnerId::Module(module) => {
-                        module.package().name().len() + module.logical_module_path().len()
+                        (module.package(), module.logical_module_path())
                     }
                     StableResourceOwnerId::Provider(provider) => {
-                        provider.package().name().len() + provider.provider_kind().len()
+                        (provider.package(), provider.provider_kind())
                     }
                 };
-                owner_bytes.saturating_add(origin.logical_path().as_str().len())
+                let build_bytes = package
+                    .exact_build()
+                    .map_or(0, |build| build.as_str().len());
+                package
+                    .name()
+                    .len()
+                    .saturating_add(build_bytes)
+                    .saturating_add(owner_path.len())
+                    .saturating_add(origin.logical_path().as_str().len())
             }
         }),
     }

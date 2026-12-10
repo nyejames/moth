@@ -535,7 +535,6 @@ pub enum InvalidConfigReason {
         directory: StringId,
         target: StringId,
     },
-    ConfigImportUnsupported,
     FileValuePathUnsupported,
     SourceFileFolderCollision {
         file_name: StringId,
@@ -789,6 +788,24 @@ pub enum InvalidDependencyClauseReason {
     ///       name was parsed as another selection. The diagnostic points at that name with a
     ///       secondary label on the continuation comma.
     ContinuationEnteredStatement,
+    BuildQualifierNotAllowed,
+    ExpectedBuildQualifier,
+    ExternalPackageNameRequired,
+    ExternalPackageSelectionsNotAllowed,
+    ReservedExternalPackageRoot,
+    ReservedExternalPackageBindingName,
+    DuplicateExternalPackageName,
+    DuplicateExternalPackageRoot,
+    InvalidBuildYear,
+    InvalidBuildMonth,
+    InvalidBuildDay,
+    InvalidBuildMinor,
+    InvalidBuildMicro,
+    BuildCounterLeadingZero,
+    BuildCounterOutOfRange,
+    InvalidBuildLabelStart,
+    InvalidBuildLabelCharacter,
+    InvalidBuildLabelUnderscore,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -832,6 +849,8 @@ pub enum InvalidCompileTimePathReason {
     ///
     /// Provider-owned files supply imports and runtime assets; they have no content file value.
     ProviderOwnedContentTarget,
+    /// The path belongs to a configured package library, not the consuming source tree.
+    PackageLibraryPath,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

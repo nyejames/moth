@@ -1,6 +1,6 @@
 Project and builder settings use top-level compile-time constants in the optional `@config.moth`. `$config` marks typed external inputs, not the settings values.
 
-`@config.moth` is optional at the selected build root and is one self-contained compile-time source with no source dependencies. A nested `@config.moth` has no effect on its enclosing build. The filename is reserved but is not a module root or importable module. A helper named `config.moth` is ordinary source, and `@config` resolves that helper.
+`@config.moth` is one self-contained compile-time source at the selected build root. It can declare an exact external package build, but it can't import package symbols or evaluate package code. A nested `@config.moth` has no effect on its enclosing build. The filename is reserved but isn't a module root or importable module. A helper named `config.moth` is ordinary source, and `@config` resolves that helper.
 
 ### Project and builder settings
 
@@ -14,6 +14,14 @@ Project and builder settings use top-level compile-time constants in the optiona
 ]
 
 The `project` value is optional. Omitting `name` uses the selected directory name and omitting `version` means unversioned. The HTML builder section is also optional and uses defaults when omitted. The command selects the builder; these values never select one. There is no `entry_root` setting.
+
+### Package libraries
+
+Declare `@renderer::2027.2-debug as graphics` in `@config.moth` to select that
+build, then use `@graphics` in ordinary source. Moth looks in the project-local
+`packages/` library by default. Set `project.package_libraries` to replace it
+or use an explicit empty collection to disable lookup without probing any
+library. See Advanced for the full settings and installed layout.
 
 ### Typed configuration inputs
 

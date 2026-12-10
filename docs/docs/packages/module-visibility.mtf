@@ -66,13 +66,12 @@ routes, a local source or a registered package prefix, is instead an eager
 `MOTH-IMPORT-0006` collision even when unused. Case-only route conflicts inside
 one facade report `MOTH-RULE-0092` at both operands.
 
-Registered source-package routes sit beneath the registered package path, and
-scoped project-local support routes sit beneath the support package name. A
-project-root package facade records its routes and interface in package assembly
-metadata for publication, but general project-package acquisition and
-consumption remain deferred. Registered source packages and scoped project-local
-support packages are the supported route providers. The `.mtf` prelude stays
-root-only, so a route never adds a prelude name.
+Registered source-package routes sit beneath the registered package path.
+Scoped project-local support routes sit beneath the support package name.
+An installed exact build exposes routes beneath its declared import root,
+including a replacement alias if present. Consumers still can't see private
+paths or transitive package roots. The `.mtf` prelude stays root-only, so a
+route never adds a prelude name.
 
 ### Root-local declarations
 

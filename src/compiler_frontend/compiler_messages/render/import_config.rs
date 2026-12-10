@@ -48,9 +48,6 @@ pub(crate) fn invalid_config_message(
                 "Duplicate config key found. Each config key must be unique.".to_owned()
             }
         }
-        InvalidConfigReason::ConfigImportUnsupported => {
-            "`@config.moth` is self-contained and does not support dependency clauses.".to_owned()
-        }
         InvalidConfigReason::FileValuePathUnsupported => {
             "`@config.moth` cannot use file-value paths. Config defines build inputs and has no output URL context.".to_owned()
         }
@@ -576,6 +573,9 @@ pub(crate) fn invalid_compile_time_path_message(
         ),
         InvalidCompileTimePathReason::ProviderOwnedContentTarget => format!(
             "Compile-time path '{path_text}' resolves to a provider-owned source file. Provider-owned files supply imports and runtime assets, so they cannot be used as content values."
+        ),
+        InvalidCompileTimePathReason::PackageLibraryPath => format!(
+            "Compile-time path '{path_text}' enters a package library. Use a file owned by this module or access the package through its public interface."
         ),
     }
 }
@@ -1165,16 +1165,80 @@ pub(crate) fn invalid_dependency_clause_message(
         InvalidDependencyClauseReason::ContinuationEnteredStatement => {
             "The comma continued the dependency clause, so this name was consumed as the next selected dependency name. Remove the comma to end the clause and start the following statement."
         }
+        InvalidDependencyClauseReason::BuildQualifierNotAllowed => {
+            "Build qualifiers are only accepted in top-level `@config.moth` dependency declarations."
+        }
+        InvalidDependencyClauseReason::ExpectedBuildQualifier => {
+            "Expected an exact ObVer build identifier immediately after `::`, for example `2027.2`."
+        }
+        InvalidDependencyClauseReason::ExternalPackageNameRequired => {
+            "A package declaration must name one whole external package, without a route, file extension or relative path."
+        }
+        InvalidDependencyClauseReason::ExternalPackageSelectionsNotAllowed => {
+            "An external package declaration cannot select members. Declare the whole package, optionally with `as <alias>`."
+        }
+        InvalidDependencyClauseReason::ReservedExternalPackageRoot => {
+            "External package names and aliases cannot use the reserved roots `core`, `builder` or `project`."
+        }
+        InvalidDependencyClauseReason::ReservedExternalPackageBindingName => {
+            "This name is reserved by Moth and cannot be used as an import root. Choose a non-reserved alias with `as`."
+        }
+        InvalidDependencyClauseReason::DuplicateExternalPackageRoot => {
+            "Two external package declarations expose the same import root. Give one of them a different alias."
+        }
+        InvalidDependencyClauseReason::DuplicateExternalPackageName => {
+            "An external package can be declared only once in a config file."
+        }
+        InvalidDependencyClauseReason::InvalidBuildYear => {
+            "An ObVer year must be four ASCII digits and cannot be `0000`."
+        }
+        InvalidDependencyClauseReason::InvalidBuildMonth => {
+            "An ObVer month must be two ASCII digits between `01` and `12`."
+        }
+        InvalidDependencyClauseReason::InvalidBuildDay => {
+            "The day must form a valid Gregorian date with the authored ObVer year and month."
+        }
+        InvalidDependencyClauseReason::InvalidBuildMinor => {
+            "Expected an ObVer minor counter after the date and a dot."
+        }
+        InvalidDependencyClauseReason::InvalidBuildMicro => {
+            "Expected an ObVer micro counter after the second dot."
+        }
+        InvalidDependencyClauseReason::BuildCounterLeadingZero => {
+            "ObVer minor and micro counters cannot have leading zeroes."
+        }
+        InvalidDependencyClauseReason::BuildCounterOutOfRange => {
+            "ObVer minor and micro counters must be between `0` and `999999`."
+        }
+        InvalidDependencyClauseReason::InvalidBuildLabelStart => {
+            "An ObVer label must start with a lowercase ASCII letter."
+        }
+        InvalidDependencyClauseReason::InvalidBuildLabelCharacter => {
+            "An ObVer label can contain only lowercase ASCII letters, digits and underscores."
+        }
+        InvalidDependencyClauseReason::InvalidBuildLabelUnderscore => {
+            "Single underscores may separate non-empty parts of an ObVer label."
+        }
     }
 }
 pub(crate) fn render_invalid_dependency_clause(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidDependencyClauseView,
-    _context: DiagnosticRenderContext<'_>,
+    context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
     let _ = facts.clause_kind;
     RenderedPayload {
-        message: invalid_dependency_clause_message(facts.reason).to_owned(),
+        message: match (facts.previous_build, facts.duplicate_build) {
+            (Some(previous), Some(duplicate)) => {
+                let previous = context.string_table.resolve(previous);
+                let duplicate = context.string_table.resolve(duplicate);
+                format!(
+                    "An external package can be declared only once in a config file. \
+                     The previous declaration requests `{previous}` and this one requests `{duplicate}`."
+                )
+            }
+            _ => invalid_dependency_clause_message(facts.reason).to_owned(),
+        },
         guidance: Vec::new(),
     }
 }

@@ -247,6 +247,22 @@ listed = sync_navigation(sidebar_id)!
 ]
 
 [section, $md:
+    ## Use an external package
+
+    Place a local copy of the exact build in a package library. For example, with the default library, use `packages/renderer/2027.2-debug/` under your project root. The build directory needs its own `@package.moth` and `@config.moth` with matching name and version fields.
+
+    Add the dependency at the top level of your project's `@config.moth`:
+
+    [codeblock, $code "moth":
+        @renderer::2027.2-debug as graphics
+    ]
+
+    In your source, write `@graphics` to import its public namespace. Then run `moth check .`, `moth dev .` or `moth build .` as usual. These commands use the declared build. They don't download packages or try another version if it is missing.
+
+    Set `project.package_libraries` to replace the default `packages/` library. An explicit empty collection disables lookup, even if `packages/` contains the requested build. See @../project-structure/#project-config (Project config).
+]
+
+[section, $md:
     ## Run the dev server
 
     `dev` handles normal day-to-day Moth project work.

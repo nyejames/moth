@@ -3,12 +3,11 @@
 //! WHAT: the compiler-owned stage sequence for one authored `@config.moth` — tokenization,
 //!       declaration-shell preparation, interface binding for the single authored source, local
 //!       declaration ordering, AST folding and folded-value projection — stopping at owned
-//!       folded declarations.
+//!       folded declarations and separate exact package requests for the build system.
 //! WHY:  config is written in normal Moth syntax but must bootstrap before source-package discovery
 //!       exists, so it needs a shorter path than canonical module compilation. That path is a named
 //!       compiler service rather than a build-owned stage sequence: the build system supplies the
-//!       source and consumes folded declaration values, and never composes preparation, binding,
-//!       ordering or AST itself.
+//!       source and consumes the outputs without composing preparation, binding, ordering or AST.
 //!
 //! The service produces no HIR, borrow facts, link facts or public interface. It owns the config
 //! dialect surface — which declaration shapes, start-body statements and dependency clauses
@@ -47,12 +46,12 @@ use crate::compiler_frontend::folded_value::{
     FoldedValueGenericParameterResolver, FoldedValueProjectionContext, PublicFoldedValue,
     convert_const_value_to_folded_tree,
 };
-use crate::compiler_frontend::headers::SourceTokenOwner;
 use crate::compiler_frontend::headers::parse_file_headers::{
     FileFrontendPrepareError, FileFrontendPrepareFailure, FileFrontendPrepareOutput, FileRole,
     Header, HeaderKind, HeaderParseOptions, HeaderPreparationFailure, bind_module_headers,
     prepare_file_from_tokens, prepare_header_syntax,
 };
+use crate::compiler_frontend::headers::{ExternalPackageDeclaration, SourceTokenOwner};
 use crate::compiler_frontend::module_compilation::{
     AstRecoveryPolicy, ConstExecutionLimits, DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
 };
@@ -91,11 +90,13 @@ pub(crate) struct ConfigCompilationRequest<'a> {
     pub(crate) project_field_config_policies: ProjectFieldConfigPolicies,
 }
 
-/// The folded config source a caller validates and applies.
+/// Folded config values and independent build inputs a caller validates and applies.
 pub(crate) struct CompiledConfigSource {
     /// One owned folded declaration per authored top-level compile-time constant, in the
     /// declaration-table order the module store produces.
     pub(crate) declarations: Vec<FoldedConfigDeclaration>,
+    /// Authored exact package requests, in source order. These never enter config binding.
+    pub(crate) external_package_declarations: Vec<ExternalPackageDeclaration>,
     /// Declaration-owned bootstrap resolution facts for the build config handoff.
     ///
     /// WHY: `build_system::project_config::compile_project_config_file` moves these records into
@@ -132,7 +133,7 @@ pub(crate) struct FoldedConfigDeclaration {
     pub(crate) direct_field_dependencies: Vec<Vec<BuildInputName>>,
 }
 
-/// Compile one authored `@config.moth` to owned folded declarations and retain its source spans.
+/// Compile one authored `@config.moth` to owned values and package requests with source spans.
 ///
 /// The service returns its live source builder on every outcome; the build caller owns finalization.
 pub(crate) fn compile_config_source(
@@ -350,6 +351,9 @@ fn compile_prepared_config_source(
 
     Ok(CompiledConfigSource {
         declarations,
+        external_package_declarations: std::mem::take(
+            &mut prepared_file.external_package_declarations,
+        ),
         resolution_records: config_resolution.take_records(),
         project_field_dependencies,
     })
@@ -697,8 +701,7 @@ fn project_direct_field_dependencies(
 /// identities.
 ///
 /// WHAT: reads the canonical identity the config module's type environment registered for a
-///       nominal. Config rejects dependency clauses, so it registers no imported nominal and
-///       declares no exported origin.
+///       nominal. Config binds no package requests and declares no exported origin.
 /// WHY:  the shared folded-value projection needs one `NominalOriginResolver`; a config nominal
 ///       without a registered canonical identity has no owned boundary identity to project.
 struct ConfigNominalOriginResolver<'a> {
@@ -768,9 +771,9 @@ fn capture_header_diagnostics(
 
 /// Tokenize and header-parse the single authored config file, then apply the config dialect surface.
 ///
-/// Dependency clauses are rejected from the retained structural shell before interface binding can
-/// resolve a package or filesystem target. Every span tokenization encodes lands in the caller's
-/// builder, which survives success, diagnosed rejection and infrastructure failure alike.
+/// Header preparation validates exact package declarations without resolving or binding their
+/// targets. Every span tokenization encodes lands in the caller's builder, which survives all
+/// outcomes.
 fn prepare_config_file(
     request: &ConfigCompilationRequest<'_>,
     authored_scope: PathId,
@@ -781,7 +784,7 @@ fn prepare_config_file(
     let lexed = match tokenize(
         request.source_code,
         authored_scope,
-        TokenizerEntryMode::SourceFile,
+        TokenizerEntryMode::ProjectConfig,
         request.style_directives,
         string_table,
         path_fork,
@@ -847,16 +850,6 @@ fn prepare_config_file(
     };
 
     let mut diagnosed = DiagnosticBag::new();
-    for dependency_clause in &output.file_dependency_clauses {
-        let diagnostic = config_diagnostic(
-            None,
-            InvalidConfigReason::ConfigImportUnsupported,
-            Some(dependency_clause.dependency.span),
-        );
-        validate_preparation_draft_spans(&diagnostic, request.file_id)
-            .map_err(PreparedFailure::from)?;
-        diagnosed.push(diagnostic);
-    }
     for file_reference in output.structural_file_references.iter() {
         let diagnostic = config_diagnostic(
             None,
@@ -921,9 +914,6 @@ fn collect_authored_config_key_name_provenance(
 /// compiler-owned constants, and record-shaped helpers must be declared as anonymous const
 /// records and referenced by name. Trait surfaces are source-module metadata and are
 /// deliberately kept out of config.
-/// Dependency clauses are rejected from `FileFrontendPrepareOutput.file_dependency_clauses` before
-/// this declaration validation. Authored start-body statements are rejected after AST folding, in
-/// this service.
 fn validate_authored_config_surface(
     headers: &[Header],
     path_fork: &PathInternerFork,

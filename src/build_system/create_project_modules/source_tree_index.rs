@@ -17,6 +17,7 @@
 use super::module_identity::{ModuleId, ModuleIdentityRecord, ModuleIdentityTable};
 use super::source_loading::io_kind_indicates_damaged_install;
 use crate::build_system::output::ValidatedDirectoryOutputSettings;
+use crate::build_system::package_libraries::ValidatedPackageLibrary;
 use crate::builder_surface::definition::damaged_package_set_report;
 use crate::builder_surface::external_import_providers::provider::ExternalFileExtension;
 use crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry;
@@ -106,6 +107,7 @@ pub(crate) struct SourceTreeDiscoveryStats {
 pub(crate) struct SourceTreeSkipPolicy {
     configured_directories: Vec<PathBuf>,
     canonical_output_directories: Vec<PathBuf>,
+    package_libraries: Vec<ValidatedPackageLibrary>,
 }
 
 /// Validated project-level inputs shared by source-tree discovery and output-policy exclusion.
@@ -116,9 +118,10 @@ pub(super) struct SourceTreeProjectContext<'a> {
 }
 
 impl SourceTreeSkipPolicy {
-    fn from_validated_output_settings(
+    fn from_project_config(
         entry_root: &Path,
         validated_output_settings: Option<&ValidatedDirectoryOutputSettings>,
+        package_libraries: &[ValidatedPackageLibrary],
     ) -> Self {
         let mut configured_directories = Vec::new();
         let mut canonical_output_directories = Vec::new();
@@ -149,6 +152,7 @@ impl SourceTreeSkipPolicy {
         Self {
             configured_directories,
             canonical_output_directories,
+            package_libraries: package_libraries.to_vec(),
         }
     }
 
@@ -181,6 +185,13 @@ impl SourceTreeSkipPolicy {
                 .configured_directories
                 .binary_search_by(|candidate| candidate.as_path().cmp(directory))
                 .is_ok()
+            || self.is_package_library_path(directory)
+    }
+
+    fn is_package_library_path(&self, path: &Path) -> bool {
+        self.package_libraries
+            .iter()
+            .any(|root| root.contains_path(path))
     }
 
     /// Whether any canonical directory between `path` and the selected root is skipped.
@@ -515,6 +526,7 @@ pub(crate) struct SourceTreeIndex {
     /// Package-owned physical boundaries within the project tree. Their modules and sources
     /// live exclusively in their package indexes.
     registered_package_directories: BTreeSet<PathBuf>,
+    package_libraries: Vec<ValidatedPackageLibrary>,
     stats: SourceTreeDiscoveryStats,
 }
 
@@ -641,9 +653,10 @@ impl SourceTreeIndex {
             package_identity: StablePackageIdentity::project_local(&config.project_name),
             package_set_membership: PackageSetMembership::Ordinary,
             config_source,
-            skip_policy: SourceTreeSkipPolicy::from_validated_output_settings(
+            skip_policy: SourceTreeSkipPolicy::from_project_config(
                 &entry_root,
                 validated_output_settings,
+                &config.validated_package_libraries,
             ),
             kind: SourceTreeBoundaryKind::Project {
                 source_packages: source_packages.into(),
@@ -667,11 +680,16 @@ impl SourceTreeIndex {
     /// `SourceId`s are assigned later by that boundary's `SourceDatabase`. Reusing the project
     /// traversal avoids a parallel package traversal while preserving package-specific
     /// missing-root and multiple-root diagnostics at the package root directory.
-    pub(crate) fn discover_package(
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "package root identity and bootstrap source must be paired with their discovery services"
+    )]
+    pub(super) fn discover_package(
         canonical_root: PathBuf,
         package_identity: StablePackageIdentity,
         package_prefix: &str,
         package_set_membership: PackageSetMembership,
+        config_source: Option<ProjectConfigSource<'_>>,
         source_file_kinds: &SourceFileKindRegistry,
         external_import_providers: &ExternalImportProviderRegistry,
         string_table: &mut StringTable,
@@ -680,7 +698,7 @@ impl SourceTreeIndex {
             entry_root: canonical_root,
             package_identity,
             package_set_membership,
-            config_source: None,
+            config_source,
             skip_policy: SourceTreeSkipPolicy::default(),
             kind: SourceTreeBoundaryKind::Package { package_prefix },
         };
@@ -715,6 +733,8 @@ impl SourceTreeIndex {
         } = boundary;
         let config_canonical_path = config_source.and_then(|source| source.canonical_path());
         let config_source_id = config_source.map(|source| source.source_id);
+        let reserves_project_globals = matches!(kind, SourceTreeBoundaryKind::Project { .. })
+            || boundary_package.exact_build().is_some();
         let damaged_package = DamagedPackageBoundary::for_boundary(kind, package_set_membership);
         let registered_prefixes = match kind {
             SourceTreeBoundaryKind::Project { source_packages } => {
@@ -788,6 +808,22 @@ impl SourceTreeIndex {
                 };
 
                 if is_dir {
+                    // Configured libraries are outside ordinary source ownership, even when
+                    // their directory or a visible alias uses a reserved marker spelling.
+                    if skip_policy.is_package_library_path(&path) {
+                        stats.dirs_skipped += 1;
+                        continue;
+                    }
+                    let resolved_library_candidate = (listed_type.is_none()
+                        && !skip_policy.package_libraries.is_empty())
+                    .then(|| canonicalize_source_path(&path));
+                    if let Some(Ok(canonical)) = &resolved_library_candidate
+                        && skip_policy.is_package_library_path(canonical)
+                    {
+                        stats.dirs_skipped += 1;
+                        continue;
+                    }
+
                     // Root markers are reserved source filenames. A directory or directory
                     // symlink reachable under one of those names is a malformed authored root,
                     // not a traversable module directory. An invalid marker name stays a closed
@@ -808,6 +844,8 @@ impl SourceTreeIndex {
                                 file_name,
                                 &directory,
                                 &path,
+                                resolved_library_candidate
+                                    .unwrap_or_else(|| canonicalize_source_path(&path)),
                                 string_table,
                             ));
                         }
@@ -821,7 +859,10 @@ impl SourceTreeIndex {
                     let resolved_directory = if listed_type.is_some() {
                         None
                     } else {
-                        Some(canonicalize_source_path(&path)?)
+                        Some(
+                            resolved_library_candidate
+                                .unwrap_or_else(|| canonicalize_source_path(&path))?,
+                        )
                     };
                     let eligible = match resolved_directory.as_deref() {
                         Some(resolved) => {
@@ -883,6 +924,7 @@ impl SourceTreeIndex {
                                 file_name,
                                 &directory,
                                 &path,
+                                canonicalize_source_path(&path),
                                 string_table,
                             ));
                         }
@@ -912,10 +954,7 @@ impl SourceTreeIndex {
                 // `@project` namespace; a genuine project source still reaches the rejection.
                 let claims_project_globals =
                     source_stem_from_file_name(file_name).is_some_and(claims_project_globals_name);
-                if let SourceTreeBoundaryKind::Project { .. } = kind
-                    && directory == entry_root
-                    && claims_project_globals
-                {
+                if reserves_project_globals && directory == entry_root && claims_project_globals {
                     // An ordinary entry compares its listed path; a symlink resolves once here.
                     // Either the alias is the build-only config source and leaves admission, or
                     // it is a genuine project claim and is rejected below.
@@ -1103,7 +1142,7 @@ impl SourceTreeIndex {
                     ));
                 }
             }
-            if let SourceTreeBoundaryKind::Project { .. } = kind
+            if reserves_project_globals
                 && directory == entry_root
                 && dependency_folders
                     .keys()
@@ -1253,6 +1292,7 @@ impl SourceTreeIndex {
             unrooted_source_indices,
             canonical_path_to_source_index,
             registered_package_directories,
+            package_libraries: skip_policy.package_libraries,
             stats,
         })
     }
@@ -1497,6 +1537,10 @@ impl SourceTreeIndex {
     #[cfg(test)]
     pub(crate) fn sources(&self) -> &[SourceRecord] {
         &self.sources
+    }
+
+    pub(super) fn package_libraries(&self) -> &[ValidatedPackageLibrary] {
+        &self.package_libraries
     }
 
     /// Build the compact compiler-facing registration rows in this index's deterministic order.
@@ -1832,9 +1876,10 @@ fn reject_non_regular_module_root(
     file_name: &str,
     directory: &Path,
     visible_root_file: &Path,
+    canonical_target: Result<PathBuf, InfrastructureFailure>,
     string_table: &mut StringTable,
 ) -> PreparedFailure {
-    let canonical_target = match canonicalize_source_path(visible_root_file) {
+    let canonical_target = match canonical_target {
         Ok(canonical_target) => canonical_target,
         Err(error) => {
             // Resolution can fail before classification when a symlinked facade target becomes

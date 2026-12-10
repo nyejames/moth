@@ -7,8 +7,8 @@ use crate::compiler_frontend::datatypes::definitions::StructTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
 use crate::compiler_frontend::semantic_identity::{
-    ModuleRootRole, OriginTypeCategory, OriginTypeId, StableModuleOriginIdentity,
-    StablePackageIdentity,
+    ExactPackageBuild, ModuleRootRole, OriginTypeCategory, OriginTypeId,
+    StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -84,6 +84,31 @@ fn imported_nominal_paths_preserve_package_origin_and_root_role() {
             Some(&identity)
         );
     }
+}
+
+#[test]
+fn imported_nominal_paths_separate_labelled_package_builds() {
+    let mut string_table = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let mut type_environment = TypeEnvironment::new();
+    let mut project_build = |build| {
+        let package = StablePackageIdentity::external_package(
+            "cards".to_owned(),
+            ExactPackageBuild::parse(build).unwrap(),
+        );
+        let origin = origin(package, ModuleRootRole::Support);
+        let path = imported_nominal_path(&origin, &mut string_table, &mut path_fork).unwrap();
+        let type_id = register_struct(&mut type_environment, path);
+        type_environment
+            .register_canonical_identity(CanonicalTypeIdentity::SourceNominal(origin), type_id)
+            .expect("each exact build owns its canonical nominal type");
+        (path, type_id)
+    };
+    let (release_path, release_type) = project_build("2027.2");
+    let (debug_path, debug_type) = project_build("2027.2-debug");
+
+    assert_ne!(release_path, debug_path);
+    assert_ne!(release_type, debug_type);
 }
 
 fn origin(package: StablePackageIdentity, role: ModuleRootRole) -> OriginTypeId {

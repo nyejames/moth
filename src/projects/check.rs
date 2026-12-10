@@ -187,6 +187,7 @@ fn execute_check_messages_with_warning_owner(
         builder_selection.backend.as_ref(),
         valid_path,
         build_config_inputs,
+        None,
     ) {
         Ok(bootstrap) => bootstrap,
         Err(failure) => {
@@ -205,6 +206,7 @@ fn execute_check_messages_with_warning_owner(
         mut frontend_surface,
         validated_directory_output_settings,
         mut project_source_builder,
+        selected_packages,
         build_config_inputs,
     } = bootstrap;
     let mut project_source_files = None;
@@ -217,6 +219,7 @@ fn execute_check_messages_with_warning_owner(
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        selected_packages,
         &build_config_inputs,
         FrontendCompilationMode::Check,
     ) {

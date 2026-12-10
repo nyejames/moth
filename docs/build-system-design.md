@@ -34,7 +34,7 @@ Use `index.md` and owning module entry points for code locations. Source-path in
 ## Architectural invariants
 
 - One command selects one artefact builder and any tooling overlays before config validation. Source config does not select physical targets or builders.
-- `@config.moth` is one self-contained compile-time source at the selected project root, with no source dependencies or package resolution.
+- `@config.moth` is one self-contained compile-time source. It can declare exact external source builds for bootstrap to resolve, but config evaluation never loads a provider or binds its symbols.
 - Stage 0 owns source ownership, canonical project/package graphs, legal topology and deterministic scheduling. Each physical module compiles once per boundary.
 - Compiler-owned preparation retains syntax for graph construction and later binding. Build code neither parses a competing grammar nor assembles semantic stages.
 - Published modules, interfaces and generated sidecars are immutable. Diagnosed modules expose no partial interface. Builders receive success-only linkable inputs.
@@ -84,9 +84,9 @@ The native builder emits core Wasm and Lappet owns its Rust host boundary. The H
 
 ### Self-contained `@config.moth`
 
-When present, `@config.moth` is one build-owned compile-time source, not a semantic module and not importable. It is a reserved compiler filename at the selected project root, not a fourth module-root role. It creates no entry, HIR, runtime artefact or package interface. Bootstrap creates no config dependency graph, companion source set, package resolver or second project scan. When the file is genuinely absent, bootstrap applies validated builder defaults and a directory-derived project identity without synthesizing a config source, span or input declaration. A nested `@config.moth` is reserved and inert to the enclosing build. Source classification accepts that exact spelling before the generic invalid-marker check, so a case variant such as `@Config.moth` stays invalid. Unmarked `config.moth` is an ordinary helper, and an `@config` dependency resolves it when present and never the build-only file. The selected config path is inspected with explicit metadata handling: a broken or inaccessible path diagnoses through the filesystem lane, and its canonical location must remain inside the selected project directory. A dangling or external symlink never silently selects defaults or another project's configuration.
+When present, `@config.moth` is one build-owned compile-time source, not a semantic module and not importable. Its filename is reserved at the selected root, not a fourth module-root role. It produces no entry, HIR, runtime artefact or package interface. Bootstrap creates no config dependency graph, companion source set or second project scan. A genuinely absent file uses validated builder defaults and a directory-derived project identity without synthesising config source, spans or input declarations. A nested `@config.moth` stays inert unless bootstrap explicitly selects its directory as an independent build root. Case variants such as `@Config.moth` are invalid. Unmarked `config.moth` is an ordinary helper and `@config` can bind that helper, never the build-only file. Inspect the chosen file explicitly. A dangling, inaccessible or escaping symlink never selects defaults or another project's config. An admitted symlink target stays outside ordinary module and resource ownership.
 
-The build system owns the bootstrap file selection, read and application of folded settings. It calls the named compiler config service with the source, capability surface, retained explicit command-input spellings and exact typed programmatic/builder inputs. The compiler resolves each input against its declared exact contract, materialises directly from retained numeric spelling and returns folded record fields, input-contract results, key locations and diagnostics. The build system then applies validated project/builder settings. The compiler alone sequences preparation and folding.
+The build system selects and reads the file and applies folded settings. It calls the named compiler config service with the source, capability surface, retained command-input spellings and typed programmatic/builder inputs. The compiler alone sequences preparation and folding. It resolves each input against its exact contract and returns folded fields, input-contract results, key locations and diagnostics. Retained exact package declarations leave the service in a separate build-owned handoff, never in folded values or provider bindings.
 
 Completed config values use the compiler's ordinary constant projection. Applying them does not retain or reconstruct an expression graph. Source-span construction remains live for the later build validations described below, independently of the expression store's lifetime.
 
@@ -99,9 +99,9 @@ publishes no ordinary module API. A required-const empty value such as
 
 The source identity is registered upfront. Its live span owner survives config application and output-path validation on success and diagnosis, then freezes at the last producer boundary. The compiler/data-layout authorities define that handoff.
 
-Allowed source consists of earlier private helper constants, explicit `$config` bindings, at most one `project` record constant and the active builder's named configuration record. Helpers may use scalar/optional values, anonymous Custom Type constants, supported folded collections and folded templates. All authored constants use the ordinary `snake_case` naming policy, including helpers and input bindings.
+Allowed source consists of exact external package declarations, earlier private helper constants, explicit `$config` bindings, at most one `project` record constant and the active builder's named configuration record. Helpers may use scalar/optional values, anonymous Custom Type constants, supported folded collections and folded templates. All authored constants use the ordinary `snake_case` naming policy, including helpers and input bindings.
 
-Reject source dependency clauses before path resolution, authored file-value paths, runtime or mutable declarations, functions, executable scopes and regions, callback bodies, named support types, traits/conformances, public exports, standalone output templates, page fragments, module-root directives, nested config sources and inactive-builder settings retained as a holding area.
+The exact external package declaration form described under [Project dependency declarations and resolver input](#project-dependency-declarations-and-resolver-input) is the only permitted dependency clause. It introduces no config binding. Reject all other dependency clauses before path resolution. Also reject authored file-value paths, runtime or mutable declarations, functions, executable scopes and regions, callback bodies, named support types, traits/conformances, public exports, standalone output templates, page fragments, module-root directives, nested config sources and inactive-builder settings retained as a holding area.
 
 Config-local helpers do not become declarations visible to project modules. Only specialised build interfaces publish folded settings. Synthetic single-file operations use explicit synthetic configuration without inventing source directives or implicit input providers.
 
@@ -113,9 +113,9 @@ One `project` record constant supplies project identity/settings. The `project` 
 
 `name` and `version` are optional. An omitted name derives from the exact final component of the selected directory and must validly parse as a Moth project identifier; it is never silently rewritten. An explicit name is a valid Moth project identifier. An omitted version means unversioned; no implicit `0.1.0` exists. A starter's `"0.1.0"` input fallback is not a project-field default, and a same-named input contract does not satisfy an omitted record field.
 
-Only predefined fields are accepted and published through `@project`. The compiler-control diagnostic limits `max_errors_per_module` and `max_errors_per_project` are predefined but never published. Arbitrary metadata, misspellings and `metadata = ...` are errors. Reusable project constants belong in ordinary source/support packages, not an open config record.
+Only predefined fields are accepted. `@project` publishes the predefined metadata values, not build-control fields such as `package_libraries` or the diagnostic limits. Arbitrary metadata, misspellings and `metadata = ...` are errors. Reusable project constants belong in ordinary source/support packages, not an open config record.
 
-Project identity, discovery and compiler-control fields are fixed-only. Reject `$config` dependence in `name`, `template_const_loop_iteration_limit`, `max_errors_per_module` and `max_errors_per_project`, including indirect dependence through helpers. An equal folded literal does not erase input provenance. Ordinary input-independent constant expressions remain valid.
+Project discovery and compiler-control fields are fixed-only. Reject `$config` dependence in `name`, `package_libraries`, `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb`, `max_errors_per_module` and `max_errors_per_project`, including through helpers. An equal folded literal does not erase input provenance. An ordinary project's optional `String` version may depend on inputs and need not follow ObVer. Exact external installations have the stricter identity contract below.
 
 There is no `entry_root`: the selected directory is both the build root and the top of the discoverable source tree. The loop limit uses one compiler-owned default and resource-bound validator, independently of source literal ranges and numeric type selection.
 
@@ -224,6 +224,7 @@ select command, builder, build profile and overlays
 -> retain/classify explicit command-input spellings and exact typed API values
 -> construct the compiler/builder capability surface
 -> compile the config source, resolve its exact input contracts and apply folded settings
+-> validate project library roots and resolve the declared exact external source-build closure
 -> publish predefined project globals and resolved config input values separately
 -> construct canonical source/provider graphs from the selected directory
 -> collect and validate selected-source input contracts
@@ -248,7 +249,7 @@ The index inventories optional `@mod`, `@package` and `@entry` root surfaces per
 
 A directory component below the selected build root whose final filename starts with `_` is excluded from the entire compilation: root files, helpers, `.mtf`, resources, check-only inventory, providers, dependency resolution, incremental watches and other discovered inputs. The explicitly selected root is exempt for that root component only. Check both lexical components and canonical ancestry so a visible symlink alias cannot reveal a hidden physical subtree. Retain independently justified non-source skips such as `.git`, `target`, `node_modules` and `.cache`; do not skip visible `dev`, `release`, `dist` or `build` by name.
 
-Project-local packages are structural support facades, not a configurable `package_folders` list or implicit `/lib` scan. A support surface at the selected build root is the project package surface when package assembly selects one.
+Project-local support packages are structural facades, not library entries. A support facade at the selected build root also supplies the external project package surface when package assembly selects it. Validated package libraries stay outside ordinary source indexing, helper/package discovery, check-only units, physical file-reference admission and ordinary dev watch interest. Share the same lexical and canonical exclusions even after a failed package build. Index selected version directories only in their individual compilation boundaries.
 
 ### Owned source set
 
@@ -465,41 +466,17 @@ Canonical package identity stays separate from a local alias. Aliases affect bin
 
 ### Project dependency declarations and resolver input
 
-Each declaration names one direct canonical external package and may assign one
-project-local root alias. Retain authored order for diagnostics. Reject duplicate
-canonical declarations and colliding visible roots before resolution or source
-compilation. Core, Builder and ProjectLocal packages are not acquired through
-this external declaration surface. Project globals, project modules and relative
-or parent paths are not canonical external package names.
+An exact top-level declaration in `@config.moth` names one external Moth-source package, its complete ObVer build and an optional replacement root alias. It declares the whole package for later resolution, not a symbol or namespace for config evaluation. Use the [canonical dependency-path reference](docs/packages/dependency-paths.mtf) for syntax and the [ObVer reference](docs/packages/obver.mtf) for version rules. The name is one valid project identifier and one directory component. Core, Builder and ProjectLocal packages are not selected this way. Check repeated canonical names, reserved roots and duplicate aliases in authored order. Source clauses bind declared direct roots without version qualifiers. They cannot reach transitive packages or private files. A public route stays a view of the selected facade.
 
-Declarations establish availability before the project's source graph is built.
-They do not bind package symbols into config, expose transitive dependencies or
-share consumer build inputs with dependency graphs. A source clause only binds
-an already registered facade. Changing an alias never changes package, artefact
-or resource identity. Resource prefixes remain injective over the complete stable
-package-instance identity, including the future version-instance policy.
+Validate `project.package_libraries` after config folding and before discovery. The omitted field means `<project root>/packages` only. A folded collection of Strings replaces that default. An explicit empty collection disables lookup: diagnose the declarations at their authored sites without probing installations or falling back to the default. Libraries stay below the project root lexically and canonically. Reject absolute and parent paths, escapes, equal or overlapping roots and overlap with owned output. Neither `package_folders` nor implicit `/lib` discovery is supported.
 
-The resolver supplies explicit, immutable records for source or compatible
-precompiled packages, their dependency metadata and their compatibility facts.
-Missing, duplicate and incompatible packages have distinct failures. Resolution
-and compilation use deterministic canonical order. Lookup maps may accelerate
-construction without becoming a second retained graph authority.
+For each declaration, probe `library/name/canonical-build` in every validated library. V1 requires permission to list the immediate parent of each found entry whose exact stored spelling is checked, including required root files and relevant symlink targets. A successful named lookup alone does not prove spelling. Failure to list is an operational filesystem error, not a missing build. Names seen during spelling verification are not resolver candidates. No broader discovery, latest-version choice, compatibility fallback or root precedence applies. Two exact matches are ambiguous even when their contents match. Add a local-module hint only if the ordinary index already knows that name, never by scanning for one or on disabled lookup.
 
-The compiler and build system consume that catalog. They do not fetch packages,
-probe undeclared filesystem locations or recover missing roots through fallback
-search. Config import preambles, `package_folders` and implicit `/lib` discovery
-remain excluded. Exact numeric, ABI and capability checks use the existing
-compatibility owners. Incompatible artefacts are rebuilt or rejected, not
-repaired through guessed numeric or layout adapters.
+The selected version directory must contain `@config.moth` and a directly contained `@package.moth`. The package config supplies fixed `project.name` and canonical `project.version` matching the selected identity. Use the invoking project's validated libraries for the entire closure and reject attempts to set `package_libraries` in a selected dependency. Each package has its own config, private project globals and graph. Its config uses the active builder's schema and required settings, but its builder settings do not replace the invoking project's settings or control its outputs. Distinct selected trees cannot share or nest within each other or the already registered source package trees.
 
-The declaration carrier, canonical name grammar, alias replacement policy and
-first local/programmatic catalog require design approval in the
-[Lappet roadmap](../crates/lappet/roadmap.md). The
-[package-manager design](../crates/lappet/docs/package-manager.md) owns acquisition,
-managed-package classification, official/custom admission and future security
-policy. Moving that work does not implement it or change compiler acceptance of
-otherwise valid local packages. Remote fetching, version solving, lockfiles and
-publishing remain separately gated.
+Bootstrap hands the same typed, immutable exact source catalogue to Stage 0 for CLI and builder SDK clients. Each selected build carries its canonical identity, root, private config, live config source owner and boundary-local direct bindings with their authored declaration provenance. Stage 0 constructs canonical graphs from this handoff and feeds existing public-interface, link and compatibility owners. The full exact build, including its label, forms part of stable package, artefact and resource identity. The alias and physical path are not identity inputs. Preserve deterministic graph order independently of search-root or directory-entry order. Exact numeric, ABI and capability checks remain in the existing compatibility owners. An incompatible artefact is rebuilt or rejected, not adapted by guessing.
+
+The compiler resolves manually installed source builds without manager admission. The [package-manager design](../crates/lappet/docs/package-manager.md) owns future acquisition, managed-package classification and admission. The compiler does not create global libraries, fetch or update packages, solve ranges or read lockfiles. A manager must consume the exact compiler-owned declaration and catalogue contract, not introduce a separate source grammar or resolver.
 
 ### Core and Builder source package graphs
 

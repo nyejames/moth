@@ -28,7 +28,6 @@ use crate::projects::html_project::diagnostics::{
     resource_output_path_collision_diagnostic, resource_output_path_reserved_diagnostic,
 };
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// Cold source provenance retained by the HTML resource planner.
@@ -483,7 +482,7 @@ fn first_authored_spans(
         entry
             .linked_modules
             .iter()
-            .map(|linked| (linked.module, linked.source_domain)),
+            .map(|linked| (linked.module, linked.authored_source_domain())),
     );
     for (module, source_domain) in modules {
         for resource in module.executable.resource_table.origins() {
@@ -510,31 +509,9 @@ fn package_relative_path(module_path: &str, resource_path: &str) -> PathBuf {
     relative
 }
 
-/// Encode a package identity into one stable output prefix.
-///
-/// Hex encoding keeps the prefix portable while making both the package origin and canonical name
-/// injective. Consumer aliases never enter this identity.
+/// The builder adds its output mount to the compiler's portable package path.
 pub(crate) fn package_output_prefix(package: &StablePackageIdentity) -> PathBuf {
-    // Keep this total package-name hex encoding distinct from `percent_encode_url_segment`; output
-    // paths depend on its opaque spelling.
-    let mut encoded_name = String::from("p");
-    for byte in package.name().as_bytes() {
-        let _ = write!(encoded_name, "{byte:02x}");
-    }
-
-    PathBuf::from("_moth/packages").join(format!(
-        "{}-{encoded_name}",
-        package_origin_tag(package.origin())
-    ))
-}
-
-fn package_origin_tag(origin: PackageOrigin) -> &'static str {
-    match origin {
-        PackageOrigin::Core => "core",
-        PackageOrigin::Builder => "builder",
-        PackageOrigin::ProjectLocal => "project-local",
-        PackageOrigin::Dependency => "dependency",
-    }
+    PathBuf::from("_moth/packages").join(package.portable_mount_path())
 }
 
 fn validated_output_identity(
@@ -602,16 +579,16 @@ pub(crate) fn display_origin(origin: &StableResourceOriginId) -> String {
     let owner = match origin.owner() {
         StableResourceOwnerId::Module(module) => format!(
             "module package origin '{}' name '{}' role '{}' at '{}'",
-            package_origin_tag(module.package().origin()),
-            module.package().name(),
+            module.package().origin_tag(),
+            module.package().source_package_key(),
             module_root_role_tag(module.role()),
             module.logical_module_path()
         ),
         StableResourceOwnerId::Provider(provider) => format!(
             "provider '{}' package origin '{}' name '{}'",
             provider.provider_kind(),
-            package_origin_tag(provider.package().origin()),
-            provider.package().name()
+            provider.package().origin_tag(),
+            provider.package().source_package_key()
         ),
     };
     format!("{owner}/{}", origin.logical_path().as_str())

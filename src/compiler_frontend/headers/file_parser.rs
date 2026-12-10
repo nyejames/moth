@@ -1298,6 +1298,9 @@ pub(super) fn finish_file_output(
             output.warnings,
         ));
     }
+    if let Some(dependencies) = context.config_dependencies.take() {
+        output.external_package_declarations = dependencies.into_declarations();
+    }
     Ok(output)
 }
 
@@ -1317,9 +1320,10 @@ fn attach_structural_file_facts(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), HeaderParseFailure> {
-    let is_config_file = path_fork
-        .component(output.source_file)
-        .is_some_and(|name| file_name_is_config_file(string_table.resolve(name)));
+    let is_config_file = output.file_role == FileRole::ConfigBootstrap
+        || path_fork
+            .component(output.source_file)
+            .is_some_and(|name| file_name_is_config_file(string_table.resolve(name)));
     if canonical.source() != output.file_id {
         return Err(InfrastructureFailure::internal(
             CompilerStage::HeaderParsing,
@@ -1334,6 +1338,17 @@ fn attach_structural_file_facts(
             .iter()
             .map(|clause| clause.dependency.path_syntax),
     );
+    if output.file_role == FileRole::ConfigBootstrap {
+        // The header walk has claimed every qualifier as a config declaration before this point.
+        consumed_path_syntax_ids.extend(
+            output
+                .path_syntax
+                .table()
+                .build_qualifiers()
+                .iter()
+                .map(|(path, _)| *path),
+        );
+    }
     // A public export route is directive-owned namespace syntax. Its path row must never become
     // a structural provider or file-value reference.
     consumed_path_syntax_ids.extend(

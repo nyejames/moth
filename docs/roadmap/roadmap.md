@@ -46,8 +46,6 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Remaining const-function work](./plans/const-functions-evaluation-foundation-and-semantics-plan.md) - **Paused until the required preparation checkpoint.** Preserve local and imported immutable receiver delivery, finish remaining Phase 5 obligations, decide stepped-loop support and finish package workloads and final integration. These phases do not block syntax. Selected fixed-capacity signature readiness belongs to post-syntax preparation.
 
-- [Project package libraries and exact build selection](./plans/project-package-libraries-and-build-selection-plan.md) - Queued after namespaced public export paths and before Lappet resumes. Add exact ObVer-qualified config declarations, project-local package libraries, deterministic catalogue resolution and isolated package graphs. This delivers compiler foundations without a global package manager or native runtime work.
-
 - [Constrained closures](./plans/constrained-closures.md) - Queued after the coordinated grammar, unified Custom Type construction/publication and pattern-place capabilities. Reuse ordinary callable bodies for contextual callbacks with complete result/error contracts, finite nested receiving signatures and ordinary input defaults. Deliver call-bounded callbacks and owner-retained handlers, including declared common/payload slots and borrowed slot captures. Exposing either form requires validated call effects, independent callable control/numeric ownership and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries. The shared grammar is already owned by the syntax cutover.
 
 - [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after the profile-independent semantic foundation gates: Add comment-only `@resources.moth` markers that expose scoped, explicitly extended file resources without a package facade, preserving source ownership and the existing resource pipeline.
@@ -290,10 +288,12 @@ Revisit these only with real use cases and a separately accepted design.
 
 ## Source-package JavaScript provider identity
 
-Build-system provider discovery and HTML JavaScript linking own this deferred implementation
-slice. Different source boundaries that provide different bytes at the same logical `binding.js`
-path still collide. The [retained collision report](./evidence/js-import-linking-and-failure-reporting-review.md#independent-provider-identity-collision)
-owns the reproducer and baseline comparison, which establishes a pre-existing defect.
+Build-system provider discovery and HTML JavaScript linking own this deferred
+slice for source boundaries without an exact external build identity. Exact
+ObVer builds already use distinct provider output mounts. Other source
+boundaries that provide different bytes at the same logical `binding.js` path
+can still collide. The [retained collision report](./evidence/js-import-linking-and-failure-reporting-review.md#independent-provider-identity-collision)
+owns the reproducer and baseline comparison.
 
 Carry the existing canonical stable source-package identity through the provider request, binding
 identity, runtime-import identity and provider resource origin/output placement. Reuse the

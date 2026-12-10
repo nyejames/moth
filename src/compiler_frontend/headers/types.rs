@@ -28,7 +28,9 @@ use crate::compiler_frontend::headers::qualified_references::QualifiedReferenceO
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::paths::file_references::PreparedFileReferenceTable;
 use crate::compiler_frontend::paths::path_syntax::{PathSyntaxId, PathSyntaxTable};
-use crate::compiler_frontend::semantic_identity::{ModuleRootFiles, ModuleRootRole};
+use crate::compiler_frontend::semantic_identity::{
+    ExactPackageBuild, ModuleRootFiles, ModuleRootRole,
+};
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId, SourceSpan};
 use crate::compiler_frontend::style_directives::{
     PublicExportRouteOperand, SourceDirectiveAnnotation, StyleDirectiveRegistry,
@@ -1646,6 +1648,29 @@ impl FileRole {
     }
 }
 
+/// One exact package request authored in config, separate from file-local dependency clauses.
+pub(crate) struct ExternalPackageDeclaration {
+    pub(crate) package_name: String,
+    pub(crate) build: ExactPackageBuild,
+    pub(crate) alias: Option<ExternalPackageRootAlias>,
+    pub(crate) path_span: SourceSpan,
+    pub(crate) qualifier_span: SourceSpan,
+}
+
+pub(crate) struct ExternalPackageRootAlias {
+    pub(crate) name: String,
+    pub(crate) span: SourceSpan,
+}
+
+impl ExternalPackageDeclaration {
+    pub(super) fn effective_root(&self) -> (&str, SourceSpan) {
+        match &self.alias {
+            Some(alias) => (&alias.name, alias.span),
+            None => (&self.package_name, self.path_span),
+        }
+    }
+}
+
 /// Per-file output produced by header parsing before module-wide aggregation.
 ///
 /// WHAT: carries all data produced from a single source file during header parsing so that
@@ -1687,6 +1712,8 @@ pub struct FileFrontendPrepareOutput {
     /// WHY: dependency-only root files may produce no declaration headers but still contribute
     /// clauses to the module symbol package.
     pub file_dependency_clauses: Vec<RetainedDependencyClause>,
+    /// Config-only package requests, retained in authored order for the build boundary.
+    pub(crate) external_package_declarations: Vec<ExternalPackageDeclaration>,
     /// Graph-active file-value paths authored by this file, excluding dependency-clause rows.
     pub structural_file_references: PreparedFileReferenceTable,
     /// Expression-qualified `PATH SYMBOL` occurrences authored by this file.
@@ -1911,6 +1938,7 @@ impl FileFrontendPrepareOutput {
             token_stats: Default::default(),
             file_role: FileRole::Normal,
             file_dependency_clauses: Vec::new(),
+            external_package_declarations: Vec::new(),
             structural_file_references: Default::default(),
             qualified_references: Vec::new(),
             dependency_selections: Vec::new(),
@@ -2857,6 +2885,7 @@ impl FileFrontendPrepareError {
 pub(super) struct HeaderParseContext<'a> {
     pub file_role: FileRole,
     pub is_config_file: bool,
+    pub config_dependencies: Option<super::file_dependency_clauses::ConfigDependencyValidation>,
     /// Frontend directive definitions used for source-directive recognition.
     ///
     /// WHAT: the immutable built-in registry the tokenizer also uses; registry clones share their

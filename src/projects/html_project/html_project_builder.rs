@@ -27,9 +27,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::{DiagnosticDraft, PreparedFailure};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::paths::resource_identity::StableResourceOwnerId;
-use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
 use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::compiler_frontend::symbols::path_interner::PathTable;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -68,38 +66,16 @@ use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-fn generated_source_identity_handle(
-    hir: &HirModule,
-    source_domain: Option<&StablePackageIdentity>,
-) -> Option<FrozenIdentityHandle> {
-    hir.function_ids_by_generated
-        .keys()
-        .next()
-        .map(|_| match source_domain {
-            Some(domain) => FrozenIdentityHandle::for_domain(domain.clone()),
-            None => FrozenIdentityHandle::new(),
-        })
-}
-
-fn attach_module_source_identity(
-    diagnostic: &mut DiagnosticDraft,
-    hir: &HirModule,
-    source_domain: Option<&StablePackageIdentity>,
-) {
-    if let Some(handle) = generated_source_identity_handle(hir, source_domain) {
-        diagnostic.attach_frozen_identity_handle_if_missing(handle);
-    }
-}
-
 fn capture_module_diagnostic(
     mut diagnostic: DiagnosticDraft,
-    hir: &HirModule,
-    source_domain: Option<&StablePackageIdentity>,
+    generated_source_owner: Option<&FrozenIdentityHandle>,
     type_environment: &TypeEnvironment,
     path_table: &Arc<PathTable>,
     root_string_table: &StringTable,
 ) -> PreparedFailure {
-    attach_module_source_identity(&mut diagnostic, hir, source_domain);
+    if let Some(donor) = generated_source_owner {
+        diagnostic.attach_frozen_identity_handle_if_missing(donor.clone());
+    }
     capture_html_diagnostic(
         diagnostic,
         root_string_table,
@@ -548,7 +524,6 @@ impl HtmlProjectBuilder {
         let HtmlModuleCompileContext {
             entry:
                 ProjectEntry {
-                    source_domain,
                     module,
                     reachability,
                     external_imports,
@@ -591,8 +566,7 @@ impl HtmlProjectBuilder {
             .map_err(|diagnostic| {
                 capture_module_diagnostic(
                     diagnostic,
-                    &module.executable.hir,
-                    source_domain,
+                    None,
                     &module.executable.type_environment,
                     &module.executable.path_table,
                     diagnostic_strings.strings(),
@@ -614,8 +588,7 @@ impl HtmlProjectBuilder {
             .map_err(|diagnostic| {
                 capture_module_diagnostic(
                     diagnostic,
-                    &module.executable.hir,
-                    source_domain,
+                    None,
                     &module.executable.type_environment,
                     &module.executable.path_table,
                     diagnostic_strings.strings(),
@@ -635,8 +608,7 @@ impl HtmlProjectBuilder {
                 .map_err(|diagnostic| {
                     capture_module_diagnostic(
                         diagnostic,
-                        &linked.module.executable.hir,
-                        linked.source_domain,
+                        linked.generated_source_owner,
                         &linked.module.executable.type_environment,
                         &linked.module.executable.path_table,
                         diagnostic_strings.strings(),
@@ -658,8 +630,7 @@ impl HtmlProjectBuilder {
                 .map_err(|diagnostic| {
                     capture_module_diagnostic(
                         diagnostic,
-                        &linked.module.executable.hir,
-                        linked.source_domain,
+                        linked.generated_source_owner,
                         &linked.module.executable.type_environment,
                         &linked.module.executable.path_table,
                         diagnostic_strings.strings(),
@@ -684,8 +655,7 @@ impl HtmlProjectBuilder {
             .map_err(|diagnostic| {
                 capture_module_diagnostic(
                     diagnostic,
-                    &module.executable.hir,
-                    source_domain,
+                    None,
                     &module.executable.type_environment,
                     &module.executable.path_table,
                     diagnostic_strings.strings(),

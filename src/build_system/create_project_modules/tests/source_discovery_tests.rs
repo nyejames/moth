@@ -1,6 +1,16 @@
+use super::discovery_provider_imports::{
+    ProviderBackedImportRequest, provider_logical_source_path, resolve_provider_backed_import,
+};
 use super::*;
-use crate::builder_surface::{BuilderSurface, SourceFileKind};
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
+use crate::builder_surface::package_metadata::PackageSetMembership;
+use crate::builder_surface::{
+    BuilderSurface, PackageOrigin, SourceFileKind, SourceFileKindRegistry,
+};
 use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
+use crate::compiler_frontend::semantic_identity::{ExactPackageBuild, StablePackageIdentity};
+use crate::projects::html_project::external_js::js_import_provider::JsExternalImportProvider;
+use std::sync::Arc;
 
 /// Build the synthetic Stage 0 boundary services for one entry file without running the
 /// semantic pipeline.
@@ -29,6 +39,7 @@ fn synthetic_traversal_fixture(
     let source_package_indexes =
         super::super::source_package_discovery::build_source_package_boundary_indexes(
             &surface.source_packages,
+            None,
             &surface.source_file_kinds,
             &surface.external_import_providers,
             string_table,
@@ -59,6 +70,128 @@ fn synthetic_traversal_fixture(
         ExternalImportResolutionTable::new(),
         ExternalPackageRegistry::new(),
     )
+}
+
+#[test]
+fn provider_identity_distinguishes_exact_builds_not_library_locations() {
+    let kinds = SourceFileKindRegistry::new();
+    let logical_path = |owner, root: &str| {
+        let root = PathBuf::from(root);
+        let source = root.join("scripts/draw.js");
+        let resolver = ProjectPathResolver::new_with_module_roots(
+            root.clone(),
+            root,
+            Default::default(),
+            &kinds,
+            ModuleRootTable::empty(),
+        );
+        provider_logical_source_path(owner, &resolver, &source).unwrap()
+    };
+    let renderer = |build| {
+        StablePackageIdentity::external_package(
+            "renderer".to_owned(),
+            ExactPackageBuild::parse(build).unwrap(),
+        )
+    };
+    let release = renderer("2027.2");
+    let debug = renderer("2027.2-debug");
+    let release_owner = ExternalImportSourceOwner::RegisteredPackage(&release);
+    let debug_owner = ExternalImportSourceOwner::RegisteredPackage(&debug);
+    let release_path = logical_path(release_owner, "packages/renderer/2027.2");
+    let debug_path = logical_path(debug_owner, "packages/renderer/2027.2-debug");
+    assert_ne!(release_path, debug_path);
+    assert_eq!(
+        debug_path,
+        logical_path(debug_owner, "different-library/renderer/2027.2-debug")
+    );
+    assert!(debug_path.as_str().ends_with("/scripts/draw.js"));
+    assert!(!debug_path.as_str().contains(':'));
+
+    let builder = StablePackageIdentity::source_package(PackageOrigin::Builder, "builder/drawing");
+    for owner in [
+        ExternalImportSourceOwner::MainProject,
+        ExternalImportSourceOwner::RegisteredPackage(&builder),
+    ] {
+        assert_eq!(logical_path(owner, "source").as_str(), "scripts/draw.js");
+    }
+}
+
+#[test]
+fn provider_cache_reuses_results_within_each_logical_boundary() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let provider_file = root.join("draw.js");
+    fs::write(
+        &provider_file,
+        "/** @moth.sig draw || -> I32 */\nexport function draw() { return 7; }\n",
+    )
+    .unwrap();
+
+    let resolver = ProjectPathResolver::new_with_module_roots(
+        root.clone(),
+        root.clone(),
+        Default::default(),
+        &SourceFileKindRegistry::new(),
+        ModuleRootTable::empty(),
+    );
+    let shared = StablePackageIdentity::source_package(PackageOrigin::Builder, "builder/renderer");
+    let exact = StablePackageIdentity::external_package(
+        "renderer".to_owned(),
+        ExactPackageBuild::parse("2027.2-debug").unwrap(),
+    );
+    let provider: Arc<dyn ExternalImportProvider> = Arc::new(JsExternalImportProvider::new());
+    let providers = ExternalImportProviderRegistry::empty();
+    let mut registry = ExternalPackageRegistry::new();
+    let mut cache = ExternalImportProviderCache::new();
+    let mut resolutions = ExternalImportResolutionTable::new();
+    let mut discovery = ExternalImportDiscoveryState {
+        external_packages: &mut registry,
+        providers: &providers,
+        cache: &mut cache,
+        resolution_table: &mut resolutions,
+    };
+    let mut string_table = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let import_path = path_fork
+        .try_intern_portable_path("draw.js", &mut string_table)
+        .unwrap();
+    let mut admit = |package, consumer_name| {
+        let owner = ExternalImportSourceOwner::RegisteredPackage(package);
+        let consumer = root.join(consumer_name);
+        resolve_provider_backed_import(
+            ProviderBackedImportRequest {
+                consumer_canonical_path: &consumer,
+                source_owner: owner,
+                import_path,
+                source_span: None,
+                prefix_path: import_path,
+                raw_prefix: "draw.js",
+                provider: &provider,
+                project_path_resolver: &resolver,
+                package_set_membership: PackageSetMembership::Ordinary,
+                path_fork: &mut path_fork,
+                provider_sources: &mut ProviderOwnedSourceStaging::new(),
+            },
+            Some(provider_file.clone()),
+            &mut discovery,
+            &mut string_table,
+        )
+        .unwrap();
+        let scope = discovery.resolution_table.for_owner(owner);
+        let resolved = scope.get(&consumer, "draw.js").unwrap();
+        let asset = resolved.runtime_asset.as_ref().unwrap();
+        (resolved.package_id, asset.origin.clone())
+    };
+
+    let shared_binding = admit(&shared, "first.moth");
+    let exact_binding = admit(&exact, "first.moth");
+    assert_ne!(shared_binding.0, exact_binding.0);
+    assert_ne!(
+        shared_binding.1.logical_path(),
+        exact_binding.1.logical_path()
+    );
+    assert_eq!(admit(&shared, "second.moth"), shared_binding);
+    assert_eq!(admit(&exact, "second.moth"), exact_binding);
 }
 
 #[test]

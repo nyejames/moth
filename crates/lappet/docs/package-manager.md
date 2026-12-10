@@ -1,14 +1,15 @@
 # Lappet package-manager design
 
-> Accepted policy direction with explicit design gates. The initial crate has
-> no package acquisition, resolver implementation or security assessor. The
-> [roadmap](../roadmap.md) owns delivery. Registry protocols, manifest syntax,
-> thresholds and assessment algorithms require later review.
+> Accepted policy direction with explicit design gates. The compiler resolves
+> locally installed source builds. Lappet has no package acquisition,
+> admission or security assessor. The [roadmap](../roadmap.md) owns delivery.
+> Registry protocols, manifest syntax, thresholds and assessment algorithms
+> require later review.
 
-The official package manager manages Moth-source dependencies through the `moth`
-CLI. Its library is usable without the Lappet runtime or Wasmtime. It deliberately
-adds friction to dependency selection: uncertain security evidence or excessive
-complexity causes rejection rather than an optimistic installation.
+The future official package manager will manage Moth-source dependencies
+through the `moth` CLI. Its library won't require the Lappet runtime or
+Wasmtime. Uncertain security evidence or excessive complexity causes rejection
+rather than an optimistic installation.
 
 ## Ownership
 
@@ -23,10 +24,11 @@ the future registry direction. It replaces the former package-manager
 foundations work item and the roadmap's exploratory package-manager notes.
 Retirement transfers that work. It does not claim the old plan was implemented.
 
-The manager resolves and obtains explicitly declared dependencies, then supplies
-the canonical build-system catalog. It consumes compiler-produced compatibility
-facts rather than parsing Moth clauses, guessing types or maintaining another
-semantic resolver. Source clauses bind available roots and never download code.
+The manager consumes compiler-owned exact package declarations and compatibility
+facts. It will obtain and admit the requested builds without reparsing Moth
+clauses, guessing compatibility or maintaining another resolver. Ordinary
+source clauses bind available roots and never download code.
+`@config.moth` declarations request exact builds but bind nothing in config.
 
 ## Dependency categories
 
@@ -270,64 +272,66 @@ review rather than facing an automatic depth-only ban.
 
 ## Compiler-owned package foundations
 
-The compiler/build system owns package declarations, source indexing, package
-libraries, exact build selection and graph resolution. Lappet's future manager
-consumes the completed immutable catalog and compiler-produced compatibility
-facts. It never parses config imports, infers source topology or acquires
-packages during source binding.
+The Moth compiler and build system own package declarations, source indexing,
+package libraries, exact build selection and graph resolution. See
+[Project dependency declarations and resolver input](../../../docs/build-system-design.md#project-dependency-declarations-and-resolver-input).
+Bootstrap hands Stage 0 a typed, immutable catalogue of exact selected builds
+and boundary-local direct bindings. Lappet's future manager consumes the
+compiler's catalogue and compatibility facts. It never parses config clauses,
+infers source topology or acquires packages during source binding.
 
-The accepted local V1 foundation uses the project's `@config.moth`:
+The local V1 foundation uses the project's `@config.moth`:
 
 ```moth
 @cool_package::2026.32.5
 @renderer::2027.2-debug as graphics
 ```
 
-These declarations name exact ObVer builds. The optional `as` replaces the
-source-visible package root, not its canonical identity. Ordinary project
-sources import the selected root or its explicit public export routes without
-a build qualifier. The `::` build qualifier is initially supported only on
-external dependency declarations in config. Selecting variants of ordinary
+These declarations name exact ObVer builds without binding any symbols in
+config. The optional `as` replaces the source-visible package root, not its
+canonical identity. Ordinary project sources import the selected root or its
+explicit public export routes without a build qualifier. V1 supports `::` only
+on external dependency declarations in config. Selecting variants of ordinary
 project modules is deferred.
 
-The compiler's sole default package library is `<project root>/packages/`,
-where each package uses `<library>/<package name>/<canonical ObVer>/`.
-The package directory and version metadata must match the declared name and
-exact build, and each installed build publishes its facade through
-`@package.moth`. Fixed project settings may replace the default with an
-explicit set of other project-local libraries. There is no implicit global
-packages directory, no automatic global-directory creation and no fallback to
-other filesystem locations. The build system consults only explicitly declared
-packages and diagnoses duplicate exact-build matches across libraries rather
-than prioritising a local copy.
+The compiler's sole default library is `<project root>/packages/`. Each
+installation uses `<library>/<package name>/<canonical ObVer>/`. Its
+`@config.moth` must declare matching name and version metadata, and a directly
+contained `@package.moth` publishes the facade. Fixed `project.package_libraries`
+settings replace the default. An explicit empty collection disables lookup:
+the compiler diagnoses declarations without probing for installations or
+falling back. There is no global library or automatic directory creation.
 
-Registered libraries are excluded from the consuming project's normal source
-index. An installed package compiles in its own graph and config boundary.
-Its own exact dependencies use the same invoking project's fixed library
-search roots, but transitive packages never become direct imports of the
-consumer. A package config cannot change the resolver's search roots.
-Canonical package identity includes the complete ObVer build, including its
-label, and neither aliases nor physical paths change that identity.
+The resolver checks only declared exact builds. V1 requires permission to list
+the immediate parent of each found entry whose stored spelling it checks.
+Failure to list is an operational filesystem error, not a missing build.
+Spelling checks do not discover sibling packages or versions. Duplicate exact
+matches are errors, not search-root precedence.
 
-This source-library foundation works without Lappet, Wasmtime or manager
-admission. Local manually supplied packages are still subject to ordinary
-compiler legality, namespace, capability and target checks. The separate
-managed workflow applies its no-core/Core-dependent admission policy when
-the manager actually adds or authorises packages.
+Registered libraries stay outside the consuming project's normal source index.
+An installation compiles in its own graph and config boundary, using the
+active builder's rules without changing the consumer's builder settings. Its
+dependencies use the invoking project's fixed libraries. Package config cannot
+replace those libraries, and transitive packages never become direct imports
+of the consumer.
 
-ObVer is defined in the [canonical specification](../../../docs/docs/packages/obver.mtf).
-Its optional label distinguishes exact build identity without introducing
-SemVer prerelease precedence. V1 selects exact identifiers only. There is no
-implicit latest-version selection, version range, lockfile, remote download
-or package solver.
+Local builds work without Lappet, Wasmtime or manager admission. Manually
+supplied packages still undergo ordinary compiler legality, namespace,
+capability and target checks. The separate managed workflow applies its
+acquisition and admission policies when the manager adds or authorises packages.
 
-The legacy package-manager foundations plan remains retired. Its lasting
-compiler obligations are now owned by the build-system and language
-authorities: duplicate/collision rejection, canonical immutable interfaces,
-private project globals, exact numeric/ABI compatibility, deterministic
-graphs and resource identity independent of aliases. The Lappet roadmap
-retains only package-catalog consumption, Core eligibility, admission and
-future acquisition work.
+The [canonical ObVer specification](../../../docs/docs/packages/obver.mtf)
+defines exact build identity, including the optional label, without SemVer
+prerelease precedence. Neither aliases nor physical paths change that identity.
+The local resolver chooses no latest version, solves no ranges, reads no
+lockfile and downloads nothing.
+
+The legacy package-manager foundations plan remains retired. The build-system
+and language authorities own duplicate/collision rejection, canonical immutable
+interfaces, private project globals, exact numeric and ABI compatibility,
+deterministic graphs and resource identity independent of aliases. The Lappet
+roadmap retains catalogue consumption, Core eligibility, admission and future
+acquisition.
 
 ## Later design
 

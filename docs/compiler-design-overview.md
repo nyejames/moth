@@ -275,6 +275,8 @@ An export binding separately identifies the exporting module, the facade-relativ
 
 A public origin derives from stable project/package identity, canonical module path, root role, declaration name and category, plus receiver identity where relevant. It excludes root-filename suffix, ordinary source filename, source position, declaration order and thread scheduling.
 
+An external source package's stable identity includes its canonical package name and complete typed ObVer build, including any label. A physical library path, numeric precedence and a boundary-local root alias do not substitute for exact build identity.
+
 Moving an exported declaration between ordinary files in one module preserves identity. Renaming it or moving it to another module changes identity.
 
 ### Type identity
@@ -478,6 +480,8 @@ Runs targeting executable entry work stay with the retained dormant body. The so
 
 At an executable direct entry-root statement boundary, a bare `TEMPLATE_HEAD` begins a const-required synthetic fragment declaration. A parameterless source `$runtime` directive attached through the ordinary preceding-line run marks one following direct entry body fragment as runtime. Preparation resolves this attachment before partitioning const and runtime fragments, retains the target span and rejects named builder `$in` targets. It uses the same run, duplicate and boundary rules as other source directives, without a second fragment-prefix parser. Both captures leave the cursor after the closing bracket. In the entry root the next token must end the line or the file. Retired semicolon closers receive their syntax diagnostic. Other code reports MOTH-SYNTAX-0030 at its first token, because each top-level construct starts its own line. Other file roles keep their own fragment rejection, which names the unsupported construct rather than its layout. No runtime fallback is inferred from an unmarked template and the old direct `#[...]` and `~[...]` spellings are invalid. Preparation retains directive operands and template ranges for their existing AST expression/TIR owners rather than parsing a parallel argument language. File classification reads retained tokens and dense path rows, not surrounding expressions.
 
+The config dependency-clause lane retains one typed ObVer build, one canonical package name, its optional root alias and the authored spans. It uses the owned frontend path and header grammar, not a build-side parser. This declaration is a bootstrap input, not an ordinary structural provider reference, file reference or symbol binding. Ordinary source can bind selected roots but cannot qualify them with a build. This config form does not change Custom Type variant construction.
+
 Input-contract shells do not create provider edges. Config compilation precedes source-graph construction, so an authored file-value path in `@config.moth` is diagnosed rather than resolved into a graph edge.
 
 #### Interface binding
@@ -531,9 +535,9 @@ Duplicate inputs report their whole path when it fits the path table and reuse t
 
 #### Project config compilation service
 
-One named compiler service prepares the single authored config source, binds its permitted compiler surface, orders declarations and performs AST checking/folding. It applies the same exact numeric types and `I32`/`F64` defaults as source compilation and returns only folded values, with no HIR, borrow facts, link facts or public module interface.
+One named compiler service prepares the single authored config source, binds its permitted compiler surface, orders declarations and performs AST checking/folding. It applies the same exact numeric types and `I32`/`F64` defaults as source compilation and produces no HIR, borrow facts, link facts or public module interface.
 
-It returns typed folded directive arguments, input-contract results, original key/argument locations and diagnostics. Build-owned config consumers apply the settings. They do not scan recognised record names or compose compiler stages.
+It returns typed folded settings, input-contract results, original key/argument locations and diagnostics. It returns retained exact external package declarations separately from folded values. Config binds no dependency symbols and never evaluates package code. Build-owned consumers apply the settings and resolve the declarations before Stage 0 constructs source graphs, without rescanning source or composing compiler stages.
 
 The config outcome returns its live source-local span owner on success and diagnosis. Build validation may still produce spans during config application and output-path checks, so that owner freezes only after those consumers finish. Both short services preserve the same source/identity contracts as canonical compilation.
 

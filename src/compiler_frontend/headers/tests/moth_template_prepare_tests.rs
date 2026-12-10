@@ -676,6 +676,7 @@ css_private #= "private"
             crate::build_system::create_project_modules::source_package_discovery::
                 build_source_package_boundary_indexes(
                     &source_packages,
+                    None,
                     &source_file_kinds,
                     &crate::builder_surface::external_import_providers::registry::
                         ExternalImportProviderRegistry::default(),

@@ -1,6 +1,6 @@
 Project and builder settings are ordinary top-level compile-time constants in an optional `@config.moth` at the selected build root. The `project` and selected builder values hold settings. `$config` separately marks typed external inputs those constants can use.
 
-`@config.moth` is one self-contained compile-time source at the selected project root. It has no source dependencies, package resolution or authored file-value paths. A nested `@config.moth` is inert to an enclosing build.
+`@config.moth` evaluates compile-time constants without importing source or package symbols. Its only dependency clauses declare exact external package builds for the build system to resolve after config evaluation. It doesn't accept authored file-value paths. A nested `@config.moth` stays inert to the enclosing build, but a selected dependency build uses its own root config.
 
 `@config.moth` is a reserved compiler filename, not a module root. It has no normal or support facade, entry, export surface or importable namespace. Selecting it for single-file compilation is rejected. Case variants such as `@Config.moth` are invalid. An ordinary helper named `config.moth` keeps ordinary source rules, so a dependency path such as `@config` resolves that helper and never the build-only file. When `@config.moth` is a symlink to another file in the project, such as `actual_config.moth`, that target is the config source, not an ordinary module or helper. File-value references that resolve to it are rejected as reserved (`MOTH-RULE-0063`).
 
@@ -45,6 +45,13 @@ The optional `project #= (...)` constant accepts these named fields:
         [: `String?`]
         [: `none`]
         [: Yes]
+    ]
+
+    [td:
+        [: `package_libraries`]
+        [: String collection]
+        [: One library, `packages/`]
+        [: No]
     ]
 
     [td:
@@ -97,11 +104,54 @@ The optional `project #= (...)` constant accepts these named fields:
     ]
 ]
 
-The value's recognised settings schema is closed. Arbitrary fields, misspelled standard fields and `metadata = ...` are rejected. `@project` publishes `name`, `version`, `author`, `license` and an explicitly configured `template_const_loop_iteration_limit`. It does not publish the const-execution controls or the diagnostic limits; those are compiler controls.
+The `project` value accepts only predefined fields. The compiler rejects misspellings, arbitrary fields and `metadata = ...`. `@project` publishes `name`, `version`, `author`, `license` and an explicitly configured `template_const_loop_iteration_limit`. It doesn't publish package libraries, const-execution controls or diagnostic limits.
 
-`name`, `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb`,
-`max_errors_per_module` and `max_errors_per_project` remain fixed-only, including through helper
-constants. An omitted `name` defaults to the selected directory name and is validated as a Moth project identifier; it is never silently rewritten. Omitted `version` means unversioned.
+`name`, `package_libraries`, `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb`,
+`max_errors_per_module` and `max_errors_per_project` can't depend on `$config` inputs, even through helpers.
+An omitted `name` defaults to the selected directory name, which must already be a valid Moth project identifier. For an ordinary application, `version` remains an optional, configurable `String` and doesn't have to use ObVer.
+
+### Package libraries @#package-libraries
+
+Declare each direct external dependency in `@config.moth` with `@name::ObVer` and an optional `as` alias. The qualifier takes a typed exact build identifier, not a String expression, setting or version range. By default, Moth looks in `packages/` under the selected project root. An unused default directory can be absent.
+
+This example uses the accepted target collection syntax:
+
+[codeblock, $code "moth":
+    @renderer::2027.2.0-debug as graphics
+
+    libraries #[String] = ["vendor", "private/dependencies"]
+    project #= (
+        name = "game",
+        package_libraries = libraries,
+    )
+]
+
+The request `2027.2.0-debug` normalises to `2027.2-debug`. Moth looks for `renderer/2027.2-debug/` under `vendor/` and `private/dependencies`, not under `packages/`. Each selected build directory needs a directly contained `@package.moth` and its own `@config.moth` with fixed `project.name = "renderer"` and `project.version = "2027.2-debug"` fields. The directory and metadata both use the canonical ObVer spelling without a zero micro counter. The label remains part of the identity, so the request doesn't match `2027.2`. Moth reports a missing build at the declaration and rejects an exact build present in two libraries rather than preferring the first.
+
+An explicit collection replaces the default. Each library must stay within the project root, even after resolving symlinks. Absolute paths, `..`, the project root itself and overlaps with another library or an owned output location aren't allowed. The ordinary project source index excludes library subtrees. Their files don't become ordinary source imports or file values.
+
+V1 requires permission to list the immediate parent of each found entry whose
+stored spelling Moth checks. This includes package and build directory names
+and required root filenames, even on case-insensitive filesystems. Search-only
+access isn't enough. Moth verifies the requested names without discovering
+sibling packages or versions.
+
+Use a typed empty collection to disable external package lookup. In accepted target syntax:
+
+[codeblock, $code "moth":
+    no_libraries #[String] = []
+    project #= (package_libraries = no_libraries)
+]
+
+The current Alpha spells these two collection bindings `libraries #{String} = {"vendor", "private/dependencies"}` and `no_libraries #{String} = {}`. The rest of each example stays the same.
+
+With no libraries, Moth reports an error at each exact dependency declaration without probing candidate paths or falling back to the default. Moth has no global dependency library and doesn't discover, download or choose builds for you.
+
+Every selected build compiles separately with its own private config, `@project` data, sources and public facade. The consuming project's `$config` inputs don't supply values for a dependency's inputs. Dependencies can declare their own direct dependencies, but they use the same libraries as the invoking project and can't set `package_libraries` themselves. Only their public facade is available to the consumer, not their private config or their transitive package roots.
+A selected package config still follows the active builder's rules for required
+settings. Its builder settings don't replace the consuming project's settings.
+
+See @../packages/#dependency-paths (Dependency paths) for source imports and aliases.
 
 ### Diagnostic limits @#diagnostic-limits
 

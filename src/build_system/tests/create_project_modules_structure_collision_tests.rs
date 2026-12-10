@@ -1127,6 +1127,7 @@ fn build_namespace_set_with_routes_for_test(
     let package_boundary_indexes =
         super::source_package_discovery::build_source_package_boundary_indexes(
             source_packages,
+            None,
             resolver.source_file_kinds(),
             &external_import_providers,
             &mut string_table,

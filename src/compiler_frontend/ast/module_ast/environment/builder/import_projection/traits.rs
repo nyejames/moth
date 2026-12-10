@@ -460,10 +460,11 @@ fn imported_trait_path(
             "facade"
         }
     };
+    let package_key = origin.module_origin().package().source_package_key();
     let mut path = PathId::ROOT;
     for component in std::iter::once("<imported-trait>")
         .chain(std::iter::once(package_origin))
-        .chain(std::iter::once(origin.module_origin().package().name()))
+        .chain(std::iter::once(package_key.as_ref()))
         .chain(std::iter::once(root_role))
         .chain(origin.module_origin().logical_module_path().split('/'))
         .chain(std::iter::once(origin.defining_name()))

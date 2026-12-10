@@ -3,11 +3,13 @@
 //! This module delegates compilation and artifact writing to the core build APIs, then translates
 //! build outcomes into dev-server state updates and SSE reload broadcasts.
 
+use crate::build_system::BuildProfile;
 use crate::build_system::build::{self, BuildResult, BuilderSelection};
 use crate::build_system::output::{
     OutputPlan, OutputWriteSummary, SingleFileOutputPlan, WriteMode, WriteOptions,
     write_project_outputs,
 };
+use crate::build_system::path_validation::check_if_valid_path;
 use crate::command_timing_scope;
 use crate::compiler_frontend::Flag;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
@@ -52,11 +54,6 @@ pub struct BuildCycleReport {
     pub timing_snapshot: Option<crate::timing::BenchmarkObservationSnapshot>,
 }
 
-#[derive(Debug, Clone)]
-pub struct RebuildRunReport {
-    pub watch_scope: Option<watch::WatchScope>,
-}
-
 /// The host hands each cycle a fully owned request; the factory uses it to create one fresh worker.
 pub(crate) struct DevBuildRequest {
     entry_file: PathBuf,
@@ -73,12 +70,18 @@ pub(crate) trait DevBuildExecutor: Clone + Send + Sync + 'static {
 
 pub(crate) trait DevBuildWorker {
     fn request(&self) -> &DevBuildRequest;
-    /// Compile once, returning the stop metadata accumulated before any diagnosed result.
-    fn build(&mut self) -> (CompilationResult<BuildResult>, DiagnosticDiscoveryStops);
+    fn build(&mut self) -> DevBuildCompilation;
     fn write_outputs(
         &mut self,
         build_result: &mut BuildResult,
     ) -> Result<OutputWriteSummary, PreparedFailure>;
+}
+
+pub(crate) struct DevBuildCompilation {
+    compiled: CompilationResult<BuildResult>,
+    discovery_stops: DiagnosticDiscoveryStops,
+    /// Captured before semantic compilation mutates the bootstrap config.
+    watch_scope: Option<watch::WatchScope>,
 }
 
 /// Immutable builder factory and common build inputs shared across dev cycles.
@@ -131,26 +134,73 @@ impl DevBuildWorker for ProjectBuildWorker {
         &self.request
     }
 
-    fn build(&mut self) -> (CompilationResult<BuildResult>, DiagnosticDiscoveryStops) {
+    fn build(&mut self) -> DevBuildCompilation {
         let Some(entry_path) = self.request.entry_file.to_str() else {
             let errors = InfrastructureErrors::from(InfrastructureFailure::filesystem(
                 CompilerStage::DevelopmentServer,
                 &self.request.entry_file,
                 "Dev server entry path contains invalid UTF-8 and cannot be compiled.",
             ));
-            return (Err(errors), DiagnosticDiscoveryStops::NONE);
+            return DevBuildCompilation {
+                compiled: Err(errors),
+                discovery_stops: DiagnosticDiscoveryStops::NONE,
+                watch_scope: None,
+            };
+        };
+
+        let backend = self.builder.backend.as_ref();
+        let build_profile = BuildProfile::from_flags(&self.request.flags);
+        let mut watch_scope = None;
+        let bootstrap = check_if_valid_path(entry_path)
+            .map_err(|error| build::BootstrapFailure::Infrastructure(error.into()))
+            .and_then(|path| {
+                build::bootstrap_project_build(
+                    backend,
+                    path,
+                    &self.request.build_config_inputs,
+                    Some(&mut |config, outputs| {
+                        let output_root = match (outputs, build_profile) {
+                            (Some(settings), BuildProfile::Dev) => &settings.dev.resolved_path,
+                            (Some(settings), BuildProfile::Release) => {
+                                &settings.release.resolved_path
+                            }
+                            (None, _) => &self.request.output_root,
+                        };
+                        watch_scope = Some(watch::WatchScope::derive(
+                            &config.entry_dir,
+                            Some(config),
+                            output_root,
+                        ));
+                    }),
+                )
+            });
+        let bootstrap = match bootstrap {
+            Ok(bootstrap) => bootstrap,
+            Err(failure) => {
+                return DevBuildCompilation {
+                    compiled: failure
+                        .into_diagnostic_reports()
+                        .map(CompilationOutcome::Diagnosed),
+                    discovery_stops: DiagnosticDiscoveryStops::NONE,
+                    watch_scope,
+                };
+            }
         };
 
         let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
-        let result = build::build_project(
-            self.builder.backend.as_ref(),
-            entry_path,
+        let compiled = build::compile_bootstrapped_project(
+            backend,
+            bootstrap,
+            build_profile,
             &self.request.flags,
-            &self.request.build_config_inputs,
             &mut discovery_stops,
         )
         .unwrap_or_else(|never| match never {});
-        (result, discovery_stops)
+        DevBuildCompilation {
+            compiled,
+            discovery_stops,
+            watch_scope,
+        }
     }
 
     fn write_outputs(
@@ -222,28 +272,27 @@ fn finish_build_failure(
 }
 
 fn run_dev_build_worker(mut worker: Box<dyn DevBuildWorker>) -> BuildOutcome {
-    let (compiled, discovery_stops) = worker.build();
-    let outcome = build_once(worker.as_mut(), compiled, discovery_stops);
+    let compilation = worker.build();
+    let outcome = build_once(worker.as_mut(), compilation);
     drop(worker);
     outcome
 }
 
-fn build_once(
-    worker: &mut dyn DevBuildWorker,
-    compiled: CompilationResult<BuildResult>,
-    discovery_stops: DiagnosticDiscoveryStops,
-) -> BuildOutcome {
-    let fallback_output_root = worker.request().output_root.clone();
+fn build_once(worker: &mut dyn DevBuildWorker, compilation: DevBuildCompilation) -> BuildOutcome {
+    let DevBuildCompilation {
+        compiled,
+        discovery_stops,
+        mut watch_scope,
+    } = compilation;
     let build_result = match compiled {
         Err(errors) => {
-            return failed_build_outcome(Err(errors), discovery_stops, None, None);
+            return failed_build_outcome(Err(errors), discovery_stops, watch_scope);
         }
         Ok(CompilationOutcome::Diagnosed(reports)) => {
             return failed_build_outcome(
                 Ok(CompilationOutcome::Diagnosed(reports)),
                 discovery_stops,
-                None,
-                None,
+                watch_scope,
             );
         }
         Ok(CompilationOutcome::Success { value, .. }) => value,
@@ -256,8 +305,7 @@ fn build_once(
             return failed_build_outcome(
                 finish_build_failure(build_result, failure),
                 discovery_stops,
-                None,
-                None,
+                watch_scope,
             );
         }
     };
@@ -266,12 +314,12 @@ fn build_once(
         .directory_output_plan
         .as_ref()
         .map(|plan| canonical_output_dir(&plan.output_root))
-        .unwrap_or_else(|| canonical_output_dir(&fallback_output_root));
-    let watch_scope = watch::WatchScope::derive(
-        &build_result.config.entry_dir,
-        Some(&build_result.config),
-        &output_dir,
-    );
+        .unwrap_or_else(|| canonical_output_dir(&worker.request().output_root));
+    if let Some(scope) = &mut watch_scope {
+        // The writer can create a previously absent output root. Dispatch then uses the same
+        // physical spelling as serving, including a canonicalised parent alias.
+        scope.output_dir.clone_from(&output_dir);
+    }
 
     let html_site_config_result = {
         let mut diagnostic_strings =
@@ -285,8 +333,7 @@ fn build_once(
             return failed_build_outcome(
                 finish_build_failure(build_result, failure),
                 discovery_stops,
-                Some(watch_scope),
-                Some(output_dir),
+                watch_scope,
             );
         }
     };
@@ -299,8 +346,7 @@ fn build_once(
         return failed_build_outcome(
             finish_build_failure(build_result, PreparedFailure::Infrastructure(error.into())),
             discovery_stops,
-            Some(watch_scope),
-            Some(output_dir),
+            watch_scope,
         );
     };
 
@@ -313,17 +359,11 @@ fn build_once(
             return failed_build_outcome(
                 Ok(CompilationOutcome::Diagnosed(reports)),
                 discovery_stops,
-                Some(watch_scope),
-                Some(output_dir),
+                watch_scope,
             );
         }
         Err(errors) => {
-            return failed_build_outcome(
-                Err(errors),
-                discovery_stops,
-                Some(watch_scope),
-                Some(output_dir),
-            );
+            return failed_build_outcome(Err(errors), discovery_stops, watch_scope);
         }
     };
 
@@ -334,7 +374,7 @@ fn build_once(
             success_messages: warnings,
             output_warnings,
         },
-        watch_scope: Some(watch_scope),
+        watch_scope,
         output_dir: Some(output_dir),
         discovery_stops,
     }
@@ -405,13 +445,13 @@ pub(crate) fn run_single_build_cycle<E: DevBuildExecutor>(
                     }
                 }
                 Err(errors) => {
-                    failed_build_outcome(Err(errors), DiagnosticDiscoveryStops::NONE, None, None)
+                    failed_build_outcome(Err(errors), DiagnosticDiscoveryStops::NONE, None)
                 }
             };
             (outcome, Some(report_entry_file))
         }
         Err(errors) => (
-            failed_build_outcome(Err(errors), DiagnosticDiscoveryStops::NONE, None, None),
+            failed_build_outcome(Err(errors), DiagnosticDiscoveryStops::NONE, None),
             None,
         ),
     };
@@ -612,16 +652,15 @@ pub fn run_builds_until_stable<E: DevBuildExecutor>(
     executor: &E,
     entry_file: &Path,
     flags: &[Flag],
-    watch_session: &watch::WatchSession,
-) -> RebuildRunReport {
+    watch_session: &mut watch::WatchSession,
+) -> u64 {
     let mut build_count = 0usize;
-    let latest_watch_scope = loop {
+    loop {
         let build_start_revision = watch_session.current_revision();
 
         let report = run_single_build_cycle(state, executor, entry_file, flags);
 
         build_count += 1;
-        let report_watch_scope = report.watch_scope.clone();
 
         if report.build_ok {
             say!(
@@ -660,9 +699,14 @@ pub fn run_builds_until_stable<E: DevBuildExecutor>(
             );
         }
 
-        // Queue one immediate follow-up build when the watch revision advances during a build.
-        if watch_session.current_revision() == build_start_revision {
-            break report_watch_scope;
+        let changed_during_build = watch_session.current_revision() != build_start_revision;
+        let scope_changed = report
+            .watch_scope
+            .is_some_and(|scope| watch_session.adopt_scope(scope));
+        // A newly visible tree might have changed before the new watcher was installed.
+        // Reconcile under that watcher without waiting for another filesystem event.
+        if !scope_changed && !changed_during_build {
+            return build_start_revision;
         }
 
         if build_count >= MAX_CONSECUTIVE_REBUILDS {
@@ -672,12 +716,12 @@ pub fn run_builds_until_stable<E: DevBuildExecutor>(
                 Yellow " consecutive rebuilds without stabilising — pausing rebuild loop. ",
                 Yellow "This usually means the build is modifying watched source files."
             );
-            break report_watch_scope;
+            let consumed = watch_session.current_revision();
+            if scope_changed {
+                watch_session.queue_reconciliation();
+            }
+            return consumed;
         }
-    };
-
-    RebuildRunReport {
-        watch_scope: latest_watch_scope,
     }
 }
 
@@ -690,11 +734,11 @@ pub fn run_watch_build_loop<E: DevBuildExecutor>(
     poll_interval: Duration,
 ) {
     let mut watch_session = watch::WatchSession::start(initial_watch_scope, poll_interval);
-    let mut last_seen_revision = watch_session.current_revision();
+    let mut last_seen_revision = 0;
 
     loop {
-        let seen_revision = match watch_session.wait_for_stable_change(last_seen_revision) {
-            Ok(seen_revision) => seen_revision,
+        match watch_session.wait_for_stable_change(last_seen_revision) {
+            Ok(_) => {}
             Err(error) => {
                 say!(
                     Yellow "Dev server watch warning: failed while waiting for file changes: ",
@@ -702,21 +746,9 @@ pub fn run_watch_build_loop<E: DevBuildExecutor>(
                 );
                 return;
             }
-        };
-
-        let rebuild_report =
-            run_builds_until_stable(&state, &executor, &entry_file, &flags, &watch_session);
-
-        // Consume revisions observed during the run, including a capped run, so the next build
-        // waits for a fresh change rather than immediately restarting the same rebuild cycle.
-        last_seen_revision = watch_session.current_revision().max(seen_revision);
-
-        if let Some(next_watch_scope) = rebuild_report.watch_scope
-            && next_watch_scope != *watch_session.scope()
-        {
-            watch_session = watch::WatchSession::start(next_watch_scope, poll_interval);
-            last_seen_revision = watch_session.current_revision();
         }
+        last_seen_revision =
+            run_builds_until_stable(&state, &executor, &entry_file, &flags, &mut watch_session);
     }
 }
 
@@ -724,12 +756,11 @@ fn failed_build_outcome(
     failure: CompilationResult<()>,
     discovery_stops: DiagnosticDiscoveryStops,
     watch_scope: Option<watch::WatchScope>,
-    output_dir: Option<PathBuf>,
 ) -> BuildOutcome {
     BuildOutcome {
         kind: BuildOutcomeKind::Failure(failure),
         watch_scope,
-        output_dir,
+        output_dir: None,
         discovery_stops,
     }
 }

@@ -1,0 +1,11 @@
+@project name
+
+verify #|value String| -> Bool:
+    assert(value is "renderer", "selected package must own its project globals")
+    return true
+;
+
+config_ok #Bool = verify(name)
+
+$export
+ready #Bool = true

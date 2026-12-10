@@ -73,13 +73,17 @@ pub(super) fn resolve_provider_backed_import(
         provider_sources,
     } = request;
 
+    let logical_source_path =
+        provider_logical_source_path(source_owner, project_path_resolver, &canonical_source_path)
+            .map_err(SourceDiscoveryError::from)?;
     let cache_key = ExternalImportCacheKey {
-        canonical_source_path: canonical_source_path.clone(),
+        canonical_source_path,
+        logical_source_path,
         provider_kind: provider.kind(),
     };
 
-    // Use cached result when available. One provider result may be reused across boundaries, so
-    // an incoming compiler-shipped membership upgrades the cached record in place and later hits.
+    // Boundaries may share a provider result only when they give the file the same logical
+    // identity. An incoming shipped membership can then upgrade that result for later hits.
     let cached = match external_imports.cache.get_mut(&cache_key) {
         Some(cached) => {
             merge_runtime_asset_membership(cached, package_set_membership);
@@ -97,18 +101,10 @@ pub(super) fn resolve_provider_backed_import(
         return Ok(());
     }
 
-    // The provider request carries the portable logical spelling so stable package and asset
-    // identity never keys on this machine's checkout path.
-    let logical_source = project_path_resolver
-        .logical_path_for_canonical_file(&canonical_source_path)
-        .map_err(SourceDiscoveryError::from)?;
-    let logical_source_path = PortableResourcePath::from_relative_logical_path(&logical_source)
-        .map_err(SourceDiscoveryError::from)?;
-
     let provider_request = ExternalImportRequest {
         import_path: path_fork.render_portable(import_path, string_table, &mut Vec::new()),
-        logical_source_path,
-        canonical_source_path: canonical_source_path.clone(),
+        logical_source_path: cache_key.logical_source_path.clone(),
+        canonical_source_path: cache_key.canonical_source_path.clone(),
         source_span,
     };
 
@@ -143,6 +139,27 @@ pub(super) fn resolve_provider_backed_import(
     }
 
     Ok(())
+}
+
+pub(super) fn provider_logical_source_path(
+    owner: ExternalImportSourceOwner<'_>,
+    resolver: &ProjectPathResolver,
+    canonical_source: &Path,
+) -> Result<PortableResourcePath, InfrastructureFailure> {
+    let logical_source = resolver.logical_path_for_canonical_file(canonical_source)?;
+    let logical_source = match owner {
+        ExternalImportSourceOwner::RegisteredPackage(package)
+            if package.exact_build().is_some() =>
+        {
+            // Bindings and emitted assets both use this path. The indexed source tree cannot
+            // admit a real `_moth-packages` directory, and relocation cannot change the mount.
+            let mut namespaced = Path::new("_moth-packages").join(package.portable_mount_path());
+            namespaced.push(logical_source);
+            namespaced
+        }
+        _ => logical_source,
+    };
+    PortableResourcePath::from_relative_logical_path(&logical_source)
 }
 
 /// Resolve a single-file provider import target through the filesystem.

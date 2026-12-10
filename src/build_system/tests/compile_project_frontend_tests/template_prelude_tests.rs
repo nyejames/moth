@@ -299,6 +299,7 @@ fn check_only_template_input_binds_both_prelude_packages() {
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &crate::compiler_frontend::build_config::BuildConfigInputSet::new(),
         FrontendCompilationMode::Check,
     ));

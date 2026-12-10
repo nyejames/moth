@@ -7,6 +7,8 @@ use crate::build_system::BuildProfile;
 use crate::build_system::build::{
     DeferredResourceOutput, FileKind, OutputFile, Project, build_project,
 };
+#[cfg(unix)]
+use crate::build_system::build::{PublishedBuildOutput, publish_build_outputs};
 use crate::build_system::create_project_modules::resource_inputs::ResourceContentState;
 #[cfg(unix)]
 use crate::build_system::output::ValidatedOutputPlan;
@@ -21,7 +23,7 @@ use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::{
-    InvalidConfigCode, InvalidConfigView, decode_invalid_config,
+    InvalidConfigCode, InvalidConfigView, ProjectContextEscapeView, decode_invalid_config,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
@@ -30,7 +32,7 @@ use crate::compiler_frontend::compiler_messages::render::terse;
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticCategory, DiagnosticSeverity, InvalidConfigReason,
 };
-use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
+use crate::compiler_frontend::semantic_identity::{ExactPackageBuild, StablePackageIdentity};
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, FrozenIdentityHandle, LocalSpan, SourceDatabase, SourceSpan,
 };
@@ -1589,6 +1591,376 @@ fn build_project_preserves_frontend_signature_diagnostic_source_position() {
             "frontend diagnostic should retain its source path"
         );
     }
+}
+
+#[test]
+fn selected_package_facade_escape_retains_the_installed_source_excerpt() {
+    let directory = tempfile::tempdir().expect("project directory");
+    let root = directory
+        .path()
+        .canonicalize()
+        .expect("canonical project directory");
+    let installation = root.join("packages/renderer/2027.2-debug");
+    let module = installation.join("view");
+    fs::create_dir_all(&module).expect("renderer installation");
+    fs::write(
+        root.join("@config.moth"),
+        "@renderer::2027.2-debug as graphics\nproject #= (name = \"game\")\n",
+    )
+    .expect("app config");
+    fs::write(root.join("@entry.moth"), "[:app_source_only]\n").expect("app entry");
+    fs::write(
+        installation.join("@config.moth"),
+        "project #= (name = \"renderer\", version = \"2027.2-debug\")\n",
+    )
+    .expect("package config");
+    fs::write(
+        installation.join("@package.moth"),
+        "@view read_name\n$export\nshow || -> String:\n    return read_name()\n;\n",
+    )
+    .expect("package facade");
+    let declaration = "read_name || -> String:";
+    fs::write(
+        module.join("@mod.moth"),
+        format!("@project name\n$export\n{declaration}\n    return name\n;\n"),
+    )
+    .expect("package module");
+
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    let result = build_project(
+        &HtmlProjectBuilder::new(),
+        root.to_str().expect("UTF-8 test path"),
+        &[],
+        &BuildConfigInputSet::new(),
+        &mut discovery_stops,
+    )
+    .unwrap_or_else(|never| match never {});
+    let (report, diagnostic) = diagnosed_reports(&result)
+        .iter()
+        .find(|(_, view)| view.family_view::<ProjectContextEscapeView>().is_some())
+        .expect("selected package facade must not export executable project context");
+    let position = DiagnosticRenderContext::for_report(report)
+        .site_position(diagnostic.primary_site())
+        .expect("the package's retained source ID should resolve");
+    assert_eq!(position.host_path, Some(module.join("@mod.moth").as_path()));
+    assert_eq!(position.line, declaration);
+}
+
+#[test]
+fn exact_package_mounts_distinguish_names_builds_and_origins_without_nesting() {
+    let exact = |name: &str, build: &str| {
+        StablePackageIdentity::external_package(
+            name.to_owned(),
+            ExactPackageBuild::parse(build).expect("valid ObVer build"),
+        )
+        .portable_mount_path()
+    };
+    let name = "a".repeat(255);
+    // One complete version component is a prefix of the second build's version components.
+    let short_build = format!("2027.2-{}", "x".repeat(119));
+    let long_build = format!("{short_build}{}", "y".repeat(129));
+    assert_eq!(
+        exact(&name, &long_build),
+        exact(&name, &long_build.replacen("2027.2-", "2027.2.0-", 1)),
+        "mounts use the canonical ObVer version, including its label"
+    );
+    let mounts = [
+        exact(&name, &short_build),
+        exact(&name, &long_build),
+        exact(&name, &long_build.replace("2027.2", "2027.3")),
+        exact(&name, &long_build.replace('y', "z")),
+        exact(&name.replace('a', "b"), &long_build),
+        exact(&name.replacen('a', "A", 1), &long_build),
+        exact(&format!("{}ABC", "Ä".repeat(126)), &long_build),
+        exact(&format!("{}abc", "ä".repeat(126)), &long_build),
+        StablePackageIdentity::source_package(PackageOrigin::Dependency, &name)
+            .portable_mount_path(),
+        StablePackageIdentity::source_package(PackageOrigin::Builder, &name).portable_mount_path(),
+    ];
+    for (index, mount) in mounts.iter().enumerate() {
+        for other in &mounts[index + 1..] {
+            assert!(
+                !mount.starts_with(other) && !other.starts_with(mount),
+                "{mount:?} and {other:?} must have disjoint mount subtrees"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn exact_package_mount_writes_max_size_package_resource_and_js_asset() {
+    for name in ["a".repeat(255), format!("{}漢", "A".repeat(252))] {
+        assert_max_size_exact_package_outputs(name);
+    }
+}
+
+#[cfg(unix)]
+fn assert_max_size_exact_package_outputs(name: String) {
+    // Use a short fixture root so this tests package mounts rather than a long TMPDIR.
+    let directory = tempfile::tempdir_in("/tmp").expect("project directory");
+    let root = directory
+        .path()
+        .canonicalize()
+        .expect("canonical project root");
+    let output_name = format!("_{}", "o".repeat(64 - root.as_os_str().len() - 2));
+    // The final ObVer fragment would be a Windows device name without its mount framing.
+    let version = format!("2027.2-{}con", "x".repeat(245));
+    let installation = root.join("packages").join(&name).join(&version);
+    fs::create_dir_all(&installation).expect("max-component installation");
+    fs::write(
+        root.join("@config.moth"),
+        format!(
+            "@{name}::{version} as graphics\nproject #= (name = \"game\")\nhtml #= (dev_output = \"{output_name}\")\n"
+        ),
+    )
+    .expect("app config");
+    fs::write(
+        root.join("@entry.moth"),
+        "@graphics stylesheet, draw\n[:<link rel=\"stylesheet\" href=\"[stylesheet]\">]\nvalue = draw()\n~[: [value]]\n",
+    )
+    .expect("app entry");
+    fs::write(
+        installation.join("@config.moth"),
+        format!("project #= (name = \"{name}\", version = \"{version}\")\n"),
+    )
+    .expect("package config");
+    let stylesheet_name = format!("{}.css", "p".repeat(251));
+    let script_name = format!("{}.js", "s".repeat(252));
+    fs::write(
+        installation.join("@package.moth"),
+        format!(
+            "@{script_name} shade\n$export\nstylesheet #= @{stylesheet_name}\n$export\ndraw || -> I32:\n    return shade(4)\n;\n"
+        ),
+    )
+    .expect("package facade");
+    let stylesheet = b"main { color: red; }\n";
+    let script = b"/** @moth.sig shade |value I32| -> I32 */\nexport function shade(value) { return value + 3; }\n";
+    fs::write(installation.join(&stylesheet_name), stylesheet).expect("package stylesheet");
+    fs::write(installation.join(&script_name), script).expect("package JavaScript");
+
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    let build = successful_compilation_value(
+        build_project(
+            &HtmlProjectBuilder::new(),
+            root.to_str().expect("UTF-8 project directory"),
+            &[],
+            &BuildConfigInputSet::new(),
+            &mut discovery_stops,
+        )
+        .unwrap_or_else(|never| match never {}),
+    );
+    let publication = publish_build_outputs(build, |build| {
+        Ok(OutputPlan::Directory(
+            build
+                .directory_output_plan
+                .take()
+                .expect("directory build plan"),
+        ))
+    })
+    .expect("publication must not encounter infrastructure errors");
+    let outputs = match publication {
+        PublishedBuildOutput::Written { outputs, .. } => outputs,
+        PublishedBuildOutput::Failed { reports, .. }
+        | PublishedBuildOutput::FinalisationFailed { reports } => {
+            panic!("max-component package outputs should be written: {reports:?}")
+        }
+    };
+    assert_eq!(outputs.output_root, root.join(output_name));
+    let mount = StablePackageIdentity::external_package(
+        name,
+        ExactPackageBuild::parse(&version).expect("valid ObVer build"),
+    )
+    .portable_mount_path();
+    let stylesheet_path = Path::new("_moth/packages")
+        .join(&mount)
+        .join(stylesheet_name);
+    let script_path = Path::new("_moth/js/_moth-packages")
+        .join(&mount)
+        .join(script_name);
+    for (path, bytes) in [
+        (&stylesheet_path, &stylesheet[..]),
+        (&script_path, &script[..]),
+    ] {
+        let destination = outputs.output_root.join(path);
+        assert_eq!(fs::read(&destination).expect("emitted asset bytes"), bytes);
+        // Keep the macOS regression meaningful even when run on a host with a larger PATH_MAX.
+        assert!(destination.as_os_str().len() < 1024, "{destination:?}");
+    }
+
+    let html = fs::read_to_string(outputs.output_root.join("index.html")).expect("emitted HTML");
+    assert!(
+        html.contains(&format!(r#"href="./{}""#, stylesheet_path.display())),
+        "page should link the emitted package stylesheet"
+    );
+    let glue = outputs
+        .written_paths
+        .iter()
+        .find(|path| path.starts_with("_moth/js/glue"))
+        .expect("emitted JavaScript glue module");
+    assert!(
+        html.contains(&format!(r#"from "./{}""#, glue.display())),
+        "page should import the emitted glue"
+    );
+    let glue_source = fs::read_to_string(outputs.output_root.join(glue)).expect("emitted glue");
+    let script_from_glue = script_path
+        .strip_prefix("_moth/js")
+        .expect("JS output path");
+    assert!(
+        glue_source.contains(&format!(r#"from "../{}""#, script_from_glue.display())),
+        "glue should import the emitted package JavaScript"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn selected_package_resource_output_rejection_uses_the_package_source() {
+    assert_package_resource_diagnostic_source("draw || -> String", "draw()");
+    // The project graph owns this instantiation, but the invalid path is in its package donor.
+    assert_package_resource_diagnostic_source(
+        "draw type T |name T| -> String",
+        "draw(\"preview\")",
+    );
+}
+
+#[cfg(unix)]
+fn assert_package_resource_diagnostic_source(signature: &str, call: &str) {
+    let directory = tempfile::tempdir().expect("project directory");
+    let root = directory
+        .path()
+        .canonicalize()
+        .expect("canonical project directory");
+    let installation = root.join("packages/renderer/2027.2-debug");
+    fs::create_dir_all(&installation).expect("renderer installation");
+    fs::write(
+        root.join("@config.moth"),
+        "@renderer::2027.2-debug\nproject #= (name = \"game\")\n",
+    )
+    .expect("app config");
+    fs::write(
+        root.join("@entry.moth"),
+        format!("@renderer draw\nvalue = {call}\n~[: [value]]\n"),
+    )
+    .expect("app entry");
+    fs::write(
+        installation.join("@config.moth"),
+        "project #= (name = \"renderer\", version = \"2027.2-debug\")\n",
+    )
+    .expect("package config");
+    let facade = installation.join("@package.moth");
+    // Unlike `con.css`, this device name passes authored path lexing and reaches output planning.
+    let resource_line = "    return [: [@COM¹.css]]";
+    fs::write(
+        &facade,
+        format!("$export\n{signature}:\n{resource_line}\n;\n"),
+    )
+    .expect("package facade");
+    fs::write(installation.join("COM¹.css"), "main {}").expect("package CSS");
+
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    let result = build_project(
+        &HtmlProjectBuilder::new(),
+        root.to_str().expect("UTF-8 test path"),
+        &[],
+        &BuildConfigInputSet::new(),
+        &mut discovery_stops,
+    )
+    .unwrap_or_else(|never| match never {});
+    let reports = diagnosed_reports(&result);
+    assert_eq!(reports.counts().errors, 1);
+    assert_eq!(reports.counts().warnings, 0);
+    let (report, diagnostic) = reports.iter().next().expect("resource output diagnostic");
+    assert_eq!(diagnostic.descriptor().code, "MOTH-CONFIG-0001");
+    assert_eq!(
+        diagnostic
+            .family_view::<InvalidConfigView>()
+            .map(|facts| facts.reason),
+        Some(InvalidConfigCode::InvalidArtefactOutputPathInvalidPathComponent),
+    );
+    let position = DiagnosticRenderContext::for_report(report)
+        .site_position(diagnostic.primary_site())
+        .expect("resource diagnostic should retain its named source");
+    assert_eq!(position.host_path, Some(facade.as_path()));
+    assert_eq!(position.line, resource_line);
+}
+
+#[test]
+fn selected_package_cannot_shadow_its_private_project_provider() {
+    for claim in ["project.moth", "project/@mod.moth"] {
+        let directory = tempfile::tempdir().expect("project directory");
+        let root = directory.path();
+        let installation = root.join("packages/renderer/2027.2");
+        let claimant = installation.join(claim);
+        fs::create_dir_all(claimant.parent().expect("claim has a parent"))
+            .expect("renderer installation");
+        fs::write(claimant, "").expect("reserved source claim");
+        fs::write(
+            root.join("@config.moth"),
+            "@renderer::2027.2\nproject #= (name = \"game\")\n",
+        )
+        .expect("app config");
+        fs::write(root.join("@entry.moth"), "[: Entry]\n").expect("app entry");
+        fs::write(
+            installation.join("@config.moth"),
+            "project #= (name = \"renderer\", version = \"2027.2\")\n",
+        )
+        .expect("package config");
+        fs::write(installation.join("@package.moth"), "").expect("package facade");
+
+        let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+        let result = build_project(
+            &HtmlProjectBuilder::new(),
+            root.to_str().expect("UTF-8 test path"),
+            &[],
+            &BuildConfigInputSet::new(),
+            &mut discovery_stops,
+        )
+        .unwrap_or_else(|never| match never {});
+        assert_has_invalid_config_code(&result, InvalidConfigCode::ProjectGlobalsNameReserved);
+    }
+}
+
+#[test]
+fn selected_package_alias_collisions_follow_config_declaration_order() {
+    let directory = tempfile::tempdir().expect("project directory");
+    let root = directory.path();
+    let first_declaration = "@first::2027.2 as zeta";
+    fs::write(
+        root.join("@config.moth"),
+        format!("{first_declaration}\n@second::2027.2 as alpha\nproject #= (name = \"game\")\n"),
+    )
+    .expect("app config");
+    fs::write(root.join("@entry.moth"), "[: Entry]\n").expect("app entry");
+    for (package, alias) in [("first", "zeta"), ("second", "alpha")] {
+        fs::write(root.join(format!("{alias}.moth")), "").expect("local collision");
+        let installation = root.join("packages").join(package).join("2027.2");
+        fs::create_dir_all(&installation).expect("installation directory");
+        fs::write(
+            installation.join("@config.moth"),
+            format!("project #= (name = \"{package}\", version = \"2027.2\")\n"),
+        )
+        .expect("package config");
+        fs::write(installation.join("@package.moth"), "").expect("package facade");
+    }
+
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    let result = build_project(
+        &HtmlProjectBuilder::new(),
+        root.to_str().expect("UTF-8 test path"),
+        &[],
+        &BuildConfigInputSet::new(),
+        &mut discovery_stops,
+    )
+    .unwrap_or_else(|never| match never {});
+    let (report, diagnostic) = diagnosed_reports(&result)
+        .iter_severity(DiagnosticSeverity::Error)
+        .next()
+        .expect("selected root collision must be diagnosed");
+    assert_eq!(diagnostic.descriptor().code, "MOTH-IMPORT-0006");
+    let position = DiagnosticRenderContext::for_report(report)
+        .site_position(diagnostic.primary_site())
+        .expect("collision should point to the authored binding");
+    assert_eq!(position.line, first_declaration);
 }
 
 #[test]

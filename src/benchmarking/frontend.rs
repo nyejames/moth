@@ -649,11 +649,13 @@ fn run_frontend_benchmark_with_configured_warning_owner(
         mut frontend_surface,
         validated_directory_output_settings,
         mut project_source_builder,
+        selected_packages,
         build_config_inputs,
     } = match bootstrap_project_build(
         builder_selection.backend.as_ref(),
         valid_path,
         &requested_inputs,
+        None,
     ) {
         Ok(bootstrap) => bootstrap,
         Err(failure) => {
@@ -680,6 +682,7 @@ fn run_frontend_benchmark_with_configured_warning_owner(
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        selected_packages,
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     ) {

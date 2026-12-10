@@ -11475,6 +11475,48 @@ contract = "language.dependencies.source_and_external_package_acceptance"
 role = "primary"
 
 [[case]]
+id = "package_selection_exact_label_required"
+path = "package_selection_exact_label_required"
+tags = ["integration", "external-packages", "package-selection", "diagnostics"]
+contract = "project.packages.unlabelled_install_does_not_satisfy_labelled_request"
+role = "primary"
+
+[[case]]
+id = "package_selection_labelled_alias_build"
+path = "package_selection_labelled_alias_build"
+tags = ["integration", "external-packages", "package-selection"]
+contract = "project.packages.canonical_labelled_build_preserves_app_settings_and_exposes_aliased_facade"
+role = "primary"
+
+[[case]]
+id = "package_selection_empty_libraries_disabled"
+path = "package_selection_empty_libraries_disabled"
+tags = ["integration", "external-packages", "package-selection", "diagnostics"]
+contract = "project.packages.explicit_empty_libraries_disable_the_default"
+role = "primary"
+
+[[case]]
+id = "package_selection_installed_version_mismatch"
+path = "package_selection_installed_version_mismatch"
+tags = ["integration", "external-packages", "package-selection", "diagnostics"]
+contract = "project.packages.selected_version_metadata_must_match_qualified_request"
+role = "primary"
+
+[[case]]
+id = "package_selection_alias_replaces_canonical_root"
+path = "package_selection_alias_replaces_canonical_root"
+tags = ["integration", "external-packages", "package-selection", "diagnostics"]
+contract = "project.packages.config_alias_replaces_canonical_import_root"
+role = "primary"
+
+[[case]]
+id = "package_selection_private_versions"
+path = "package_selection_private_versions"
+tags = ["integration", "external-packages", "package-selection", "resources"]
+contract = "project.packages.transitive_labelled_builds_keep_private_graphs_and_distinct_resources"
+role = "primary"
+
+[[case]]
 id = "source_package_dependency_dotdot_rejected"
 path = "source_package_dependency_dotdot_rejected"
 tags = ["integration", "source-packages", "dependencies", "paths", "diagnostics"]

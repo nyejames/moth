@@ -41,8 +41,8 @@ use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::source::{
-    SourceCapacityError, SourceDatabase, SourceDatabaseBuilder, SourceDatabaseError, SourceId,
-    SourceKind, SourceSpan,
+    FrozenIdentityHandle, SourceCapacityError, SourceDatabase, SourceDatabaseBuilder,
+    SourceDatabaseError, SourceId, SourceKind, SourceSpan,
 };
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::identity::DependencyShellId;
@@ -86,6 +86,8 @@ use super::source_discovery::{
 };
 use super::source_loading::{SelectedSourceTextMap, SourceReadError, extract_source_code};
 use super::source_tree_index::{ProjectConfigSource, SourceTreeProjectContext};
+use crate::build_system::package_selection::SelectedSourcePackages;
+use crate::compiler_frontend::project_globals::ProjectGlobalsInterface;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 
 mod canonical;
@@ -370,6 +372,8 @@ pub(crate) use single_file::compile_single_file_frontend_with_inputs;
 pub(super) struct SourcePackageModuleInventory {
     dependency_prefix: String,
     package_identity: StablePackageIdentity,
+    selected_config: Option<Config>,
+    declared_package_dependencies: Vec<DeclaredPackageDependency>,
     root_module_id: ModuleId,
     path_resolver: ProjectPathResolver,
     source_files: SourceDatabaseBuilder,
@@ -381,6 +385,13 @@ pub(super) struct SourcePackageModuleInventory {
     canonical_source_facts: Vec<BuildConfigContractFact>,
     #[cfg(feature = "timers")]
     timing_boundary: crate::timing::TimingBoundaryId,
+}
+
+/// One config declaration, with a span owned by its declaring package inventory.
+struct DeclaredPackageDependency {
+    visible_root: String,
+    boundary_key: String,
+    span: SourceSpan,
 }
 
 /// Capture every prepared package's root facade while its source owner still exposes the slot.
@@ -416,6 +427,9 @@ fn package_root_facade_sites(
 /// consume any completed facade without changing the publication graph.
 struct SourcePackageCheckOnlyInventory {
     dependency_prefix: String,
+    selected_config: Option<Config>,
+    project_globals: Option<ProjectGlobalsInterface>,
+    direct_project_facts: Vec<BuildConfigContractFact>,
     path_resolver: ProjectPathResolver,
     source_files: SourceDatabaseBuilder,
     path_interner: PathInternerBuilder,
@@ -612,7 +626,7 @@ pub(super) fn premerge_failure_to_reports(
                 InfrastructureFailure::internal(
                     CompilerStage::ProjectBuildAssembly,
                     format!(
-                        "route collision {role} package @{} never finalized its report source",
+                        "{role} package @{} never finalized its report source",
                         request.dependency_prefix
                     ),
                 )
@@ -827,7 +841,7 @@ fn finish_package_donor(
         return Err(InfrastructureFailure::internal(
             CompilerStage::ProjectBuildAssembly,
             format!(
-                "route collision package @{} changed its stable identity before report finalization",
+                "package @{} changed its stable identity before diagnostic finalization",
                 request.dependency_prefix
             ),
         ));
@@ -971,7 +985,7 @@ fn finalize_remaining_source_package_inventories(
             InfrastructureFailure::internal(
                 CompilerStage::ProjectBuildAssembly,
                 format!(
-                    "route collision {role:?} package @{} was absent from the remaining inventory walk",
+                    "{role:?} report package @{} was absent from the remaining inventory walk",
                     request.dependency_prefix
                 ),
             ),
@@ -1257,9 +1271,8 @@ fn order_source_package_inventories(
         .iter()
         .map(|inventory| inventory.dependency_prefix.clone())
         .collect::<Vec<_>>();
-    // Only canonical source-package dependencies participate in package ordering. Check-only
-    // bindings are transient semantic inputs and must not add package graph edges or make a
-    // package appear cyclic; their jobs run after all canonical facades have published.
+    // Configuration declarations establish package ordering even when unused by canonical
+    // source. Only actual source use contributes link edges. Check-only bindings contribute neither.
     let mut dependency_prefixes = inventories
         .iter()
         .map(|inventory| {
@@ -1269,6 +1282,12 @@ fn order_source_package_inventories(
                 .iter()
                 .map(|dependency| dependency.dependency_prefix.clone())
                 .collect::<Vec<_>>();
+            dependencies.extend(
+                inventory
+                    .declared_package_dependencies
+                    .iter()
+                    .map(|declaration| declaration.boundary_key.clone()),
+            );
             dependencies.sort();
             dependencies.dedup();
             dependencies
@@ -1286,8 +1305,8 @@ fn order_source_package_inventories(
 
     let order = match order_packages_by_dependency(&package_prefixes, &dependency_prefixes) {
         Ok(order) => order,
-        Err(error) => {
-            let failure = BoundaryPremergeFailure::from(error);
+        Err(cycle) => {
+            let failure = package_cycle_failure(cycle, &inventories);
             return Err(finalize_remaining_source_package_inventories(
                 failure,
                 inventories,
@@ -1306,17 +1325,80 @@ fn order_source_package_inventories(
     Ok(ordered)
 }
 
+/// Render a witnessed edge with the source owner that authored it.
+fn package_cycle_failure(
+    cycle: PackageDependencyCycle,
+    inventories: &[SourcePackageModuleInventory],
+) -> BoundaryPremergeFailure {
+    let consumer = &inventories[cycle.consumer];
+    let provider = &inventories[cycle.provider];
+    let declaration = consumer
+        .declared_package_dependencies
+        .iter()
+        .find(|declaration| declaration.boundary_key == provider.dependency_prefix);
+    let (path_spelling, span) = declaration
+        .map_or((consumer.dependency_prefix.as_str(), None), |declaration| {
+            (declaration.visible_root.as_str(), Some(declaration.span))
+        });
+
+    let mut strings = StringTable::new();
+    let mut fork = PathInternerFork::empty();
+    let path = fork
+        .try_intern_portable_path(path_spelling, &mut strings)
+        .ok();
+    let mut diagnostic = match (path, span) {
+        (Some(path), span) => project_config::circular_dependency(path, span),
+        (None, Some(span)) => token_lexical::source_span_capacity(
+            0,
+            u32::MAX,
+            SourceSpanCapacityResource::LogicalPath,
+            Some(span),
+        ),
+        (None, None) => token_lexical::logical_path_capacity(),
+    };
+    if span.is_some() {
+        diagnostic = diagnostic.with_primary_frozen_identity_handle(
+            FrozenIdentityHandle::for_collision_domain(consumer.package_identity.clone()),
+        );
+    }
+    let failure = BoundaryPremergeFailure::from(PreparedFailure::capture_diagnosed(
+        DiagnosticBag::from(diagnostic),
+        strings,
+        None,
+        path.map(|_| Arc::new(fork.shared_table())),
+    ));
+    if span.is_none() {
+        return failure;
+    }
+    failure.with_package_donor_requests(PackageRouteDonorRequests {
+        primary: Some(PackageRouteDonorRequest {
+            dependency_prefix: consumer.dependency_prefix.clone(),
+            identity: consumer.package_identity.clone(),
+            // Bootstrap already retained the config snapshot in the consumer's database.
+            selected_site: None,
+        }),
+        related: None,
+    })
+}
+
+/// An actual consumer-to-provider edge on a stalled package cycle.
+#[derive(Debug)]
+pub(crate) struct PackageDependencyCycle {
+    pub(crate) consumer: usize,
+    pub(crate) provider: usize,
+}
+
 /// Order packages by their direct provider dependencies using one deterministic dense schedule.
 ///
 /// WHAT: builds the package dependency graph once over dense indices, then runs a Kahn schedule
 ///       whose ready set leaves a min-heap in lexicographic prefix order. The returned indices are
 ///       the package positions in dependency-first order.
 /// WHY: package readiness and publication need one deterministic order without rebuilding
-///      dependency sets per pass; cycles are user-authored config diagnostics.
+///      dependency sets per pass. The boundary owner turns any cycle edge into a diagnostic.
 pub(crate) fn order_packages_by_dependency(
     package_prefixes: &[String],
     dependency_prefixes: &[Vec<String>],
-) -> Result<Vec<usize>, PreparedFailure> {
+) -> Result<Vec<usize>, PackageDependencyCycle> {
     let package_count = package_prefixes.len();
     if dependency_prefixes.len() != package_count {
         crate::compiler_bug!(
@@ -1385,54 +1467,44 @@ pub(crate) fn order_packages_by_dependency(
     }
 
     if ordered.len() != package_count {
-        let blocked_index = package_on_dependency_cycle(&indegree, &consumer_lists);
-        let mut strings = StringTable::new();
-        let mut fork = PathInternerFork::empty();
-        let path = fork
-            .try_intern_portable_path(&package_prefixes[blocked_index], &mut strings)
-            .map_err(|_| {
-                let mut bag = DiagnosticBag::new();
-                bag.push(token_lexical::logical_path_capacity());
-                PreparedFailure::Diagnosed(PreparedDiagnosticBatch::capture_from_bag(
-                    bag,
-                    StringTable::new(),
-                    None,
-                    None,
-                ))
-            })?;
-        let mut bag = DiagnosticBag::new();
-        bag.push(project_config::circular_dependency(path, None));
-        return Err(PreparedFailure::capture_diagnosed(
-            bag,
-            strings,
-            None,
-            Some(std::sync::Arc::new(fork.shared_table())),
-        ));
+        return Err(package_dependency_cycle(&indegree, &consumer_lists));
     }
 
     Ok(ordered)
 }
 
-/// Names one package on a dependency cycle left unordered by the topological sweep.
-///
-/// WHAT: walks from the first blocked package through blocked providers until one repeats.
-/// WHY: the first blocked package may only depend on a cycle, so its index is not a witness.
-///      Every blocked package keeps a blocked provider, so the walk cannot stop early, and the
-///      repeated package is on the cycle.
-fn package_on_dependency_cycle(indegree: &[usize], consumer_lists: &[Vec<usize>]) -> usize {
+/// Find an edge on a dependency cycle left unordered by the topological sweep.
+fn package_dependency_cycle(
+    indegree: &[usize],
+    consumer_lists: &[Vec<usize>],
+) -> PackageDependencyCycle {
+    // Keep one deterministic blocked provider per blocked consumer. Following these edges
+    // eventually repeats a package; the edge entering it lies on the cycle, not on its tail.
     let blocked = |index: usize| indegree[index] > 0;
+    let mut blocked_providers = vec![None; indegree.len()];
+    for (provider, consumers) in consumer_lists.iter().enumerate() {
+        if blocked(provider) {
+            for &consumer in consumers {
+                if blocked(consumer) {
+                    blocked_providers[consumer].get_or_insert(provider);
+                }
+            }
+        }
+    }
     let mut visited = vec![false; indegree.len()];
-    let mut current = indegree
+    let mut consumer = indegree
         .iter()
         .position(|remaining| *remaining > 0)
         .expect("a package cycle leaves at least one blocked inventory");
-    while !visited[current] {
-        visited[current] = true;
-        current = (0..indegree.len())
-            .find(|&provider| blocked(provider) && consumer_lists[provider].contains(&current))
-            .expect("every blocked package has a blocked provider");
+    loop {
+        visited[consumer] = true;
+        let provider =
+            blocked_providers[consumer].expect("every blocked package has a blocked provider");
+        if visited[provider] {
+            return PackageDependencyCycle { consumer, provider };
+        }
+        consumer = provider;
     }
-    current
 }
 
 /// One registered package boundary whose facades are prepared and routes published.
@@ -1446,6 +1518,7 @@ fn package_on_dependency_cycle(indegree: &[usize], consumer_lists: &[Vec<usize>]
 struct SourcePackageBoundaryPreparation {
     dependency_prefix: String,
     package_identity: StablePackageIdentity,
+    selected_config: Option<Config>,
     root_module_id: ModuleId,
     path_resolver: ProjectPathResolver,
     source_files: SourceDatabaseBuilder,
@@ -1530,6 +1603,12 @@ fn prepare_source_package_boundaries(
             crate::timing::TimingBoundaryKind::SourcePackage,
             || format!("@{dependency_prefix}"),
         );
+        let (selected_config, mut package_sources) =
+            match namespace_set.take_package_config(&dependency_prefix) {
+                Some((config, sources)) => (Some(config), sources),
+                None => (None, SourceDatabaseBuilder::new(SourceDatabase::empty())),
+            };
+        let boundary_config = selected_config.as_ref().unwrap_or(config);
         let package_index = namespace_set
             .source_package_boundary(&dependency_prefix)
             .expect("a prefix snapshot names one registered package boundary");
@@ -1541,13 +1620,14 @@ fn prepare_source_package_boundaries(
                 .derive_compilation_root_table(),
         );
         let package_registration_index = package_index.source_registration_index();
-        let package_source_files = SourceDatabase::from_ordered_registration_index(
-            &package_registration_index,
-            package_path_resolver.entry_root(),
-            Some(&package_path_resolver),
-            string_table,
-        )?;
-        let mut package_sources = SourceDatabaseBuilder::new(package_source_files);
+        package_sources
+            .sources_mut()
+            .append_ordered_registration_index(
+                &package_registration_index,
+                package_path_resolver.entry_root(),
+                Some(&package_path_resolver),
+                string_table,
+            )?;
         let mut package_selected_source_texts = SelectedSourceTextMap::for_package_boundary(
             package_index.package_set_membership(),
             &dependency_prefix,
@@ -1565,7 +1645,7 @@ fn prepare_source_package_boundaries(
                 &package_graph,
                 package_source_files,
                 style_directives,
-                config.frontend_options().max_errors_per_module,
+                boundary_config.frontend_options().max_errors_per_module,
                 facade_route_prepass::FacadeDiagnosticOwner::BoundaryWalk,
                 &mut package_source_spans,
                 &mut package_selected_source_texts,
@@ -1661,6 +1741,7 @@ fn prepare_source_package_boundaries(
         preparations.push(SourcePackageBoundaryPreparation {
             dependency_prefix,
             package_identity,
+            selected_config,
             root_module_id,
             path_resolver: package_path_resolver,
             source_files: package_sources,
@@ -1680,7 +1761,7 @@ fn prepare_source_package_boundaries(
     // but report it from the prefix-ordered walk: an earlier boundary's discovery diagnostic and
     // a later boundary's prepass failure must retain their turns. A package set with no routes
     // skips the source map and every folded collision index.
-    let package_claim_collision = if namespace_set.publishes_package_routes() {
+    let package_claim_collision = if namespace_set.publishes_shared_package_routes() {
         let validation = {
             let package_sources = preparations
                 .iter()
@@ -2427,6 +2508,7 @@ pub(super) fn discover_source_package_inventories(
         let SourcePackageBoundaryPreparation {
             dependency_prefix,
             package_identity,
+            selected_config,
             root_module_id,
             path_resolver: package_path_resolver,
             source_files: mut package_sources,
@@ -2469,7 +2551,7 @@ pub(super) fn discover_source_package_inventories(
         );
         let package_waves_result =
             module_inventory::discover_all_modules_in_package_with_check_only(
-                config,
+                selected_config.as_ref().unwrap_or(config),
                 &package_path_resolver,
                 package_source_files,
                 &mut package_source_spans,
@@ -2529,9 +2611,19 @@ pub(super) fn discover_source_package_inventories(
             package_waves.waves(),
             string_table,
         );
+        let declared_package_dependencies = namespace_set
+            .declared_package_dependencies(&dependency_prefix)
+            .map(|(root, binding)| DeclaredPackageDependency {
+                visible_root: root.to_owned(),
+                boundary_key: binding.boundary_key.clone(),
+                span: binding.span,
+            })
+            .collect();
         inventories.push(SourcePackageModuleInventory {
             dependency_prefix,
             package_identity,
+            selected_config,
+            declared_package_dependencies,
             root_module_id,
             path_resolver: package_path_resolver,
             source_files: package_sources,
@@ -2692,6 +2784,7 @@ pub(super) fn compile_source_package_inventories(
         }
         let SourcePackageModuleInventory {
             package_identity,
+            selected_config,
             root_module_id,
             path_resolver,
             mut source_files,
@@ -2706,6 +2799,7 @@ pub(super) fn compile_source_package_inventories(
         } = inventory;
         let (module_waves, provider_bindings, source_package_dependencies, check_only_jobs) =
             schedule.into_parts();
+        let boundary_config = selected_config.as_ref().unwrap_or(config);
         if let Some(warning_sink) = warning_sink.as_deref_mut() {
             warning_sink.set_source_package_identity(
                 SuccessfulWarningBoundary::SourcePackage(package_index),
@@ -2714,11 +2808,25 @@ pub(super) fn compile_source_package_inventories(
         }
         let result: Result<_, PreparedFailure> = (|| {
             let package_inputs = BuildConfigInputSet::new();
-            let package_fallback_span = None;
+            let (direct_project_facts, project_globals, package_fallback_span) =
+                match &selected_config {
+                    Some(config) => {
+                        let fields =
+                            config_boundary::effective_project_fields(config, string_table)?;
+                        let facts = config_boundary::input_contract_facts(&fields);
+                        let globals = config_boundary::build_project_globals_interface(
+                            config,
+                            Some(&package_identity),
+                            &fields,
+                        )?;
+                        (facts, globals, config.setting_span("project"))
+                    }
+                    None => (Vec::new(), None, None),
+                };
             let build_config_values = config_boundary::resolve_boundary_build_config(
                 &source_facts,
                 &[],
-                &[],
+                &direct_project_facts,
                 &package_inputs,
                 &config_globals,
                 package_fallback_span,
@@ -2735,7 +2843,7 @@ pub(super) fn compile_source_package_inventories(
             let (boundary, package_transient_batches) =
                 canonical::compile_module_waves_in_premerge_lane(
                     canonical::BoundaryCompilationContext::new(
-                        config,
+                        boundary_config,
                         &path_resolver,
                         Arc::clone(source_files.sources()),
                         style_directives,
@@ -2747,8 +2855,8 @@ pub(super) fn compile_source_package_inventories(
                         source_facts.clone(),
                         BuildConfigInputSet::new(),
                         config_globals.clone(),
-                        Vec::new(),
-                        None,
+                        direct_project_facts.clone(),
+                        project_globals.as_ref(),
                     ),
                     graph,
                     module_waves,
@@ -2784,9 +2892,14 @@ pub(super) fn compile_source_package_inventories(
                 completed_source_packages.preflight(&package, &dependency_prefixes)?;
             completed_source_packages.reserve_commit(&publication);
             completed_source_packages.commit(publication, package);
-            Ok((deferred_build_config_values, package_transient_batches))
+            Ok((
+                deferred_build_config_values,
+                package_transient_batches,
+                direct_project_facts,
+                project_globals,
+            ))
         })();
-        let (build_config_values, batches) = match result {
+        let (build_config_values, batches, direct_project_facts, project_globals) = match result {
             Ok(value) => value,
             Err(failure) => {
                 source_files.sources_mut().adopt_path_builder(path_interner);
@@ -2795,6 +2908,9 @@ pub(super) fn compile_source_package_inventories(
         };
         check_only_inventories.push(SourcePackageCheckOnlyInventory {
             dependency_prefix,
+            selected_config,
+            project_globals,
+            direct_project_facts,
             path_resolver,
             source_files,
             check_only_jobs,
@@ -2811,6 +2927,9 @@ pub(super) fn compile_source_package_inventories(
     for inventory in check_only_inventories {
         let SourcePackageCheckOnlyInventory {
             dependency_prefix,
+            selected_config,
+            project_globals,
+            direct_project_facts,
             mut source_files,
             path_resolver,
             check_only_jobs,
@@ -2843,7 +2962,7 @@ pub(super) fn compile_source_package_inventories(
             };
             let check_only_batches = deferred_check_only::compile_check_only_jobs_after_canonical(
                 canonical::BoundaryCompilationContext::new(
-                    config,
+                    selected_config.as_ref().unwrap_or(config),
                     &path_resolver,
                     Arc::clone(source_files.sources()),
                     style_directives,
@@ -2855,8 +2974,8 @@ pub(super) fn compile_source_package_inventories(
                     canonical_source_facts,
                     BuildConfigInputSet::new(),
                     config_globals.clone(),
-                    Vec::new(),
-                    None,
+                    direct_project_facts,
+                    project_globals.as_ref(),
                 ),
                 &package.boundary.modules,
                 &package.boundary.generated,
@@ -2933,6 +3052,7 @@ pub(crate) fn compile_directory_frontend(
     warning_owner: &mut BoundaryAccumulator,
     project_source_files: &mut Option<Arc<SourceDatabase>>,
     project_source_builder: &mut Option<SourceDatabaseBuilder>,
+    selected_packages: SelectedSourcePackages,
     build_config_inputs: &BuildConfigInputSet,
     mode: FrontendCompilationMode,
 ) -> CompilationResult<ProjectFrontendCompilation> {
@@ -2947,6 +3067,7 @@ pub(crate) fn compile_directory_frontend(
             &mut warning_sink,
             project_source_files,
             project_source_builder,
+            selected_packages,
             build_config_inputs,
             mode,
         )
@@ -2989,6 +3110,7 @@ pub(super) fn compile_directory_frontend_in_premerge_lane(
     warning_sink: &mut SuccessfulWarningSink<'_>,
     project_source_files: &mut Option<Arc<SourceDatabase>>,
     project_source_builder: &mut Option<SourceDatabaseBuilder>,
+    selected_packages: SelectedSourcePackages,
     build_config_inputs: &BuildConfigInputSet,
     mode: FrontendCompilationMode,
 ) -> Result<ProjectFrontendCompilation, BoundaryPremergeFailure> {
@@ -3020,6 +3142,7 @@ pub(super) fn compile_directory_frontend_in_premerge_lane(
             validated_output_settings,
             config_source: project_config_source,
         },
+        selected_packages,
         &builder_surface.source_packages,
         &builder_surface.source_file_kinds,
         &builder_surface.external_import_providers,
@@ -3402,8 +3525,11 @@ pub(super) fn compile_directory_frontend_in_premerge_lane(
             );
             return Err(BoundaryPremergeFailure::project(vec![failure]));
         }
-        let project_globals =
-            config_boundary::build_project_globals_interface(config, &effective_project_fields)?;
+        let project_globals = config_boundary::build_project_globals_interface(
+            config,
+            None,
+            &effective_project_fields,
+        )?;
         let external_packages = Arc::new(builder_surface.binding_packages.clone());
         #[cfg(feature = "timers")]
         timing_guard_stage0_directory_inventory.finish();

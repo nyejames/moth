@@ -1161,7 +1161,7 @@ fn append_materialisation_module_origin(
         ModuleRootRole::SyntheticProjectContext => "synthetic_project_context",
     };
     push_component(package_origin)?;
-    push_component(origin.package().name())?;
+    push_component(&origin.package().source_package_key())?;
     push_component(root_role)?;
     for component in origin.logical_module_path().split('/') {
         if !component.is_empty() {

@@ -139,6 +139,7 @@ pub(crate) fn prepare_moth_template_file(
         token_stats,
         file_role: FileRole::Normal,
         file_dependency_clauses: Vec::new(),
+        external_package_declarations: Vec::new(),
         structural_file_references,
         qualified_references,
         dependency_selections: Vec::new(),

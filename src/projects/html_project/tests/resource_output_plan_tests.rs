@@ -27,13 +27,13 @@ use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableProviderResourceOwnerId,
 };
 use crate::compiler_frontend::semantic_identity::{
-    ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
+    ExactPackageBuild, ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, LocalSpan, SourceDatabase, SourceDatabaseBuilder, SourceId, SourceSpan,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1147,6 +1147,45 @@ fn project_local_origin_preserves_entry_root_relative_path() {
         plan.records[0].output_path,
         PathBuf::from("docs/getting-started/assets/logo.svg")
     );
+}
+
+#[test]
+fn identical_resource_paths_from_distinct_package_builds_get_distinct_outputs() {
+    let mut string_table = StringTable::new();
+    let mut plan = HtmlResourceOutputPlan::new("app");
+    let context = ResourceUrlContext::page_document(Path::new("index.html")).unwrap();
+    let mut outputs = HashSet::new();
+
+    let long_label = format!("2027.2-{}", "a".repeat(120));
+    for build in ["2027.2", "2027.2-debug", "2027.3", &long_label] {
+        let package = StablePackageIdentity::external_package(
+            "renderer".to_owned(),
+            ExactPackageBuild::parse(build).unwrap(),
+        );
+        let origin = module_resource_origin_with_identity(
+            package,
+            "widgets",
+            ModuleRootRole::Support,
+            "assets/logo.svg",
+        );
+        plan.plan_origin(
+            origin.clone(),
+            None,
+            context.clone(),
+            &mut DiagnosticStringBuilder::new(&mut string_table),
+            ResourceUseKind::Executable,
+        )
+        .expect("same-path resources from independent builds must not collide");
+        let output = &plan.record_for_origin(&origin).unwrap().output_path;
+        assert!(output.starts_with("_moth/packages"));
+        assert!(
+            output
+                .components()
+                .all(|component| component.as_os_str().len() <= 255)
+        );
+        assert!(output.ends_with("widgets/assets/logo.svg"));
+        assert!(outputs.insert(output.clone()), "{build} reused {output:?}");
+    }
 }
 
 #[test]

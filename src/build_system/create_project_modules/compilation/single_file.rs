@@ -332,6 +332,7 @@ fn compile_single_file_frontend_with_target(
     // from indexed facts and no separate package-root or package-tree scan remains.
     let source_package_indexes = build_source_package_boundary_indexes(
         &builder_surface.source_packages,
+        None,
         &builder_surface.source_file_kinds,
         &builder_surface.external_import_providers,
         string_table,
@@ -642,8 +643,11 @@ fn compile_single_file_frontend_with_target(
         let effective_project_fields =
             config_boundary::effective_project_fields(config, string_table)?;
         let direct_project_facts = config_boundary::input_contract_facts(&effective_project_fields);
-        let project_globals =
-            config_boundary::build_project_globals_interface(config, &effective_project_fields)?;
+        let project_globals = config_boundary::build_project_globals_interface(
+            config,
+            None,
+            &effective_project_fields,
+        )?;
         let fallback_span = None;
         let build_config_values = config_boundary::resolve_boundary_build_config(
             &source_facts,

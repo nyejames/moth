@@ -1,11 +1,10 @@
 //! Tests for dev-server watch scope derivation and change detection helpers.
 
 use super::{
-    FileFingerprint, WatchScope, WatchSession, WatchTarget, collect_fingerprints, detect_changes,
-    fingerprint_from_modified, fingerprint_timestamp_error, should_ignore_path,
+    FileFingerprint, WatchScope, WatchSession, WatchSnapshot, WatchTarget, collect_fingerprints,
+    detect_changes, fingerprint_from_modified, fingerprint_timestamp_error, should_ignore_path,
 };
 use crate::projects::settings::{CONFIG_FILE_NAME, Config};
-use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,26 +12,26 @@ use std::time::{Duration, SystemTime};
 
 #[test]
 fn detects_added_and_removed_files() {
-    let mut previous = HashMap::new();
-    let mut current = HashMap::new();
+    let mut previous = WatchSnapshot::default();
+    let mut current = WatchSnapshot::default();
     let path_a = PathBuf::from("a.moth");
     let path_b = PathBuf::from("b.moth");
 
-    previous.insert(
+    previous.files.insert(
         path_a.clone(),
         FileFingerprint {
             modified: SystemTime::UNIX_EPOCH,
             len: 10,
         },
     );
-    current.insert(
+    current.files.insert(
         path_a,
         FileFingerprint {
             modified: SystemTime::UNIX_EPOCH,
             len: 10,
         },
     );
-    current.insert(
+    current.files.insert(
         path_b,
         FileFingerprint {
             modified: SystemTime::UNIX_EPOCH,
@@ -46,17 +45,17 @@ fn detects_added_and_removed_files() {
 #[test]
 fn detects_modified_file_fingerprints() {
     let path = PathBuf::from("test.moth");
-    let mut previous = HashMap::new();
-    let mut current = HashMap::new();
+    let mut previous = WatchSnapshot::default();
+    let mut current = WatchSnapshot::default();
 
-    previous.insert(
+    previous.files.insert(
         path.clone(),
         FileFingerprint {
             modified: SystemTime::UNIX_EPOCH,
             len: 5,
         },
     );
-    current.insert(
+    current.files.insert(
         path,
         FileFingerprint {
             modified: SystemTime::UNIX_EPOCH + Duration::from_secs(1),
@@ -88,7 +87,9 @@ fn hidden_directories_are_unwatched_but_underscore_files_stay_watched() {
         "a hidden directory stays excluded from notifications"
     );
 
-    let fingerprints = collect_fingerprints(&scope).expect("scanner should complete");
+    let fingerprints = collect_fingerprints(&scope)
+        .expect("scanner should complete")
+        .files;
     assert!(
         fingerprints.contains_key(&root.join("_helper.moth")),
         "polling must fingerprint underscore-prefixed files"
@@ -141,6 +142,278 @@ fn directory_scope_watches_selected_root_except_outputs() {
 }
 
 #[test]
+fn package_library_changes_do_not_dispatch_in_notify_or_polling() {
+    use crate::build_system::package_libraries::validate_package_libraries;
+    use crate::compiler_frontend::symbols::string_interning::StringTable;
+
+    let temp = tempfile::tempdir().expect("should create a project directory");
+    let root = temp
+        .path()
+        .canonicalize()
+        .expect("should canonicalize root");
+    let library = root.join("vendor/installed");
+    fs::create_dir_all(&library).expect("should create a library");
+    let package_source = library.join("package.moth");
+    fs::write(&package_source, "package source").expect("should write package source");
+    let visible_source = root.join("ordinary.moth");
+    fs::write(&visible_source, "ordinary source").expect("should write ordinary source");
+    let mut config = Config::new(root.clone());
+    config.validated_package_libraries = validate_package_libraries(
+        &root,
+        Some(&[
+            "vendor/installed".to_owned(),
+            "vendor/pending/library".to_owned(),
+        ]),
+        None,
+        None,
+        &mut StringTable::new(),
+    )
+    .expect("package library roots should validate");
+    let scope = WatchScope::derive(&root, Some(&config), &root.join("_dev"));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        symlink("vendor", root.join("parent_alias")).expect("should alias the library's parent");
+        symlink("vendor/installed", root.join("alias")).expect("should alias the library root");
+        let aliased_source = root.join("alias/package.moth");
+        assert!(!scope.watches_path(&aliased_source));
+        assert!(!scope.watches_path(&root.join("parent_alias/pending/library/future.moth")));
+
+        let mut aliased_scope = scope.clone();
+        aliased_scope.push_target(WatchTarget {
+            watch_path: aliased_source.clone(),
+            interest_path: Some(aliased_source.clone()),
+            recursive: false,
+        });
+        let aliased_fingerprints = collect_fingerprints(&aliased_scope)
+            .expect("exact target scan should complete")
+            .files;
+        assert!(!aliased_fingerprints.contains_key(&aliased_source));
+    }
+
+    assert!(!scope.watches_path(&package_source));
+    assert!(scope.watches_path(&visible_source));
+    let before = collect_fingerprints(&scope).expect("initial scan should complete");
+    assert!(before.files.contains_key(&visible_source));
+    assert!(!before.files.contains_key(&package_source));
+    fs::remove_dir_all(&library).expect("should remove package installation");
+    let after = collect_fingerprints(&scope).expect("post-removal scan should complete");
+    assert!(!scope.watches_path(&library));
+    #[cfg(unix)]
+    {
+        assert!(!scope.watches_path(&root.join("alias")));
+        assert!(!scope.watches_path(&root.join("alias/package.moth")));
+        assert!(!scope.watches_path(&root.join("parent_alias/installed/package.moth")));
+    }
+    assert!(!detect_changes(&before, &after));
+
+    fs::write(&visible_source, "ordinary source with a longer edit").expect("should edit source");
+    let ordinary_edit = collect_fingerprints(&scope).expect("ordinary edit scan should complete");
+    assert!(detect_changes(&after, &ordinary_edit));
+}
+
+#[cfg(unix)]
+#[test]
+fn late_library_symlink_does_not_exclude_its_new_target() {
+    use crate::build_system::package_libraries::validate_package_libraries;
+    use crate::compiler_frontend::symbols::string_interning::StringTable;
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("project root");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let source = root.join("src/@entry.moth");
+    fs::create_dir(root.join("src")).expect("ordinary source directory");
+    fs::write(&source, "[: initial]").expect("ordinary source");
+    let mut config = Config::new(root.clone());
+    config.validated_package_libraries = validate_package_libraries(
+        &root,
+        Some(&["vendor".to_owned()]),
+        None,
+        None,
+        &mut StringTable::new(),
+    )
+    .expect("missing library validates");
+    let scope = WatchScope::derive(&root, Some(&config), &root.join("_dev"));
+    let before = collect_fingerprints(&scope).expect("ordinary source baseline");
+
+    let actual = root.join("Vendor");
+    symlink("src", &actual).expect("introduce an alias after validation");
+    let aliases_configured_library = root.join("vendor").symlink_metadata().is_ok();
+    assert_eq!(scope.watches_path(&actual), !aliases_configured_library);
+    assert_eq!(
+        scope.watches_path(&actual.join("@entry.moth")),
+        !aliases_configured_library
+    );
+    assert!(scope.watches_path(&source));
+    let aliased = collect_fingerprints(&scope).expect("scan after alias appears");
+    assert!(!detect_changes(&before, &aliased));
+    fs::write(&source, "[: edited ordinary source]").expect("edit the ordinary source");
+    let edited = collect_fingerprints(&scope).expect("scan after ordinary edit");
+    assert!(detect_changes(&aliased, &edited));
+}
+
+#[test]
+fn spelling_present_at_registration_is_excluded_after_removal() {
+    use crate::build_system::package_libraries::validate_package_libraries;
+    use crate::compiler_frontend::symbols::string_interning::StringTable;
+
+    let temp = tempfile::tempdir().expect("project root");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let mut config = Config::new(root.clone());
+    config.validated_package_libraries = validate_package_libraries(
+        &root,
+        Some(&["vendor".to_owned()]),
+        None,
+        None,
+        &mut StringTable::new(),
+    )
+    .expect("missing library validates");
+    let scope = WatchScope::derive(&root, Some(&config), &root.join("_dev"));
+    let actual = root.join("Vendor");
+    fs::create_dir(&actual).expect("install before registration");
+    let aliases_configured_library = root.join("vendor").is_dir();
+    scope.remember_present_library_spellings();
+    fs::remove_dir(&actual).expect("first notified event is removal");
+    assert_eq!(scope.watches_path(&actual), !aliases_configured_library);
+}
+
+#[cfg(unix)]
+#[test]
+fn config_alias_to_library_directory_does_not_watch_its_installations() {
+    use crate::build_system::package_libraries::validate_package_libraries;
+    use crate::compiler_frontend::symbols::string_interning::StringTable;
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("project root");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let library = root.join("packages");
+    fs::create_dir(&library).expect("library");
+    symlink("packages", root.join(CONFIG_FILE_NAME)).expect("config alias to directory");
+    let mut config = Config::new(root.clone());
+    config.validated_package_libraries =
+        validate_package_libraries(&root, None, None, None, &mut StringTable::new())
+            .expect("default library validates");
+    let scope = WatchScope::derive(&root, Some(&config), &root.join("_dev"));
+    let before = collect_fingerprints(&scope).expect("initial polling scan");
+    fs::create_dir(library.join("renderer")).expect("start installation in library");
+    assert!(!scope.watches_path(&library));
+    let after = collect_fingerprints(&scope).expect("polling after installation");
+    assert!(!detect_changes(&before, &after));
+}
+
+#[test]
+fn config_named_directory_keeps_ordinary_children_watchable() {
+    let temp = tempfile::tempdir().expect("project root");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let directory = root.join(CONFIG_FILE_NAME);
+    fs::create_dir(&directory).expect("ordinary directory with config basename");
+    let source = directory.join("@entry.moth");
+    fs::write(&source, "[: initial]").expect("ordinary source");
+    let scope = WatchScope::derive(&root, None, &root.join("_dev"));
+    let before = collect_fingerprints(&scope).expect("initial directory scan");
+    assert!(scope.watches_path(&source));
+    fs::write(&source, "[: edited ordinary source]").expect("edit the ordinary source");
+    let edited = collect_fingerprints(&scope).expect("scan after ordinary edit");
+    assert!(detect_changes(&before, &edited));
+}
+
+#[cfg(unix)]
+#[test]
+fn escaped_config_alias_watches_only_the_authored_entry() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("project parent");
+    let parent = temp.path().canonicalize().expect("canonical parent");
+    let root = parent.join("project");
+    fs::create_dir(&root).expect("project root");
+    let target = parent.join("unrelated.moth");
+    fs::write(&target, "").expect("external target");
+    let config = root.join(CONFIG_FILE_NAME);
+    symlink(&target, &config).expect("config alias outside the project");
+    let scope = WatchScope::derive(&root, None, &root.join("_dev"));
+
+    assert!(scope.watches_path(&config));
+    assert!(!scope.watches_path(&target));
+    let before = collect_fingerprints(&scope).expect("authored config baseline");
+    fs::write(&target, "external target changed").expect("edit the external target");
+    let after = collect_fingerprints(&scope).expect("scan after external edit");
+    assert!(!detect_changes(&before, &after));
+}
+
+#[cfg(unix)]
+#[test]
+fn config_retarget_through_excluded_library_changes_both_watch_backends() {
+    use crate::build_system::package_libraries::validate_package_libraries;
+    use crate::compiler_frontend::symbols::string_interning::StringTable;
+    use notify::event::{ModifyKind, RenameMode};
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("project root");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let package = root.join("packages");
+    fs::create_dir(&package).expect("default library");
+    fs::create_dir(root.join("directory")).expect("non-file config target");
+    for settings in ["first.moth", "second.moth"] {
+        fs::write(root.join(settings), "project #= (name = \"game\")\n").expect("visible source");
+    }
+    symlink("packages/active", root.join(CONFIG_FILE_NAME)).expect("authored config alias");
+    let active = package.join("active");
+    symlink("../first.moth", &active).expect("initial intermediate link");
+    let mut config = Config::new(root.clone());
+    config.validated_package_libraries =
+        validate_package_libraries(&root, None, None, None, &mut StringTable::new())
+            .expect("default library validates");
+    let scope = WatchScope::derive(&root, Some(&config), &root.join("_dev"));
+    let mut known = scope.config_fingerprint().expect("initial notify snapshot");
+    let mut previous = collect_fingerprints(&scope).expect("initial polling snapshot");
+    let unrelated = package.join("unrelated");
+    symlink("../first.moth", &unrelated).expect("unrelated alias to current config target");
+    let event = notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::Any))
+        .add_path(unrelated);
+    assert!(!scope.watches_event(&event, &mut known));
+
+    for target in ["../second.moth", "../directory"] {
+        let replacement = package.join("next");
+        symlink(target, &replacement).expect("stage intermediate link");
+        fs::rename(replacement, &active).expect("replace only the excluded intermediate link");
+        let event = notify::Event::new(notify::EventKind::Modify(ModifyKind::Name(RenameMode::To)))
+            .add_path(active.clone());
+        assert!(scope.watches_event(&event, &mut known), "{target}");
+        let current = collect_fingerprints(&scope).expect("poll after config retarget");
+        assert!(detect_changes(&previous, &current), "{target}");
+        previous = current;
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn differently_cased_config_alias_does_not_watch_a_library_file() {
+    use crate::build_system::package_libraries::validate_package_libraries;
+    use crate::compiler_frontend::symbols::string_interning::StringTable;
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("project root");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    fs::create_dir(root.join("packages")).expect("default library");
+    let settings = root.join("packages/settings.moth");
+    fs::write(&settings, "").expect("excluded config target");
+    symlink("packages/settings.moth", root.join("@Config.moth"))
+        .expect("differently spelled alias");
+    let mut config = Config::new(root.clone());
+    config.validated_package_libraries =
+        validate_package_libraries(&root, None, None, None, &mut StringTable::new())
+            .expect("default library validates");
+    let scope = WatchScope::derive(&root, Some(&config), &root.join("_dev"));
+    let before = collect_fingerprints(&scope).expect("initial polling snapshot");
+    fs::write(&settings, "edited library settings").expect("edit excluded config target");
+    assert!(!scope.watches_path(&settings));
+    let after = collect_fingerprints(&scope).expect("poll after library edit");
+    assert!(!detect_changes(&before, &after));
+}
+
+#[test]
 fn directory_scope_without_config_watches_entry_directory() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();
@@ -172,6 +445,9 @@ fn scanner_only_scans_declared_watch_targets() {
 
     let scope = WatchScope {
         output_dir: output_dir.clone(),
+        package_libraries: Vec::new(),
+        config_entry: None,
+        observed_library_spellings: Default::default(),
         targets: vec![WatchTarget {
             watch_path: src_dir.clone(),
             interest_path: None,
@@ -179,7 +455,9 @@ fn scanner_only_scans_declared_watch_targets() {
         }],
     };
 
-    let fingerprints = collect_fingerprints(&scope).expect("scanner should complete");
+    let fingerprints = collect_fingerprints(&scope)
+        .expect("scanner should complete")
+        .files;
     assert!(fingerprints.keys().all(|path| path.starts_with(&src_dir)));
     assert!(fingerprints.keys().any(|path| path.ends_with("main.moth")));
     assert!(
@@ -194,6 +472,9 @@ fn scanner_only_scans_declared_watch_targets() {
 fn manual_watch_session_coalesces_bursty_changes() {
     let scope = WatchScope {
         output_dir: PathBuf::from("dev"),
+        package_libraries: Vec::new(),
+        config_entry: None,
+        observed_library_spellings: Default::default(),
         targets: vec![WatchTarget {
             watch_path: PathBuf::from("src"),
             interest_path: None,
@@ -243,6 +524,9 @@ fn exact_file_target_collects_single_fingerprint() {
 
     let scope = WatchScope {
         output_dir: output_dir.clone(),
+        package_libraries: Vec::new(),
+        config_entry: None,
+        observed_library_spellings: Default::default(),
         targets: vec![WatchTarget {
             watch_path: source_file.clone(),
             interest_path: Some(source_file.clone()),
@@ -250,7 +534,9 @@ fn exact_file_target_collects_single_fingerprint() {
         }],
     };
 
-    let fingerprints = collect_fingerprints(&scope).expect("exact-file scan should complete");
+    let fingerprints = collect_fingerprints(&scope)
+        .expect("exact-file scan should complete")
+        .files;
     assert_eq!(
         fingerprints.len(),
         1,
@@ -275,6 +561,9 @@ fn recursive_directory_target_collects_nested_files() {
 
     let scope = WatchScope {
         output_dir: output_dir.clone(),
+        package_libraries: Vec::new(),
+        config_entry: None,
+        observed_library_spellings: Default::default(),
         targets: vec![WatchTarget {
             watch_path: src_dir.clone(),
             interest_path: None,
@@ -282,7 +571,9 @@ fn recursive_directory_target_collects_nested_files() {
         }],
     };
 
-    let fingerprints = collect_fingerprints(&scope).expect("recursive scan should complete");
+    let fingerprints = collect_fingerprints(&scope)
+        .expect("recursive scan should complete")
+        .files;
     assert_eq!(
         fingerprints.len(),
         2,
@@ -333,6 +624,9 @@ fn same_length_edit_detected_via_timestamp_change() {
 
     let scope = WatchScope {
         output_dir: output_dir.clone(),
+        package_libraries: Vec::new(),
+        config_entry: None,
+        observed_library_spellings: Default::default(),
         targets: vec![WatchTarget {
             watch_path: source_file.clone(),
             interest_path: Some(source_file.clone()),
@@ -342,6 +636,7 @@ fn same_length_edit_detected_via_timestamp_change() {
 
     let before = collect_fingerprints(&scope).expect("initial scan should complete");
     let before_fingerprint = before
+        .files
         .get(&source_file)
         .expect("source file should be fingerprinted before edit");
 
@@ -365,6 +660,7 @@ fn same_length_edit_detected_via_timestamp_change() {
 
     let after = collect_fingerprints(&scope).expect("post-edit scan should complete");
     let after_fingerprint = after
+        .files
         .get(&source_file)
         .expect("source file should be fingerprinted after edit");
     assert_eq!(after_fingerprint.len, before_fingerprint.len);

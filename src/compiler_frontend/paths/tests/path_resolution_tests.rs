@@ -52,6 +52,7 @@ fn prepared_source_package_roots(
     crate::build_system::create_project_modules::source_package_discovery::
         build_source_package_boundary_indexes(
             source_packages,
+            None,
             &SourceFileKindRegistry::default(),
             &ExternalImportProviderRegistry::default(),
             &mut prep_string_table,

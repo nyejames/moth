@@ -2,9 +2,9 @@
 //!
 //! WHAT: builds one `ModuleNamespace` per indexed project or source-package module from Stage 0
 //! indexed facts. Each namespace maps extensionless module-relative dependency paths to explicit
-//! tagged entries (same-module source, provider-owned file, cross-module target). Registered
-//! binding packages and source-backed package surfaces are explicit shared entries keyed by
-//! dependency prefix.
+//! tagged entries (same-module source, provider-owned file, cross-module target). Shared packages
+//! are keyed by registered dependency prefix. Exact source packages expose only each config
+//! boundary's own declared roots.
 //! WHY: indexed lookups avoid filesystem candidate probing and public-surface fallback,
 //! and keep boundary identity attached to boundary-local `SourceId`/`ModuleId`. The
 //! canonical path leaves the namespace only as the IO/enqueue handle for the current compiler.
@@ -37,6 +37,7 @@ use super::source_tree_index::{
     SourceTreeIndex,
 };
 
+use crate::build_system::package_selection::{PackageRootBinding, PackageRootBindings};
 use crate::builder_surface::SourceFileKind;
 use crate::builder_surface::definition::damaged_package_set_report;
 use crate::builder_surface::package_metadata::{
@@ -55,10 +56,11 @@ use crate::compiler_frontend::paths::path_resolution::{
     ProjectPathResolver, explicit_dependency_source_kind,
 };
 use crate::compiler_frontend::semantic_identity::{ModuleRootRole, PublicExportRoute};
-use crate::compiler_frontend::source::{SourceDatabase, SourceSpan};
+use crate::compiler_frontend::source::{SourceDatabase, SourceDatabaseBuilder, SourceSpan};
 use crate::compiler_frontend::source_packages::root_file::dependency_path_references_config_file;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::projects::settings::Config;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -72,7 +74,7 @@ pub(super) use route_publication::{
 };
 use route_publication::{
     ProjectRouteClaimSite, RouteCollisionSite, insert_facade_route_entries,
-    route_collision_failure, validate_package_route_claims,
+    route_collision_failure, validate_package_root_bindings, validate_package_route_claims,
     validate_package_route_namespace_collisions, validate_package_route_prefix_collisions,
     validate_published_package_routes_against_consumers,
 };
@@ -217,16 +219,6 @@ fn is_same_or_nested_path(key: &str, prefix: &str) -> bool {
             .is_some_and(|remainder| remainder.starts_with('/'))
 }
 
-/// One resolved registered package surface and the public route the consumer named.
-///
-/// WHY: the exact prefix and the public route are separate ownership facts, so resolution returns
-///      them together without reconstructing the prefix from the authored key or searching the
-///      package boundary again.
-struct RegisteredPackageSurface<'a> {
-    dependency_prefix: &'a str,
-    route: PublicExportRoute,
-}
-
 /// Which compilation boundary a resolved target belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NamespaceBoundary {
@@ -298,16 +290,16 @@ pub(crate) enum ResolvedDependency {
 pub(crate) struct ModuleNamespaceSet {
     /// One namespace per project module, indexed by project `ModuleId`.
     project_namespaces: Vec<ModuleNamespace>,
-    /// One set of namespaces per source-package boundary, keyed by dependency prefix.
+    /// One set of namespaces per source-package boundary, keyed by its internal identity key.
     /// Each inner `Vec` is indexed by the package boundary's local `ModuleId`.
     package_namespaces: BTreeMap<String, Vec<ModuleNamespace>>,
     /// Registered Core, Builder and dependency package paths without their leading `@`.
     binding_package_paths: BTreeSet<String>,
     /// Retained source-package boundary indexes shared by indexed and synthetic consumers.
     package_boundary_indexes: SourcePackageBoundaryIndexes,
-    /// Published routes of each registered package boundary's root support facade.
+    /// Published routes of each source-package boundary's root support facade.
     ///
-    /// WHAT: maps a registered package prefix to its root `@package.moth` routes, keyed by their
+    /// WHAT: maps a package boundary key to its root `@package.moth` routes, keyed by their
     ///       one owned canonical spelling and valued by the authored operand span.
     /// WHY: an external consumer names `@<prefix>/<route>`. The route must resolve through the
     ///      exact owning package root, and the package's internal namespaces cannot supply this
@@ -316,7 +308,7 @@ pub(crate) struct ModuleNamespaceSet {
     ///      No package identity is stored here: the boundary index owns it, and a collision looks
     ///      it up only when the package's report domain is actually needed.
     package_public_routes: BTreeMap<String, BTreeMap<String, SourceSpan>>,
-    /// Registered package prefixes whose root support facade or boundary-wide publication failed.
+    /// Package boundary keys whose root support facade or boundary-wide publication failed.
     ///
     /// WHY: a lookup beneath such a prefix belongs to the failing boundary's walk diagnostic, not
     ///      to the private-route or route-miss lanes. A failed internal child facade stays scoped
@@ -372,6 +364,15 @@ impl<'a> DirectoryDependencyResolution<'a> {
 
     pub(crate) fn is_project_boundary(self) -> bool {
         matches!(self.boundary, NamespaceBoundary::Project)
+    }
+
+    pub(crate) fn allows_project_globals(self) -> bool {
+        self.is_project_boundary()
+            || self.package_prefix.is_some_and(|boundary_key| {
+                self.namespace_set
+                    .package_boundary_indexes
+                    .is_exact_package(boundary_key)
+            })
     }
 
     pub(crate) fn path_fork(self) -> &'a PathInternerFork {
@@ -463,7 +464,7 @@ pub(super) enum PackageRouteAttachment {
 }
 
 impl ModuleNamespaceSet {
-    /// Iterate the independently indexed source-package boundaries in deterministic prefix order.
+    /// Iterate the independently indexed source-package boundaries in deterministic key order.
     ///
     /// Package compilation builds one graph and provider store per item from this view. The
     /// boundary-local indexes remain owned here beside their namespaces, so their `SourceId` and
@@ -474,7 +475,7 @@ impl ModuleNamespaceSet {
         self.package_boundary_indexes.iter()
     }
 
-    /// The registered package prefixes in deterministic package order.
+    /// The internal package boundary keys in deterministic package order.
     ///
     /// WHAT: an owned snapshot of the prefixes, so a caller that also mutates this set can iterate
     ///       every boundary without holding a borrow of the registry.
@@ -488,9 +489,32 @@ impl ModuleNamespaceSet {
             .collect()
     }
 
-    /// One registered package boundary's index, addressed by its exact prefix.
+    /// One registered package boundary's index, addressed by its internal key.
     pub(crate) fn source_package_boundary(&self, package_prefix: &str) -> Option<&SourceTreeIndex> {
         self.package_boundary_indexes.get(package_prefix)
+    }
+
+    pub(super) fn take_package_config(
+        &mut self,
+        boundary_key: &str,
+    ) -> Option<(Config, SourceDatabaseBuilder)> {
+        self.package_boundary_indexes
+            .take_package_config(boundary_key)
+    }
+
+    /// The exact source-package boundaries selected by this package's own config.
+    pub(super) fn declared_package_dependencies<'a>(
+        &'a self,
+        consumer: &str,
+    ) -> impl Iterator<Item = (&'a str, &'a PackageRootBinding)> {
+        self.package_boundary_indexes
+            .package_bindings(Some(consumer))
+            .into_iter()
+            .flat_map(|bindings| {
+                bindings
+                    .iter()
+                    .map(|(root, binding)| (root.as_str(), binding))
+            })
     }
 
     /// Publish one registered package boundary's declared facade routes.
@@ -538,18 +562,28 @@ impl ModuleNamespaceSet {
                 )
             })
             .map_err(PreparedFailure::from)?;
+        let route_collision_site = RouteCollisionSite {
+            source_tree_index: package_index,
+            source_files,
+            package_root_facades: None,
+            package_public_routes: None,
+        };
+        validate_package_root_bindings(
+            namespaces,
+            package_boundary_indexes.package_bindings(Some(package_prefix)),
+            package_boundary_indexes,
+            binding_package_paths,
+            Some(route_collision_site),
+            Some(&mut *selected_source_texts),
+        )
+        .map_err(RoutePublicationFailure::into_single_domain_prepared)?;
         match insert_facade_route_entries(
             namespaces,
             package_index.module_identities(),
             routes,
             package_boundary_indexes,
             binding_package_paths,
-            Some(RouteCollisionSite {
-                source_tree_index: package_index,
-                source_files,
-                package_root_facades: None,
-                package_public_routes: None,
-            }),
+            Some(route_collision_site),
             Some(&mut *selected_source_texts),
         ) {
             Ok(None) => {}
@@ -584,25 +618,24 @@ impl ModuleNamespaceSet {
         if root_claims.is_empty() {
             return Ok(PackageRouteAttachment::Published);
         }
-        // Only this boundary's newly published claims need the internal eager check. Claims from
-        // earlier packages have already passed this scan, and the project pass validates every
-        // package against project-local identities once project namespaces exist.
-        // Only this package's own namespaces share the source database that resolves a matching
-        // local provider. Another package's boundary-local ModuleIds and SourceIds are foreign.
-        validate_package_route_claims(
-            namespaces.iter(),
-            package_prefix,
-            package_boundary_indexes,
-            root_claims
-                .iter()
-                .map(|claim| (claim.route.as_str(), claim.span)),
-            ProjectRouteClaimSite::PackageLocal {
-                source_tree_index: package_index,
-                source_files,
-            },
-            Some(selected_source_texts),
-        )
-        .map_err(RoutePublicationFailure::into_single_domain_prepared)?;
+        // A shared package's own root is also registered inside its own graph. Exact packages
+        // have no implicit self-binding; their aliases are checked in the declaring boundary.
+        if !package_boundary_indexes.is_exact_package(package_prefix) {
+            validate_package_route_claims(
+                namespaces.iter(),
+                package_prefix,
+                package_boundary_indexes,
+                root_claims
+                    .iter()
+                    .map(|claim| (claim.route.as_str(), claim.span)),
+                ProjectRouteClaimSite::PackageLocal {
+                    source_tree_index: package_index,
+                    source_files,
+                },
+                Some(selected_source_texts),
+            )
+            .map_err(RoutePublicationFailure::into_single_domain_prepared)?;
+        }
         package_public_routes.insert(
             package_prefix.to_owned(),
             root_claims
@@ -692,14 +725,11 @@ impl ModuleNamespaceSet {
         Ok(namespaces)
     }
 
-    /// Whether any prepared package published at least one external route.
-    ///
-    /// A package set with no routes has no cross-boundary claim to validate, so the caller can
-    /// skip both the package source map and every folded collision index.
-    pub(super) fn publishes_package_routes(&self) -> bool {
-        self.package_public_routes
-            .values()
-            .any(|routes| !routes.is_empty())
+    /// Whether there are shared package routes requiring global collision checks.
+    pub(super) fn publishes_shared_package_routes(&self) -> bool {
+        self.package_boundary_indexes
+            .shared_prefixes()
+            .any(|prefix| self.package_public_routes.contains_key(prefix))
     }
 
     /// Validate cross-package route claims as soon as every package namespace is known.
@@ -771,6 +801,14 @@ impl ModuleNamespaceSet {
             package_root_facades: Some(package_root_facades),
             package_public_routes: Some(package_public_routes),
         });
+        validate_package_root_bindings(
+            project_namespaces,
+            package_boundary_indexes.package_bindings(None),
+            package_boundary_indexes,
+            binding_package_paths,
+            route_collision_site,
+            selected_source_texts.as_deref_mut(),
+        )?;
         if let Some(collision) = insert_facade_route_entries(
             project_namespaces,
             source_tree_index.module_identities(),
@@ -834,8 +872,7 @@ impl ModuleNamespaceSet {
         // matching a binding path stays legal exactly as it does in directory compilation.
         let registered_package_prefixes = namespaces
             .package_boundary_indexes
-            .iter()
-            .map(|(package_prefix, _)| package_prefix)
+            .shared_prefixes()
             .collect::<Vec<_>>();
         for root in roots {
             let inventory = SourceTreeIndex::single_file_namespace_inventory(
@@ -1018,6 +1055,8 @@ impl ModuleNamespaceSet {
         if let Some(package) = self.resolve_package_dependency(
             provider,
             consumer_module_id,
+            self.package_boundary_indexes
+                .package_bindings(package_prefix),
             namespace
                 .entries
                 .keys()
@@ -1220,7 +1259,13 @@ impl ModuleNamespaceSet {
                 .flatten()
                 .map(String::as_str);
             // Synthetic traversal belongs to the sole consumer in its one-node graph.
-            self.resolve_package_dependency(provider, ModuleId::from_index(0), local_keys, &key)?
+            self.resolve_package_dependency(
+                provider,
+                ModuleId::from_index(0),
+                None,
+                local_keys,
+                &key,
+            )?
         };
         if package.is_none() {
             reject_hidden_directory_components(
@@ -1237,12 +1282,35 @@ impl ModuleNamespaceSet {
         &self,
         provider: &RetainedDependencyPath,
         consumer_module_id: ModuleId,
+        package_bindings: Option<&PackageRootBindings>,
         mut local_dependency_keys: impl Iterator<Item = &'a str>,
         key: &str,
     ) -> Result<Option<ResolvedDependency>, DiagnosticDraft> {
         let dependency_path = provider.path;
         let dependency_span = Some(provider.span);
-        let source_package_surface = self.find_source_package_dependency(key);
+        let (root, suffix) = key
+            .split_once('/')
+            .map_or((key, None), |(root, suffix)| (root, Some(suffix)));
+        let matching_source_root = package_bindings
+            .and_then(|bindings| bindings.get(root))
+            .map(|binding| (binding.boundary_key.as_str(), suffix))
+            .or_else(|| {
+                self.package_boundary_indexes
+                    .shared_prefixes()
+                    .find_map(|prefix| {
+                        if key == prefix {
+                            Some((prefix, None))
+                        } else {
+                            key.strip_prefix(prefix)
+                                .and_then(|remainder| remainder.strip_prefix('/'))
+                                .map(|suffix| (prefix, Some(suffix)))
+                        }
+                    })
+            });
+        let source_package_surface = matching_source_root.and_then(|(boundary_key, suffix)| {
+            self.find_source_package_dependency(boundary_key, suffix)
+                .map(|route| (boundary_key, route))
+        });
         let binding_package_prefix = self.binding_package_prefix_for_key(key);
 
         if source_package_surface.is_some() && binding_package_prefix.is_some() {
@@ -1265,7 +1333,7 @@ impl ModuleNamespaceSet {
             return Ok(Some(ResolvedDependency::BindingPackage));
         }
 
-        if let Some(surface) = source_package_surface {
+        if let Some((boundary_key, route)) = source_package_surface {
             if local_dependency_keys.any(|entry_key| package_paths_overlap(entry_key, key)) {
                 return Err(imports::ambiguous_import_target(
                     dependency_path,
@@ -1276,41 +1344,43 @@ impl ModuleNamespaceSet {
             #[cfg(test)]
             let root_file = self
                 .package_boundary_indexes
-                .get(surface.dependency_prefix)
+                .get(boundary_key)
                 .and_then(SourceTreeIndex::package_public_root_file)
                 .expect("a resolved package surface must name a registered support facade")
                 .to_path_buf();
 
             return Ok(Some(ResolvedDependency::SourcePackageSurface {
                 consumer_module_id,
-                dependency_prefix: surface.dependency_prefix.to_owned(),
-                route: surface.route,
+                dependency_prefix: boundary_key.to_owned(),
+                route,
                 #[cfg(test)]
                 root_file,
             }));
         }
 
-        if self
-            .unavailable_source_packages
-            .iter()
-            .any(|prefix| is_same_or_nested_path(key, prefix))
-        {
-            return Ok(Some(ResolvedDependency::UnavailableSourcePackage));
-        }
-
-        if self.is_source_package_private_path(key) {
-            return Err(imports::cross_module_import_not_exported(
-                dependency_path,
-                dependency_span,
-            ));
+        if let Some((boundary_key, suffix)) = matching_source_root {
+            if self.unavailable_source_packages.contains(boundary_key) {
+                return Ok(Some(ResolvedDependency::UnavailableSourcePackage));
+            }
+            if suffix.is_some() {
+                return Err(imports::cross_module_import_not_exported(
+                    dependency_path,
+                    dependency_span,
+                ));
+            }
         }
 
         // Package identities reject ASCII case-only overlaps, so a case variant of a registered
         // package path can't fall through to a local target with the same spelling.
         let names_package_case_variant = self
             .package_boundary_indexes
-            .iter()
-            .map(|(prefix, _)| prefix)
+            .shared_prefixes()
+            .chain(
+                package_bindings
+                    .into_iter()
+                    .flat_map(|bindings| bindings.keys())
+                    .map(String::as_str),
+            )
             .chain(self.binding_package_paths.iter().map(String::as_str))
             .any(|prefix| key.len() >= prefix.len() && package_paths_overlap(prefix, key));
         if names_package_case_variant
@@ -1325,56 +1395,24 @@ impl ModuleNamespaceSet {
         Ok(None)
     }
 
-    /// Match one registered package surface without traversing its private implementation.
-    ///
-    /// WHAT: accepts the exact registered prefix with its root route, or one exact declared root
-    ///       facade route below that prefix. Anything else beneath a prefix stays private.
-    /// WHY: the registered prefix is the only ownership fact. A nested suffix is importable only
-    ///      when the package root support facade published that exact spelling; there is no
-    ///      filesystem probe, case-folded fallback or deeper-path acceptance.
+    /// Resolve the visible root or its exact published route without inspecting private sources.
     fn find_source_package_dependency(
         &self,
-        provider_path: &str,
-    ) -> Option<RegisteredPackageSurface<'_>> {
-        for (dependency_prefix, package_index) in self.package_boundary_indexes.iter() {
-            if dependency_prefix == provider_path {
-                // A boundary without a published support facade exposes no external surface.
-                package_index.package_public_root_file()?;
-                return Some(RegisteredPackageSurface {
-                    dependency_prefix,
-                    route: PublicExportRoute::ROOT,
-                });
-            }
-            let Some(route_spelling) = provider_path
-                .strip_prefix(dependency_prefix)
-                .and_then(|remainder| remainder.strip_prefix('/'))
-            else {
-                continue;
-            };
-            let route_is_published = self
-                .package_public_routes
-                .get(dependency_prefix)
-                .is_some_and(|routes| routes.contains_key(route_spelling));
-            if !route_is_published || package_index.package_public_root_file().is_none() {
-                continue;
-            }
-            return Some(RegisteredPackageSurface {
-                dependency_prefix,
-                route: PublicExportRoute::from_canonical_spelling(route_spelling.to_owned()),
-            });
-        }
-        None
-    }
-
-    /// Whether a dependency tries to traverse below a registered source-package facade.
-    fn is_source_package_private_path(&self, provider_path: &str) -> bool {
+        boundary_key: &str,
+        route_spelling: Option<&str>,
+    ) -> Option<PublicExportRoute> {
         self.package_boundary_indexes
-            .iter()
-            .any(|(dependency_prefix, _)| {
-                provider_path
-                    .strip_prefix(dependency_prefix)
-                    .is_some_and(|remainder| remainder.starts_with('/'))
-            })
+            .get(boundary_key)?
+            .package_public_root_file()?;
+        let Some(spelling) = route_spelling else {
+            return Some(PublicExportRoute::ROOT);
+        };
+        self.package_public_routes
+            .get(boundary_key)?
+            .get(spelling)?;
+        Some(PublicExportRoute::from_canonical_spelling(
+            spelling.to_owned(),
+        ))
     }
 }
 

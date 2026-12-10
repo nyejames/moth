@@ -93,6 +93,13 @@ fn expect_lexical_diagnostic(failure: TokenizeFailure) -> CompactDiagnosticBagFo
 }
 
 fn tokenize_source_error(source: &str) -> (CompactDiagnosticBagForTest, StringTable) {
+    tokenize_source_error_in_mode(source, TokenizerEntryMode::SourceFile)
+}
+
+fn tokenize_source_error_in_mode(
+    source: &str,
+    mode: TokenizerEntryMode,
+) -> (CompactDiagnosticBagForTest, StringTable) {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let style_directives = StyleDirectiveRegistry::built_ins();
@@ -103,7 +110,7 @@ fn tokenize_source_error(source: &str) -> (CompactDiagnosticBagForTest, StringTa
     let Err(diagnostic) = tokenize(
         source,
         source_path,
-        TokenizerEntryMode::SourceFile,
+        mode,
         &style_directives,
         &mut string_table,
         &mut path_fork,
@@ -3057,18 +3064,129 @@ fn qualified_reference_path_and_selected_symbol_are_separate_tokens() {
     assert_eq!(token_at(tokens, 3).tag(), TokenTag::OPEN_PARENTHESIS);
 }
 
-/// A physical newline ends the qualified reference before the next symbol.
-///
-/// WHAT: `@math` followed by a newline and `square` keeps a NEWLINE token between them.
-/// WHY: same-line termination is the only thing that distinguishes `@math square` from two
-///      statements, so the lexer must keep that boundary observable.
 #[test]
-fn newline_between_path_and_symbol_keeps_them_separate_statements() {
-    let source = "@math\nsquare\n";
-    let (file_tokens, _string_table) = tokenize_source(source);
-    let tokens = file_tokens.tokens.as_ref();
+fn build_qualifiers_are_rejected_on_ordinary_source_paths() {
+    for source in [
+        "@renderer::2026.32.0",
+        "@renderer \t::2026.32.0",
+        "value = @rénderer::2027.2-debug draw",
+        "logo #= @icons/logo.svg::2027.2-preview_1",
+    ] {
+        let (diagnostics, _) = tokenize_source_error(source);
+        let diagnostic = first_diagnostic_view(&diagnostics);
+        assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0019", "{source}");
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some("invalid_dependency_clause.build_qualifier_not_allowed"),
+            "{source}"
+        );
+        let start = source.find("::").unwrap() as u32;
+        assert_eq!(
+            diagnostic_byte_range(&diagnostics),
+            (start, start + 2),
+            "{source}"
+        );
+    }
+}
 
-    assert_eq!(token_at(tokens, 1).tag(), TokenTag::PATH);
-    assert_eq!(token_at(tokens, 2).tag(), TokenTag::NEWLINE);
-    assert_eq!(token_at(tokens, 3).tag(), TokenTag::SYMBOL);
+#[test]
+fn a_single_colon_after_a_path_still_opens_the_template_body() {
+    let source = "fragment = [@icons/logo.svg: body]";
+    let (file, _) = tokenize_source(source);
+    let path = find_token_index(&file.tokens, |token| token.tag() == TokenTag::PATH);
+    let delimiter = token_at(&file.tokens, path + 1);
+    assert_eq!(delimiter.tag(), TokenTag::START_TEMPLATE_BODY);
+    let start = source.find(':').unwrap() as u32;
+    assert_eq!(token_byte_range(delimiter), (start, start + 1));
+}
+
+#[test]
+fn config_path_requires_an_attached_separator_and_digit_initial_build() {
+    for source in [
+        "@renderer::",
+        "@renderer::🦋",
+        "@renderer:: 2027.2",
+        "@renderer \t::🦋",
+        "@renderer ::2027.2",
+    ] {
+        let (diagnostics, _) =
+            tokenize_source_error_in_mode(source, TokenizerEntryMode::ProjectConfig);
+        let diagnostic = first_diagnostic_view(&diagnostics);
+        assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0019", "{source}");
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some("invalid_dependency_clause.expected_build_qualifier"),
+            "{source}"
+        );
+        let start = source.find("::").unwrap() as u32;
+        assert_eq!(
+            diagnostic_byte_range(&diagnostics),
+            (start, start + 2),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn config_path_retains_the_lossless_build_qualifier_as_path_syntax() {
+    let source = "@renderer::2027.2.0-preview_1 as graphics\n@audio::2027.2-debug-- 🦋\n";
+    let mut strings = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let mut spans = ExtendedSpanBuilder::new();
+    let file = tokenize(
+        source,
+        PathId::ROOT,
+        TokenizerEntryMode::ProjectConfig,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut strings,
+        &mut path_fork,
+        SourceId::COMPILATION_ROOT,
+        &mut spans,
+    )
+    .unwrap();
+    let path = token_at(&file.tokens, 1);
+    let qualifier = file
+        .path_syntax
+        .build_qualifier(path.path_syntax_id().unwrap())
+        .unwrap();
+    assert_eq!(&*qualifier.spelling, "2027.2.0-preview_1");
+    let text = |span| {
+        let range =
+            SourceSpan::new(file.file_id, span).resolve_with(spans.resolver_for(file.file_id));
+        &source[range.start() as usize..range.end() as usize]
+    };
+    assert_eq!(text(path.span()), "@renderer::2027.2.0-preview_1");
+    assert_eq!(text(qualifier.path_span), "@renderer");
+    assert_eq!(text(qualifier.span), "2027.2.0-preview_1");
+    assert_eq!(token_at(&file.tokens, 2).tag(), TokenTag::AS);
+    let alias = token_at(&file.tokens, 3);
+    assert!(token_string_is(alias, &strings, "graphics"));
+    assert_eq!(text(alias.span()), "graphics");
+
+    let commented_path = token_at(&file.tokens, 5);
+    let qualifier = file
+        .path_syntax
+        .build_qualifier(commented_path.path_syntax_id().unwrap())
+        .unwrap();
+    assert_eq!(text(commented_path.span()), "@audio::2027.2-debug");
+    assert_eq!(&*qualifier.spelling, "2027.2-debug");
+}
+
+/// A physical newline keeps a following symbol or `::` outside the path.
+#[test]
+fn a_newline_ends_the_path_before_following_tokens() {
+    for (source, follower) in [
+        ("@math\nsquare\n", TokenTag::SYMBOL),
+        ("@math\n::Square\n", TokenTag::DOUBLE_COLON),
+        ("@math\r ::Square\n", TokenTag::DOUBLE_COLON),
+    ] {
+        let (file, _) = tokenize_source(source);
+        assert_eq!(token_at(&file.tokens, 1).tag(), TokenTag::PATH, "{source}");
+        assert_eq!(
+            token_at(&file.tokens, 2).tag(),
+            TokenTag::NEWLINE,
+            "{source}"
+        );
+        assert_eq!(token_at(&file.tokens, 3).tag(), follower, "{source}");
+    }
 }

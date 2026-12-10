@@ -212,6 +212,7 @@ fn materialised_diagnostic_renders_owned_requester_and_donor_snapshots_after_ser
             &mut warning_owner,
             &mut source_files,
             &mut project_source_builder,
+            Default::default(),
             &BuildConfigInputSet::new(),
             FrontendCompilationMode::Canonical,
         )

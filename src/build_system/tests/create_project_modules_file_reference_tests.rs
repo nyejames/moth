@@ -64,8 +64,9 @@ fn has_resolved_outcome_reason(
 
 #[cfg(unix)]
 #[test]
-fn directory_file_values_respect_in_tree_registered_package_boundaries() {
+fn directory_file_values_respect_registered_package_and_library_boundaries() {
     use super::super::source_tree_index::ProjectSourcePackageFacts;
+    use crate::build_system::package_libraries::validate_package_libraries;
     use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageRoots;
     use std::os::unix::fs::symlink;
 
@@ -77,12 +78,37 @@ fn directory_file_values_respect_in_tree_registered_package_boundaries() {
     fs::write(package.join("@package.moth"), "").expect("package facade should be created");
     fs::write(package.join("notes.mtf"), "package content").expect("content should be created");
     symlink("vendor/sdk_ui", project.join("alias")).expect("package directory alias");
+    fs::create_dir_all(project.join("physical/installed")).expect("library directory");
+    fs::write(
+        project.join("physical/installed/notes.mtf"),
+        "library content",
+    )
+    .expect("library content");
+    symlink("physical/installed", project.join("local_library")).expect("configured library alias");
+    symlink("physical/installed", project.join("sneak")).expect("another alias into the library");
+    symlink("physical", project.join("sneak_parent")).expect("alias to a library ancestor");
+    symlink(
+        "physical/uncreated/nested/notes.mtf",
+        project.join("dangling.mtf"),
+    )
+    .expect("alias through a missing library boundary");
     let packages = PreparedSourcePackageRoots::from_entries([(
         "builder/test/ui".to_owned(),
         package.clone(),
         package.join("@package.moth"),
     )]);
-    let config = Config::new(project.clone());
+    let mut config = Config::new(project.clone());
+    config.validated_package_libraries = validate_package_libraries(
+        &project,
+        Some(&[
+            "local_library".to_owned(),
+            "physical/uncreated/nested".to_owned(),
+        ]),
+        None,
+        None,
+        &mut StringTable::new(),
+    )
+    .expect("package library roots should validate");
     let index = SourceTreeIndex::discover(
         project.clone(),
         SourceTreeProjectContext {
@@ -108,15 +134,58 @@ fn directory_file_values_respect_in_tree_registered_package_boundaries() {
     let mut path_syntax = PathSyntaxTable::new();
     let mut discovered_content_sources = Vec::new();
     let mut resolver = FileReferenceResolver::new(&index, &mut resources);
-    for (path, class) in [
+    let module_boundary = InvalidCompileTimePathCode::EscapesModuleBoundary;
+    let library_boundary = InvalidCompileTimePathCode::PackageLibraryPath;
+    for (path, class, expected) in [
         (
             "vendor/sdk_ui/notes.mtf",
             PreparedFileReferenceClass::ContentSource,
+            module_boundary,
         ),
-        ("alias/notes.mtf", PreparedFileReferenceClass::ContentSource),
+        (
+            "alias/notes.mtf",
+            PreparedFileReferenceClass::ContentSource,
+            module_boundary,
+        ),
         (
             "alias/missing.svg",
             PreparedFileReferenceClass::ResourceFile,
+            module_boundary,
+        ),
+        (
+            "local_library/notes.mtf",
+            PreparedFileReferenceClass::ContentSource,
+            library_boundary,
+        ),
+        (
+            "sneak/notes.mtf",
+            PreparedFileReferenceClass::ContentSource,
+            library_boundary,
+        ),
+        (
+            "sneak/NOTES.mtf",
+            PreparedFileReferenceClass::ContentSource,
+            library_boundary,
+        ),
+        (
+            "sneak_parent/installed/NOTES.mtf",
+            PreparedFileReferenceClass::ContentSource,
+            library_boundary,
+        ),
+        (
+            "sneak/missing.svg",
+            PreparedFileReferenceClass::ResourceFile,
+            library_boundary,
+        ),
+        (
+            "physical/installed/missing.svg",
+            PreparedFileReferenceClass::ResourceFile,
+            library_boundary,
+        ),
+        (
+            "dangling.mtf",
+            PreparedFileReferenceClass::ContentSource,
+            library_boundary,
         ),
     ] {
         let path_id = path_fork
@@ -145,10 +214,7 @@ fn directory_file_values_respect_in_tree_registered_package_boundaries() {
             )
             .expect("a package boundary must produce an authored diagnostic");
         assert!(
-            has_resolved_outcome_reason(
-                resolved.outcome,
-                InvalidCompileTimePathCode::EscapesModuleBoundary,
-            ),
+            has_resolved_outcome_reason(resolved.outcome, expected),
             "expected a package-boundary rejection for {path}"
         );
     }
@@ -1220,6 +1286,7 @@ fn package_boundary_resources_inherit_registration_provenance() {
             StablePackageIdentity::source_package(origin, prefix),
             prefix,
             membership,
+            None,
             &SourceFileKindRegistry::new(),
             &ExternalImportProviderRegistry::default(),
             &mut discovery_strings,

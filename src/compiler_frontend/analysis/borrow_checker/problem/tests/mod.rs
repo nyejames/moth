@@ -3605,6 +3605,7 @@ fn lower_boracle_source(
         &HtmlProjectBuilder::new(),
         entry,
         &BuildConfigInputSet::new(),
+        None,
     )
     .unwrap_or_else(|_| panic!("Boracle fixture bootstrap failed"));
     match compile_single_file_boracle(

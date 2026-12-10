@@ -1,0 +1,4 @@
+@screen render as render_screen
+@preview render as render_preview
+
+[:<main>[render_screen] / [render_preview]</main>]

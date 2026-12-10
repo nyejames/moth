@@ -310,6 +310,7 @@ impl SourceDatabase {
     /// WHY: Stage 0 owns module origin and rootedness, so it is the authority that can order by
     ///      `SourceLogicalIdentity`. The compiler must not re-sort those rows by display logical
     ///      path.
+    #[cfg(test)]
     pub(crate) fn from_ordered_registration_index(
         registration_index: &SourceRegistrationIndex<'_>,
         entry_file_path: &Path,

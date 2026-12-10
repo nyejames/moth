@@ -111,7 +111,7 @@ The three commands also differ in how far they run:
 
 The file is a reserved compiler filename, not a fourth module root. It stays optional and build-only at the selected project root. A nested `@config.moth` is inert, and a case variant such as `@Config.moth` stays invalid. Unmarked `config.moth` is an ordinary helper, so an `@config` dependency resolves it when present and never the build-only file.
 
-Config operates on exactly one authored file identity. It rejects source dependencies before path resolution. It never builds a config package graph.
+Config evaluates one authored file without provider symbols or package code. Its only dependency clauses declare exact external source builds. The compiler retains those declarations separately for bootstrap and never builds a config dependency graph.
 
 The ordinary compiler owners still touch that one file:
 
@@ -121,14 +121,14 @@ tokenization
 -> interface binding for the single config source
 -> local declaration ordering
 -> AST semantic checking and folding
--> folded project and builder settings and bootstrap input results
+-> folded project and builder settings, bootstrap input results and retained exact package declarations
 ]
 
 Then config **stops**. No borrow checker. No backend.
 
 The accepted shape contains explicit `$config` declarations, at most one `project` constant and an optional `html` constant for an HTML project. It may also contain private helper constants, scalars and other foldable values allowed by the single-file compile-time surface. An empty or omitted `html` value supplies its defaults.
 
-Rejected shape includes dependency clauses, runtime declarations, functions, traits, entry fragments, `$export` and nested config files. Config does not select the builder; the command already did.
+Config rejects every other dependency clause, runtime declarations, functions, traits, entry fragments and `$export`. It doesn't select the builder.
 
 The accepted starter shape is:
 
@@ -140,11 +140,12 @@ project #= (
 html #= ()
 ]
 
-Version is optional, and there is no `entry_root`; the selected directory is the
-source root. The generated starter is queued with the implementation plan;
-`moth new` does not emit this form yet.
+Version is optional, and there is no `entry_root`. The selected directory is the
+source root. `moth new html` writes this config shape with the new project's name.
 
-Config runs through one named **compiler service**, not a build-owned copy of the frontend. The build system hands over the single authored source and receives folded values, authored key locations and diagnostics. Config schema and how folded values apply to the project settings stay build-owned. Source-module input defaults remain literal-only and resolve after graph discovery; that later resolution uses the canonical module service, not another evaluator.
+Config runs through one named **compiler service**, not a build-owned copy of the frontend. The build system hands over the single authored source and receives folded values, authored key locations, typed exact package declarations and diagnostics. Config schema and how folded values apply to project settings stay build-owned. Source-module input defaults remain literal-only and resolve after graph discovery through the canonical module service, not another evaluator.
+
+Before Stage 0 indexes source, bootstrap applies the fixed library settings and resolves each typed ObVer qualifier to its canonical exact build. It checks only the requested candidates. V1 needs permission to list the immediate parent of each found entry whose stored spelling it verifies. An explicit empty library collection disables lookup without probing candidates or falling back to `packages/`. A selected package compiles with its own config and project context, using the invoking project's library roots but not its resolved `$config` inputs. See @../../../docs/project-structure/#project-config (Project config).
 
 ## Build configuration values and `@project`
 
@@ -165,7 +166,7 @@ without an initialiser requires an input. An optional declaration resolves to
 `U64`, `F16`, `F32`, `F64` and one optional layer around a supported primitive.
 They exclude `Byte`, `Dec`, aliases, inferred types, collections and Custom Types.
 
-Project identity, source discovery and compiler-control fields remain fixed-only. `$config` dependence is rejected in the `project` value's `name` and `template_const_loop_iteration_limit`, including through helper constants. The `project` value has predefined fields and accepts no arbitrary metadata entries.
+Project identity, source discovery and compiler-control fields remain fixed-only. `$config` dependence is rejected in the `project` value's `name`, `package_libraries` and `template_const_loop_iteration_limit`, including through helper constants. The `project` value has predefined fields and accepts no arbitrary metadata entries. `package_libraries` controls bootstrap and is not published to `@project`.
 
 Bootstrap contracts resolve in this order:
 
@@ -258,10 +259,10 @@ The command and config service report these as structured diagnostics. Entry eli
 
 ## Roadmap and current status
 
-- **Accepted design:** one self-contained `@config.moth` service with explicit `$config` contracts, strict `project` and active-builder values, separate bootstrap input results and a specialised `ProjectGlobalsInterface`.
-- **Current implementation:** grouped parenthesised `@config.moth`, `$config` input declarations, typed `--input` for build, check and dev, ordinary static-`if` integration and immutable explicit `@project`.
+- **Accepted design:** one self-contained `@config.moth` service with explicit `$config` contracts, strict `project` and active-builder anonymous custom values, separate bootstrap input results and typed exact package declarations, and a specialised `ProjectGlobalsInterface`.
+- **Current implementation:** grouped parenthesised `@config.moth`, `$config` input declarations, exact package declarations and local libraries, typed `--input` for build, check and dev, ordinary static `if` integration and immutable explicit `@project`.
 - **Queued work:** capability-checked runtime title mutation. Builder slots own initial document metadata and entries come from `@entry.moth` presence.
-- **Deferred or outside scope:** structural `$feature` selection, config dependencies and a general Moth build-script system.
+- **Deferred or outside scope:** structural `$feature` selection, importing symbols into config and a general Moth build-script system.
 
 ## Exit state
 

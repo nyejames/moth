@@ -186,22 +186,26 @@ fn builder_surface_with_providers_is_cloneable() {
 #[test]
 fn cache_key_distinguishes_provider_kinds_and_matches_identical_keys() {
     let path = PathBuf::from("/project/lib/helper.js");
+    let logical_source_path =
+        PortableResourcePath::from_relative_logical_path(Path::new("lib/helper.js")).unwrap();
 
     let key_js = ExternalImportCacheKey {
         canonical_source_path: path.clone(),
+        logical_source_path: logical_source_path.clone(),
         provider_kind: "js".into(),
     };
     let key_wit = ExternalImportCacheKey {
         canonical_source_path: path.clone(),
+        logical_source_path: logical_source_path.clone(),
         provider_kind: "wit".into(),
     };
 
     assert_ne!(key_js, key_wit);
 
-    // Same canonical path and provider kind must produce equal keys so repeated
-    // imports of one file reuse a single cache entry.
+    // Repeated imports reuse the result when physical path, logical path and provider agree.
     let key_js_again = ExternalImportCacheKey {
         canonical_source_path: path,
+        logical_source_path,
         provider_kind: "js".into(),
     };
     assert_eq!(key_js, key_js_again);
@@ -320,6 +324,8 @@ fn cache_stores_and_retrieves_resolved_import() {
     let mut cache = ExternalImportProviderCache::new();
     let key = ExternalImportCacheKey {
         canonical_source_path: PathBuf::from("/test/lib.js"),
+        logical_source_path: PortableResourcePath::from_relative_logical_path(Path::new("lib.js"))
+            .unwrap(),
         provider_kind: "js".into(),
     };
     let resolved = ResolvedExternalImport {

@@ -79,6 +79,7 @@ fn validate_and_apply_config_declarations(
         config_schemas,
         &mut diagnostic_strings,
     )
+    .map(|_| ())
 }
 
 fn validate_directory_output_settings(
@@ -841,6 +842,7 @@ fn folded_source(
                 direct_field_dependencies: Vec::new(),
             })
             .collect(),
+        external_package_declarations: Vec::new(),
         resolution_records: Vec::new(),
         project_field_dependencies: Vec::new(),
     }

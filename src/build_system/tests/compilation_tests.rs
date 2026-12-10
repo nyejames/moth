@@ -599,7 +599,7 @@ fn effective_project_fields_exclude_internal_unschematized_defaults() {
         assert!(field.span.is_none());
     }
 
-    let globals = super::config_boundary::build_project_globals_interface(&config, &fields)
+    let globals = super::config_boundary::build_project_globals_interface(&config, None, &fields)
         .expect("the project-global provider should build")
         .expect("a loaded config should publish project globals");
     let public_names = globals
@@ -758,7 +758,7 @@ fn effective_project_fields_share_optional_types_values_and_fingerprints() {
         .collect::<Vec<_>>();
     assert_eq!(direct_names, ["release_version"]);
 
-    let globals = super::config_boundary::build_project_globals_interface(&config, &fields)
+    let globals = super::config_boundary::build_project_globals_interface(&config, None, &fields)
         .expect("the project-global provider should build")
         .expect("a loaded config should publish project globals");
     let public_names = globals
@@ -1444,6 +1444,7 @@ fn canonical_tail_retains_donor_only_package_identity() {
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &BuildConfigInputSet::new(),
         FrontendCompilationMode::Canonical,
     )

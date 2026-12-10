@@ -31,11 +31,10 @@ The compiler produces one immutable module artefact with optional normal and sup
 - reachable generated functions
 - package runtime requirements permitted by the target
 
-The support interface carries its public routes, so package assembly records
-each routed binding beneath its facade-relative route. That publishes route and
-interface metadata for the project package. It does not make the project package
-a consumable dependency: general project-package acquisition and consumption
-remain deferred. Assembly never recompiles or mutates the facade.
+Package assembly records each public binding beneath its facade-relative route.
+It never recompiles or mutates the facade. To consume the project as an exact
+source dependency, install its source in a package library. A package assembly
+alone does not install anything.
 
 Without a project-root `@package.moth`, the project has no external package interface to assemble, even when it has `@mod.moth`.
 
@@ -57,7 +56,11 @@ Importing a package never activates its entry. A builder that registers a source
 
 ### Dependency package facades
 
-A dependency package supplied to the build exposes its facade and immutable artefacts to consumers. Registered source packages are the delivered consumable dependency form. Consumers never see the dependency's private `@project`. A registered source package's facade-root names and public routes are reachable only beneath its exact registered prefix. General project-package acquisition and third-party package consumption remain deferred.
+A dependency package exposes its facade and immutable artefacts to consumers.
+An exact source build exposes its facade-root names and public routes beneath
+the direct dependency's source-visible root. Consumers never see the package's
+private `@project` or its transitive roots. See
+@../packages/#dependency-paths (Dependency paths).
 
 No declaration exposed through a dependency package facade may directly or transitively depend on that dependency's private `@project`. Private declarations may use the dependency's own `@project` only when no external package export can reach or expose them.
 

@@ -109,6 +109,7 @@ use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use std::sync::Arc;
 
+use crate::build_system::package_selection::SelectedSourcePackages;
 use crate::projects::settings::Config;
 #[cfg(feature = "boracle")]
 use crate::projects::settings::LANGUAGE_SOURCE_EXTENSION;
@@ -157,6 +158,7 @@ pub fn compile_project_frontend(
         warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        SelectedSourcePackages::default(),
         &BuildConfigInputSet::new(),
         FrontendCompilationMode::Canonical,
     );
@@ -182,6 +184,7 @@ pub(crate) fn compile_project_frontend_with_inputs(
     warning_owner: &mut BoundaryAccumulator,
     project_source_files: &mut Option<Arc<SourceDatabase>>,
     project_source_builder: &mut Option<SourceDatabaseBuilder>,
+    selected_packages: SelectedSourcePackages,
     build_config_inputs: &BuildConfigInputSet,
     mode: FrontendCompilationMode,
 ) -> CompilationResult<ProjectFrontendCompilation> {
@@ -204,6 +207,7 @@ pub(crate) fn compile_project_frontend_with_inputs(
                 warning_owner,
                 project_source_files,
                 project_source_builder,
+                selected_packages,
                 build_config_inputs,
                 mode,
             )

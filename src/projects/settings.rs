@@ -5,6 +5,7 @@
 //! WHY: keeping these values in one module prevents magic literals from spreading through the
 //!      codebase and makes capacity tuning explicit.
 use crate::build_system::output::OutputRootSettings;
+use crate::build_system::package_libraries::ValidatedPackageLibrary;
 use crate::compiler_frontend::build_config::{
     ConfigResolutionRecord, FoldedConfigProjectFieldDependency,
 };
@@ -190,6 +191,8 @@ pub struct Config {
 
     /// Output roots the active builder section authored, with `None` where it set none.
     pub(crate) output_roots: OutputRootSettings,
+    /// Source exclusions published only after bootstrap has resolved authored package requests.
+    pub(crate) validated_package_libraries: Vec<ValidatedPackageLibrary>,
     /// Builder section values for fields no typed `Config` field owns, keyed by section and field.
     pub(crate) builder_settings: BuilderSettings,
 
@@ -215,6 +218,7 @@ impl Config {
             license: None,
             setting_spans: HashMap::new(),
             output_roots: OutputRootSettings::default(),
+            validated_package_libraries: Vec::new(),
             builder_settings: BuilderSettings::default(),
             project_field_config_dependencies: Vec::new(),
             config_resolution_records: Vec::new(),
@@ -340,6 +344,7 @@ impl Default for Config {
             license: None,
             setting_spans: HashMap::new(),
             output_roots: OutputRootSettings::default(),
+            validated_package_libraries: Vec::new(),
             builder_settings: BuilderSettings::default(),
             project_field_config_dependencies: Vec::new(),
             config_resolution_records: Vec::new(),

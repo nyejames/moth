@@ -9,6 +9,7 @@
 //! from the single source-tree traversal so entry classification and dependency ordering have one
 //! structural owner instead of a parallel entry-candidate path.
 
+use crate::build_system::package_selection::SelectedSourcePackages;
 use crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry;
 use crate::builder_surface::{SourceFileKindRegistry, SourcePackageRegistry};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -53,6 +54,7 @@ pub(super) struct ProjectPathResolverSetup {
 pub(super) fn build_project_path_resolver_with_index(
     config: &Config,
     project_context: SourceTreeProjectContext<'_>,
+    mut selected_packages: SelectedSourcePackages,
     builder_source_packages: &SourcePackageRegistry,
     source_file_kinds: &SourceFileKindRegistry,
     external_import_providers: &ExternalImportProviderRegistry,
@@ -65,8 +67,15 @@ pub(super) fn build_project_path_resolver_with_index(
         builder_source_packages,
         string_table,
     )?;
-    let source_package_boundary_indexes = build_source_package_boundary_indexes(
+    let mut source_package_boundary_indexes = build_source_package_boundary_indexes(
         builder_source_packages,
+        selected_packages.registered_roots.take(),
+        source_file_kinds,
+        external_import_providers,
+        string_table,
+    )?;
+    source_package_boundary_indexes.attach_selected_packages(
+        selected_packages,
         source_file_kinds,
         external_import_providers,
         string_table,

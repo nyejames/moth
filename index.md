@@ -68,6 +68,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [builder boundary above frontend](src/build_system/): kw — config, modules, artifacts, cleanup.
     - [build.rs](src/build_system/build.rs): build_project, BuildResult, success-only `ProjectCompilation` over retained graph boundaries, entry/linked-module assembly, compiler/backend orchestration and the shared output-publication sequence. Compiler module artefact lanes live in [module_compilation](src/compiler_frontend/module_compilation/).
     - [project_config.rs](src/build_system/project_config.rs) + [project_config/](src/build_system/project_config/): locates and reads `@config.moth`, calls the compiler's [config compilation service](src/compiler_frontend/single_source_compilation/config.rs), then validates and applies folded values to `Config` before finalizing its retained source spans.
+    - [package_libraries.rs](src/build_system/package_libraries.rs) and [package_selection.rs](src/build_system/package_selection.rs): validate project library roots and exclusion facts, then resolve the declared exact ObVer source-build closure before Stage 0 indexing.
     - [path_validation.rs](src/build_system/path_validation.rs): project path policy checks.
     - [utils.rs](src/build_system/utils.rs): shared builder helpers.
     - [create_project_modules](src/build_system/create_project_modules/): Stage 0 module/source discovery.

@@ -4,15 +4,25 @@ use crate::build_system::create_project_modules::module_identity::{
 };
 use crate::build_system::create_project_modules::source_package_discovery::build_source_package_boundary_indexes;
 use crate::build_system::create_project_modules::source_tree_index::SourceTreeProjectContext;
+use crate::build_system::package_selection::{
+    PackageRootBinding, SelectedSourcePackage, SelectedSourcePackages,
+};
 use crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry;
 use crate::builder_surface::{
     PackageOrigin, SourceFileKind, SourceFileKindRegistry, SourcePackageRegistry,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
+use crate::compiler_frontend::compiler_messages::DiagnosticSeverity;
+use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
+use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
+use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
+use crate::compiler_frontend::headers::dependency_target::DependencyTargetKind;
+use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::semantic_identity::{
-    ModuleRootFiles, ModuleRootRole, StablePackageIdentity,
+    ExactPackageBuild, ModuleRootFiles, ModuleRootRole, StablePackageIdentity,
 };
-use crate::compiler_frontend::source::{LocalSpan, SourceId};
+use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceKind};
+use crate::compiler_frontend::symbols::identity::DependencyShellId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::projects::settings::Config;
 use std::path::PathBuf;
@@ -701,6 +711,7 @@ fn route_claim_fixture(
         .expect("the fixture package should register");
     let package_indexes = build_source_package_boundary_indexes(
         &packages,
+        None,
         &SourceFileKindRegistry::default(),
         &ExternalImportProviderRegistry::default(),
         &mut string_table,
@@ -893,4 +904,278 @@ fn project_local_route_collision_requests_the_package_report_domain() {
         .expect("the package operand is the related site");
     assert_eq!(donor.dependency_prefix, "forms");
     assert_eq!(donor.identity, package_identity);
+}
+
+#[test]
+fn exact_package_aliases_scope_root_routes_and_failure_to_their_declaring_boundary() {
+    let (temporary_directory, project_index, mut indexes, _, _) = route_claim_fixture(false);
+    let mut selected = SelectedSourcePackages::default();
+    let declaration_span = SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start());
+    let binding = |boundary_key: &str| PackageRootBinding {
+        boundary_key: boundary_key.to_owned(),
+        span: declaration_span,
+        declaration_index: 0,
+    };
+    let renderer_key = "#renderer::2027.2-debug";
+    let widgets_key = "#widgets::2027.2";
+    selected
+        .project_bindings
+        .insert("kit".to_owned(), binding(widgets_key));
+    for (name, build, direct_bindings) in [
+        ("renderer", "2027.2-debug", BTreeMap::new()),
+        (
+            "widgets",
+            "2027.2",
+            BTreeMap::from([("paint".to_owned(), binding(renderer_key))]),
+        ),
+    ] {
+        let root = temporary_directory.path().join(name);
+        std::fs::create_dir(&root).expect("create selected package boundary");
+        let root = root
+            .canonicalize()
+            .expect("canonical selected package boundary");
+        std::fs::write(root.join("@package.moth"), "$export\nvalue #= 1\n")
+            .expect("write the external facade");
+        let identity = StablePackageIdentity::external_package(
+            name.to_owned(),
+            ExactPackageBuild::parse(build).expect("valid exact build"),
+        );
+        selected.packages.insert(
+            identity.source_package_key().into_owned(),
+            SelectedSourcePackage {
+                identity,
+                config: Config::new(root.clone()),
+                root,
+                sources: SourceDatabaseBuilder::new(SourceDatabase::empty()),
+                bindings: direct_bindings,
+            },
+        );
+    }
+    let mut strings = StringTable::new();
+    indexes
+        .attach_selected_packages(
+            selected,
+            &SourceFileKindRegistry::default(),
+            &ExternalImportProviderRegistry::default(),
+            &mut strings,
+        )
+        .expect("index the selected package boundaries");
+    let mut namespaces = ModuleNamespaceSet::build(
+        &project_index,
+        &ProjectModuleGraph::from_source_tree_index(&project_index),
+        indexes,
+        &ExternalPackageRegistry::default(),
+        &FacadeRouteIndex::default(),
+        &mut strings,
+    )
+    .expect("build consumer namespaces");
+    let renderer_index = namespaces
+        .source_package_boundary(renderer_key)
+        .expect("indexed selected renderer");
+    let renderer_root_module = renderer_index
+        .module_identities()
+        .module_id_for_directory(renderer_index.entry_root())
+        .expect("the package facade roots one module");
+    let sources = SourceDatabase::from_ordered_registration_index(
+        &renderer_index.source_registration_index(),
+        renderer_index.entry_root(),
+        None,
+        &mut strings,
+    )
+    .expect("register the renderer's sources");
+    let routes = FacadeRouteIndex::from_claims([(
+        renderer_root_module,
+        ModuleRootRole::Support,
+        PublicExportRoute::from_canonical_spelling("forms/detail".to_owned()),
+    )]);
+    namespaces
+        .attach_package_facade_routes(
+            renderer_key,
+            &routes,
+            &sources,
+            &mut SelectedSourceTextMap::default(),
+        )
+        .expect("publish the renderer's root routes");
+
+    let resolve = |namespaces: &ModuleNamespaceSet, consumer: Option<&str>, key: &str| {
+        let mut strings = StringTable::new();
+        let mut paths = PathInternerFork::empty();
+        let path = key.split('/').fold(PathId::ROOT, |parent, component| {
+            paths
+                .try_intern_child(parent, strings.intern(component))
+                .expect("test path fits")
+        });
+        let provider = RetainedDependencyPath {
+            path,
+            span: declaration_span,
+            path_syntax: PathSyntaxId::NONE,
+            target: DependencyTargetKind::Source,
+            provider_target: None,
+            local_source_id: None,
+            dependency_shell_id: DependencyShellId::new(SourceId::COMPILATION_ROOT, 0),
+        };
+        let declaring_file;
+        let context = if let Some(consumer) = consumer {
+            let index = namespaces
+                .source_package_boundary(consumer)
+                .expect("selected consumer");
+            declaring_file = index.entry_root().join("@package.moth");
+            DirectoryDependencyResolution::package(namespaces, consumer, index, &paths)
+        } else {
+            declaring_file = project_index.entry_root().join("@mod.moth");
+            DirectoryDependencyResolution::project(namespaces, &project_index, &paths)
+        };
+        context.resolve_dependency(&provider, &declaring_file, &mut strings)
+    };
+    for (consumer, import, expected_key, expected_route) in [
+        (None, "kit", widgets_key, ""),
+        (Some(widgets_key), "paint", renderer_key, ""),
+        (
+            Some(widgets_key),
+            "paint/forms/detail",
+            renderer_key,
+            "forms/detail",
+        ),
+        (Some(widgets_key), "forms", "forms", ""),
+    ] {
+        let Ok(ResolvedDependency::SourcePackageSurface {
+            dependency_prefix,
+            route,
+            ..
+        }) = resolve(&namespaces, consumer, import)
+        else {
+            panic!("expected a visible package surface at @{import}");
+        };
+        assert_eq!(dependency_prefix, expected_key);
+        assert_eq!(route.as_str(), expected_route);
+    }
+    for (consumer, import, code) in [
+        (None, "paint/forms/detail", "MOTH-IMPORT-0005"),
+        (Some(widgets_key), "kit", "MOTH-IMPORT-0005"),
+        (Some(widgets_key), "renderer", "MOTH-IMPORT-0005"),
+        (Some(widgets_key), renderer_key, "MOTH-IMPORT-0005"),
+        (Some(widgets_key), "Paint/forms/detail", "MOTH-IMPORT-0005"),
+        (
+            Some(widgets_key),
+            "paint/forms/internal",
+            "MOTH-IMPORT-0015",
+        ),
+    ] {
+        assert_eq!(
+            resolve(&namespaces, consumer, import)
+                .expect_err("import must not resolve")
+                .code(),
+            code,
+            "@{import} in {consumer:?}"
+        );
+    }
+    namespaces.mark_source_package_unavailable(renderer_key);
+    assert!(matches!(
+        resolve(&namespaces, Some(widgets_key), "paint/forms/internal"),
+        Ok(ResolvedDependency::UnavailableSourcePackage)
+    ));
+    for import in [
+        "paint/forms/internal",
+        "renderer::2027.2-debug/forms/internal",
+    ] {
+        assert_eq!(
+            resolve(&namespaces, None, import)
+                .expect_err("a private transitive failure must not change the app lookup")
+                .code(),
+            "MOTH-IMPORT-0005",
+            "@{import}"
+        );
+    }
+}
+
+#[test]
+fn exact_package_root_collisions_keep_the_declaring_config_site() {
+    let (_temporary_directory, index, shared_packages, namespace, _) = route_claim_fixture(false);
+    let config_path = index.entry_root().join("@config.moth");
+    let mut sources = SourceDatabase::empty();
+    let mut strings = StringTable::new();
+    let source = sources
+        .insert(
+            config_path.clone(),
+            SourceKind::Compiler(SourceFileKind::Moth),
+            &config_path,
+            None,
+            &mut strings,
+        )
+        .expect("register the consumer's config");
+    sources
+        .append_ordered_registration_index(
+            &index.source_registration_index(),
+            index.entry_root(),
+            None,
+            &mut strings,
+        )
+        .expect("append the consumer's local inventory");
+    let declaration_span = SourceSpan::new(source, LocalSpan::source_start());
+    let local_source = sources
+        .get_by_canonical_path(&index.entry_root().join("forms/x.moth"))
+        .expect("the local provider was registered")
+        .id;
+    let bindings = BTreeMap::from([(
+        "Forms".to_owned(),
+        PackageRootBinding {
+            boundary_key: "#renderer::2027.2".to_owned(),
+            span: declaration_span,
+            declaration_index: 0,
+        },
+    )]);
+    let no_source_packages = SourcePackageBoundaryIndexes::default();
+    let no_binding_packages = BTreeSet::new();
+    let sdk_binding_packages = BTreeSet::from(["forms/runtime".to_owned()]);
+    for (namespaces, shared_packages, binding_packages, has_local_label) in [
+        (
+            std::slice::from_ref(&namespace),
+            &no_source_packages,
+            &no_binding_packages,
+            true,
+        ),
+        (&[], &shared_packages, &no_binding_packages, false),
+        (&[], &no_source_packages, &sdk_binding_packages, false),
+    ] {
+        let failure = validate_package_root_bindings(
+            namespaces,
+            Some(&bindings),
+            shared_packages,
+            binding_packages,
+            Some(RouteCollisionSite {
+                source_tree_index: &index,
+                source_files: &sources,
+                package_root_facades: None,
+                package_public_routes: None,
+            }),
+            None,
+        )
+        .expect_err("case-insensitive root overlap must fail before any import");
+        let PreparedFailure::Diagnosed(batch) = failure.into_single_domain_prepared() else {
+            panic!("the collision must stay in the consumer's own source domain");
+        };
+        let mut accumulator = BoundaryAccumulator::new();
+        accumulator.append_prepared(batch, None);
+        let reports = accumulator
+            .finish(InstallMode::Unfrozen)
+            .expect("freeze the binding collision report");
+        let (_, diagnostic) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .expect("expected an ambiguity diagnostic");
+        assert_eq!(diagnostic.descriptor().code, "MOTH-IMPORT-0006");
+        assert!(matches!(
+            diagnostic.primary_site(),
+            SiteRef::Local(span) if span == declaration_span
+        ));
+        let related = diagnostic.durable_labels().next();
+        if has_local_label {
+            assert!(matches!(
+                related.map(|label| label.site),
+                Some(SiteRef::Local(span)) if span.source() == local_source
+            ));
+        } else {
+            assert!(related.is_none());
+        }
+    }
 }

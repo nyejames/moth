@@ -79,6 +79,7 @@ fn compile_boracle_input(path: &str) -> CompilationResult<(BoracleModuleInput, S
         builder_selection.backend.as_ref(),
         valid_path,
         &BuildConfigInputSet::new(),
+        None,
     ) {
         Ok(bootstrap) => bootstrap,
         Err(failure) => {

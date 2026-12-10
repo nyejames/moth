@@ -121,6 +121,7 @@ fn registered_source_database_retains_exact_text_for_multiple_compiled_sources()
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     ));
@@ -225,6 +226,7 @@ fn unselected_preload_read_failure_stays_inert() {
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     ));

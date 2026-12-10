@@ -189,7 +189,8 @@ fn intern_const_domain_mount(
     let mut components = Vec::with_capacity(8);
     components.push(strings.intern(CONST_DOMAIN_ROOT));
     components.push(strings.intern(package_origin_domain_component(package.origin())));
-    for component in package.name().split('/').filter(|part| !part.is_empty()) {
+    let package_key = package.source_package_key();
+    for component in package_key.split('/').filter(|part| !part.is_empty()) {
         components.push(strings.intern(component));
     }
     components.push(strings.intern(module_role_domain_component(origin.role())));

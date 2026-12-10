@@ -1,7 +1,7 @@
 //! Tests for build-loop state transitions and queued rebuild behavior.
 
 use super::{
-    DevBuildExecutor, DevBuildRequest, DevBuildWorker, ProjectBuildExecutor,
+    DevBuildCompilation, DevBuildExecutor, DevBuildRequest, DevBuildWorker, ProjectBuildExecutor,
     run_builds_until_stable, run_single_build_cycle,
 };
 use crate::build_system::BuildProfile;
@@ -85,6 +85,9 @@ fn html_build_result() -> BuildResult {
 fn watch_scope(root: &Path, output_dir: &Path) -> watch::WatchScope {
     watch::WatchScope {
         output_dir: output_dir.to_path_buf(),
+        package_libraries: Vec::new(),
+        config_entry: None,
+        observed_library_spellings: Default::default(),
         targets: vec![watch::WatchTarget {
             watch_path: root.to_path_buf(),
             interest_path: None,
@@ -402,7 +405,7 @@ impl DevBuildWorker for FakeWorker {
         &self.request
     }
 
-    fn build(&mut self) -> (CompilationResult<BuildResult>, DiagnosticDiscoveryStops) {
+    fn build(&mut self) -> DevBuildCompilation {
         let result = match self
             .response
             .take()
@@ -419,7 +422,25 @@ impl DevBuildWorker for FakeWorker {
                 "synthetic compiler bug during dev worker rebuild"
             ),
         };
-        (result, DiagnosticDiscoveryStops::NONE)
+        let watch_scope = match &result {
+            Ok(CompilationOutcome::Success { value, .. }) => {
+                let output_root = value
+                    .directory_output_plan
+                    .as_ref()
+                    .map_or(self.request.output_root.as_path(), |plan| &plan.output_root);
+                Some(watch::WatchScope::derive(
+                    &self.request.entry_file,
+                    Some(&value.config),
+                    output_root,
+                ))
+            }
+            _ => None,
+        };
+        DevBuildCompilation {
+            compiled: result,
+            discovery_stops: DiagnosticDiscoveryStops::NONE,
+            watch_scope,
+        }
     }
 
     fn write_outputs(
@@ -670,6 +691,199 @@ fn successful_rebuild_updates_output_and_watch_roots_from_new_plan() {
 }
 
 #[test]
+fn diagnosed_config_change_exposes_source_only_repair_to_dev_watchers() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let temp = tempfile::tempdir().expect("create dev project");
+    let root = temp
+        .path()
+        .canonicalize()
+        .expect("canonicalize dev project");
+    let config = root.join("@config.moth");
+    let source = root.join("packages/@entry.moth");
+    fs::create_dir(root.join("packages")).expect("create default library");
+    fs::write(&source, "message #String = 42\n").expect("write broken source in library");
+    fs::write(root.join("@entry.moth"), "[: Home page]\n").expect("write root page");
+    fs::write(&config, "project #= (name = \"docs\")\n").expect("write default config");
+
+    let state = Arc::new(DevServerState::new(root.join("_dev")));
+    let executor = ProjectBuildExecutor::new(
+        || BuilderSelection::new(HtmlProjectBuilder::new()),
+        BuildConfigInputSet::new(),
+    );
+    let initial = run_single_build_cycle(&state, &executor, &root, &[]);
+    assert!(initial.build_ok);
+    let old_scope = initial.watch_scope.expect("default config watch scope");
+    assert!(old_scope.watches_path(&config));
+    assert!(!old_scope.watches_path(&source));
+
+    fs::write(
+        &config,
+        "roots #{String} = {}\nproject #= (name = \"docs\", package_libraries = roots)\n\
+         html #= (dev_output = \"_next\")\n",
+    )
+    .expect("expose the library as ordinary source and change output settings");
+
+    let (mut session, _trigger) = watch::WatchSession::manual(old_scope);
+    run_builds_until_stable(&state, &executor, &root, &[], &mut session);
+    let scope = session.scope();
+    {
+        let build = state.build_state.lock().expect("dev build state");
+        assert!(!build.last_build_ok);
+        assert_eq!(
+            build.last_build_version,
+            initial.version + 2,
+            "expanded watch scope reconciles even without a filesystem event"
+        );
+        assert!(
+            build
+                .last_build_messages_summary
+                .contains("packages/@entry.moth")
+        );
+        assert_eq!(build.output_dir, root.join("_dev"));
+        assert_eq!(build.served_artifacts_version, initial.version);
+    }
+    assert_eq!(scope.output_dir, root.join("_next"));
+    assert!(!scope.watches_path(&root.join("_next/index.html")));
+
+    let before = watch::collect_fingerprints(scope).expect("polling baseline");
+    fs::write(&source, "[: Repaired package directory page]\n").expect("repair source only");
+    assert!(
+        scope.watches_path(&source),
+        "notify must dispatch the repair"
+    );
+    let after = watch::collect_fingerprints(scope).expect("polling after repair");
+    assert!(
+        watch::detect_changes(&before, &after),
+        "polling must dispatch the repair"
+    );
+
+    let repaired = run_single_build_cycle(&state, &executor, &root, &[]);
+    assert!(repaired.build_ok);
+    let page = fs::read_to_string(root.join("_next/packages/index.html"))
+        .expect("repaired descendant entry was published");
+    assert!(page.contains("Repaired package directory page"));
+}
+
+#[test]
+fn exact_selection_diagnostic_keeps_installs_out_of_ordinary_watch_dispatch() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let temp = tempfile::tempdir().expect("create dev project");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let config = root.join("@config.moth");
+    fs::write(
+        &config,
+        "@renderer::2027.2-debug\nproject #= (name = \"docs\", package_libraries = {\"vendor\"})\n",
+    )
+    .expect("configure a missing exact dependency");
+    fs::write(root.join("@entry.moth"), "[: Home page]\n").expect("write app page");
+    let state = Arc::new(DevServerState::new(root.join("_dev")));
+    let executor = ProjectBuildExecutor::new(
+        || BuilderSelection::new(HtmlProjectBuilder::new()),
+        BuildConfigInputSet::new(),
+    );
+
+    let report = run_single_build_cycle(&state, &executor, &root, &[]);
+    assert!(!report.build_ok);
+    let scope = report
+        .watch_scope
+        .expect("validated watch scope despite selection failure");
+    assert!(scope.watches_path(&config));
+    let before = watch::collect_fingerprints(&scope).expect("polling baseline");
+    let install = root.join("Vendor/renderer/2027.2-debug");
+    fs::create_dir_all(&install).expect("install with a differently cased library directory");
+    let facade = install.join("@package.moth");
+    fs::write(&facade, "").expect("install a facade");
+    let aliases_configured_library = root.join("vendor").is_dir();
+    assert_eq!(scope.watches_path(&facade), !aliases_configured_library);
+    let after = watch::collect_fingerprints(&scope).expect("polling after install");
+    assert_eq!(
+        watch::detect_changes(&before, &after),
+        !aliases_configured_library
+    );
+
+    if !aliases_configured_library {
+        let exact = root.join("vendor/renderer/2027.2-debug");
+        fs::create_dir_all(&exact).expect("install under the configured library spelling");
+        let facade = exact.join("@package.moth");
+        fs::write(&facade, "").expect("install the exact facade");
+        assert!(!scope.watches_path(&facade));
+        let exact_install =
+            watch::collect_fingerprints(&scope).expect("polling after exact install");
+        assert!(!watch::detect_changes(&after, &exact_install));
+    } else {
+        let library = root.join("Vendor");
+        fs::remove_dir_all(&library).expect("remove the observed library");
+        assert!(!scope.watches_path(&library));
+        assert!(!scope.watches_path(&facade));
+        let removed = watch::collect_fingerprints(&scope).expect("polling after install removal");
+        assert!(!watch::detect_changes(&after, &removed));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn config_entry_alias_can_disable_the_previous_default_library() {
+    use std::os::unix::fs::symlink;
+
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let temp = tempfile::tempdir().expect("create dev project");
+    let root = temp
+        .path()
+        .canonicalize()
+        .expect("canonical project parent")
+        .join("docs");
+    fs::create_dir_all(root.join("packages")).expect("default library");
+    fs::write(root.join("@entry.moth"), "[: Home page]\n").expect("app entry");
+    let settings = root.join("packages/live/settings.moth");
+    let state = Arc::new(DevServerState::new(root.join("_dev")));
+    let executor = ProjectBuildExecutor::new(
+        || BuilderSelection::new(HtmlProjectBuilder::new()),
+        BuildConfigInputSet::new(),
+    );
+    let initial = run_single_build_cycle(&state, &executor, &root, &[]);
+    assert!(initial.build_ok);
+    let scope = initial.watch_scope.expect("default library watch scope");
+    let before = watch::collect_fingerprints(&scope).expect("polling before config exists");
+    let config = root.join("@config.moth");
+    symlink("packages/live/settings.moth", &config).expect("introduce authored config entry");
+
+    assert!(scope.watches_path(&config));
+    assert!(!scope.watches_path(&settings));
+    let after = watch::collect_fingerprints(&scope).expect("polling after authored config appears");
+    assert!(watch::detect_changes(&before, &after));
+    let mut config_fingerprint = scope
+        .config_fingerprint()
+        .expect("dangling config fingerprint");
+    let diagnosed = run_single_build_cycle(&state, &executor, &root, &[]);
+    assert!(!diagnosed.build_ok, "dangling config alias cannot build");
+    let staged = root.join("packages/staged");
+    fs::create_dir(&staged).expect("stage a replacement directory");
+
+    fs::write(
+        staged.join("settings.moth"),
+        "roots #{String} = {}\nproject #= (name = \"docs\", package_libraries = roots)\n",
+    )
+    .expect("stage valid config under an unrelated library path");
+    let installed = root.join("packages/live");
+    let rename = |path| {
+        use notify::event::{ModifyKind, RenameMode};
+        notify::Event::new(notify::EventKind::Modify(ModifyKind::Name(RenameMode::To)))
+            .add_path(path)
+    };
+    assert!(!scope.watches_event(&rename(staged.clone()), &mut config_fingerprint));
+    fs::rename(&staged, &installed).expect("make config reachable by moving its parent");
+    assert!(scope.watches_event(&rename(installed), &mut config_fingerprint));
+    assert!(scope.watches_path(&settings));
+    let repaired = watch::collect_fingerprints(&scope).expect("polling after target repair");
+    assert!(watch::detect_changes(&after, &repaired));
+
+    let rebuilt = run_single_build_cycle(&state, &executor, &root, &[]);
+    assert!(rebuilt.build_ok);
+    let updated = rebuilt.watch_scope.expect("watch scope after alias config");
+    assert!(updated.watches_path(&settings));
+}
+
+#[test]
 fn failed_build_marks_state_and_stores_error_page() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let _temp = tempfile::tempdir().expect("should create temp dir");
@@ -862,17 +1076,23 @@ fn build_version_increments_on_each_attempt() {
 fn queued_rebuild_runs_when_files_change_during_build() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let _temp = tempfile::tempdir().expect("should create temp dir");
-    let root = _temp.path().to_path_buf();
+    let root = _temp.path().canonicalize().expect("canonical project root");
 
     fs::write(root.join("main.moth"), "start").expect("should write initial source file");
     let output_dir = root.join("dev");
     let state = Arc::new(DevServerState::new(output_dir.clone()));
-    let (watch_session, watch_trigger) =
+    let (mut watch_session, watch_trigger) =
         watch::WatchSession::manual(watch_scope(&root, &output_dir));
 
     let watched_file = root.join("main.moth");
     let executor = FakeExecutor::with_on_call(
-        vec![Ok(html_build_result()), Ok(html_build_result())],
+        vec![
+            Ok(html_build_result()),
+            Err(dev_server_failure(
+                &root.join("@config.moth"),
+                "follow-up bootstrap failed",
+            )),
+        ],
         Box::new(move |call_index| {
             if call_index == 1 {
                 fs::write(&watched_file, "updated")
@@ -882,15 +1102,15 @@ fn queued_rebuild_runs_when_files_change_during_build() {
         }),
     );
 
-    let builds = run_builds_until_stable(
+    run_builds_until_stable(
         &state,
         &executor,
         &root.join("main.moth"),
         &Vec::new(),
-        &watch_session,
+        &mut watch_session,
     );
 
-    assert!(builds.watch_scope.is_some());
+    assert!(watch_session.scope().watches_path(&root.join("main.moth")));
     assert_eq!(executor.call_count.load(Ordering::SeqCst), 2);
 }
 
@@ -905,7 +1125,7 @@ fn rebuild_loop_stops_at_max_consecutive_rebuilds() {
     fs::write(root.join("main.moth"), "start").expect("should write initial source file");
     let output_dir = root.join("dev");
     let state = Arc::new(DevServerState::new(output_dir.clone()));
-    let (watch_session, watch_trigger) =
+    let (mut watch_session, watch_trigger) =
         watch::WatchSession::manual(watch_scope(&root, &output_dir));
 
     // Build enough responses for every possible rebuild cycle.
@@ -928,12 +1148,12 @@ fn rebuild_loop_stops_at_max_consecutive_rebuilds() {
         }),
     );
 
-    let _builds = run_builds_until_stable(
+    run_builds_until_stable(
         &state,
         &executor,
         &root.join("main.moth"),
         &Vec::new(),
-        &watch_session,
+        &mut watch_session,
     );
 
     // The loop must stop at the safety limit rather than running forever.
@@ -941,6 +1161,46 @@ fn rebuild_loop_stops_at_max_consecutive_rebuilds() {
         executor.call_count.load(Ordering::SeqCst),
         MAX_CONSECUTIVE_REBUILDS
     );
+}
+
+#[test]
+fn scope_change_at_rebuild_cap_leaves_reconciliation_pending() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    use super::MAX_CONSECUTIVE_REBUILDS;
+
+    let temp = tempfile::tempdir().expect("project directory");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let initial = directory_build_result(&root, "_old");
+    let output = root.join("_old");
+    let scope = watch::WatchScope::derive(&root, Some(&initial.config), &output);
+    let (mut session, trigger) = watch::WatchSession::manual(scope);
+    let responses = (1..=MAX_CONSECUTIVE_REBUILDS)
+        .map(|pass| {
+            let output = if pass == MAX_CONSECUTIVE_REBUILDS {
+                "_new"
+            } else {
+                "_old"
+            };
+            Ok(directory_build_result(&root, output))
+        })
+        .collect();
+    let executor = FakeExecutor::with_on_call(
+        responses,
+        Box::new(move |pass| {
+            if pass < MAX_CONSECUTIVE_REBUILDS {
+                trigger.notify_change();
+            }
+        }),
+    );
+    let state = Arc::new(DevServerState::new(output));
+    let consumed = run_builds_until_stable(&state, &executor, &root, &[], &mut session);
+
+    assert_eq!(
+        executor.call_count.load(Ordering::SeqCst),
+        MAX_CONSECUTIVE_REBUILDS
+    );
+    assert_eq!(session.scope().output_dir, root.join("_new"));
+    assert!(session.current_revision() > consumed);
 }
 
 #[test]
@@ -1060,12 +1320,12 @@ fn dev_cycle_warning_context_is_released_with_its_cycle_report() {
 fn rebuild_loop_success_with_warnings_updates_summary() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let _temp = tempfile::tempdir().expect("should create temp dir");
-    let root = _temp.path().to_path_buf();
+    let root = _temp.path().canonicalize().expect("canonical project root");
 
     fs::write(root.join("main.moth"), "start").expect("should write initial source file");
     let output_dir = root.join("dev");
     let state = Arc::new(DevServerState::new(output_dir.clone()));
-    let (watch_session, _watch_trigger) =
+    let (mut watch_session, _watch_trigger) =
         watch::WatchSession::manual(watch_scope(&root, &output_dir));
 
     let build_result = html_build_result_with_warning();
@@ -1073,15 +1333,13 @@ fn rebuild_loop_success_with_warnings_updates_summary() {
         successful_build_with_warnings(build_result),
     )]);
 
-    let report = run_builds_until_stable(
+    run_builds_until_stable(
         &state,
         &executor,
         &root.join("main.moth"),
         &Vec::new(),
-        &watch_session,
+        &mut watch_session,
     );
-
-    assert!(report.watch_scope.is_some());
 
     let build_state = state
         .build_state
@@ -1118,7 +1376,7 @@ fn project_build_executor_preserves_non_utf8_entry_path_as_file_failure() {
         write_mode: WriteMode::SkipUnchanged,
     };
     let mut worker = executor.create_worker(request);
-    let failure = match worker.build().0 {
+    let failure = match worker.build().compiled {
         Ok(_) => panic!("an unrepresentable entry path must not reach compilation"),
         Err(failure) => failure,
     };
@@ -1153,7 +1411,7 @@ fn project_build_executor_separates_warnings_from_output_write_failures() {
         write_mode: WriteMode::SkipUnchanged,
     };
     let mut worker = executor.create_worker(request);
-    let mut compiled = match worker.build().0 {
+    let mut compiled = match worker.build().compiled {
         Ok(CompilationOutcome::Success {
             value,
             warnings: None,
@@ -1787,6 +2045,14 @@ fn output_write_failure_publishes_diagnostics_not_partial_success() {
     let failed = run_single_build_cycle(&state, &next, &entry, &[]);
     assert!(!failed.build_ok);
     assert_eq!(failed.version, 2);
+    let scope = failed
+        .watch_scope
+        .expect("output failure keeps validated watch facts");
+    assert_eq!(
+        scope.output_dir,
+        output.canonicalize().expect("canonical output root"),
+    );
+    assert!(!scope.watches_path(&output.join("index.html")));
     let page = get_page(&state);
     assert!(page.contains("publication write failed"));
     assert!(!page.contains("partial-generation-2"));
@@ -1853,13 +2119,13 @@ fn exact_html_asset_uses_failed_generation_page_after_rebuild_failure() {
 fn compiler_bug_rebuild_keeps_last_good_artifacts_and_runs_the_queued_rebuild() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let temp = tempfile::tempdir().expect("create compiler-bug rebuild project");
-    let root = temp.path();
+    let root = temp.path().canonicalize().expect("canonical project root");
     let entry = root.join("main.moth");
     fs::write(&entry, "watch this").expect("write watched entry");
     let output_dir = root.join("dev");
     let state = Arc::new(DevServerState::new(output_dir.clone()));
-    let (watch_session, watch_trigger) =
-        watch::WatchSession::manual(watch_scope(root, &output_dir));
+    let (mut watch_session, watch_trigger) =
+        watch::WatchSession::manual(watch_scope(&root, &output_dir));
     let watch_trigger = Arc::new(watch_trigger);
     let success = |generation| FakeWorkerResponse::Build {
         value: Box::new(generation_build_result(generation)),
@@ -1905,8 +2171,7 @@ fn compiler_bug_rebuild_keeps_last_good_artifacts_and_runs_the_queued_rebuild() 
     assert_eq!(executor.worker_ids(), vec![1]);
     watch_trigger.notify_change();
 
-    let rebuilt = run_builds_until_stable(&state, &executor, &entry, &[], &watch_session);
-    assert!(rebuilt.watch_scope.is_some());
+    run_builds_until_stable(&state, &executor, &entry, &[], &mut watch_session);
     assert_eq!(executor.worker_ids(), vec![1, 2, 3]);
     let (build_ok, version, served_version, summary, page, js) = observed_failure
         .lock()
@@ -1976,9 +2241,9 @@ impl DevBuildWorker for RecordingProjectWorker {
         self.inner.request()
     }
 
-    fn build(&mut self) -> (CompilationResult<BuildResult>, DiagnosticDiscoveryStops) {
-        let (result, discovery_stops) = self.inner.build();
-        if let Ok(CompilationOutcome::Diagnosed(messages)) = &result {
+    fn build(&mut self) -> DevBuildCompilation {
+        let compilation = self.inner.build();
+        if let Ok(CompilationOutcome::Diagnosed(messages)) = &compilation.compiled {
             let mut diagnostics = messages.iter_severity(DiagnosticSeverity::Error);
             let (report, diagnostic) = diagnostics
                 .next()
@@ -2008,7 +2273,7 @@ impl DevBuildWorker for RecordingProjectWorker {
                 "the builtin failure origin label should retain a resolvable source site"
             );
         }
-        (result, discovery_stops)
+        compilation
     }
 
     fn write_outputs(

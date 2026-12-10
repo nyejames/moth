@@ -31,6 +31,7 @@ use crate::compiler_frontend::headers::constant_dependencies::{
     ConstantDependencyInput, add_constant_initializer_dependencies,
 };
 use crate::compiler_frontend::headers::dependency_canonicalization::canonicalize_local_ordering_hints;
+use crate::compiler_frontend::headers::file_dependency_clauses::ConfigDependencyValidation;
 use crate::compiler_frontend::headers::file_parser::{finish_file_output, parse_headers_in_file};
 use crate::compiler_frontend::headers::ordering_hints::collect_qualified_reference_ordering_hints;
 use crate::compiler_frontend::headers::public_exports::build_public_exports;
@@ -139,6 +140,8 @@ pub fn parse_file_headers_with_table(
     let mut parse_context = HeaderParseContext {
         file_role,
         is_config_file,
+        config_dependencies: (file_role == FileRole::ConfigBootstrap)
+            .then(ConfigDependencyValidation::default),
         style_directives:
             crate::compiler_frontend::style_directives::StyleDirectiveRegistry::built_ins(),
         string_table,
@@ -174,6 +177,19 @@ pub fn parse_file_headers_with_table(
         .map(|state| (state, cursor.position()))
     };
     let file_output = match parsed {
+        Ok((state, _))
+            if let Some(diagnostic) =
+                parse_context
+                    .config_dependencies
+                    .as_ref()
+                    .and_then(|dependencies| {
+                        dependencies.unclaimed_qualifier(&path_syntax, file_id)
+                    }) =>
+        {
+            Err(FileFrontendPrepareFailure::Diagnosed(
+                state.into_error(diagnostic),
+            ))
+        }
         Ok((state, end_index)) => finish_file_output(
             owner,
             source_file,
