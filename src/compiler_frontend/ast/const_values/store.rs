@@ -134,6 +134,9 @@ impl From<TemplateError> for ConstValueStoreError {
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::Diagnostic(diagnostic)
             }
+            TemplateError::Diagnostics(_) => {
+                TemplateError::unlowered_statement_diagnostics().into()
+            }
             TemplateError::Budget(exhaustion) => Self::Diagnostic(exhaustion.into_diagnostic()),
             TemplateError::Infrastructure(error) => Self::Infrastructure(error),
         }

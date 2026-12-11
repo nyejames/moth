@@ -31,7 +31,8 @@ use crate::compiler_frontend::ast::numeric_construction::{
 };
 use crate::compiler_frontend::ast::numeric_known_shape::directed_recipe_shape;
 use crate::compiler_frontend::ast::statements::functions::{
-    SignatureDefaultMode, SignatureTypeFallbackPolicy, signature_member_to_declaration,
+    SignatureDefaultMode, SignatureTypeFallbackPolicy, deferred_callback_slots,
+    signature_member_to_declaration,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -632,6 +633,7 @@ pub fn resolve_declaration_syntax(
                         &mut field_warnings,
                         qualified_name,
                         path_fork,
+                        &mut Vec::new(),
                     )?;
                     (field_syntax, declaration_cursor.position())
                 };
@@ -647,6 +649,13 @@ pub fn resolve_declaration_syntax(
                     "struct field defaults have no canonical source token owner",
                 )
             })?;
+
+            // Check the whole field list before lowering so the first callback cannot hide a sibling.
+            let mut diagnostics = DiagnosticBag::new();
+            diagnostics.extend(deferred_callback_slots(&field_syntax));
+            if diagnostics.has_errors() {
+                return Err(ExpressionParseError::Diagnostics(diagnostics));
+            }
 
             let mut params = Vec::with_capacity(field_syntax.len());
             for field in &field_syntax {

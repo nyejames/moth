@@ -27,7 +27,10 @@ use crate::compiler_frontend::declaration_syntax::declaration_shell::{
     DeclarationSyntax, parse_declaration_syntax,
 };
 use crate::compiler_frontend::declaration_syntax::generic_parameters::parse_generic_parameter_list_after_type_keyword;
-use crate::compiler_frontend::declaration_syntax::signature_members::parse_function_signature_syntax_with_evaluation;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    SignatureDependency, SignatureMemberSyntax, is_wrong_callback_closer,
+    parse_function_signature_syntax_with_evaluation,
+};
 
 use crate::compiler_frontend::declaration_syntax::r#struct::parse_struct_shell;
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
@@ -52,7 +55,7 @@ use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId, SourceSpan
 use crate::compiler_frontend::symbols::identifier_policy::{
     IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
 };
-use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerBuilder};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::line_scanning::{
     AlphaScopeHeaders, closer_follows_incomplete_expression, closer_layout_diagnostic,
@@ -352,8 +355,8 @@ pub(super) fn create_header(
             // Collect local declaration-ordering hints from requirement signatures.
             for requirement in &declaration.requirements {
                 for param in &requirement.signature.parameters {
-                    collect_type_ordering_hints(
-                        &param.type_annotation,
+                    collect_member_type_ordering_hints(
+                        param,
                         &generic_parameters,
                         full_name,
                         context,
@@ -470,8 +473,8 @@ pub(super) fn create_header(
 
             // Local declaration-ordering hints come from parameter and return type references.
             for param in &signature.parameters {
-                collect_type_ordering_hints(
-                    &param.type_annotation,
+                collect_member_type_ordering_hints(
+                    param,
                     &generic_parameters,
                     full_name,
                     context,
@@ -536,6 +539,7 @@ pub(super) fn create_header(
                         context.warnings,
                         full_name,
                         context.path_fork,
+                        context.pending_defaults,
                     )?;
                     let cursor_position = declaration_cursor.canonical_cursor().position();
                     (fields, cursor_position)
@@ -547,8 +551,8 @@ pub(super) fn create_header(
                 )?;
                 // Collect strict type edges from field types only (no default-expression edges).
                 for field in &fields {
-                    collect_type_ordering_hints(
-                        &field.type_annotation,
+                    collect_member_type_ordering_hints(
+                        field,
                         &generic_parameters,
                         full_name,
                         context,
@@ -617,6 +621,7 @@ pub(super) fn create_header(
                     context.path_fork,
                     context.string_table,
                     context.warnings,
+                    context.pending_defaults,
                 )?;
                 let cursor_position = declaration_cursor.canonical_cursor().position();
                 (choice_header, cursor_position)
@@ -634,8 +639,8 @@ pub(super) fn create_header(
                 } = &variant.payload
                 {
                     for field in fields {
-                        collect_type_ordering_hints(
-                            &field.type_annotation,
+                        collect_member_type_ordering_hints(
+                            field,
                             &generic_parameters,
                             full_name,
                             context,
@@ -782,6 +787,27 @@ fn parse_optional_generic_parameters(
     Ok(result)
 }
 
+fn collect_member_type_ordering_hints(
+    member: &SignatureMemberSyntax,
+    generic_parameters: &GenericParameterList,
+    current_header_path: PathId,
+    context: &mut HeaderBuildContext<'_>,
+    local_ordering_hints: &mut HashSet<LocalDeclarationOrderingHint>,
+    capacity_references: &mut Vec<InitializerReference>,
+) -> Result<(), HeaderParseFailure> {
+    member.visit_dependencies(&mut |dependency| match dependency {
+        SignatureDependency::Type(annotation) => collect_type_ordering_hints(
+            annotation,
+            generic_parameters,
+            current_header_path,
+            context,
+            local_ordering_hints,
+            capacity_references,
+        ),
+        SignatureDependency::Default(_) => Ok(()),
+    })
+}
+
 fn collect_type_ordering_hints(
     type_ref: &crate::compiler_frontend::datatypes::parsed::ParsedTypeRef,
     generic_parameters: &GenericParameterList,
@@ -877,16 +903,41 @@ struct OpenScope {
     continuation_index: Option<TokenIndex>,
 }
 
-/// The first authored structural error the capture walk can prove.
-///
-/// WHAT: records an invalid inner closer's layout diagnostic, an incomplete expression
-///       immediately before a closer, or a match arm outside any open match.
-/// WHY: if the header cannot hand off the body normally, a provable earlier body error may
-///      outrank the boundary error. An incomplete expression or stray arm still belongs to AST.
+/// Source-order evidence for choosing a body diagnostic when capture cannot hand off to AST.
+/// A wrong callback closer also beats a successful raw delimiter match: a later `}` might
+/// balance the token count without closing the callback at its authored boundary.
 enum CloserEvidence {
     InvalidInner(DiagnosticDraft),
+    InvalidCallback(DiagnosticDraft),
     IncompleteExpression,
     StrayMatchArm,
+}
+
+/// Probe only structurally ambiguous body-local records. The ordinary AST pass still owns valid
+/// records; no member paths, warnings or retained defaults from the probe are published.
+fn diagnose_body_local_callback_closer(
+    mut cursor: TokenCursor<'_>,
+    opening: TokenIndex,
+    string_table: &mut StringTable,
+) -> HeaderDispatchResult<Option<DiagnosticDraft>> {
+    set_cursor_position(&mut cursor, opening, "body-local record opener")?;
+    let mut scratch_paths = PathInternerBuilder::new().fork_source().fork_for_module();
+    match parse_struct_shell(
+        &mut DeclarationCursor::new(cursor),
+        string_table,
+        &mut DiagnosticBag::new(),
+        PathId::ROOT,
+        &mut scratch_paths,
+        &mut Vec::new(),
+    ) {
+        Err(HeaderParseFailure::Diagnostic(diagnostic))
+            if diagnostic.code() == "MOTH-SYNTAX-0012" =>
+        {
+            Ok(Some(diagnostic))
+        }
+        Err(failure @ HeaderParseFailure::Infrastructure(_)) => Err(failure),
+        _ => Ok(None),
+    }
 }
 
 /// Capture a function body directly from a canonical cursor.
@@ -913,6 +964,7 @@ pub(super) fn capture_function_body_range_from_cursor(
     }
 
     let body_start = cursor.position();
+    let mut record_opening = None;
     // One entry per open scope, outermost first. Only `}` can close this base entry.
     let mut open_scopes = vec![OpenScope {
         opening_index: opening.index(),
@@ -925,9 +977,9 @@ pub(super) fn capture_function_body_range_from_cursor(
     // direct child of the reported innermost scope, which is the only case where naming it is
     // exact. Nothing may have opened above it since.
     let mut last_inner_closer: Option<(usize, SourceSpan)> = None;
-    // The first provable structural error in the body, in source order. Reported only when the
-    // function closer is also invalid, so the author sees the first error in the file. It is
-    // ordering evidence only: it never decides acceptance by itself.
+    // The first provable structural error in the body, in source order. An inner scope layout
+    // error only surfaces here if normal capture fails; a malformed callback must not be hidden
+    // by a later brace that happened to balance the raw delimiter count.
     let mut earliest_closer_evidence: Option<CloserEvidence> = None;
     // A `;` seen inside `(...)`, `{...}` or a template already names an earlier AST error. The
     // function-closer layout check must stay silent so the source-accurate grouped diagnostic wins.
@@ -956,6 +1008,27 @@ pub(super) fn capture_function_body_range_from_cursor(
                 None,
             ))
         })?;
+        // At a body-local record, the callback grammar decides whether a closer outside
+        // parentheses/templates belongs to a default (e.g. catch capture pipes), or replaces a
+        // callback's `}`. Probe once, and only if no earlier body error already owns recovery.
+        let tag = current.tag();
+        if tag == TokenTag::TYPE_PARAMETER_BRACKET && nesting.is_top_level() {
+            record_opening =
+                if record_opening.is_none() && scope_headers.previous == Some(TokenTag::ASSIGN) {
+                    Some(current.index())
+                } else {
+                    None
+                };
+        } else if is_wrong_callback_closer(tag)
+            && nesting.in_curly_groups_only()
+            && earliest_closer_evidence.is_none()
+            && !saw_grouped_closer
+            && let Some(opening_index) = record_opening.take()
+            && let Some(diagnostic) =
+                diagnose_body_local_callback_closer(*cursor, opening_index, string_table)?
+        {
+            earliest_closer_evidence = Some(CloserEvidence::InvalidCallback(diagnostic));
+        }
         let previous_meaningful_tag = scope_headers.previous;
         let pending = scope_headers.pending;
         if let Some((construct, opening)) = scope_headers.advance(
@@ -975,7 +1048,7 @@ pub(super) fn capture_function_body_range_from_cursor(
             }
         }
 
-        match current.tag() {
+        match tag {
             // A `;` closes the active block only at top-level nesting. Inside `(...)`, `{...}` or
             // a template head it is not a block closer, so it stays in the captured body range for
             // the AST to report at its own span and the cursor keeps reading the rest of the body.
@@ -1084,7 +1157,7 @@ pub(super) fn capture_function_body_range_from_cursor(
                 break current;
             }
             TokenTag::CLOSE_CURLY | TokenTag::EOF
-                if current.tag() == TokenTag::EOF || nesting.is_top_level() =>
+                if tag == TokenTag::EOF || nesting.is_top_level() =>
             {
                 // An inner closer that was already misplaced or followed by code is the first
                 // structural error in the file, and this header error ends the compilation, so
@@ -1095,8 +1168,10 @@ pub(super) fn capture_function_body_range_from_cursor(
                 // no range to hand to AST, so the unclosed-scope report below remains its only
                 // available end-of-file fact.
                 if !saw_grouped_closer
-                    && let Some(CloserEvidence::InvalidInner(diagnostic)) =
-                        earliest_closer_evidence.take()
+                    && let Some(
+                        CloserEvidence::InvalidInner(diagnostic)
+                        | CloserEvidence::InvalidCallback(diagnostic),
+                    ) = earliest_closer_evidence.take()
                 {
                     return Err(diagnostic.into());
                 }
@@ -1137,11 +1212,15 @@ pub(super) fn capture_function_body_range_from_cursor(
             }
             _ => {}
         }
-        if current.tag() == TokenTag::NEWLINE {
+        if tag == TokenTag::NEWLINE {
             inline_if_elses_owed = 0;
         }
-        nesting.step_tag(current.tag());
+        nesting.step_tag(tag);
     };
+
+    if let Some(CloserEvidence::InvalidCallback(diagnostic)) = earliest_closer_evidence {
+        return Err(diagnostic.into());
+    }
 
     // Grouped semicolons and stray match arms have their own earlier AST diagnostics.
     // An incomplete operand only excuses placement of its inner closer, not an outer sibling.

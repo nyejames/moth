@@ -512,7 +512,7 @@ template comment, valid only as a template-body child. Presentation roles previe
         [data:
             [: Constrained closures]
             [: Deferred]
-            [: No closure execution coverage.]
+            [: Callback signature retention and deferred diagnostics in callable parameters, trait requirements and Custom Type fields. No closure execution coverage.]
             [: No target implements closures.]
             [$md: The former Wire and Route parameter contracts have been removed from all targets. Both spellings are ordinary names. The coordinated syntax migration is still pending. Implementation of the accepted @../closures/ (Closures V1 design) follows that migration.]
         ]

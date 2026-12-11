@@ -8,10 +8,12 @@
 use super::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use super::diagnostics::draft::DiagnosticDraft;
 use super::prepared_batch::PreparedDiagnosticBatch;
+use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
 use crate::compiler_frontend::compiler_messages::DiagnosticSeverity;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::symbols::path_interner::{PathIdRemap, PathTable};
 use crate::compiler_frontend::symbols::string_interning::{StringIdRemap, StringTable};
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 #[derive(Debug, Default)]
@@ -49,6 +51,31 @@ impl DiagnosticBag {
             .iter()
             .any(|diagnostic| diagnostic.severity() == DiagnosticSeverity::Error)
     }
+    /// Keep warnings and the allowed primary errors in their discovery order.
+    pub(crate) fn retain_within_error_allowance(
+        &mut self,
+        allowance: Option<NonZeroU32>,
+    ) -> DiagnosticDiscoveryStops {
+        let Some(allowance) = allowance else {
+            return DiagnosticDiscoveryStops::NONE;
+        };
+        let mut remaining = allowance.get();
+        let mut stops = DiagnosticDiscoveryStops::NONE;
+        self.diagnostics.retain(|diagnostic| {
+            if diagnostic.severity() != DiagnosticSeverity::Error {
+                return true;
+            }
+            if remaining == 0 {
+                stops.insert(DiagnosticDiscoveryStops::MODULE_ERROR_ALLOWANCE);
+                false
+            } else {
+                remaining -= 1;
+                true
+            }
+        });
+        stops
+    }
+
     /// Successful warnings stay staged, but a failed diagnostic batch keeps only its errors.
     pub(crate) fn retain_errors_only_if_failed(&mut self) {
         if self.has_errors() {

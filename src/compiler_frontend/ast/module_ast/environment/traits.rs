@@ -877,7 +877,9 @@ fn signature_member_with_trait_this(
     this_name: StringId,
 ) -> SignatureMemberSyntax {
     let mut member = member.clone();
-    member.type_annotation = parsed_type_with_trait_this(&member.type_annotation, this_name);
+    member.visit_type_annotations_mut(&mut |annotation| {
+        *annotation = parsed_type_with_trait_this(annotation, this_name);
+    });
     member
 }
 

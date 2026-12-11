@@ -12,7 +12,6 @@
 use super::DeclarationCursor;
 use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DeferredFeatureReason;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::InvalidChoiceVariantReason;
@@ -25,9 +24,10 @@ use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraft
 use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
     reserved_trait_keyword_error, reserved_trait_keyword_or_dispatch_mismatch_for_tag,
 };
+use crate::compiler_frontend::compiler_messages::{CapacityResource, CompilerStage};
 use crate::compiler_frontend::declaration_syntax::record_body::parse_record_body;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
-    SignatureMemberContext, SignatureMemberSyntax,
+    PendingSignatureDefault, SignatureMemberContext, SignatureMemberSyntax,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::SourceSpan;
@@ -161,6 +161,7 @@ pub(crate) fn parse_choice_shell(
     path_fork: &mut PathInternerFork,
     string_table: &mut StringTable,
     warnings: &mut DiagnosticBag,
+    pending_defaults: &mut Vec<PendingSignatureDefault>,
 ) -> Result<Vec<ChoiceVariantSyntax>, HeaderParseFailure> {
     // Mutation: EOF diagnostic payloads intern delimiter symbols that are not present
     // in the source text.
@@ -239,14 +240,23 @@ pub(crate) fn parse_choice_shell(
                 // Determine payload form based on the next token.
                 let payload = match token_stream.current_tag() {
                     TokenTag::TYPE_PARAMETER_BRACKET => {
-                        // Record body: Variant | field Type, ... |
+                        // A field name can recur under a different variant without sharing its route.
+                        let variant_path = path_fork
+                            .try_intern_child(choice_path, variant_name)
+                            .ok_or_else(|| {
+                                token_lexical::compiler_capacity_exceeded(
+                                    CapacityResource::PathNodes,
+                                    current_span,
+                                )
+                            })?;
                         let fields = parse_record_body(
                             token_stream,
                             string_table,
                             warnings,
                             SignatureMemberContext::ChoicePayloadField,
-                            choice_path,
+                            variant_path,
                             path_fork,
+                            pending_defaults,
                         )?;
                         if fields.is_empty() {
                             return Err(choices_control_flow::invalid_choice_variant(

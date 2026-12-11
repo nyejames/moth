@@ -1,0 +1,2 @@
+calculate #{outer {inner {value I32 = later}} -> I32: return 1}
+later #= calculate()

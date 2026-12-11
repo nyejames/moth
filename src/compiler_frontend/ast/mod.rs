@@ -571,8 +571,11 @@ impl Ast {
 
         let header_count = headers.len();
         let ast_header_counts = AstHeaderCounterSnapshot::from_headers(&headers);
-        let (mut phase_context, string_table, path_fork) =
-            AstPhaseContext::from_build_context(context, source_build_config_contract_names)?;
+        let (mut phase_context, string_table, path_fork) = AstPhaseContext::from_build_context(
+            context,
+            source_build_config_contract_names,
+            recovery_policy,
+        )?;
 
         timing_scope_attributed!(
             timing_guard_ast_total,
@@ -607,7 +610,7 @@ impl Ast {
                 path_fork,
                 source_token_owners,
             )
-            .emit(headers, string_table, recovery_policy)?
+            .emit(headers, string_table)?
         };
         let generic_instance_count = emitted.generic_instance_count;
         let build_result = {

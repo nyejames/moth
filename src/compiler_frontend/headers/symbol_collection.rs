@@ -17,7 +17,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::names_de
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, ReservedNameOwner};
 use crate::compiler_frontend::datatypes::generic_parameters::GenericParameterList;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
-use crate::compiler_frontend::declaration_syntax::signature_members::FunctionSignatureSyntax;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    FunctionSignatureSyntax, SignatureMemberKind,
+};
 use crate::compiler_frontend::headers::module_symbols::{
     GenericDeclarationKind, ModuleSymbols, register_declared_symbol,
 };
@@ -223,7 +225,11 @@ fn receiver_method_receiver_name(
         return None;
     }
 
-    match &first_parameter.type_annotation {
+    let annotation = match &first_parameter.kind {
+        SignatureMemberKind::DeclaredType(annotation) => annotation,
+        SignatureMemberKind::Callback(_) => return None,
+    };
+    match annotation {
         ParsedTypeRef::Named { name, .. } => Some(*name),
         ParsedTypeRef::Qualified { path, .. } => {
             // Receiver type name is the final segment of a namespace-qualified path.

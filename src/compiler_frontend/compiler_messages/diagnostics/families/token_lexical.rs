@@ -1351,7 +1351,7 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Missing closing delimiter",
         facts: [expected_delimiter: StringFact],
-        labels: [],
+        labels: [LabelMessageCode::UNCLOSED_DELIMITER_STARTS_HERE],
         extra: None,
         ctor: manual,
         view: MissingClosingDelimiterView,

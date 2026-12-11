@@ -263,3 +263,89 @@ fn a_direct_child_closer_is_labelled_below_the_innermost_open_scope() {
         ],
     );
 }
+
+#[test]
+fn wrong_callback_closer_keeps_its_authored_token_and_innermost_opener() {
+    for (source, wrong, wrong_occurrence, opener_occurrence) in [
+        ("Editor = |cb {x I32|\n", "|", 1, 0),
+        ("f {outer {inner {x I32) : }\n", ")", 0, 2),
+        ("f {outer {inner {x I32 = (1)) : }\n", ")", 1, 2),
+        ("Editor = |cb {x I32 = 1|\n", "|", 1, 0),
+        ("f {outer {inner {x I32 = (1) ] : }\n", "]", 0, 2),
+        ("f {outer {inner {x I32 ] : }\n", "]", 0, 2),
+        ("f {:\n    Local = |cb {x I32 = 1|\n}\n", "|", 1, 1),
+        ("f {:\n    Local = |cb {x I32 = (1) ]\n}\n", "]", 0, 1),
+        ("f {:\n    Local = |cb {x I32 = (1))\n}\n", ")", 1, 1),
+        ("f {:\n    Local = |cb {x I32;\n}\n", ";", 0, 1),
+        ("f {:\n    Local = |cb {x I32 = 1]\n}\n}\n", "]", 0, 1),
+        (
+            "f {:\n    Local = |cb {x I32 = (cast \"4\") catch |failure|: then 4]\n}\n",
+            "]",
+            0,
+            1,
+        ),
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(outcome, "wrong callback closer must diagnose, not panic");
+        assert_eq!(errors.diagnostics.len(), 1, "{source:?}");
+        let diagnostic = errors.diagnostics.first().unwrap();
+        assert_eq!(
+            diagnostic.descriptor().code,
+            "MOTH-SYNTAX-0012",
+            "{source:?}"
+        );
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, wrong, wrong_occurrence)),
+            "{source:?}"
+        );
+        assert_labels(
+            diagnostic,
+            &[(
+                ExpectedLabelRole::UnclosedDelimiterStartsHere,
+                source_span_for(source, "{", opener_occurrence),
+            )],
+        );
+    }
+}
+
+#[test]
+fn truncated_body_local_callback_labels_its_opener() {
+    let source = "f {:\n    Local = |cb {x I32 = 1\n";
+    let outcome =
+        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+    let errors = expect_header_error(outcome, "truncated body-local callback");
+    assert_delimiter_eof_labels(
+        &errors,
+        &[(
+            ExpectedLabelRole::UnclosedDelimiterStartsHere,
+            source_span_for(source, "{", 1),
+        )],
+    );
+    assert_eq!(
+        diagnostic_primary_span(errors.diagnostics.first().unwrap()),
+        Some(source_end_span(source))
+    );
+}
+
+#[test]
+fn earlier_scope_layout_error_outranks_body_local_callback_closer() {
+    for source in [
+        "f {:\n    if true:\n        x = 1\n    ; trailing\n    Local = |cb {x I32 = 1|\n}\n",
+        "f {:\n    if true:\n        x = 1\n    ; trailing\n    Local = |cb {x I32 = (1) ]\n}\n",
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        assert_scope_layout_diagnostic(
+            outcome,
+            "scope layout before a malformed body-local callback",
+            "invalid_scope_layout.content_after_closer",
+            source_span_for(source, "trailing", 0),
+            &[(
+                ExpectedScopeLayoutLabel::EarlierCloser,
+                source_span_for(source, ";", 0),
+            )],
+        );
+    }
+}

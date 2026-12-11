@@ -546,6 +546,8 @@ define_stable_reason_keys! {
     &InvalidSignatureMemberReason::TraitRequirementDefaultValue => "invalid_signature_member.trait_requirement_default_value",
     &InvalidSignatureMemberReason::MissingDefaultValue => "invalid_signature_member.missing_default_value",
     &InvalidSignatureMemberReason::ExpectedParameter => "invalid_signature_member.expected_parameter",
+    &InvalidSignatureMemberReason::CallbackNestingLimit => "invalid_signature_member.callback_nesting_limit",
+    &InvalidSignatureMemberReason::ExpectedCallbackMemberBoundary => "invalid_signature_member.expected_callback_member_boundary",
     },
 
     InvalidFunctionSignatureReason => {
@@ -1004,6 +1006,7 @@ define_stable_reason_keys! {
         &DeferredFeatureCode::CheckedBlock => "deferred_feature.checked_block",
         &DeferredFeatureCode::AsyncBlock => "deferred_feature.async_block",
         &DeferredFeatureCode::RuntimeAnonymousRecord => "deferred_feature.runtime_anonymous_record",
+        &DeferredFeatureCode::CallbackSlot => "deferred_feature.callback_slot",
     },
 
     InvalidHtmlSlotContributionReason => {

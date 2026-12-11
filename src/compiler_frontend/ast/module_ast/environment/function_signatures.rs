@@ -52,7 +52,9 @@ use crate::compiler_frontend::datatypes::generic_parameters::{
 use crate::compiler_frontend::datatypes::ids::{
     GenericParameterId, GenericParameterListId, TypeId,
 };
-use crate::compiler_frontend::declaration_syntax::signature_members::FunctionSignatureSyntax;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    FunctionSignatureSyntax, SignatureMemberKind,
+};
 use crate::compiler_frontend::headers::binding_environment::ReceiverMethodVisibility;
 use crate::compiler_frontend::headers::module_symbols::DeclarationId;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
@@ -489,10 +491,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             return Ok(());
         };
         use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
+        let annotation = match &parameter.kind {
+            SignatureMemberKind::DeclaredType(annotation) => annotation,
+            SignatureMemberKind::Callback(_) => return Ok(()),
+        };
         if !generic_parameters.is_empty()
             || parameter.value_mode.is_mutable()
             || !matches!(
-                parameter.type_annotation,
+                annotation,
                 ParsedTypeRef::Named { .. } | ParsedTypeRef::Qualified { .. }
             )
         {
@@ -503,16 +509,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let (mut context, _) =
                 self.type_resolution_context_with_path_fork(&visibility, None, Some(traits));
             // An unresolved or invalid receiver still belongs to ordinary signature validation.
-            resolve_parsed_type_annotation(
-                &parameter.type_annotation,
-                parameter.span,
-                &mut context,
-                strings,
-                None,
-            )
-            .ok()
-            .and_then(|annotation| annotation.type_id)
-            .and_then(|ty| context.type_environment.receiver_key_for_type_id(ty))
+            resolve_parsed_type_annotation(annotation, parameter.span, &mut context, strings, None)
+                .ok()
+                .and_then(|annotation| annotation.type_id)
+                .and_then(|ty| context.type_environment.receiver_key_for_type_id(ty))
         };
         let Some(receiver @ ReceiverKey::Custom(_)) = receiver else {
             return Ok(());

@@ -1154,6 +1154,8 @@ pub enum InvalidSignatureMemberReason {
     /// An authored `=` was not followed by a default expression before the enclosing boundary.
     MissingDefaultValue,
     ExpectedParameter,
+    CallbackNestingLimit,
+    ExpectedCallbackMemberBoundary,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2092,6 +2094,7 @@ pub enum DeferredFeatureReason {
     CheckedBlock,
     AsyncBlock,
     RuntimeAnonymousRecord,
+    CallbackSlot,
 }
 
 /// Why one HTML builder root-slot contribution cannot be interpreted.

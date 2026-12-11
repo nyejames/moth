@@ -1171,6 +1171,7 @@ fn deferred_feature_static_message(reason: &DeferredFeatureReason) -> &'static s
         DeferredFeatureReason::AsyncBlock => {
             "`async:` blocks are reserved for future language support, but are not implemented yet."
         }
+        DeferredFeatureReason::CallbackSlot => "Callback slots are not supported yet.",
         DeferredFeatureReason::RuntimeAnonymousRecord => {
             "Runtime anonymous records are deferred. Use a compile-time receiving context (`#=`) for anonymous const records."
         }

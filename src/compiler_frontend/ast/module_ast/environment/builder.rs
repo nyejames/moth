@@ -23,7 +23,9 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
     ConstFunctionExecutables, ContextKind, EarlyConstFunctionSignatures, ReceiverMethodCatalog,
     ScopeContext,
 };
-use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
+use crate::compiler_frontend::ast::statements::functions::{
+    FunctionSignature, deferred_callback_slots,
+};
 use crate::compiler_frontend::ast::type_resolution::{
     GenericParameterScopeBuildInput, ResolvedFunctionSignature, ResolvedTypeAlias,
     TypeResolutionContext, TypeResolutionContextInputs, build_generic_parameter_scope,
@@ -504,6 +506,22 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         input: AstEnvironmentInput<'_>,
         string_table: &mut StringTable,
     ) -> Result<AstModuleEnvironment, PreparedFailure> {
+        // Callback shells take part in dependency preparation, but no resolved declaration or
+        // public interface can carry one until closure execution owns their semantic lowering.
+        let mut callbacks = DiagnosticBag::new();
+        for header in sorted_headers {
+            header
+                .kind
+                .visit_member_lists(|members| {
+                    callbacks.extend(deferred_callback_slots(members));
+                    Ok::<_, std::convert::Infallible>(())
+                })
+                .unwrap_or_else(|never| match never {});
+        }
+        if callbacks.has_errors() {
+            return Err(self.capture_diagnostics(callbacks, string_table));
+        }
+
         macro_rules! prepare {
             ($result:expr) => {{
                 let result = $result;
@@ -900,7 +918,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     /// WHY: keeping final assembly in one helper makes `build` read as the
     /// semantic phase pipeline instead of ending with a large structural move.
     fn finish_environment(
-        mut self,
+        self,
         receiver_methods: Rc<ReceiverMethodCatalog>,
         trait_environment: TraitEnvironment,
         trait_evidence_environment: TraitEvidenceEnvironment,
@@ -1406,20 +1424,39 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         Ok(())
     }
 
+    fn capture_diagnostics(
+        &self,
+        mut diagnostics: DiagnosticBag,
+        strings: &StringTable,
+    ) -> PreparedFailure {
+        let stops = diagnostics
+            .retain_within_error_allowance(self.context.recovery_policy.module_error_allowance);
+        let mut failure = PreparedFailure::capture_diagnosed(
+            diagnostics,
+            strings.clone_preserving_inherited_prefix(),
+            Some(&self.type_environment),
+            Some(Arc::new(self.path_fork.shared_table())),
+        );
+        if let PreparedFailure::Diagnosed(batch) = &mut failure {
+            batch.set_discovery_stops(stops);
+        }
+        failure
+    }
+
     /// Capture one failure at the AST-lane edge.
     fn capture_failure(
-        &mut self,
+        &self,
         failure: impl Into<ExpressionParseError>,
         string_table: &StringTable,
     ) -> PreparedFailure {
         let failure: ExpressionParseError = failure.into();
         match failure.at_boundary_without_numeric_retention("the module environment builder") {
-            Ok(diagnostic) => PreparedFailure::capture_diagnosed(
-                DiagnosticBag::from(diagnostic),
-                string_table.clone_preserving_inherited_prefix(),
-                Some(&self.type_environment),
-                Some(Arc::new(self.path_fork.shared_table())),
-            ),
+            Ok(diagnostic) => {
+                self.capture_diagnostics(DiagnosticBag::from(diagnostic), string_table)
+            }
+            Err(ExpressionParseError::Diagnostics(diagnostics)) => {
+                self.capture_diagnostics(diagnostics, string_table)
+            }
             Err(ExpressionParseError::Infrastructure(errors)) => {
                 PreparedFailure::Infrastructure(errors)
             }
@@ -1428,7 +1465,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             | Err(ExpressionParseError::NumericDeferral(_)) => {
                 crate::compiler_bug!(
                     CompilerStage::AstConstruction,
-                    "boundary conversion only fails with infrastructure errors"
+                    "boundary conversion must resolve single diagnostics and reject numeric deferrals"
                 )
             }
         }

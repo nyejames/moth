@@ -364,6 +364,7 @@ unit_code! {
         CheckedBlock = 9,
         AsyncBlock = 10,
         RuntimeAnonymousRecord = 11,
+        CallbackSlot = 12,
     }
 }
 
@@ -389,6 +390,7 @@ impl DeferredFeatureCode {
             DeferredFeatureReason::CheckedBlock => (Self::CheckedBlock, None),
             DeferredFeatureReason::AsyncBlock => (Self::AsyncBlock, None),
             DeferredFeatureReason::RuntimeAnonymousRecord => (Self::RuntimeAnonymousRecord, None),
+            DeferredFeatureReason::CallbackSlot => (Self::CallbackSlot, None),
         }
     }
 
@@ -407,6 +409,7 @@ impl DeferredFeatureCode {
             Self::CheckedBlock => DeferredFeatureReason::CheckedBlock,
             Self::AsyncBlock => DeferredFeatureReason::AsyncBlock,
             Self::RuntimeAnonymousRecord => DeferredFeatureReason::RuntimeAnonymousRecord,
+            Self::CallbackSlot => DeferredFeatureReason::CallbackSlot,
         })
     }
 }
@@ -431,6 +434,8 @@ unit_code! {
         TraitRequirementDefaultValue = 9,
         MissingDefaultValue = 10,
         ExpectedParameter = 11,
+        CallbackNestingLimit = 12,
+        ExpectedCallbackMemberBoundary = 13,
     }
 }
 

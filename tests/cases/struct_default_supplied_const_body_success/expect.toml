@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "supplied=7 default=7"
+rendered_output_exact = "supplied=7 default=7 editor=42"

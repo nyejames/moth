@@ -25137,3 +25137,38 @@ path = "borrow_direct_aggregate_copy_and_replace_allowed"
 tags = ["integration", "borrows", "runtime"]
 contract = "language.borrows.direct_aggregate_copy_and_replace_allowed"
 role = "primary"
+
+[[case]]
+id = "callback_parameter_deferred"
+path = "callback_parameter_deferred"
+tags = ["integration","diagnostics","functions"]
+contract = "language.functions.callback_parameter_reaches_capability_boundary"
+role = "primary"
+
+[[case]]
+id = "callback_struct_field_deferred"
+path = "callback_struct_field_deferred"
+tags = ["integration","diagnostics","structs"]
+contract = "language.structs.callback_field_reaches_capability_boundary"
+role = "primary"
+
+[[case]]
+id = "callback_choice_payload_deferred"
+path = "callback_choice_payload_deferred"
+tags = ["integration","diagnostics","choices"]
+contract = "language.choices.callback_payload_reaches_capability_boundary"
+role = "primary"
+
+[[case]]
+id = "callback_trait_requirement_deferred"
+path = "callback_trait_requirement_deferred"
+tags = ["integration","diagnostics","traits"]
+contract = "language.traits.callback_parameter_reaches_capability_boundary"
+role = "primary"
+
+[[case]]
+id = "callback_nested_default_dependency_cycle"
+path = "callback_nested_default_dependency_cycle"
+tags = ["integration","diagnostics","functions","const","dependencies"]
+contract = "language.functions.nested_callback_default_adds_const_prerequisite"
+role = "primary"

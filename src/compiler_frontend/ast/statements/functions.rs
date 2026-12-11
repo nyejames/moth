@@ -33,10 +33,11 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    choices_control_flow, templates,
+    choices_control_flow, names_declarations, templates,
 };
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, InvalidTemplateStructureReason, TypeMismatchContext,
+    CompileTimeEvaluationErrorReason, DeferredFeatureReason, InvalidTemplateStructureReason,
+    TypeMismatchContext,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
@@ -45,7 +46,7 @@ use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnContractSyntax, FunctionSignatureSyntax, ReturnChannelSyntax, ReturnSlotSyntax,
-    SignatureMemberSyntax,
+    SignatureMemberKind, SignatureMemberSyntax,
 };
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -298,8 +299,12 @@ pub(crate) fn signature_member_to_declaration(
     path_fork: &mut PathInternerFork,
     mismatch_context: TypeMismatchContext,
 ) -> SignatureResult<Declaration> {
+    let type_annotation = match &member.kind {
+        SignatureMemberKind::DeclaredType(annotation) => annotation,
+        SignatureMemberKind::Callback(_) => return Err(deferred_callback_slot(member.span).into()),
+    };
     let resolved = resolve_signature_type_annotation(
-        &member.type_annotation,
+        type_annotation,
         member.span,
         expression_context,
         type_interner,
@@ -320,7 +325,7 @@ pub(crate) fn signature_member_to_declaration(
             // Keep a useful semantic shape for constructor parsing while retaining the authored
             // annotation for the later pass that can resolve its generic name or capacity.
             let type_id = resolve_signature_type_fallback(
-                &member.type_annotation,
+                type_annotation,
                 member.span,
                 expression_context,
                 type_interner,
@@ -341,7 +346,7 @@ pub(crate) fn signature_member_to_declaration(
             // Keep a useful semantic shape for constructor parsing while retaining the authored
             // annotation for the later pass that can resolve its generic name or capacity.
             let type_id = resolve_signature_type_fallback(
-                &member.type_annotation,
+                type_annotation,
                 member.span,
                 expression_context,
                 type_interner,
@@ -397,12 +402,26 @@ pub(crate) fn signature_member_to_declaration(
     Ok(Declaration {
         id: member.id,
         type_id,
-        type_syntax: Some(member.type_annotation.clone()),
+        type_syntax: Some(type_annotation.clone()),
         value_mode: member.value_mode,
         value,
         binding_span: member_span,
         config_contract: None,
     })
+}
+
+/// Diagnose receiving slots only: nested signatures cannot reach lowering independently.
+pub(crate) fn deferred_callback_slots(
+    members: &[SignatureMemberSyntax],
+) -> impl Iterator<Item = DiagnosticDraft> {
+    members.iter().filter_map(|member| match member.kind {
+        SignatureMemberKind::Callback(_) => Some(deferred_callback_slot(member.span)),
+        SignatureMemberKind::DeclaredType(_) => None,
+    })
+}
+
+fn deferred_callback_slot(span: Option<SourceSpan>) -> DiagnosticDraft {
+    names_declarations::deferred_feature_reason(DeferredFeatureReason::CallbackSlot, span)
 }
 
 /// Coerce a default at its declared boundary; access belongs to the parameter contract.

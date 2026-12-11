@@ -1,0 +1,19 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0033", "MOTH-RULE-0033"]
+message_contains = ["next declaration in the dependency cycle"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0033"
+occurrence = 1
+path = "input/@entry.moth"
+line = 2
+column = 1
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0033"
+occurrence = 2
+path = "input/@entry.moth"
+line = 1
+column = 1

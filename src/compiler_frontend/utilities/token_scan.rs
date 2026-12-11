@@ -637,6 +637,10 @@ impl NestingDepth {
         self.template != 0
     }
 
+    pub(crate) fn in_curly_groups_only(self) -> bool {
+        self.curly != 0 && self.parenthesis == 0 && self.template == 0
+    }
+
     pub(crate) fn step_tag(&mut self, tag: TokenTag) {
         if tag == TokenTag::OPEN_PARENTHESIS {
             self.parenthesis = self.parenthesis.saturating_add(1);

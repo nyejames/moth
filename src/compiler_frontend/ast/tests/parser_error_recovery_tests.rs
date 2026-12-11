@@ -1008,3 +1008,61 @@ second {  -> I32:
         "reaching the allowance on the last available body skips no work"
     );
 }
+
+#[test]
+fn callback_slot_diagnostic_batches_obey_module_allowance_in_headers_and_bodies() {
+    let function_head = "f {first {nested {}}, second {}, third {}: }\n";
+    let local_record = "\
+f {:
+    Local = |first {nested {x I32 = (cast \"4\") catch |failure|: then 4}}, second {}, third {}|
+}
+";
+    for source in [function_head, local_record] {
+        for (limit, slots, expected_stops) in [
+            (
+                Some(1),
+                &["first"][..],
+                DiagnosticDiscoveryStops::MODULE_ERROR_ALLOWANCE,
+            ),
+            (
+                Some(3),
+                &["first", "second", "third"][..],
+                DiagnosticDiscoveryStops::NONE,
+            ),
+            (
+                None,
+                &["first", "second", "third"][..],
+                DiagnosticDiscoveryStops::NONE,
+            ),
+        ] {
+            let (result, stops) = parse_single_file_ast_diagnostic_with_policy(
+                source,
+                recovery_policy(limit, GENEROUS_WORK_ALLOWANCE),
+            );
+            let expected = slots
+                .iter()
+                .map(|slot| ("MOTH-DEFERRED-0001", expected_source_span(source, slot)))
+                .collect::<Vec<_>>();
+            assert_primary_errors(&result, &expected);
+            assert_eq!(stops, expected_stops, "{source:?}, {limit:?}");
+        }
+    }
+}
+
+#[test]
+fn callback_diagnostics_share_allowance_with_prior_failed_bodies() {
+    let source =
+        "earlier {-> I32: return missing}\nlater {:\n    Local = |first {}, second {}|\n}\n";
+    let (result, stops) = parse_single_file_ast_diagnostic_with_policy(
+        source,
+        recovery_policy(Some(2), GENEROUS_WORK_ALLOWANCE),
+    );
+    assert_primary_errors(
+        &result,
+        &[
+            ("MOTH-RULE-0034", expected_source_span(source, "missing")),
+            ("MOTH-DEFERRED-0001", expected_source_span(source, "first")),
+        ],
+    );
+    assert_eq!(stops, DiagnosticDiscoveryStops::MODULE_ERROR_ALLOWANCE);
+}

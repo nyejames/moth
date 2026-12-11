@@ -8,4 +8,8 @@ choose #{  -> I32:
 Trio = |x I32, y I32 = observed, z I32|
 fallback = Trio(1, z = 3)
 
-~[:supplied=[observed] default=[fallback.y]]
+Editor = |value I32 = origin|
+read_editor #{item Editor -> I32: return item.value}
+origin #= read_editor(Editor(42))
+
+~[:supplied=[observed] default=[fallback.y] editor=[origin]]

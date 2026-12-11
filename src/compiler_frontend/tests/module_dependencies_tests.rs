@@ -15,6 +15,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::project_
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
 use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
+use crate::compiler_frontend::declaration_syntax::signature_members::SignatureMemberKind;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::SourceTokenOwner;
 use crate::compiler_frontend::headers::module_symbols::{PublicExportEntry, PublicExportTarget};
@@ -1001,11 +1002,15 @@ fn binds_each_supported_type_capacity_occurrence_before_edge_deduplication() {
             })
             .unwrap_or_else(|| panic!("expected field {name}"))
     };
-    let first = &fields[field_index("first")].type_annotation;
-    let field = &fields[field_index("field")].type_annotation;
-    let resized = &fields[field_index("resized")].type_annotation;
-    let again = &fields[field_index("again")].type_annotation;
-    let repeated = &fields[field_index("repeated")].type_annotation;
+    let field_type = |name| match &fields[field_index(name)].kind {
+        SignatureMemberKind::DeclaredType(annotation) => annotation,
+        other => panic!("expected type on {name}, got {other:?}"),
+    };
+    let first = field_type("first");
+    let field = field_type("field");
+    let resized = field_type("resized");
+    let again = field_type("again");
+    let repeated = field_type("repeated");
     let ParsedTypeRef::Applied { arguments, .. } = first else {
         panic!("expected applied type in the first field");
     };
@@ -2236,7 +2241,7 @@ fn qualified_template_content_orders_after_its_selected_constant() {
 
 #[test]
 fn qualified_default_adds_declaration_hint_but_body_reference_does_not() {
-    let entry_source = "body_only {  -> I32:\n    value = @helper answer\n    return value\n}\nwith_default {value I32 = @helper answer  -> I32:\n    return value\n}\n";
+    let entry_source = "body_only {  -> I32:\n    value = @helper answer\n    return value\n}\nwith_default {value I32 = @helper answer  -> I32:\n    return value\n}\nwith_callback {outer {inner {value I32 = @helper answer}}: }\n";
     let (headers, string_table, path_fork) = parse_module_headers(
         &[
             ("src/@entry.moth", entry_source),
@@ -2271,6 +2276,12 @@ fn qualified_default_adds_declaration_hint_but_body_reference_does_not() {
         "a const-required parameter default must add its qualified-reference edge"
     );
 
+    assert_eq!(
+        qualified_hint_count("with_callback"),
+        1,
+        "a nested callback default owns the same ordering edge"
+    );
+
     let occurrences: Vec<_> = headers
         .module_symbols
         .qualified_references_by_source
@@ -2279,16 +2290,16 @@ fn qualified_default_adds_declaration_hint_but_body_reference_does_not() {
         .collect();
     assert_eq!(
         occurrences.len(),
-        2,
-        "the body and the default each retain one authored occurrence"
+        3,
+        "the body and both defaults each retain one authored occurrence"
     );
     assert_eq!(
         occurrences
             .iter()
             .filter(|occurrence| occurrence.const_required)
             .count(),
-        1,
-        "only the parameter-default occurrence is const-required"
+        2,
+        "both ordinary and nested callback defaults are const-required"
     );
     assert_eq!(
         occurrences
@@ -2298,4 +2309,40 @@ fn qualified_default_adds_declaration_hint_but_body_reference_does_not() {
         1,
         "the function-body occurrence stays a Stage 0 provider fact only"
     );
+}
+
+#[test]
+fn bare_struct_field_defaults_do_not_order_the_whole_nominal() {
+    for field in [
+        "value I32 = origin",
+        "callback {nested {value I32 = origin}}",
+    ] {
+        let record = format!("@values origin\nEditor = |{field}|\n");
+        let (headers, mut strings, mut paths) = parse_module_headers(
+            &[
+                ("src/@entry.moth", "@record Editor\n"),
+                ("src/record.moth", &record),
+                (
+                    "src/values.moth",
+                    "@record Editor\nread_editor #{editor Editor -> I32: return 1}\norigin #= read_editor()\n",
+                ),
+            ],
+            "src/@entry.moth",
+        );
+        let sorted = resolve_module_dependencies(
+            headers,
+            &ContentSourceTargets::empty(),
+            &mut strings,
+            &mut paths,
+        )
+        .expect("the nominal and signature must resolve before the field default");
+        let index = |name| {
+            sorted
+                .headers
+                .iter()
+                .position(|header| header_name(header, &strings, &paths) == name)
+                .unwrap_or_else(|| panic!("expected {name} among sorted declarations"))
+        };
+        assert!(index("Editor") < index("origin"), "{field}");
+    }
 }

@@ -250,6 +250,7 @@ fn parse_trait_requirement(
         context.string_table,
         method_path,
         context.path_fork,
+        context.pending_defaults,
     )?;
     *cursor = declaration_cursor.canonical_cursor();
 

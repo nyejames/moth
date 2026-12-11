@@ -285,6 +285,9 @@ impl From<TemplateError> for ConstantFoldError {
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::Diagnostic(diagnostic)
             }
+            TemplateError::Diagnostics(_) => {
+                Self::from(TemplateError::unlowered_statement_diagnostics())
+            }
             TemplateError::Budget(exhaustion) => Self::Budget(exhaustion),
             TemplateError::Infrastructure(error) => Self::Infrastructure(error),
         }

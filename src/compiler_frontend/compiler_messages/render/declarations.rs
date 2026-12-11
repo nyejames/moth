@@ -61,6 +61,12 @@ pub(crate) fn invalid_signature_member_message(reason: InvalidSignatureMemberRea
         InvalidSignatureMemberReason::MissingDefaultValue => {
             "Expected a default value after '='.".to_string()
         }
+        InvalidSignatureMemberReason::CallbackNestingLimit => {
+            "Callback signatures are nested too deeply.".to_string()
+        }
+        InvalidSignatureMemberReason::ExpectedCallbackMemberBoundary => {
+            "Expected `,`, `->` or `}` after the callback parameter.".to_string()
+        }
         InvalidSignatureMemberReason::ExpectedParameter => {
             "Expected a parameter declaration (`name Type`).".to_string()
         }

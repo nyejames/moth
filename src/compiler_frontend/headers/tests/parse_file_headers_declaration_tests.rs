@@ -1,5 +1,9 @@
 use super::*;
 use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    CallbackRetentionDestination, CallbackRetentionSyntax, SignatureDefaultTokens,
+    SignatureMemberKind,
+};
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::tokenizer::tokens::{TokenCursor, TokenTag};
 
@@ -779,8 +783,8 @@ fn function_parameter_default_stays_in_header_syntax_tokens() {
         .first()
         .expect("expected one parameter shell");
     assert!(matches!(
-        parameter.type_annotation,
-        ParsedTypeRef::BuiltinString { .. }
+        parameter.kind,
+        SignatureMemberKind::DeclaredType(ParsedTypeRef::BuiltinString { .. })
     ));
     assert!(
         cursor_has_string(
@@ -810,8 +814,8 @@ fn struct_field_default_stays_in_header_syntax_tokens() {
     let field = fields.first().expect("expected width field shell");
 
     assert!(matches!(
-        field.type_annotation,
-        ParsedTypeRef::BuiltinFixedScalar { .. }
+        field.kind,
+        SignatureMemberKind::DeclaredType(ParsedTypeRef::BuiltinFixedScalar { .. })
     ));
     assert!(
         cursor_has_string(
@@ -1110,4 +1114,71 @@ fn import_is_a_valid_struct_identifier() {
         names.iter().any(|name| name == "Import"),
         "Import remains available as an ordinary struct identifier"
     );
+}
+
+#[test]
+fn nested_callback_defaults_publish_segmented_tokens_in_each_header_kind() {
+    let source = "seed #= 40\nEditor = |handler {inner {value I32 = seed +\n    1}}|\nJob :: Ready |handler {inner {value I32 = seed +\n    2}}|, Failed |handler {inner {value I32 = seed +\n    7}}|,\n;\nRENDERABLE must:\n    render |This, handler {inner {value I32 = seed +\n        3}}|\n;\napply {handler {inner {value I32 = seed +\n    4} into owner, owner ~I32}, value I32 = seed +\n    5: }\n";
+    let (headers, strings) = parse_single_file_headers_with_table(source);
+    let mut callback_defaults = 0;
+    let mut ordinary_defaults = 0;
+    let mut previous_variant_callback = None;
+    for header in &headers.headers {
+        header
+            .kind
+            .visit_member_lists(|members| {
+                for member in members {
+                    let default_member = match &member.kind {
+                        SignatureMemberKind::DeclaredType(_) if member.default.is_some() => {
+                            ordinary_defaults += 1;
+                            member
+                        }
+                        SignatureMemberKind::DeclaredType(_) => continue,
+                        SignatureMemberKind::Callback(outer) => {
+                            callback_defaults += 1;
+                            if matches!(header.kind, HeaderKind::Choice { .. })
+                                && let Some(previous) = previous_variant_callback.replace(member.id)
+                            {
+                                assert_ne!(
+                                    previous, member.id,
+                                    "same field name in different variants has different routes"
+                                );
+                            }
+                            let SignatureMemberKind::Callback(inner) = &outer.parameters[0].kind
+                            else {
+                                panic!("expected nested callback in {outer:?}");
+                            };
+                            if matches!(header.kind, HeaderKind::Function { .. }) {
+                                let Some(CallbackRetentionSyntax {
+                                    destination: CallbackRetentionDestination::Parameter(owner),
+                                    ..
+                                }) = inner.retention
+                                else {
+                                    panic!("expected retained destination");
+                                };
+                                assert_eq!(strings.resolve(owner), "owner");
+                            }
+                            &inner.parameters[0]
+                        }
+                    };
+                    assert!(matches!(
+                        default_member.default,
+                        Some(SignatureDefaultTokens::Sequence(_))
+                    ));
+                    let tokens = default_tokens(&headers, default_member);
+                    assert!(cursor_has_tag(tokens, TokenTag::ADD));
+                    assert!(!cursor_has_tag(tokens, TokenTag::NEWLINE));
+                    assert!(cursor_has_string(
+                        tokens,
+                        TokenTag::SYMBOL,
+                        &strings,
+                        "seed"
+                    ));
+                }
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap_or_else(|never| match never {});
+    }
+    assert_eq!(callback_defaults, 5);
+    assert_eq!(ordinary_defaults, 1);
 }

@@ -11,17 +11,28 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionConstructionFailure;
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 
 #[derive(Debug)]
 pub(crate) enum TemplateError {
     Diagnostic(DiagnosticDraft),
+    Diagnostics(DiagnosticBag),
     NonConstantReferenceInConstant(DiagnosticDraft),
     Budget(ConstBudgetExhaustion),
     Infrastructure(Box<InfrastructureErrors>),
 }
 
 impl TemplateError {
+    /// Folding and storage consume prepared template IR, never statement parsing results.
+    /// A raw source-statement diagnostic batch crossing that boundary is a broken handoff.
+    pub(crate) fn unlowered_statement_diagnostics() -> InfrastructureFailure {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "source statement diagnostics reached a prepared-template consumer",
+        )
+    }
+
     /// Rewrite a source diagnostic at a directive-specific boundary without collapsing an
     /// infrastructure failure into the user-facing lane.
     pub(crate) fn map_diagnostic(
@@ -30,6 +41,7 @@ impl TemplateError {
     ) -> Self {
         match self {
             Self::Diagnostic(diagnostic) => Self::Diagnostic(map(diagnostic)),
+            Self::Diagnostics(diagnostics) => Self::Diagnostics(diagnostics),
             Self::NonConstantReferenceInConstant(diagnostic) => {
                 Self::NonConstantReferenceInConstant(map(diagnostic))
             }
@@ -63,6 +75,9 @@ impl From<ExpressionParseError> for TemplateError {
     fn from(error: ExpressionParseError) -> Self {
         match error {
             ExpressionParseError::Diagnostic(diagnostic) => TemplateError::Diagnostic(diagnostic),
+            ExpressionParseError::Diagnostics(diagnostics) => {
+                TemplateError::Diagnostics(diagnostics)
+            }
             ExpressionParseError::NonConstantReferenceInConstant(diagnostic) => {
                 TemplateError::NonConstantReferenceInConstant(diagnostic)
             }

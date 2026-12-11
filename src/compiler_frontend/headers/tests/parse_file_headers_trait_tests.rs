@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_frontend::declaration_syntax::signature_members::SignatureMemberKind;
 
 #[test]
 fn trait_declaration_headers_parse_requirement_shells() {
@@ -33,8 +34,8 @@ fn trait_declaration_headers_parse_requirement_shells() {
 
     let copy_requirement = &declaration.requirements[2];
     assert!(matches!(
-        copy_requirement.signature.parameters[1].type_annotation,
-        ParsedTypeRef::This { .. }
+        copy_requirement.signature.parameters[1].kind,
+        SignatureMemberKind::DeclaredType(ParsedTypeRef::This { .. })
     ));
     assert!(matches!(
         copy_requirement.signature.ordinary_return_slots()[0].value,

@@ -15,6 +15,7 @@ use crate::compiler_frontend::ast::numeric_construction::DeferredExpressionSuffi
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::SourceSpan;
@@ -43,6 +44,8 @@ pub(crate) struct NumericDeferral {
 #[derive(Debug)]
 pub(crate) enum ExpressionParseError {
     Diagnostic(DiagnosticDraft),
+    /// Several independent authored errors at one abandoned syntax boundary.
+    Diagnostics(DiagnosticBag),
     /// An empty template directive argument that remains eligible for an enclosing directive rewrite.
     /// A constant-context name failure whose semantic cause is needed by member-shell resolution.
     NonConstantReferenceInConstant(DiagnosticDraft),
@@ -118,6 +121,7 @@ impl From<TemplateError> for ExpressionParseError {
     fn from(error: TemplateError) -> Self {
         match error {
             TemplateError::Diagnostic(diagnostic) => Self::Diagnostic(diagnostic),
+            TemplateError::Diagnostics(diagnostics) => Self::Diagnostics(diagnostics),
             TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::NonConstantReferenceInConstant(diagnostic)
             }
@@ -174,9 +178,7 @@ impl ExpressionParseError {
         match self {
             ExpressionParseError::Diagnostic(diagnostic)
             | ExpressionParseError::NonConstantReferenceInConstant(diagnostic) => Ok(diagnostic),
-            ExpressionParseError::Infrastructure(error) => {
-                Err(ExpressionParseError::Infrastructure(error))
-            }
+            error @ (Self::Diagnostics(_) | Self::Infrastructure(_)) => Err(error),
             ExpressionParseError::NumericDeferral(_) => Err(ExpressionParseError::Infrastructure(
                 InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
                     "a numeric-dependent expression fragment reached {boundary}, which cannot retain \

@@ -86,8 +86,8 @@ fn assert_invalid_receiver_call(source: &str, expected_reason_key: &'static str)
 // --------------------------
 
 #[test]
-fn rejects_brace_type_in_member_after_generic_collection_argument() {
-    let source = "f {boxed Box of [I32], tail {I32} :\n}\n";
+fn rejects_brace_element_type_in_member_after_generic_collection_argument() {
+    let source = "f {boxed Box of [I32], tail [{I32}] :\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,

@@ -1271,20 +1271,38 @@ pub(super) fn finish_file_output(
 
     // The parsing cursor's shared borrow has ended; register before publishing this source.
     for (header_index, defaults) in state.pending_defaults.drain(..) {
-        let HeaderKind::Function { signature, .. } = &mut state.headers[header_index].kind else {
+        let mut pending = defaults.into_iter().peekable();
+        state.headers[header_index]
+            .kind
+            .visit_member_lists_mut(|members| {
+                for member in members {
+                    member.visit_defaults_mut(&mut |default| -> Result<
+                        (),
+                        FileFrontendPrepareFailure,
+                    > {
+                        if let SignatureDefaultTokens::Range(range) = default
+                            && pending
+                                .peek()
+                                .is_some_and(|entry| entry.start == range.start())
+                            && let Some(entry) = pending.next()
+                        {
+                            let sequence = owner
+                                .register_token_sequence(&entry.runs)
+                                .map_err(FileFrontendPrepareFailure::Infrastructure)?;
+                            *default = SignatureDefaultTokens::Sequence(sequence);
+                        }
+                        Ok(())
+                    })?;
+                }
+                Ok::<_, FileFrontendPrepareFailure>(())
+            })?;
+        if pending.next().is_some() {
             return Err(FileFrontendPrepareFailure::Infrastructure(
                 InfrastructureFailure::internal(
                     CompilerStage::HeaderParsing,
-                    "segmented parameter defaults belong to a named function header",
+                    "segmented default has no matching retained member",
                 ),
             ));
-        };
-        for default in defaults {
-            let sequence = owner
-                .register_token_sequence(&default.runs)
-                .map_err(FileFrontendPrepareFailure::Infrastructure)?;
-            signature.parameters[default.parameter_index].default =
-                Some(SignatureDefaultTokens::Sequence(sequence));
         }
     }
 

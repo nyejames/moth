@@ -1276,6 +1276,9 @@ impl From<TemplateError> for TemplateNormalizationError {
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 TemplateNormalizationError::Diagnostic(diagnostic)
             }
+            TemplateError::Diagnostics(_) => {
+                TemplateError::unlowered_statement_diagnostics().into()
+            }
             TemplateError::Budget(exhaustion) => {
                 TemplateNormalizationError::Diagnostic(exhaustion.into_diagnostic())
             }

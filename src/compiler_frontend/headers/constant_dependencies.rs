@@ -16,7 +16,9 @@ use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, DiagnosticBag,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
-use crate::compiler_frontend::declaration_syntax::signature_members::SignatureDefaultView;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    SignatureDefaultTokens, SignatureDefaultView, SignatureDependency,
+};
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::headers::binding_environment::{
     FileVisibility, HeaderBindingEnvironment, NamespaceTypeMember, NamespaceValueMember,
@@ -38,6 +40,7 @@ use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::tokenizer::tokens::SourceTokens;
 use crate::compiler_frontend::utilities::token_scan::{
     InitializerReference, TokenFactView, collect_body_local_binding_names,
     collect_cursor_symbol_references, collect_scanned_symbol_references,
@@ -395,49 +398,28 @@ pub(crate) fn add_constant_initializer_dependencies(
                     .collect();
                 local_names.extend(parameter_names.iter().copied());
                 const_body_references.retain(|reference| !local_names.contains(&reference.name));
-                // A parameter default folds while this signature resolves in Stage 3, before a
-                // later const function body prepares. Record the same ordering edge as a body
-                // reference so the default's callee is prepared first. Defaults cannot name
-                // parameters, so only parameter spellings are excluded from their scan.
+                // Const callable defaults are needed during this walk. Other defaults use the
+                // later signature or nominal field completion path; a constructor that supplies
+                // a field does not make that field's default a dependency on the nominal type.
                 for parameter in &signature.parameters {
-                    let Some(default) = parameter.default else {
-                        continue;
-                    };
-                    let tokens = owner.tokens_ref();
-                    // Scan the same logical tokens AST receives so a split call or field access
-                    // has the same neighbours as its inline form.
-                    let references = match default
-                        .view(tokens)
-                        .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?
-                    {
-                        SignatureDefaultView::Sequence(sequence) => {
-                            let cursor = sequence.cursor().map_err(|error| {
-                                HeaderPreparationFailure::Infrastructure(
-                                    InfrastructureFailure::internal(
-                                        CompilerStage::HeaderParsing,
-                                        format!("const function parameter default token sequence could not be viewed: {error:?}"),
-                                    ).into(),
-                                )
+                    parameter.visit_dependencies(&mut |dependency| {
+                        if let SignatureDependency::Default(default) = dependency {
+                            let references = collect_const_parameter_default_references(
+                                default,
+                                owner.tokens_ref(),
+                                string_table,
+                            )
+                            .map_err(|error| {
+                                HeaderPreparationFailure::Infrastructure(error.into())
                             })?;
-                            collect_cursor_symbol_references(cursor, source_id, string_table)
+                            const_body_references.extend(
+                                references
+                                    .into_iter()
+                                    .filter(|reference| !parameter_names.contains(&reference.name)),
+                            );
                         }
-                        SignatureDefaultView::Range(range) => {
-                            let view = TokenFactView::from_source_range(tokens, range).map_err(|error| {
-                                HeaderPreparationFailure::Infrastructure(
-                                    InfrastructureFailure::internal(
-                                        CompilerStage::HeaderParsing,
-                                        format!("const function parameter default token range could not be viewed: {error:?}"),
-                                    ).into(),
-                                )
-                            })?;
-                            collect_scanned_symbol_references(view, source_id, string_table)
-                        }
-                    };
-                    const_body_references.extend(
-                        references
-                            .into_iter()
-                            .filter(|reference| !parameter_names.contains(&reference.name)),
-                    );
+                        Ok::<_, HeaderPreparationFailure>(())
+                    })?;
                 }
                 const_body_references.as_slice()
             }
@@ -463,13 +445,15 @@ pub(crate) fn add_constant_initializer_dependencies(
                 fields,
             } if generic_parameters.is_empty() => {
                 for field in fields {
-                    bind_local_type_uses(
-                        &mut field.type_annotation,
-                        visibility,
-                        module_symbols,
-                        &mut capacity_slots,
-                        true,
-                    );
+                    field.visit_type_annotations_mut(&mut |annotation| {
+                        bind_local_type_uses(
+                            annotation,
+                            visibility,
+                            module_symbols,
+                            &mut capacity_slots,
+                            true,
+                        );
+                    });
                 }
                 &[]
             }
@@ -583,7 +567,7 @@ pub(crate) fn add_constant_initializer_dependencies(
                 // External non-constants are deferred to AST because header stage cannot
                 // determine whether an external call is foldable or valid in all contexts.
                 ConstantReferenceResolution::SourceNonConstant { .. } => {
-                    // A const body's or const-signature default's own eligibility pass reports
+                    // A const body's or parameter default's own eligibility pass reports
                     // its runtime call or binding with a call-site label; the dependency scan
                     // must not duplicate it. Signature capacities keep their established
                     // header-stage diagnostics.
@@ -600,7 +584,7 @@ pub(crate) fn add_constant_initializer_dependencies(
                 // name the root-local isolation rule with both sites instead of the generic
                 // constant-visibility error.
                 ConstantReferenceResolution::NotVisible { name } => {
-                    // A const body may read its own parameter or local, and a const-signature
+                    // A const body may read its own parameter or local, and a member
                     // default may name a spelling that is not visible here. Scope-aware AST
                     // resolution owns that decision, so an unresolved header name must not
                     // become a false dependency error.
@@ -695,6 +679,39 @@ pub(crate) fn add_constant_initializer_dependencies(
     }
 
     Ok(report)
+}
+
+/// Scan the same logical tokens AST sees, including defaults with physical line breaks.
+fn collect_const_parameter_default_references(
+    default: SignatureDefaultTokens,
+    tokens: &SourceTokens,
+    strings: &StringTable,
+) -> Result<Vec<InitializerReference>, InfrastructureFailure> {
+    let source_id = tokens.source();
+    Ok(match default.view(tokens)? {
+        SignatureDefaultView::Sequence(sequence) => {
+            let cursor = sequence.cursor().map_err(|error| {
+                InfrastructureFailure::internal(
+                    CompilerStage::HeaderParsing,
+                    format!(
+                        "const function parameter default token sequence could not be viewed: {error:?}"
+                    ),
+                )
+            })?;
+            collect_cursor_symbol_references(cursor, source_id, strings)
+        }
+        SignatureDefaultView::Range(range) => {
+            let view = TokenFactView::from_source_range(tokens, range).map_err(|error| {
+                InfrastructureFailure::internal(
+                    CompilerStage::HeaderParsing,
+                    format!(
+                        "const function parameter default token range could not be viewed: {error:?}"
+                    ),
+                )
+            })?;
+            collect_scanned_symbol_references(view, source_id, strings)
+        }
+    })
 }
 
 fn classify_reference(

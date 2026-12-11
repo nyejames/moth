@@ -314,6 +314,9 @@ fn parse_args_diagnostic(source: &str) -> DiagnosticDraft {
         ExpressionParseError::Infrastructure(error) => {
             panic!("expected user diagnostic, found infrastructure error: {error:?}")
         }
+        ExpressionParseError::Diagnostics(batch) => {
+            panic!("expected one authored diagnostic, got {batch:?}")
+        }
         ExpressionParseError::NumericDeferral(deferral) => {
             panic!("expected user diagnostic, found numeric deferral: {deferral:?}")
         }
