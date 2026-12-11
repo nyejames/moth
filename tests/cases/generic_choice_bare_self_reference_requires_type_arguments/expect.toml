@@ -8,5 +8,5 @@ code = "MOTH-RULE-0057"
 reason = "invalid_generic_instantiation.missing_type_arguments"
 path = "input/@entry.moth"
 line = 1
-column = 31
+column = 40
 count = 1

@@ -1,1 +1,1 @@
-Tree type T :: Branch | child Tree |, Leaf;
+Tree type T :: Branch | value T, child Tree |, Leaf;
