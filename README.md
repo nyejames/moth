@@ -80,7 +80,7 @@ Just by looking at the call, you know `append_scores` may change `trial`, while 
 <div align="center">
 
 [Values and Bindings]([./docs/docs/cheatsheet/moth-language-cheatsheet.mtf](https://nyejames.github.io/moth/docs/bindings/)) |
-[Language Basics]([https://nyejames.github.io/moth/docs/](https://nyejames.github.io/moth/docs/language-overview/))
+[Language Basics](https://nyejames.github.io/moth/docs/language-overview/)
 
 </div>
 
