@@ -31,7 +31,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidAssignmentTargetReason, InvalidFieldAccessReason, InvalidReceiverCallReason,
     InvalidTemplateStructureReason, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -726,8 +726,8 @@ fn parse_postfix_chain_typed(
         let next_token = next_token_tag(token_stream);
         let reason = if type_interner
             .environment()
-            .variants_for(receiver_type_id)
-            .is_some()
+            .custom_type_for(receiver_type_id)
+            .is_some_and(CustomTypeDefinition::has_variants)
             && next_token != Some(TokenTag::OPEN_PARENTHESIS)
         {
             if next_token_is_assignment_operator(next_token) {

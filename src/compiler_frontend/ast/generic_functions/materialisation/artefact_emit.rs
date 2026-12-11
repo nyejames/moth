@@ -816,8 +816,10 @@ impl GenericTemplateArtefact {
                 .is_some()
             {
                 Some(match environment.type_environment.get(type_id) {
-                    Some(TypeDefinition::Struct(_)) => GenericDeclarationKind::Struct,
-                    Some(TypeDefinition::Choice(_)) => GenericDeclarationKind::Choice,
+                    Some(TypeDefinition::Custom(definition)) if definition.has_variants() => {
+                        GenericDeclarationKind::Choice
+                    }
+                    Some(TypeDefinition::Custom(_)) => GenericDeclarationKind::Struct,
                     _ => {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::GenericMaterialisation,
@@ -1205,8 +1207,7 @@ impl GenericTemplateArtefact {
                 })?;
                 let nominal_parameter_list_id =
                     match environment.type_environment.get(nominal_type_id) {
-                        Some(TypeDefinition::Struct(definition)) => definition.generic_parameters,
-                        Some(TypeDefinition::Choice(definition)) => definition.generic_parameters,
+                        Some(TypeDefinition::Custom(definition)) => definition.generic_parameters,
                         _ => {
                             return Err(InfrastructureFailure::internal(
                                 CompilerStage::GenericMaterialisation,
@@ -1540,10 +1541,12 @@ impl GenericTemplateArtefact {
                         "Materialised callable nominal has no generated nominal path",
                     )
                 })?;
-            if matches!(
-                environment.type_environment.get(type_id),
-                Some(TypeDefinition::Choice(_))
-            ) {
+            let Some(TypeDefinition::Custom(definition)) =
+                environment.type_environment.get(type_id)
+            else {
+                continue;
+            };
+            if definition.has_variants() {
                 if !environment
                     .lookups
                     .imported_choice_definitions
@@ -1555,12 +1558,6 @@ impl GenericTemplateArtefact {
                         .imported_choice_definitions
                         .push(crate::compiler_frontend::ast::AstChoiceDefinition { nominal_path });
                 }
-                continue;
-            }
-            if !matches!(
-                environment.type_environment.get(type_id),
-                Some(TypeDefinition::Struct(_))
-            ) {
                 continue;
             }
             if environment

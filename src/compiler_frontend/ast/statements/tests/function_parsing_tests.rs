@@ -513,7 +513,7 @@ fn parses_final_error_return_slot_in_function_signature() {
                     .error()
                     .expect("Error return type should be resolved")
             ),
-            Some(TypeDefinition::Struct(_))
+            Some(TypeDefinition::Custom(_))
         ),
         "builtin Error should resolve to a struct type"
     );
@@ -1096,7 +1096,7 @@ fn resolves_named_struct_type_in_function_parameters() {
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "show");
     assert!(matches!(
         ast.type_environment.get(signature.parameters[0].type_id),
-        Some(TypeDefinition::Struct(definition)) if !definition.const_record
+        Some(TypeDefinition::Custom(definition)) if definition.is_field_only()
     ));
 }
 
@@ -1114,7 +1114,7 @@ fn resolves_named_struct_type_in_function_returns() {
     );
     assert!(matches!(
         ast.type_environment.get(signature.parameters[0].type_id),
-        Some(TypeDefinition::Struct(definition)) if !definition.const_record
+        Some(TypeDefinition::Custom(definition)) if definition.is_field_only()
     ));
 }
 

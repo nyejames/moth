@@ -221,14 +221,13 @@ fn project_target_type_identity(
     };
 
     let nominal_id = match definition {
-        TypeDefinition::Struct(def) => def.id,
-        TypeDefinition::Choice(def) => def.id,
+        TypeDefinition::Custom(def) => def.id,
         _ => {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
                     "public-interface draft evidence projection: the evidence target TypeId({}) \
-                 resolved to {:?}, not a nominal struct or choice; source conformance targets \
+                 resolved to {:?}, not a nominal custom type; source conformance targets \
                  must be same-file nominal types",
                     evidence.target_type_id.0, definition
                 ),

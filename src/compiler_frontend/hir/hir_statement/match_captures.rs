@@ -335,10 +335,10 @@ impl<'a> HirBuilder<'a> {
         scrutinee_type_id: TypeId,
         span: &Option<SourceSpan>,
     ) -> Result<ChoiceId, HirConstructionFailure> {
-        if self
+        if !self
             .type_environment
-            .variants_for(scrutinee_type_id)
-            .is_none()
+            .custom_type_for(scrutinee_type_id)
+            .is_some_and(|definition| definition.has_variants())
         {
             return Err(InfrastructureFailure::hir_transformation(
                 "Choice pattern capture used with non-choice scrutinee type",

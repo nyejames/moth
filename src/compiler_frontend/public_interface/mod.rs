@@ -117,8 +117,6 @@ pub(crate) use model::{
 #[cfg(test)]
 pub(crate) use receiver_projection::CallableSeedKind;
 #[cfg(test)]
-pub(crate) use receiver_projection::build_callable_seed_table;
-#[cfg(test)]
 use receiver_projection::receiver_method_semantics_from_seed;
 #[cfg(test)]
 use trait_projection::DirectTraitProjection;

@@ -54,7 +54,7 @@ use crate::compiler_frontend::compiler_messages::{
     NamespaceTypeValueMisuseKind, PathKind, ReceiverCallKind, TypeAnnotationContext,
     TypeMismatchContext, UnknownTypeNameSite, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::StructTypeDefinition;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::display::{TypeDisplayShape, TypeDisplayView};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, builtin_type_ids};
@@ -1428,22 +1428,22 @@ fn propagation_boundary_renderers_preserve_authored_count_and_semantic_error_typ
     let error_path = path_fork
         .try_intern_portable_path("ParseFailure", &mut string_table)
         .expect("type path fits");
-    let (_, produced_error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, produced_error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: error_path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let entry_error_path = path_fork
         .try_intern_portable_path("Error", &mut string_table)
         .expect("entry type path fits");
-    let (_, entry_error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, entry_error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: entry_error_path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let path_table = path_fork.snapshot_table();
     for count in [2, 5] {
@@ -1494,17 +1494,17 @@ fn propagation_boundary_renderers_preserve_authored_count_and_semantic_error_typ
     assert_eq!(
         view.types()
             .shape(facts.first_error_type.expect("produced error type")),
-        TypeDisplayShape::Struct {
+        TypeDisplayShape::Custom {
             path: error_path,
-            const_record: false
+            has_variants: false
         }
     );
     assert_eq!(
         view.types()
             .shape(facts.second_error_type.expect("entry error type")),
-        TypeDisplayShape::Struct {
+        TypeDisplayShape::Custom {
             path: entry_error_path,
-            const_record: false
+            has_variants: false,
         }
     );
     let context = DiagnosticRenderContext::new(&string_table).with_path_table(&path_table);

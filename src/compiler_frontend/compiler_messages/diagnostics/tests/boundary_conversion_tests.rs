@@ -43,7 +43,7 @@ use crate::compiler_frontend::compiler_messages::{
     DiagnosticSeverity, InvalidFallibleHandlingReason, PreparedFailure, SourceSpanCapacityResource,
     TypeMismatchContext,
 };
-use crate::compiler_frontend::datatypes::definitions::StructTypeDefinition;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::display::TypeDisplayShape;
 use crate::compiler_frontend::datatypes::display::TypeDisplayView;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -1120,12 +1120,12 @@ fn capture_from_bag_preserves_nominal_type_rendering_without_path_payloads() {
         .try_intern_portable_path("NominalType", &mut string_table)
         .expect("nominal path fits");
     let mut type_environment = TypeEnvironment::new();
-    let (_, nominal_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, nominal_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: nominal_path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let draft = types_borrows_targets::type_mismatch(
         nominal_type,
@@ -1156,9 +1156,9 @@ fn capture_from_bag_preserves_nominal_type_rendering_without_path_payloads() {
     assert_eq!(mismatch.context, TypeMismatchContext::Assignment);
     assert_eq!(
         view.types().shape(mismatch.expected),
-        TypeDisplayShape::Struct {
+        TypeDisplayShape::Custom {
             path: nominal_path,
-            const_record: false
+            has_variants: false
         }
     );
     assert_eq!(

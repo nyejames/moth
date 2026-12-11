@@ -553,7 +553,7 @@ fn parses_choice_match_arms_with_bare_and_qualified_variants() {
         .expect("scrutinee is single-valued");
     assert!(
         ast.type_environment
-            .choice_definition_for(scrutinee_type)
+            .custom_type_for(scrutinee_type)
             .is_some(),
         "choice match scrutinee should preserve choice type identity"
     );

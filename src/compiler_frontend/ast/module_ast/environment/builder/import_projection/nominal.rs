@@ -5,6 +5,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::datatypes::definitions::CustomVariantDefinition;
 use crate::compiler_frontend::public_interface::PublicCallableReturnContract;
 
 fn collect_semantic_type_origins(
@@ -169,9 +170,24 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
         for (origin, record) in &imported_nominals {
             let nominal_path = imported_nominal_path(origin, string_table, self.path_fork)?;
-            let generic_parameters = match &record.semantics {
-                PublicDeclarationSemantics::Struct(semantics) => &semantics.generic_parameters,
-                PublicDeclarationSemantics::Choice(semantics) => &semantics.generic_parameters,
+            let (generic_parameters, variants) = match &record.semantics {
+                PublicDeclarationSemantics::Struct(semantics) => {
+                    (&semantics.generic_parameters, Box::default())
+                }
+                PublicDeclarationSemantics::Choice(semantics) => (
+                    &semantics.generic_parameters,
+                    semantics
+                        .variants
+                        .iter()
+                        .enumerate()
+                        .map(|(tag, variant)| CustomVariantDefinition {
+                            name: string_table.intern(&variant.name),
+                            tag,
+                            payload: Box::new([]),
+                            span: None,
+                        })
+                        .collect(),
+                ),
                 _ => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -183,36 +199,15 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let generic_parameter_list_id =
                 self.register_imported_generic_parameters(generic_parameters, string_table)?;
 
-            let type_id = match &record.semantics {
-                PublicDeclarationSemantics::Struct(_) => {
-                    self.type_environment
-                        .register_nominal_struct(StructTypeDefinition {
-                            id: NominalTypeId(0),
-                            path: nominal_path,
-                            fields: Box::new([]),
-                            generic_parameters: generic_parameter_list_id,
-                            const_record: false,
-                        })
-                        .1
-                }
-                PublicDeclarationSemantics::Choice(_) => {
-                    self.type_environment
-                        .register_nominal_choice(ChoiceTypeDefinition {
-                            id: NominalTypeId(0),
-                            path: nominal_path,
-                            variants: Box::new([]),
-                            generic_parameters: generic_parameter_list_id,
-                        })
-                        .1
-                }
-                _ => {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "Imported nominal projection received a non-nominal declaration",
-                    )
-                    .into());
-                }
-            };
+            let (_, type_id) = self
+                .type_environment
+                .register_nominal_shell(CustomTypeDefinition {
+                    id: NominalTypeId(0),
+                    path: nominal_path,
+                    generic_parameters: generic_parameter_list_id,
+                    fields: Box::new([]),
+                    variants,
+                });
 
             self.imported_type_ids_by_origin
                 .insert(origin.clone(), type_id);
@@ -479,7 +474,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     ) -> Result<(), ExpressionParseError> {
         let nominal_path = self
             .type_environment
-            .struct_definition_for(type_id)
+            .custom_type_for(type_id)
             .ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
@@ -525,8 +520,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             });
         }
 
-        self.type_environment
-            .update_struct_fields(type_id, fields.into_boxed_slice());
+        self.type_environment.update_nominal_members(
+            type_id,
+            fields.into_boxed_slice(),
+            Box::new([]),
+        );
         Rc::make_mut(&mut self.resolved_struct_fields_by_path)
             .insert(nominal_path, field_declarations.clone());
         if semantics.generic_parameters.is_empty() {
@@ -544,7 +542,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     ) -> Result<(), ExpressionParseError> {
         let nominal_path = self
             .type_environment
-            .choice_definition_for(type_id)
+            .custom_type_for(type_id)
             .ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
@@ -555,41 +553,36 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let mut variants = Vec::with_capacity(semantics.variants.len());
 
         for (tag, variant) in semantics.variants.iter().enumerate() {
-            let payload = if variant.payload_fields.is_empty() {
-                ChoiceVariantPayloadDefinition::Unit
-            } else {
-                let mut fields = Vec::with_capacity(variant.payload_fields.len());
-                for field in &variant.payload_fields {
-                    let field_type_id =
-                        self.intern_imported_canonical_type(&field.type_identity)?;
-                    fields.push(FieldDefinition {
-                        name: self
-                            .path_fork
-                            .try_intern_child(nominal_path, string_table.intern(&field.name))
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(
-                                    CompilerStage::AstConstruction,
-                                    "Imported field path table exhausted",
-                                )
-                            })?,
-                        type_id: field_type_id,
-                        span: None,
-                    });
-                }
-                ChoiceVariantPayloadDefinition::Record {
-                    fields: fields.into_boxed_slice(),
-                }
-            };
-            variants.push(ChoiceVariantDefinition {
+            let mut payload = Vec::with_capacity(variant.payload_fields.len());
+            for field in &variant.payload_fields {
+                let field_type_id = self.intern_imported_canonical_type(&field.type_identity)?;
+                payload.push(FieldDefinition {
+                    name: self
+                        .path_fork
+                        .try_intern_child(nominal_path, string_table.intern(&field.name))
+                        .ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                "Imported field path table exhausted",
+                            )
+                        })?,
+                    type_id: field_type_id,
+                    span: None,
+                });
+            }
+            variants.push(CustomVariantDefinition {
                 name: string_table.intern(&variant.name),
                 tag,
-                payload,
+                payload: payload.into_boxed_slice(),
                 span: None,
             });
         }
 
-        self.type_environment
-            .update_choice_variants(type_id, variants.into_boxed_slice());
+        self.type_environment.update_nominal_members(
+            type_id,
+            Box::new([]),
+            variants.into_boxed_slice(),
+        );
         if semantics.generic_parameters.is_empty() {
             self.imported_choice_definitions
                 .push(AstChoiceDefinition { nominal_path });

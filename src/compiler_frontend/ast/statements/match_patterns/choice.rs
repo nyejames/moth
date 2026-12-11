@@ -18,7 +18,6 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 use crate::compiler_frontend::compiler_messages::{
     DeferredFeatureReason, DiagnosticToken, InvalidMatchPatternReason,
 };
-use crate::compiler_frontend::datatypes::definitions::ChoiceVariantPayloadDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::declaration_syntax::choice::{ChoiceVariant, ChoiceVariantPayload};
@@ -117,18 +116,16 @@ pub(in crate::compiler_frontend::ast::statements) fn finish_pending_choice_patte
 
     let mut captures = Vec::with_capacity(pattern.captures.len());
     for capture in pattern.captures {
-        let field_type_id = match &variant.payload {
-            ChoiceVariantPayloadDefinition::Record { fields } => {
-                fields.get(capture.field_index).map(|field| field.type_id)
-            }
-            ChoiceVariantPayloadDefinition::Unit => None,
-        }
-        .ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "a pending choice capture names a field its variant lacks",
-            )
-        })?;
+        let field_type_id = variant
+            .payload
+            .get(capture.field_index)
+            .map(|field| field.type_id)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "a pending choice capture names a field its variant lacks",
+                )
+            })?;
 
         captures.push(ChoicePayloadCapture {
             field_index: capture.field_index,

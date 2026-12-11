@@ -40,8 +40,8 @@ use crate::compiler_frontend::ast::type_resolution::{
     StructFieldResolutionError, collect_type_parameter_ids_from_choice_variants,
     collect_type_parameter_ids_from_declarations, resolve_choice_variant_payload_types,
     resolve_struct_constructor_shell_types, resolve_struct_field_types,
-    validate_generic_parameters_used, validate_no_recursive_generic_type,
-    validate_no_recursive_runtime_structs,
+    validate_generic_parameters_used, validate_no_non_generic_payload_self_reference,
+    validate_no_recursive_generic_type, validate_no_recursive_runtime_structs,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -51,8 +51,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition,
-    StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition,
 };
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
 use crate::compiler_frontend::declaration_syntax::choice::{
@@ -121,100 +120,77 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 .module_symbols
                 .source_path_for_header(header)
                 .expect("header body range has no prepared source-path identity");
-            match &header.kind {
+            let (generic_parameters, source_by_path, shell, variants) = match &header.kind {
                 HeaderKind::Struct {
                     generic_parameters, ..
-                } => {
-                    self.struct_source_by_path
-                        .insert(header.declaration_path, source_file);
-                    let generic_param_list_id = if generic_parameters.is_empty() {
-                        None
-                    } else {
-                        let registered = self.type_environment.register_generic_parameter_list(
-                            generic_parameters
-                                .parameters
-                                .iter()
-                                .map(|parameter| (parameter.id, parameter.name)),
-                            &FxHashMap::default(),
-                        );
-                        let list_id = registered.list_id;
-                        self.generic_parameter_lists_by_path
-                            .insert(header.declaration_path, registered);
-                        Some(list_id)
-                    };
-
-                    let struct_def = StructTypeDefinition {
-                        id: NominalTypeId(0),
-                        path: header.declaration_path,
-                        fields: Box::new([]),
-                        generic_parameters: generic_param_list_id,
-                        const_record: false,
-                    };
-                    let (_, struct_type_id) =
-                        self.type_environment.register_nominal_struct(struct_def);
-                    Rc::make_mut(&mut self.nominal_type_ids_by_path)
-                        .insert(header.declaration_path, struct_type_id);
-
-                    self.replace_declaration(
-                        declaration_id,
-                        Declaration {
-                            id: header.declaration_path.to_owned(),
-                            type_id: struct_type_id,
-                            type_syntax: None,
-                            value_mode: ValueMode::ImmutableReference,
-                            value: DeclarationValue::Shell(DeclarationShell::Struct),
-                            binding_span: header.name_span,
-                            config_contract: None,
-                        },
-                    )?;
-                }
+                } => (
+                    generic_parameters,
+                    &mut self.struct_source_by_path,
+                    DeclarationShell::Struct,
+                    Box::default(),
+                ),
                 HeaderKind::Choice {
-                    generic_parameters, ..
-                } => {
-                    self.choice_source_by_path
-                        .insert(header.declaration_path, source_file);
-                    let generic_param_list_id = if generic_parameters.is_empty() {
-                        None
-                    } else {
-                        let registered = self.type_environment.register_generic_parameter_list(
-                            generic_parameters
-                                .parameters
-                                .iter()
-                                .map(|parameter| (parameter.id, parameter.name)),
-                            &FxHashMap::default(),
-                        );
-                        let list_id = registered.list_id;
-                        self.generic_parameter_lists_by_path
-                            .insert(header.declaration_path, registered);
-                        Some(list_id)
-                    };
+                    generic_parameters,
+                    variants,
+                } => (
+                    generic_parameters,
+                    &mut self.choice_source_by_path,
+                    DeclarationShell::Choice,
+                    variants
+                        .iter()
+                        .enumerate()
+                        .map(|(tag, variant)| CustomVariantDefinition {
+                            name: variant.id,
+                            tag,
+                            payload: Box::new([]),
+                            span: variant.span,
+                        })
+                        .collect(),
+                ),
+                _ => continue,
+            };
+            source_by_path.insert(header.declaration_path, source_file);
 
-                    let choice_def = ChoiceTypeDefinition {
-                        id: NominalTypeId(0),
-                        path: header.declaration_path,
-                        variants: Box::new([]),
-                        generic_parameters: generic_param_list_id,
-                    };
-                    let (_, choice_type_id) =
-                        self.type_environment.register_nominal_choice(choice_def);
-                    Rc::make_mut(&mut self.nominal_type_ids_by_path)
-                        .insert(header.declaration_path, choice_type_id);
+            let generic_param_list_id = if generic_parameters.is_empty() {
+                None
+            } else {
+                let registered = self.type_environment.register_generic_parameter_list(
+                    generic_parameters
+                        .parameters
+                        .iter()
+                        .map(|parameter| (parameter.id, parameter.name)),
+                    &FxHashMap::default(),
+                );
+                let list_id = registered.list_id;
+                self.generic_parameter_lists_by_path
+                    .insert(header.declaration_path, registered);
+                Some(list_id)
+            };
 
-                    self.replace_declaration(
-                        declaration_id,
-                        Declaration {
-                            id: header.declaration_path.to_owned(),
-                            type_id: choice_type_id,
-                            type_syntax: None,
-                            value_mode: ValueMode::ImmutableReference,
-                            value: DeclarationValue::Shell(DeclarationShell::Choice),
-                            binding_span: header.name_span,
-                            config_contract: None,
-                        },
-                    )?;
-                }
-                _ => {}
-            }
+            let (_, type_id) = self
+                .type_environment
+                .register_nominal_shell(CustomTypeDefinition {
+                    id: NominalTypeId(0),
+                    path: header.declaration_path,
+                    generic_parameters: generic_param_list_id,
+                    fields: Box::new([]),
+                    variants,
+                });
+            Rc::make_mut(&mut self.nominal_type_ids_by_path)
+                .insert(header.declaration_path, type_id);
+
+            self.replace_declaration(
+                declaration_id,
+                Declaration {
+                    id: header.declaration_path,
+                    type_id,
+                    type_syntax: None,
+                    value_mode: ValueMode::ImmutableReference,
+                    value: DeclarationValue::Shell(shell),
+                    binding_span: header.name_span,
+                    config_contract: None,
+                },
+            )?;
         }
 
         Ok(())
@@ -397,8 +373,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let field_definitions = field_definitions_from_declarations(&resolved_fields);
 
             if let Some(&type_id) = self.nominal_type_ids_by_path.get(&header.declaration_path) {
-                self.type_environment
-                    .update_struct_fields(type_id, field_definitions);
+                self.type_environment.update_nominal_members(
+                    type_id,
+                    field_definitions,
+                    Box::new([]),
+                );
             }
 
             // Update the AST-owned shell table with resolved fields so later stages
@@ -542,16 +521,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let mut variant_definitions = Vec::with_capacity(resolved_variants.len());
             for (tag, variant) in resolved_variants.iter().enumerate() {
                 let payload = match &variant.payload {
-                    ChoiceVariantPayload::Unit => ChoiceVariantPayloadDefinition::Unit,
+                    ChoiceVariantPayload::Unit => Box::new([]),
                     ChoiceVariantPayload::Record { fields } => {
-                        let field_definitions = field_definitions_from_declarations(fields);
-                        ChoiceVariantPayloadDefinition::Record {
-                            fields: field_definitions,
-                        }
+                        field_definitions_from_declarations(fields)
                     }
                 };
 
-                variant_definitions.push(ChoiceVariantDefinition {
+                variant_definitions.push(CustomVariantDefinition {
                     name: variant.id,
                     tag,
                     payload,
@@ -575,8 +551,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 return Err(error.into());
             };
 
-            self.type_environment
-                .update_choice_variants(choice_type_id, variant_definitions.into_boxed_slice());
+            self.type_environment.update_nominal_members(
+                choice_type_id,
+                Box::new([]),
+                variant_definitions.into_boxed_slice(),
+            );
 
             // Update the AST-owned shell table with resolved variants for later
             // constant constructor parsing and body emission.
@@ -913,8 +892,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     {
                         let field_definitions =
                             field_definitions_from_declarations(&resolved_fields);
-                        self.type_environment
-                            .update_struct_fields(struct_type_id, field_definitions);
+                        self.type_environment.update_nominal_members(
+                            struct_type_id,
+                            field_definitions,
+                            Box::new([]),
+                        );
                     }
 
                     // Store resolved constructor shell types for constant parsing.
@@ -980,24 +962,21 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         let mut variant_definitions = Vec::with_capacity(resolved_variants.len());
                         for (tag, variant) in resolved_variants.iter().enumerate() {
                             let payload = match &variant.payload {
-                                ChoiceVariantPayload::Unit => ChoiceVariantPayloadDefinition::Unit,
+                                ChoiceVariantPayload::Unit => Box::new([]),
                                 ChoiceVariantPayload::Record { fields } => {
-                                    let field_definitions =
-                                        field_definitions_from_declarations(fields);
-                                    ChoiceVariantPayloadDefinition::Record {
-                                        fields: field_definitions,
-                                    }
+                                    field_definitions_from_declarations(fields)
                                 }
                             };
-                            variant_definitions.push(ChoiceVariantDefinition {
+                            variant_definitions.push(CustomVariantDefinition {
                                 name: variant.id,
                                 tag,
                                 payload,
                                 span: variant.span,
                             });
                         }
-                        self.type_environment.update_choice_variants(
+                        self.type_environment.update_nominal_members(
                             choice_type_id,
+                            Box::new([]),
                             variant_definitions.into_boxed_slice(),
                         );
                     }
@@ -1601,6 +1580,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let mut type_interner =
                 AstTypeInterner::new(&mut self.type_environment, &mut compatibility_cache);
 
+            let validate_payload = matches!(
+                &header.kind,
+                HeaderKind::Choice { generic_parameters, .. } if generic_parameters.is_empty()
+            );
             let mut declarations = Vec::with_capacity(fields.len());
             for field in fields {
                 let declaration = signature_member_to_declaration(
@@ -1642,6 +1625,15 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         Err(error) => error,
                     },
                 })?;
+                // Resolve and check each payload before a later member can report its failure.
+                if validate_payload {
+                    validate_no_non_generic_payload_self_reference(
+                        &header.declaration_path,
+                        declaration.type_id,
+                        type_interner.environment(),
+                        declaration.binding_span,
+                    )?;
+                }
                 declarations.push(declaration);
             }
 

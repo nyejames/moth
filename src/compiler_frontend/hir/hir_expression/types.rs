@@ -11,9 +11,7 @@
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantPayloadDefinition, TypeDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::generic_identity_bridge::generic_instantiation_key_argument_type_ids;
 use crate::compiler_frontend::datatypes::ids::TypeId as FrontendTypeId;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -205,7 +203,11 @@ impl<'a> HirBuilder<'a> {
         // the TypeEnvironment as the single metadata owner while avoiding a long
         // immutable borrow across `self` mutations.
         let variant_definitions = {
-            let Some(variants) = self.type_environment.variants_for(type_id) else {
+            let Some(variants) = self
+                .type_environment
+                .variants_for(type_id)
+                .filter(|variants| !variants.is_empty())
+            else {
                 return Err(InfrastructureFailure::hir_transformation(format!(
                     "Choice TypeId {:?} has no variant metadata",
                     type_id
@@ -215,19 +217,15 @@ impl<'a> HirBuilder<'a> {
 
             let mut lowered_variants = Vec::with_capacity(variants.len());
             for variant in variants {
-                let mut lowered_fields = Vec::new();
-
-                if let ChoiceVariantPayloadDefinition::Record { fields } = &variant.payload {
-                    lowered_fields.reserve(fields.len());
-                    for field in fields {
-                        let Some(field_name) = self.path_fork.try_component(field.name) else {
-                            return Err(InfrastructureFailure::hir_transformation(
-                                "Choice variant field is missing a name",
-                            )
-                            .into());
-                        };
-                        lowered_fields.push((field_name, field.type_id));
-                    }
+                let mut lowered_fields = Vec::with_capacity(variant.payload.len());
+                for field in variant.payload.iter() {
+                    let Some(field_name) = self.path_fork.try_component(field.name) else {
+                        return Err(InfrastructureFailure::hir_transformation(
+                            "Choice variant field is missing a name",
+                        )
+                        .into());
+                    };
+                    lowered_fields.push((field_name, field.type_id));
                 }
 
                 lowered_variants.push((variant.name, lowered_fields));

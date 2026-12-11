@@ -583,14 +583,14 @@ fn register_error_nominal_type(
         path_fork,
         string_table,
     );
-    let struct_def = crate::compiler_frontend::datatypes::definitions::StructTypeDefinition {
+    let struct_def = crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition {
         id: crate::compiler_frontend::datatypes::ids::NominalTypeId(0),
         path: error_path,
         fields: Vec::new().into(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     };
-    let (_, error_type_id) = type_environment.register_nominal_struct(struct_def);
+    let (_, error_type_id) = type_environment.register_nominal_custom(struct_def);
     error_type_id
 }
 

@@ -1792,9 +1792,9 @@ fn borrow_problem_hir_extractor_preserves_native_map_lane_effects() {
     let code_path = paths
         .try_intern_child(error_path, strings.intern("code"))
         .expect("builtin Error code path should fit");
-    use crate::compiler_frontend::datatypes::definitions::{FieldDefinition, StructTypeDefinition};
+    use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
     use crate::compiler_frontend::datatypes::ids::NominalTypeId;
-    let (_, error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: error_path,
         fields: Box::new([
@@ -1810,7 +1810,7 @@ fn borrow_problem_hir_extractor_preserves_native_map_lane_effects() {
             },
         ]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let mut expressions = HirExpressionStore::default();
     let receiver = hir_expression(

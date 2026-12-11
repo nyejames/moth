@@ -2,7 +2,7 @@
 
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
-use crate::compiler_frontend::datatypes::definitions::{StructTypeDefinition, TypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_bindings::GenericTypeBindings;
 use crate::compiler_frontend::datatypes::generic_identity_bridge::{
@@ -53,12 +53,12 @@ fn register_empty_generic_struct(
     let path = path_builder
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    let (nominal_id, _) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (nominal_id, _) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
-        fields: Box::new([]),
         generic_parameters: Some(generic_parameters),
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
     nominal_id
 }

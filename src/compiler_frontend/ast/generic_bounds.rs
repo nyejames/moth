@@ -134,8 +134,7 @@ fn validate_type_recursive(
 
         Some(
             TypeDefinition::Builtin(..)
-            | TypeDefinition::Struct(..)
-            | TypeDefinition::Choice(..)
+            | TypeDefinition::Custom(..)
             | TypeDefinition::External(..)
             | TypeDefinition::GenericParameter(..)
             | TypeDefinition::AnonymousConstRecordMarker,

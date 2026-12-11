@@ -300,7 +300,9 @@ impl<'hir> JsEmitter<'hir> {
     /// WHY: choice carriers are object literals with a `tag` property, so equality
     /// must compare tags rather than using reference equality.
     fn is_choice_type_id(&self, type_id: TypeId) -> bool {
-        self.type_environment.variants_for(type_id).is_some()
+        self.type_environment
+            .custom_type_for(type_id)
+            .is_some_and(|definition| definition.has_variants())
     }
 
     // ----------------------------

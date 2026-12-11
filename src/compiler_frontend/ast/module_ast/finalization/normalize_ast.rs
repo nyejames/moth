@@ -206,13 +206,18 @@ impl AstFinalizer<'_, '_> {
                             type_id.0
                         ))
                     })?;
-                    let TypeDefinition::Struct(struct_definition) = definition else {
-                        return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                            "public default synchronization: a struct root at {:?} references TypeId({}) which is not a struct definition",
-                            root.path,
-                            type_id.0
-                        ))
-                        .into());
+                    let struct_definition = match definition {
+                        TypeDefinition::Custom(definition) if definition.is_field_only() => {
+                            definition
+                        }
+                        _ => {
+                            return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                                "public default synchronization: a struct root at {:?} references TypeId({}) which is not a struct definition",
+                                root.path,
+                                type_id.0
+                            ))
+                            .into());
+                        }
                     };
                     if struct_definition.generic_parameters.is_some() {
                         // Generic struct: must have no emitted node.

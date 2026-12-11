@@ -1926,14 +1926,12 @@ impl ModuleMaterialisationCapture {
                 .get(&path)
                 .and_then(|template| template.generic_parameter_owner.clone());
             let generic_parameter_owner = match resolved.receiver.as_ref() {
-                Some(ReceiverKey::Struct(receiver_path) | ReceiverKey::Choice(receiver_path)) => {
-                    public_nominal_origins_by_path
-                        .get(receiver_path)
-                        .cloned()
-                        .map(GenericDeclarationOrigin::nominal_type)
-                        .transpose()?
-                        .or(existing_owner)
-                }
+                Some(ReceiverKey::Custom(receiver_path)) => public_nominal_origins_by_path
+                    .get(receiver_path)
+                    .cloned()
+                    .map(GenericDeclarationOrigin::nominal_type)
+                    .transpose()?
+                    .or(existing_owner),
                 Some(ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_)) => {
                     if public_origins_by_path.contains_key(&path) {
                         return Err(InfrastructureFailure::internal(
@@ -2068,7 +2066,7 @@ impl ModuleMaterialisationCapture {
     ) -> Result<(), InfrastructureFailure> {
         let generic_parameter_list_id = if owner.nominal_type_origin().is_some() {
             let receiver_path = match receiver {
-                Some(ReceiverKey::Struct(path) | ReceiverKey::Choice(path)) => path,
+                Some(ReceiverKey::Custom(path)) => path,
                 Some(ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_)) | None => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::GenericMaterialisation,
@@ -2094,8 +2092,7 @@ impl ModuleMaterialisationCapture {
                     )
                 })?;
             match self.type_environment.get(receiver_type_id) {
-                Some(TypeDefinition::Struct(definition)) => definition.generic_parameters,
-                Some(TypeDefinition::Choice(definition)) => definition.generic_parameters,
+                Some(TypeDefinition::Custom(definition)) => definition.generic_parameters,
                 _ => None,
             }
             .ok_or_else(|| {
@@ -2179,8 +2176,10 @@ impl ModuleMaterialisationCapture {
                 continue;
             }
             let category = match self.type_environment.get(type_id) {
-                Some(TypeDefinition::Struct(_)) => OriginTypeCategory::Struct,
-                Some(TypeDefinition::Choice(_)) => OriginTypeCategory::Choice,
+                Some(TypeDefinition::Custom(definition)) if definition.has_variants() => {
+                    OriginTypeCategory::Choice
+                }
+                Some(TypeDefinition::Custom(_)) => OriginTypeCategory::Struct,
                 _ => continue,
             };
             let defining_path = {
@@ -2308,7 +2307,7 @@ impl ModuleMaterialisationCapture {
     ) -> Result<ModulePrivateExecutableIdentity, InfrastructureFailure> {
         let paths = path_fork;
         let receiver_path = match resolved.receiver.as_ref() {
-            Some(ReceiverKey::Struct(receiver) | ReceiverKey::Choice(receiver)) => {
+            Some(ReceiverKey::Custom(receiver)) => {
                 let mut scratch = Vec::new();
                 Some(paths.render_portable(*receiver, &self.string_table, &mut scratch))
             }

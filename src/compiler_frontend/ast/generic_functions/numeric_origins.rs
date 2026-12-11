@@ -35,9 +35,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 use crate::compiler_frontend::compiler_messages::{
     InvalidGenericInstantiationReason, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantPayloadDefinition, TypeDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_bindings::GenericTypeBindings;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
@@ -954,14 +952,19 @@ pub(crate) fn declared_field_shape(
 ) -> Result<Option<KnownShapeId>, ExpressionParseError> {
     // Every environment read ends before substitution and envelope interning take `&mut` access.
     let (declared_field_type, field_span, mapping) = {
-        let (definition_id, instance) = match environment.get(declared_owner) {
-            Some(TypeDefinition::Struct(definition)) => (definition.id, None),
-            Some(TypeDefinition::GenericInstance(instance)) => (instance.base, Some(instance)),
+        let (definition, instance) = match environment.get(declared_owner) {
+            Some(TypeDefinition::Custom(definition)) => (definition, None),
+            Some(TypeDefinition::GenericInstance(instance)) => {
+                let Some(definition) = environment.custom_type_definition(instance.base) else {
+                    return Ok(None);
+                };
+                (definition, Some(instance))
+            }
             _ => return Ok(None),
         };
-        let Some(definition) = environment.struct_definition(definition_id) else {
+        if !definition.is_field_only() {
             return Ok(None);
-        };
+        }
         let Some(field) = definition
             .fields
             .iter()
@@ -1038,8 +1041,9 @@ pub(crate) fn declared_choice_subject(
         return None;
     };
     environment
-        .variants_for(declared_type_id)
-        .map(|_| DeclaredChoiceSubject {
+        .custom_type_for(declared_type_id)
+        .is_some_and(CustomTypeDefinition::has_variants)
+        .then_some(DeclaredChoiceSubject {
             declared_type_id,
             bindings,
         })
@@ -1081,23 +1085,22 @@ pub(crate) fn declared_choice_payload_shape(
 ) -> Result<KnownShapeId, ExpressionParseError> {
     // The variant read ends before envelope interning takes `&mut` access to the environment.
     let (field_type, field_span) = {
-        let variants = environment
+        let variant = environment
             .variants_for(subject.declared_type_id)
-            .ok_or_else(|| infrastructure("retained choice subject has no declared variants"))?;
-        let variant = variants
-            .iter()
+            .into_iter()
+            .flatten()
             .find(|variant| variant.tag == variant_tag)
             .ok_or_else(|| {
                 infrastructure(
                     "retained choice payload names a variant tag the declared choice lacks",
                 )
             })?;
-        let ChoiceVariantPayloadDefinition::Record { fields } = &variant.payload else {
+        if variant.payload.is_empty() {
             return Err(infrastructure(
                 "retained choice payload capture targets a unit variant",
             ));
-        };
-        let field = fields.get(field_index).ok_or_else(|| {
+        }
+        let field = variant.payload.get(field_index).ok_or_else(|| {
             infrastructure("retained choice payload capture names a missing field")
         })?;
         (field.type_id, field.span.or(span))

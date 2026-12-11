@@ -27,6 +27,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
 use crate::compiler_frontend::compiler_messages::{
     InvalidControlFlowStatementReason, ValueReceiverContext,
 };
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -261,7 +262,9 @@ fn subject_is_single_predicate_eligible(
         MatchSubject::Known(type_id) => {
             let is_option_present_capture = type_environment.option_inner_type(*type_id).is_some()
                 && classification.option_present_capture_candidate(token_stream);
-            let is_choice_predicate = type_environment.variants_for(*type_id).is_some();
+            let is_choice_predicate = type_environment
+                .custom_type_for(*type_id)
+                .is_some_and(CustomTypeDefinition::has_variants);
             is_option_present_capture || is_choice_predicate
         }
         MatchSubject::PendingChoice(_) => true,

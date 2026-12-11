@@ -27,8 +27,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-    StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId, builtin_type_ids};
@@ -275,7 +274,7 @@ fn wasm_mutable_parameter_gate_preserves_existing_type_reason_precedence() {
     // Error field is not exempt: field classification still runs for the outer struct, so its
     // independent fixed-width and Dec members keep priority over the later Error-value and
     // mutable-parameter gates.
-    let (_, error_with_u32_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, error_with_u32_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([
@@ -291,10 +290,10 @@ fn wasm_mutable_parameter_gate_preserves_existing_type_reason_precedence() {
             },
         ]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let (_, error_with_number_type) =
-        type_environment.register_nominal_struct(StructTypeDefinition {
+        type_environment.register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path: PathId::ROOT,
             fields: Box::new([
@@ -310,7 +309,7 @@ fn wasm_mutable_parameter_gate_preserves_existing_type_reason_precedence() {
                 },
             ]),
             generic_parameters: None,
-            const_record: false,
+            variants: Box::new([]),
         });
     let span = test_source_span(59);
 
@@ -1601,7 +1600,7 @@ fn wasm_feature_validation_rejects_reachable_canonical_error_values() {
     let mut type_environment = TypeEnvironment::new();
     let error_type = register_test_builtin_error_type(&mut type_environment);
     let nested_error_type = type_environment.intern_option(error_type);
-    let (_, error_member_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, error_member_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([FieldDefinition {
@@ -1610,7 +1609,7 @@ fn wasm_feature_validation_rejects_reachable_canonical_error_values() {
             span: None,
         }]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let authored_span = test_source_span(7);
 
@@ -1654,12 +1653,12 @@ fn wasm_feature_validation_rejects_fallible_control_flow_with_authored_span_and_
     let mut string_table = StringTable::new();
     let mut type_environment = TypeEnvironment::new();
     let _builtin_error_type = register_test_builtin_error_type(&mut type_environment);
-    let (_, custom_error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, custom_error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let authored_span = test_source_span(13);
     let mut expressions = test_expression_store();
@@ -1776,12 +1775,12 @@ fn wasm_feature_validation_keeps_spanless_fallible_sites_and_ignores_unreachable
     let mut string_table = StringTable::new();
     let mut type_environment = TypeEnvironment::new();
     let error_type = register_test_builtin_error_type(&mut type_environment);
-    let (_, custom_error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, custom_error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let unreachable_span = test_source_span(21);
     let mut expressions = test_expression_store();
@@ -2161,7 +2160,7 @@ fn backend_feature_validation_rejects_reachable_nested_number_values() {
         NumberScale::new(2).expect("the test Number scale is within the canonical capacity"),
     );
     let number_collection = type_environment.intern_collection(number_type, None);
-    let _ = type_environment.register_nominal_struct(StructTypeDefinition {
+    let _ = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([FieldDefinition {
@@ -2170,7 +2169,7 @@ fn backend_feature_validation_rejects_reachable_nested_number_values() {
             span: None,
         }]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let nested_generic_type = type_environment
         .intern_generic_instance(NominalTypeId(0), vec![number_collection].into_boxed_slice());
@@ -2354,7 +2353,7 @@ fn backend_feature_validation_rejects_fixed_width_scalars_in_nominal_members() {
     // A struct field and a choice payload each reach a fixed-width scalar through their member type.
     let ledger_entries =
         type_environment.intern_collection(builtin_type_ids::fixed_scalar(FixedScalar::I64), None);
-    let (_, ledger_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, ledger_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([FieldDefinition {
@@ -2363,24 +2362,23 @@ fn backend_feature_validation_rejects_fixed_width_scalars_in_nominal_members() {
             span: None,
         }]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let sample_value =
         type_environment.intern_option(builtin_type_ids::fixed_scalar(FixedScalar::F32));
-    let (_, reading_type) = type_environment.register_nominal_choice(ChoiceTypeDefinition {
+    let (_, reading_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
-        variants: Box::new([ChoiceVariantDefinition {
+        fields: Box::new([]),
+        variants: Box::new([CustomVariantDefinition {
             name: string_table.intern("Sample"),
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Record {
-                fields: Box::new([FieldDefinition {
-                    name: PathId::ROOT,
-                    type_id: sample_value,
-                    span: None,
-                }]),
-            },
+            payload: Box::new([FieldDefinition {
+                name: PathId::ROOT,
+                type_id: sample_value,
+                span: None,
+            }]),
             span: None,
         }]),
         generic_parameters: None,
@@ -3875,7 +3873,7 @@ fn module_with_result_channels(
 /// Registers the canonical builtin Error shape (String `message`, U32 `code`) so type-shape
 /// gates exercise the real builtin representation, including its fixed-width `code` field.
 fn register_test_builtin_error_type(type_environment: &mut TypeEnvironment) -> TypeId {
-    let (_, error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([
@@ -3891,7 +3889,7 @@ fn register_test_builtin_error_type(type_environment: &mut TypeEnvironment) -> T
             },
         ]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     type_environment
         .register_canonical_identity(

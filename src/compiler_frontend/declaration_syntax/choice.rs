@@ -25,7 +25,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraft
 use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
     reserved_trait_keyword_error, reserved_trait_keyword_or_dispatch_mismatch_for_tag,
 };
-use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
+
 use crate::compiler_frontend::declaration_syntax::record_body::parse_record_body;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     SignatureMemberContext, SignatureMemberSyntax,
@@ -255,27 +255,6 @@ pub(crate) fn parse_choice_shell(
                                 current_span,
                             )
                             .into());
-                        }
-
-                        // Reject direct non-generic recursive choice declarations.
-                        // Generic recursion is diagnosed after generic applications are
-                        // resolved, so `Tree of T` can receive the generic-specific message.
-                        // Duplicate payload field names are rejected by the shared
-                        // signature-member parser before this loop runs.
-                        for field in &fields {
-                            if contains_non_generic_choice_self_reference(
-                                &field.type_annotation,
-                                path_fork.component(choice_path),
-                            ) {
-                                return Err(choices_control_flow::invalid_choice_variant(
-                                    InvalidChoiceVariantReason::RecursiveDeclaration,
-                                    None,
-                                    None,
-                                    vec![],
-                                    field.span,
-                                )
-                                .into());
-                            }
                         }
 
                         ChoiceVariantPayloadSyntax::Record { fields }
@@ -518,21 +497,4 @@ fn finish_choice_declaration(
 
 fn current_source_span(token_stream: &DeclarationCursor<'_>) -> Option<SourceSpan> {
     token_stream.current_span()
-}
-
-fn contains_non_generic_choice_self_reference(
-    type_ref: &ParsedTypeRef,
-    choice_name: Option<StringId>,
-) -> bool {
-    match type_ref {
-        ParsedTypeRef::Named { name, .. } => Some(*name) == choice_name,
-        ParsedTypeRef::Optional { inner, .. }
-        | ParsedTypeRef::Collection { element: inner, .. } => {
-            contains_non_generic_choice_self_reference(inner, choice_name)
-        }
-        ParsedTypeRef::Applied { arguments, .. } => arguments
-            .iter()
-            .any(|argument| contains_non_generic_choice_self_reference(argument, choice_name)),
-        _ => false,
-    }
 }

@@ -2614,9 +2614,7 @@ same_private_box PrivateBox of Bool = forward(private_box)
                     warning_owner.string_table().resolve(variants[1].name),
                     "Empty"
                 );
-                let ChoiceVariantPayloadDefinition::Record { fields } = &variants[0].payload else {
-                    panic!("Some should retain its record payload");
-                };
+                let fields = &variants[0].payload;
                 assert_eq!(fields.len(), 1);
                 assert_eq!(
                     sidecar
@@ -2628,10 +2626,7 @@ same_private_box PrivateBox of Bool = forward(private_box)
                     Some("value")
                 );
                 assert_eq!(fields[0].type_id, builtin_type_ids::STRING);
-                assert!(matches!(
-                    variants[1].payload,
-                    ChoiceVariantPayloadDefinition::Unit
-                ));
+                assert!(variants[1].payload.is_empty());
             }
             name if name.ends_with("PrivateBox") => {
                 saw_private_box = true;

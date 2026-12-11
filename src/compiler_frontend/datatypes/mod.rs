@@ -61,8 +61,7 @@ pub enum BuiltinScalarReceiver {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ReceiverKey {
-    Struct(PathId),
-    Choice(PathId),
+    Custom(PathId),
     External(ExternalTypeId),
     BuiltinScalar(BuiltinScalarReceiver),
 }

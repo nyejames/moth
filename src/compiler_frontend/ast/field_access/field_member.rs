@@ -479,7 +479,7 @@ fn resolved_projected_field(
 ) -> ResolvedFieldMember {
     let field_type_is_struct = matches!(
         type_environment.get(field_type_id),
-        Some(TypeDefinition::Struct(_))
+        Some(TypeDefinition::Custom(definition)) if definition.is_field_only()
     );
     let const_record_state =
         if field_value_is_const_record || (receiver_is_const_record && field_type_is_struct) {
@@ -649,7 +649,7 @@ fn resolve_field_member(
         .is_some_and(|facts| facts.is_const_record);
     let field_type_is_struct = matches!(
         type_environment.get(field_type_id),
-        Some(TypeDefinition::Struct(_))
+        Some(TypeDefinition::Custom(definition)) if definition.is_field_only()
     );
     // A struct-valued field read from a const record is still a compile-time
     // member group. It may be chained into another field access, but the field

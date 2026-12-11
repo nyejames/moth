@@ -19,7 +19,7 @@ fn receiver_label_uses_the_authored_type_name_not_a_path_id() {
         .expect("the test path fits the empty fork");
 
     let label_id = receiver_kind_label(
-        &ReceiverKey::Struct(counter_path),
+        &ReceiverKey::Custom(counter_path),
         &path_fork,
         &mut string_table,
     );

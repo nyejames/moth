@@ -52,7 +52,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
@@ -93,10 +93,6 @@ fn alias_origin(name: &str) -> OriginTypeId {
     )
 }
 
-fn empty_variant_box() -> Box<[ChoiceVariantDefinition]> {
-    Box::new([])
-}
-
 fn register_choice(
     env: &mut TypeEnvironment,
     string_table: &mut StringTable,
@@ -106,10 +102,16 @@ fn register_choice(
     let path = path_fork
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    env.register_nominal_choice(ChoiceTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
-        variants: empty_variant_box(),
+        fields: Box::new([]),
+        variants: Box::new([CustomVariantDefinition {
+            name: string_table.intern("Ready"),
+            tag: 0,
+            payload: Box::new([]),
+            span: None,
+        }]),
         generic_parameters: None,
     })
 }
@@ -528,7 +530,7 @@ fn builder_attaches_const_receiver_without_a_runtime_origin() {
     };
     let mut entry = receiver_entry(
         method_fn_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         signature,
     );
 
@@ -636,7 +638,7 @@ fn projects_never_function_and_receiver_method_contracts() {
     let method_fn_path = path("halt", &mut string_table, &mut path_fork);
     let entry = receiver_entry(
         method_fn_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         never_signature(),
     );
     let struct_root = struct_root(
@@ -817,7 +819,7 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
     };
     let mut entry = receiver_entry(
         method_fn_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         method_signature.clone(),
     );
     entry.receiver_mutable = true;
@@ -1354,23 +1356,22 @@ fn choice_payload_fields_remain_default_free() {
     let mut env = TypeEnvironment::new();
     let int_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
 
-    let variant = ChoiceVariantDefinition {
+    let variant = CustomVariantDefinition {
         name: string_table.intern("Some"),
         tag: 0,
-        payload: ChoiceVariantPayloadDefinition::Record {
-            fields: Box::new([FieldDefinition {
-                name: path("value", &mut string_table, &mut path_fork),
-                type_id: int_id,
-                span: None,
-            }]),
-        },
+        payload: Box::new([FieldDefinition {
+            name: path("value", &mut string_table, &mut path_fork),
+            type_id: int_id,
+            span: None,
+        }]),
         span: None,
     };
 
     let choice_path = path("Option", &mut string_table, &mut path_fork);
-    env.register_nominal_choice(ChoiceTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: choice_path,
+        fields: Box::new([]),
         variants: Box::new([variant]),
         generic_parameters: None,
     });
@@ -1497,7 +1498,7 @@ fn receiver_method_retains_folded_parameter_defaults() {
 
     let entry = receiver_entry(
         method_fn_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         signature,
     );
 

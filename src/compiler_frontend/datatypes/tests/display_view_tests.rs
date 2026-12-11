@@ -9,11 +9,10 @@
 
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition,
-    StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::display::{
-    ChoiceVariantShape, TypeDisplayFunctionReturn, TypeDisplayShape, TypeDisplayView, display_type,
+    CustomVariantShape, TypeDisplayFunctionReturn, TypeDisplayShape, TypeDisplayView, display_type,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{
@@ -33,25 +32,26 @@ fn test_path(paths: &mut PathInternerBuilder, strings: &mut StringTable, spellin
         .expect("test path fits")
 }
 
-/// Builds a field-less struct definition. `register_nominal_struct` assigns the real nominal id.
-fn struct_definition(path: PathId, const_record: bool) -> StructTypeDefinition {
-    StructTypeDefinition {
+/// Builds a field-less struct definition. `register_nominal_custom` assigns the real nominal id.
+fn struct_definition(path: PathId) -> CustomTypeDefinition {
+    CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record,
+        variants: Box::new([]),
     }
 }
 
-/// Builds a choice definition with the given variants. `register_nominal_choice` assigns the id.
+/// Builds a choice definition with the given variants. `register_nominal_custom` assigns the id.
 fn choice_definition(
     path: PathId,
-    variants: Box<[ChoiceVariantDefinition]>,
-) -> ChoiceTypeDefinition {
-    ChoiceTypeDefinition {
+    variants: Box<[CustomVariantDefinition]>,
+) -> CustomTypeDefinition {
+    CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
+        fields: Box::new([]),
         variants,
         generic_parameters: None,
     }
@@ -62,7 +62,6 @@ fn view_classifies_each_definition_kind() {
     let mut strings = StringTable::new();
     let mut paths = PathInternerBuilder::new();
     let config = test_path(&mut paths, &mut strings, "Config");
-    let settings = test_path(&mut paths, &mut strings, "Settings");
     let status = test_path(&mut paths, &mut strings, "Status");
     let boxed = test_path(&mut paths, &mut strings, "Box");
     let ready = strings.intern("Ready");
@@ -75,18 +74,17 @@ fn view_classifies_each_definition_kind() {
     let range_type = environment.builtins().range;
     let none_type = environment.builtins().none;
     let i32_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    let (_, config_type) = environment.register_nominal_struct(struct_definition(config, false));
-    let (_, settings_type) = environment.register_nominal_struct(struct_definition(settings, true));
-    let (_, status_type) = environment.register_nominal_choice(choice_definition(
+    let (_, config_type) = environment.register_nominal_custom(struct_definition(config));
+    let (_, status_type) = environment.register_nominal_custom(choice_definition(
         status,
-        Box::new([ChoiceVariantDefinition {
+        Box::new([CustomVariantDefinition {
             name: ready,
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Unit,
+            payload: Box::new([]),
             span: None,
         }]),
     ));
-    let (box_base, _) = environment.register_nominal_struct(struct_definition(boxed, false));
+    let (box_base, _) = environment.register_nominal_custom(struct_definition(boxed));
     let box_of_i32 = environment.intern_generic_instance(box_base, Box::new([i32_type]));
     let number_type = environment.intern_number(NumberScale::new(2).expect("scale 2 fits"));
     let external_type = environment.intern_external(ExternalTypeId(7));
@@ -114,19 +112,18 @@ fn view_classifies_each_definition_kind() {
         ),
         (
             config_type,
-            TypeDisplayShape::Struct {
+            TypeDisplayShape::Custom {
                 path: config,
-                const_record: false,
+                has_variants: false,
             },
         ),
         (
-            settings_type,
-            TypeDisplayShape::Struct {
-                path: settings,
-                const_record: true,
+            status_type,
+            TypeDisplayShape::Custom {
+                path: status,
+                has_variants: true,
             },
         ),
-        (status_type, TypeDisplayShape::Choice { path: status }),
         (
             box_of_i32,
             TypeDisplayShape::GenericInstance {
@@ -190,46 +187,48 @@ fn view_lists_choice_variants_in_declaration_order() {
     let failed = strings.intern("Failed");
     let idle = strings.intern("Idle");
     let mut environment = TypeEnvironment::new();
-    let (_, status_type) = environment.register_nominal_choice(choice_definition(
+    let (_, status_type) = environment.register_nominal_custom(choice_definition(
         status,
         Box::new([
-            ChoiceVariantDefinition {
+            CustomVariantDefinition {
                 name: ready,
                 tag: 0,
-                payload: ChoiceVariantPayloadDefinition::Unit,
+                payload: Box::new([]),
                 span: None,
             },
-            ChoiceVariantDefinition {
+            CustomVariantDefinition {
                 name: failed,
                 tag: 1,
-                payload: ChoiceVariantPayloadDefinition::Record {
-                    fields: Box::new([]),
-                },
+                payload: Box::new([FieldDefinition {
+                    name: PathId::ROOT,
+                    type_id: builtin_type_ids::STRING,
+                    span: None,
+                }]),
                 span: None,
             },
-            ChoiceVariantDefinition {
+            CustomVariantDefinition {
                 name: idle,
                 tag: 2,
-                payload: ChoiceVariantPayloadDefinition::Unit,
+                payload: Box::new([]),
                 span: None,
             },
         ]),
     ));
-    let variants: Vec<ChoiceVariantShape> = environment.choice_variants(status_type).collect();
+    let variants: Vec<CustomVariantShape> = environment.custom_variants(status_type).collect();
     assert_eq!(
         variants,
         vec![
-            ChoiceVariantShape {
+            CustomVariantShape {
                 name: ready,
-                has_record_payload: false,
+                has_payload: false,
             },
-            ChoiceVariantShape {
+            CustomVariantShape {
                 name: failed,
-                has_record_payload: true,
+                has_payload: true,
             },
-            ChoiceVariantShape {
+            CustomVariantShape {
                 name: idle,
-                has_record_payload: false,
+                has_payload: false,
             },
         ]
     );
@@ -306,33 +305,27 @@ fn display_uses_fallback_names_when_path_table_is_empty() {
     let mut strings = StringTable::new();
     let mut paths = PathInternerBuilder::new();
     let config = test_path(&mut paths, &mut strings, "Config");
-    let settings = test_path(&mut paths, &mut strings, "Settings");
     let status = test_path(&mut paths, &mut strings, "Status");
     let boxed = test_path(&mut paths, &mut strings, "Box");
     let ready = strings.intern("Ready");
     let i32_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
     let mut environment = TypeEnvironment::new();
-    let (_, struct_type) = environment.register_nominal_struct(struct_definition(config, false));
-    let (_, const_type) = environment.register_nominal_struct(struct_definition(settings, true));
-    let (_, choice_type) = environment.register_nominal_choice(choice_definition(
+    let (_, struct_type) = environment.register_nominal_custom(struct_definition(config));
+    let (_, choice_type) = environment.register_nominal_custom(choice_definition(
         status,
-        Box::new([ChoiceVariantDefinition {
+        Box::new([CustomVariantDefinition {
             name: ready,
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Unit,
+            payload: Box::new([]),
             span: None,
         }]),
     ));
-    let (box_base, _) = environment.register_nominal_struct(struct_definition(boxed, false));
+    let (box_base, _) = environment.register_nominal_custom(struct_definition(boxed));
     let instance = environment.intern_generic_instance(box_base, Box::new([i32_type]));
     let empty_paths = PathInternerBuilder::new().freeze();
     assert_eq!(
         display_type(struct_type, &environment, &strings, &empty_paths),
         "<anonymous struct>"
-    );
-    assert_eq!(
-        display_type(const_type, &environment, &strings, &empty_paths),
-        "const record <anonymous struct>"
     );
     assert_eq!(
         display_type(choice_type, &environment, &strings, &empty_paths),

@@ -54,6 +54,7 @@ use crate::compiler_frontend::compiler_messages::{
     BuiltinFailureOriginKind, BuiltinFailureWitness, DiagnosticBag, DiagnosticDraft,
     InvalidFallibleHandlingReason, InvalidTraitConformanceReason, PreparedFailure,
 };
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicConstTemplate};
 use crate::compiler_frontend::headers::parse_file_headers::TopLevelConstFragment;
@@ -1245,22 +1246,18 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
     fn collect_choice_definitions(&self) -> Vec<AstChoiceDefinition> {
         let mut choice_definitions = vec![];
         for entry in self.environment.lookups.declaration_table.iter() {
-            let type_id = entry.type_id;
-            let Some(choice_def) = self
-                .environment
-                .type_environment
-                .choice_definition_for(type_id)
+            let Some(TypeDefinition::Custom(definition)) =
+                self.environment.type_environment.get(entry.type_id)
             else {
                 continue;
             };
 
-            // Skip generic choice declarations (they have type parameters).
-            if choice_def.generic_parameters.is_some() {
+            if !definition.has_variants() || definition.generic_parameters.is_some() {
                 continue;
             }
 
             choice_definitions.push(AstChoiceDefinition {
-                nominal_path: choice_def.path.to_owned(),
+                nominal_path: definition.path,
             });
         }
 

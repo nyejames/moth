@@ -30,7 +30,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::view::FamilyView;
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDraft, DiagnosticToken, GenericApplicationErrorReason,
 };
-use crate::compiler_frontend::datatypes::definitions::{StructTypeDefinition, TypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
@@ -156,12 +156,12 @@ fn register_single_parameter_struct(
         [(TypeParameterId(0), parameter_name)].into_iter(),
         &FxHashMap::default(),
     );
-    let (_, type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: *path,
         fields: Box::new([]),
         generic_parameters: Some(parameters.list_id),
-        const_record: false,
+        variants: Box::new([]),
     });
     type_id
 }
@@ -860,12 +860,12 @@ fn resolves_named_types_recursively_in_composite_types() {
         .expect("test path fits");
 
     let mut type_environment = TypeEnvironment::new();
-    let (_, point_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, point_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: point_path.to_owned(),
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let declarations = vec![Declaration {
         id: point_path,
@@ -1226,12 +1226,12 @@ fn unresolved_generic_argument_does_not_intern_instance() {
         .into_iter(),
         &FxHashMap::default(),
     );
-    let (_, box_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, box_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: box_path.to_owned(),
         fields: Box::new([]),
         generic_parameters: Some(generic_parameters.list_id),
-        const_record: false,
+        variants: Box::new([]),
     });
     let declarations = vec![Declaration {
         id: box_path.to_owned(),

@@ -61,8 +61,7 @@ impl HirTypeClass {
                 BuiltinTypeKey::String | BuiltinTypeKey::Range => Self::HeapAllocated,
             }),
 
-            TypeDefinition::Struct(..)
-            | TypeDefinition::Choice(..)
+            TypeDefinition::Custom(..)
             | TypeDefinition::Constructed(..)
             | TypeDefinition::External(..)
             | TypeDefinition::GenericInstance(..)

@@ -238,7 +238,7 @@ fn resolves_named_type_annotations_against_prior_structs() {
     };
     assert!(matches!(
         ast.type_environment.get(origin_decl.type_id),
-        Some(TypeDefinition::Struct(definition)) if !definition.const_record
+        Some(TypeDefinition::Custom(definition)) if definition.is_field_only()
     ));
     let initializer = ast
         .expressions

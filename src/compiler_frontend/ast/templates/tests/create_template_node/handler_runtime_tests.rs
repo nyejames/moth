@@ -103,7 +103,7 @@ fn const_required_template_head_folds_const_record_instance_field() {
     let field_path = path_fork
         .try_intern_child(struct_path, field_name)
         .expect("test path fits");
-    let (_, struct_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, struct_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_path,
         fields: vec![FieldDefinition {
@@ -113,7 +113,7 @@ fn const_required_template_head_folds_const_record_instance_field() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let field_value = expression_builder

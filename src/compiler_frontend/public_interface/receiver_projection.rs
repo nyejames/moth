@@ -82,6 +82,13 @@ pub(crate) enum CallableSeedKind {
     },
 }
 
+/// Module-local tables for validating and naming callable seed identities.
+pub(super) struct CallableSeedLookup<'a> {
+    pub(super) strings: &'a StringTable,
+    pub(super) paths: &'a PathInternerFork,
+    pub(super) types: &'a TypeEnvironment,
+}
+
 /// Build the one transient callable seed table at the post-AST/pre-HIR public-projection
 /// boundary.
 ///
@@ -103,15 +110,19 @@ pub(crate) enum CallableSeedKind {
 /// Duplicate rejection: every duplicate exact declaration path and every duplicate stable public
 /// origin is rejected. Same-named methods on distinct receivers have distinct declaration paths
 /// (the source path includes the owning file) and distinct origins, so they remain valid.
-pub(crate) fn build_callable_seed_table(
+pub(super) fn build_callable_seed_table(
     export_bindings: &[ExportBinding],
     module_origin: &StableModuleOriginIdentity,
     public_nominal_type_origins: &FxHashMap<PathId, OriginTypeId>,
     root_table: &ResolvedPublicTypeRootTable,
     generic_function_templates: &FxHashMap<PathId, GenericFunctionTemplate>,
-    string_table: &StringTable,
-    path_fork: &PathInternerFork,
+    lookup: CallableSeedLookup<'_>,
 ) -> Result<Vec<CallableSeed>, InfrastructureFailure> {
+    let CallableSeedLookup {
+        strings: string_table,
+        paths: path_fork,
+        types: type_environment,
+    } = lookup;
     let mut seeds = Vec::new();
 
     // Free-function seeds: match function export bindings to roots for the exact path and
@@ -163,9 +174,8 @@ pub(crate) fn build_callable_seed_table(
     let receiver_seed_start = seeds.len();
     if !root_table.receiver_methods.is_empty() {
         for (method_index, entry) in root_table.receiver_methods.iter().enumerate() {
-            let (receiver_path, expected_category) = match &entry.receiver {
-                ReceiverKey::Struct(path) => (path, OriginTypeCategory::Struct),
-                ReceiverKey::Choice(path) => (path, OriginTypeCategory::Choice),
+            let receiver_path = match &entry.receiver {
+                ReceiverKey::Custom(path) => path,
                 ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_) => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -189,15 +199,31 @@ pub(crate) fn build_callable_seed_table(
                     ))
                 },
             )?;
+            let receiver_definition = type_environment
+                .nominal_id_for_path(receiver_path)
+                .and_then(|id| type_environment.custom_type_definition(id))
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        format!(
+                            "callable seed construction: a custom receiver key does not resolve \
+                             to a registered nominal type (receiver path: {receiver_path:?})",
+                        ),
+                    )
+                })?;
+            let expected_category = if receiver_definition.has_variants() {
+                OriginTypeCategory::Choice
+            } else {
+                OriginTypeCategory::Struct
+            };
             if receiver_origin.category() != expected_category {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     format!(
-                        "callable seed construction: a receiver-method entry's receiver key expects \
-                     a {expected_category:?} origin but the resolved nominal origin is a {:?} \
-                     (receiver path: {:?}); the receiver key and stable origin category disagree",
+                        "callable seed construction: receiver type shape expects a \
+                         {expected_category:?} origin but the resolved nominal origin is a {:?} \
+                         (receiver path: {receiver_path:?})",
                         receiver_origin.category(),
-                        receiver_path
                     ),
                 ));
             }

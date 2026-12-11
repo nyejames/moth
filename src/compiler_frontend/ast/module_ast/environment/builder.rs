@@ -42,10 +42,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, PreparedFailure, PublicGenericOwnerKind,
 };
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-    StructTypeDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::{
     RegisteredGenericParameterList, TypeEnvironment,
 };
@@ -1193,14 +1190,15 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let field_definitions = field_definitions_from_declarations(&fields);
             Rc::make_mut(&mut self.resolved_struct_fields_by_path).insert(*path, fields);
 
-            let struct_def = StructTypeDefinition {
-                id: NominalTypeId(0),
-                path: *path,
-                fields: field_definitions,
-                generic_parameters: None,
-                const_record: false,
-            };
-            let (_, struct_type_id) = self.type_environment.register_nominal_struct(struct_def);
+            let (_, struct_type_id) =
+                self.type_environment
+                    .register_nominal_custom(CustomTypeDefinition {
+                        id: NominalTypeId(0),
+                        path: *path,
+                        generic_parameters: None,
+                        fields: field_definitions,
+                        variants: Box::new([]),
+                    });
             self.type_environment.register_canonical_identity(
                 CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error),
                 struct_type_id,

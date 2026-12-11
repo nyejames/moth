@@ -62,9 +62,7 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::ReceiverKey;
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantPayloadDefinition, StructTypeDefinition, TypeDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{
     GenericParameterId, GenericParameterListId, NominalTypeId, TypeId,
@@ -498,14 +496,13 @@ fn register_nominal_generic_origins(
     string_table: &StringTable,
 ) -> Result<(), InfrastructureFailure> {
     let (nominal_id, generic_parameter_list_id) = match type_environment.get(type_id) {
-        Some(TypeDefinition::Struct(def)) => (def.id, def.generic_parameters),
-        Some(TypeDefinition::Choice(def)) => (def.id, def.generic_parameters),
+        Some(TypeDefinition::Custom(def)) => (def.id, def.generic_parameters),
         _ => {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
-                    "defined public type-surface projection: a nominal root TypeId({}) is neither a \
-                 struct nor a choice definition",
+                    "defined public type-surface projection: a nominal root TypeId({}) is not a \
+                 custom type definition",
                     type_id.0
                 ),
             ));
@@ -543,7 +540,7 @@ fn register_receiver_method_generic_parameter_aliases(
         };
 
         let receiver_path = match &entry.receiver {
-            ReceiverKey::Struct(path) | ReceiverKey::Choice(path) => path,
+            ReceiverKey::Custom(path) => path,
             ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_) => {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
@@ -571,25 +568,20 @@ fn register_receiver_method_generic_parameter_aliases(
                 )
             })?;
 
-        let nominal_generic_list_id = match type_environment.struct_definition(nominal_id) {
-            Some(def) => def.generic_parameters,
-            None => match type_environment.choice_definition(nominal_id) {
-                Some(def) => def.generic_parameters,
-                None => {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        format!(
-                            "defined public type-surface projection: a generic receiver method's \
-                         nominal ID ({}) is neither a struct nor a choice definition",
-                            nominal_id.0
-                        ),
-                    )
-                    .into());
-                }
-            },
-        };
+        let nominal = type_environment
+            .custom_type_definition(nominal_id)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    format!(
+                        "defined public type-surface projection: a generic receiver method's \
+                         nominal ID ({}) does not resolve to a custom type definition",
+                        nominal_id.0
+                    ),
+                )
+            })?;
 
-        let Some(nominal_list_id) = nominal_generic_list_id else {
+        let Some(nominal_list_id) = nominal.generic_parameters else {
             return Err(generics_traits_api::invalid_receiver_declaration(
                 InvalidReceiverDeclarationReason::GenericOwnerAlignment,
                 template.declaration_span,
@@ -928,7 +920,7 @@ pub(super) fn project_free_function_semantics(
 ///
 /// WHAT: validates the nominal resolves to the export binding's origin, projects the exported
 /// generic parameter surfaces and joins the retained field declarations against the canonical
-/// `StructTypeDefinition` fields. Returns the parts the declaration join assembles into a
+/// common fields of the custom type. Returns the parts the declaration join assembles into a
 /// [`super::model::PublicStructSemantics`] after attaching receiver methods.
 #[allow(
     clippy::too_many_arguments,
@@ -961,7 +953,7 @@ pub(super) fn project_struct_parts(
     })?;
 
     let struct_definition = match definition {
-        TypeDefinition::Struct(def) => def,
+        TypeDefinition::Custom(def) if def.is_field_only() => def,
         _ => {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
@@ -1054,7 +1046,7 @@ pub(super) fn project_choice_parts(
     })?;
 
     let choice_definition = match definition {
-        TypeDefinition::Choice(def) => def,
+        TypeDefinition::Custom(def) if def.has_variants() => def,
         _ => {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
@@ -1165,7 +1157,7 @@ pub(super) fn project_callable_return_contract(
 }
 
 /// Total-join retained struct field declarations against the canonical
-/// [`StructTypeDefinition`] fields and project stable field type slots with folded defaults.
+/// common fields of a [`CustomTypeDefinition`] and project stable field slots with folded defaults.
 ///
 #[allow(
     clippy::too_many_arguments,
@@ -1173,7 +1165,7 @@ pub(super) fn project_callable_return_contract(
 )]
 fn project_fields_with_defaults(
     root_type_id: TypeId,
-    struct_definition: &StructTypeDefinition,
+    struct_definition: &CustomTypeDefinition,
     field_declarations: &[Declaration],
     type_environment: &TypeEnvironment,
     context: &CanonicalTypeProjectionContext,
@@ -1269,7 +1261,7 @@ fn project_fields_with_defaults(
 
 /// Project choice variants into stable variant type surfaces.
 fn project_choice_variants(
-    choice_definition: &ChoiceTypeDefinition,
+    choice_definition: &CustomTypeDefinition,
     type_environment: &TypeEnvironment,
     context: &CanonicalTypeProjectionContext,
     string_table: &StringTable,
@@ -1279,40 +1271,31 @@ fn project_choice_variants(
     for variant in choice_definition.variants.iter() {
         let name = string_table.resolve(variant.name).to_owned();
 
-        let payload_fields = match &variant.payload {
-            ChoiceVariantPayloadDefinition::Unit => Vec::new(),
-            ChoiceVariantPayloadDefinition::Record { fields } => {
-                let mut projected_fields = Vec::with_capacity(fields.len());
-                for field in fields.iter() {
-                    let field_name = path_fork
-                        .component(field.name)
-                        .map(|name| string_table.resolve(name).to_owned())
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::AstConstruction,
-                                format!(
-                                    "defined public type-surface projection: a choice variant \
-                                 payload field has no resolvable name (path: {:?})",
-                                    field.name
-                                ),
-                            )
-                        })?;
+        let mut payload_fields = Vec::with_capacity(variant.payload.len());
+        for field in variant.payload.iter() {
+            let field_name = path_fork
+                .component(field.name)
+                .map(|name| string_table.resolve(name).to_owned())
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        format!(
+                            "defined public type-surface projection: a choice variant \
+                             payload field has no resolvable name (path: {:?})",
+                            field.name
+                        ),
+                    )
+                })?;
 
-                    let type_identity = project_type_id_to_canonical_identity(
-                        field.type_id,
-                        type_environment,
-                        context,
-                    )?;
+            let type_identity =
+                project_type_id_to_canonical_identity(field.type_id, type_environment, context)?;
 
-                    projected_fields.push(PublicFieldTypeSlot {
-                        name: field_name,
-                        type_identity,
-                        folded_default: None,
-                    });
-                }
-                projected_fields
-            }
-        };
+            payload_fields.push(PublicFieldTypeSlot {
+                name: field_name,
+                type_identity,
+                folded_default: None,
+            });
+        }
 
         variants.push(PublicChoiceVariantSurface {
             name,

@@ -276,15 +276,13 @@ pub(crate) enum StableFunctionTarget {
 
 #[derive(Clone)]
 pub(super) enum StableReceiverKey {
-    Struct(PathId),
-    Choice(PathId),
+    Custom(PathId),
 }
 
 impl StableReceiverKey {
     pub(super) fn remap_path_ids(&mut self, remap: &PathIdRemap) {
-        match self {
-            Self::Struct(path) | Self::Choice(path) => *path = remap.get(*path),
-        }
+        let Self::Custom(path) = self;
+        *path = remap.get(*path);
     }
 
     pub(super) fn capture(
@@ -292,8 +290,7 @@ impl StableReceiverKey {
         _string_table: &StringTable,
     ) -> Result<Self, InfrastructureFailure> {
         match receiver {
-            ReceiverKey::Struct(path) => Ok(Self::Struct(*path)),
-            ReceiverKey::Choice(path) => Ok(Self::Choice(*path)),
+            ReceiverKey::Custom(path) => Ok(Self::Custom(*path)),
             ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_) => {
                 Err(InfrastructureFailure::internal(
                     CompilerStage::GenericMaterialisation,
@@ -304,10 +301,8 @@ impl StableReceiverKey {
     }
 
     pub(super) fn materialise(&self, _string_table: &mut StringTable) -> ReceiverKey {
-        match self {
-            Self::Struct(path) => ReceiverKey::Struct(*path),
-            Self::Choice(path) => ReceiverKey::Choice(*path),
-        }
+        let Self::Custom(path) = self;
+        ReceiverKey::Custom(*path)
     }
 }
 pub(super) trait MaterialisationNominalSource {

@@ -41,7 +41,8 @@ pub(crate) use generic_parameters::{
     validate_generic_parameters_used,
 };
 pub(crate) use recursive_types::{
-    validate_no_recursive_generic_type, validate_no_recursive_runtime_structs,
+    validate_no_non_generic_payload_self_reference, validate_no_recursive_generic_type,
+    validate_no_recursive_runtime_structs,
 };
 // Re-export the context/input/result types so callers outside this module can keep
 // importing them from `ast::type_resolution` without knowing which submodule owns them.

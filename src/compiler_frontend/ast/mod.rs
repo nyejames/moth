@@ -184,7 +184,7 @@ use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDraft, PreparedFailure,
 };
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
@@ -456,13 +456,9 @@ pub(crate) struct AstImportedFunctionContract {
 
 /// Only a mutable formal that can start a named field route can receive ordered authority.
 pub(crate) fn can_root_ordered_formal(types: &TypeEnvironment, ty: TypeId) -> bool {
-    match types.get(ty) {
-        Some(TypeDefinition::Struct(_)) => true,
-        Some(TypeDefinition::GenericInstance(instance)) => types
-            .type_id_for_nominal_id(instance.base)
-            .is_some_and(|base| types.struct_definition_for(base).is_some()),
-        _ => false,
-    }
+    types
+        .custom_type_for(ty)
+        .is_some_and(CustomTypeDefinition::is_field_only)
 }
 
 /// Closed typed AST construction result carrying executable `Ast` and its semantic side results.

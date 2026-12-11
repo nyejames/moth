@@ -17,9 +17,7 @@ use crate::compiler_frontend::ast::expressions::expression_types::{
     ConstRecordState, ConstValueKind,
 };
 use crate::compiler_frontend::builtins::casts::targets::is_folded_collection_capacity_erasure;
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantPayloadDefinition, FieldDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::FieldDefinition;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplateKind, PublicFoldedField,
@@ -730,9 +728,11 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
                 metadata.const_record_state = ConstRecordState::ConstRecord;
                 const_values.insert_value(metadata, ConstValuePayload::Record(projected))
             } else {
-                let definitions = materialiser
-                    .type_environment()
-                    .fields_for(expected_type_id)
+                let types = materialiser.type_environment();
+                let definitions = types
+                    .custom_type_for(expected_type_id)
+                    .filter(|definition| definition.is_field_only())
+                    .and_then(|_| types.fields_for(expected_type_id))
                     .ok_or_else(|| {
                         InfrastructureFailure::internal(
                             M::IMPORT_STAGE,
@@ -769,9 +769,11 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
                 )
                 .into());
             }
-            let variant = materialiser
-                .type_environment()
-                .variants_for(choice_type_id)
+            let types = materialiser.type_environment();
+            let variant = types
+                .custom_type_for(choice_type_id)
+                .filter(|definition| definition.has_variants())
+                .and_then(|_| types.variants_for(choice_type_id))
                 .ok_or_else(|| {
                     InfrastructureFailure::internal(
                         M::IMPORT_STAGE,
@@ -789,10 +791,7 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
                         ),
                     )
                 })?;
-            let field_definitions = match &variant.payload {
-                ChoiceVariantPayloadDefinition::Unit => &[][..],
-                ChoiceVariantPayloadDefinition::Record { fields } => fields.as_ref(),
-            };
+            let field_definitions = variant.payload.as_ref();
             let nominal_path = materialiser
                 .type_environment()
                 .nominal_path(choice_type_id)

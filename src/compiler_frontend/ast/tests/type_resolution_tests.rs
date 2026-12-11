@@ -39,7 +39,6 @@ use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, NamespaceMemberRole, NamespaceRecordKind, NamespaceTypeValueMisuseKind,
 };
 use crate::compiler_frontend::datatypes::builtin_type_ids;
-use crate::compiler_frontend::datatypes::definitions::ChoiceVariantPayloadDefinition;
 use crate::compiler_frontend::datatypes::display::{TypeDisplayShape, TypeDisplayView};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -1510,7 +1509,7 @@ use_maps |scores StringScores, direct {Bool = {String = I32}}| -> {Char = String
     let payload_type_id = nominal_type_id(&ast, &mut string_table, &mut path_fork, "Payload");
     let payload_definition = ast
         .type_environment
-        .choice_definition_for(payload_type_id)
+        .custom_type_for(payload_type_id)
         .expect("Payload should be a choice");
     let with_map_name = string_table.intern("WithMap");
     let with_map = payload_definition
@@ -1518,9 +1517,7 @@ use_maps |scores StringScores, direct {Bool = {String = I32}}| -> {Char = String
         .iter()
         .find(|variant| variant.name == with_map_name)
         .expect("WithMap variant should be registered");
-    let ChoiceVariantPayloadDefinition::Record { fields } = &with_map.payload else {
-        panic!("WithMap should have a record payload");
-    };
+    let fields = &with_map.payload;
     let values_type_id = fields
         .iter()
         .find(|field| {

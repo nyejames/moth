@@ -22,7 +22,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::datatypes::definitions::{FieldDefinition, StructTypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId, builtin_type_ids};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
@@ -794,7 +794,7 @@ fn named_struct_record_import_keeps_the_struct_instance_path() {
         .try_intern_portable_path("Defaults", &mut consumer_string_table)
         .expect("test path fits");
     let (_, struct_type_id) =
-        consumer_type_environment.register_nominal_struct(StructTypeDefinition {
+        consumer_type_environment.register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path: struct_path,
             fields: Box::new([
@@ -810,7 +810,7 @@ fn named_struct_record_import_keeps_the_struct_instance_path() {
                 },
             ]),
             generic_parameters: None,
-            const_record: false,
+            variants: Box::new([]),
         });
 
     let folded = PublicFoldedValue::Record(vec![

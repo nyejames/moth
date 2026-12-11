@@ -19,8 +19,7 @@ use crate::compiler_frontend::compiler_messages::CapacityResource;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-    StructTypeDefinition, TypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition, TypeDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
@@ -67,7 +66,6 @@ pub(super) struct NominalGenericParameterBlueprint {
 pub(super) enum NominalMaterialisationDefinition {
     Struct {
         fields: Box<[NominalFieldBlueprint]>,
-        const_record: bool,
     },
     Choice {
         variants: Box<[NominalChoiceVariantBlueprint]>,
@@ -203,8 +201,10 @@ pub(super) fn materialised_nominal_declaration(
     type_environment: &TypeEnvironment,
 ) -> Result<Declaration, InfrastructureFailure> {
     let shell = match type_environment.get(type_id) {
-        Some(TypeDefinition::Struct(_)) => DeclarationShell::Struct,
-        Some(TypeDefinition::Choice(_)) => DeclarationShell::Choice,
+        Some(TypeDefinition::Custom(definition)) if definition.has_variants() => {
+            DeclarationShell::Choice
+        }
+        Some(TypeDefinition::Custom(_)) => DeclarationShell::Struct,
         _ => {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
@@ -234,7 +234,7 @@ pub(super) fn materialised_struct_fields(
 ) -> Result<Option<Vec<Declaration>>, PreparedFailure> {
     if !matches!(
         type_environment.get(type_id),
-        Some(TypeDefinition::Struct(_))
+        Some(TypeDefinition::Custom(definition)) if definition.is_field_only()
     ) {
         return Ok(None);
     }
@@ -351,16 +351,13 @@ impl ModuleMaterialisationCapture {
         resources: &ModuleResourceTable,
         path_fork: &crate::compiler_frontend::symbols::path_interner::PathInternerFork,
     ) -> Result<NominalMaterialisationBlueprint, InfrastructureFailure> {
-        let generic_parameter_list_id = match self.type_environment.get(type_id) {
-            Some(TypeDefinition::Struct(definition)) => definition.generic_parameters,
-            Some(TypeDefinition::Choice(definition)) => definition.generic_parameters,
-            _ => {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::GenericMaterialisation,
-                    "Materialisation nominal blueprint target is not a struct or choice",
-                ));
-            }
+        let Some(TypeDefinition::Custom(custom)) = self.type_environment.get(type_id) else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::GenericMaterialisation,
+                "Materialisation nominal blueprint target is not a struct or choice",
+            ));
         };
+        let generic_parameter_list_id = custom.generic_parameters;
 
         let (generic_parameters, parameter_slots) = if let Some(generic_parameter_list_id) =
             generic_parameter_list_id
@@ -455,39 +452,27 @@ impl ModuleMaterialisationCapture {
             )
         };
 
-        let definition = match self.type_environment.get(type_id) {
-            Some(TypeDefinition::Struct(definition)) => NominalMaterialisationDefinition::Struct {
+        let definition = if custom.is_field_only() {
+            NominalMaterialisationDefinition::Struct {
                 fields: self.nominal_field_blueprints(
                     const_values,
-                    &definition.fields,
+                    &custom.fields,
                     &parameter_slots,
-                    self.type_environment.nominal_path(type_id),
+                    Some(&custom.path),
                     resources,
                     path_fork,
                 )?,
-                const_record: definition.const_record,
-            },
-            Some(TypeDefinition::Choice(definition)) => NominalMaterialisationDefinition::Choice {
+            }
+        } else {
+            NominalMaterialisationDefinition::Choice {
                 variants: self.nominal_choice_blueprints(
                     const_values,
-                    &definition.variants,
+                    &custom.variants,
                     &parameter_slots,
-                    self.type_environment.nominal_path(type_id),
+                    Some(&custom.path),
                     resources,
                     path_fork,
                 )?,
-            },
-            None => {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::GenericMaterialisation,
-                    "Materialisation nominal blueprint target is not a registered type",
-                ));
-            }
-            Some(_) => {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::GenericMaterialisation,
-                    "Materialisation nominal blueprint target is not a struct or choice",
-                ));
             }
         };
 
@@ -595,7 +580,7 @@ impl ModuleMaterialisationCapture {
     fn nominal_choice_blueprints(
         &self,
         const_values: &ConstValueStore,
-        variants: &[ChoiceVariantDefinition],
+        variants: &[CustomVariantDefinition],
         parameter_slots: &FxHashMap<GenericParameterId, usize>,
         nominal_path: Option<&PathId>,
         resources: &ModuleResourceTable,
@@ -604,18 +589,14 @@ impl ModuleMaterialisationCapture {
         variants
             .iter()
             .map(|variant| {
-                let payload_fields = match &variant.payload {
-                    ChoiceVariantPayloadDefinition::Unit => Box::new([]),
-                    ChoiceVariantPayloadDefinition::Record { fields } => self
-                        .nominal_field_blueprints(
-                            const_values,
-                            fields,
-                            parameter_slots,
-                            nominal_path,
-                            resources,
-                            path_fork,
-                        )?,
-                };
+                let payload_fields = self.nominal_field_blueprints(
+                    const_values,
+                    &variant.payload,
+                    parameter_slots,
+                    nominal_path,
+                    resources,
+                    path_fork,
+                )?;
                 Ok(NominalChoiceVariantBlueprint {
                     name: self.string_table.resolve(variant.name).to_owned(),
                     tag: variant.tag,
@@ -655,7 +636,7 @@ impl ModuleMaterialisationCapture {
             TypeDefinition::Builtin(builtin) => Ok(MaterialisationTypeBlueprint::Canonical(
                 CanonicalTypeIdentity::Builtin(canonical_builtin_for_key(builtin.key)),
             )),
-            TypeDefinition::Struct(_) | TypeDefinition::Choice(_) => {
+            TypeDefinition::Custom(_) => {
                 self.type_environment
                     .canonical_identity_for_type_id(type_id)
                     .cloned()
@@ -892,8 +873,7 @@ pub(super) fn intern_generated_canonical_type(
                 path_fork,
             )?;
             let nominal_id = match type_environment.get(base_type_id) {
-                Some(TypeDefinition::Struct(definition)) => definition.id,
-                Some(TypeDefinition::Choice(definition)) => definition.id,
+                Some(TypeDefinition::Custom(definition)) => definition.id,
                 _ => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::GenericMaterialisation,
@@ -927,8 +907,7 @@ pub(super) fn intern_generated_canonical_type(
                 path_fork,
             )?;
             let nominal_id = match type_environment.get(base_type_id) {
-                Some(TypeDefinition::Struct(definition)) => definition.id,
-                Some(TypeDefinition::Choice(definition)) => definition.id,
+                Some(TypeDefinition::Custom(definition)) => definition.id,
                 _ => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::GenericMaterialisation,
@@ -1051,8 +1030,7 @@ pub(super) fn intern_materialisation_type_blueprint(
                 path_fork,
             )?;
             let nominal_id = match type_environment.get(base_type_id) {
-                Some(TypeDefinition::Struct(definition)) => definition.id,
-                Some(TypeDefinition::Choice(definition)) => definition.id,
+                Some(TypeDefinition::Custom(definition)) => definition.id,
                 _ => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::GenericMaterialisation,
@@ -1220,29 +1198,25 @@ fn intern_materialisation_nominal<N: MaterialisationNominalSource>(
         .as_ref()
         .map(|registration| registration.list_id);
     let generated_path = materialisation_nominal_path(identity, string_table, path_fork)?;
-    let type_id = match &blueprint.definition {
-        NominalMaterialisationDefinition::Struct { const_record, .. } => {
-            type_environment
-                .register_nominal_struct(StructTypeDefinition {
-                    id: NominalTypeId(0),
-                    path: generated_path,
-                    fields: Box::new([]),
-                    generic_parameters: generic_parameter_list_id,
-                    const_record: *const_record,
-                })
-                .1
-        }
-        NominalMaterialisationDefinition::Choice { .. } => {
-            type_environment
-                .register_nominal_choice(ChoiceTypeDefinition {
-                    id: NominalTypeId(0),
-                    path: generated_path,
-                    variants: Box::new([]),
-                    generic_parameters: generic_parameter_list_id,
-                })
-                .1
-        }
+    let variants = match &blueprint.definition {
+        NominalMaterialisationDefinition::Struct { .. } => Box::default(),
+        NominalMaterialisationDefinition::Choice { variants } => variants
+            .iter()
+            .map(|variant| CustomVariantDefinition {
+                name: string_table.intern(&variant.name),
+                tag: variant.tag,
+                payload: Box::new([]),
+                span: None,
+            })
+            .collect(),
     };
+    let (_, type_id) = type_environment.register_nominal_shell(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: generated_path,
+        generic_parameters: generic_parameter_list_id,
+        fields: Box::new([]),
+        variants,
+    });
     type_environment.register_canonical_identity(identity.clone(), type_id)?;
 
     let parameter_type_ids = if let Some(registration) = generic_parameter_registration {
@@ -1321,7 +1295,7 @@ fn intern_materialisation_nominal<N: MaterialisationNominalSource>(
                     })
                 })
                 .collect::<Result<Box<[_]>, ConstValueStoreError>>()?;
-            type_environment.update_struct_fields(type_id, fields);
+            type_environment.update_nominal_members(type_id, fields, Box::new([]));
         }
         NominalMaterialisationDefinition::Choice { variants } => {
             let nominal_path =
@@ -1337,41 +1311,35 @@ fn intern_materialisation_nominal<N: MaterialisationNominalSource>(
             let variants = variants
                 .iter()
                 .map(|variant| {
-                    let payload = if variant.payload_fields.is_empty() {
-                        ChoiceVariantPayloadDefinition::Unit
-                    } else {
-                        let fields = variant
-                            .payload_fields
-                            .iter()
-                            .map(|field| {
-                                let Some(name) = path_fork.try_intern_child(
-                                    nominal_path,
-                                    string_table.intern(&field.name),
-                                ) else {
-                                    return Err(token_lexical::compiler_capacity_exceeded(
-                                        CapacityResource::PathNodes,
-                                        field.span,
-                                    )
-                                    .into());
-                                };
-                                Ok(FieldDefinition {
-                                    name,
-                                    type_id: intern_materialisation_type_blueprint(
-                                        &field.field_type,
-                                        &parameter_type_ids,
-                                        nominal_source,
-                                        type_environment,
-                                        external_registry,
-                                        string_table,
-                                        path_fork,
-                                    )?,
-                                    span: field.span,
-                                })
+                    let payload = variant
+                        .payload_fields
+                        .iter()
+                        .map(|field| {
+                            let Some(name) = path_fork
+                                .try_intern_child(nominal_path, string_table.intern(&field.name))
+                            else {
+                                return Err(token_lexical::compiler_capacity_exceeded(
+                                    CapacityResource::PathNodes,
+                                    field.span,
+                                )
+                                .into());
+                            };
+                            Ok(FieldDefinition {
+                                name,
+                                type_id: intern_materialisation_type_blueprint(
+                                    &field.field_type,
+                                    &parameter_type_ids,
+                                    nominal_source,
+                                    type_environment,
+                                    external_registry,
+                                    string_table,
+                                    path_fork,
+                                )?,
+                                span: field.span,
                             })
-                            .collect::<Result<Box<[_]>, ConstValueStoreError>>()?;
-                        ChoiceVariantPayloadDefinition::Record { fields }
-                    };
-                    Ok(ChoiceVariantDefinition {
+                        })
+                        .collect::<Result<Box<[_]>, ConstValueStoreError>>()?;
+                    Ok(CustomVariantDefinition {
                         name: string_table.intern(&variant.name),
                         tag: variant.tag,
                         payload,
@@ -1379,7 +1347,7 @@ fn intern_materialisation_nominal<N: MaterialisationNominalSource>(
                     })
                 })
                 .collect::<Result<Box<[_]>, ConstValueStoreError>>()?;
-            type_environment.update_choice_variants(type_id, variants);
+            type_environment.update_nominal_members(type_id, Box::new([]), variants);
         }
     }
 

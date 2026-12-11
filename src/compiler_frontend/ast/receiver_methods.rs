@@ -160,17 +160,13 @@ pub(crate) fn receiver_kind_label(
     string_table: &mut StringTable,
 ) -> StringId {
     match receiver {
-        ReceiverKey::Struct(path) | ReceiverKey::Choice(path) => {
-            path_fork.try_component(*path).unwrap_or_else(|| {
-                crate::compiler_bug!(
-                    CompilerStage::AstConstruction,
-                    "source receiver key {path:?} has no final path component; this is a compiler bug",
-                )
-            })
-        }
-        ReceiverKey::External(type_id) => {
-            string_table.intern(&format!("External({})", type_id.0))
-        }
+        ReceiverKey::Custom(path) => path_fork.try_component(*path).unwrap_or_else(|| {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "source receiver key {path:?} has no final path component; this is a compiler bug",
+            )
+        }),
+        ReceiverKey::External(type_id) => string_table.intern(&format!("External({})", type_id.0)),
         ReceiverKey::BuiltinScalar(builtin) => string_table.intern(&format!("{builtin:?}")),
     }
 }
@@ -209,31 +205,18 @@ pub(super) fn validate_source_receiver_method_declaration(
     span: Option<SourceSpan>,
 ) -> Result<(), DiagnosticDraft> {
     match receiver {
-        ReceiverKey::Struct(struct_path) => {
-            let Some(struct_source_file) = struct_source_by_path.get(struct_path) else {
+        ReceiverKey::Custom(path) => {
+            let Some(source_file) = struct_source_by_path
+                .get(path)
+                .or_else(|| choice_source_by_path.get(path))
+            else {
                 return Err(invalid_receiver_declaration(
                     InvalidReceiverDeclarationReason::UnknownStructTarget,
                     span,
                 ));
             };
 
-            if struct_source_file != method_source_file {
-                return Err(invalid_receiver_declaration(
-                    InvalidReceiverDeclarationReason::NonlocalSourceType,
-                    span,
-                ));
-            }
-        }
-
-        ReceiverKey::Choice(choice_path) => {
-            let Some(choice_source_file) = choice_source_by_path.get(choice_path) else {
-                return Err(invalid_receiver_declaration(
-                    InvalidReceiverDeclarationReason::UnknownStructTarget,
-                    span,
-                ));
-            };
-
-            if choice_source_file != method_source_file {
+            if source_file != method_source_file {
                 return Err(invalid_receiver_declaration(
                     InvalidReceiverDeclarationReason::NonlocalSourceType,
                     span,
@@ -318,12 +301,12 @@ pub(crate) fn build_receiver_method_catalog(
         )?;
 
         // ----------------------------
-        //  Validate canonical struct receiver constraints
+        //  Validate common field name conflicts
         // ----------------------------
-        if let ReceiverKey::Struct(struct_path) = receiver
+        if let ReceiverKey::Custom(receiver_path) = receiver
             && input
                 .struct_fields_by_path
-                .get(struct_path)
+                .get(receiver_path)
                 .is_some_and(|fields| {
                     fields
                         .iter()

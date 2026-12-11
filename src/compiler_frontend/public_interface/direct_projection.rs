@@ -24,8 +24,9 @@ use super::model::{
     PublicDeclarationSemantics, PublicInterfaceDraft, PublicStructSemantics,
 };
 use super::receiver_projection::{
-    CallableSeed, CallableSeedKind, ReceiverProjectionContext, build_callable_seed_table,
-    project_receiver_method_signatures, receiver_method_semantics_from_seed,
+    CallableSeed, CallableSeedKind, CallableSeedLookup, ReceiverProjectionContext,
+    build_callable_seed_table, project_receiver_method_signatures,
+    receiver_method_semantics_from_seed,
 };
 use super::trait_projection::DirectTraitProjection;
 use super::type_projection::{
@@ -240,8 +241,11 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
             export_seed.public_nominal_type_origins(),
             &root_table,
             generic_function_templates,
-            string_table,
-            path_fork,
+            CallableSeedLookup {
+                strings: string_table,
+                paths: path_fork,
+                types: type_environment,
+            },
         )?;
 
         // Build the folded-value projection context from the same shared nominal resolver and

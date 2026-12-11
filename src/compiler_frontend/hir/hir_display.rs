@@ -9,8 +9,7 @@
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 #[cfg(any(test, feature = "show_hir"))]
 use crate::compiler_frontend::datatypes::definitions::{
-    BuiltinTypeDefinition, ChoiceTypeDefinition, ConstructedTypeDefinition, FunctionTypeDefinition,
-    StructTypeDefinition, TypeDefinition,
+    BuiltinTypeDefinition, ConstructedTypeDefinition, FunctionTypeDefinition, TypeDefinition,
 };
 #[cfg(any(test, feature = "show_hir"))]
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -958,9 +957,13 @@ impl<'a> HirDisplayContext<'a> {
                 BuiltinTypeKey::None => "()".to_owned(),
                 BuiltinTypeKey::FixedScalar(scalar) => scalar.name().to_owned(),
             },
-            TypeDefinition::Struct(StructTypeDefinition { path, .. }) => self.path_label(*path),
-            TypeDefinition::Choice(ChoiceTypeDefinition { path, .. }) => {
-                format!("Choice({})", self.path_label(*path))
+            TypeDefinition::Custom(definition) => {
+                let label = self.path_label(definition.path);
+                if definition.has_variants() {
+                    format!("Choice({label})")
+                } else {
+                    label
+                }
             }
             TypeDefinition::Function(FunctionTypeDefinition {
                 parameters,

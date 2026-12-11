@@ -351,29 +351,19 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 continue;
             };
             let receiver = match receiver_origin.category() {
-                crate::compiler_frontend::semantic_identity::OriginTypeCategory::Struct => {
+                crate::compiler_frontend::semantic_identity::OriginTypeCategory::Struct
+                | crate::compiler_frontend::semantic_identity::OriginTypeCategory::Choice => {
                     let path = self
                         .type_environment
-                        .struct_definition_for(receiver_type_id)
+                        .custom_type_for(receiver_type_id)
                         .ok_or_else(|| {
-                            InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                                "Imported receiver struct has no registered nominal definition",
+                            InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                "Imported receiver nominal has no registered custom definition",
                             )
                         })?
                         .path;
-                    crate::compiler_frontend::datatypes::ReceiverKey::Struct(path)
-                }
-                crate::compiler_frontend::semantic_identity::OriginTypeCategory::Choice => {
-                    let path = self
-                        .type_environment
-                        .choice_definition_for(receiver_type_id)
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                                "Imported receiver choice has no registered nominal definition",
-                            )
-                        })?
-                        .path;
-                    crate::compiler_frontend::datatypes::ReceiverKey::Choice(path)
+                    crate::compiler_frontend::datatypes::ReceiverKey::Custom(path)
                 }
                 crate::compiler_frontend::semantic_identity::OriginTypeCategory::TransparentAlias => {
                     continue;

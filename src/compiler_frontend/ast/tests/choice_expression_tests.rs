@@ -63,7 +63,11 @@ fn resolves_choice_variant_expressions_with_choice_types() {
         panic!("expected Choice operation");
     };
     let current_type_id = current_declaration.type_id;
-    let Some(TypeDefinition::Choice(definition)) = ast.type_environment.get(current_type_id) else {
+    let Some(definition) = ast
+        .type_environment
+        .custom_type_for(current_type_id)
+        .filter(|definition| definition.has_variants())
+    else {
         panic!("expected the current declaration to have a registered choice type");
     };
     assert_eq!(tag, 0, "expected Status::Ready to have tag 0");
@@ -103,7 +107,7 @@ fn resolves_choice_variant_expressions_with_choice_types() {
     let ExpressionOperationView::Choice { tag, .. } = selected.operation() else {
         panic!("expected Choice operation");
     };
-    let Some(TypeDefinition::Choice(definition)) =
+    let Some(TypeDefinition::Custom(definition)) =
         ast.type_environment.get(selected_declaration.type_id)
     else {
         panic!("expected the selected declaration to have a registered choice type");

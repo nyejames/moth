@@ -893,8 +893,7 @@ fn install_generated_requester_template<N: MaterialisationNominalSource>(
             )
         })?;
         let list_id = match environment.type_environment.get(receiver_type) {
-            Some(TypeDefinition::Struct(definition)) => definition.generic_parameters,
-            Some(TypeDefinition::Choice(definition)) => definition.generic_parameters,
+            Some(TypeDefinition::Custom(definition)) => definition.generic_parameters,
             _ => None,
         }
         .ok_or_else(|| {

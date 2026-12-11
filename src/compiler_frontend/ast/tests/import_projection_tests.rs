@@ -3,7 +3,7 @@
 use super::environment::builder::imported_nominal_path;
 use crate::builder_surface::PackageOrigin;
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
-use crate::compiler_frontend::datatypes::definitions::StructTypeDefinition;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
 use crate::compiler_frontend::semantic_identity::{
@@ -124,12 +124,12 @@ fn register_struct(
     path: PathId,
 ) -> crate::compiler_frontend::datatypes::ids::TypeId {
     type_environment
-        .register_nominal_struct(StructTypeDefinition {
+        .register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path,
             fields: Box::new([]),
             generic_parameters: None,
-            const_record: false,
+            variants: Box::new([]),
         })
         .1
 }

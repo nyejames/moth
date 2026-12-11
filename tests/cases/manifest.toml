@@ -1021,6 +1021,13 @@ contract = "language.choices.structural_equality_truth_table"
 role = "boundary"
 
 [[case]]
+id = "choice_unit_equality_in_forward_const_function_return"
+path = "choice_unit_equality_in_forward_const_function_return"
+tags = ["integration","language","choices","equality"]
+contract = "language.choices.structural_equality_truth_table"
+role = "smoke"
+
+[[case]]
 id = "choice_payload_equality_side_effects_evaluated_once"
 path = "choice_payload_equality_side_effects_evaluated_once"
 tags = ["integration","language","choices","equality","js-backend"]
@@ -1089,6 +1096,13 @@ path = "choice_recursive_direct_declaration_deferred"
 tags = ["integration","diagnostics","choices"]
 contract = "language.choices.recursive_declaration_rejected"
 role = "primary"
+
+[[case]]
+id = "choice_recursive_direct_declaration_before_unknown_payload_type"
+path = "choice_recursive_direct_declaration_before_unknown_payload_type"
+tags = ["integration","diagnostics","choices"]
+contract = "language.choices.recursive_declaration_rejected"
+role = "boundary"
 
 [[case]]
 id = "generic_choice_declaration_parse_success"

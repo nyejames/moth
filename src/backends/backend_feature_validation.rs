@@ -19,9 +19,7 @@ use crate::compiler_frontend::compiler_messages::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::UnsupportedBackendFeatureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets;
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantPayloadDefinition, TypeDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{BuiltinTypeKey, TypeId};
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
@@ -1981,23 +1979,16 @@ impl<'environment> BackendTypeFacts<'environment> {
                     visit.contains_fixed_scalar = true
                 }
             }
-            TypeDefinition::Struct(struct_definition) => {
-                // The designated canonical Error classifies as an Error leaf: its runtime
-                // representation belongs to the specific Error-value gate, so its own field
-                // shapes (such as the `code` scalar) contribute no fixed-scalar or Number facts
-                // to outer aggregate classification.
+            TypeDefinition::Custom(definition) => {
+                // The canonical Error is a leaf for backend feature validation. Its runtime
+                // representation is checked by the separate Error-value gate.
                 if self.error_type_id != Some(type_id) {
-                    for field in struct_definition.fields.iter() {
-                        visit.merge(self.visit(field.type_id));
-                    }
-                }
-            }
-            TypeDefinition::Choice(choice_definition) => {
-                for variant in choice_definition.variants.iter() {
-                    let ChoiceVariantPayloadDefinition::Record { fields } = &variant.payload else {
-                        continue;
-                    };
-                    for field in fields.iter() {
+                    for field in definition.fields.iter().chain(
+                        definition
+                            .variants
+                            .iter()
+                            .flat_map(|variant| variant.payload.iter()),
+                    ) {
                         visit.merge(self.visit(field.type_id));
                     }
                 }

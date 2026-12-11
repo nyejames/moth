@@ -10,7 +10,6 @@ use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastPolicyId, is_folded_collection_capacity_erasure,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_operators::comparison_supported;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
@@ -788,16 +787,10 @@ impl<'a> HirValidator<'a> {
         Ok(current_type)
     }
 
-    /// WHAT: returns `true` when `type_id` resolves to a struct type (concrete or generic instance).
-    /// WHY: field-place validation needs to distinguish struct types from other compound types.
+    /// Whether `type_id` resolves to a field-only custom type, including generic instances.
     pub(super) fn is_struct_type(&self, type_id: TypeId) -> bool {
-        match self.type_environment.get(type_id) {
-            Some(TypeDefinition::Struct(..)) => true,
-            Some(TypeDefinition::GenericInstance(instance)) => self
-                .type_environment
-                .struct_definition(instance.base)
-                .is_some(),
-            _ => false,
-        }
+        self.type_environment
+            .custom_type_for(type_id)
+            .is_some_and(|definition| definition.is_field_only())
     }
 }

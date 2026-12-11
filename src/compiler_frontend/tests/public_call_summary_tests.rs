@@ -9,7 +9,7 @@ use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
-use crate::compiler_frontend::datatypes::definitions::{FieldDefinition, StructTypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
@@ -2378,7 +2378,7 @@ fn parameter_count_change_is_rejected() {
 fn field_ordinals_resolve_to_the_consumer_local_hir_ids() {
     let register = |types: &mut TypeEnvironment| {
         let member = types.builtins().string;
-        let (_, record) = types.register_nominal_struct(StructTypeDefinition {
+        let (_, record) = types.register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path: PathId::ROOT,
             fields: Box::new([FieldDefinition {
@@ -2387,7 +2387,7 @@ fn field_ordinals_resolve_to_the_consumer_local_hir_ids() {
                 span: None,
             }]),
             generic_parameters: None,
-            const_record: false,
+            variants: Box::new([]),
         });
         (record, member)
     };

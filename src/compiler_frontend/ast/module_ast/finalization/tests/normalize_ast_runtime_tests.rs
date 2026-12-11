@@ -1712,7 +1712,7 @@ fn finalization_synchronizes_ordinary_receiver_root_entry_with_emitted_signature
     );
     let entry = root_receiver_entry(receiver_entries, &path_fork, &string_table, "bump")
         .expect("the public receiver method must join the root table");
-    assert_eq!(entry.receiver, ReceiverKey::Struct(struct_path));
+    assert_eq!(entry.receiver, ReceiverKey::Custom(struct_path));
     assert!(
         !entry.receiver_mutable,
         "an immutable this receiver must not mark the entry mutable"
@@ -1849,7 +1849,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
         .expect("the exported generic struct must retain a struct root");
     assert_eq!(
         entry.receiver,
-        ReceiverKey::Struct(struct_path),
+        ReceiverKey::Custom(struct_path),
         "a generic receiver's key must resolve to its generic struct base path"
     );
 

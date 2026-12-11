@@ -94,6 +94,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidReceiverCallReason, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::CallableReturnShape;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
@@ -2712,8 +2713,8 @@ fn unknown_member_diagnostic(
 ) -> ExpressionParseError {
     let reason = if type_interner
         .environment()
-        .variants_for(receiver_type_id)
-        .is_some()
+        .custom_type_for(receiver_type_id)
+        .is_some_and(CustomTypeDefinition::has_variants)
         && next_token != Some(TokenTag::OPEN_PARENTHESIS)
     {
         if next_token.is_some_and(TokenTag::is_assignment_operator) {

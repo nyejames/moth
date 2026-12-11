@@ -270,11 +270,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             // vocabulary, not a source-private nominal.
             | Some(TypeDefinition::AnonymousConstRecordMarker) => true,
 
-            Some(TypeDefinition::Struct(definition)) => {
-                self.source_path_is_public_from_root_file(&definition.path, public_root_file)
-            }
-
-            Some(TypeDefinition::Choice(definition)) => {
+            Some(TypeDefinition::Custom(definition)) => {
                 self.source_path_is_public_from_root_file(&definition.path, public_root_file)
             }
 

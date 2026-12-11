@@ -16,9 +16,7 @@ use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::datatypes::CallableReturnShape;
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, StructTypeDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
@@ -178,12 +176,12 @@ pub(super) fn fixture_error_type(type_environment: &mut TypeEnvironment) -> Type
         return error_type_id;
     }
 
-    let (_, error_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, error_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
-        fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
     type_environment
         .register_canonical_identity(error_identity, error_type_id)
@@ -211,13 +209,14 @@ pub(super) fn build_type_environment() -> (TypeEnvironment, TypeIds) {
         Box::new([i32]),
     );
 
-    let choice_def = ChoiceTypeDefinition {
-        id: NominalTypeId(0), // overwritten by register_nominal_choice
+    let choice_def = CustomTypeDefinition {
+        id: NominalTypeId(0),
         path: PathId::ROOT,
-        variants: Box::new([]),
         generic_parameters: None,
+        fields: Box::new([]),
+        variants: Box::new([]),
     };
-    let (_, choice_unit) = env.register_nominal_choice(choice_def);
+    let (_, choice_unit) = env.register_nominal_custom(choice_def);
 
     let collection_i32 = env.intern_collection(i32, None);
     let map_string_i32 = env.intern_map(string, i32);

@@ -1,12 +1,15 @@
-//! Recursive generic and runtime struct validation for AST type resolution.
+//! Recursive generic, runtime layout and non-generic payload self-reference checks.
 
 use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::type_resolution::TypeResolutionResult;
-use crate::compiler_frontend::compiler_messages::InvalidDeclarationReason;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
+use crate::compiler_frontend::compiler_messages::{
+    InvalidChoiceVariantReason, InvalidDeclarationReason,
+};
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{BuiltinTypeConstructor, TypeConstructor, TypeId};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -17,7 +20,12 @@ pub(crate) fn validate_no_recursive_generic_type(
     type_environment: &TypeEnvironment,
     span: Option<SourceSpan>,
 ) -> TypeResolutionResult<()> {
-    if !type_id_references_nominal_path(type_id, declaration_path, type_environment) {
+    if !type_id_references_nominal_path(
+        type_id,
+        declaration_path,
+        type_environment,
+        RecursionReach::Generic,
+    ) {
         return Ok(());
     }
 
@@ -28,39 +36,52 @@ pub(crate) fn validate_no_recursive_generic_type(
     ))
 }
 
+#[derive(Clone, Copy)]
+enum RecursionReach {
+    Generic,
+    NonGenericPayload,
+}
+
 fn type_id_references_nominal_path(
     type_id: TypeId,
     declaration_path: &PathId,
     type_environment: &TypeEnvironment,
+    reach: RecursionReach,
 ) -> bool {
-    match type_environment.get(type_id) {
-        Some(TypeDefinition::GenericInstance(instance)) => {
-            type_environment
-                .nominal_path_by_id(instance.base)
-                .is_some_and(|path| path == declaration_path)
-                || instance.arguments.iter().any(|argument| {
-                    type_id_references_nominal_path(*argument, declaration_path, type_environment)
-                })
+    let mut pending = vec![type_id];
+    let mut visited = FxHashSet::default();
+    while let Some(type_id) = pending.pop() {
+        if !visited.insert(type_id) {
+            continue;
         }
-
-        Some(TypeDefinition::Constructed(constructed)) => {
-            constructed.arguments.iter().any(|argument| {
-                type_id_references_nominal_path(*argument, declaration_path, type_environment)
-            })
+        match type_environment.get(type_id) {
+            Some(TypeDefinition::Custom(definition)) if definition.path == *declaration_path => {
+                return true;
+            }
+            Some(TypeDefinition::GenericInstance(instance)) => {
+                if matches!(reach, RecursionReach::Generic)
+                    && type_environment.nominal_path_by_id(instance.base) == Some(declaration_path)
+                {
+                    return true;
+                }
+                pending.extend(instance.arguments.iter().copied());
+            }
+            Some(TypeDefinition::Constructed(constructed))
+                if matches!(reach, RecursionReach::Generic)
+                    || matches!(
+                        constructed.constructor,
+                        TypeConstructor::Builtin(
+                            BuiltinTypeConstructor::Option
+                                | BuiltinTypeConstructor::Collection { .. }
+                        )
+                    ) =>
+            {
+                pending.extend(constructed.arguments.iter().copied());
+            }
+            _ => {}
         }
-
-        Some(TypeDefinition::Struct(definition)) => definition.path == *declaration_path,
-        Some(TypeDefinition::Choice(definition)) => definition.path == *declaration_path,
-
-        Some(
-            TypeDefinition::Builtin(_)
-            | TypeDefinition::Function(_)
-            | TypeDefinition::External(_)
-            | TypeDefinition::GenericParameter(_)
-            | TypeDefinition::AnonymousConstRecordMarker,
-        )
-        | None => false,
     }
+    false
 }
 
 // --------------------------------
@@ -72,42 +93,29 @@ fn collect_runtime_struct_dependencies(
     type_environment: &TypeEnvironment,
     dependencies: &mut FxHashSet<PathId>,
 ) {
-    // Runtime-cycle validation follows nominal structs and their inline type arguments.
-    match type_environment.get(type_id) {
-        Some(TypeDefinition::Struct(definition)) if !definition.const_record => {
-            dependencies.insert(definition.path);
+    // The caller walks only common fields, never variant payloads. Nominal paths
+    // without entries in that graph do not contribute edges.
+    let mut pending = vec![type_id];
+    let mut visited = FxHashSet::default();
+    while let Some(type_id) = pending.pop() {
+        if !visited.insert(type_id) {
+            continue;
         }
-
-        Some(TypeDefinition::Constructed(constructed)) => {
-            for argument in &constructed.arguments {
-                collect_runtime_struct_dependencies(*argument, type_environment, dependencies);
-            }
-        }
-
-        Some(TypeDefinition::GenericInstance(instance)) => {
-            if let Some(TypeDefinition::Struct(definition)) = type_environment
-                .type_id_for_nominal_id(instance.base)
-                .and_then(|base_type_id| type_environment.get(base_type_id))
-                && !definition.const_record
-            {
+        match type_environment.get(type_id) {
+            Some(TypeDefinition::Custom(definition)) => {
                 dependencies.insert(definition.path);
             }
-
-            for argument in &instance.arguments {
-                collect_runtime_struct_dependencies(*argument, type_environment, dependencies);
+            Some(TypeDefinition::Constructed(constructed)) => {
+                pending.extend(constructed.arguments.iter().copied());
             }
+            Some(TypeDefinition::GenericInstance(instance)) => {
+                if let Some(path) = type_environment.nominal_path_by_id(instance.base) {
+                    dependencies.insert(*path);
+                }
+                pending.extend(instance.arguments.iter().copied());
+            }
+            _ => {}
         }
-
-        Some(
-            TypeDefinition::Builtin(_)
-            | TypeDefinition::Struct(_)
-            | TypeDefinition::Choice(_)
-            | TypeDefinition::Function(_)
-            | TypeDefinition::External(_)
-            | TypeDefinition::GenericParameter(_)
-            | TypeDefinition::AnonymousConstRecordMarker,
-        )
-        | None => {}
     }
 }
 
@@ -117,44 +125,50 @@ pub(crate) fn validate_no_recursive_runtime_structs(
     type_environment: &TypeEnvironment,
     path_fork: &PathInternerFork,
 ) -> TypeResolutionResult<()> {
-    // WHY: runtime structs do not support recursive layout semantics.
-    // These cycles must fail in AST construction with a targeted rule error.
-    fn visit(
-        current: &PathId,
-        struct_fields_by_path: &FxHashMap<PathId, Vec<Declaration>>,
-        type_environment: &TypeEnvironment,
-        path_fork: &PathInternerFork,
-        visiting: &mut Vec<PathId>,
-        visited: &mut FxHashSet<PathId>,
-    ) -> TypeResolutionResult<()> {
-        if visited.contains(current) {
-            return Ok(());
-        }
+    enum Visit {
+        Enter(PathId),
+        Leave,
+    }
 
-        if let Some(index) = visiting.iter().position(|path| path == current) {
-            let cycle = visiting[index..]
-                .iter()
-                .map(|path| {
-                    path_fork
-                        .component(*path)
-                        .expect("runtime struct cycle paths must have final components")
-                })
-                .collect::<Vec<_>>();
-            let cycle_span = struct_fields_by_path
-                .get(current)
-                .and_then(|fields| fields.first())
-                .and_then(|field| field.binding_span);
+    let mut pending = Vec::new();
+    let mut ancestors = Vec::new();
+    let mut active = FxHashMap::default();
+    let mut completed = FxHashSet::default();
+    for &root in struct_fields_by_path.keys() {
+        pending.push(Visit::Enter(root));
+        while let Some(visit) = pending.pop() {
+            let Visit::Enter(current) = visit else {
+                let finished = ancestors.pop().expect("each leave follows an enter");
+                active.remove(&finished);
+                completed.insert(finished);
+                continue;
+            };
 
-            return Err(names_declarations::invalid_declaration(
-                InvalidDeclarationReason::RecursiveRuntimeStruct { cycle },
-                None,
-                cycle_span,
-            ));
-        }
+            if completed.contains(&current) {
+                continue;
+            }
+            let fields = &struct_fields_by_path[&current];
+            if let Some(&index) = active.get(&current) {
+                let cycle = ancestors[index..]
+                    .iter()
+                    .map(|&path| {
+                        path_fork
+                            .component(path)
+                            .expect("runtime struct cycle paths must have final components")
+                    })
+                    .collect();
+                let cycle_span = fields.first().and_then(|field| field.binding_span);
+                return Err(names_declarations::invalid_declaration(
+                    InvalidDeclarationReason::RecursiveRuntimeStruct { cycle },
+                    None,
+                    cycle_span,
+                ));
+            }
 
-        visiting.push(current.to_owned());
-
-        if let Some(fields) = struct_fields_by_path.get(current) {
+            active.insert(current, ancestors.len());
+            ancestors.push(current);
+            pending.push(Visit::Leave);
+            let edge_start = pending.len();
             for field in fields {
                 let mut dependencies = FxHashSet::default();
                 collect_runtime_struct_dependencies(
@@ -162,40 +176,44 @@ pub(crate) fn validate_no_recursive_runtime_structs(
                     type_environment,
                     &mut dependencies,
                 );
-
-                for dependency in dependencies {
-                    if struct_fields_by_path.contains_key(&dependency) {
-                        visit(
-                            &dependency,
-                            struct_fields_by_path,
-                            type_environment,
-                            path_fork,
-                            visiting,
-                            visited,
-                        )?;
-                    }
-                }
+                pending.extend(
+                    dependencies
+                        .into_iter()
+                        .filter(|path| struct_fields_by_path.contains_key(path))
+                        .map(Visit::Enter),
+                );
             }
+            pending[edge_start..].reverse();
         }
-
-        visiting.pop();
-        visited.insert(current.to_owned());
-        Ok(())
     }
 
-    let mut visited = FxHashSet::default();
-    let mut visiting = Vec::new();
+    Ok(())
+}
 
-    for struct_path in struct_fields_by_path.keys() {
-        visit(
-            struct_path,
-            struct_fields_by_path,
-            type_environment,
-            path_fork,
-            &mut visiting,
-            &mut visited,
-        )?;
+/// Reject a non-generic variant payload that names the declaring nominal.
+///
+/// The reach matches the retired syntax walk: a direct nominal reference, or the same reference
+/// through an option, a collection or the arguments of an applied type. Maps and the applied head
+/// itself stay outside that reach. Generic declarations keep `RecursiveGenericType`.
+pub(crate) fn validate_no_non_generic_payload_self_reference(
+    declaration_path: &PathId,
+    field_type_id: TypeId,
+    type_environment: &TypeEnvironment,
+    span: Option<SourceSpan>,
+) -> TypeResolutionResult<()> {
+    if type_id_references_nominal_path(
+        field_type_id,
+        declaration_path,
+        type_environment,
+        RecursionReach::NonGenericPayload,
+    ) {
+        return Err(choices_control_flow::invalid_choice_variant(
+            InvalidChoiceVariantReason::RecursiveDeclaration,
+            None,
+            None,
+            vec![],
+            span,
+        ));
     }
-
     Ok(())
 }

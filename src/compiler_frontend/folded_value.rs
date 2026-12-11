@@ -21,6 +21,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::datatypes::number::NumberValue;
@@ -860,7 +861,15 @@ pub(crate) fn resolve_choice_variant_name(
     type_environment: &TypeEnvironment,
     string_table: &StringTable,
 ) -> Result<String, InfrastructureFailure> {
-    let variants = type_environment.variants_for(type_id).ok_or_else(|| {
+    let variants = if type_environment
+        .custom_type_for(type_id)
+        .is_some_and(CustomTypeDefinition::has_variants)
+    {
+        type_environment.variants_for(type_id)
+    } else {
+        None
+    }
+    .ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::ConstantEvaluation,
             format!(

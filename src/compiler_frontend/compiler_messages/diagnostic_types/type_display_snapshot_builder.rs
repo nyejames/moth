@@ -9,14 +9,14 @@
 //! stack of child ids. `finish` consumes the builder, so the memo and scratch stack cannot outlive
 //! the build.
 //! EXCLUSIONS: string and path ids are copied as they are. The builder never remaps or merges them,
-//! and it does not deduplicate distinct `TypeId`s that share a spelling. Struct and choice records
-//! hold their path, and a choice also holds its variant names, but never member types. Recursive
+//! and it does not deduplicate distinct `TypeId`s that share a spelling. Custom records hold their
+//! path, and a variant-bearing record also holds its variant names, but never member types. Recursive
 //! definitions therefore stay finite.
 //! FAILURE: `display_id` returns `TypeDisplayCapacityError` when an arena or the id space exceeds
 //! `u32`. Discard the builder after any error, because the snapshot may hold a half-encoded record.
 
 use super::type_display_snapshot::{
-    CONST_RECORD_FLAG, CallableSummary, ChildRange, ChoiceSummary, CollectionSummary,
+    CUSTOM_VARIANTS_FLAG, CallableSummary, ChildRange, ChoiceSummary, CollectionSummary,
     DiagnosticTypeRecord, DiagnosticTypeTag, GenericInstanceSummary, NEVER_RETURN_FLAG,
     TypeDisplaySnapshot, encode_path, push_range, push_summary,
 };
@@ -167,22 +167,20 @@ impl<'environment> TypeDisplaySnapshotBuilder<'environment> {
             TypeDisplayShape::FixedScalar(scalar) => {
                 DiagnosticTypeRecord::new(DiagnosticTypeTag::FixedScalar, scalar as u32, 0)
             }
-            TypeDisplayShape::Struct { path, const_record } => {
-                let mut record =
-                    DiagnosticTypeRecord::new(DiagnosticTypeTag::Struct, encode_path(path), 0);
-                if const_record {
-                    record.flags = CONST_RECORD_FLAG;
+            TypeDisplayShape::Custom { path, has_variants } => {
+                if !has_variants {
+                    DiagnosticTypeRecord::new(DiagnosticTypeTag::Custom, encode_path(path), 0)
+                } else {
+                    let variants = push_range(
+                        &mut self.snapshot.variants,
+                        environment.custom_variants(type_id),
+                    )?;
+                    let index =
+                        push_summary(&mut self.snapshot.choices, ChoiceSummary { path, variants })?;
+                    let mut record = DiagnosticTypeRecord::new(DiagnosticTypeTag::Custom, index, 0);
+                    record.flags = CUSTOM_VARIANTS_FLAG;
+                    record
                 }
-                record
-            }
-            TypeDisplayShape::Choice { path } => {
-                let variants = push_range(
-                    &mut self.snapshot.variants,
-                    environment.choice_variants(type_id),
-                )?;
-                let index =
-                    push_summary(&mut self.snapshot.choices, ChoiceSummary { path, variants })?;
-                DiagnosticTypeRecord::new(DiagnosticTypeTag::Choice, index, 0)
             }
             TypeDisplayShape::Collection { fixed_capacity } => {
                 let arguments =

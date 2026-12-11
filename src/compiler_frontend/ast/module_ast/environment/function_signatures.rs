@@ -268,9 +268,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // Receiver methods are never exported, so the export gate above never reaches them.
         // Their bounds still project onto a public nominal, so a public receiver checks them
         // here, before any projection can publish them.
-        if let Some(ReceiverKey::Struct(receiver_path) | ReceiverKey::Choice(receiver_path)) =
-            &resolved_signature.receiver
-        {
+        if let Some(ReceiverKey::Custom(receiver_path)) = &resolved_signature.receiver {
             let header_source = self.header_source_path(header);
             let receiver_roots = self.public_export_roots_for_path(receiver_path, header_source);
             if receiver_roots.is_empty() {
@@ -516,7 +514,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .and_then(|annotation| annotation.type_id)
             .and_then(|ty| context.type_environment.receiver_key_for_type_id(ty))
         };
-        let Some(receiver @ (ReceiverKey::Struct(_) | ReceiverKey::Choice(_))) = receiver else {
+        let Some(receiver @ ReceiverKey::Custom(_)) = receiver else {
             return Ok(());
         };
         if validate_source_receiver_method_declaration(
@@ -1115,8 +1113,7 @@ fn collect_type_parameter_ids_from_type_id(
 
         Some(
             TypeDefinition::Builtin(..)
-            | TypeDefinition::Struct(..)
-            | TypeDefinition::Choice(..)
+            | TypeDefinition::Custom(..)
             | TypeDefinition::External(..)
             | TypeDefinition::AnonymousConstRecordMarker,
         )

@@ -49,7 +49,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::test_support::comp
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, DiagnosticBag, InvalidMutableAccessReason, UnsupportedBackendFeatureReason,
 };
-use crate::compiler_frontend::datatypes::definitions::{FieldDefinition, StructTypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId, builtin_type_ids};
 use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnContract};
@@ -778,12 +778,12 @@ fn folded_import_rejects_mixed_collection_views_only_when_their_backing_is_share
         let (_, record_type) =
             importer
                 .type_environment
-                .register_nominal_struct(StructTypeDefinition {
+                .register_nominal_custom(CustomTypeDefinition {
                     id: NominalTypeId(0),
                     path: record,
                     fields: definitions.into_boxed_slice(),
                     generic_parameters: None,
-                    const_record: false,
+                    variants: Box::new([]),
                 });
         let result = materialize_public_folded_value(
             &mut importer,

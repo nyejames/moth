@@ -10,7 +10,7 @@ use crate::compiler_frontend::compiler_messages::diagnostic_types::TypeDisplayId
 use crate::compiler_frontend::compiler_messages::diagnostic_types::type_display_snapshot::TypeDisplaySnapshot;
 use crate::compiler_frontend::compiler_messages::diagnostic_types::type_display_snapshot_builder::TypeDisplaySnapshotBuilder;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition,
 };
 use crate::compiler_frontend::datatypes::display::display_type;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -30,25 +30,26 @@ fn empty_path_table() -> PathTable {
     PathInternerBuilder::new().freeze()
 }
 
-/// Builds a field-less struct definition. `register_nominal_struct` assigns the real nominal id.
-fn struct_definition(path: PathId, const_record: bool) -> StructTypeDefinition {
-    StructTypeDefinition {
+/// Builds a field-less struct definition. `register_nominal_custom` assigns the real nominal id.
+fn struct_definition(path: PathId) -> CustomTypeDefinition {
+    CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record,
+        variants: Box::new([]),
     }
 }
 
-/// Builds a choice definition with the given variants. `register_nominal_choice` assigns the id.
+/// Builds a choice definition with the given variants. `register_nominal_custom` assigns the id.
 fn choice_definition(
     path: PathId,
-    variants: Box<[ChoiceVariantDefinition]>,
-) -> ChoiceTypeDefinition {
-    ChoiceTypeDefinition {
+    variants: Box<[CustomVariantDefinition]>,
+) -> CustomTypeDefinition {
+    CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
+        fields: Box::new([]),
         variants,
         generic_parameters: None,
     }

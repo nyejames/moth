@@ -15,8 +15,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::compiler_errors::{InfrastructureFailure, InfrastructureFailureKind};
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-    StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
@@ -345,7 +344,7 @@ fn validator_accepts_field_projection_owned_by_current_nominal_type() {
     let struct_path = super::symbol("Owner", &mut path_fork, &mut string_table);
     let field_path = super::symbol("value", &mut path_fork, &mut string_table);
     let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    let (_, owner_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, owner_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_path,
         fields: vec![FieldDefinition {
@@ -355,7 +354,7 @@ fn validator_accepts_field_projection_owned_by_current_nominal_type() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let field = FieldId(9000);
     add_validation_hir_struct(&mut module, StructId(9000), owner_type, [(field, int_type)]);
@@ -386,7 +385,7 @@ fn validator_rejects_field_projection_owned_by_another_nominal_type() {
     let owner_field_path = super::symbol("value", &mut path_fork, &mut string_table);
     let foreign_field_path = super::symbol("value", &mut path_fork, &mut string_table);
     let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    let (_, owner_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, owner_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: owner_path,
         fields: vec![FieldDefinition {
@@ -396,9 +395,9 @@ fn validator_rejects_field_projection_owned_by_another_nominal_type() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
-    let (_, foreign_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, foreign_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: foreign_path,
         fields: vec![FieldDefinition {
@@ -408,7 +407,7 @@ fn validator_rejects_field_projection_owned_by_another_nominal_type() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let owner_field = FieldId(9000);
     let foreign_field = FieldId(9001);
@@ -462,7 +461,7 @@ fn validator_rejects_field_projection_owned_by_another_generic_instance() {
         type_environment.intern_generic_parameter(GenericParameterId(0), parameter_name);
     let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
     let string_type = type_environment.builtins().string;
-    let (nominal_id, _) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (nominal_id, _) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_path,
         fields: vec![
@@ -479,7 +478,7 @@ fn validator_rejects_field_projection_owned_by_another_generic_instance() {
         ]
         .into_boxed_slice(),
         generic_parameters: Some(generic_parameters),
-        const_record: false,
+        variants: Box::new([]),
     });
     let int_instance = type_environment.intern_generic_instance(nominal_id, Box::new([int_type]));
     let string_instance =
@@ -542,7 +541,7 @@ fn validator_resolves_field_and_index_projections_from_each_reached_type() {
     let inner_path = super::symbol("Inner", &mut path_fork, &mut string_table);
     let inner_field_path = super::symbol("value", &mut path_fork, &mut string_table);
     let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    let (_, inner_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, inner_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: inner_path,
         fields: vec![FieldDefinition {
@@ -552,12 +551,12 @@ fn validator_resolves_field_and_index_projections_from_each_reached_type() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let item_collection_type = type_environment.intern_collection(inner_type, None);
     let outer_path = super::symbol("Outer", &mut path_fork, &mut string_table);
     let items_field_path = super::symbol("items", &mut path_fork, &mut string_table);
-    let (_, outer_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, outer_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: outer_path,
         fields: vec![FieldDefinition {
@@ -567,7 +566,7 @@ fn validator_resolves_field_and_index_projections_from_each_reached_type() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let items_field = FieldId(9000);
     let value_field = FieldId(9001);
@@ -621,7 +620,7 @@ fn validator_rejects_foreign_field_after_index_projection() {
     let element_field_path = super::symbol("value", &mut path_fork, &mut string_table);
     let foreign_field_path = super::symbol("value", &mut path_fork, &mut string_table);
     let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    let (_, element_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, element_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: element_path,
         fields: vec![FieldDefinition {
@@ -631,9 +630,9 @@ fn validator_rejects_foreign_field_after_index_projection() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
-    let (_, foreign_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, foreign_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: foreign_path,
         fields: vec![FieldDefinition {
@@ -643,12 +642,12 @@ fn validator_rejects_foreign_field_after_index_projection() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let collection_type = type_environment.intern_collection(element_type, None);
     let outer_path = super::symbol("Outer", &mut path_fork, &mut string_table);
     let items_field_path = super::symbol("items", &mut path_fork, &mut string_table);
-    let (_, outer_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, outer_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: outer_path,
         fields: vec![FieldDefinition {
@@ -658,7 +657,7 @@ fn validator_rejects_foreign_field_after_index_projection() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let items_field = FieldId(9000);
     let element_field = FieldId(9001);
@@ -1005,12 +1004,12 @@ pub(super) fn builtin_error_type_id(type_environment: &mut TypeEnvironment) -> T
         return error_type_id;
     }
 
-    let (_, error_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, error_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Vec::new().into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     type_environment
         .register_canonical_identity(error_identity, error_type_id)
@@ -3682,12 +3681,12 @@ fn validator_rejects_generic_nominal_instance_containing_generic_parameter() {
     let error = validation_error_for_injected_local_type(|string_table, type_environment| {
         let generic_type_id = generic_parameter_type_id(string_table, type_environment);
         let box_path = PathId::ROOT;
-        let (nominal_id, _) = type_environment.register_nominal_struct(StructTypeDefinition {
+        let (nominal_id, _) = type_environment.register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path: box_path,
             fields: Box::new([]),
             generic_parameters: None,
-            const_record: false,
+            variants: Box::new([]),
         });
 
         type_environment.intern_generic_instance(nominal_id, Box::new([generic_type_id]))
@@ -4901,18 +4900,19 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
             // registered empty and its members are filled once every TypeId they name exists.
             let tree_path = super::symbol("Tree", &mut path_fork, &mut string_table);
             let holder_path = super::symbol("Holder", &mut path_fork, &mut string_table);
-            let (_, tree_type) = type_environment.register_nominal_choice(ChoiceTypeDefinition {
+            let (_, tree_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
                 id: NominalTypeId(0),
                 path: tree_path,
+                fields: Box::new([]),
                 variants: Box::new([]),
                 generic_parameters: None,
             });
-            let (_, holder_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+            let (_, holder_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
                 id: NominalTypeId(0),
                 path: holder_path,
                 fields: Box::new([]),
                 generic_parameters: None,
-                const_record: false,
+                variants: Box::new([]),
             });
 
             let bool_type = builtin_type_ids::BOOL;
@@ -4929,7 +4929,7 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
             let value_path = super::symbol("value", &mut path_fork, &mut string_table);
             let holder_field_path = super::symbol("holder", &mut path_fork, &mut string_table);
             let entries_path = super::symbol("entries", &mut path_fork, &mut string_table);
-            type_environment.update_struct_fields(
+            type_environment.update_nominal_members(
                 holder_type,
                 vec![FieldDefinition {
                     name: items_path,
@@ -4937,47 +4937,43 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                     span: None,
                 }]
                 .into_boxed_slice(),
+                Box::new([]),
             );
-            type_environment.update_choice_variants(
+            type_environment.update_nominal_members(
                 tree_type,
+                Box::new([]),
                 vec![
-                    ChoiceVariantDefinition {
+                    CustomVariantDefinition {
                         name: string_table.intern("Leaf"),
                         tag: LEAF_VARIANT,
-                        payload: ChoiceVariantPayloadDefinition::Record {
-                            fields: vec![FieldDefinition {
-                                name: value_path,
-                                type_id: bool_type,
-                                span: None,
-                            }]
-                            .into_boxed_slice(),
-                        },
+                        payload: vec![FieldDefinition {
+                            name: value_path,
+                            type_id: bool_type,
+                            span: None,
+                        }]
+                        .into_boxed_slice(),
                         span: None,
                     },
-                    ChoiceVariantDefinition {
+                    CustomVariantDefinition {
                         name: string_table.intern("Holder"),
                         tag: HOLDER_VARIANT,
-                        payload: ChoiceVariantPayloadDefinition::Record {
-                            fields: vec![FieldDefinition {
-                                name: holder_field_path,
-                                type_id: holder_type,
-                                span: None,
-                            }]
-                            .into_boxed_slice(),
-                        },
+                        payload: vec![FieldDefinition {
+                            name: holder_field_path,
+                            type_id: holder_type,
+                            span: None,
+                        }]
+                        .into_boxed_slice(),
                         span: None,
                     },
-                    ChoiceVariantDefinition {
+                    CustomVariantDefinition {
                         name: string_table.intern("Dict"),
                         tag: DICT_VARIANT,
-                        payload: ChoiceVariantPayloadDefinition::Record {
-                            fields: vec![FieldDefinition {
-                                name: entries_path,
-                                type_id: map_type,
-                                span: None,
-                            }]
-                            .into_boxed_slice(),
-                        },
+                        payload: vec![FieldDefinition {
+                            name: entries_path,
+                            type_id: map_type,
+                            span: None,
+                        }]
+                        .into_boxed_slice(),
                         span: None,
                     },
                 ]
