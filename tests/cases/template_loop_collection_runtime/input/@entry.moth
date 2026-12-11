@@ -1,4 +1,4 @@
-colors [String] = {"red", "green", "blue"}
+colors [String] = ["red", "green", "blue"]
 
 ~[:
     template_loop_collection_runtime

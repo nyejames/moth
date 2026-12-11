@@ -1,9 +1,9 @@
 empty #{  -> [I32]:
-    return {}
+    return []
 }
 
 const_removals #{  -> I32:
-    values ~= {1}
+    values ~= [1]
     total ~= 0
     loop to 3 |i|:
         removed = ~values.remove(0) catch:
@@ -15,7 +15,7 @@ const_removals #{  -> I32:
 }
 
 runtime_removals {  -> I32:
-    values ~= {1}
+    values ~= [1]
     total ~= 0
     loop to 3 |i|:
         removed = ~values.remove(0) catch:
@@ -78,7 +78,7 @@ runtime_rewritten_get {  -> I32:
 
 -- Each rewritten catch has its own handler, including a successful read that must not recover.
 const_distinct_handlers #{  -> I32:
-    values = {5}
+    values = [5]
     kept = values.get(zero()) catch:
         then 99
     ;

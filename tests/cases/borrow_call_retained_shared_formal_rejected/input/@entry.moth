@@ -6,6 +6,6 @@ g {items [I32] :
     b ~= Box(items)
     f(~b)
 }
-audit_items ~= {0}
+audit_items ~= [0]
 g(audit_items)
 io.line([:[audit_items.length()]])

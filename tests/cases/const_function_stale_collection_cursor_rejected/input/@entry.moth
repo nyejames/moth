@@ -1,5 +1,5 @@
 stale #{  -> I32:
-    values ~= {1, 2}
+    values ~= [1, 2]
     total ~= 0
     -- The loop owns a shared cursor; its next item fetch uses it after the write.
     loop values |item|:

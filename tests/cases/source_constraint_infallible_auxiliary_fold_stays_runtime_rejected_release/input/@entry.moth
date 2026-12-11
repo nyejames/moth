@@ -1,5 +1,5 @@
 make_names #{  -> [String]:
-    return {"a", "b"}
+    return ["a", "b"]
 }
 
 keep {x I32  -> I32:

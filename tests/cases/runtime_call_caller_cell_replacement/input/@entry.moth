@@ -1,21 +1,21 @@
 Box = |items [I32]|
 
 seed {boxes ~[Box] :
-    ~boxes = {Box({0})}
+    ~boxes = [Box([0])]
 }
 
 direct {  -> I32:
-    boxes ~[Box] = {}
+    boxes ~[Box] = []
     seed(~boxes)
     removed ~= ~boxes.remove(0) catch:
         return 0
     ;
-    ~removed.items = {1, 2}
+    ~removed.items = [1, 2]
     return removed.items.length()
 }
 
 replace {items ~[I32] :
-    ~items = {1, 2, 3}
+    ~items = [1, 2, 3]
 }
 
 forward {items ~[I32] :
@@ -27,7 +27,7 @@ relay {items ~[I32] :
 }
 
 projected {  -> I32:
-    box ~= Box({0})
+    box ~= Box([0])
     relay(~box.items)
     return box.items.length()
 }
@@ -43,7 +43,7 @@ replace_recursively {items ~[I32], depth I32, take Bool :
 }
 
 aliased {take Bool  -> I32:
-    box ~= Box({0})
+    box ~= Box([0])
     first ~= box.items
     second ~= first
     replace_recursively(~second, 2, take)
@@ -63,8 +63,8 @@ rebind_local {box ~Box, child [I32]  -> I32:
 }
 
 local_only {  -> I32:
-    box ~= Box({0})
-    child ~= {1, 2}
+    box ~= Box([0])
+    child ~= [1, 2]
     seen = rebind_local(~box, child)
     ~child.push(3)
     return seen * 100 + box.items.length() * 10 + child.length()
@@ -80,9 +80,9 @@ replace_on_exit {box ~Box, success_child [I32], error_child [I32], ok Bool  -> I
 }
 
 lane {ok Bool  -> I32:
-    box ~= Box({0})
-    success_child ~= {1, 2}
-    error_child ~= {1, 2, 3}
+    box ~= Box([0])
+    success_child ~= [1, 2]
+    error_child ~= [1, 2, 3]
     -- Each lane may mutate the child installed only by the other lane.
     status = replace_on_exit(~box, success_child, error_child, ok) catch:
         ~success_child.push(4)

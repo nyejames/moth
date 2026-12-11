@@ -1078,7 +1078,7 @@ fn start_function_distinguishes_user_and_host_calls() {
 #[test]
 fn rejects_immutable_collection_place_argument_to_mutable_parameter() {
     assert_function_diagnostic(
-        "touch {items ~[I32]  -> I32:\n    return items.length()\n}\n\nvalues = {1, 2, 3}\ncount = touch(values)\n",
+        "touch {items ~[I32]  -> I32:\n    return items.length()\n}\n\nvalues = [1, 2, 3]\ncount = touch(values)\n",
         "MOTH-RULE-0054",
         Some("invalid_call_shape.immutable_place_mutable_access_required"),
     );
@@ -1087,7 +1087,7 @@ fn rejects_immutable_collection_place_argument_to_mutable_parameter() {
 #[test]
 fn rejects_collection_element_type_mismatch_with_mutability_relaxation() {
     assert_type_mismatch_context(
-        "sum {items [I32]  -> I32:\n    return items.length()\n}\n\nvalues ~= {true, false}\ncount = sum(values)\n",
+        "sum {items [I32]  -> I32:\n    return items.length()\n}\n\nvalues ~= [true, false]\ncount = sum(values)\n",
         TypeMismatchContext::FunctionArgument,
     );
 }

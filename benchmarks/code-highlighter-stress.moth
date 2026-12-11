@@ -340,10 +340,10 @@ set_name |this Label, name String|:
 ;
 
 -- collections
-numbers #= {1, 2, 3, 4, 5}
-names #= {"Priya", "Rob", "Emmy", "Huw"}
-scores #= {"alpha" = 10, "beta" = 20, "gamma" = 30}
-nested #= { {1, 2}, {3, 4}, {5, 6} }
+numbers #= [1, 2, 3, 4, 5]
+names #= ["Priya", "Rob", "Emmy", "Huw"]
+scores #= ["alpha" = 10, "beta" = 20, "gamma" = 30]
+nested #= [[1, 2], [3, 4], [5, 6]]
 
 -- loops over collections
 sum_all |values [I32]| -> I32:
@@ -1207,7 +1207,7 @@ profile #= (
         city = "London",
         postcode = "N1 1AA",
     ),
-    tags = {"rust", "moth", "docs"},
+    tags = ["rust", "moth", "docs"],
 )
 
 -- Example: error ladder
@@ -1407,16 +1407,16 @@ pair_4 #= ("delta", 4)
 pair_5 #= ("epsilon", 5)
 
 -- Example: matrix rows
-row_1 #= {1, 0, 0}
-row_2 #= {0, 1, 0}
-row_3 #= {0, 0, 1}
-row_4 #= {1, 1, 0}
-row_5 #= {0, 1, 1}
-row_6 #= {1, 0, 1}
-row_7 #= {2, 2, 2}
-row_8 #= {3, 3, 3}
-row_9 #= {4, 4, 4}
-row_10 #= {5, 5, 5}
+row_1 #= [1, 0, 0]
+row_2 #= [0, 1, 0]
+row_3 #= [0, 0, 1]
+row_4 #= [1, 1, 0]
+row_5 #= [0, 1, 1]
+row_6 #= [1, 0, 1]
+row_7 #= [2, 2, 2]
+row_8 #= [3, 3, 3]
+row_9 #= [4, 4, 4]
+row_10 #= [5, 5, 5]
 
 -- Example: coordinate helpers
 origin_point #= Point(0, 0)
@@ -1516,7 +1516,7 @@ last_message #= "done"
 ]
 
 render {  -> String:
-    return [code_snippet]
+    return [:[code_snippet]]
 }
 
-~[render()]
+~[:[render()]]

@@ -41,7 +41,7 @@ neg_token {  -> Token:
 
 -- Evaluates a token stream against a mutable value stack.
 eval_tokens {tokens [Token]  -> F64:
-    stack ~[F64] = {}
+    stack ~[F64] = []
     loop tokens |token|:
         if token.kind is:
             Push(value) =>
@@ -112,7 +112,7 @@ apply_neg {stack ~[F64] :
 
 -- Expression: ((3 + 4) * (5 - 2)) / 7
 build_expression_a {  -> [Token]:
-    tokens ~[Token] = {}
+    tokens ~[Token] = []
     ~tokens.push(push(3.0))
     ~tokens.push(push(4.0))
     ~tokens.push(add_token())
@@ -127,7 +127,7 @@ build_expression_a {  -> [Token]:
 
 -- Expression: -(10 + 6) * 2
 build_expression_b {  -> [Token]:
-    tokens ~[Token] = {}
+    tokens ~[Token] = []
     ~tokens.push(push(10.0))
     ~tokens.push(push(6.0))
     ~tokens.push(add_token())
@@ -139,7 +139,7 @@ build_expression_b {  -> [Token]:
 
 -- Longer churn expression.
 build_long_expression {  -> [Token]:
-    tokens ~[Token] = {}
+    tokens ~[Token] = []
     divisor I32 = 1
     loop 1 to 20 |i|:
         ~tokens.push(push(i / divisor))

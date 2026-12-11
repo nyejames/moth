@@ -1,7 +1,7 @@
 -- A failed lookup with an error binding retains values even when the handler continues.
 -- Check the memory ceiling before delivering that pending transfer.
 recover #{limit I32  -> I32:
-    values = {3}
+    values = [3]
     loop 0 to limit |index|:
         item = values.get(index) catch |err|:
             continue

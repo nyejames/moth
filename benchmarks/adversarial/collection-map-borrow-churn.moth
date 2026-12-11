@@ -21,7 +21,7 @@ Item = |
 
 -- Collection churn: build, mutate, and collapse.
 run_collection_churn {  -> I32:
-    items ~[I32] = {}
+    items ~[I32] = []
     loop 0 to 50 |i|:
         ~items.push(i * 2)
     ;
@@ -29,7 +29,7 @@ run_collection_churn {  -> I32:
     -- Remove stored indices in source order. Later indices may shift, which keeps
     -- the fallible recovery path active without turning the fixture into a
     -- diagnostic case.
-    to_remove ~[I32] = {}
+    to_remove ~[I32] = []
     loop items |value, index|:
         if value % 10 is 0:
             ~to_remove.push(index)
@@ -70,7 +70,7 @@ map_clear {scores ~[String = I32]  -> I32:
 
 -- Map churn: build a mutable map and exercise read/remove/clear.
 run_map_churn {  -> I32:
-    scores ~[String = I32] = {}
+    scores ~[String = I32] = [=]
     ~scores.set("alpha", 1) catch:
     ;
     ~scores.set("beta", 2) catch:
@@ -100,7 +100,7 @@ run_borrow_churn {  -> String:
 
 -- Struct collection with mutable receiver churn.
 run_struct_collection_churn {  -> I32:
-    counters ~[Counter] = {}
+    counters ~[Counter] = []
     loop 0 to 20 |i|:
         ~counters.push(Counter(i))
     ;

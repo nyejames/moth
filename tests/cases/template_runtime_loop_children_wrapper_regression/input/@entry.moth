@@ -10,8 +10,8 @@ list = [:
     </ul>
 ]
 
-items = {"one", "two"}
-empty [String] = {}
+items = ["one", "two"]
+empty [String] = []
 
 rendered = [list:
     [loop items |item|:

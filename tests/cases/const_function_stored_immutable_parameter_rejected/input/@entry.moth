@@ -6,5 +6,5 @@ invalid #{input [I32]  -> I32:
     return holder.values.length()
 }
 
-result #I32 = invalid({1})
+result #I32 = invalid([1])
 ~[: [result]]

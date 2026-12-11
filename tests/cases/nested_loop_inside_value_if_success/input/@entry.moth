@@ -11,4 +11,4 @@ pick {flag Bool, items [I32]  -> I32:
     return total
 }
 
-io.line([:nested-value-if-total=[pick(true, {2, 3})]])
+io.line([:nested-value-if-total=[pick(true, [2, 3])]])

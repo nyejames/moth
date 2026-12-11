@@ -1,112 +1,112 @@
 int_left_text {value I32  -> String:
     result Dec4 = value + 1
-    return [result]
+    return [:[result]]
 }
 
 int_right_text {value I32  -> String:
     result Dec4 = 1 + value
-    return [result]
+    return [:[result]]
 }
 
 typed_inner_text {left I32, right I32  -> String:
     result Dec4 = (left + right) + 1
-    return [result]
+    return [:[result]]
 }
 
 received_inner_text {left I32, right I32  -> String:
     result Dec4 = left + (right + 1)
-    return [result]
+    return [:[result]]
 }
 
 u8_text {value U8  -> String:
     result Dec4 = value + 300
-    return [result]
+    return [:[result]]
 }
 
 peer_left_text {value Dec4  -> String:
     result = value + (0.1 + 0.2)
-    return [result]
+    return [:[result]]
 }
 
 peer_right_text {value Dec4  -> String:
     result = 0.1 + 0.2 + value
-    return [result]
+    return [:[result]]
 }
 
 peer_group_right_text {value Dec4  -> String:
     result = (0.1 + 0.2) + value
-    return [result]
+    return [:[result]]
 }
 
 peer_product_text {value Dec4  -> String:
     result = value + 0.1 * 2
-    return [result]
+    return [:[result]]
 }
 
 peer_typed_inner_text {value Dec4, integer I32  -> String:
     result = value + (integer + 1)
-    return [result]
+    return [:[result]]
 }
 
 received_typed_inner_text {value Dec4, integer I32  -> String:
     result Dec4 = value + (integer + 1)
-    return [result]
+    return [:[result]]
 }
 
 same_text {value Dec4  -> String:
     result Bool = value is (0.1 + 0.2)
-    return [result]
+    return [:[result]]
 }
 
 power_int_text {exponent I32  -> String:
     result Dec4 = 2 ^ exponent
-    return [result]
+    return [:[result]]
 }
 
 division_runtime_text {value Dec4  -> String:
     result Dec4 = value / 3 * 3
-    return [result]
+    return [:[result]]
 }
 
 division_group_runtime_text {value Dec2  -> String:
     result Dec2 = (value / 2) * 2
-    return [result]
+    return [:[result]]
 }
 
 power_runtime_text {value Dec2, exponent I32  -> String:
     result Dec2 = value ^ exponent
-    return [result]
+    return [:[result]]
 }
 
 multiply_runtime_text {value Dec2  -> String:
     result Dec2 = (value * value) * value
-    return [result]
+    return [:[result]]
 }
 
 converted_power_text {value Dec2, exponent U32  -> String:
     exact_exponent I32 = cast exponent
     result Dec2 = value ^ exact_exponent
-    return [result]
+    return [:[result]]
 }
 
 rounding_runtime_text {value Dec1  -> String:
     result Dec1 = value * 0.3 + 0.3
-    return [result]
+    return [:[result]]
 }
 
 maximum_sum_text {value Dec256  -> String:
     result Dec256 = value + 1e-256
-    return [result]
+    return [:[result]]
 }
 
 maximum_exact_text {value Dec256  -> String:
     result Bool = value + value is 2e-256
-    return [result]
+    return [:[result]]
 }
 mutable_assign_text {  -> String:
     target ~Dec4 = 0
     ~target = 0.1 + 0.2
-    return [target]
+    return [:[target]]
 }
 
 take_dec {value Dec4  -> Dec4:
@@ -144,17 +144,17 @@ identity type T {value T  -> T:
 
 generic_identity_text {  -> String:
     result Dec4 = identity(0.1 + 0.2)
-    return [result]
+    return [:[result]]
 }
 
 call_peer_text {  -> String:
     result = make_dec() + (0.1 + 0.2)
-    return [result]
+    return [:[result]]
 }
 
 local_peer {value Dec4  -> String:
     result = (0.1 + 0.2) + value
-    return [result]
+    return [:[result]]
 }
 
 float_outer_flag {value F64  -> Dec4:
@@ -229,7 +229,7 @@ read_int {  -> I32, Error!:
 }
 
 render_dec_text {value Dec4  -> String:
-    return [value]
+    return [:[value]]
 }
 
 take_holder {value Holder of Dec4  -> Dec4:
@@ -289,9 +289,9 @@ multiply_runtime = multiply_runtime_text(1.07)
 constant_chain #Dec4 = 1 / 3 * 3
 constant_power #Dec2 = 1.07 ^ 3
 constant_multiply #Dec2 = (1.07 * 1.07) * 1.07
-constant_chain_text = [constant_chain]
-constant_power_text = [constant_power]
-constant_multiply_text = [constant_multiply]
+constant_chain_text String = [:[constant_chain]]
+constant_power_text String = [:[constant_power]]
+constant_multiply_text String = [:[constant_multiply]]
 assert(constant_chain_text is division_runtime)
 assert(constant_power_text is power_runtime)
 assert(constant_multiply_text is multiply_runtime)
@@ -310,11 +310,11 @@ omitted_default = with_default()
 optional_payload Dec4? = 0.1 + 0.2
 optional_text String = if optional_payload is |payload| then render_dec_text(payload) else "none"
 point Point = Point(x = 0.1 + 0.2)
-elements [Dec4] = {0.1 + 0.2}
+elements [Dec4] = [0.1 + 0.2]
 element_value Dec4 = elements.get(0) catch:
     then 0
 ;
-keyed [String = Dec4] = { "a" = 0.1 + 0.2 }
+keyed [String = Dec4] = [ "a" = 0.1 + 0.2 ]
 keyed_value Dec4 = keyed.get("a") catch:
     then 0
 ;

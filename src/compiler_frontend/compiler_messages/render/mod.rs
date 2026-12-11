@@ -342,6 +342,9 @@ pub(crate) fn invalid_map_literal_message(reason: InvalidMapLiteralReason) -> St
         InvalidMapLiteralReason::MissingKeyExpression => {
             "Map literal entry is missing a key expression before '='.".to_owned()
         }
+        InvalidMapLiteralReason::BodyNotAllowed => {
+            "A map literal cannot have a template body.".to_owned()
+        }
         InvalidMapLiteralReason::MissingValueExpression => {
             "Map literal entry is missing a value expression after '='.".to_owned()
         }

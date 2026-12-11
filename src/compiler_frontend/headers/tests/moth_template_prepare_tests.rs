@@ -1551,7 +1551,7 @@ fn moth_template_compile_time_if_folds_inside_content_constant() {
 #[test]
 fn moth_template_compile_time_collection_loop_folds_inside_content_constant() {
     let (ast, string_table, path_fork) =
-        ast_from_moth_template_source(r#"[loop {"one", "two"} |item|: [item] ]"#);
+        ast_from_moth_template_source(r#"[loop ["one", "two"] |item|: [item] ]"#);
 
     let content = folded_content_value(&ast, &string_table, &path_fork);
     assert!(
@@ -2643,7 +2643,7 @@ fn nested_moth_template_heads_record_ordered_occurrences() {
 /// A newline ends the selection inside a template head too.
 #[test]
 fn newline_between_moth_template_path_and_symbol_records_no_occurrence() {
-    let source = "[@settings\nsite_name]";
+    let source = "[:[@settings\nsite_name]]";
     let (output, _string_table, _span_builder) = prepare_directly(source);
 
     assert!(

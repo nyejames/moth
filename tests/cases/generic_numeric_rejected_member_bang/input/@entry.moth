@@ -3,7 +3,7 @@ wrap_packet type T {value T  -> Packet of T:
     return Packet(value)
 }
 get_values type T {this Packet of T  -> [T]:
-    return {this.value}
+    return [this.value]
 }
 read_u64 {value U64  -> String:
     return cast value

@@ -6,12 +6,12 @@ inspect {items [I32], count I32  -> I32:
 }
 
 replace {holder ~Holder  -> I32:
-    ~holder.items = {9, 9, 9}
+    ~holder.items = [9, 9, 9]
     return 0
 }
 
 Outer = |inner Holder|
 
-outer ~= Outer(Holder({1}))
+outer ~= Outer(Holder([1]))
 result = inspect(outer.inner.items, replace(~outer.inner))
 ~[:[result]]

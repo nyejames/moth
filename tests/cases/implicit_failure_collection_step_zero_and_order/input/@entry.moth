@@ -3,12 +3,12 @@
 
 source_items {log ~String  -> [I32], Error!:
     ~log = [:[log]S]
-    return {10, 20, 30, 40, 50}
+    return [10, 20, 30, 40, 50]
 }
 
 source_empty {log ~String  -> [I32], Error!:
     ~log = [:[log]E]
-    return {}
+    return []
 }
 
 source_broken {log ~String  -> [I32], Error!:
@@ -45,21 +45,21 @@ walk_broken {source_log ~String, step_log ~String, visited ~I32  -> I32, Error!:
     return visited
 }
 
-descend_log ~= [:]
-descend_seen ~= [:]
+descend_log ~= ""
+descend_seen ~= ""
 descend_visits ~= 0
 descend = walk(-2, ~descend_log, ~descend_visits, ~descend_seen) catch then -1
 
-zero_log ~= [:]
-zero_seen ~= [:]
+zero_log ~= ""
+zero_seen ~= ""
 zero_visits ~= 0
-zero_report ~= [:]
+zero_report ~= ""
 zero = walk(0, ~zero_log, ~zero_visits, ~zero_seen) catch |err|:
     ~zero_report = [: [err.code] [err.message]]
     then -1
 ;
 
-empty_log ~= [:]
+empty_log ~= ""
 empty_visits ~= 0
 empty_code ~U32 = 0
 empty = walk_empty(~empty_log, ~empty_visits) catch |err|:
@@ -67,8 +67,8 @@ empty = walk_empty(~empty_log, ~empty_visits) catch |err|:
     then -1
 ;
 
-broken_source_log ~= [:]
-broken_step_log ~= [:]
+broken_source_log ~= ""
+broken_step_log ~= ""
 broken_visits ~= 0
 broken = walk_broken(~broken_source_log, ~broken_step_log, ~broken_visits) catch then -2
 

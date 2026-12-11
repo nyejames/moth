@@ -1738,7 +1738,7 @@ empty {  -> I32:
 }
 
 runner {  -> !:
-    callee(empty(), {1 = {2 = 3}})
+    callee(empty(), [1 = [2 = 3]])
 }
 "#,
             registry.clone(),

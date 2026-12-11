@@ -1,7 +1,7 @@
 Box = |values [I32]|
 
 stale #{  -> I32:
-    child ~= {1}
+    child ~= [1]
     left ~= Box(child)
     right ~= Box(child)
     view = left.values

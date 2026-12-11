@@ -3,7 +3,7 @@ combine #{removed I32, view [I32]  -> I32:
 }
 
 stale #{  -> I32:
-    values ~= {1, 2}
+    values ~= [1, 2]
     return combine(view = values, removed = (~values.remove(0))) catch then 0
 }
 

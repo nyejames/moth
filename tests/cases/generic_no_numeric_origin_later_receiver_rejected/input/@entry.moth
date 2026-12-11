@@ -1,5 +1,5 @@
 empty type T {  -> [T]:
-    return {}
+    return []
 }
 
 read_values {values [U64]  -> I32:

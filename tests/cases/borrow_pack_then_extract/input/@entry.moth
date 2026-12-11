@@ -5,7 +5,7 @@ pack {item I32  -> Saved:
 item_of {saved Saved  -> I32:
     return saved.item
 }
-scores ~[String = I32] = {"k" = 7}
+scores ~[String = I32] = ["k" = 7]
 score = scores.get("k") catch then 0
 saved = pack(score)
 forwarded = item_of(saved)

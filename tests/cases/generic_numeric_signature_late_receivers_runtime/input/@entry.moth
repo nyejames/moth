@@ -46,15 +46,15 @@ wrap_collection type T {values [T]  -> Packet of [T]:
 }
 
 split type T {value T  -> T, [T]:
-    return value, {value}
+    return value, [value]
 }
 split_reverse type T {value T  -> [T], T:
-    return {value}, value
+    return [value], value
 }
 
 Duo type T, U = |floating T, whole U|
 mixed type T, U {floating T, whole U  -> T, [Duo of T, U]:
-    return floating, {Duo(floating, whole)}
+    return floating, [Duo(floating, whole)]
 }
 
 choose_same type T {left T, right T  -> T:
@@ -130,13 +130,13 @@ read_scalar_forward {  -> String:
 }
 
 read_collection_forward {  -> String, Error!:
-    numbers = identity({1, 4294967300})
+    numbers = identity([1, 4294967300])
     text = read_second_u64(numbers)!
     return text
 }
 
 read_first_forward {  -> String, Error!:
-    numbers = {4294967297, 2}
+    numbers = [4294967297, 2]
     first = first_element(numbers)!
     return read_u64(first)
 }
@@ -153,18 +153,18 @@ immediate_probe {base I32  -> I64:
 }
 
 immediate_collection_probe {base I32  -> [I64]:
-    result [I64] = identity({base + 1})
+    result [I64] = identity([base + 1])
     return result
 }
 
 immediate_map_probe {base I32  -> [String = I64]:
-    result [String = I64] = identity({"max" = base + 1})
+    result [String = I64] = identity(["max" = base + 1])
     return result
 }
 
 nominal_collection_probe {base I32  -> String, Error!:
-    direct Packet of [I64] = Packet({base + 1})
-    relayed Packet of [I64] = identity(Packet({base + 1}))
+    direct Packet of [I64] = Packet([base + 1])
+    relayed Packet of [I64] = identity(Packet([base + 1]))
     direct_first = direct.value.get(0)!
     relayed_first = relayed.value.get(0)!
     text = [:[read_i64(direct_first)]/[read_i64(relayed_first)]]
@@ -178,7 +178,7 @@ independent = read_independent_forward()
 control = identity(7)
 bound_small I8 = 1
 bound_result = bounded_identity(bound_small)
-raw_map_result = identity_map({"max" = 18_446_744_073_709_551_615})
+raw_map_result = identity_map(["max" = 18_446_744_073_709_551_615])
 map_text = read_map_u64(raw_map_result) catch then "failed"
 optional_origin = wrap_optional(4294967301)
 optional_text = read_optional_u64(optional_origin)
@@ -193,16 +193,16 @@ pair_second_text = read_i64(pair_second)
 
 field_only_origin = wrap_packet(4294967312)
 field_only_text = read_u64(field_only_origin.value)
-nested_left = wrap_packet({4294967313})
-nested_right = wrap_collection({4294967314})
+nested_left = wrap_packet([4294967313])
+nested_right = wrap_collection([4294967314])
 nested_chosen = choose_same(nested_left, nested_right)
 nested_text = read_packet_collection_u64(nested_chosen) catch then "failed"
 method_origin = wrap_packet(4294967315)
 method_text = read_u64(method_origin.get_value())
 argument_origin = wrap_packet(4294967317)
 method_argument_text = read_u64(argument_origin.choose_value(replacement = 4294967316))
-annotated_floating [F32] = identity({1})
-annotated_money [Dec2] = identity({1})
+annotated_floating [F32] = identity([1])
+annotated_money [Dec2] = identity([1])
 annotated_float_text = [:[loop annotated_floating |item|:[read_float(item)]]]
 annotated_decimal_text = [:[loop annotated_money |item|:[read_decimal(item)]]]
 

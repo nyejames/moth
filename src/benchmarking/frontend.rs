@@ -207,6 +207,7 @@ pub struct FrontendBenchmarkRetention {
     pub source_tokens_shape_capacity_bytes: usize,
     pub source_tokens_span_bytes: usize,
     pub source_tokens_span_capacity_bytes: usize,
+    pub source_tokens_bracket_pair_bytes: usize,
     pub source_tokens_numeric_store_bytes: usize,
     pub source_tokens_numeric_store_capacity_bytes: usize,
     pub source_tokens_path_store_bytes: usize,
@@ -318,6 +319,7 @@ impl From<FrozenRenderRetentionMetrics> for FrontendBenchmarkRetention {
             source_tokens_shape_capacity_bytes: metrics.source_tokens_shape_capacity_bytes,
             source_tokens_span_bytes: metrics.source_tokens_span_bytes,
             source_tokens_span_capacity_bytes: metrics.source_tokens_span_capacity_bytes,
+            source_tokens_bracket_pair_bytes: metrics.source_tokens_bracket_pair_bytes,
             source_tokens_numeric_store_bytes: metrics.source_tokens_numeric_store_bytes,
             source_tokens_numeric_store_capacity_bytes: metrics
                 .source_tokens_numeric_store_capacity_bytes,

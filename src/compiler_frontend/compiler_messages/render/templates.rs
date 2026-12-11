@@ -453,6 +453,12 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
     match reason {
 
         // Template delimiters, nesting and direct child structure.
+        InvalidTemplateStructureReason::EmptyBody => {
+            "A template colon must introduce content. Use `\"\"` for empty text.".to_owned()
+        }
+        InvalidTemplateStructureReason::OrdinaryEntryFragment => {
+            "Entry fragments require String; an ordinary bracket builds a collection or map. Use a text body such as `[:[42]]` or `[:[page]]`, or `[:[\"\"]]` for empty text.".to_owned()
+        }
         InvalidTemplateStructureReason::MissingClosingBracket => {
             "This template is not closed before the end of the file. Add `]`.".to_string()
         }

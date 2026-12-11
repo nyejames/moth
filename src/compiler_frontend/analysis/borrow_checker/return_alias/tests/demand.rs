@@ -473,7 +473,7 @@ first {done Bool, left [I32], right [I32]  -> [I32]:
     if done:
         return right
     ;
-    return second(done, left, {1})
+    return second(done, left, [1])
 }
 
 second {done Bool, left [I32], right [I32]  -> [I32]:
@@ -701,17 +701,17 @@ RightHolder = |items [I32]|
 
 shared_choice {left ~LeftHolder, right ~RightHolder, take Bool :
     if take:
-        ~left.items = {1}
-        ~right.items = {2}
+        ~left.items = [1]
+        ~right.items = [2]
     ;
 }
 
 independent_choices {left ~LeftHolder, right ~RightHolder, take_left Bool, take_right Bool :
     if take_left:
-        ~left.items = {1}
+        ~left.items = [1]
     ;
     if take_right:
-        ~right.items = {2}
+        ~right.items = [2]
     ;
 }
 "#;
@@ -737,7 +737,7 @@ Item = |item [I32], count I32|
 
 read_item {items [Item]  -> [I32]:
     selected = items.get(0) catch:
-        return {0}
+        return [0]
     ;
     return selected.item
 }
@@ -914,14 +914,14 @@ Link = |items [I32]|
 Outer = |link Link|
 
 unreturned_scratch {incoming [I32]  -> Link:
-    child ~= {0}
+    child ~= [0]
     scratch ~= Link(child)
     ~scratch.items = incoming
     return Link(child)
 }
 
 retained_holder {incoming [I32]  -> Link:
-    holder ~= Link({0})
+    holder ~= Link([0])
     scratch ~= Outer(holder)
     ~scratch.link.items = incoming
     return holder

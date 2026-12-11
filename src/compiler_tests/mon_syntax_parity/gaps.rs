@@ -5,9 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::compiler_frontend::compiler_messages::{
-    InvalidMapLiteralReason, InvalidStringEscapeReason,
-};
+use crate::compiler_frontend::compiler_messages::InvalidStringEscapeReason;
 use crate::compiler_frontend::instrumentation::lock_counter_test;
 use crate::mon::{
     Field, Limits, MonErrorCode, PathSegment, Schema, SchemaType, Span, Value, Variant,
@@ -15,8 +13,7 @@ use crate::mon::{
 
 use super::support::{
     MonExpectation, ParityFixture, SourceExpectation, assert_fixture, fixture, in_declarations,
-    in_literal, mon_span, source_invalid_map_literal, source_invalid_string_escape,
-    source_unexpected_token,
+    in_literal, mon_span, source_invalid_string_escape, source_unexpected_token,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,11 +48,6 @@ const PARITY_DIFFERENCES: &[ParityDifference] = &[
         name: "quoted-text-contract",
         kind: DifferenceKind::IntentionalDifference,
         capability: "MON preserves raw quoted text and has its own bounded escape contract.",
-    },
-    ParityDifference {
-        name: "source-empty-map",
-        kind: DifferenceKind::SourceGap,
-        capability: "Moth source does not implement the explicit `{=}` empty-map spelling.",
     },
     ParityDifference {
         name: "source-contextual-choice",
@@ -204,39 +196,6 @@ fn gap_cases() -> Vec<GapCase> {
         )])),
     );
 
-    // These are validly typed source receivers for deferred capabilities. When either capability
-    // lands, move its case from this gap to common acceptance. An empty source map takes its type
-    // from an explicit declaration, not a constructor argument slot, so the map is bound first.
-    let empty_map = "scores = {=}";
-    let source_empty_map_source = concat!(
-        "MapHolder = | scores [String = I32] |\n",
-        "scores [String = I32] = {=}\n",
-        "data = MapHolder(scores = scores)\n",
-    );
-    let source_empty_map = gap_fixture(
-        "source-empty-map",
-        "explicit-empty-map-spelling",
-        empty_map,
-        "",
-        Schema::record(vec![Field::required(
-            "scores",
-            SchemaType::Map {
-                key: Box::new(SchemaType::String),
-                value: Box::new(SchemaType::I32),
-            },
-        )]),
-        source_invalid_map_literal(
-            InvalidMapLiteralReason::MissingKeyExpression,
-            in_declarations(source_empty_map_source, "=", 5),
-        ),
-        MonExpectation::Accept(Value::Record(vec![(
-            "scores".into(),
-            Value::Map(Vec::new()),
-        )])),
-    )
-    .with_source_override(source_empty_map_source)
-    .with_outcome_difference();
-
     let contextual_choice = "state = ::Ready";
     let source_contextual_choice_source = concat!(
         "Theme ::\n",
@@ -319,7 +278,6 @@ fn gap_cases() -> Vec<GapCase> {
         schema_supplied_identity,
         source_syntax,
         quoted_text,
-        source_empty_map,
         source_contextual_choice,
         source_unicode_escape,
         text_limits,

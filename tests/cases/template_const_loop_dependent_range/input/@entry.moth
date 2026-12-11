@@ -3,4 +3,4 @@
         ([outer], [inner])
     ]
 ]
-[:literal-items=[loop 0 to 2 |outer|:[loop {outer} |item|:[item]]];]
+[:literal-items=[loop 0 to 2 |outer|:[loop [outer] |item|:[item]]];]

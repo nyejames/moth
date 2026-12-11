@@ -1,7 +1,7 @@
 Box = |items [I32]|
 
 pair #{  -> Box, [I32]:
-    items [I32] = {1}
+    items [I32] = [1]
     return Box(items), items
 }
 

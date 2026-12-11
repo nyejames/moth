@@ -5,8 +5,8 @@
 [$in description:["The narrow counted strategy for runtime-many persistent retained edges."]]
 [$in head:[theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
@@ -15,4 +15,4 @@ listed = sync_navigation(sidebar_id)!
     REC handles allocation families whose persistent retained edges disappear independently and whose count is known only at runtime. It applies only when affine last-use analysis, inferred cleanup-frontier regions, field-sensitive splitting and declared regions cannot reclaim the family precisely enough.
 ]
 
-[section, reference_content]
+[section, reference_content:]

@@ -860,6 +860,8 @@ pub enum InvalidMapLiteralReason {
     MissingKeyExpression,
     /// A map entry ends before a value expression appears after `=`.
     MissingValueExpression,
+    /// A map's keyed entries cannot be followed by a template body.
+    BodyNotAllowed,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1139,6 +1141,8 @@ pub enum InvalidTemplateStructureReason {
     /// An unresolved `$supplied` guard would cross a wrapper that only applies when its
     /// folded content emits output, so a public const-template projection cannot keep it.
     SuppliedGuardAcrossSkippedWrapper,
+    EmptyBody,
+    OrdinaryEntryFragment,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

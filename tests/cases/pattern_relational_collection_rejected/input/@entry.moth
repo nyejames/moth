@@ -1,10 +1,10 @@
 -- Relational pattern on collection should fail
 
-value ~= {1, 2, 3}
+value ~= [1, 2, 3]
 result ~= ""
 
 if value is:
-    < {4, 5} => ~result = "bad"
+    < [4, 5] => ~result = "bad"
     else => ~result = "fallback"
 ;
 

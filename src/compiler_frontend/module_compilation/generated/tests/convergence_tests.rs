@@ -3443,7 +3443,7 @@ push {right ~Box :
 forward type T {marker T, right ~Box :
     push(~right)
 }
-items = {0}
+items = [0]
 box ~= Box(items)
 forward(true, ~box)
 io.line([:[items.length()]])
@@ -4176,8 +4176,8 @@ fn rewritten_generated_handler_store_reaches_its_base_caller() {
         late {value I32  -> I32:\n    return value + 2147483647\n}\n\
         relay {rows ~[[I32]], child [I32], value I32, again Bool  -> I32:\n\
             return forward(\"caller\", ~rows, child, value, again)\n}\n\
-        rows ~[[I32]] = {{0}}\n\
-        result = relay(~rows, {1}, 2, true)\n~[:[result]]\n";
+        rows ~[[I32]] = [[0]]\n\
+        result = relay(~rows, [1], 2, true)\n~[:[result]]\n";
     let (frontend, warning_owner) = compile_owned_service_fixture(SOURCE, false, &[]);
     let CompilationOutcome::Success {
         value: frontend, ..
@@ -4293,7 +4293,7 @@ recover {messages ~[String], value I32  -> I32:
     ;
 }
 
-messages ~[String] = {}
+messages ~[String] = []
 result = recover(~messages, 2)
 ~[:[result]]
 "#;
@@ -4683,7 +4683,7 @@ select {flag Bool, a [I32], b [I32], value I32  -> Pair:
         "{DECLARATIONS}\n\
         relay type T {{flag Bool, a [I32], b [I32], value I32, marker T  -> Pair:\n\
             return select(flag, a, b, value)\n}}\n\
-        chosen = relay(true, {{1}}, {{2}}, 2, \"generated\")\n\
+        chosen = relay(true, [1], [2], 2, \"generated\")\n\
         ~[:[chosen.left.length()]]\n"
     );
     let (frontend, warning_owner) = compile_owned_service_fixture(&source, false, &[]);
@@ -4731,7 +4731,7 @@ fn private_lane_refresh_handles_a_write_through_a_newly_reachable_holder() {
 
 produce {value I32  -> Holder:
     total = value + 2147483647
-    empty [Holder] = {}
+    empty [Holder] = []
     item = empty.get(total) catch:
         assert(false, "empty")
     ;
@@ -4744,7 +4744,7 @@ recover {holder ~Holder, value I32  -> Holder:
 
 probe {holder ~Holder, value I32  -> [I32]:
     selected ~= recover(~holder, value)
-    ~selected.items = {7}
+    ~selected.items = [7]
     return selected.items
 }
 ~[:ok]

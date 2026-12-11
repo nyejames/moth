@@ -78,7 +78,7 @@ invalid #{input [I32]  -> I32:\n\
     ~holder.values.push(2)\n\
     return holder.values.length()\n\
 }\n\
-result #I32 = invalid({1})\n",
+result #I32 = invalid([1])\n",
         "@entry.moth/invalid/holder",
     );
 }
@@ -94,7 +94,7 @@ invalid #{input Inner  -> I32:\n\
     ~holder.inner.values.push(2)\n\
     return holder.inner.values.length()\n\
 }\n\
-result #I32 = invalid(Inner({1}))\n",
+result #I32 = invalid(Inner([1]))\n",
         "@entry.moth/invalid/holder",
     );
 }
@@ -110,7 +110,7 @@ invalid #{input [I32]  -> I32:\n\
     ~items.push(2)\n\
     return items.length()\n\
 }\n\
-result #I32 = invalid({1})\n",
+result #I32 = invalid([1])\n",
         "@entry.moth/invalid/items",
     );
 }

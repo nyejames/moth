@@ -129,6 +129,7 @@ struct TemplateModeFrame {
     mode: TokenizeMode,
     // Closers below this index belong to ancestor heads.
     head_group_base: usize,
+    catch: BracketHeadCatch,
     body_mode: TemplateBodyMode,
     body_open_square_brackets: usize,
     body_closed_square_brackets: usize,
@@ -140,6 +141,7 @@ impl TemplateModeFrame {
         Self {
             mode,
             head_group_base,
+            catch: BracketHeadCatch::default(),
             body_mode: TemplateBodyMode::Normal,
             body_open_square_brackets: 0,
             body_closed_square_brackets: 0,
@@ -152,6 +154,39 @@ impl TemplateModeFrame {
             initial_close_policy: close_policy,
             ..Self::new(mode, 0)
         }
+    }
+}
+
+/// Ownership of legacy `catch:` scopes inside a bracket head, independent of
+/// whether AST semantics allow recovery at that receiving position.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BracketHeadCatch {
+    header: bool,
+    depth: usize,
+}
+
+impl BracketHeadCatch {
+    /// Observe punctuation or a keyword at the head's own grouping depth.
+    pub(crate) fn observe(&mut self, tag: TokenTag) {
+        match tag {
+            TokenTag::CATCH => self.header = true,
+            TokenTag::THEN | TokenTag::OPEN_CURLY => self.header = false,
+            TokenTag::END => self.depth = self.depth.saturating_sub(1),
+            TokenTag::COMMA if self.depth == 0 => self.header = false,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn owns_colon(&mut self, after_else: bool) -> bool {
+        if !self.header && self.depth == 0 {
+            return false;
+        }
+        // `else:` continues the current handler scope instead of adding another `;` owner.
+        if self.header || !after_else {
+            self.depth += 1;
+        }
+        self.header = false;
+        true
     }
 }
 
@@ -262,6 +297,13 @@ impl<'a> TokenStream<'a> {
         self.source_tokens_builder
             .push_payload(tag, flags, data, span)
             .map_err(TokenEmitError::Build)?;
+        if matches!(
+            tag,
+            TokenTag::CATCH | TokenTag::THEN | TokenTag::END | TokenTag::COMMA
+        ) && let Some(frame) = self.ungrouped_template_head_mut()
+        {
+            frame.catch.observe(tag);
+        }
         self.start_byte_offset = self.byte_offset;
         Ok(tag)
     }
@@ -485,10 +527,22 @@ impl<'a> TokenStream<'a> {
         })
     }
 
-    pub(in crate::compiler_frontend::tokenizer) fn try_start_template_body(&mut self) -> bool {
+    pub(in crate::compiler_frontend::tokenizer) fn note_template_head_brace(&mut self) {
+        if let Some(frame) = self.ungrouped_template_head_mut() {
+            frame.catch.observe(TokenTag::OPEN_CURLY);
+        }
+    }
+
+    pub(in crate::compiler_frontend::tokenizer) fn try_start_template_body(
+        &mut self,
+        previous: Option<TokenTag>,
+    ) -> bool {
         let Some(frame) = self.ungrouped_template_head_mut() else {
             return false;
         };
+        if frame.catch.owns_colon(previous == Some(TokenTag::ELSE)) {
+            return false;
+        }
         frame.mode = TokenizeMode::TemplateBody;
         if frame.body_mode.is_balanced_mode() {
             // Balanced bodies count their own opening `[` as one open.

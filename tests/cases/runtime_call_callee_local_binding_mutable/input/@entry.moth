@@ -1,8 +1,8 @@
 Box = |items [I32]|
 
 make {  -> Box, Box:
-    shared = {1}
-    return Box(shared), Box({5})
+    shared = [1]
+    return Box(shared), Box([5])
 }
 
 probe {  -> I32:

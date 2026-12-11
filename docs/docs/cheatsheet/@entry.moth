@@ -7,8 +7,8 @@
 [$in description:["Moth syntax at a glance, with examples and links to the language reference."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Moth language cheatsheet
@@ -18,7 +18,7 @@ listed = sync_navigation(sidebar_id)!
     Each example stands on its own unless it refers to the one above.
 ]
 
-[section, cheatsheet_content]
+[section, cheatsheet_content:]
 
 [section, $md:
     ## Reserved names and directives @#reserved-names

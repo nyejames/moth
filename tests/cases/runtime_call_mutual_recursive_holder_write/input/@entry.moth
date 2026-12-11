@@ -21,9 +21,9 @@ relay {holder ~Link, next [I32], depth I32  -> Link?:
 }
 
 run {depth I32  -> I32:
-    holder ~= Link({0})
+    holder ~= Link([0])
     written ~= 0
-    if relay(~holder, {4, 5, 6}, depth) is |value|:
+    if relay(~holder, [4, 5, 6], depth) is |value|:
         ~written = value.items.length()
     ;
     return written * 10 + holder.items.length()

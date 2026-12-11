@@ -210,64 +210,6 @@ fn hash_in_expression_position_rejected() {
 }
 
 #[test]
-fn hash_before_template_head_allowed() {
-    let mut string_table = StringTable::default();
-    let (_scope, context, mut path_fork) = test_scope(&mut string_table);
-    let mut builder = TestSourceTokensBuilder::new(SourceId::COMPILATION_ROOT);
-    static_token(&mut builder, TokenTag::HASH);
-    static_token(&mut builder, TokenTag::TEMPLATE_HEAD);
-    static_token(&mut builder, TokenTag::EOF);
-    let owner = builder
-        .finish()
-        .expect("canonical fixture tokens should build");
-    let range = owner
-        .full_range()
-        .expect("test token stream must expose a checked full range");
-    let mut stream = AstCursor::from_source_tokens(&owner, range)
-        .expect("test token stream must expose an AST cursor");
-    let mut expression = vec![];
-    let mut expected_type = ExpectedType::Infer;
-    let mut next_number_negative = false;
-    let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let mut group_frames = Vec::new();
-    let mut state = ExpressionDispatchState {
-        expected_type: &mut expected_type,
-        cast_target_context: &mut CastTargetContext::None,
-        value_mode: &ValueMode::ImmutableOwned,
-        consume_closing_parenthesis: false,
-        allow_boundary_catch: true,
-        allow_expected_result_evidence: true,
-        expression: &mut expression,
-        next_number_negative: &mut next_number_negative,
-        retain_pending_numeric_fragment: false,
-        expression_builder: &mut expression_builder,
-        const_values: &mut const_values,
-        group_frames: &mut group_frames,
-        template_head_item: false,
-        mismatch_context: crate::compiler_frontend::compiler_messages::TypeMismatchContext::General,
-        stop_at_adjacent_operand: false,
-    };
-    let mut type_environment = TypeEnvironment::new();
-    let mut compatibility_cache = TypeCompatibilityCache::new();
-    let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
-
-    let result = dispatch_expression_token(
-        TokenTag::HASH,
-        &mut stream,
-        &context,
-        &mut type_interner,
-        &mut state,
-        &mut string_table,
-        &mut path_fork,
-    );
-    assert!(
-        result.is_ok(),
-        "Expected Hash before TemplateHead to advance"
-    );
-}
-
-#[test]
 fn negative_token_before_identifier_pushes_unary_negation_operator() {
     let mut string_table = StringTable::default();
     let (_scope, context, mut path_fork) = test_scope(&mut string_table);
@@ -611,8 +553,8 @@ fn adjacent_value_templates_report_missing_operator_at_second_template() {
 }
 
 #[test]
-fn adjacent_curly_literal_reports_missing_operator_at_second_operand() {
-    assert_missing_operator_at("value = 1 {1}", "{1}");
+fn adjacent_bracket_literal_reports_missing_operator_at_second_operand() {
+    assert_missing_operator_at("value = 1 [1]", "[1]");
 }
 
 #[test]
@@ -703,7 +645,7 @@ fn note_loop_condition_is_rejected() {
 #[test]
 fn note_template_control_flow_conditions_are_rejected() {
     assert_note_rejected_at_directive("flag = true\nvalue = [if [$note: hi]: shown]\n");
-    assert_note_rejected_at_directive("items = {1, 2}\nvalue = [loop [$note: hi] |item|: shown]\n");
+    assert_note_rejected_at_directive("items = [1, 2]\nvalue = [loop [$note: hi] |item|: shown]\n");
 }
 
 #[test]
@@ -720,8 +662,8 @@ fn note_parenthesised_value_is_rejected() {
 
 #[test]
 fn note_collection_items_are_rejected() {
-    assert_note_rejected_at_directive("value = {1, [$note: hi]}\n");
-    assert_note_rejected_at_directive("value = {[$note: hi]}\n");
+    assert_note_rejected_at_directive("value = [1, [$note: hi]]\n");
+    assert_note_rejected_at_directive("value = [[$note: hi]]\n");
 }
 
 #[test]

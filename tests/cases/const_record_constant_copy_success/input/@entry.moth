@@ -20,7 +20,7 @@ copies {  -> String:
     return [:direct=[direct] nested=[deeper] named=[named_copy] runtime=[runtime_copy] generic=[generic_copy]]
 }
 
-collection_record #= (items = {1, 2})
+collection_record #= (items = [1, 2])
 
 copied_lengths {  -> I32:
     first ~= copy collection_record.items

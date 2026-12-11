@@ -6,15 +6,15 @@
 [$in description:["How dormant roots become an explicit entry and reachable function union."]]
 [$in head:<style>[theme_css] [diagrams_css]</style>]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     Compilation and activation stay separate. Entry assembly selects roots and builds a reachable function union.
 ]
 
-[section, reference_content]
+[section, reference_content:]
 
 [section, $md:
     @../ (Compiler design) / @../module-artefacts-and-reuse (Previous) / @../target-planning-and-validation (Next)

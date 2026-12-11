@@ -23,7 +23,7 @@ sum_collection_with_index {items [I64]  -> I64:
     return total
 }
 
-values ~[I64] = {10, 20}
+values ~[I64] = [10, 20]
 initial_length = values.length()
 initial_length_checked = format_checked_offset(initial_length) catch:
     then "overflow"
@@ -97,7 +97,7 @@ default_code_checked = format_u32_checked_offset(default_code) catch:
 ;
 default_code_plus_one = default_code + 1
 
-bounded ~[2 I64] = {7, 8}
+bounded ~[2 I64] = [7, 8]
 fixed_push_code ~U32 = 0
 ~bounded.push(9) catch |fixed_error|:
     ~fixed_push_code = copy fixed_error.code
@@ -111,10 +111,10 @@ fixed_length_checked = format_checked_offset(fixed_length) catch:
     then "overflow"
 ;
 
-collision_map ~[I64 = String] = {
+collision_map ~[I64 = String] = [
     9007199254740992 = "a",
     9007199254740993 = "b"
-}
+]
 collision_first = collision_map.get(9007199254740992) catch:
     then "missing"
 ;

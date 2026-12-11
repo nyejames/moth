@@ -3,7 +3,7 @@ Box type T = |
 |
 
 single type T {value T  -> [T]:
-    return {value}
+    return [value]
 }
 
 wrap_collection type T {value T  -> Box of [T]:

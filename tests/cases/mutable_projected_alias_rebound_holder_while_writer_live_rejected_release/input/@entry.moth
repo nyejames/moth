@@ -9,10 +9,10 @@ same_pair {value Pair  -> Pair:
 }
 
 probe {  -> I32:
-    original ~= Pair({1}, {0})
+    original ~= Pair([1], [0])
     holder ~= same_pair(original)
     writer ~= holder.first
-    ~holder = Pair({2, 3}, {4})
+    ~holder = Pair([2, 3], [4])
     read = holder.first.length()
     return read + writer.length()
 }

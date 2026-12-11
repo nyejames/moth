@@ -10,8 +10,8 @@ render #{cells [I32]  -> String:
 }
 
 set_message #{  -> String:
-    values ~= {1, 2, 3}
-    others = {4, 5, 6}
+    values ~= [1, 2, 3]
+    others = [4, 5, 6]
     ~values.set(others.get(9), 1) catch:
         return "set recovered"
     ;
@@ -19,8 +19,8 @@ set_message #{  -> String:
 }
 
 set_flag #{  -> Bool:
-    values ~= {1, 2, 3}
-    others = {4, 5, 6}
+    values ~= [1, 2, 3]
+    others = [4, 5, 6]
     ~values.set(others.get(9), 1) catch:
         return true
     ;
@@ -28,12 +28,12 @@ set_flag #{  -> Bool:
 }
 
 set_row #{  -> Row:
-    values ~= {1, 2, 3}
-    others = {4, 5, 6}
+    values ~= [1, 2, 3]
+    others = [4, 5, 6]
     ~values.set(others.get(9), 1) catch:
-        return Row(cells = {7})
+        return Row(cells = [7])
     ;
-    return Row(cells = {8})
+    return Row(cells = [8])
 }
 
 message #String = set_message()

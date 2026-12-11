@@ -2,13 +2,13 @@ Duo = |first [I32], second [I32]|
 Bundle = |left Duo, right Duo|
 
 make #{  -> Duo:
-    items [I32] = {1}
+    items [I32] = [1]
     return Duo(first = items, second = items)
 }
 
 make_distinct #{  -> Duo:
-    first [I32] = {1}
-    second [I32] = {1}
+    first [I32] = [1]
+    second [I32] = [1]
     return Duo(first = first, second = second)
 }
 
@@ -55,7 +55,7 @@ nested_slots {  -> I32:
 
 replace_field {  -> I32:
     graph ~= make()
-    ~graph.first = {3}
+    ~graph.first = [3]
     observed = graph.second
     ~graph.first.push(2)
     return graph.first.length() * 10 + observed.length()

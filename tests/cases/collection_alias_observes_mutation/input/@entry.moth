@@ -1,5 +1,5 @@
 render_alias_observes {  -> String:
-    values ~= {1, 2}
+    values ~= [1, 2]
     ~values.push(3)
     alias = values
     len = alias.length()

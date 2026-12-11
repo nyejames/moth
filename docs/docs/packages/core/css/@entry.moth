@@ -13,8 +13,8 @@
 [$in description:["Inline style fragments from the universal Core source package."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # @core/css

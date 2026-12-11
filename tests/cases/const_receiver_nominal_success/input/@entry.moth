@@ -20,7 +20,7 @@ defaults #I32 = Point(8).weighted()
 choice #I32 = Level::High.score()
 
 measure #{  -> I32:
-    points ~= {Point(1), Point(2), Point(3)}
+    points ~= [Point(1), Point(2), Point(3)]
     value = (~points.remove(0)).weighted(first = 4, second = 9) catch then 0
     return value + points.length()
 }

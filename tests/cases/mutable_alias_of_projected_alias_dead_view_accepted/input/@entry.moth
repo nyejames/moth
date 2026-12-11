@@ -8,12 +8,12 @@ same_pair {value Pair  -> Pair:
 }
 
 probe {  -> I32:
-    original ~= Pair({1}, {0})
+    original ~= Pair([1], [0])
     holder ~= same_pair(original)
     writer ~= holder.first
     view = writer
     size = view.length()
-    ~writer = {2, 3}
+    ~writer = [2, 3]
     return size
 }
 

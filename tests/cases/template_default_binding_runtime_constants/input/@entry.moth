@@ -11,9 +11,9 @@ identity {value String  -> String:
 -- const receiver below proves the same references keep folding.
 card = [:local=[$slot local = local_fallback]|imported=[$slot imported = imported_fallback]|body=[$slot = "Body fallback"]]
 const_card #= [:local=[$slot local = local_fallback]]
-const_plain #= [const_card]
+const_plain #= [const_card:]
 
-plain = [card]
+plain = [card:]
 filled = [card:[$in local:[identity("Chosen")]]]
 emptied = [card:[$in imported:[identity("")]]]
 

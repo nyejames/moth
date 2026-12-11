@@ -1,5 +1,5 @@
 empty_values type T {  -> [T]:
-    return {}
+    return []
 }
 
 keep_values {values [I32]  -> [I32]:

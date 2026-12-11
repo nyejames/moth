@@ -6,7 +6,7 @@ inspect {items [I32], count I32  -> I32:
 }
 
 replace {holder ~Holder  -> I32:
-    ~holder.items = {9, 9, 9}
+    ~holder.items = [9, 9, 9]
     return 0
 }
 
@@ -17,6 +17,6 @@ inspect_optional {items [I32]?, count I32  -> I32:
     return count
 }
 
-holder ~= Holder({1})
+holder ~= Holder([1])
 result = inspect_optional(holder.items, replace(~holder))
 ~[:[result]]

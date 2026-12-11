@@ -8,8 +8,8 @@ read_f32 {value F32  -> F32:
 }
 
 named_collection {choose_first Bool  -> String, Error!:
-    left = {18_446_744_073_709_551_613}
-    right = {18_446_744_073_709_551_612}
+    left = [18_446_744_073_709_551_613]
+    right = [18_446_744_073_709_551_612]
     chosen, count = if choose_first:
         then copy left, 0
     else
@@ -21,17 +21,17 @@ named_collection {choose_first Bool  -> String, Error!:
 
 inline_collection {choose_first Bool  -> String, Error!:
     chosen, count = if choose_first:
-        then {18_446_744_073_709_551_611}, 0
+        then [18_446_744_073_709_551_611], 0
     else
-        then {18_446_744_073_709_551_610}, 1
+        then [18_446_744_073_709_551_610], 1
     ;
     selected = read_u64(chosen.get(0)!)
     return [:selected=[selected] count=[count]]
 }
 
 named_map {choose_first Bool  -> String, Error!:
-    left = {0 = 18_446_744_073_709_551_609}
-    right = {1 = 18_446_744_073_709_551_608}
+    left = [0 = 18_446_744_073_709_551_609]
+    right = [1 = 18_446_744_073_709_551_608]
     chosen, count = if choose_first:
         then copy left, 0
     else
@@ -43,9 +43,9 @@ named_map {choose_first Bool  -> String, Error!:
 
 inline_map {choose_first Bool  -> String, Error!:
     chosen, count = if choose_first:
-        then {0 = 18_446_744_073_709_551_607}, 0
+        then [0 = 18_446_744_073_709_551_607], 0
     else
-        then {1 = 18_446_744_073_709_551_606}, 1
+        then [1 = 18_446_744_073_709_551_606], 1
     ;
     selected = read_u64(chosen.get(count)!)
     return [:selected=[selected] count=[count]]
@@ -53,9 +53,9 @@ inline_map {choose_first Bool  -> String, Error!:
 
 inline_mixed_collection {choose_first Bool  -> String, Error!:
     chosen, count = if choose_first:
-        then {1}, 0
+        then [1], 0
     else
-        then {2.5}, 1
+        then [2.5], 1
     ;
     selected = read_f32(chosen.get(0)!)
     return [:selected=[selected] count=[count]]
@@ -63,9 +63,9 @@ inline_mixed_collection {choose_first Bool  -> String, Error!:
 
 inline_mixed_map {choose_first Bool  -> String, Error!:
     chosen, count = if choose_first:
-        then {0 = 1}, 0
+        then [0 = 1], 0
     else
-        then {1 = 2.5}, 1
+        then [1 = 2.5], 1
     ;
     selected = read_f32(chosen.get(count)!)
     return [:selected=[selected] count=[count]]

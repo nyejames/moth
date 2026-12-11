@@ -1,4 +1,4 @@
-values ~= {10, 20, 30}
+values ~= [10, 20, 30]
 ~values.set(1, 99) catch:
 ;
 len = values.length()

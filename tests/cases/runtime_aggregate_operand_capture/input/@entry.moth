@@ -4,7 +4,7 @@ Choice :: Captured |before Bool, snapshot [I32], after Bool|, Empty;
 Retained = |items [I32], token I32, peer [I32]|
 
 replace {holder ~Holder  -> Bool:
-    ~holder = Holder(3, {4, 5, 6})
+    ~holder = Holder(3, [4, 5, 6])
     return true
 }
 
@@ -17,24 +17,24 @@ later_key {holder ~Holder  -> I32:
 }
 
 probe {  -> String, Error!:
-    r ~= Holder(2, {1, 2})
+    r ~= Holder(2, [1, 2])
     record = Captured(r.count is 2, copy r.items, replace(~r))
-    c ~= Holder(2, {1, 2})
+    c ~= Holder(2, [1, 2])
     choice = Choice::Captured(c.count is 2, copy c.items, replace(~c))
-    l ~= Holder(2, {1, 2})
-    list [[Bool]] = {{l.count is 2}, {not replace(~l)}}
+    l ~= Holder(2, [1, 2])
+    list [[Bool]] = [[l.count is 2], [not replace(~l)]]
     first_row = list.get(0)!
     second_row = list.get(1)!
     first = first_row.get(0)!
     second = second_row.get(0)!
-    k ~= Holder(2, {1, 2})
-    keyed = {k.count is 2 = replace(~k)}
-    v ~= Holder(2, {1, 2})
-    stored = {1 = v.count is 2, later_key(~v) = v.count is 2}
+    k ~= Holder(2, [1, 2])
+    keyed = [k.count is 2 = replace(~k)]
+    v ~= Holder(2, [1, 2])
+    stored = [1 = v.count is 2, later_key(~v) = v.count is 2]
     old_value = stored.get(1)!
     new_value = stored.get(2)!
-    source ~= Holder(2, {1, 2})
-    disjoint ~= Holder(0, {0})
+    source ~= Holder(2, [1, 2])
+    disjoint ~= Holder(0, [0])
     retained ~= Retained(source.items, later_key(~disjoint), source.items)
     ~retained.items.push(7)
     return if choice is:

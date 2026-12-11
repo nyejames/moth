@@ -1,5 +1,5 @@
 make {  -> [0 I32]:
-    return {}
+    return []
 }
 
 render {  -> String:

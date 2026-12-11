@@ -1,11 +1,11 @@
 Holder = |items [I32]|
 f {b ~[I32], h ~Holder :
-    t ~= {1}
+    t ~= [1]
     ~h.items = t
     ~b = t
 }
-p ~= {0}
-h ~= Holder({0})
+p ~= [0]
+h ~= Holder([0])
 f(~p, ~h)
 ~p.push(5)
 io.line([: [h.items.length()]])

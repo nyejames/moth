@@ -200,6 +200,25 @@ impl<'a> AstCursor<'a> {
         self.visible_at(index, token)
     }
 
+    pub(crate) fn bracket_closer_position(&self, opening_position: usize) -> Option<usize> {
+        let opening = self.token_ref_at(opening_position)?.index();
+        let closing = self.source_tokens().bracket_closer(opening)?;
+        let position = opening_position + (closing.index() - opening.index());
+        // A bounded or segmented view need not contain the retained closer.
+        self.token_ref_at(position)
+            .filter(|token| token.index() == closing)
+            .map(|_| position)
+    }
+
+    /// Skip a lexically complete child bracket, leaving its inner delimiters to its parser.
+    pub(crate) fn skip_current_bracket(&mut self) -> Result<bool, InfrastructureFailure> {
+        let Some(closing) = self.bracket_closer_position(self.position()) else {
+            return Ok(false);
+        };
+        self.set_position(closing + 1)?;
+        Ok(true)
+    }
+
     /// Borrow one token by canonical source index, without parser-coordinate translation.
     ///
     /// Canonical ranges such as declaration initializer ranges carry raw source indexes. Segmented

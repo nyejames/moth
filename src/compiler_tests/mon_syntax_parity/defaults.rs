@@ -69,7 +69,7 @@ fn default_fixtures() -> Vec<ParityFixture> {
         "    name String = \"guest\",\n",
         "    retries U8 = 3,\n",
         "    enabled Bool = true,\n",
-        "    tags [String] = {\"base\"},\n",
+        "    tags [String] = [\"base\"],\n",
         "    nickname String? = none,\n",
         "|\n"
     );

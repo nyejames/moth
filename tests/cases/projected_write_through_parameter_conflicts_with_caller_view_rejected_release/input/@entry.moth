@@ -10,7 +10,7 @@ identity {value Pair  -> Pair:
 mutate {parameter ~Pair :
     holder ~= identity(parameter)
     writer ~= holder.first
-    ~writer = {2, 3}
+    ~writer = [2, 3]
 }
 
 wrap {value ~Pair :
@@ -18,7 +18,7 @@ wrap {value ~Pair :
 }
 
 caller {  -> I32:
-    p ~= Pair(first = {1}, second = {0})
+    p ~= Pair(first = [1], second = [0])
     view = p.first
     wrap(~p)
     return view.length()

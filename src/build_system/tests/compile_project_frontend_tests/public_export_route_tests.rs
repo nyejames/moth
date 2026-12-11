@@ -4151,14 +4151,14 @@ fn registered_package_const_graph_sharing_changes_the_contract_and_both_consumer
     // The consumer sources and the provider's authored public declarations never change. Editing
     // only the private constructor changes allocation identity, not the two children or their types.
     let [shared, distinct, shifted] =
-        [("", "items", 2), ("", "{1}", 1), ("\n\n", "{1}", 1)].map(
+        [("", "items", 2), ("", "[1]", 1), ("\n\n", "[1]", 1)].map(
             |(padding, second, expected)| {
                 let provider = format!(
                     r"{padding}$export @forms
 Duo = |first [I32], second [I32]|
 
 pair #{{  -> Duo:
-    items [I32] = {{1}}
+    items [I32] = [1]
     return Duo(first = items, second = {second})
 }}
 
@@ -4169,7 +4169,7 @@ make #{{  -> Duo:
 
 collect #{{  -> [[I32]]:
     made = pair()
-    return {{made.first, made.second}}
+    return [made.first, made.second]
 }}
 
 $export @forms

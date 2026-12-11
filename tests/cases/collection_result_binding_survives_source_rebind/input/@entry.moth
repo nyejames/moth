@@ -2,7 +2,7 @@ Point = |
     x I32,
 |
 
-values ~= {Point(1)}
+values ~= [Point(1)]
 returned ~= values.get(0) catch:
     then Point(0)
 ;

@@ -1,5 +1,5 @@
-outer = {1, 2, 3}
-inner = {1, 2, 3}
+outer = [1, 2, 3]
+inner = [1, 2, 3]
 total ~= 0
 
 loop outer |outer_item, outer_index|:
@@ -23,10 +23,10 @@ loop outer |outer_item, outer_index|:
 -- Nested strided loops keep independent signs and control flow: the inner
 -- `continue` advances by its own negative step and `break` leaves only the
 -- inner loop.
-stride_outer = {0, 1, 2, 3}
-stride_inner = {0, 1, 2, 3, 4, 5}
+stride_outer = [0, 1, 2, 3]
+stride_inner = [0, 1, 2, 3, 4, 5]
 strided_total ~= 0
-strided_seen ~= [:]
+strided_seen ~= ""
 loop stride_outer by 2 |outer_item, outer_index|:
     loop stride_inner by -2 |inner_item, inner_index|:
         if inner_index is 3:

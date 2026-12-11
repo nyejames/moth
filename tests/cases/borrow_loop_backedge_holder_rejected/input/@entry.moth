@@ -1,8 +1,8 @@
 Box = |items [I32]|
 
 probe {  -> I32:
-    child ~= {1}
-    keeper ~= Box({0})
+    child ~= [1]
+    keeper ~= Box([0])
     loop 0 to 2 |i|:
         ~child.push(i)
         ~keeper = Box(child)

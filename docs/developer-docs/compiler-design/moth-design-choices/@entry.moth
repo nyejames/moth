@@ -6,15 +6,15 @@
 [$in description:["The design trade-offs behind Moth's language and compiler."]]
 [$in head:<style>[theme_css] [diagrams_css]</style>]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     Moth keeps the source language small and moves complexity into the compiler on purpose. This article names the bias before the pipeline walk begins.
 ]
 
-[section, reference_content]
+[section, reference_content:]
 
 [section, $md:
     @../ (Compiler design) / @../what-a-compiler-does (Previous) / @../starting-a-build (Next)

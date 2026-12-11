@@ -5,8 +5,8 @@
 render_commas {  -> String:
     ref1 ~= "yo"
     ref2 ~= "whats up"
-    result = [ref1, ref2]
-    trailing = [ref1, ref2,]
+    result String = [ref1, ref2:]
+    trailing String = [ref1, ref2,:]
     return [:commas result=[result] trailing=[trailing]]
 }
 

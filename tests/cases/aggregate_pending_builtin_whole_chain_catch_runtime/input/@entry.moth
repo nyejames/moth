@@ -8,7 +8,7 @@ receive_rows {rows [[U64]]  -> String, Error!:
 }
 
 render_chain {  -> String, Error!:
-    rows = {{4_294_967_296, 23}, {33}}
+    rows = [[4_294_967_296, 23], [33]]
     missing = rows.get(9).length() catch then 0
     present = rows.get(0).length() catch then 0
     first = receive_rows(rows)!

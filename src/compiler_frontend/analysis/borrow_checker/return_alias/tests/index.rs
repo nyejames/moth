@@ -812,11 +812,11 @@ pending {  -> I32:
 
 choose {left ~LeftHolder, right ~RightHolder, take_left Bool, take_right Bool :
     if take_left:
-        ~left.items = {1}
+        ~left.items = [1]
         result = pending()
     ;
     if take_right:
-        ~right.items = {2}
+        ~right.items = [2]
     ;
 }
 "#;
@@ -1562,9 +1562,9 @@ $export
 provide {branch Bool, dst ~I32, left String, right String, spare String  -> Pack, Pack, String, I32!:
     ~dst = 17
     if branch:
-        return Pack(left, {left}), Pack(right, {right}), spare
+        return Pack(left, [left]), Pack(right, [right]), spare
     ;
-    return Pack(right, {right}), Pack(left, {left}), spare
+    return Pack(right, [right]), Pack(left, [left]), spare
 }
 "#,
         "provide",

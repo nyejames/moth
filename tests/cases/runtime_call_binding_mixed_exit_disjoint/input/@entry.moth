@@ -9,21 +9,21 @@ guard {dest ~Box, incoming [I32], skip Bool  -> I32, Error!:
     if skip:
         return 0
     ;
-    empty ~[Box] = {}
+    empty ~[Box] = []
     holder ~= Holder(empty)
-    source ~= {Box({10})}
+    source ~= [Box([10])]
     seed(~holder.boxes, ~source)
     removed ~= ~holder.boxes.remove(0) catch |err|:
         return! err
     ;
     ~dest.items = incoming
-    ~removed.items = {2}
+    ~removed.items = [2]
     return 1
 }
 
 probe {skip Bool  -> I32:
-    incoming ~= {1}
-    dest ~= Box({0})
+    incoming ~= [1]
+    dest ~= Box([0])
     status = guard(~dest, copy incoming, skip) catch:
         return 9
     ;

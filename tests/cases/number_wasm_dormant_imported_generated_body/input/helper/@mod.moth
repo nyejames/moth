@@ -5,5 +5,5 @@ render_generated_body type T {token T, flag Bool  -> String:
     else
         then -0.1200
     ;
-    return [formatted_value]
+    return [:[formatted_value]]
 }

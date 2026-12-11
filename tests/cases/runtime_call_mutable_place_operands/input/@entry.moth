@@ -55,7 +55,7 @@ error_left ~= Holder(Leaf(2))
 error_right ~= Holder(Leaf(3))
 committed = probe(~error_left, ~error_right, false) catch then 42
 
-bucket ~= WithCollections({2}, {"k" = 3})
+bucket ~= WithCollections([2], ["k" = 3])
 ~bucket.list.set(replace(~right), 5)!
 ~bucket.map.set([:k[replace(~right)]], 6)!
 list_value = bucket.list.get(0)!

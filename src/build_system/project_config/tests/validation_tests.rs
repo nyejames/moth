@@ -1004,7 +1004,7 @@ fn formerly_flat_names_are_private_helpers() {
         r#"
 dev_folder #= "private-preview"
 output_folder #= "private-release"
-package_folders #= {"lib"}
+package_folders #= ["lib"]
 project_name #= "Private helper"
 
 project #= (

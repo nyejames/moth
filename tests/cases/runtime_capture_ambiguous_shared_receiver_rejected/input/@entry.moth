@@ -12,8 +12,8 @@ next {  -> I32:
 }
 
 probe {flag Bool  -> String:
-    first ~= Pair({1}, {2})
-    items ~= {3, 4}
+    first ~= Pair([1], [2])
+    items ~= [3, 4]
     second ~= Pair(items, items)
     pair ~= choose(flag, ~first, ~second)
     observed = pair.left

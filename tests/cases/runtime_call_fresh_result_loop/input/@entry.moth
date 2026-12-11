@@ -5,12 +5,12 @@ wrap {items [I32]  -> Link:
 }
 
 probe {  -> String:
-    previous ~= Link({0})
-    view ~= Link({0})
+    previous ~= Link([0])
+    view ~= Link([0])
     i ~= 0
     lengths ~= ""
     loop i < 2:
-        input ~= {1}
+        input ~= [1]
         current ~= wrap(input)
         if i is 0:
             ~previous = Link(current.items)

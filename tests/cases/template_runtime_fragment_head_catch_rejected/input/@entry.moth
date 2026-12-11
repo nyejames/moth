@@ -2,4 +2,4 @@ read {  -> I64, Error!:
     return! Error("unavailable")
 }
 
-~[read() catch then 0]
+~[:[read() catch then 0]]

@@ -11,8 +11,8 @@ pink #= [$css "inline": background-color: rgb(231, 133, 218); color: black;]
 orange #= [$css "inline": background-color: rgb(223, 162, 100); color: black;]
 green #= [$css "inline": background-color: rgb(109, 232, 138); color: black;]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [title, center: PACKAGES AND BUILDERS PROGRESS]
 

@@ -4,7 +4,7 @@ observe {value String, before I32  -> String:
     return [:map_explicit_copy_independent_after_mutation observed=[value] length_before=[before]]
 }
 
-scores ~[String = String] = {"Priya" = "ten"}
+scores ~[String = String] = ["Priya" = "ten"]
 score = scores.get("Priya") catch:
     then ""
 ;

@@ -14,7 +14,7 @@ render_listing {listing Listing  -> String:
     return [: [output]</section>]
 }
 
-listing = Listing({"one", "two"})
+listing = Listing(["one", "two"])
 rendered = render_listing(listing)
 
 ~[:loop_borrow_projected_field_template_output [rendered]]

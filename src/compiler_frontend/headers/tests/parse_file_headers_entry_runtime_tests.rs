@@ -43,7 +43,7 @@ fn entry_runtime_fragment_count_accumulates_across_multiple_runtime_templates() 
 #[test]
 fn entry_runtime_fragment_count_ignores_assigned_templates() {
     let headers = parse_single_file_headers(
-        "buffer ~= [:initial content]\n~buffer = [:updated content]\nvalues = {\n[:nested collection]\n}\ngrouped = (\n[:nested group]\n)\n~[:fragment]\n",
+        "buffer ~= [:initial content]\n~buffer = [:updated content]\nvalues = [\n[:nested collection]\n]\ngrouped = (\n[:nested group]\n)\n~[:fragment]\n",
     );
 
     assert_eq!(
@@ -72,17 +72,17 @@ fn entry_runtime_fragment_count_is_zero_when_parsed_as_non_entry_file() {
 
 #[test]
 fn start_function_retains_segmented_source_runs_in_order_with_eof() {
-    let source_text = "before = {\n\
+    let source_text = "before = [\n\
                            (\n\
                                Status::Ready(1)\n\
                            ),\n\
-                       }\n\
+                       ]\n\
                        answer #= 2\n\
-                       after = {\n\
+                       after = [\n\
                            \"ready\" = Status::Ready(\n\
                                3\n\
                            ),\n\
-                       }\n\
+                       ]\n\
                        measure {-> I32:\n\
                            return 42}\n\
                        icon = (\n\
@@ -146,8 +146,8 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
             tag,
             TokenTag::OPEN_PARENTHESIS
                 | TokenTag::CLOSE_PARENTHESIS
-                | TokenTag::OPEN_CURLY
-                | TokenTag::CLOSE_CURLY
+                | TokenTag::TEMPLATE_HEAD
+                | TokenTag::TEMPLATE_CLOSE
         ) {
             delimiter_tags.push(tag);
         }
@@ -172,16 +172,16 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
     assert_eq!(
         delimiter_tags,
         [
-            TokenTag::OPEN_CURLY,
+            TokenTag::TEMPLATE_HEAD,
             TokenTag::OPEN_PARENTHESIS,
             TokenTag::OPEN_PARENTHESIS,
             TokenTag::CLOSE_PARENTHESIS,
             TokenTag::CLOSE_PARENTHESIS,
-            TokenTag::CLOSE_CURLY,
-            TokenTag::OPEN_CURLY,
+            TokenTag::TEMPLATE_CLOSE,
+            TokenTag::TEMPLATE_HEAD,
             TokenTag::OPEN_PARENTHESIS,
             TokenTag::CLOSE_PARENTHESIS,
-            TokenTag::CLOSE_CURLY,
+            TokenTag::TEMPLATE_CLOSE,
             TokenTag::OPEN_PARENTHESIS,
             TokenTag::CLOSE_PARENTHESIS,
         ],
@@ -280,10 +280,10 @@ fn code_after_a_root_fragment_on_its_line_is_rejected() {
 #[test]
 fn root_fragment_line_end_accepts_every_line_ending() {
     for (source, const_fragments, runtime_fragments) in [
-        ("[1] -- static\n~[2]   \n~[3] -- runtime\n", 1, 2),
-        ("[1]\r\n~[2]\r\n", 1, 1),
+        ("[:[1]] -- static\n~[:[2]]   \n~[:[3]] -- runtime\n", 1, 2),
+        ("[:[1]]\r\n~[:[2]]\r\n", 1, 1),
         ("[1]\r~[2]\r", 1, 1),
-        ("[:one\n]\n~[2]", 1, 1),
+        ("[:one\n]\n~[:[2]]", 1, 1),
         ("~[1]", 0, 1),
     ] {
         let headers = parse_single_file_headers(source);

@@ -10,5 +10,5 @@ reject_binding_boundary {  -> String:
     value = identity(base + 1)
     base_u8 U8 = base
     wide U64 = identity(value)
-    return [wide]
+    return [:[wide]]
 }

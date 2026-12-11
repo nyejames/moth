@@ -1,11 +1,11 @@
 f type T {marker T, dest ~[I32] :
-    root ~= {1}
+    root ~= [1]
     source ~= root
     ~dest = source
     first = dest.length()
     second = source.length()
     io.line([:[first + second]])
 }
-audit_origin ~= {0}
+audit_origin ~= [0]
 audit_link ~= audit_origin
 f(true, ~audit_link)

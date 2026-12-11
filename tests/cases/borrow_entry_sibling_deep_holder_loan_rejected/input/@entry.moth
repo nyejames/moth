@@ -5,7 +5,7 @@ extract {p ~Pair  -> Leaf:
     ~p.left.items.push(7)
     return r
 }
-x ~= {1}
+x ~= [1]
 y ~= Leaf(x)
 z ~= Leaf(x)
 p ~= Pair(y,z)

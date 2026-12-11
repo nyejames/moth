@@ -18,7 +18,24 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::source::{LocalSpan, SourceId};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::tests::parse_support::{
+    assert_ast_diagnostic, parse_single_file_ast_diagnostic,
+};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+
+#[test]
+fn matched_template_head_in_callable_reports_its_unexpected_brace() {
+    let source = "render { count I32 -> String:\n    return [$md, count } :text]\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0001", None);
+    let SiteRef::Local(span) = diagnostic.primary_site() else {
+        panic!("expected the template head brace's source site");
+    };
+    let range = span.local().inline_range().expect("brace range");
+    let bad_brace = source.find('}').expect("fixture has a template head brace");
+    assert_eq!(range.start() as usize, bad_brace);
+    assert_eq!(range.end() as usize, bad_brace + 1);
+}
 
 #[test]
 fn template_head_rejects_source_modifier_directive() {

@@ -1,5 +1,5 @@
 pair #{  -> [String], [String]:
-    items [String] = {"one"}
+    items [String] = ["one"]
     return items, items
 }
 

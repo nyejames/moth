@@ -60,7 +60,7 @@ use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable}
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::CastTargetContext;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
-use crate::compiler_frontend::utilities::token_scan::{ExpressionBoundaryDepth, NestingDepth};
+use crate::compiler_frontend::utilities::token_scan::NestingDepth;
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass, FixedScalarValue};
 
@@ -1030,7 +1030,7 @@ fn parse_range_loop_spec_cursor(
 
         let end_start = token_stream.position();
         let by_index =
-            find_top_level_expression_boundary_cursor_token(token_stream, end_start, range_end)?;
+            find_top_level_cursor_token(token_stream, end_start, range_end, TokenTag::BY)?;
         let end_operand = if by_index.is_some() {
             range_operand_from_result(parse_cursor_expression_until(CursorExpressionUntilInput {
                 token_stream,
@@ -2250,6 +2250,9 @@ fn collect_top_level_cursor_indexes(
         if nesting_depth.is_top_level() && predicate(tag) {
             indexes.push(walk.position());
         }
+        if tag == TokenTag::TEMPLATE_HEAD && walk.skip_current_bracket()? {
+            continue;
+        }
         let is_eof = tag == TokenTag::EOF;
         nesting_depth.step_tag(tag);
         if is_eof {
@@ -2273,6 +2276,9 @@ fn find_top_level_cursor_token(
         if nesting_depth.is_top_level() && tag == target {
             return Ok(Some(walk.position()));
         }
+        if tag == TokenTag::TEMPLATE_HEAD && walk.skip_current_bracket()? {
+            continue;
+        }
         let is_eof = tag == TokenTag::EOF;
         nesting_depth.step_tag(tag);
         if is_eof {
@@ -2281,36 +2287,6 @@ fn find_top_level_cursor_token(
         walk.advance();
     }
     Ok(None)
-}
-
-/// Every top-level separator index of one header window, using the expression parser's depth.
-///
-/// WHAT: a collection header needs the first `by` and proof that no second one is authored.
-/// WHY: the source and step windows must follow the same delimiter depth as
-///      `create_expression_until`, so a `by` nested in a template or call argument never splits
-///      the header.
-fn collect_top_level_expression_boundary_cursor_indexes(
-    token_stream: &AstCursor,
-    start: usize,
-    end: usize,
-    target: TokenTag,
-) -> Result<Vec<usize>, InfrastructureFailure> {
-    let mut walk = header_probe_walk(token_stream, start, end)?;
-    let mut depth = ExpressionBoundaryDepth::default();
-    let mut indexes = Vec::new();
-    while !walk.is_at_end() {
-        let tag = walk.current_tag();
-        if depth.is_top_level() && tag == target {
-            indexes.push(walk.position());
-        }
-        let is_eof = tag == TokenTag::EOF;
-        depth.step_tag(tag);
-        if is_eof {
-            break;
-        }
-        walk.advance();
-    }
-    Ok(indexes)
 }
 
 /// Split one collection header at its single top-level `by`.
@@ -2324,12 +2300,10 @@ fn collection_step_split_cursor(
     header_start: usize,
     core_end: usize,
 ) -> LoopHeaderResult<Option<CursorCollectionStepSplit>> {
-    let by_indices = collect_top_level_expression_boundary_cursor_indexes(
-        token_stream,
-        header_start,
-        core_end,
-        TokenTag::BY,
-    )?;
+    let by_indices =
+        collect_top_level_cursor_indexes(token_stream, header_start, core_end, |tag| {
+            tag == TokenTag::BY
+        })?;
     match by_indices.as_slice() {
         [] => Ok(None),
         [by_index] => Ok(Some(CursorCollectionStepSplit {
@@ -2354,23 +2328,19 @@ fn validate_range_step_markers(
     range_start: usize,
     range_end: usize,
 ) -> LoopHeaderResult<()> {
-    let by_indices = collect_top_level_expression_boundary_cursor_indexes(
-        token_stream,
-        range_start,
-        range_end,
-        TokenTag::BY,
-    )?;
+    let by_indices =
+        collect_top_level_cursor_indexes(token_stream, range_start, range_end, |tag| {
+            tag == TokenTag::BY
+        })?;
     let Some(first_by) = by_indices.first().copied() else {
         return Ok(());
     };
-    let first_range_marker = collect_top_level_expression_boundary_cursor_indexes(
+    let first_range_marker = find_top_level_cursor_token(
         token_stream,
         range_start,
         range_end,
         TokenTag::EXCLUSIVE_RANGE,
-    )?
-    .first()
-    .copied();
+    )?;
     let Some(first_range_marker) = first_range_marker else {
         return Ok(());
     };
@@ -2387,35 +2357,6 @@ fn validate_range_step_markers(
         );
     }
     Ok(())
-}
-
-/// Find a range-step separator using the same delimiter depth as
-/// [`create_expression_until`].
-///
-/// WHAT: mirrors the expression parser's `ExpressionBoundaryDepth` scan instead of the
-/// broader loop-grammar `NestingDepth` scan.
-/// WHY: a `By` nested in a template expression must make the same end/step split decision on the
-/// canonical cursor path as it does anywhere else in the header.
-fn find_top_level_expression_boundary_cursor_token(
-    token_stream: &AstCursor,
-    start: usize,
-    end: usize,
-) -> Result<Option<usize>, InfrastructureFailure> {
-    let mut walk = header_probe_walk(token_stream, start, end)?;
-    let mut depth = ExpressionBoundaryDepth::default();
-    while !walk.is_at_end() {
-        let tag = walk.current_tag();
-        if depth.is_top_level() && tag == TokenTag::BY {
-            return Ok(Some(walk.position()));
-        }
-        let is_eof = tag == TokenTag::EOF;
-        depth.step_tag(tag);
-        if is_eof {
-            break;
-        }
-        walk.advance();
-    }
-    Ok(None)
 }
 
 fn build_binding_name_pair(

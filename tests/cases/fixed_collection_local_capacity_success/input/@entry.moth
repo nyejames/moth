@@ -1,6 +1,6 @@
 render_names {  -> String:
     capacity #I32 = 4
-    names [capacity String] = {"a", "b"}
+    names [capacity String] = ["a", "b"]
     first = names.get(0) catch:
         then ""
     ;

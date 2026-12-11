@@ -9,4 +9,4 @@ Outer type T, U = |
     other2 U
 |
 
-bad = Outer(inner = {Pair(1, 2)}, other = "x", other2 = 3)
+bad = Outer(inner = [Pair(1, 2)], other = "x", other2 = 3)

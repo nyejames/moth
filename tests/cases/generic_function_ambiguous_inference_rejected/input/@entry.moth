@@ -1,5 +1,5 @@
 empty_values type T {  -> [T]:
-    return {}
+    return []
 }
 
 values = empty_values()

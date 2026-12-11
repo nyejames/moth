@@ -1,12 +1,12 @@
 entry = "."
 
-# At EOF both the callable and collection are open. The innermost `{` owns the diagnostic.
+# At EOF both the callable and collection are open. The innermost `[` owns the diagnostic.
 
 [backends.html]
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0017"]
-message_contains = ["expected '}'"]
+message_contains = ["expected ']'"]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0017"

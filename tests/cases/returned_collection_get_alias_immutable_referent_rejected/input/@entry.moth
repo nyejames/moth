@@ -5,11 +5,11 @@ first {rows [[I32]]  -> [I32], Error!:
     return rows.get(0)!
 }
 push_into_alias {rows [[I32]] :
-    slot ~[I32] = {0}
+    slot ~[I32] = [0]
     ~slot = first(rows) catch:
-        then {7}
+        then [7]
     ;
     ~slot.push(4)
 }
-data [[I32]] = {{9}}
+data [[I32]] = [[9]]
 push_into_alias(data)

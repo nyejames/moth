@@ -1,2 +1,2 @@
 $export
-defaults #= (items = {[$in title:Draft], [$in title:Final]}, label = "portable")
+defaults #= (items = [[$in title:Draft], [$in title:Final]], label = "portable")

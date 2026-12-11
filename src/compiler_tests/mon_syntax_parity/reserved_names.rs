@@ -319,9 +319,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         MonExpectation::Accept(map_expected),
     );
     let string_keyed_map = string_keyed_map
-        .with_source_override(format!(
-            "MapHolder = | map [String = I32] |\ndata = MapHolder(map = {map_value})\n"
-        ))
+        .with_source_override(
+            "MapHolder = | map [String = I32] |\ndata = MapHolder(map = [\"if\" = 1, \"true\" = 2])\n",
+        )
         .with_source_nominal_type("", "MapHolder");
     fixtures.push(string_keyed_map);
 

@@ -6,10 +6,10 @@ read_u64 {value U64  -> U64:
 }
 
 render {  -> String, Error!:
-    values = {4294967295}
+    values = [4294967295]
     left = 4_294_967_296
     right = 1
-    joined = {values.get(0)!, left + right}
+    joined = [values.get(0)!, left + right]
     left_text String = cast read_u64(left)
     right_text String = cast read_u64(right)
     first = values.get(0)!

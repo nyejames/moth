@@ -23,7 +23,7 @@ Choice ::
 ;
 chosen Choice = Choice::Count(7)
 
-items [U32] = {1, 2, 3}
+items [U32] = [1, 2, 3]
 first = items.get(0) catch:
     then 0
 ;

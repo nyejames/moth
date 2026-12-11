@@ -844,10 +844,10 @@ relay {h ~Holder, a [I32], b [I32], c [I32], d [I32], choose_a Bool :
     put(~h, a, b, c, d, choose_a, 0)
 }
 probe {  -> I32:
-    a = {1}
-    b ~= {2}
-    c = {3}
-    d = {4}
+    a = [1]
+    b ~= [2]
+    c = [3]
+    d = [4]
     h ~= Holder(a)
     relay(~h, a, b, c, d, true)
     ~b.push(9)
@@ -868,8 +868,8 @@ relay {h ~Holder, a [I32], b [I32], choose_a Bool :
     put(~h, a, b, choose_a, 0)
 }
 probe {  -> I32:
-    a = {1}
-    b = {2}
+    a = [1]
+    b = [2]
     h ~= Holder(a)
     relay(~h, a, b, true)
     return h.items.length()
@@ -891,10 +891,10 @@ relay {h ~Holder, k ~Holder, a [I32], b [I32], c [I32], d [I32], first Bool :
     put(~h, ~k, a, b, c, d, first)
 }
 probe {  -> I32:
-    a = {1}
-    b = {2}
-    c = {3}
-    d ~= {4}
+    a = [1]
+    b = [2]
+    c = [3]
+    d ~= [4]
     h ~= Holder(a)
     k ~= Holder(b)
     relay(~h, ~k, a, b, c, d, true)
@@ -914,9 +914,9 @@ relay {p ~Pair, v [I32]  -> [I32]:
     return put(~p, v, 1)
 }
 probe {  -> I32:
-    x ~= Leaf({1})
+    x ~= Leaf([1])
     pr ~= Pair(x, x)
-    vv ~= {5}
+    vv ~= [5]
     r = relay(~pr, vv)
     ~vv.push(1)
     return r.length()

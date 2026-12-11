@@ -12,7 +12,7 @@ identity type T {value T  -> T:
 }
 
 task = Task(identity(1))
-list TaskList = {task}
+list TaskList = [task]
 maybe MaybeTask = none
 
 ~[: [task.id]|[list.length()]]

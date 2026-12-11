@@ -55,7 +55,7 @@ use crate::compiler_frontend::type_coercion::parse_context::is_numeric_literal_d
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::utilities::token_scan::ExpressionBoundaryDepth;
+use crate::compiler_frontend::utilities::token_scan::NestingDepth;
 
 // WHAT: shared expression parser entry with configurable trailing-newline behavior.
 // WHY: callers parsing comma-separated lists outside parentheses (for example
@@ -361,13 +361,17 @@ fn create_expression_until_with_seeded_items_inner(
     // Reuse the bounded window scan: locate the stop token, narrow the cursor, collect the
     // remainder onto the seed, then restore the cursor onto the stop token.
     let start_index = input.token_stream.position();
-    let mut depth = ExpressionBoundaryDepth::default();
+    let mut depth = NestingDepth::default();
     while !input.token_stream.is_at_end() {
-        if depth.is_top_level() && stop_tokens.contains(&input.token_stream.current_tag()) {
+        let tag = input.token_stream.current_tag();
+        if depth.is_top_level() && stop_tokens.contains(&tag) {
             break;
         }
-        depth.step_tag(input.token_stream.current_tag());
-        if input.token_stream.current_tag() == TokenTag::EOF {
+        if tag == TokenTag::TEMPLATE_HEAD && input.token_stream.skip_current_bracket()? {
+            continue;
+        }
+        depth.step_tag(tag);
+        if tag == TokenTag::EOF {
             break;
         }
         input.token_stream.advance();
@@ -1331,8 +1335,8 @@ pub(crate) fn create_expression_until(
 ///
 /// WHAT: parses like `create_expression_until`, then reports the authored token an early-stopping
 ///       fragment left behind instead of discarding it with the window.
-/// WHY: a collection-literal entry owns its complete authored syntax, so `{1; 2}` must name the
-///      `;` at its own span rather than silently accepting the literal after dropping `; 2`.
+/// WHY: A literal entry owns its complete syntax, so `[1; 2]` must name the authored `;`
+///      rather than silently accepting the literal after dropping `; 2`.
 pub(crate) fn create_complete_expression_until(
     input: ExpressionParseInput<'_, '_, '_>,
     stop_tokens: &[TokenTag],
@@ -1376,14 +1380,29 @@ fn create_expression_until_with_policy(
     let start_index = input.token_stream.position();
     // The boundary scan walks the live cursor and restores the entry position:
     // indexed reads re-scan segment prefixes on every step.
-    let mut depth = ExpressionBoundaryDepth::default();
+    let mut depth = NestingDepth::default();
     while !input.token_stream.is_at_end() {
-        if depth.is_top_level() && stop_tokens.contains(&input.token_stream.current_tag()) {
-            break;
+        let tag = input.token_stream.current_tag();
+        if stop_tokens.contains(&tag) {
+            if depth.is_top_level() {
+                break;
+            }
+            // A bracket closer cannot close an inner parenthesis or brace.
+            // The owning literal's window ends here, not in the next statement.
+            if tag == TokenTag::TEMPLATE_CLOSE && !depth.in_bracket() {
+                return Err(token_lexical::unexpected_token_from_tag(
+                    DiagnosticToken::from_static_tag(tag),
+                    Some(input.token_stream.current_span()),
+                )
+                .into());
+            }
         }
-        depth.step_tag(input.token_stream.current_tag());
+        if tag == TokenTag::TEMPLATE_HEAD && input.token_stream.skip_current_bracket()? {
+            continue;
+        }
+        depth.step_tag(tag);
         // A malformed payload is surfaced by typed readers at the consuming parser boundary.
-        if input.token_stream.current_tag() == TokenTag::EOF {
+        if tag == TokenTag::EOF {
             break;
         }
         input.token_stream.advance();

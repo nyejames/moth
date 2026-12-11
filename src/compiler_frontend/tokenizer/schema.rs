@@ -472,7 +472,7 @@ token_schema! {
         "`{`",
         Static,
         0,
-        TOKEN_CLASS_DELIMITER | TOKEN_CLASS_OPERAND_START,
+        TOKEN_CLASS_DELIMITER,
         None
     ),
     (
@@ -1003,7 +1003,7 @@ token_schema! {
         "`[`",
         Static,
         0,
-        TOKEN_CLASS_DELIMITER,
+        TOKEN_CLASS_DELIMITER | TOKEN_CLASS_OPERAND_START,
         None
     ),
     (

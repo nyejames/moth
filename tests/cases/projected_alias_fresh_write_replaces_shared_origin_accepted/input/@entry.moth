@@ -8,12 +8,12 @@ identity {value [I32]  -> [I32]:
 }
 
 probe {  -> I32:
-    original = {1, 2}
-    slot ~= Pair(first = {0}, second = {0})
-    writer ~[I32] = {0}
+    original = [1, 2]
+    slot ~= Pair(first = [0], second = [0])
+    writer ~[I32] = [0]
     ~writer = slot.first
     ~writer = identity(original)
-    ~writer = {3}
+    ~writer = [3]
     return original.length()
 }
 

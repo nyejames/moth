@@ -3,6 +3,6 @@ capacity {  -> I32:
 }
 
 render {  -> String:
-    items [capacity() I32] = {}
+    items [capacity() I32] = []
     return ""
 }

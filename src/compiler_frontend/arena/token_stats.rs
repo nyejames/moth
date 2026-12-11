@@ -65,7 +65,10 @@ impl TokenStats {
         }
 
         match tag {
-            TokenTag::TEMPLATE_HEAD | TokenTag::TEMPLATE_CLOSE | TokenTag::START_TEMPLATE_BODY => {
+            TokenTag::TEMPLATE_HEAD | TokenTag::TEMPLATE_CLOSE => {
+                self.map_or_collection_delimiters += 1;
+            }
+            TokenTag::START_TEMPLATE_BODY => {
                 self.template_markers += 1;
             }
 
@@ -105,7 +108,7 @@ impl TokenStats {
                 self.mutable_markers += 1;
             }
 
-            TokenTag::OPEN_CURLY | TokenTag::CLOSE_CURLY | TokenTag::COMMA => {
+            TokenTag::COMMA => {
                 self.map_or_collection_delimiters += 1;
             }
 

@@ -7,9 +7,9 @@ prefix {s String  -> String:
 }
 
 maybe String? = cast 1
-labels [String] = { cast 'A', cast true }
-keyed [String = I32] = { cast 1 = 100 }
-valued [I32 = String] = { 2 = cast 30 }
+labels [String] = [ cast 'A', cast true ]
+keyed [String = I32] = [ cast 1 = 100 ]
+valued [I32 = String] = [ 2 = cast 30 ]
 cell = Cell(label = cast 40)
 step = prefix(cast 50)
 result String = if true then cast 60 else "none"

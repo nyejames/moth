@@ -17,7 +17,7 @@ fail_receiver type T {this Packet of T  -> String, T!:
     return! this.value
 }
 get_values type T {this Packet of T  -> [T]:
-    return {this.value}
+    return [this.value]
 }
 
 read_i32 {value I32  -> String:

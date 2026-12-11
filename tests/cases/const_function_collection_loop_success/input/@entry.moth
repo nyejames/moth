@@ -6,6 +6,6 @@ sum_values #{values [I32]  -> I32:
     return sum
 }
 
-result = sum_values({1, 2, 3})
+result = sum_values([1, 2, 3])
 
 io.line([: result=[result] ])

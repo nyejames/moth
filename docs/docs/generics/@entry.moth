@@ -21,8 +21,8 @@
 [$in description:["Declaration-site generics, type application and local inference in Moth."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Generics

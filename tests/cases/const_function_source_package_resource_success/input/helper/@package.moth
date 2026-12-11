@@ -8,7 +8,7 @@ $export
 make #{title String  -> Card:
     return Card(
         body = [: <div class="card">[title]</div> ],
-        styles = {[@styles/card.css]},
+        styles = [[:[@styles/card.css]]],
     )
 }
 

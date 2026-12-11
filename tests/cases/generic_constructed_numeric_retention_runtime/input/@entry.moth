@@ -43,10 +43,10 @@ outcome_text String = if origin is:
     Empty => then "missing"
 ;
 
-nested = Packet({4294967302, 2})
+nested = Packet([4294967302, 2])
 nested_text = read_packet_collection_u64(nested) catch then "failed"
 
-mapped = Packet({"max" = 18_446_744_073_709_551_615})
+mapped = Packet(["max" = 18_446_744_073_709_551_615])
 map_text = read_packet_map_u64(mapped) catch then "failed"
 
 nominal = Packet(Duo(4294967303, 9))

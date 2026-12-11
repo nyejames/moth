@@ -1721,7 +1721,7 @@ fn collection_loop_step_failure_follows_the_header_operand_evaluation() {
     // WHY: the source and step are evaluated before the zero check, so the first failure
     //      witness must be the source call, never the later `by step` guard.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "build {base I32  -> [I32]:\n    doubled = base + base\n    return {doubled}\n}\n\
+        "build {base I32  -> [I32]:\n    doubled = base + base\n    return [doubled]\n}\n\
          probe {base I32, step I64  -> I32:\n    loop build(base) by step |item|:\n    ;\n    return 0\n}\n",
     );
     let probe = function_body_by_name(&ast, &path_fork, &string_table, "probe");

@@ -245,6 +245,7 @@ fn print_retention(retention: &moth::benchmarking::FrontendBenchmarkRetention) {
         source_tokens_shape_capacity_bytes,
         source_tokens_span_bytes,
         source_tokens_span_capacity_bytes,
+        source_tokens_bracket_pair_bytes,
         source_tokens_numeric_store_bytes,
         source_tokens_numeric_store_capacity_bytes,
         source_tokens_path_store_bytes,

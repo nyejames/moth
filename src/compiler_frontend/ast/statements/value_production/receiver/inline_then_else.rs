@@ -49,7 +49,7 @@ use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_ex
 use crate::compiler_frontend::type_coercion::parse_context::{
     CastTargetContext, ExpectedType, cast_target_context_for_type_id,
 };
-use crate::compiler_frontend::utilities::token_scan::ExpressionBoundaryDepth;
+use crate::compiler_frontend::utilities::token_scan::NestingDepth;
 use crate::compiler_frontend::value_mode::ValueMode;
 
 /// True when every value of one inline branch completed at its parse position.
@@ -761,7 +761,7 @@ fn inline_else_follows_from_position(
 ) -> bool {
     loop {
         let scan_start = token_stream.position();
-        let mut depth = ExpressionBoundaryDepth::default();
+        let mut depth = NestingDepth::default();
         while !token_stream.is_at_end() {
             if depth.is_top_level() && stop_tokens.contains(&token_stream.current_tag()) {
                 break;

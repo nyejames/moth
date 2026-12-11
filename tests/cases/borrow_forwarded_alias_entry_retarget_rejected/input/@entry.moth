@@ -2,13 +2,13 @@ set {dest ~[I32], source ~[I32] :
     ~dest = source
 }
 f {dest ~[I32] :
-    root ~= {1}
+    root ~= [1]
     source ~= root
     set(~dest, ~source)
     first = dest.length()
     second = source.length()
     io.line([:[first + second]])
 }
-audit_origin ~= {0}
+audit_origin ~= [0]
 audit_link ~= audit_origin
 f(~audit_link)

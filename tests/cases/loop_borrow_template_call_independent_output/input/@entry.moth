@@ -10,7 +10,7 @@ render_listing {cards [String]  -> String:
     return [: [output]</section>]
 }
 
-cards = {"one", "two"}
+cards = ["one", "two"]
 rendered = render_listing(cards)
 
 ~[:loop_borrow_template_call_independent_output [rendered]]

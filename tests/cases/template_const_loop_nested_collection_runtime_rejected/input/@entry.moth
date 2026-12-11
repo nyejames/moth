@@ -1,5 +1,5 @@
 render {  -> String:
-    colors = {"red", "green"}
+    colors = ["red", "green"]
     value #= [loop 0 to 2 |outer|:
         [loop colors |color|:
             ([outer], [color])

@@ -19,8 +19,8 @@
 [$in description:["If statements, value-producing control flow, pattern matching and exhaustiveness in Moth."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Branching

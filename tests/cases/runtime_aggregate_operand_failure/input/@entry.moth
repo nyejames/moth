@@ -9,12 +9,12 @@ fail {trace ~I32  -> I32, Error!:
 }
 
 list_probe {trace ~I32  -> I32, Error!:
-    list = {stamp(~trace, 1), fail(~trace)!, stamp(~trace, 3)}
+    list = [stamp(~trace, 1), fail(~trace)!, stamp(~trace, 3)]
     return list.length()
 }
 
 map_probe {trace ~I32  -> I32, Error!:
-    map = {stamp(~trace, 1) = fail(~trace)!, stamp(~trace, 3) = stamp(~trace, 4)}
+    map = [stamp(~trace, 1) = fail(~trace)!, stamp(~trace, 3) = stamp(~trace, 4)]
     return map.length
 }
 

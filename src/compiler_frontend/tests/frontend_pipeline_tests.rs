@@ -1081,7 +1081,7 @@ fn aliased_root_insert_is_not_a_builder_message() {
     let mut schema = BuilderRootSlotSchema::default();
     schema.register("sidebar");
     let mut project = FrontendProject::new(
-        &[("src/@entry.moth", "part #= [$in sidebar: X]\n[part]\n")],
+        &[("src/@entry.moth", "part #= [$in sidebar: X]\n[:[part]]\n")],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
     )
@@ -1220,7 +1220,7 @@ fn frontend_diagnostics_preserve_source_spans() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "data ~= [\"shared data\"]\nref1 ~= data\nref2 ~= data\nresult = [ref1, ref2]\n",
+            "data ~= [:[\"shared data\"]]\nref1 ~= data\nref2 ~= data\nresult String = [:[ref1][ ref2]]\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -4230,7 +4230,7 @@ fn implicit_failure_static_invalid_arithmetic_is_not_made_valid_by_catch_or_erro
 fn implicit_failure_assertion_message_rejects_inferred_call_even_when_inactive() {
     for condition in ["ready", "true"] {
         let mut project = failure_project(&format!(
-            "message {{left I32, right I32  -> String:\n    value = left * right\n    return [value]\n}}\n\
+            "message {{left I32, right I32  -> String:\n    value = left * right\n    return [:[value]]\n}}\n\
              validate {{left I32, right I32, ready Bool :\n\
                  assert({condition}, message(left, right))\n}}\n"
         ));
@@ -4249,7 +4249,7 @@ fn implicit_failure_assertion_message_rejects_inferred_call_in_unreachable_code(
     for (shape, source) in [
         (
             "unconditional return",
-            "message {left I32, right I32  -> String:\n    value = left * right\n    return [value]\n}\n\
+            "message {left I32, right I32  -> String:\n    value = left * right\n    return [:[value]]\n}\n\
              validate {left I32, right I32 :\n\
                  return\n\
                  assert(true, message(left, right))\n\
@@ -4257,7 +4257,7 @@ fn implicit_failure_assertion_message_rejects_inferred_call_in_unreachable_code(
         ),
         (
             "folded-false loop body",
-            "message {left I32, right I32  -> String:\n    value = left * right\n    return [value]\n}\n\
+            "message {left I32, right I32  -> String:\n    value = left * right\n    return [:[value]]\n}\n\
              validate {left I32, right I32 :\n\
                  loop false:\n\
                      assert(true, message(left, right))\n\
@@ -4282,8 +4282,8 @@ fn implicit_failure_assertion_message_rejects_inferred_call_in_unreachable_code(
 
 #[test]
 fn inactive_assertion_message_obligations_report_the_first_authored_message() {
-    let source = "message_a {left I32, right I32  -> String:\n    value = left * right\n    return [value]\n}\n\
-                  message_b {left I32, right I32  -> String:\n    value = left * right\n    return [value]\n}\n\
+    let source = "message_a {left I32, right I32  -> String:\n    value = left * right\n    return [:[value]]\n}\n\
+                  message_b {left I32, right I32  -> String:\n    value = left * right\n    return [:[value]]\n}\n\
                   validate {left I32, right I32, ready Bool :\n\
                       return\n\
                       if ready:\n\
@@ -4350,7 +4350,7 @@ fn implicit_failure_assertion_message_rejects_template_range_runtime_step() {
 fn implicit_failure_dormant_generic_assertion_message_rejects_private_failure() {
     for error_slot in ["", " -> Error!"] {
         let mut project = failure_api_project(&format!(
-            "message {{left I32, right I32  -> String:\n    value = left * right\n    return [value]\n}}\n\
+            "message {{left I32, right I32  -> String:\n    value = left * right\n    return [:[value]]\n}}\n\
              $export\nvalidate type T {{marker T, left I32, right I32, ready Bool {error_slot}:\n\
                  assert(ready, message(left, right))\n}}\n"
         ));
@@ -4367,7 +4367,7 @@ fn implicit_failure_dormant_generic_assertion_message_rejects_private_failure() 
 #[test]
 fn implicit_failure_prepared_recovery_lowers_catch_with_outward_assertion() {
     let mut project = failure_project(
-        "message {left I32, right I32  -> String:\n    value = left * right\n    return [value]\n}\n\
+        "message {left I32, right I32  -> String:\n    value = left * right\n    return [:[value]]\n}\n\
          validate {left I32, right I32, ready Bool :\n\
              text = message(left, right) catch then \"fallback\"\n    assert(ready, text)\n}\n",
     );
@@ -4388,7 +4388,7 @@ fn implicit_failure_prepared_recovery_lowers_catch_with_outward_assertion() {
 #[test]
 fn implicit_failure_infallible_message_keeps_ordinary_assertion() {
     let mut project = failure_project(
-        "message {value I32  -> String:\n    return [value]\n}\n\
+        "message {value I32  -> String:\n    return [:[value]]\n}\n\
          validate {value I32, ready Bool :\n    assert(ready, message(value))\n}\n",
     );
     let hir = project
@@ -4912,13 +4912,13 @@ fn implicit_failure_dormant_custom_error_generic_receiver_uses_closed_trait_requ
 
 #[test]
 fn implicit_failure_typed_map_catch_resolves_infallible_private_arguments_in_both_orders() {
-    let helper = "key {value String  -> String:\n    return [value]\n}\n";
+    let helper = "key {value String  -> String:\n    return [:[value]]\n}\n";
     let caller = "recover {value String  -> I32:\n\
-                      set_values ~= {\"key\" = 1}\n\
+                      set_values ~= [\"key\" = 1]\n\
                       ~set_values.set(key(value), 2) catch:\n    ;\n\
-                      get_values = {\"key\" = 1}\n\
+                      get_values = [\"key\" = 1]\n\
                       found = get_values.get(key(value)) catch then 0\n\
-                      remove_values ~= {\"key\" = 1}\n\
+                      remove_values ~= [\"key\" = 1]\n\
                       removed = ~remove_values.remove(key(value)) catch then 0\n\
                       return removed\n}\n";
     for helper_first in [true, false] {
@@ -4939,7 +4939,7 @@ fn implicit_failure_typed_map_catch_recovers_failing_private_argument() {
     let mut project = failure_project(
         "key {value I32  -> I32:\n    return value * 2\n}\n\
          recover {value I32  -> I32:\n\
-             values = {0 = 1}\n    return values.get(key(value)) catch then 0\n}\n",
+             values = [0 = 1]\n    return values.get(key(value)) catch then 0\n}\n",
     );
     let ast = project.ast();
     assert_catch_lowering_succeeds(&mut project, ast);
@@ -5666,14 +5666,14 @@ fn implicit_failure_builtin_catch_lowers_numeric_get_and_set_arguments() {
     for (source, statement_index, has_success) in [
         (
             "recover {left I32, right I32  -> I32:\n\
-                 items [I32] = {9}\n\
+                 items [I32] = [9]\n\
                  value = items.get(left * right) catch then 0\n    return value\n}\n",
             1,
             true,
         ),
         (
             "recover {left I32, right I32 :\n\
-                 items ~[I32] = {9}\n\
+                 items ~[I32] = [9]\n\
                  ~items.set(0, left * right) catch:\n        io.line(\"fallback\")\n    ;\n}\n",
             1,
             false,
@@ -5717,7 +5717,7 @@ fn implicit_failure_zero_success_receiver_and_builtin_catches_keep_typed_error_c
         ),
         (
             "recover {value I32 :\n\
-                 items ~[I32] = {0}\n\
+                 items ~[I32] = [0]\n\
                  ~items.set(0, value) catch:\n        io.line(\"fallback\")\n    ;\n}\n",
             1,
         ),
@@ -6124,7 +6124,7 @@ fn composite_argument_accepts_nested_required_const_calls() {
             "src/@entry.moth",
             "inner #{  -> I32:\n    return 1\n}\n\
              outer #{values [I32]  -> I32:\n    return 1\n}\n\
-             compute {  -> I32:\n    return outer({inner()})\n}\n",
+             compute {  -> I32:\n    return outer([inner()])\n}\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -6148,7 +6148,7 @@ fn composite_argument_accepts_nested_const_calls_inside_arithmetic() {
             "src/@entry.moth",
             "inner #{  -> I32:\n    return 1\n}\n\
              outer #{values [I32]  -> I32:\n    return 1\n}\n\
-             compute {  -> I32:\n    return outer({inner() + 1})\n}\n",
+             compute {  -> I32:\n    return outer([inner() + 1])\n}\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),

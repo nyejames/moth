@@ -5,7 +5,7 @@ read_scores {scores [U64 = U64]  -> I32:
 }
 
 render_duplicate_late_u64_key {  -> I32:
-    scores = {18_446_744_073_709_551_615 = 9, 18_446_744_073_709_551_615 = 7}
+    scores = [18_446_744_073_709_551_615 = 9, 18_446_744_073_709_551_615 = 7]
     return read_scores(scores)
 }
 

@@ -1029,19 +1029,19 @@ fn projected_load_through_an_alias_keeps_the_old_allocation() {
         r#"
 Pair = | first [I32], second [I32] |
 probe {  -> I32:
-pair ~= Pair(first = {1}, second = {2})
+pair ~= Pair(first = [1], second = [2])
 view = pair
 old = view.first
-~pair = Pair(first = {3, 4}, second = {5})
+~pair = Pair(first = [3, 4], second = [5])
 return old.length()
 }
 "#,
         r#"
 Pair = | first [I32], second [I32] |
 probe {  -> I32:
-pair ~= Pair(first = {1}, second = {2})
+pair ~= Pair(first = [1], second = [2])
 old = pair.first
-~pair = Pair(first = {3, 4}, second = {5})
+~pair = Pair(first = [3, 4], second = [5])
 return old.length()
 }
 "#,
@@ -1065,9 +1065,9 @@ fn projected_writer_can_outlive_a_directly_constructed_holder() {
         let source = format!(
             "Pair = |first [I32], second [I32]|\n\
              probe {{  -> I32:\n\
-             holder ~= Pair({{1}}, {{0}})\n\
+             holder ~= Pair([1], [0])\n\
              writer ~= holder.first\n\
-             ~holder = Pair({{2, 3}}, {{4}})\n\
+             ~holder = Pair([2, 3], [4])\n\
              {first}\n\
              {second}\n\
              return new_count + old_count\n\
@@ -1093,10 +1093,10 @@ same_pair {value Pair  -> Pair:
 return value
 }
 probe {  -> I32:
-original ~= Pair(first = {1}, second = {0})
+original ~= Pair(first = [1], second = [0])
 holder ~= same_pair(original)
 writer ~= holder.first
-~holder = Pair(first = {2}, second = {3})
+~holder = Pair(first = [2], second = [3])
 read_after = holder.first.length()
 return read_after + writer.length()
 }
@@ -1114,10 +1114,10 @@ same_pair {value Pair  -> Pair:\n\
 return value\n\
 }\n\
 probe {  -> I32:\n\
-original ~= Pair({1}, {0})\n\
+original ~= Pair([1], [0])\n\
 holder ~= same_pair(original)\n\
 writer ~= holder.first\n\
-~holder = Pair({2}, {3})\n\
+~holder = Pair([2], [3])\n\
 return writer.length()\n\
 }";
     check_source(source).expect("reading through the writer does not access the rebound holder");
@@ -1224,10 +1224,10 @@ return slot
 fn alias_without_recorded_cells_checks_provenance_on_update() {
     let source = r#"
 probe { :
-source ~= {1, 2}
-target ~[I32] = {0}
+source ~= [1, 2]
+target ~[I32] = [0]
 observer = source
-~target = {4}
+~target = [4]
 after = observer.length()
 }
 "#;
@@ -1321,9 +1321,9 @@ after = observer.length()
 fn fresh_alias_write_records_referent_storage_for_later_aliases() {
     let source = r#"
 probe {  -> I32:
-slot ~= {0}
+slot ~= [0]
 writer ~= slot
-~writer = {1}
+~writer = [1]
 view = writer
 ~writer.push(2)
 return view.length()
@@ -1372,15 +1372,15 @@ identity {value [I32]  -> [I32]:
     return value
 }
 probe {  -> I32:
-    slot ~= {1, 2}
+    slot ~= [1, 2]
     writer ~= slot
-    view ~= {9}
+    view ~= [9]
     size ~= 0
     flag ~= true
     loop flag:
         ~writer.push(3)
         ~size = view.length()
-        ~writer = {4}
+        ~writer = [4]
         ~view = identity(writer)
         ~flag = false
     ;
@@ -1405,16 +1405,16 @@ identity {value [I32]  -> [I32]:
     return value
 }
 probe {flag Bool  -> I32:
-    original ~= {1}
-    slot ~= {0}
-    writer ~= {0}
+    original ~= [1]
+    slot ~= [0]
+    writer ~= [0]
     if flag:
         ~writer = slot
         ~writer = identity(original)
     else
         ~slot = identity(original)
     ;
-    ~writer = {3}
+    ~writer = [3]
     observed = identity(slot)
     ~original.push(4)
     return observed.length()
@@ -1438,9 +1438,9 @@ identity {value [I32]  -> [I32]:
     return value
 }
 probe {  -> I32:
-    slot ~= {0}
+    slot ~= [0]
     writer ~= slot
-    ~writer = {1}
+    ~writer = [1]
     view = identity(writer)
     size = view.length()
     ~writer.push(2)
@@ -1461,9 +1461,9 @@ identity {value [I32]  -> [I32]:
     return value
 }
 probe {  -> I32:
-    slot ~= {0}
+    slot ~= [0]
     writer ~= slot
-    ~writer = {1}
+    ~writer = [1]
     view = identity(writer)
     size = view.length()
     snapshot = slot
@@ -1490,11 +1490,11 @@ same_pair {value Pair  -> Pair:
 }
 
 probe {  -> I32:
-    original ~= Pair({1}, {0})
+    original ~= Pair([1], [0])
     holder ~= same_pair(original)
     writer ~= holder.first
     view = writer
-    ~writer = {2, 3}
+    ~writer = [2, 3]
     return view.length()
 }
 "#;
@@ -1520,12 +1520,12 @@ return value
 }
 
 probe {  -> I32:
-original = {1, 2}
-slot ~= Pair(first = {0}, second = {0})
-writer ~[I32] = {0}
+original = [1, 2]
+slot ~= Pair(first = [0], second = [0])
+writer ~[I32] = [0]
 ~writer = slot.first
 ~writer = identity(original)
-~writer = {3}
+~writer = [3]
 return original.length()
 }
 "#;
@@ -1545,17 +1545,17 @@ return value
 }
 
 probe {flag Bool  -> I32:
-original ~= {1, 2}
-slot ~= {0}
+original ~= [1, 2]
+slot ~= [0]
 ~slot = identity(original)
-spare ~= {5}
-writer ~[I32] = {0}
+spare ~= [5]
+writer ~[I32] = [0]
 if flag:
     ~writer = slot
 else
     ~writer = spare
 ;
-~writer = {3}
+~writer = [3]
 observed = identity(slot)
 ~original.push(4)
 return observed.length()
@@ -1743,21 +1743,21 @@ fn shared_scalar_observation_overlaps_the_same_field_or_its_aggregate() {
 #[test]
 fn named_heap_sibling_writes_check_shared_children_across_holder_alternatives() {
     for (setup, overlaps) in [
-        ("pair ~= Pair(items, {2})", false),
+        ("pair ~= Pair(items, [2])", false),
         ("pair ~= Pair(items, items)", true),
         (
-            "pair ~= Pair({1}, {2})\nif flag:\n~pair = Pair(items, {5})\n;",
+            "pair ~= Pair([1], [2])\nif flag:\n~pair = Pair(items, [5])\n;",
             false,
         ),
         (
-            "pair ~= Pair({1}, {2})\nif flag:\n~pair = Pair(items, items)\n;",
+            "pair ~= Pair([1], [2])\nif flag:\n~pair = Pair(items, items)\n;",
             true,
         ),
     ] {
         let source = format!(
             "Pair = |left [I32], right [I32]|\n\
              probe {{flag Bool  -> I32:\n\
-             items ~= {{3, 4}}\n\
+             items ~= [3, 4]\n\
              {setup}\n\
              observed = pair.left\n\
              ~pair.right.push(7)\n\
@@ -1862,7 +1862,7 @@ fn nested_mutable_call_reports_a_retained_reference() {
 Box = |values [I32]|\n\
 Pair = |left Box, right Box|\n\
 probe { :\n\
-child = Box({2})\n\
+child = Box([2])\n\
 pair ~= Pair(child, child)\n\
 ~pair.right.values.push(3)\n\
 }";
@@ -1960,20 +1960,20 @@ fn projected_cell_fixture(pair: &str, observe: &str, write: &str, read: &str) ->
 #[test]
 fn duplicate_collection_children_remain_aliased_after_removal() {
     for (binding, removed, surviving) in [
-        ("entries ~= {child, child}", "0", "0"),
+        ("entries ~= [child, child]", "0", "0"),
         (
-            r#"entries ~[String = [I32]] = {"first" = child, "second" = child}"#,
+            r#"entries ~[String = [I32]] = ["first" = child, "second" = child]"#,
             r#""first""#,
             r#""second""#,
         ),
     ] {
         let source = format!(
             "probe {{  -> I32:\n\
-                child ~= {{1}}\n\
+                child ~= [1]\n\
                 {binding}\n\
-                detached ~= ~entries.remove({removed}) catch then {{0}}\n\
+                detached ~= ~entries.remove({removed}) catch then [0]\n\
                 ~detached.push(2)\n\
-                remaining = entries.get({surviving}) catch then {{0}}\n\
+                remaining = entries.get({surviving}) catch then [0]\n\
                 return remaining.length()\n\
             }}"
         );
@@ -2002,7 +2002,7 @@ fn scalar_lookup_survives_write_through_until_exact_replacement() {
     let fixture = |replacement| {
         format!(
             r#"
-scores ~[String = I32] = {{"k" = 7}}
+scores ~[String = I32] = ["k" = 7]
 slot ~= 0
 writer ~= slot
 score = scores.get("k")!
@@ -2028,7 +2028,7 @@ fn lookup_observations_distinguish_direct_and_conditional_overwrite() {
         format!(
             r#"
 probe {{flag Bool  -> I32, Error!:
-    scores ~[String = I32] = {{"k" = 7}}
+    scores ~[String = I32] = ["k" = 7]
     score ~= scores.get("k")!
     ~scores.clear()
     {replacement}
@@ -2052,10 +2052,10 @@ fn construction_retains_lookup_on_the_selected_field_only() {
             r#"
 Bucket = |scores [String = [I32]]|
 Saved = |item [I32], count I32|
-bucket ~= Bucket({{"k" = {{1, 2}}}})
+bucket ~= Bucket(["k" = [1, 2]])
 score ~= bucket.scores.get("k")!
 saved ~= Saved(score, 3)
-~score = {{0}}
+~score = [0]
 {replacement}
 first = saved.item
 second = saved.item
@@ -2071,7 +2071,7 @@ second = saved.item
     check_place_access_source(&fixture("", "saved.count"))
         .expect("the sibling scalar field is independent");
     check_place_access_source(&fixture(
-        "~saved.item = {0}",
+        "~saved.item = [0]",
         "first.length() + second.length()",
     ))
     .expect("an exact field replacement kills the retained lookup");
@@ -2091,12 +2091,12 @@ inspect {{items [I32]?, count I32  -> I32:
 }}
 
 replace {{holder ~Holder  -> I32:
-    ~holder.items = {{9, 9, 9}}
+    ~holder.items = [9, 9, 9]
     return 0
 }}
 
 probe {{  -> I32:
-    holder ~= Holder({{1}})
+    holder ~= Holder([1])
     maybe [I32]? = {payload}
     first = replace(~holder)
     return inspect(maybe, first)

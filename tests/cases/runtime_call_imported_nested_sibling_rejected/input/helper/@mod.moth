@@ -6,6 +6,6 @@ Box = |inner Inner|
 
 $export
 pair {  -> Box, Box:
-    shared = {1}
+    shared = [1]
     return Box(Inner(shared)), Box(Inner(shared))
 }

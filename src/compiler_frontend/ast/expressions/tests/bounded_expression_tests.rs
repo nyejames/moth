@@ -283,21 +283,21 @@ fn bounded_expression_nested_parentheses() {
 }
 
 #[test]
-fn bounded_expression_nested_curly_braces() {
+fn bounded_expression_nested_brackets() {
     let mut string_table = StringTable::new();
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let mut path_fork = PathInternerFork::empty();
     let (_scope, context) = test_scope(&mut string_table, &mut path_fork);
 
-    // A collection literal `{2, 3}` followed by a comma.
+    // A collection literal `[2, 3]` followed by a comma.
     // The comma inside the collection must not terminate the bounded expression.
     let mut builder = TestSourceTokensBuilder::new(SourceId::COMPILATION_ROOT);
-    static_token(&mut builder, TokenTag::OPEN_CURLY);
+    static_token(&mut builder, TokenTag::TEMPLATE_HEAD);
     numeric_token(&mut builder, "2", &mut string_table);
     static_token(&mut builder, TokenTag::COMMA);
     numeric_token(&mut builder, "3", &mut string_table);
-    static_token(&mut builder, TokenTag::CLOSE_CURLY);
+    static_token(&mut builder, TokenTag::TEMPLATE_CLOSE);
     static_token(&mut builder, TokenTag::COMMA);
     static_token(&mut builder, TokenTag::EOF);
     let owner = finish_tokens(builder);
@@ -319,7 +319,7 @@ fn bounded_expression_nested_curly_braces() {
         &mut string_table,
         &mut path_fork,
     )
-    .expect("nested curly braces should parse");
+    .expect("nested brackets should parse");
 
     // A collection literal stays a `Collection` operation over its element expressions at the
     // runtime boundary; composite constant folding belongs to the constant content boundary.

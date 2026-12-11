@@ -8,7 +8,7 @@ set_two {value ~I32 :
 }
 
 probe {  -> I32:
-    rows [I32] = {9}
+    rows [I32] = [9]
     x ~= rows.get(0) catch:
         then 0
     ;

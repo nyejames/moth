@@ -32,7 +32,7 @@ swap_read #{value I32  -> I32:
 }
 
 handler_block #{index I32  -> I32:
-    values = {1, 2}
+    values = [1, 2]
     found = values.get(index) catch:
         result = if index > 5:
             return -100
@@ -45,7 +45,7 @@ handler_block #{index I32  -> I32:
 }
 
 caught #{index I32  -> I32:
-    values = {1, 2}
+    values = [1, 2]
     left, right = pair(values.get(index)) catch:
         then 40, 50
     ;
@@ -53,7 +53,7 @@ caught #{index I32  -> I32:
 }
 
 nested #{index I32  -> I32:
-    values = {1, 2}
+    values = [1, 2]
     found = values.get(index) catch:
         left, right = pair(values.get(index + 1)) catch:
             then 70, 80
@@ -79,7 +79,7 @@ composite #{value I32  -> I32:
 
 -- A callee's own catch recovery stays inside the callee: the caller sees its returned value.
 recover_inner #{index I32  -> I32:
-    values = {1, 2}
+    values = [1, 2]
     found = values.get(index) + 1 catch:
         then 50
     ;
@@ -97,7 +97,7 @@ across_single #{index I32  -> I32:
 
 -- A recovery inside a handler body belongs to that handler statement, not to the next one.
 handler_statement #{index I32  -> I32:
-    values = {1, 2}
+    values = [1, 2]
     found = values.get(index) catch:
         inner = values.get(index + 5) + 1 catch:
             then 5
@@ -113,7 +113,7 @@ discard #{value I32  -> I32:
 }
 
 loop_transfer #{limit I32  -> I32:
-    values = {7}
+    values = [7]
     total ~= 0
     loop 0 to limit |index|:
         ~total = total + values.get(index) catch:
@@ -128,8 +128,8 @@ loop_transfer #{limit I32  -> I32:
 }
 
 empty_recovery #{index I32  -> I32:
-    values ~= {3}
-    indices = {0}
+    values ~= [3]
+    indices = [0]
     did_recover ~= 0
     ~values.set(indices.get(index), 9) catch:
         ~did_recover = 1

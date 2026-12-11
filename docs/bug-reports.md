@@ -6,6 +6,11 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Unmatched value bracket reports an internal compiler error
+
+- Found in the V1 value-bracket audit. Both the base and V1 report an internal compiler error for `v = ]` instead of diagnosing the unmatched `]`.
+- Investigate the transition from declaration-initializer capture to the expression parser when the first value token is an unmatched closer.
+
 ### An unclosed group inside a nested bracket head labels the outer opener
 
 - Found: syntax Phase 4 bracket-head colon ownership audit (V0), confirmed by probe and reproduced on the base without any nested colon. In `[f([g(1], 2):outer]` the end-of-file unclosed-delimiter diagnostic labels the outer `(` after `f` rather than the inner `(` after `g`.

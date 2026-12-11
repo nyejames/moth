@@ -331,7 +331,7 @@ observe_effect {pair ~Pair, value I32  -> I32:
         writeln!(
             source,
             r#"{observer} {{  -> PrefixView:
-    markers = {{11}}
+    markers = [11]
     mark = markers.get(0) catch:
         return PrefixView(Box(0), Box(0))
     ;
@@ -622,7 +622,7 @@ probe {  -> I32:
         writeln!(
             relay,
             r#"{name} {{  -> ReceiptView:
-    items = {{Box(5)}}
+    items = [Box(5)]
     prior = items.get(0) catch:
         return ReceiptView(Box(0), Box(0), FlagBox(false), FlagBox(false), Box(0))
     ;
@@ -970,17 +970,17 @@ save_prior {pair ~Pair  -> Box, Box, Box:
     return first, pair.left.f, pair.right.f
 }
 probe_stores {  -> StoreView:
-    left ~= Holder(Box(1), {1})
-    right ~= Holder(Box(2), {2})
+    left ~= Holder(Box(1), [1])
+    right ~= Holder(Box(2), [2])
     pair ~= Pair(left, right)
     winner = stores(~pair)
     return StoreView(pair.left.f, pair.right.f, winner)
 }
 probe {  -> I32:
-    priya ~= Holder(Box(1), {1})
-    rob ~= Holder(Box(2), {2})
+    priya ~= Holder(Box(1), [1])
+    rob ~= Holder(Box(2), [2])
     pair ~= Pair(priya, rob)
-    incoming ~= {3}
+    incoming ~= [3]
     winner = loans(~pair, incoming)
     held = pair.right.items
     ~incoming.push(4)
@@ -1188,9 +1188,9 @@ bottom {pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]  -> !:
 }
 probe {  -> I32:
     pair ~= Pair(Holder(Box(1)), Holder(Box(2)))
-    saved ~= Saved({1})
-    map ~= {"present" = 9}
-    result = failed(~pair, ~saved, {2}, ~map) catch then 0
+    saved ~= Saved([1])
+    map ~= ["present" = 9]
+    result = failed(~pair, ~saved, [2], ~map) catch then 0
     return result + pair.left.f.tag + map.length
 }
 "#,

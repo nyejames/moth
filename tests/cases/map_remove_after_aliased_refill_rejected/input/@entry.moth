@@ -2,14 +2,14 @@ Pair = |flags [Bool]|
 Two = |left [String = Pair], right [String = Pair]|
 probe {two ~Two  -> String, Error!:
     ~two.left.clear()
-    ~two.right.set("k", Pair({true}))!
+    ~two.right.set("k", Pair([true]))!
     item = ~two.left.remove("k")!
-    guard ~= {1}
+    guard ~= [1]
     keep = guard.get(0) catch then 0
     ~guard.push(2)
     return [:removed [keep] [guard.length()]]
 }
-shared ~[String = Pair] = {}
+shared ~[String = Pair] = [=]
 two ~= Two(shared, shared)
 answer = probe(~two) catch then "caught"
 ~[:[answer]]

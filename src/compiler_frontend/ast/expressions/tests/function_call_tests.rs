@@ -473,7 +473,7 @@ fn anonymous_const_record_arguments_reuse_expression_const_classification() {
 #[test]
 fn anonymous_const_record_arguments_reject_non_constant_values() {
     let error = parse_args_with_syntax(
-        "record(value = {1 = 2})",
+        "record(value = [1 = 2])",
         super::CallArgumentSyntax::AnonymousConstRecord,
     )
     .expect_err("const-required arguments must reject map literals");
@@ -682,7 +682,7 @@ fn whole_numeric_call_arguments_use_f64_parameter_destinations() {
 fn generic_call_diagnostic_retains_exact_multibyte_callee_span() {
     let function_name = "f".repeat(1024);
     let source = format!(
-        "{function_name} type T {{  -> [T]:\n    return {{}}\n}}\n\nprefix = \"é\"\nvalue = {function_name}()\n"
+        "{function_name} type T {{  -> [T]:\n    return []\n}}\n\nprefix = \"é\"\nvalue = {function_name}()\n"
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let call_start = source
@@ -1029,8 +1029,8 @@ value = add(1, 2, 3, 4)
 #[test]
 fn extra_positional_argument_count_skips_nested_commas_and_stops_at_named_arguments() {
     let cases = [
-        ("add(1, 2, add(3, 4), {5, 6})", 4),
-        ("add(1, 2, [: one, two], \"x, y\", {1, 2})", 5),
+        ("add(1, 2, add(3, 4), [5, 6])", 4),
+        ("add(1, 2, [: one, two], \"x, y\", [1, 2])", 5),
         ("add(1, 2, 3, right = 4)", 3),
     ];
     for (call, expected_count) in cases {

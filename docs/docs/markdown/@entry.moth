@@ -19,8 +19,8 @@
 [$in description:["Plain Markdown content dependencies for HTML projects."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Plain Markdown

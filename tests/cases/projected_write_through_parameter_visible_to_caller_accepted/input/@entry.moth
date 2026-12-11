@@ -11,7 +11,7 @@ identity {value Pair  -> Pair:
 mutate {parameter ~Pair :
     holder ~= identity(parameter)
     writer ~= holder.first
-    ~writer = {2, 3}
+    ~writer = [2, 3]
 }
 
 wrap {value ~Pair :
@@ -19,10 +19,10 @@ wrap {value ~Pair :
 }
 
 caller { :
-    p ~= Pair(first = {1}, second = {0})
+    p ~= Pair(first = [1], second = [0])
     mutate(~p)
     io.line([:direct=[p.first.length()]])
-    q ~= Pair(first = {1}, second = {0})
+    q ~= Pair(first = [1], second = [0])
     wrap(~q)
     io.line([:wrapped=[q.first.length()]])
 }

@@ -5,7 +5,7 @@ fetch {a ~Box, b ~Box  -> I32:
 forward type T {a ~Box, b ~Box, tag T  -> I32:
     return fetch(~a, ~b)
 }
-x ~= {1}
+x ~= [1]
 r = x
 a ~= Box(r)
 b ~= Box(r)

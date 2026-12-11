@@ -23,7 +23,7 @@ make_meter {seed I32  -> Meter:
 }
 
 make_items {count U64  -> [I32]:
-    return {1, 2, 3}
+    return [1, 2, 3]
 }
 
 count = 1

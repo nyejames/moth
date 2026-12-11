@@ -10,7 +10,7 @@ panel = [:
 
 show = true
 label = "runtime"
-empty_producer_calls ~[I32] = {}
+empty_producer_calls ~[I32] = []
 
 empty_producer {calls ~[I32]  -> String:
     ~calls.push(1)

@@ -81,8 +81,8 @@ peek {target ~[String = I32], boxed Wrap of I32  -> I32:
     return boxed.value
 }
 probe {  -> I32, Error!:
-    scores ~= {"k" = 1}
-    other = {"k" = 1}
+    scores ~= ["k" = 1]
+    other = ["k" = 1]
     return peek(~scores, wrap(scores.get("k")!))
 }
 "#,
@@ -96,8 +96,8 @@ change {scores ~[String = I32]  -> I32:
     return 0
 }
 probe {flag Bool  -> I32, Error!:
-    bucket ~= Bucket({"k" = 1})
-    other = {"k" = 1}
+    bucket ~= Bucket(["k" = 1])
+    other = ["k" = 1]
     score = bucket.scores.get("k")!
     first, second = if flag:
         then score, change(~bucket.scores)
@@ -152,7 +152,7 @@ probe {  -> I32:\n\
 #[test]
 fn scalar_map_lookup_stability_ends_at_last_use() {
     let lookup = "\
-scores ~[String = I32] = {\"Priya\" = 10}
+scores ~[String = I32] = [\"Priya\" = 10]
 score = scores.get(\"Priya\") catch:
     then 0
 ;
@@ -175,7 +175,7 @@ fn scalar_map_lookup_stability_survives_a_call_write_through() {
 replace {slot ~I32 :
     ~slot = 9
 }
-scores ~[String = I32] = {\"k\" = 1}
+scores ~[String = I32] = [\"k\" = 1]
 score ~= scores.get(\"k\")!
 replace(~score)
 ~scores.clear()
@@ -194,7 +194,7 @@ Saved = |item I32|
 replace {saved ~Saved :
     ~saved.item = 0
 }
-scores ~[String = I32] = {\"k\" = 1}
+scores ~[String = I32] = [\"k\" = 1]
 value = scores.get(\"k\")!
 saved ~= Saved(value)
 replace(~saved)
@@ -209,11 +209,11 @@ replace(~saved)
 fn nested_lookup_stability_ends_at_last_use() {
     let lookup = "\
 Bucket = |rows [[I32]]|
-bucket ~= Bucket({{1, 2}})
+bucket ~= Bucket([[1, 2]])
 row = bucket.rows.get(0)!
 item = row.get(0)!
 ";
-    let edit = "~bucket.rows.push({3})\n";
+    let edit = "~bucket.rows.push([3])\n";
     let observation = "observed = item + 0\n";
     let result = "~[:[observed]]\n";
     check_source(&format!("{lookup}{observation}{edit}{result}"))
@@ -234,7 +234,7 @@ fn retained_rhs_before_whole_binding_replacement() {
         let source = format!(
             "Holder = |items [I32]|\n\
              probe {{  -> I32:\n\
-                 shared ~= {{1}}\n\
+                 shared ~= [1]\n\
                  holder ~= Holder(shared)\n\
                  {alias}\n\
                  {replacement}\n\
@@ -255,7 +255,7 @@ fn retained_rhs_rebases_a_lazy_child_of_the_retired_slot() {
     let prefix = "\
 Holder = |items [I32]|\n\
 probe {  -> I32:\n\
-    holder ~= Holder({1})\n\
+    holder ~= Holder([1])\n\
     observer = Holder(holder.items)\n";
     let suffix = "\
     ~holder.items.push(2)\n\
@@ -266,7 +266,7 @@ probe {  -> I32:\n\
         "holder.items.push",
         InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
     );
-    check_source(&format!("{prefix}~holder = Holder({{3}})\n{suffix}"))
+    check_source(&format!("{prefix}~holder = Holder([3])\n{suffix}"))
         .expect("a replacement with a new child does not share the retired child");
 }
 
@@ -276,7 +276,7 @@ fn retained_rhs_before_projected_cell_replacement() {
 Holder = |items [I32]|\n\
 Outer = |holder Holder|\n\
 probe {  -> I32:\n\
-    shared ~= {1}\n\
+    shared ~= [1]\n\
     outer ~= Outer(Holder(shared))\n\
     writer ~= outer.holder\n\
     ~writer = Holder(writer.items)\n\
@@ -309,7 +309,7 @@ probe {input [I32]  -> I32:\n\
         "holder.items.push",
         InvalidMutableAccessReason::ImmutablePlace,
     );
-    check_source(&format!("{prefix}~holder.items = {{3}}\n{suffix}"))
+    check_source(&format!("{prefix}~holder.items = [3]\n{suffix}"))
         .expect("replacing the writable wrapper's field does not mutate its old referent");
 }
 
@@ -318,9 +318,9 @@ fn retained_rhs_keeps_a_retired_writable_allocation_writable() {
     let source = "\
 Holder = |items [I32]|\n\
 probe {  -> I32:\n\
-    shared ~= {1}\n\
+    shared ~= [1]\n\
     holder ~= Holder(shared)\n\
-    ~shared = {2}\n\
+    ~shared = [2]\n\
     ~holder.items.push(3)\n\
     return holder.items.length()\n\
 }";
@@ -400,10 +400,10 @@ identity {value [I32]  -> [I32]:
     return value
 }
 probe {flag Bool, input [I32]  -> I32:
-    raw ~= {true}
+    raw ~= [true]
     unrelated ~= Box(raw)
-    a ~= {1}
-    b ~= {2}
+    a ~= [1]
+    b ~= [2]
     if flag:
         ~a = b
     else
@@ -413,7 +413,7 @@ probe {flag Bool, input [I32]  -> I32:
     ~unrelated.items.push(false)
     return unrelated.items.length()
 }
-~[:[probe(true, {3})]]
+~[:[probe(true, [3])]]
 ";
     check_source(source).expect("a partial slot write cannot reach the unrelated field");
 }
@@ -422,9 +422,9 @@ const DISJOINT_SELECT: &str = "\
 Pair = |left [I32], right [I32]|\n\
 select {flag Bool, a [I32], b [I32]  -> Pair:\n\
     if flag:\n\
-        return Pair(a, {2})\n\
+        return Pair(a, [2])\n\
     ;\n\
-    return Pair({3}, b)\n\
+    return Pair([3], b)\n\
 }\n";
 
 #[test]
@@ -433,9 +433,9 @@ fn a_repeated_call_does_not_export_same_iteration_disjointness() {
         "{DISJOINT_SELECT}\
          Box = |items [I32]|\n\
          probe {{  -> I32:\n\
-             items = {{1}}\n\
-             saved_left ~= Box({{0}})\n\
-             saved_right ~= Box({{0}})\n\
+             items = [1]\n\
+             saved_left ~= Box([0])\n\
+             saved_right ~= Box([0])\n\
              loop 0 to 2 |index|:\n\
                  both = select(index is 0, items, items)\n\
                  if index is 0:\n\
@@ -468,7 +468,7 @@ fn fresh_call_wrappers_keep_inherited_disjoint_child_occurrences() {
              return Box(items)\n\
          }}\n\
          probe {{flag Bool  -> I32:\n\
-             items = {{1}}\n\
+             items = [1]\n\
              selected = select(flag, items, items)\n\
              left = wrap(selected.left)\n\
              right = wrap(selected.right)\n\
@@ -490,7 +490,7 @@ extract {box Box  -> [I32]:\n\
     return box.items\n\
 }\n\
 probe {  -> I32:\n\
-    owner ~= Box({1})\n\
+    owner ~= Box([1])\n\
     writer ~= owner\n\
     view = extract(writer)\n\
     result = view.length()\n\
@@ -504,7 +504,7 @@ probe {  -> I32:\n\
 fn collection_set_error_outlives_a_later_receiver_mutation() {
     let source = "\
 probe {  -> String:\n\
-    items ~= {1}\n\
+    items ~= [1]\n\
     ~items.set(6, 2) catch |err|:\n\
         ~items.push(3)\n\
         return err.message\n\
@@ -520,12 +520,12 @@ fn only_direct_sharing_pairs_conflict_with_a_live_observer_after_copy() {
 Triple = |a [I32], b [I32], c [I32]|\n\
 select {flag Bool, left [I32], right [I32]  -> Triple:\n\
     if flag:\n\
-        return Triple(left, left, {2})\n\
+        return Triple(left, left, [2])\n\
     ;\n\
-    return Triple({3}, right, right)\n\
+    return Triple([3], right, right)\n\
 }\n\
 probe {flag Bool  -> I32:\n\
-    items = {1}\n\
+    items = [1]\n\
     selected = select(flag, items, items)\n\
     owned ~= copy selected\n";
     let with_observer = |field| {
@@ -552,7 +552,7 @@ wrap {value [I32]  -> Box:\n\
     return Box(value)\n\
 }\n\
 probe {  -> I32:\n\
-    shared ~= {1}\n\
+    shared ~= [1]\n\
     holder ~= Box(shared)\n";
     let suffix = "\
     ~shared.push(3)\n\
@@ -788,7 +788,7 @@ fn imported_nested_call_sibling_conflicts_only_while_live() {
 Inner = |items [I32]|\n\
 Box = |inner Inner|\n\
 pair {{  -> Box, Box:\n\
-    shared = {{1}}\n\
+    shared = [1]\n\
     return Box(Inner(shared)), Box(Inner(shared))\n\
 }}\n\
 probe {{  -> I32:\n\
@@ -864,10 +864,10 @@ take_payload {maybe [I32]?, retain Bool  -> [I32]:\n\
             return present\n\
         ;\n\
     ;\n\
-    return {2, 3}\n\
+    return [2, 3]\n\
 }\n\
 probe {retain Bool  -> I32:\n\
-    child ~= {1}\n\
+    child ~= [1]\n\
     observer ~= Link(child)\n\
     source ~[I32]? = child\n\
     items ~= take_payload(source, retain)\n\
@@ -888,9 +888,9 @@ wrap {maybe [I32]?  -> Link:
     if maybe is |present|:
         return Link(present)
     ;
-    return Link({2, 3})
+    return Link([2, 3])
 }
-child ~= {1}
+child ~= [1]
 source ~[I32]? = child
 result ~= wrap(source)
 ~result.items.push(2)
@@ -908,7 +908,7 @@ fn a_call_can_return_owned_storage_from_a_lexically_immutable_local() {
     let source = "\
 Box = |items [I32]|\n\
 make {  -> Box:\n\
-    shared = {1}\n\
+    shared = [1]\n\
     return Box(shared)\n\
 }\n\
 probe {  -> I32:\n\
@@ -926,14 +926,14 @@ fn copying_a_collapsed_construction_selector_preserves_plain_and_tracked_childre
             "{DISJOINT_SELECT}\
          Together = |rows [[I32]], other [I32]|\n\
          probe {{flag Bool  -> I32:\n\
-             items = {{1}}\n\
+             items = [1]\n\
              selected = select(flag, items, items)\n\
-             shared ~= {{9}}\n\
-             together = Together({{{children}}}, {other})\n\
+             shared ~= [9]\n\
+             together = Together([{children}], {other})\n\
              owned ~= copy together\n\
              observed = owned.rows\n\
              ~owned.other.push(4)\n\
-             seen = observed.get(1) catch then {{0}}\n\
+             seen = observed.get(1) catch then [0]\n\
              return seen.length()\n\
          }}"
         )
@@ -944,7 +944,7 @@ fn copying_a_collapsed_construction_selector_preserves_plain_and_tracked_childre
             "owned.other.push",
             InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
         );
-        check_source(&source(children, "{5}"))
+        check_source(&source(children, "[5]"))
             .expect("the independent field does not observe any member of the copied collection");
     }
 }
@@ -957,14 +957,14 @@ fn call_return_and_store_can_share_one_fresh_allocation() {
 Link = |items [I32]|\n\
 Outer = |link Link|\n\
 replace {{outer ~Outer  -> Link:\n\
-    fresh ~= Link({{1}})\n\
+    fresh ~= Link([1])\n\
     ~outer.link = fresh\n\
     return {returned}\n\
 }}\n\
 probe {{  -> I32:\n\
-    outer ~= Outer(Link({{0}}))\n\
+    outer ~= Outer(Link([0]))\n\
     returned ~= replace(~outer)\n\
-    ~returned.items = {{2}}\n\
+    ~returned.items = [2]\n\
     return outer.link.items.length()\n\
 }}"
         )
@@ -989,7 +989,7 @@ fn imported_selector_resolves_without_a_consumer_hir_struct_layout() {
     let source = "\
 Box = |items [I32]|\n\
 make {  -> Box:\n\
-    return Box({1})\n\
+    return Box([1])\n\
 }\n\
 items {box Box  -> [I32]:\n\
     return box.items\n\

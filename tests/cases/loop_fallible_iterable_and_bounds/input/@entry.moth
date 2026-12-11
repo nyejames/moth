@@ -3,7 +3,7 @@
 -- not allowed to start from the block that was current before the head was lowered.
 
 load_items {  -> [I32], Error!:
-    return {2, 4, 6}
+    return [2, 4, 6]
 }
 
 load_start {  -> I32, Error!:

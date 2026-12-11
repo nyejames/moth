@@ -77,7 +77,7 @@ meter_absent {reader Reader  -> Meter?:
 }
 
 group_amounts {seed I32  -> [U64]:
-    return {1, 2, 3, 4, 5}
+    return [1, 2, 3, 4, 5]
 }
 
 grouped_sum {  -> U64:
@@ -90,7 +90,7 @@ grouped_sum {  -> U64:
 }
 
 make_batch {seed I32  -> Batch:
-    values [U64] = {4, 6, 9}
+    values [U64] = [4, 6, 9]
     return Batch(values = values)
 }
 
@@ -107,13 +107,13 @@ maybe_amounts {seed I32  -> [U64]?:
     if seed is 0:
         return none
     ;
-    amounts [U64] = {2, 6}
+    amounts [U64] = [2, 6]
     return amounts
 }
 
 -- Carries the loop's sum out in the collection shape the `?` operand fixes.
 totals_of {value U64  -> [U64]:
-    return {value}
+    return [value]
 }
 
 optional_sum {  -> [U64]?:

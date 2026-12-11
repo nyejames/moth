@@ -18,7 +18,7 @@ append_label {target ~[String] :
 
 active ~= 0
 inactive ~= ""
-labels ~[String] = {}
+labels ~[String] = []
 
 if enabled:
     ~active = identity(41) + 1

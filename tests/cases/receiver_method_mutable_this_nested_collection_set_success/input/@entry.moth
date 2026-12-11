@@ -15,7 +15,7 @@ set_first {this ~Bucket  -> Error!:
 }
 
 run {  -> String, Error!:
-    bucket ~= Bucket(Container({0}))
+    bucket ~= Bucket(Container([0]))
     ~bucket.set_first()!
     value = bucket.inner.values.get(0)!
     return [:[value]]

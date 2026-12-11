@@ -10,7 +10,7 @@ render {items [I32]  -> String:
     return [: [loop items |item|:[item];] ]
 }
 
-values ~= {1}
+values ~= [1]
 ~values.push(2)
 ~values.push(3)
 

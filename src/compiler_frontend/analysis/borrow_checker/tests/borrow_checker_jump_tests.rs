@@ -336,7 +336,7 @@ fn jump_observes_old_scalar_before_receiving_its_result() {
         format!(
             r#"
 probe {{flag Bool  -> I32, Error!:
-    scores ~[String = I32] = {{"k" = 7}}
+    scores ~[String = I32] = ["k" = 7]
     score ~= scores.get("k")!
     ~scores.clear()
     {replacement}
@@ -370,7 +370,7 @@ fn rpo_and_fifo_agree_on_rebased_carriers_and_verdicts() {
         let source = format!(
             r#"
 probe {{flag Bool, nested Bool, saved I32, previous I32  -> I32, Error!:
-    scores ~[String = I32] = {{"k" = 7}}
+    scores ~[String = I32] = ["k" = 7]
     score = scores.get("k") catch:
         return saved
     ;

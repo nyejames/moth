@@ -42,15 +42,15 @@ make_meter {value U64  -> Meter:
 }
 
 amounts {this Meter, count U64  -> [I32]:
-    return {1, 2, 3}
+    return [1, 2, 3]
 }
 
 make_items {count U64  -> [I32]:
-    return {1, 2, 3}
+    return [1, 2, 3]
 }
 
 make_scores {count U64  -> [String = I32]:
-    return {"Priya" = 10, "Rob" = 12, "Emmy" = 7}
+    return ["Priya" = 10, "Rob" = 12, "Emmy" = 7]
 }
 
 set_amount {this ~Meter, value U64 :

@@ -5,9 +5,7 @@
 //! indices, so this logic must stay in the header stage.
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    templates, token_lexical,
-};
+use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
     CapacityResource, CompilerStage, SourceSpanCapacityResource,
 };
@@ -26,6 +24,7 @@ use crate::compiler_frontend::tokenizer::tokens::{
 };
 use crate::compiler_frontend::utilities::token_scan::{
     InitializerReference, NestingDepth, TokenFactView, collect_scanned_symbol_references,
+    innermost_unclosed_delimiter, unclosed_delimiter_eof_diagnostic,
 };
 use crate::projects::settings::TOP_LEVEL_CONST_TEMPLATE_NAME;
 use std::collections::HashSet;
@@ -89,10 +88,10 @@ pub(super) fn create_top_level_const_template(
         cursor,
         opening,
         |_token| {},
-        |span, innermost_opening| {
-            HeaderParseFailure::Diagnostic(templates::missing_closing_bracket(
-                Some(span),
-                Some(innermost_opening),
+        |eof| {
+            let unclosed = innermost_unclosed_delimiter(canonical, opening.index(), eof.index());
+            HeaderParseFailure::Diagnostic(unclosed_delimiter_eof_diagnostic(
+                unclosed, Some(eof.source_span()), Some("]"), context.string_table,
             ))
         },
         HeaderParseFailure::Infrastructure,

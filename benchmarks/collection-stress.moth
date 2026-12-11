@@ -24,7 +24,7 @@ basic_mutations { :
     io.line("Basic collection mutations")
     
     -- Create empty collection
-    numbers ~[I32] = {}
+    numbers ~[I32] = []
     
     -- Push operations
     loop 0 to 20 |i|:
@@ -56,7 +56,7 @@ basic_mutations { :
 get_with_fallback { :
     io.line("Get with fallback patterns")
     
-    items ~= {10, 20, 30, 40, 50}
+    items ~= [10, 20, 30, 40, 50]
     
     -- Valid gets
     first = items.get(0) catch:
@@ -86,17 +86,17 @@ get_with_fallback { :
 nested_collection_loops { :
     io.line("Nested collection loops")
     
-    outer ~[I32] = {}
+    outer ~[I32] = []
     loop 0 to 5 |i|:
         ~outer.push(i)
     ;
     
-    inner ~[I32] = {}
+    inner ~[I32] = []
     loop 0 to 4 |j|:
         ~inner.push(j * 10)
     ;
     
-    result ~[String] = {}
+    result ~[String] = []
     
     loop outer |o, oi|:
         loop inner |i, ii|:
@@ -111,7 +111,7 @@ nested_collection_loops { :
 index_binding { :
     io.line("Index binding in loops")
     
-    items ~= {"alpha", "beta", "gamma", "delta", "epsilon"}
+    items ~= ["alpha", "beta", "gamma", "delta", "epsilon"]
     
     output ~= ""
     loop items |item, index|:
@@ -185,11 +185,11 @@ float_ranges { :
 mixed_nesting { :
     io.line("Mixed collection and range nesting")
     
-    matrix ~[[I32]] = {}
+    matrix ~[[I32]] = []
     
     -- Build matrix with range loops
     loop 0 to 5 |row|:
-        row_items ~[I32] = {}
+        row_items ~[I32] = []
         loop 0 to 5 |col|:
             ~row_items.push(row * 10 + col)
         ;
@@ -211,7 +211,7 @@ mixed_nesting { :
 struct_collection { :
     io.line("Collection of structs")
     
-    items ~[Item] = {}
+    items ~[Item] = []
     
     -- Add items
     loop 0 to 10 |i|:
@@ -247,17 +247,17 @@ struct_collection { :
 deep_nesting { :
     io.line("Deep nesting (3+ levels)")
     
-    outer ~[I32] = {}
+    outer ~[I32] = []
     loop 0 to 3 |o|:
         ~outer.push(o)
     ;
     
-    middle ~[I32] = {}
+    middle ~[I32] = []
     loop 0 to 3 |m|:
         ~middle.push(m * 10)
     ;
     
-    inner ~[I32] = {}
+    inner ~[I32] = []
     loop 0 to 3 |i|:
         ~inner.push(i * 100)
     ;
@@ -278,7 +278,7 @@ deep_nesting { :
 accumulator_pattern { :
     io.line("Collection as accumulator")
     
-    result ~[String] = {}
+    result ~[String] = []
     
     loop 0 to 20 |i|:
         if i % 2 is 0:
@@ -296,7 +296,7 @@ accumulator_pattern { :
     
     -- Remove every third item
     index = 0
-    to_remove ~[I32] = {}
+    to_remove ~[I32] = []
     loop result |value, idx|:
         if idx % 3 is 0:
             ~to_remove.push(idx)
@@ -317,8 +317,8 @@ accumulator_pattern { :
 conditional_building { :
     io.line("Conditional collection building")
     
-    positives ~[I32] = {}
-    negatives ~[I32] = {}
+    positives ~[I32] = []
+    negatives ~[I32] = []
     
     loop -20 to 21 |n|:
         if n > 0:
@@ -336,7 +336,7 @@ conditional_building { :
 search_patterns { :
     io.line("Search patterns")
     
-    haystack ~= {15, 23, 8, 42, 16, 4, 99, 31, 7, 55}
+    haystack ~= [15, 23, 8, 42, 16, 4, 99, 31, 7, 55]
     
     -- Find first even number > 20
     found = -1
@@ -355,9 +355,9 @@ search_patterns { :
 transformation { :
     io.line("Collection transformation")
     
-    source ~= {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
-    doubled ~[I32] = {}
-    squared ~[I32] = {}
+    source ~= [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    doubled ~[I32] = []
+    squared ~[I32] = []
     
     loop source |n|:
         ~doubled.push(n * 2)
@@ -381,7 +381,7 @@ transformation { :
 record_collection { :
     io.line("Record collection operations")
     
-    records ~[Record] = {}
+    records ~[Record] = []
     
     -- Build records. A named divisor keeps integer `/`: an F64 receiver would type a raw `1`.
     divisor I32 = 1
@@ -407,13 +407,13 @@ complex_workflow { :
     io.line("Complex collection workflow")
     
     -- Stage 1: Build initial collection
-    stage1 ~[I32] = {}
+    stage1 ~[I32] = []
     loop 0 to 100 |i|:
         ~stage1.push(i)
     ;
     
     -- Stage 2: Filter and transform
-    stage2 ~[I32] = {}
+    stage2 ~[I32] = []
     loop stage1 |n|:
         if n % 7 is 0:
             ~stage2.push(n * 3)
@@ -421,7 +421,7 @@ complex_workflow { :
     ;
     
     -- Stage 3: Further processing
-    stage3 ~[String] = {}
+    stage3 ~[String] = []
     loop stage2 |n, idx|:
         ~stage3.push([: item-[idx]=[n]])
     ;

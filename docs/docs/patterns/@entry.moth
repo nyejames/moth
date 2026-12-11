@@ -4,8 +4,8 @@
 [$in description:How Moth's language features and packages fit together in larger projects.]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:

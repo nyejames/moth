@@ -1,9 +1,9 @@
 Box = |items [I32]|
 f {right ~Box :
-    ~right.items = {9}
+    ~right.items = [9]
     ~right.items.push(1)
 }
-audit_items = {0}
+audit_items = [0]
 audit_box ~= Box(audit_items)
 f(~audit_box)
 replacement = audit_box.items.get(0) catch then -1

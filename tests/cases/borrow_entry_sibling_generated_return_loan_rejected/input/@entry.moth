@@ -8,9 +8,9 @@ relay {p ~Pair, v [I32]  -> [I32]:
     return g(~p, v, 1)
 }
 probe {  -> I32:
-    x ~= Leaf({1})
+    x ~= Leaf([1])
     pr ~= Pair(x, x)
-    vv ~= {5}
+    vv ~= [5]
     r = relay(~pr, vv)
     ~vv.push(1)
     return r.length()

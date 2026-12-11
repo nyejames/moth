@@ -123,7 +123,7 @@ bands #{price Dec2, ratio F64, raw Byte  -> I32:
 }
 
 removed_or #{fallback I32  -> I32:
-    values ~= {1}
+    values ~= [1]
     removed = ~values.remove(5) catch |err|:
         if fallback is:
             0 => then -1
@@ -147,7 +147,7 @@ big #I32 = describe(500)
 negative #I32 = describe(-7)
 positive #I32 = describe(21)
 loop_total #I32 = tally(5)
-early #I32 = first_large({3, 12, 40})
+early #I32 = first_large([3, 12, 40])
 steps #String = [:[step_kind(0)][step_kind(2)][step_kind(7)]]
 cheap #I32 = bands(1.50, 0.25, 255)
 dear #I32 = bands(12.00, 0.75, 1)

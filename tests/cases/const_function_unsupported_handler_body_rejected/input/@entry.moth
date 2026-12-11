@@ -1,5 +1,5 @@
 unsupported_handler #{  -> I32:
-    values ~= {1}
+    values ~= [1]
     removed = ~values.remove(0) catch |err|:
         loop values by 2 |item|:
             return item

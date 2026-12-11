@@ -25,8 +25,8 @@
 [$in description:["Static trait contracts, explicit conformance and generic bounds in Moth."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Traits

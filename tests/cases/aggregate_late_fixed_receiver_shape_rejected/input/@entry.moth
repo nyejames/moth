@@ -5,7 +5,7 @@ read_fixed {items [2 U64]  -> String:
     return ""
 }
 
-values = {1, 2}
+values = [1, 2]
 message = read_fixed(values)
 
 ~[:unreachable]

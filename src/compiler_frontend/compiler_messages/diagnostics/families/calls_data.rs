@@ -38,6 +38,7 @@ unit_code! {
         DuplicateKnownKey = 2,
         MissingKeyExpression = 3,
         MissingValueExpression = 4,
+        BodyNotAllowed = 5,
     }
 }
 

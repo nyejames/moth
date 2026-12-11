@@ -6,7 +6,7 @@ Point = |
 |
 
 point #= Point(1, 2)
-bad #= [point]
+bad #= [:[point]]
 later #= 42
 
 ~[: [bad]]

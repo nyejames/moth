@@ -5,6 +5,6 @@
 cap #U32 = 4
 
 render {  -> String:
-    values ~[cap String] = {}
+    values ~[cap String] = []
     return ""
 }

@@ -173,7 +173,7 @@ fn reports_unclosed_source_scopes_with_their_construct() {
         },
         UnclosedSourceScopeCase {
             name: "entry catch",
-            source: "values ~= {1, 2}\n~values.set(0, 8) catch:\n",
+            source: "values ~= [1, 2]\n~values.set(0, 8) catch:\n",
             construct: SourceScopeConstruct::CatchHandler,
             reason_key: "unclosed_source_scope.catch_handler",
             opener: LayoutSite::first(":"),
@@ -243,7 +243,7 @@ fn labels_the_child_closer_that_left_an_entry_scope_open() {
 
 #[test]
 fn labels_the_child_closer_after_a_later_closerless_statement() {
-    let source = "ready ~= false\nvalues ~= {1, 2}\n~values.set(0, 8) catch:\n    if ready:\n        io.line(\"x\")\n    ;\n    io.line(\"after\")\n";
+    let source = "ready ~= false\nvalues ~= [1, 2]\n~values.set(0, 8) catch:\n    if ready:\n        io.line(\"x\")\n    ;\n    io.line(\"after\")\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,

@@ -1,4 +1,4 @@
-values = {10, 20, 30}
+values = [10, 20, 30]
 result = values.get(99) catch:
     then -1
 ;

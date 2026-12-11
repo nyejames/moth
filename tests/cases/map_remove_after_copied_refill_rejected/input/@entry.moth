@@ -3,14 +3,14 @@ Two = |left [String = Pair], right [String = Pair]|
 probe {two Two  -> String, Error!:
     copied ~= copy two
     ~copied.left.clear()
-    ~copied.right.set("k", Pair({true}))!
+    ~copied.right.set("k", Pair([true]))!
     item = ~copied.left.remove("k")!
-    guard ~= {1}
+    guard ~= [1]
     keep = guard.get(0) catch then 0
     ~guard.push(2)
     return [:removed [keep]]
 }
-shared ~[String = Pair] = {}
+shared ~[String = Pair] = [=]
 two ~= Two(shared, shared)
 answer = probe(two) catch then "caught"
 ~[:[answer]]

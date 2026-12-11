@@ -2,7 +2,7 @@ capacity #I32 = 4
 Names as [capacity String]
 
 render_alias {  -> String:
-    names ~Names = {"a"}
+    names ~Names = ["a"]
     ~names.push("b") catch:
     ;
     first = names.get(1) catch:

@@ -8,8 +8,8 @@ key {  -> String:
     return "k"
 }
 
-bucket ~= Bucket({"k" = {1}})
+bucket ~= Bucket(["k" = [1]])
 raw = bucket.scores.get("k")!
 score = identity(raw)
-~bucket.scores.set(key(), {2, 3})!
+~bucket.scores.set(key(), [2, 3])!
 ~[:[score.length()]]

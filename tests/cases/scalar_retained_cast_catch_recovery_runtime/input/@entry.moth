@@ -25,8 +25,8 @@ mutable_handler U32 = cast mutable_source catch |mutable_error|:
 
 immutable_group U32 = cast (immutable_source) catch then 107
 mutable_group U32 = cast (mutable_source) catch then 108
-immutable_collection [U32] = {cast immutable_source} catch then {109}
-mutable_collection [U32] = {cast mutable_source} catch then {110}
+immutable_collection [U32] = [cast immutable_source] catch then [109]
+mutable_collection [U32] = [cast mutable_source] catch then [110]
 
 take(immutable_source)
 take(mutable_source)
@@ -55,8 +55,8 @@ mutable_failure_handler U32 = cast mutable_failure_source catch |mutable_failure
 
 failure_group U32 = cast (failure_source) catch then 207
 mutable_failure_group U32 = cast (mutable_failure_source) catch then 208
-failure_collection [U32] = {cast failure_source} catch then {209}
-mutable_failure_collection [U32] = {cast mutable_failure_source} catch then {210}
+failure_collection [U32] = [cast failure_source] catch then [209]
+mutable_failure_collection [U32] = [cast mutable_failure_source] catch then [210]
 
 take(failure_source)
 take(mutable_failure_source)

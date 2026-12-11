@@ -18,7 +18,7 @@ use crate::compiler_frontend::utilities::token_scan::{
     InitializerReference, TokenFactView, TokenScanFailure, UnclosedDelimiter,
     collect_declaration_initializer_range, collect_scanned_symbol_references,
     consume_balanced_template_region_from_source, has_top_level_comma_before_statement_end,
-    innermost_unclosed_delimiter, innermost_unclosed_template_opening,
+    innermost_unclosed_delimiter, unclosed_delimiter_eof_diagnostic,
 };
 use std::sync::Arc;
 
@@ -178,7 +178,7 @@ fn eof_scan_names_the_innermost_unclosed_template() {
             ],
             &StringTable::new(),
         ),
-        Some(UnclosedDelimiter::Template(inner)),
+        Some(UnclosedDelimiter::Bracket(inner)),
     );
 }
 
@@ -194,7 +194,7 @@ fn eof_scan_ignores_a_stray_close_before_an_unclosed_template() {
             ],
             &StringTable::new(),
         ),
-        Some(UnclosedDelimiter::Template(opening)),
+        Some(UnclosedDelimiter::Bracket(opening)),
     );
 }
 
@@ -228,7 +228,7 @@ fn eof_scan_skips_balanced_nested_pairs() {
             ],
             &StringTable::new(),
         ),
-        Some(UnclosedDelimiter::Template(outer_opening)),
+        Some(UnclosedDelimiter::Bracket(outer_opening)),
     );
 }
 
@@ -245,27 +245,6 @@ fn eof_scan_returns_the_innermost_unmatched_parenthesis() {
             &StringTable::new(),
         ),
         Some(UnclosedDelimiter::Parenthesis(parenthesis)),
-    );
-}
-
-#[test]
-fn template_only_scan_labels_the_template_holding_an_open_parenthesis() {
-    let owner = source_tokens_from_parts(
-        SourceId::COMPILATION_ROOT,
-        vec![
-            FixturePart::SpannedStatic(TokenTag::TEMPLATE_HEAD, fixture_span(0, 1)),
-            FixturePart::SpannedStatic(TokenTag::TEMPLATE_HEAD, fixture_span(9, 1)),
-            FixturePart::SpannedStatic(TokenTag::OPEN_PARENTHESIS, fixture_span(19, 1)),
-            FixturePart::Static(TokenTag::EOF),
-        ],
-    );
-    let eof = TokenIndex::try_from_index(owner.len() - 1).expect("EOF index should fit");
-    assert_eq!(
-        innermost_unclosed_template_opening(&owner, TokenIndex::from_raw(0), eof,),
-        Some(SourceSpan::new(
-            SourceId::COMPILATION_ROOT,
-            fixture_span(9, 1)
-        )),
     );
 }
 
@@ -517,7 +496,7 @@ fn balanced_template_region_consumes_nested_templates_from_source() {
         &mut cursor,
         opening,
         |token| consumed.push(token.tag()),
-        |_location, _opening| String::from("unexpected eof"),
+        |_eof| String::from("unexpected eof"),
         |error| format!("infrastructure failure: {error:?}"),
     )
     .expect("balanced template scan should succeed");
@@ -557,7 +536,7 @@ fn balanced_template_region_errors_on_eof_before_close_from_source() {
         &mut cursor,
         opening,
         |_token| {},
-        |_location, _opening| String::from("missing template close"),
+        |_eof| String::from("missing template close"),
         |error| format!("infrastructure failure: {error:?}"),
     )
     .expect_err("unterminated template should fail");
@@ -593,7 +572,7 @@ fn balanced_template_region_consumes_doc_body_literal_brackets() {
         &mut cursor,
         opening,
         |_token| {},
-        |_location, _opening| String::from("unexpected eof"),
+        |_eof| String::from("unexpected eof"),
         |error| format!("infrastructure failure: {error:?}"),
     )
     .expect("balanced documentation template should scan successfully");
@@ -628,16 +607,26 @@ fn balanced_template_region_labels_doc_opening_on_eof() {
 
     let mut cursor = full_cursor(&owner);
     let opening = cursor.advance().expect("opening token should be present");
-    let (_eof_span, labelled_opening) = consume_balanced_template_region_from_source(
+    let diagnostic = consume_balanced_template_region_from_source(
         &mut cursor,
         opening,
         |_token| {},
-        |span, labelled_opening| (span, labelled_opening),
+        |eof| {
+            unclosed_delimiter_eof_diagnostic(
+                innermost_unclosed_delimiter(&owner, opening.index(), eof.index()),
+                Some(eof.source_span()),
+                Some("]"),
+                &mut string_table,
+            )
+        },
         |error| panic!("template scan infrastructure failure: {error:?}"),
     )
     .expect_err("unclosed documentation template should fail");
 
-    assert_eq!(labelled_opening, doc_opening);
+    assert_eq!(
+        assert_template_missing_close(TokenScanFailure::Diagnostic(diagnostic)),
+        doc_opening
+    );
 }
 
 #[test]
@@ -843,7 +832,7 @@ fn eof_opener_label_span(
 }
 
 /// Asserts a failed declaration-initializer scan reported an unclosed template.
-fn assert_template_missing_close(failure: TokenScanFailure) {
+fn assert_template_missing_close(failure: TokenScanFailure) -> SourceSpan {
     let draft = match failure {
         TokenScanFailure::Diagnostic(diagnostic) => diagnostic,
         TokenScanFailure::Infrastructure(error) => {
@@ -868,6 +857,10 @@ fn assert_template_missing_close(failure: TokenScanFailure) {
         labels[0].message,
         DurableLabelMessage::TemplateStartsHere
     ));
+    let SiteRef::Local(span) = labels[0].site else {
+        panic!("template-opening label should be source-local");
+    };
+    span
 }
 
 #[test]
@@ -878,6 +871,7 @@ fn eof_in_template_reports_missing_closing_bracket() {
         vec![
             FixturePart::Symbol(string_table.intern("value")),
             FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            FixturePart::Static(TokenTag::START_TEMPLATE_BODY),
             FixturePart::Static(TokenTag::EOF),
         ],
     );
@@ -909,13 +903,13 @@ fn eof_in_parenthesis_reports_closing_paren() {
 }
 
 #[test]
-fn eof_in_collection_reports_closing_brace() {
+fn eof_in_collection_reports_closing_bracket() {
     let mut string_table = StringTable::new();
     let owner = source_tokens_from_parts(
         SourceId::COMPILATION_ROOT,
         vec![
             FixturePart::Symbol(string_table.intern("data")),
-            FixturePart::Static(TokenTag::OPEN_CURLY),
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
             FixturePart::Static(TokenTag::EOF),
         ],
     );
@@ -924,8 +918,8 @@ fn eof_in_collection_reports_closing_brace() {
         .expect_err("unterminated collection should report EOF");
     assert_eq!(
         eof_expected_delimiter(error, &string_table),
-        Some("}".to_owned()),
-        "open collection/map expects }}",
+        Some("]".to_owned()),
+        "open collection expects ]",
     );
 }
 
@@ -984,6 +978,7 @@ fn eof_in_template_inside_parenthesis_reports_innermost_template() {
         vec![
             FixturePart::Static(TokenTag::OPEN_PARENTHESIS),
             FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            FixturePart::Static(TokenTag::START_TEMPLATE_BODY),
             FixturePart::Static(TokenTag::EOF),
         ],
     );

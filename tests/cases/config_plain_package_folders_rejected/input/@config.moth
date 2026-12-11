@@ -1,2 +1,2 @@
 sample_key #= "src"
-package_folders = {"lib"}
+package_folders = ["lib"]

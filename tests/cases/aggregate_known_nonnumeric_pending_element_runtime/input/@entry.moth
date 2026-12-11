@@ -13,12 +13,12 @@ is_wide {value U64  -> Bool:
 render_pending_known_nonnumeric {  -> String:
     origin = 4_294_967_296
     small_origin = 7
-    labels = {format_origin(origin)}
+    labels = [format_origin(origin)]
     label = labels.get(0) catch:
         then "missing"
     ;
     label_count = labels.length()
-    flags = {is_wide(origin), is_wide(small_origin)}
+    flags = [is_wide(origin), is_wide(small_origin)]
     wide = flags.get(0) catch:
         then false
     ;
@@ -26,7 +26,7 @@ render_pending_known_nonnumeric {  -> String:
         then true
     ;
     flag_count = flags.length()
-    comparisons = {origin > 4_294_967_295, small_origin > 4_294_967_295}
+    comparisons = [origin > 4_294_967_295, small_origin > 4_294_967_295]
     comparison_wide = comparisons.get(0) catch:
         then false
     ;

@@ -8,7 +8,7 @@ receive_i64_grid {grid [[I64]]  -> String:
     return ""
 }
 
-grid = {{1, 2}}
+grid = [[1, 2]]
 first = receive_u64_grid(grid)
 second = receive_i64_grid(grid)
 

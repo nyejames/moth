@@ -21932,8 +21932,8 @@ contract = "language.syntax.unclosed_parenthesis_names_its_opener"
 role = "primary"
 
 [[case]]
-id = "diagnostic_unclosed_collection_before_function_closer_labels_brace"
-path = "diagnostic_unclosed_collection_before_function_closer_labels_brace"
+id = "diagnostic_unclosed_collection_before_function_closer_labels_bracket"
+path = "diagnostic_unclosed_collection_before_function_closer_labels_bracket"
 tags = ["integration", "collections", "diagnostics", "labels"]
 contract = "language.syntax.unclosed_collection_names_its_opener"
 role = "primary"

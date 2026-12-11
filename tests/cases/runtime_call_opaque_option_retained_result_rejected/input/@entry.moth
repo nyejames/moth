@@ -6,11 +6,11 @@ wrap_option {maybe [I32]?, retain Bool  -> Link:
             return Link(present)
         ;
     ;
-    return Link({2, 3})
+    return Link([2, 3])
 }
 
 probe {retain Bool  -> I32:
-    child ~= {1}
+    child ~= [1]
     observer ~= Link(child)
     source ~[I32]? = child
     result ~= wrap_option(source, retain)

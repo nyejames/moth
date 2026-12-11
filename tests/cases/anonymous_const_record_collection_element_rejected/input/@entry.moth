@@ -2,4 +2,4 @@ inner #= (
     x = 1,
 )
 
-items #= { inner }
+items #= [ inner ]

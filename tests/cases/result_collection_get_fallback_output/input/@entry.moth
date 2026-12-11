@@ -2,7 +2,7 @@
 -- Tests both success branch (in-bounds) and fallback (out-of-bounds).
 
 get_with_fallback {  -> String:
-    items ~= {10, 20, 30}
+    items ~= [10, 20, 30]
     in_bounds = items.get(1) catch:
         then 0
     ;

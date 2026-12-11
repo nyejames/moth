@@ -229,7 +229,7 @@ fn factored_roles_match_small_exhaustive_oracle() {
     for (name, body, expected) in bodies {
         let fixture = PreparedHirFixture::new(&format!(
             "put {{dest ~[I32], value ~[I32] :\n    ~dest = value\n}}\n\
-             target {{a ~[I32], b ~[I32] :\n    left ~= {{1}}\n    right ~= {{2}}\n    root ~= {{3}}\n    source ~= root\n    {body}\n}}\n"
+             target {{a ~[I32], b ~[I32] :\n    left ~= [1]\n    right ~= [2]\n    root ~= [3]\n    source ~= root\n    {body}\n}}\n"
         ));
         let checker = checker(&fixture);
         let function = fixture
@@ -250,14 +250,14 @@ fn factored_roles_match_small_exhaustive_oracle() {
     ~dest = value
 }
 target type T {a ~[I32], b ~[I32]  -> [T]:
-    left ~= {1}
-    right ~= {2}
+    left ~= [1]
+    right ~= [2]
     put(~a, ~left)
     put(~b, ~right)
-    return {}
+    return []
 }
-a ~= {3}
-b ~= {4}
+a ~= [3]
+b ~= [4]
 result [I32] = target(~a, ~b)
 io.line([:[result.length()]])
 "#,
@@ -405,7 +405,7 @@ fn assert_factored_roles_match_oracle(
 #[test]
 fn two_disjoint_retargets_use_four_extra_runs_without_publishing_anchors() {
     let fixture = PreparedHirFixture::new(
-        "target {a ~[I32], b ~[I32] :\n    left ~= {1}\n    right ~= {2}\n    ~a = left\n    ~b = right\n}\n",
+        "target {a ~[I32], b ~[I32] :\n    left ~= [1]\n    right ~= [2]\n    ~a = left\n    ~b = right\n}\n",
     );
     let mut checker = checker(&fixture);
     let indices = checker.build_public_call_summaries().unwrap();

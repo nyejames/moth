@@ -1,45 +1,45 @@
 Pair = |flags [Bool]|
 
 edit {item ~Pair  -> String:
-    ~item.flags = {true}
+    ~item.flags = [true]
     return "removed"
 }
 
 empty_map {  -> String, Error!:
-    boxes ~[String = Pair] = {}
+    boxes ~[String = Pair] = [=]
     item ~= ~boxes.remove("k")!
     return edit(~item)
 }
 
 cleared_map {  -> String, Error!:
-    boxes ~[String = Pair] = {"k" = Pair({false})}
+    boxes ~[String = Pair] = ["k" = Pair([false])]
     ~boxes.clear()
     item ~= ~boxes.remove("k")!
     return edit(~item)
 }
 
 consumed_map {  -> String, Error!:
-    boxes ~[String = Pair] = {"k" = Pair({false})}
+    boxes ~[String = Pair] = ["k" = Pair([false])]
     first = ~boxes.remove("k")!
     item ~= ~boxes.remove("k")!
     return edit(~item)
 }
 
 empty_collection {  -> String, Error!:
-    boxes ~[Pair] = {}
+    boxes ~[Pair] = []
     item ~= ~boxes.remove(0)!
     return edit(~item)
 }
 
 consumed_collection {  -> String, Error!:
-    boxes ~= {Pair({false})}
+    boxes ~= [Pair([false])]
     first = ~boxes.remove(0)!
     item ~= ~boxes.remove(0)!
     return edit(~item)
 }
 
 populated_map {  -> String, Error!:
-    boxes ~[String = Pair] = {"k" = Pair({false})}
+    boxes ~[String = Pair] = ["k" = Pair([false])]
     item ~= ~boxes.remove("k")!
     return edit(~item)
 }

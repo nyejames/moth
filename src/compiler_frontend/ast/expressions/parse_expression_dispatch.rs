@@ -47,6 +47,9 @@ use crate::compiler_frontend::ast::file_value_resolution::resolve_file_value;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredExpressionSuffix, NumericBindingId, items_contain_unresolvable_numeric,
 };
+use crate::compiler_frontend::ast::statements::collections::{
+    BracketLiteral, classify_value_bracket, parse_bracket_literal,
+};
 use crate::compiler_frontend::ast::statements::fallible_handling::{
     CastCatchSite, compatible_expression_error_type, fallible_catch_allowed_in_context,
     parse_cast_catch_handling_suffix, parse_fallible_handling_suffix_for_expression,
@@ -57,7 +60,6 @@ use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
 use crate::compiler_frontend::builtins::casts::resolution::{
     CastResolutionInput, resolve_cast_expression,
 };
-use crate::compiler_frontend::builtins::expression_parsing::parse_curly_literal_expression;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
@@ -75,9 +77,10 @@ use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable}
 use crate::compiler_frontend::syntax_errors::expression_position::{
     c_family_operator_mistake_at, check_expression_common_mistake,
 };
+use crate::compiler_frontend::tokenizer::line_scanning::tag_continues_into_next_line;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::{CastTargetContext, ExpectedType};
-use crate::compiler_frontend::utilities::token_scan::ExpressionBoundaryDepth;
+use crate::compiler_frontend::utilities::token_scan::NestingDepth;
 use crate::compiler_frontend::value_mode::ValueMode;
 
 pub(super) enum ExpressionTokenStep {
@@ -253,8 +256,8 @@ fn reject_operand_after_value_template(
 
     let second_operand_start = Some(token_stream.current_span());
 
-    let starts_template = token_stream.current_tag() == TokenTag::TEMPLATE_HEAD;
-    if starts_template {
+    let starts_bracket = token_stream.current_tag() == TokenTag::TEMPLATE_HEAD;
+    if starts_bracket && classify_value_bracket(token_stream)?.is_structural() {
         parse_template_expression(
             token_stream,
             context,
@@ -268,7 +271,7 @@ fn reject_operand_after_value_template(
         )?;
     }
 
-    if starts_template || token_stream.current_tag().is_operand_start() {
+    if token_stream.current_tag().is_operand_start() || starts_bracket {
         return Err(token_lexical::invalid_expression(
             InvalidExpressionReason::ExpectedOperatorBeforeExpression,
             second_operand_start,
@@ -614,7 +617,7 @@ pub(super) fn dispatch_expression_token(
     path_fork: &mut PathInternerFork,
 ) -> Result<ExpressionTokenStep, ExpressionParseError> {
     // Reject definite adjacency before semantic name, call or constructor parsing.
-    if token.is_operand_start() {
+    if token.is_operand_start() && token != TokenTag::TEMPLATE_HEAD {
         reject_adjacent_operand(state.expression, Some(token_stream.current_span()))?;
     }
 
@@ -746,24 +749,6 @@ fn dispatch_non_group_expression_token(
             Err(unexpected_token_at_current(token_stream, token, string_table)?.into())
         }
 
-        TokenTag::OPEN_CURLY => {
-            parse_curly_literal_expression(
-                token_stream,
-                context,
-                type_interner,
-                expression_builder,
-                const_values,
-                state.expected_type,
-                state.mismatch_context,
-                state.value_mode,
-                state.retain_pending_numeric_fragment,
-                state.expression,
-                string_table,
-                path_fork,
-            )?;
-            Ok(ExpressionTokenStep::Advance)
-        }
-
         TokenTag::NEWLINE => Ok(dispatch_newline(token_stream, context, state)),
 
         TokenTag::SYMBOL | TokenTag::THIS => {
@@ -889,9 +874,39 @@ fn dispatch_non_group_expression_token(
         }
 
         TokenTag::TEMPLATE_HEAD => {
-            // Capture the opener first: parsing consumes the template, and the adjacency check
-            // below must still report a missing operator at it rather than at whatever follows.
-            let template_start = Some(token_stream.current_span());
+            let head = classify_value_bracket(token_stream)?;
+            let opening = Some(token_stream.current_span());
+            if !head.is_structural() {
+                reject_adjacent_operand(state.expression, opening)?;
+                let literal = parse_bracket_literal(
+                    ExpressionParseResources {
+                        token_stream,
+                        scope_context: context,
+                        type_interner,
+                        expression_builder,
+                        const_values,
+                        expected_type: state.expected_type,
+                        cast_target_context: state.cast_target_context,
+                        value_mode: state.value_mode,
+                        string_table,
+                        path_fork,
+                    },
+                    &head,
+                    state.mismatch_context,
+                    state.retain_pending_numeric_fragment,
+                )?;
+                state.expression.push(match literal {
+                    BracketLiteral::Ready(value) => ExpressionRpnItem::Operand(value.id()),
+                    BracketLiteral::Retained(expression) => {
+                        ExpressionRpnItem::PendingNumericExpression {
+                            expression: Box::new(expression),
+                            span: opening,
+                        }
+                    }
+                });
+                return Ok(ExpressionTokenStep::Advance);
+            }
+
             let template_expression = parse_template_expression(
                 token_stream,
                 context,
@@ -904,7 +919,7 @@ fn dispatch_non_group_expression_token(
                 path_fork,
             )?;
 
-            reject_adjacent_operand(state.expression, template_start)?;
+            reject_adjacent_operand(state.expression, opening)?;
             reject_operand_after_value_template(
                 token_stream,
                 context,
@@ -1012,13 +1027,6 @@ fn dispatch_non_group_expression_token(
             Err(reserved_trait_keyword_error(keyword, Some(token_stream.current_span())).into())
         }
 
-        TokenTag::HASH => {
-            if token_stream.peek_next_tag() != Some(TokenTag::TEMPLATE_HEAD) {
-                return Err(unexpected_token_at_current(token_stream, token, string_table)?.into());
-            }
-
-            Ok(ExpressionTokenStep::Advance)
-        }
         TokenTag::CAST => parse_cast_expression(
             token,
             token_stream,
@@ -1610,13 +1618,7 @@ fn newline_continues_expression(
 ) -> bool {
     // An incomplete expression carries its own continuation, and inside a consumed
     // parenthesis list newlines never end the expression at all.
-    if consume_closing_parenthesis
-        || (previous_tag.continues_expression()
-            && !matches!(
-                previous_tag,
-                TokenTag::END | TokenTag::TYPE_PARAMETER_BRACKET
-            ))
-    {
+    if consume_closing_parenthesis || tag_continues_into_next_line(previous_tag) {
         return true;
     }
 
@@ -1919,7 +1921,7 @@ fn parse_cast_operand_expression(
     // The pre-scan walks the live cursor and restores the entry position:
     // indexed reads re-scan segment prefixes on every step.
     let resume = token_stream.position();
-    let mut depth = ExpressionBoundaryDepth::default();
+    let mut depth = NestingDepth::default();
     let mut catch_is_cast_suffix = false;
     let mut has_operand_token = false;
     while !token_stream.is_at_end() {
@@ -1935,7 +1937,10 @@ fn parse_cast_operand_expression(
             // closer belongs to the enclosing receiving boundary, so an argument cast must not
             // treat the handler of its enclosing call as its own. Saturating depth cannot report
             // the boundary, so test it before stepping past the closer.
-            if matches!(tag, TokenTag::CLOSE_PARENTHESIS | TokenTag::CLOSE_CURLY) {
+            if matches!(
+                tag,
+                TokenTag::CLOSE_PARENTHESIS | TokenTag::CLOSE_CURLY | TokenTag::TEMPLATE_CLOSE
+            ) {
                 break;
             }
 

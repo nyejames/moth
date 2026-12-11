@@ -3,7 +3,7 @@ read_f32 {value F32  -> F32:
     return value
 }
 render {  -> String:
-    loop {1} |item|:
+    loop [1] |item|:
         selected = read_f32(item)
         return [:selected=[selected]]
     ;

@@ -13,7 +13,7 @@ mark_once {values ~[I32]  -> String:
 }
 
 show = true
-values ~[I32] = {}
+values ~[I32] = []
 
 rendered = [repeater:
     [$in item:

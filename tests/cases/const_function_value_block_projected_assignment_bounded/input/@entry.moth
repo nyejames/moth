@@ -7,8 +7,8 @@ Guard = |done Bool|
 
 apply #{limit I32  -> I32:
     holder ~= Holder(0)
-    first ~= Nested({1, 2})
-    second ~= Nested({3, 4})
+    first ~= Nested([1, 2])
+    second ~= Nested([3, 4])
     container ~= Container(first)
     flip ~= false
     loop 0 to limit:

@@ -2,7 +2,7 @@
 -- key must receive the ordinary missing-argument diagnostic before the get
 -- assignment target guard.
 make_entries {seed U64  -> [String = I32]:
-    return {"entry" = 1}
+    return ["entry" = 1]
 }
 
 seed = 1

@@ -9,7 +9,7 @@ outer {pr ~Pair, vv ~[I32]  -> I32:
     ~vv.push(1)
     return r.length()
 }
-x ~= Leaf({1})
+x ~= Leaf([1])
 pr ~= Pair(x, x)
-vv ~= {5}
+vv ~= [5]
 io.line([: [outer(~pr, ~vv)]])

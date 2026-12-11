@@ -1294,7 +1294,7 @@ fn directory_stage0_reaches_content_reference_fixed_point() {
         .expect("should write entry");
     fs::write(
         src.join("docs/one.mtf"),
-        "[@docs/two.mtf]\n[@assets/logo.svg]\n[@assets/logo.svg]\n",
+        "[:[@docs/two.mtf]]\n[@assets/logo.svg]\n[@assets/logo.svg]\n",
     )
     .expect("should write first content source");
     fs::write(src.join("docs/two.mtf"), "second content\n")

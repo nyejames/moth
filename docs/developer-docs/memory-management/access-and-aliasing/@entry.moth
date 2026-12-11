@@ -5,8 +5,8 @@
 [$in description:["How Moth shares, copies and requests exclusive access to values."]]
 [$in head:[theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
@@ -15,4 +15,4 @@ listed = sync_navigation(sidebar_id)!
     Existing values are shared by default. Copies are explicit. `~` requests exclusive access to a mutable place.
 ]
 
-[section, reference_content]
+[section, reference_content:]

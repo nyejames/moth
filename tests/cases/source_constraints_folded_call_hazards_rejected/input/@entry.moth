@@ -19,4 +19,4 @@ folded_assert {  -> I32:
     return value
 }
 
-io.line([folded_checked(), folded_assert()])
+io.line([:[folded_checked()][ folded_assert()]])

@@ -9,7 +9,7 @@ increment {value ~I32  -> I32:
 }
 
 echo_text {text String  -> String:
-    return [text]
+    return [:[text]]
 }
 
 numeric_value ~= 42

@@ -1061,10 +1061,10 @@ relay {pair ~Pair, incoming [I32]  -> I32:
     return pair.right.n
 }
 probe {  -> I32:
-    priya ~= Leaf({1}, 0)
-    rob ~= Leaf({2}, 0)
+    priya ~= Leaf([1], 0)
+    rob ~= Leaf([2], 0)
     pair ~= Pair(priya, rob)
-    incoming ~= {3}
+    incoming ~= [3]
     result = relay(~pair, incoming)
     held = pair.right.items
     ~incoming.push(4)
@@ -1122,9 +1122,9 @@ bottom {pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]  -> !:
 }
 probe {  -> I32:
     pair ~= Pair(Leaf(1), Leaf(2))
-    saved ~= Saved({1})
-    map ~= {"present" = 9}
-    result = failed(~pair, ~saved, {2}, ~map) catch then 0
+    saved ~= Saved([1])
+    map ~= ["present" = 9]
+    result = failed(~pair, ~saved, [2], ~map) catch then 0
     return result + pair.left.n + map.length
 }
 "#,
@@ -1463,15 +1463,15 @@ fn assert_replacement_and_result(
 
 const PENDING_ALIAS_STASH: &str = r#"
 stash {flag Bool, delay Bool, target ~Holder, child [I32]  -> Holder?:
-    writer ~= {0}
+    writer ~= [0]
     if flag:
         missing ~= pick()?
         ~writer = missing.items
     else
         if delay:
-            ~writer = {1}
+            ~writer = [1]
         else
-            ~writer = {2}
+            ~writer = [2]
         ;
     ;
     ~writer = target.items
@@ -2140,7 +2140,7 @@ fn staged_collection_relay_entry_work() {
         if retarget {
             // Stage the destination across evaluation of the middle operand.
             // A distinct mutable slot supplies the retarget source.
-            source.push_str("    kept ~= {7}\n    put(~items_0, next(), ~kept)\n");
+            source.push_str("    kept ~= [7]\n    put(~items_0, next(), ~kept)\n");
         } else {
             for i in 0..width {
                 writeln!(source, "    ~items_{i}.push(next())").unwrap();
@@ -2590,14 +2590,14 @@ gate {left [Holder], right [Holder] :
     return
 }
 control {x Leaf :
-    left [Holder] = {}
-    right = {Holder(x)}
+    left [Holder] = []
+    right = [Holder(x)]
     gate(left, right)
     return
 }
 relay {x Leaf, out ~Saved :
-    left [Holder] = {}
-    right = {Holder(x)}
+    left [Holder] = []
+    right = [Holder(x)]
     gate(left, right)
     ~out.value = 17
     return
@@ -2853,20 +2853,20 @@ relay {a [Holder], b [Holder], out ~Saved  -> I32:
     return out.value
 }
 same {x Leaf  -> I32:
-    left = {Holder(x)}
-    right = {Holder(x)}
+    left = [Holder(x)]
+    right = [Holder(x)]
     out ~= Saved(0)
     return relay(left, right, ~out)
 }
 disjoint {  -> I32:
-    left = {Holder(Leaf(1))}
-    right = {Holder(Leaf(2))}
+    left = [Holder(Leaf(1))]
+    right = [Holder(Leaf(2))]
     out ~= Saved(0)
     return relay(left, right, ~out)
 }
 incomplete {x Leaf  -> I32:
-    left [Holder] = {}
-    right = {Holder(x)}
+    left [Holder] = []
+    right = [Holder(x)]
     out ~= Saved(0)
     return relay(left, right, ~out)
 }
@@ -3008,7 +3008,7 @@ fn sparse_forward_skips_unrelated_diamonds() {
     source.push_str(&format!("\nchoose {{{params} :\n"));
     for i in 0..DIAMONDS {
         source.push_str(&format!(
-            "    if take_{i}:\n        ~target_{i}.items = {{2, 3}}\n    ;\n"
+            "    if take_{i}:\n        ~target_{i}.items = [2, 3]\n    ;\n"
         ));
     }
     source.push_str("}\n");
@@ -3241,7 +3241,7 @@ nothing {  -> Box?:
 }
 
 stash {flag Bool, box ~Box, incoming [I32]  -> [I32]:
-    writer ~= {0}
+    writer ~= [0]
     if flag:
         maybe = nothing()
         if maybe is |found|:
@@ -3551,11 +3551,11 @@ retarget {stale ~Holder, executed ~Holder, value I32  -> !:
 
     // A staged nested value must not hide retained input from a terminating call.
     for (ty, initial, saved, inner, token, retaining) in [
-        ("[I32]", "{1}", ".length()", "incoming", "0", true),
-        ("[I32]", "{1}", ".length()", "incoming", "token()", true),
+        ("[I32]", "[1]", ".length()", "incoming", "0", true),
+        ("[I32]", "[1]", ".length()", "incoming", "token()", true),
         (
             "[I32]",
-            "{1}",
+            "[1]",
             ".length()",
             "copy incoming",
             "token()",

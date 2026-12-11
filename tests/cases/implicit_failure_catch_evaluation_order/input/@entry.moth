@@ -26,7 +26,7 @@ note_typed {seen ~U32, value I32  -> I32, Error!:
 fetch {seen ~U32, value I32  -> [I32]:
     ~seen = seen + 1
     probe = value + 2147483647
-    return {10, probe, 30}
+    return [10, probe, 30]
 }
 
 combine {left_arg I32, right_arg I32  -> I32:

@@ -326,8 +326,8 @@ fn config_modifier_inside_a_function_body_is_wrong_target() {
 }
 
 #[test]
-fn config_modifier_inside_a_block_value_is_wrong_target() {
-    let source = "f #= {\n    $config\n    y #= 1\n}\n";
+fn config_modifier_inside_an_ordinary_map_value_is_wrong_target() {
+    let source = "f #= [\"key\" =\n    $config\n]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -336,12 +336,12 @@ fn config_modifier_inside_a_block_value_is_wrong_target() {
     );
     let facts = diagnostic
         .family_view::<InvalidTemplateDirectiveView>()
-        .expect("the block-value directive keeps its typed facts");
+        .expect("the map-value directive keeps its typed facts");
     assert_eq!(facts.reason, InvalidTemplateDirectiveCode::WrongTarget);
     assert_eq!(
         diagnostic_primary_span(diagnostic),
         Some(source_span_for(source, "$config", 0)),
-        "the block-value directive is reported at its own span"
+        "the map-value directive is reported at its own span"
     );
 }
 

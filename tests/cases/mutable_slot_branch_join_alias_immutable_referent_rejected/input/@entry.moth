@@ -9,14 +9,14 @@ add_one {items ~[I32] :
     ~items.push(4)
 }
 mutate_param {items [I32], flag Bool :
-    slot ~[I32] = {0}
+    slot ~[I32] = [0]
     if flag:
         ~slot = identity(items)
     else
-        ~slot = {9}
+        ~slot = [9]
     ;
     add_one(~slot)
 }
-data [I32] = {1, 2, 3}
+data [I32] = [1, 2, 3]
 mutate_param(data, true)
 io.line([: mutable_slot_branch_join out=[data.length()]])

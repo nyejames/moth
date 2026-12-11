@@ -2,7 +2,7 @@
 
 mixed_forward { :
     count = 1
-    mixed = {count, 2.5}
+    mixed = [count, 2.5]
 }
 
 ~[:bound_integer_decimal_mixed_rejected]

@@ -1,7 +1,7 @@
 @sizes capacity
 
 render_facade {  -> String:
-    items ~[capacity String] = {}
+    items ~[capacity String] = []
     ~items.push("w") catch:
     ;
     ~items.push("x") catch:

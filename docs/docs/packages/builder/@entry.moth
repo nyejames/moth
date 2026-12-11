@@ -4,8 +4,8 @@
 [$in description:["Static site URLs, canvas drawing, WebGL2 graphics and live page state from the HTML builder."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Builder packages

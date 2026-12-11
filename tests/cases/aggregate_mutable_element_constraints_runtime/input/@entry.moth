@@ -4,7 +4,7 @@
 
 render_mutable_element_constraints {  -> String:
     big U64 = 18_446_744_073_709_551_615
-    items ~= {1, 2}
+    items ~= [1, 2]
     before = items.get(0) catch:
         then 0
     ;

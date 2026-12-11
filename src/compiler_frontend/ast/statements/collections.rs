@@ -1,13 +1,6 @@
-//! Collection and map literal parsing helpers.
-//!
-//! WHAT: parses `{...}` literals into `ExpressionOp::Collection` or
-//!       `ExpressionOp::Map` during AST construction. A literal whose entries are still
-//!       pending numeric fragments is returned as a deferred literal for body-root completion.
-//! WHY: curly-brace syntax introduces both homogeneous collections and ordered maps; the parser
-//!      must share the normal expression parser for item/key/value type-checking, and a literal
-//!      that cannot be typed yet must keep its numeric entries retained instead of guessing a type.
+//! Parses ordinary bracket constructions using the shared expression parser.
+//! Numeric entries that need receiving evidence stay with the literal until body completion.
 
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use std::collections::HashMap;
 
 use crate::compiler_frontend::ast::ScopeContext;
@@ -43,11 +36,12 @@ use crate::compiler_frontend::ast::type_resolution::validate_map_key_type;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    calls_data, token_lexical, types_borrows_targets,
+    calls_data, templates, token_lexical, types_borrows_targets,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticToken, InvalidCollectionTypeReason, InvalidMapLiteralReason, TypeMismatchContext,
-    ValueReceiverContext,
+    CompilerStage, DiagnosticToken, InvalidCollectionTypeReason, InvalidMapLiteralReason,
+    InvalidTemplateStructureReason, TypeMismatchContext, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -58,9 +52,10 @@ use crate::compiler_frontend::syntax_errors::expression_position::check_expressi
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_explicit_type_boundary;
 use crate::compiler_frontend::type_coercion::parse_context::{
-    CastTargetContext, ExpectedCollectionContext, ExpectedCurlyLiteralContext, ExpectedMapContext,
-    ExpectedType, cast_target_context_for_type_id, parse_expectation_for_type_id,
+    CastTargetContext, ExpectedCollectionContext, ExpectedMapContext, ExpectedType,
+    cast_target_context_for_type_id, parse_expectation_for_type_id,
 };
+use crate::compiler_frontend::utilities::token_scan::{BracketHead, classify_ast_bracket};
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::FixedScalarValue;
 
@@ -71,78 +66,131 @@ use moth_lexical::numeric::fixed_scalar::FixedScalarValue;
 ///      diagnostics at this syntax boundary.
 type CollectionParseResult<T> = Result<T, ExpressionParseError>;
 
-/// A parsed `{...}` literal at the expression boundary.
-///
-/// WHAT: `Ready` is a fully typed `OwnedExpr`. `Retained` is a literal whose entries still contain
-///       pending numeric fragments and must be finished by body-root completion.
-pub(crate) enum CurlyLiteral {
+/// An ordinary bracket construction at the expression boundary.
+pub(crate) enum BracketLiteral {
     Ready(OwnedExpr),
     Retained(DeferredExpression),
 }
 
-/// Entry point for parsing a `{...}` literal that may be a collection or a map.
-///
-/// WHAT: `retain_pending_numeric_fragment` lets literal-only numeric recipes stay deferred for the
-///       caller to finish instead of being resolved against the entry's default type. Every pending
-///       entry is captured as a fragment; a captured fragment gives its side a shape, so the literal
-///       is retained, because a named binding's type comes from later body context.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "curly parsing keeps cursor, expected curly context, scope, mutable type/expression/constant/string/path owners, value mode and numeric-retention policy separate"
-)]
-pub(crate) fn new_curly_literal(
+pub(crate) fn classify_value_bracket(
+    token_stream: &AstCursor,
+) -> CollectionParseResult<BracketHead> {
+    let head = classify_ast_bracket(token_stream);
+    if let Some((reason, span)) = head.operator_mistake {
+        return Err(token_lexical::common_syntax_mistake(reason, Some(span)).into());
+    }
+    if let (true, Some(colon)) = (head.has_direct_assignment, head.body_colon) {
+        return Err(calls_data::invalid_map_literal(
+            InvalidMapLiteralReason::BodyNotAllowed,
+            Some(colon),
+        )
+        .into());
+    }
+    if let Some(span) = head.assignment_after_unkeyed {
+        return Err(calls_data::invalid_map_literal(
+            InvalidMapLiteralReason::MixedCollectionMapEntries,
+            Some(span),
+        )
+        .into());
+    }
+    Ok(head)
+}
+
+/// Entry fragments receive text. Parse ordinary operands normally before
+/// checking the fragment contract; neither ordinary result kind is String.
+pub(crate) fn check_entry_bracket(
     token_stream: &mut AstCursor,
-    curly_context: ExpectedCurlyLiteralContext,
-    context: &ScopeContext,
+    scope_context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
-    value_mode: &ValueMode,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-    mismatch_context: TypeMismatchContext,
-    retain_pending_numeric_fragment: bool,
-) -> CollectionParseResult<CurlyLiteral> {
-    match curly_context {
-        ExpectedCurlyLiteralContext::Collection(collection_context) => parse_collection_literal(
-            token_stream,
-            collection_context,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            value_mode,
-            string_table,
-            path_fork,
-            mismatch_context,
-            retain_pending_numeric_fragment,
-        ),
-        ExpectedCurlyLiteralContext::Map(map_context) => parse_map_literal(
-            token_stream,
-            map_context,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            value_mode,
-            string_table,
-            path_fork,
-            mismatch_context,
-            retain_pending_numeric_fragment,
-        ),
-        ExpectedCurlyLiteralContext::Infer => parse_inferred_curly_literal(
-            token_stream,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            value_mode,
-            string_table,
-            path_fork,
-            mismatch_context,
-            retain_pending_numeric_fragment,
-        ),
+) -> CollectionParseResult<()> {
+    let head = classify_value_bracket(token_stream)?;
+    if head.is_structural() {
+        return Ok(());
     }
+    let opening = token_stream.current_span();
+    if !head.is_empty {
+        parse_bracket_literal(
+            ExpressionParseResources {
+                token_stream,
+                scope_context,
+                type_interner,
+                expression_builder,
+                const_values,
+                expected_type: &mut ExpectedType::Infer,
+                cast_target_context: &mut CastTargetContext::None,
+                value_mode: &ValueMode::ImmutableOwned,
+                string_table,
+                path_fork,
+            },
+            &head,
+            TypeMismatchContext::General,
+            false,
+        )?;
+    }
+    Err(templates::invalid_template_structure(
+        InvalidTemplateStructureReason::OrdinaryEntryFragment,
+        Some(opening),
+    )
+    .into())
+}
+
+/// Parse an already classified ordinary bracket. The receiver supplies types, not syntax.
+pub(crate) fn parse_bracket_literal(
+    mut resources: ExpressionParseResources<'_, '_, '_>,
+    head: &BracketHead,
+    mismatch_context: TypeMismatchContext,
+    retain: bool,
+) -> CollectionParseResult<BracketLiteral> {
+    let token_stream = &mut *resources.token_stream;
+    let site = LiteralSite {
+        opening_span: token_stream.current_span(),
+        mismatch_context,
+        is_empty: head.is_empty,
+        value_mode: *resources.value_mode,
+    };
+    let expected = match *resources.expected_type {
+        ExpectedType::Known(type_id) => Some(type_id),
+        _ => None,
+    };
+    let environment = resources.type_interner.environment();
+    let collection = expected.and_then(|type_id| {
+        let shape = environment.collection_shape(type_id)?;
+        Some(ExpectedCollectionContext {
+            collection_type_id: type_id,
+            element_type_id: shape.element_type,
+            fixed_capacity: shape.fixed_capacity,
+        })
+    });
+    let map = expected.and_then(|type_id| {
+        let shape = environment.map_shape(type_id)?;
+        Some(ExpectedMapContext {
+            key_type_id: shape.key_type,
+            value_type_id: shape.value_type,
+            map_type_id: Some(type_id),
+        })
+    });
+
+    // Keep the authored `]` visible to operand diagnostics, but never let an
+    // operand or its pre-scan borrow tokens from the next statement.
+    let previous_limit = head
+        .closing_position
+        .map(|close| token_stream.set_limit(close + 1))
+        .transpose()?;
+    token_stream.advance();
+    token_stream.skip_newlines();
+    let result = if head.has_direct_assignment {
+        parse_map_literal(&mut resources, map, site, retain)
+    } else {
+        parse_collection_literal(&mut resources, collection, site, retain)
+    };
+    if let Some(previous_limit) = previous_limit {
+        resources.token_stream.restore_limit(previous_limit);
+    }
+    result
 }
 
 /// Finishes a retained collection literal once its element type is known.
@@ -445,10 +493,10 @@ fn optional_entry_matches(
 
 /// Which expression boundary a literal entry stops at.
 #[derive(Clone, Copy)]
-enum CurlyEntryEnd {
-    /// A collection item or a map key: stops before `=`, `,`, or `}`.
+enum EntryEnd {
+    /// A collection item or a map key: stops before `=`, `,`, or `]`.
     ItemOrKey,
-    /// A map value: uses the ordinary expression boundary.
+    /// A map value can own catch recovery.
     Value,
 }
 
@@ -476,25 +524,25 @@ impl EntryExpectation {
 
 /// Builds the expectation for one entry from its side's known type, if any.
 fn side_expectation(
-    known_type: Option<TypeId>,
-    mismatch_context: TypeMismatchContext,
-    type_interner: &AstTypeInterner<'_>,
-    string_table: &mut StringTable,
-    path_fork: &PathInternerFork,
+    side: &LiteralSide,
+    resources: &mut ExpressionParseResources<'_, '_, '_>,
 ) -> EntryExpectation {
-    match known_type {
+    match side.known_type {
         Some(type_id) => EntryExpectation {
-            expected_type: parse_expectation_for_type_id(type_id, type_interner.environment()),
+            expected_type: parse_expectation_for_type_id(
+                type_id,
+                resources.type_interner.environment(),
+            ),
             cast_target_context: cast_target_context_for_type_id(
                 type_id,
-                type_interner.environment(),
-                string_table,
-                path_fork,
+                resources.type_interner.environment(),
+                resources.string_table,
+                resources.path_fork,
             ),
             expected_types: vec![type_id],
-            mismatch_context,
+            mismatch_context: side.mismatch_context,
         },
-        None => EntryExpectation::infer(mismatch_context),
+        None => EntryExpectation::infer(side.mismatch_context),
     }
 }
 
@@ -503,25 +551,24 @@ fn side_expectation(
 /// WHAT: a parsed entry is `Ready`. A child that defers numeric completion (`NumericDeferral`) is
 ///       always captured as a `Fragment` owned by the literal, whether or not the literal retains
 ///       literal-only recipes; `retain` controls only that literal-only retention.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "entry parsing keeps cursor and scope, mutable type/expression/constant/string/path owners and receiving expectation, entry terminator and numeric-retention policy separate"
-)]
-fn parse_curly_entry(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
+fn parse_literal_entry(
+    resources: &mut ExpressionParseResources<'_, '_, '_>,
     expectation: &mut EntryExpectation,
-    end: CurlyEntryEnd,
+    end: EntryEnd,
     retain: bool,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
 ) -> CollectionParseResult<DeferredLiteralValue> {
-    // A directive is never a value, so it can never begin a curly-literal entry. Route it to the
-    // shared typed wrong-target diagnostic instead of the generic expression unexpected-token
-    // path; the authored span is the directive token regardless of the preceding comma or newline.
+    let ExpressionParseResources {
+        token_stream,
+        scope_context: context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+        ..
+    } = resources;
+    // A source directive cannot begin a literal entry. Route it to the
+    // shared wrong-target diagnostic if the expression reaches one.
     if token_stream.current_tag() == TokenTag::STYLE_DIRECTIVE {
         return Err(source_directive_wrong_target_error(
             token_stream,
@@ -530,12 +577,11 @@ fn parse_curly_entry(
     }
 
     // `;` closes a scope, never a literal entry. Name it before the expression parser runs, which
-    // would otherwise receive an empty fragment for `{; ...}` and report a compiler invariant
+    // would otherwise receive an empty fragment and report a compiler invariant
     // instead of the authored token.
     if token_stream.current_tag() == TokenTag::END {
         return Err(unexpected_statement_end(token_stream));
     }
-
     let mut entry_context = context.new_child_expression(expectation.expected_types.clone());
     // Propagate the parent context kind so that constant-context restrictions apply to entries.
     entry_context.kind = context.kind.clone();
@@ -556,8 +602,8 @@ fn parse_curly_entry(
         path_fork,
     };
     let input = match end {
-        CurlyEntryEnd::ItemOrKey => ExpressionParseInput::without_boundary_catch(resources, false),
-        CurlyEntryEnd::Value => ExpressionParseInput::ordinary(resources, false),
+        EntryEnd::ItemOrKey => ExpressionParseInput::without_boundary_catch(resources, false),
+        EntryEnd::Value => ExpressionParseInput::ordinary(resources, false),
     }
     .with_mismatch_context(expectation.mismatch_context);
     // The literal owns each complete entry. Nested producers must retain their own syntax before
@@ -570,11 +616,11 @@ fn parse_curly_entry(
     };
 
     let parsed = match end {
-        CurlyEntryEnd::ItemOrKey => create_complete_expression_until(
+        EntryEnd::ItemOrKey => create_complete_expression_until(
             input,
-            &[TokenTag::ASSIGN, TokenTag::COMMA, TokenTag::CLOSE_CURLY],
+            &[TokenTag::ASSIGN, TokenTag::COMMA, TokenTag::TEMPLATE_CLOSE],
         ),
-        CurlyEntryEnd::Value => create_expression_with_trailing_newline_policy(input),
+        EntryEnd::Value => create_expression_with_trailing_newline_policy(input),
     };
 
     match parsed {
@@ -601,6 +647,7 @@ struct LiteralSite {
     opening_span: SourceSpan,
     mismatch_context: TypeMismatchContext,
     value_mode: ValueMode,
+    is_empty: bool,
 }
 
 /// Type and shape state for one side of a literal (a collection element, or a map key or value).
@@ -690,10 +737,6 @@ impl CollectionEntries {
         }
     }
 
-    fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
     fn push(&mut self, value: DeferredLiteralValue) {
         match self {
             Self::Deferred(items) => items.push(value),
@@ -735,13 +778,6 @@ enum MapEntries {
 }
 
 impl MapEntries {
-    fn is_empty(&self) -> bool {
-        match self {
-            Self::Ready(entries) => entries.is_empty(),
-            Self::Deferred(entries) => entries.is_empty(),
-        }
-    }
-
     fn push(&mut self, key: DeferredLiteralValue, value: DeferredLiteralValue) {
         match self {
             Self::Deferred(entries) => entries.push(DeferredMapEntry { key, value }),
@@ -803,21 +839,19 @@ fn internal_literal_error(message: &'static str) -> ExpressionParseError {
     )
 }
 
-/// Rejects a literal whose closing `}` was never reached, before any constructor is built.
-fn require_closing_curly(
-    token_stream: &mut AstCursor,
-    consumed_close_curly: bool,
-    string_table: &mut StringTable,
-) -> CollectionParseResult<()> {
-    if consumed_close_curly {
-        return Ok(());
-    }
-
-    Err(token_lexical::missing_closing_delimiter(
-        string_table.get_or_intern("}".to_owned()),
-        Some(token_stream.current_span()),
+fn unclosed_literal(
+    resources: &mut ExpressionParseResources<'_, '_, '_>,
+    opening_span: SourceSpan,
+) -> ExpressionParseError {
+    token_lexical::unexpected_end_of_file(
+        Some(resources.string_table.intern("]")),
+        Some(resources.token_stream.current_span()),
     )
-    .into())
+    .with_label(
+        Some(opening_span),
+        Some(LabelDraftMessage::UnclosedDelimiterStartsHere),
+    )
+    .into()
 }
 
 /// Joins one incoming shape into a side, creating the side's shape on first use.
@@ -895,10 +929,11 @@ fn join_fragment_shape(
 fn settle_side_value(
     side: &mut LiteralSide,
     value: DeferredLiteralValue,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
+    resources: &mut ExpressionParseResources<'_, '_, '_>,
 ) -> CollectionParseResult<DeferredLiteralValue> {
+    let context = resources.scope_context;
+    let type_interner = &mut *resources.type_interner;
+    let expression_builder = &mut *resources.expression_builder;
     match value {
         DeferredLiteralValue::Ready(expression) => {
             let view = expression_builder.view(expression)?;
@@ -1153,61 +1188,35 @@ fn forward_entry_expectation<'env>(
 //  Collection literal parsing
 // ------------------------
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "collection parsing keeps cursor, expected collection context, scope, mutable type/expression/constant/string/path owners, value mode and numeric-retention policy separate"
-)]
 fn parse_collection_literal(
-    token_stream: &mut AstCursor,
-    collection_context: ExpectedCollectionContext,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    value_mode: &ValueMode,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-    mismatch_context: TypeMismatchContext,
+    resources: &mut ExpressionParseResources<'_, '_, '_>,
+    collection_context: Option<ExpectedCollectionContext>,
+    site: LiteralSite,
     retain: bool,
-) -> CollectionParseResult<CurlyLiteral> {
-    let site = LiteralSite {
-        opening_span: token_stream.current_span(),
-        mismatch_context,
-        value_mode: *value_mode,
-    };
-
-    let known_element = Some(collection_context.element_type_id);
-    // The current token is an open curly brace; skip to the first value.
-    token_stream.advance();
-
+) -> CollectionParseResult<BracketLiteral> {
+    if site.is_empty && collection_context.is_none() {
+        return Err(types_borrows_targets::empty_collection_type_ambiguity(Some(
+            site.opening_span,
+        ))
+        .into());
+    }
+    let known_element = collection_context.map(|expected| expected.element_type_id);
     let mut build = CollectionBuild {
         element: LiteralSide::new(
             known_element,
             ValueReceiverContext::CollectionElement,
-            mismatch_context,
+            site.mismatch_context,
         ),
         entries: CollectionEntries::Ready(Vec::new()),
     };
-    let consumed_close_curly = parse_collection_entries(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-        &mut build,
-        retain,
-    )?;
-
-    require_closing_curly(token_stream, consumed_close_curly, string_table)?;
+    parse_collection_entries(resources, &mut build, retain, site.opening_span)?;
 
     finish_collection_literal(
         build,
-        Some(collection_context),
-        context,
-        type_interner,
-        expression_builder,
+        collection_context,
+        resources.scope_context,
+        resources.type_interner,
+        resources.expression_builder,
         site,
     )
 }
@@ -1219,7 +1228,7 @@ fn finish_collection_literal(
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     site: LiteralSite,
-) -> CollectionParseResult<CurlyLiteral> {
+) -> CollectionParseResult<BracketLiteral> {
     let fixed_capacity = collection_context.and_then(|expected| expected.fixed_capacity);
 
     // The closer fixes the entry count. Deferred completion resolves element types
@@ -1244,7 +1253,7 @@ fn finish_collection_literal(
                 element: element_shape,
                 fixed_capacity,
             })?;
-        return Ok(CurlyLiteral::Retained(DeferredExpression::Collection(
+        return Ok(BracketLiteral::Retained(DeferredExpression::Collection(
             Box::new(DeferredCollectionLiteral {
                 shape,
                 element_shape,
@@ -1260,7 +1269,7 @@ fn finish_collection_literal(
     let element_type_id = known_side_type(&build.element)?;
     let items = build.entries.into_ready()?;
 
-    Ok(CurlyLiteral::Ready(build_collection_expression(
+    Ok(BracketLiteral::Ready(build_collection_expression(
         items,
         element_type_id,
         collection_context,
@@ -1271,89 +1280,54 @@ fn finish_collection_literal(
     )?))
 }
 
-/// Parses collection items until the closing `}`. Returns whether `}` was consumed.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "collection entries keep stream, scope, build, retain flag and mutable parse resources apart"
-)]
+/// Parses collection items and leaves the closing `]` for expression dispatch.
 fn parse_collection_entries(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
+    resources: &mut ExpressionParseResources<'_, '_, '_>,
     build: &mut CollectionBuild,
     retain: bool,
-) -> CollectionParseResult<bool> {
-    let mut consumed_close_curly = false;
-    let mut awaiting_item = build.entries.is_empty();
+    opening_span: SourceSpan,
+) -> CollectionParseResult<()> {
+    let mut awaiting_item = true;
 
-    // ------------------------
-    //  Parse collection items
-    // ------------------------
-    while token_stream.position() < token_stream.length() {
-        match token_stream.current_tag() {
-            TokenTag::CLOSE_CURLY => {
-                consumed_close_curly = true;
-                break;
+    while resources.token_stream.position() < resources.token_stream.length() {
+        match resources.token_stream.current_tag() {
+            TokenTag::TEMPLATE_CLOSE => return Ok(()),
+            TokenTag::EOF | TokenTag::CLOSE_CURLY => {
+                return Err(unclosed_literal(resources, opening_span));
             }
 
             TokenTag::NEWLINE => {
-                token_stream.advance();
+                resources.token_stream.advance();
             }
 
             TokenTag::COMMA => {
                 if awaiting_item {
                     return Err(token_lexical::missing_collection_item(Some(
-                        token_stream.current_span(),
+                        resources.token_stream.current_span(),
                     ))
                     .into());
                 }
                 awaiting_item = true;
-                token_stream.advance();
+                resources.token_stream.advance();
             }
 
             _ => {
                 if !awaiting_item {
                     return Err(token_lexical::missing_collection_item(Some(
-                        token_stream.current_span(),
+                        resources.token_stream.current_span(),
                     ))
                     .into());
                 }
-                let mut expectation = side_expectation(
-                    build.element.known_type,
-                    build.element.mismatch_context,
-                    type_interner,
-                    string_table,
-                    path_fork,
-                );
-                let parsed_item = parse_curly_entry(
-                    token_stream,
-                    context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    &mut expectation,
-                    CurlyEntryEnd::ItemOrKey,
-                    retain,
-                    string_table,
-                    path_fork,
-                )?;
+                let mut expectation = side_expectation(&build.element, resources);
+                let parsed_item =
+                    parse_literal_entry(resources, &mut expectation, EntryEnd::ItemOrKey, retain)?;
 
                 // A trailing `=` means the literal is mixing collection and map syntax.
-                if let Some(error) = mixed_collection_entry_error(token_stream) {
+                if let Some(error) = mixed_collection_entry_error(resources.token_stream) {
                     return Err(error.into());
                 }
 
-                let settled = settle_side_value(
-                    &mut build.element,
-                    parsed_item,
-                    context,
-                    type_interner,
-                    expression_builder,
-                )?;
+                let settled = settle_side_value(&mut build.element, parsed_item, resources)?;
                 build.entries.push(settled);
 
                 awaiting_item = false;
@@ -1361,7 +1335,7 @@ fn parse_collection_entries(
         }
     }
 
-    Ok(consumed_close_curly)
+    Err(unclosed_literal(resources, opening_span))
 }
 
 // ------------------------
@@ -1547,77 +1521,57 @@ fn reject_missing_map_value_expression(token_stream: &mut AstCursor) -> Collecti
     }
 
     match token_stream.current_tag() {
-        TokenTag::CLOSE_CURLY | TokenTag::COMMA => Err(calls_data::invalid_map_literal(
-            InvalidMapLiteralReason::MissingValueExpression,
-            Some(token_stream.current_span()),
-        )
-        .into()),
+        TokenTag::TEMPLATE_CLOSE | TokenTag::COMMA | TokenTag::CLOSE_CURLY => {
+            Err(calls_data::invalid_map_literal(
+                InvalidMapLiteralReason::MissingValueExpression,
+                Some(token_stream.current_span()),
+            )
+            .into())
+        }
         _ => Ok(()),
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "map parsing keeps cursor, expected map context, scope, mutable type/expression/constant/string/path owners, value mode and numeric-retention policy separate"
-)]
 fn parse_map_literal(
-    token_stream: &mut AstCursor,
-    map_context: ExpectedMapContext,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    value_mode: &ValueMode,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-    mismatch_context: TypeMismatchContext,
+    resources: &mut ExpressionParseResources<'_, '_, '_>,
+    map_context: Option<ExpectedMapContext>,
+    site: LiteralSite,
     retain: bool,
-) -> CollectionParseResult<CurlyLiteral> {
-    let site = LiteralSite {
-        opening_span: token_stream.current_span(),
-        mismatch_context,
-        value_mode: *value_mode,
-    };
-    let key_type_id = map_context.key_type_id;
-    let value_type_id = map_context.value_type_id;
-
-    // The current token is an open curly brace; skip to the first entry.
-    token_stream.advance();
-
+) -> CollectionParseResult<BracketLiteral> {
+    if site.is_empty {
+        if map_context.is_none() {
+            return Err(types_borrows_targets::empty_collection_type_ambiguity(Some(
+                site.opening_span,
+            ))
+            .into());
+        }
+        resources.token_stream.advance();
+        resources.token_stream.skip_newlines();
+    }
+    let key_type = map_context.as_ref().map(|expected| expected.key_type_id);
+    let value_type = map_context.as_ref().map(|expected| expected.value_type_id);
     let mut build = MapBuild {
         key: LiteralSide::new(
-            Some(key_type_id),
+            key_type,
             ValueReceiverContext::MapKey,
-            mismatch_context,
+            site.mismatch_context,
         ),
         value: LiteralSide::new(
-            Some(value_type_id),
+            value_type,
             ValueReceiverContext::MapValue,
-            mismatch_context,
+            site.mismatch_context,
         ),
         known_keys: HashMap::new(),
         entries: MapEntries::Ready(Vec::new()),
     };
-    let consumed_close_curly = parse_map_entries(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-        &mut build,
-        retain,
-    )?;
-
-    require_closing_curly(token_stream, consumed_close_curly, string_table)?;
+    parse_map_entries(resources, &mut build, retain, site.opening_span)?;
 
     finish_map_literal(
         build,
-        Some(map_context),
-        context,
-        type_interner,
-        expression_builder,
+        map_context,
+        resources.scope_context,
+        resources.type_interner,
+        resources.expression_builder,
         site,
     )
 }
@@ -1629,7 +1583,7 @@ fn finish_map_literal(
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     site: LiteralSite,
-) -> CollectionParseResult<CurlyLiteral> {
+) -> CollectionParseResult<BracketLiteral> {
     if build.key.shape.is_some() || build.value.shape.is_some() {
         let key_shape = side_shape_or_concrete(&build.key, context)?;
         let value_shape = side_shape_or_concrete(&build.value, context)?;
@@ -1637,7 +1591,7 @@ fn finish_map_literal(
             key: key_shape,
             value: value_shape,
         })?;
-        return Ok(CurlyLiteral::Retained(DeferredExpression::Map(Box::new(
+        return Ok(BracketLiteral::Retained(DeferredExpression::Map(Box::new(
             DeferredMapLiteral {
                 shape,
                 key_shape,
@@ -1654,7 +1608,7 @@ fn finish_map_literal(
     let key_type_id = known_side_type(&build.key)?;
     let value_type_id = known_side_type(&build.value)?;
     let entries = build.entries.into_ready()?;
-    Ok(CurlyLiteral::Ready(build_map_expression(
+    Ok(BracketLiteral::Ready(build_map_expression(
         entries,
         key_type_id,
         value_type_id,
@@ -1666,124 +1620,71 @@ fn finish_map_literal(
     )?))
 }
 
-/// Parses map entries until the closing `}`. Returns whether `}` was consumed.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "map entries keep stream, scope, build, retain flag and mutable parse resources apart"
-)]
+/// Parses map entries and leaves the closing `]` for expression dispatch.
 fn parse_map_entries(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
+    resources: &mut ExpressionParseResources<'_, '_, '_>,
     build: &mut MapBuild,
     retain: bool,
-) -> CollectionParseResult<bool> {
-    let mut consumed_close_curly = false;
-    let mut awaiting_entry = build.entries.is_empty();
+    opening_span: SourceSpan,
+) -> CollectionParseResult<()> {
+    let mut awaiting_entry = true;
 
-    // ------------------------
-    //  Parse map entries
-    // ------------------------
-    while token_stream.position() < token_stream.length() {
-        match token_stream.current_tag() {
-            TokenTag::CLOSE_CURLY => {
-                consumed_close_curly = true;
-                break;
+    while resources.token_stream.position() < resources.token_stream.length() {
+        match resources.token_stream.current_tag() {
+            TokenTag::TEMPLATE_CLOSE => return Ok(()),
+            TokenTag::EOF | TokenTag::CLOSE_CURLY => {
+                return Err(unclosed_literal(resources, opening_span));
             }
 
             TokenTag::NEWLINE => {
-                token_stream.advance();
+                resources.token_stream.advance();
             }
 
             TokenTag::COMMA => {
                 if awaiting_entry {
                     return Err(token_lexical::missing_collection_item(Some(
-                        token_stream.current_span(),
+                        resources.token_stream.current_span(),
                     ))
                     .into());
                 }
                 awaiting_entry = true;
-                token_stream.advance();
+                resources.token_stream.advance();
             }
 
             // A map value's expression stops at a scope closer, which never separates entries.
-            TokenTag::END => return Err(unexpected_statement_end(token_stream)),
+            TokenTag::END => return Err(unexpected_statement_end(resources.token_stream)),
 
             _ => {
                 if !awaiting_entry {
                     return Err(token_lexical::missing_collection_item(Some(
-                        token_stream.current_span(),
+                        resources.token_stream.current_span(),
                     ))
                     .into());
                 }
-                reject_missing_map_key_expression(token_stream)?;
+                reject_missing_map_key_expression(resources.token_stream)?;
 
-                let mut key_expectation = side_expectation(
-                    build.key.known_type,
-                    build.key.mismatch_context,
-                    type_interner,
-                    string_table,
-                    path_fork,
-                );
-                let parsed_key = parse_curly_entry(
-                    token_stream,
-                    context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
+                let mut key_expectation = side_expectation(&build.key, resources);
+                let parsed_key = parse_literal_entry(
+                    resources,
                     &mut key_expectation,
-                    CurlyEntryEnd::ItemOrKey,
+                    EntryEnd::ItemOrKey,
                     retain,
-                    string_table,
-                    path_fork,
                 )?;
 
-                let value_expectation = side_expectation(
-                    build.value.known_type,
-                    build.value.mismatch_context,
-                    type_interner,
-                    string_table,
-                    path_fork,
-                );
-                finish_map_entry(
-                    token_stream,
-                    context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    string_table,
-                    path_fork,
-                    build,
-                    parsed_key,
-                    value_expectation,
-                    retain,
-                )?;
+                let value_expectation = side_expectation(&build.value, resources);
+                finish_map_entry(resources, build, parsed_key, value_expectation, retain)?;
 
                 awaiting_entry = false;
             }
         }
     }
 
-    Ok(consumed_close_curly)
+    Err(unclosed_literal(resources, opening_span))
 }
 
 /// Parses the separator and value of one map entry whose key is already parsed, then records it.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "map entry completion keeps cursor and scope, mutable type/expression/constant/string/path owners and map build, owned key and value expectation and numeric-retention policy separate"
-)]
 fn finish_map_entry(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
+    resources: &mut ExpressionParseResources<'_, '_, '_>,
     build: &mut MapBuild,
     key: DeferredLiteralValue,
     mut value_expectation: EntryExpectation,
@@ -1791,211 +1692,31 @@ fn finish_map_entry(
 ) -> CollectionParseResult<()> {
     // Top-level `=` separates key from value. Check `==` before consuming the separator so
     // equality common-mistake diagnostics remain specific.
-    consume_map_entry_separator(token_stream)?;
-    reject_missing_map_value_expression(token_stream)?;
+    consume_map_entry_separator(resources.token_stream)?;
+    reject_missing_map_value_expression(resources.token_stream)?;
 
-    let parsed_value = parse_curly_entry(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        &mut value_expectation,
-        CurlyEntryEnd::Value,
-        retain,
-        string_table,
-        path_fork,
-    )?;
+    let parsed_value =
+        parse_literal_entry(resources, &mut value_expectation, EntryEnd::Value, retain)?;
 
-    let key = settle_side_value(
-        &mut build.key,
-        key,
-        context,
-        type_interner,
-        expression_builder,
-    )?;
-    let value = settle_side_value(
-        &mut build.value,
-        parsed_value,
-        context,
-        type_interner,
-        expression_builder,
-    )?;
+    let key = settle_side_value(&mut build.key, key, resources)?;
+    let value = settle_side_value(&mut build.value, parsed_value, resources)?;
 
     if let (DeferredLiteralValue::Ready(key_expression), Some(key_type_id)) =
         (&key, build.key.known_type)
     {
         validate_map_key_entry(
-            expression_builder.view(*key_expression)?,
+            resources.expression_builder.view(*key_expression)?,
             key_type_id,
-            context,
-            type_interner,
-            const_values,
-            string_table,
+            resources.scope_context,
+            resources.type_interner,
+            resources.const_values,
+            resources.string_table,
             &mut build.known_keys,
         )?;
     }
 
     build.entries.push(key, value);
     Ok(())
-}
-
-// ------------------------
-//  Inferred curly literal parsing
-// ------------------------
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "inferred curly keeps stream, scope, value mode, retain flag and mutable parse resources apart"
-)]
-fn parse_inferred_curly_literal(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    value_mode: &ValueMode,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-    mismatch_context: TypeMismatchContext,
-    retain: bool,
-) -> CollectionParseResult<CurlyLiteral> {
-    let site = LiteralSite {
-        opening_span: token_stream.current_span(),
-        mismatch_context,
-        value_mode: *value_mode,
-    };
-
-    // Collection delimiters own intervening newlines; normalize them before the bounded
-    // expression parser sees the first entry as a possible scope closer.
-    token_stream.advance();
-    token_stream.skip_newlines();
-
-    // Empty inferred `{}` keeps existing collection ambiguity behavior.
-    if token_stream.current_tag() == TokenTag::CLOSE_CURLY {
-        token_stream.advance();
-        return Err(types_borrows_targets::empty_collection_type_ambiguity(Some(
-            site.opening_span,
-        ))
-        .into());
-    }
-    reject_missing_map_key_expression(token_stream)?;
-
-    let mut first_expectation = EntryExpectation::infer(mismatch_context);
-    let first_entry = parse_curly_entry(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        &mut first_expectation,
-        CurlyEntryEnd::ItemOrKey,
-        retain,
-        string_table,
-        path_fork,
-    )?;
-
-    match token_stream.current_tag() {
-        // First entry has `=`  =>  this is a map literal.
-        TokenTag::ASSIGN => {
-            let mut build = MapBuild {
-                key: LiteralSide::new(None, ValueReceiverContext::MapKey, mismatch_context),
-                value: LiteralSide::new(None, ValueReceiverContext::MapValue, mismatch_context),
-                known_keys: HashMap::new(),
-                entries: MapEntries::Ready(Vec::new()),
-            };
-
-            // The first value shares the first key's cast context and has no value expectation.
-            let value_expectation = EntryExpectation {
-                expected_type: ExpectedType::Infer,
-                cast_target_context: first_expectation.cast_target_context,
-                expected_types: Vec::new(),
-                mismatch_context: first_expectation.mismatch_context,
-            };
-            finish_map_entry(
-                token_stream,
-                context,
-                type_interner,
-                expression_builder,
-                const_values,
-                string_table,
-                path_fork,
-                &mut build,
-                first_entry,
-                value_expectation,
-                retain,
-            )?;
-
-            let consumed_close_curly = parse_map_entries(
-                token_stream,
-                context,
-                type_interner,
-                expression_builder,
-                const_values,
-                string_table,
-                path_fork,
-                &mut build,
-                retain,
-            )?;
-            require_closing_curly(token_stream, consumed_close_curly, string_table)?;
-
-            finish_map_literal(
-                build,
-                None,
-                context,
-                type_interner,
-                expression_builder,
-                site,
-            )
-        }
-
-        // First expression is followed by `,` or `}`  =>  collection literal.
-        TokenTag::COMMA | TokenTag::CLOSE_CURLY => {
-            let mut build = CollectionBuild {
-                element: LiteralSide::new(
-                    None,
-                    ValueReceiverContext::CollectionElement,
-                    mismatch_context,
-                ),
-                entries: CollectionEntries::Ready(Vec::new()),
-            };
-            let settled_first = settle_side_value(
-                &mut build.element,
-                first_entry,
-                context,
-                type_interner,
-                expression_builder,
-            )?;
-            build.entries.push(settled_first);
-
-            let consumed_close_curly = parse_collection_entries(
-                token_stream,
-                context,
-                type_interner,
-                expression_builder,
-                const_values,
-                string_table,
-                path_fork,
-                &mut build,
-                retain,
-            )?;
-            require_closing_curly(token_stream, consumed_close_curly, string_table)?;
-
-            finish_collection_literal(
-                build,
-                None,
-                context,
-                type_interner,
-                expression_builder,
-                site,
-            )
-        }
-
-        _ => {
-            // Any other token after the first expression is invalid in both shapes.
-            Err(token_lexical::missing_collection_item(Some(token_stream.current_span())).into())
-        }
-    }
 }
 
 // ------------------------

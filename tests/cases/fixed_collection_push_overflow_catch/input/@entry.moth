@@ -7,7 +7,7 @@ push_overflow_message {items ~[1 I32]  -> String:
 }
 
 render_overflow {  -> String:
-    items ~[1 I32] = {}
+    items ~[1 I32] = []
     ~items.push(1) catch:
     ;
     message = push_overflow_message(~items)

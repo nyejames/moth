@@ -5,7 +5,7 @@ Box type T = |
 make_boxes {  -> [Box of Byte], U8:
     box Box of Byte = Box(200)
     raw U8 = cast box.value
-    return {box}, raw
+    return [box], raw
 }
 
 render_boxes {  -> String:

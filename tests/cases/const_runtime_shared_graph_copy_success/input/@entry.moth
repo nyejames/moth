@@ -1,7 +1,7 @@
 Duo = |first [I32], second [I32]|
 
 make #{  -> Duo:
-    items [I32] = {1}
+    items [I32] = [1]
     return Duo(first = items, second = items)
 }
 

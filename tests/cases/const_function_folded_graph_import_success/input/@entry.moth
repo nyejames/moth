@@ -1,12 +1,12 @@
 @provider shared_value, distinct_value, make_shared, make_distinct, read_private
 
 local_shared #{  -> [[I32]]:
-    child ~= {1}
-    return {child, child}
+    child ~= [1]
+    return [child, child]
 }
 
 local_distinct #{  -> [[I32]]:
-    return {{1}, {1}}
+    return [[1], [1]]
 }
 
 local_shared_value #= local_shared()

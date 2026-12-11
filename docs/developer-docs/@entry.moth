@@ -5,8 +5,8 @@
 [$in description:["Compiler and build-system references for contributors and anyone reading Moth's internals."]]
 [$in head:[theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:

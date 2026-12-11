@@ -1,6 +1,6 @@
 Leaf = |items [I32]|
 Pair = |left Leaf, right Leaf|
-x = Leaf({1})
+x = Leaf([1])
 p = Pair(x, x)
 owned ~= copy p
 r = owned.right.items

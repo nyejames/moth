@@ -27,7 +27,7 @@ compute {
     items [
         I32
     ] =
-        {seed(), offset()},
+        [seed(), offset()],
     prefix String = [:result],
     ->
     I32,
@@ -60,5 +60,5 @@ noop()
 value, label = compute()
 counter ~= Counter(0)
 ~counter.set(value)
-fixed [4 I32] = {1}
-~[:[label]=[counter.read()]; sizes=[sizes(fixed, {"two" = 2}, Box({3}))]]
+fixed [4 I32] = [1]
+~[:[label]=[counter.read()]; sizes=[sizes(fixed, ["two" = 2], Box([3]))]]

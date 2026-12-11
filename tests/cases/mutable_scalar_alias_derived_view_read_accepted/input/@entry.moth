@@ -10,9 +10,9 @@ show {items [I32]  -> I32:
 }
 
 probe {  -> I32:
-    slot ~= {0}
+    slot ~= [0]
     writer ~= slot
-    ~writer = {1}
+    ~writer = [1]
     view = identity(writer)
     size = view.length()
     other = show(view)

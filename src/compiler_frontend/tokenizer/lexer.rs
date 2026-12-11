@@ -1015,7 +1015,7 @@ fn get_token_tag(
                 return emit_double_colon(stream, qualifier_attached, variant_attached);
             }
 
-            if stream.try_start_template_body() {
+            if stream.try_start_template_body(context.last_meaningful_token_tag) {
                 return emit_static(stream, TokenTag::START_TEMPLATE_BODY);
             }
 
@@ -1134,6 +1134,7 @@ fn get_token_tag(
         }
 
         if current_char == '{' {
+            stream.note_template_head_brace();
             stream.track_template_head_group(current_char);
             return emit_static(stream, TokenTag::OPEN_CURLY);
         }

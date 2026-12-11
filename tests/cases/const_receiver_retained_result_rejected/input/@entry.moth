@@ -5,7 +5,7 @@ parts #{this Box  -> [I32], I32:
 }
 
 observe #{  -> I32:
-    item ~= Box({3, 4})
+    item ~= Box([3, 4])
     saved, before = item.parts()
     ~item.values.push(8)
     return saved.length() + before

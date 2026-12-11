@@ -33,16 +33,17 @@ pub(crate) struct MemoryLedgerSnapshot {
     pub(crate) source_tokens_shape_capacity_bytes: usize,
     pub(crate) source_tokens_span_bytes: usize,
     pub(crate) source_tokens_span_capacity_bytes: usize,
+    pub(crate) source_tokens_bracket_pair_bytes: usize,
     pub(crate) source_tokens_numeric_store_bytes: usize,
     pub(crate) source_tokens_numeric_store_capacity_bytes: usize,
     pub(crate) source_tokens_path_store_bytes: usize,
     pub(crate) source_tokens_path_store_capacity_bytes: usize,
     pub(crate) source_tokens_sequence_store_bytes: usize,
     pub(crate) source_tokens_sequence_store_capacity_bytes: usize,
-    /// Cumulative sum of builder shape/span backing capacities sampled at `finish`.
+    /// Cumulative sum of token builder backing capacities sampled at `finish`.
     /// This is construction pressure, not simultaneous live storage.
     pub(crate) transient_construction_buffer_bytes: usize,
-    /// Largest individual builder shape/span capacity sample observed at `finish`.
+    /// Largest individual token builder backing capacity sample observed at `finish`.
     /// It is a high-water observation, not a claim that all builders coexist.
     pub(crate) transient_construction_peak_bytes: usize,
     pub(crate) donor_identity_string_tables: usize,
@@ -110,6 +111,7 @@ mod enabled {
         shape_capacity_bytes: usize,
         span_bytes: usize,
         span_capacity_bytes: usize,
+        bracket_pair_bytes: usize,
         numeric_store_bytes: usize,
         numeric_store_capacity_bytes: usize,
         sequence_store_bytes: usize,
@@ -130,6 +132,7 @@ mod enabled {
         shape_capacity_bytes: usize,
         span_bytes: usize,
         span_capacity_bytes: usize,
+        bracket_pair_bytes: usize,
         numeric_store_bytes: usize,
         numeric_store_capacity_bytes: usize,
         path_store_bytes: usize,
@@ -307,6 +310,11 @@ mod enabled {
                     .span_capacity_bytes
                     .saturating_sub(previous.span_capacity_bytes)
                     .saturating_add(metrics.span_capacity_bytes);
+                ledger.source_totals.bracket_pair_bytes = ledger
+                    .source_totals
+                    .bracket_pair_bytes
+                    .saturating_sub(previous.bracket_pair_bytes)
+                    .saturating_add(metrics.bracket_pair_bytes);
                 ledger.source_totals.numeric_store_bytes = ledger
                     .source_totals
                     .numeric_store_bytes
@@ -346,6 +354,7 @@ mod enabled {
                         shape_capacity_bytes: metrics.shape_capacity_bytes,
                         span_bytes: metrics.span_bytes,
                         span_capacity_bytes: metrics.span_capacity_bytes,
+                        bracket_pair_bytes: metrics.bracket_pair_bytes,
                         numeric_store_bytes: metrics.numeric_store_bytes,
                         numeric_store_capacity_bytes: metrics.numeric_store_capacity_bytes,
                         sequence_store_bytes: metrics.sequence_store_bytes,
@@ -376,6 +385,7 @@ mod enabled {
                 shape_capacity_bytes: metrics.shape_capacity_bytes,
                 span_bytes: metrics.span_bytes,
                 span_capacity_bytes: metrics.span_capacity_bytes,
+                bracket_pair_bytes: metrics.bracket_pair_bytes,
                 numeric_store_bytes: metrics.numeric_store_bytes,
                 numeric_store_capacity_bytes: metrics.numeric_store_capacity_bytes,
                 sequence_store_bytes: metrics.sequence_store_bytes,
@@ -400,6 +410,10 @@ mod enabled {
                 .source_totals
                 .span_capacity_bytes
                 .saturating_add(metrics.span_capacity_bytes);
+            ledger.source_totals.bracket_pair_bytes = ledger
+                .source_totals
+                .bracket_pair_bytes
+                .saturating_add(metrics.bracket_pair_bytes);
             ledger.source_totals.numeric_store_bytes = ledger
                 .source_totals
                 .numeric_store_bytes
@@ -440,6 +454,10 @@ mod enabled {
                     .source_totals
                     .span_capacity_bytes
                     .saturating_sub(owner.span_capacity_bytes);
+                ledger.source_totals.bracket_pair_bytes = ledger
+                    .source_totals
+                    .bracket_pair_bytes
+                    .saturating_sub(owner.bracket_pair_bytes);
                 ledger.source_totals.numeric_store_bytes = ledger
                     .source_totals
                     .numeric_store_bytes
@@ -747,6 +765,7 @@ mod enabled {
                 source_tokens_shape_capacity_bytes: totals.shape_capacity_bytes,
                 source_tokens_span_bytes: totals.span_bytes,
                 source_tokens_span_capacity_bytes: totals.span_capacity_bytes,
+                source_tokens_bracket_pair_bytes: totals.bracket_pair_bytes,
                 source_tokens_numeric_store_bytes: totals.numeric_store_bytes,
                 source_tokens_numeric_store_capacity_bytes: totals.numeric_store_capacity_bytes,
                 source_tokens_path_store_bytes: totals.path_store_bytes,

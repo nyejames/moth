@@ -3,10 +3,10 @@
 -- binding still owns that storage. The catch fallback stores a fresh collection, but the joined
 -- slot still aliases `rows` on the success path.
 mutate_param {rows [[I32]] :
-    slot ~[I32] = {0}
+    slot ~[I32] = [0]
     ~slot = rows.get(0) catch:
-        then {7}
+        then [7]
     ;
     ~slot.push(4)
 }
-mutate_param({{9}})
+mutate_param([[9]])

@@ -4,7 +4,7 @@
 
 render_page {card Card  -> String:
     rendered_card = render_card(card)
-    cards = {card, Card("Nested", "Grouped import path")}
+    cards = [card, Card("Nested", "Grouped import path")]
     return [:
         <main>
             <h1>[app_title]</h1>

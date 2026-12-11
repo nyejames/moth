@@ -20,7 +20,7 @@ decorated_child_absent = [list:[badge:[:body]]]
 nested_present = [nested:[$in row:r]body]
 nested_absent = [nested:body]
 fresh_present = [freshened:[$in tick:t]]
-fresh_absent = [freshened]
+fresh_absent = [freshened:]
 -- A false guard contributed into a decorated slot emits nothing and leaves no wrapper.
 contributed_false = [list:[$supplied x:[" data-x"]]]
 decorator_present = [decorated:[$in mark:m][:body]]

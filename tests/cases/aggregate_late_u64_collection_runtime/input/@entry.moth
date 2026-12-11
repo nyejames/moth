@@ -13,7 +13,7 @@ read_pair {values [U64]  -> String:
 }
 
 render_late_u64_collection {  -> String:
-    original = {18_446_744_073_709_551_615, 18_446_744_073_709_551_614}
+    original = [18_446_744_073_709_551_615, 18_446_744_073_709_551_614]
     duplicate = copy original
     return [:late_u64_collection original=[read_pair(original)] duplicate=[read_pair(duplicate)]]
 }

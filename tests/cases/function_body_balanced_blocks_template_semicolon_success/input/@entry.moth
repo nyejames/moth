@@ -1,5 +1,5 @@
 render {  -> String:
-    values = {3, 4, 5}
+    values = [3, 4, 5]
     if values.length() > 2:
         if values.length() > 4:
             return [: big; list]
@@ -13,14 +13,14 @@ render {  -> String:
     return [: small; list]
 }
 
-single {-> [I32]: return {3}}
+single {-> [I32]: return [3]}
 
 first_or_zero {  -> I32:
-    values = {
+    values = [
         3,
         4,
         5,
-    }
+    ]
     return values.get(9) catch then 0
 }
 

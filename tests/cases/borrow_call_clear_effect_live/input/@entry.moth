@@ -4,7 +4,7 @@ edit {scores ~Scores :
     ~scores.clear()
 }
 
-scores ~Scores = {"k" = 7}
+scores ~Scores = ["k" = 7]
 score = scores.get("k")!
 edit(~scores)
 ~[:[score]]

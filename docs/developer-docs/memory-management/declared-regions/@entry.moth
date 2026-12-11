@@ -5,8 +5,8 @@
 [$in description:["Declared-region syntax, placement and hard destination lifetimes."]]
 [$in head:[theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
@@ -15,4 +15,4 @@ listed = sync_navigation(sidebar_id)!
     A declared region sets a hard lifetime boundary. Values placed into it belong to that region for their full lifetime.
 ]
 
-[section, reference_content]
+[section, reference_content:]

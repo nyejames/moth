@@ -36,6 +36,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
     ContextKind, EnclosingCallableContract, EnclosingCallableOwner, ScopeContext,
 };
 use crate::compiler_frontend::ast::statements::body_dispatch::ParsedBody;
+use crate::compiler_frontend::ast::statements::collections::check_entry_bracket;
 use crate::compiler_frontend::ast::statements::functions::{FunctionParameter, FunctionSignature};
 use crate::compiler_frontend::ast::templates::create_template_node::PreparedTemplateConstruction;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
@@ -1800,6 +1801,17 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut self.environment.type_environment,
             &mut self.compatibility_cache,
         );
+        if let Err(error) = check_entry_bracket(
+            &mut template_cursor,
+            context,
+            &mut type_interner,
+            &mut self.context.expression_builder,
+            &mut self.context.const_values,
+            string_table,
+            &mut *self.path_fork,
+        ) {
+            return Err(self.expression_error_messages(error, string_table));
+        }
         let template_result = Template::new_const_required_with_type_interner(
             &mut template_cursor,
             source_path,

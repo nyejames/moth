@@ -1,4 +1,4 @@
-items = {2, 4, 6}
+items = [2, 4, 6]
 item_count ~= 0
 
 loop items:
@@ -12,7 +12,7 @@ loop 0 to 3:
 
 -- A bindingless header still accepts a signed step and visits only the
 -- selected source positions.
-stride_items = {10, 20, 30, 40, 50}
+stride_items = [10, 20, 30, 40, 50]
 stride_count ~= 0
 loop stride_items by 2:
     ~stride_count += 1

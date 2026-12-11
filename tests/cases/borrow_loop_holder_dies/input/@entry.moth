@@ -1,7 +1,7 @@
 Box = |items [I32]|
 
 probe {  -> I32:
-    child ~= {1}
+    child ~= [1]
     total ~= 0
     loop 0 to 2 |i|:
         box = Box(child)

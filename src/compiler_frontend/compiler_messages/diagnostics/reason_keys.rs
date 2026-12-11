@@ -414,6 +414,7 @@ define_stable_reason_keys! {
     &InvalidMapLiteralReason::DuplicateKnownKey => "invalid_map_literal.duplicate_known_key",
     &InvalidMapLiteralReason::MissingKeyExpression => "invalid_map_literal.missing_key_expression",
     &InvalidMapLiteralReason::MissingValueExpression => "invalid_map_literal.missing_value_expression",
+    &InvalidMapLiteralReason::BodyNotAllowed => "invalid_map_literal.body_not_allowed",
     },
 
     InvalidGenericParameterReason => {
@@ -533,6 +534,8 @@ define_stable_reason_keys! {
         &InvalidTemplateStructureCode::InvalidMarkdownSectionMarker => "invalid_template_structure.invalid_markdown_section_marker",
         &InvalidTemplateStructureCode::DuplicateMarkdownSectionMarker => "invalid_template_structure.duplicate_markdown_section_marker",
         &InvalidTemplateStructureCode::SuppliedGuardAcrossSkippedWrapper => "invalid_template_structure.supplied_guard_across_skipped_wrapper",
+        &InvalidTemplateStructureCode::EmptyBody => "invalid_template_structure.empty_body",
+        &InvalidTemplateStructureCode::OrdinaryEntryFragment => "invalid_template_structure.ordinary_entry_fragment",
     },
 
     InvalidSignatureMemberReason => {

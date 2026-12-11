@@ -7,8 +7,8 @@
 [$in description:["Use a closure to read a row's current title or turn an edit into a message for that row."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Closures

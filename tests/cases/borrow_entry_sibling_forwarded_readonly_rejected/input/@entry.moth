@@ -7,8 +7,8 @@ f {p ~Pair, v [I32] :
     set(~p, v)
     ~p.right.items.push(1)
 }
-frozen = {7}
-x ~= Leaf({1})
+frozen = [7]
+x ~= Leaf([1])
 pr ~= Pair(x, x)
 f(~pr, frozen)
 io.line([: [frozen.length()]])

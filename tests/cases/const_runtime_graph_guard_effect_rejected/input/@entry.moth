@@ -1,6 +1,6 @@
 Duo = |first [I32], second [I32]|
 make #{  -> Duo:
-    child ~= {1}
+    child ~= [1]
     return Duo(child, child)
 }
 effect {value Duo  -> Bool:

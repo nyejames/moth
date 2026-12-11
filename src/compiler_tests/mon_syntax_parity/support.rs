@@ -117,7 +117,6 @@ pub(super) enum SourceReason {
     InvalidCharacter,
     InvalidCharLiteral,
     InvalidStringEscape(InvalidStringEscapeReason),
-    InvalidMapLiteral(InvalidMapLiteralReason),
     DuplicateDeclaration,
     DuplicateMapKey,
     InvalidMapKeyType,
@@ -148,7 +147,6 @@ impl SourceReason {
             Self::CompileTimeEvaluation(reason) => Some(reason.stable_reason_key()),
             Self::InvalidExpression(reason) => Some(reason.stable_reason_key()),
             Self::InvalidStringEscape(reason) => Some(reason.stable_reason_key()),
-            Self::InvalidMapLiteral(reason) => Some(reason.stable_reason_key()),
             Self::DuplicateMapKey => Some("invalid_map_literal.duplicate_known_key"),
             Self::InvalidMapKeyType => Some("invalid_map_type.unsupported_key_type"),
             Self::CallShape(expectation) => Some(match expectation {
@@ -396,17 +394,6 @@ pub(super) fn source_invalid_string_escape(
     SourceExpectation::Reject {
         code: "MOTH-SYNTAX-0034",
         reason: SourceReason::InvalidStringEscape(reason),
-        site,
-    }
-}
-
-pub(super) fn source_invalid_map_literal(
-    reason: InvalidMapLiteralReason,
-    site: SourceSite,
-) -> SourceExpectation {
-    SourceExpectation::Reject {
-        code: "MOTH-SYNTAX-0033",
-        reason: SourceReason::InvalidMapLiteral(reason),
         site,
     }
 }
@@ -842,12 +829,6 @@ fn assert_source_payload_facts(
             let (expected_reason, expected_escaped) = InvalidStringEscapeCode::split(expected);
             assert_eq!(facts.reason, expected_reason);
             assert_eq!(facts.escaped, expected_escaped);
-        }
-        SourceReason::InvalidMapLiteral(expected) => {
-            let facts = diagnostic
-                .family_view::<InvalidMapLiteralView>()
-                .expect("map-literal diagnostic should retain typed facts");
-            assert_eq!(facts.reason, *expected);
         }
         SourceReason::InvalidCharacter => {
             let facts = diagnostic

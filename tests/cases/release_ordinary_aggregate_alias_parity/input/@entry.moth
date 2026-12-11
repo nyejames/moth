@@ -4,7 +4,7 @@ Pair = |
 |
 
 make {  -> Pair:
-    xs ~= {1}
+    xs ~= [1]
     return Pair(a = xs, b = xs)
 }
 

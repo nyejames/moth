@@ -13,7 +13,7 @@ identity_copy type T {value T  -> T:
 }
 
 empty_values type T {  -> [T]:
-    values [T] = {}
+    values [T] = []
     return values
 }
 

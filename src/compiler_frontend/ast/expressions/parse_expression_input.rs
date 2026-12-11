@@ -55,7 +55,7 @@ pub(crate) struct ExpressionParseResources<'a, 'env, 'tokens> {
 ///      implementation can operate on one named value instead of a long
 ///      argument list.
 /// WHY: `ExpectedType` and `CastTargetContext` intentionally stay separate:
-///      - `ExpectedType` is for context-sensitive literals (`none`, empty `{}`)
+///      - `ExpectedType` is for context-sensitive literals (`none`, `[]`, `[=]`)
 ///        so the parser can resolve types that would otherwise be ambiguous.
 ///      - `CastTargetContext` is for explicit `cast` target boundaries
 ///        supplied by typed receivers; it does not affect ordinary literal

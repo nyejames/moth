@@ -7,9 +7,9 @@ identity {value [I32]  -> [I32]:
 }
 
 probe {  -> I32:
-    original ~= {1, 2}
+    original ~= [1, 2]
     view = original
-    slot ~= {0}
+    slot ~= [0]
     writer ~= slot
     ~writer = identity(original)
     ~writer.push(4)

@@ -35,9 +35,9 @@ fn check_typed_lookup(copied: bool) {
     use crate::compiler_frontend::analysis::borrow_checker::state::StoredValue;
     use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::apply_captured_call_batch;
     let source = if copied {
-        "items = {1}\nobserved = (copy items).get(0) catch then 0\n"
+        "items = [1]\nobserved = (copy items).get(0) catch then 0\n"
     } else {
-        "items = {1}\nobserved = items.get(0) catch then 0\n"
+        "items = [1]\nobserved = items.get(0) catch then 0\n"
     };
     let (ast, mut paths, mut strings) = parse_single_file_ast(source);
     let packages = default_external_package_registry(&mut strings);

@@ -6,7 +6,7 @@ read_u64 {value U64  -> String:
 }
 
 render_get_result_late_u64 {  -> String:
-    values = {4_294_967_296}
+    values = [4_294_967_296]
     got = values.get(0) catch:
         then 0
     ;

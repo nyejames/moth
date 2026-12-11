@@ -801,7 +801,7 @@ pair_values {seed I32  -> I32, I32:
 }
 
 build_runtime_grid {  -> String:
-    items = {
+    items = [
         BenchmarkBlock("Runtime alpha", "Exercises collections, loops, receiver methods, and template construction.", 17, "core"),
         BenchmarkBlock("Runtime beta", "Builds up runtime strings by repeatedly wrapping previous content.", 23, "core"),
         BenchmarkBlock("Runtime gamma", "Adds more method-call and interpolation work.", 31, "fold"),
@@ -814,7 +814,7 @@ build_runtime_grid {  -> String:
         BenchmarkBlock("Runtime kappa", "Keeps more struct constructor and method calls active.", 127, "result"),
         BenchmarkBlock("Runtime lambda", "A larger panel set makes repeated runtime wrapping clearer.", 149, "panel"),
         BenchmarkBlock("Runtime mu", "More realistic content volume for frontend-style builds.", 163, "panel"),
-    }
+    ]
 
     grid ~= [:
         <div class="runtime-grid">
@@ -850,7 +850,7 @@ build_runtime_rows {  -> String:
     ~node_count.bump(6)
     ~fold_cost.bump(8)
 
-    metrics ~= {latency}
+    metrics ~= [latency]
     ~metrics.push(throughput)
     ~metrics.push(cache_hit)
     ~metrics.push(render_cost)
@@ -909,7 +909,7 @@ build_runtime_summary {  -> String:
 }
 
 build_mutation_probe {  -> String:
-    numbers ~= {3, 5, 8, 13, 21}
+    numbers ~= [3, 5, 8, 13, 21]
     ~numbers.push(34)
     ~numbers.push(55)
     ~numbers.set(1, 7) catch:

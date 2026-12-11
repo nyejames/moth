@@ -130,12 +130,12 @@ fn replacement_does_not_require_old_referent_permission() {
     check_place_access_source(
         r#"Box = |items [I32]|
 replace {right ~Box :
-    ~right.items = {5}
+    ~right.items = [5]
 }
 forward {right ~Box :
     replace(~right)
 }
-items = {0}
+items = [0]
 box ~= Box(items)
 forward(~box)
 io.line([:[items.length()]])
@@ -150,7 +150,7 @@ fn mutating_a_retained_referent_requires_actual_authority() {
 push {right ~Box :
     ~right.items.push(5)
 }
-items = {0}
+items = [0]
 box ~= Box(items)
 push(~box)
 io.line([:[items.length()]])
@@ -167,7 +167,7 @@ fn retained_call_permission_does_not_name_a_fresh_actual_temporary() {
 push {right ~Box :
     ~right.items.push(5)
 }
-original = {0}
+original = [0]
 box ~= Box(original)
 push(Box(original))
 io.line([:[original.length()]])
@@ -187,10 +187,10 @@ fn replace_then_mutate_does_not_require_entry_payload() {
     check_place_access_source(
         r#"Box = |items [I32]|
 replace_then_push {right ~Box :
-    ~right.items = {9}
+    ~right.items = [9]
     ~right.items.push(1)
 }
-items = {0}
+items = [0]
 box ~= Box(items)
 replace_then_push(~box)
 io.line([:[items.length()]])
@@ -204,12 +204,12 @@ fn may_preserve_requires_entry_payload() {
     let source = r#"Box = |items [I32]|
 maybe_replace_then_push {replace Bool, right ~Box :
     if replace:
-        ~right.items = {9}
+        ~right.items = [9]
     ;
     ~right.items.push(1)
 }
 probe {replace Bool :
-    items = {0}
+    items = [0]
     box ~= Box(items)
     maybe_replace_then_push(replace, ~box)
     io.line([:[items.length()]])
@@ -226,10 +226,10 @@ push {right ~Box :
     ~right.items.push(5)
 }
 probe {replace Bool :
-    items = {0}
+    items = [0]
     box ~= Box(items)
     if replace:
-        ~box.items = {9}
+        ~box.items = [9]
     ;
     push(~box)
     io.line([:[items.length()]])
@@ -244,15 +244,15 @@ fn permission_check_ignores_retained_paths_excluded_by_the_identity_guard() {
     let source = r#"Inner = |items [I32]|
 Pair = |left Inner, right Inner|
 update {pair ~Pair :
-    ~pair.left.items = {2}
+    ~pair.left.items = [2]
     ~pair.right.items.push(3)
 }
 probe {separate Bool :
-    original = {0}
+    original = [0]
     holder ~= Inner(original)
     pair ~= Pair(holder, holder)
     if separate:
-        ~pair.right = Inner({4})
+        ~pair.right = Inner([4])
     ;
     update(~pair)
     io.line([:[original.length()]])
@@ -263,7 +263,7 @@ probe(true)
     check_place_access_source(source).expect(
         "the equal arm replaces the child before mutation; the distinct arm has a fresh child",
     );
-    let retained = source.replace("Inner({4})", "Inner(original)");
+    let retained = source.replace("Inner([4])", "Inner(original)");
     let error = check_place_access_source(&retained)
         .expect_err("a distinct holder that retains the read-only child still needs authority");
     assert_retained_call_permission(error, &retained, "~pair");
@@ -273,7 +273,7 @@ probe(true)
 fn equal_entry_holders_keep_the_authority_of_each_written_route() {
     let read_only = "io.line([:[pair.readonly.items.length()]])";
     for (write, control) in [
-        ("~pair.readonly.items = {3}", read_only),
+        ("~pair.readonly.items = [3]", read_only),
         ("replace(~pair.readonly)", read_only),
         (
             "~pair.readonly.items.push(3)",
@@ -284,13 +284,13 @@ fn equal_entry_holders_keep_the_authority_of_each_written_route() {
             r#"Inner = |items [I32]|
 Pair = |writable Inner, readonly Inner|
 replace {{choice ~Inner :
-    ~choice.items = {{3}}
+    ~choice.items = [3]
 }}
 mutate {{pair ~Pair :
-    ~pair.writable.items = {{2}}
+    ~pair.writable.items = [2]
     {write}
 }}
-inner ~= Inner({{1}})
+inner ~= Inner([1])
 shared = inner
 pair ~= Pair(inner, shared)
 mutate(~pair)
@@ -343,7 +343,7 @@ push {right ~Box :
 forward {right ~Box :
     push(~right)
 }
-items = {0}
+items = [0]
 box ~= Box(items)
 forward(~box)
 io.line([:[items.length()]])
@@ -1173,12 +1173,12 @@ identity {value Pair  -> Pair:
 mutator {input ~Pair :
     holder ~= identity(input)
     writer ~= holder.first
-    ~writer = {2, 3}
+    ~writer = [2, 3]
 }
 
 rebind {input ~Pair :
     holder ~= identity(input)
-    ~holder = Pair({2}, {3})
+    ~holder = Pair([2], [3])
 }
 
 wrapper {value ~Pair :
@@ -2268,57 +2268,57 @@ fn removal_from_proven_empty_families_keeps_only_the_error_lane() {
     for (name, setup, remove, can_succeed) in [
         (
             "empty map",
-            "boxes ~[String = Pair] = {}",
+            "boxes ~[String = Pair] = [=]",
             r#"~boxes.remove("k")!"#,
             false,
         ),
         (
             "cleared map",
-            "boxes ~[String = Pair] = {\"k\" = Pair({false})}\n~boxes.clear()",
+            "boxes ~[String = Pair] = [\"k\" = Pair([false])]\n~boxes.clear()",
             r#"~boxes.remove("k")!"#,
             false,
         ),
         (
             "map after sole removal",
-            "boxes ~[String = Pair] = {\"k\" = Pair({false})}\nfirst = ~boxes.remove(\"k\")!",
+            "boxes ~[String = Pair] = [\"k\" = Pair([false])]\nfirst = ~boxes.remove(\"k\")!",
             r#"~boxes.remove("k")!"#,
             false,
         ),
         (
             "empty collection",
-            "boxes ~[Pair] = {}",
+            "boxes ~[Pair] = []",
             "~boxes.remove(0)!",
             false,
         ),
         (
             "collection after sole removal",
-            "boxes ~= {Pair({false})}\nfirst = ~boxes.remove(0)!",
+            "boxes ~= [Pair([false])]\nfirst = ~boxes.remove(0)!",
             "~boxes.remove(0)!",
             false,
         ),
         (
             "empty fixed collection",
-            "boxes ~[2 Pair] = {}",
+            "boxes ~[2 Pair] = []",
             "~boxes.remove(0)!",
             false,
         ),
         (
             "fixed collection after sole removal",
-            "boxes ~[2 Pair] = {Pair({false})}\nfirst = ~boxes.remove(0)!",
+            "boxes ~[2 Pair] = [Pair([false])]\nfirst = ~boxes.remove(0)!",
             "~boxes.remove(0)!",
             false,
         ),
         (
             "populated collection",
-            "boxes ~= {Pair({false})}",
+            "boxes ~= [Pair([false])]",
             "~boxes.remove(0)!",
             true,
         ),
         (
             "possibly populated map",
-            r#"boxes ~[String = Pair] = {}
+            r#"boxes ~[String = Pair] = [=]
 if populate:
-    ~boxes.set("k", Pair({false}))!
+    ~boxes.set("k", Pair([false]))!
 ;"#,
             r#"~boxes.remove("k")!"#,
             true,
@@ -2327,7 +2327,7 @@ if populate:
         let fixture = PreparedHirFixture::new(&format!(
             r#"Pair = |flags [Bool]|
 edit {{item ~Pair :
-    ~item.flags = {{true}}
+    ~item.flags = [true]
 }}
 probe {{populate Bool  -> Pair, Error!:
     {setup}
@@ -2774,7 +2774,7 @@ fn mutable_user_argument_is_accepted_without_false_shared_conflict() {
 fn mutable_call_uses_rvalue_backed_binding_as_its_access_actor() {
     let source = r#"
 make_values {  -> [I32]:
-return {1}
+return [1]
 }
 
 mutate {values ~[I32] :
@@ -2926,11 +2926,11 @@ fn call_reservations_distinguish_projected_cells_and_fresh_values() {
 #[test]
 fn builtin_receiver_edit_checks_a_live_lookup_on_a_sibling_receiver() {
     let edit = "~pair.right.push(7)";
-    for (right, shared) in [("{2}", false), ("items", true)] {
+    for (right, shared) in [("[2]", false), ("items", true)] {
         let source = format!(
             "Pair = |left [I32], right [I32]|\n\
              probe {{  -> I32, Error!:\n\
-             items ~= {{1}}\n\
+             items ~= [1]\n\
              pair ~= Pair(items, {right})\n\
              observed = pair.left.get(0)!\n\
              {edit}\n\
@@ -4617,7 +4617,7 @@ edit {scores ~Scores :
     ~scores.clear()
 }
 
-scores ~Scores = {"k" = 7}
+scores ~Scores = ["k" = 7]
 score = scores.get("k")!
 edit(~scores)
 ~[:[score]]
@@ -4632,7 +4632,7 @@ show {value ~I32 :
     io.line([:[value]])
 }
 
-scores ~[String = I32] = {"k" = 7}
+scores ~[String = I32] = ["k" = 7]
 score ~= scores.get("k")!
 ~scores.clear()
 show(~score)
@@ -4646,7 +4646,7 @@ fn lookup_via_writer_preserves_directional_derivation() {
 
     let fixture = |operation| {
         format!(
-            "items ~= {{1, 2}}\nwriter ~= items\nvalue = writer.get(0)!\n\
+            "items ~= [1, 2]\nwriter ~= items\nvalue = writer.get(0)!\n\
          {operation}\n~[:[value],[length],[writer.length()]]\n"
         )
     };
@@ -4684,7 +4684,7 @@ fn identity_call_transports_both_scalar_and_heap_lookup_values() {
     use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
     for (ty, payload, read) in [
         ("I32", "7", "forwarded + 0"),
-        ("[I32]", "{7}", "forwarded.length()"),
+        ("[I32]", "[7]", "forwarded.length()"),
     ] {
         let fixture = |before, after| {
             format!(
@@ -4692,7 +4692,7 @@ fn identity_call_transports_both_scalar_and_heap_lookup_values() {
 identity {{value {ty}  -> {ty}:
     return value
 }}
-scores ~[String = {ty}] = {{"k" = {payload}}}
+scores ~[String = {ty}] = ["k" = {payload}]
 score = scores.get("k")!
 forwarded = identity(score)
 {before}
@@ -4743,7 +4743,7 @@ fn summary_scalar_descriptors_limit_dependencies_to_selected_source() {
             r#"fresh {value I32  -> I32:
     return 3
 }
-scores ~[String = I32] = {"k" = 7}
+scores ~[String = I32] = ["k" = 7]
 score = scores.get("k") catch then 0
 forwarded = fresh(score)
 ~scores.clear()
@@ -4758,7 +4758,7 @@ forwarded = fresh(score)
             r#"count_of {value I32  -> I32:
     return 0
 }
-scores ~[String = I32] = {"k" = 7}
+scores ~[String = I32] = ["k" = 7]
 score = scores.get("k") catch then 0
 n = count_of(score)
 ~scores.clear()
@@ -4774,7 +4774,7 @@ n = count_of(score)
 pack {item I32  -> Saved:
     return Saved(item, 3)
 }
-scores ~[String = I32] = {"k" = 7}
+scores ~[String = I32] = ["k" = 7]
 score = scores.get("k")!
 saved = pack(score)
 ~scores.clear()
@@ -4790,7 +4790,7 @@ saved = pack(score)
 pack {item I32, count I32  -> Saved:
     return Saved(item, count)
 }
-scores ~[String = I32] = {"k" = 7}
+scores ~[String = I32] = ["k" = 7]
 score = scores.get("k") catch then 0
 saved = pack(score, 3)
 ~scores.clear()
@@ -4930,7 +4930,7 @@ store {{dst ~Saved, item I32 :
     ~dst.item = item
 }}
 probe {{replace Bool  -> I32:
-    scores ~[String = I32] = {{"k" = 7}}
+    scores ~[String = I32] = ["k" = 7]
     score = scores.get("k") catch then 0
     saved ~= Saved(3)
     store(~saved, score)
@@ -5050,7 +5050,7 @@ pack {{seed [I32]  -> Saved:
     score = {score}
     return Saved({values})
 }}
-seed ~= {{7}}
+seed ~= [7]
 saved ~= pack(seed)
 seen = saved.item
 ~saved.box.push(1)
@@ -5103,7 +5103,7 @@ Scores as [String = I32]
 lookup {scores Scores  -> I32:
     return scores.get("k") catch then 0
 }
-scores ~Scores = {"k" = 7}
+scores ~Scores = ["k" = 7]
 score = lookup(scores)
 ~scores.clear()
 ~[:[score]]
@@ -5125,7 +5125,7 @@ Wrapped = |plain Saved, dependent I32|
 pack {{plain Saved, value I32  -> Wrapped:
     return Wrapped(plain, value)
 }}
-scores ~[String = I32] = {{"k" = 7}}
+scores ~[String = I32] = ["k" = 7]
 score = scores.get("k")!
 plain = Saved(3)
 wrapped = pack(plain, score)
@@ -5151,12 +5151,12 @@ wrap {items [I32]  -> Link:
     return Link(items)
 }
 "#;
-    let raw = format!("{declarations}\nitems ~= {{1}}\nwriter ~= raw(items)\n~writer.push(2)\n");
+    let raw = format!("{declarations}\nitems ~= [1]\nwriter ~= raw(items)\n~writer.push(2)\n");
     check_place_access_source(&raw)
         .expect("a raw return preserves its actual's writable permission");
 
     let wrapped =
-        format!("{declarations}\nitems ~= {{1}}\nholder ~= wrap(items)\n~holder.items.push(2)\n");
+        format!("{declarations}\nitems ~= [1]\nholder ~= wrap(items)\n~holder.items.push(2)\n");
     let error = check_place_access_source(&wrapped)
         .expect_err("the new field may not acquire a writable edge through a shared formal");
     assert_invalid_mutable_access_reason(error, InvalidMutableAccessReason::ImmutablePlace);
@@ -5184,9 +5184,9 @@ refill {{dst ~Scores, value I32  -> Error!:
     ~dst.clear()
     ~dst.set("k", value)!
 }}
-src ~Scores = {{"k" = 7}}
+src ~Scores = ["k" = 7]
 score = src.get("k")!
-dst ~Scores = {{"old" = {initial}}}
+dst ~Scores = ["old" = {initial}]
 {operation}
 ~src.clear()
 removed = ~dst.remove("k")!
@@ -5213,7 +5213,7 @@ fn summary_refill_preserves_duplicate_child_occurrences() {
             ""
         };
         let observe = if duplicate {
-            "remaining = entries.get(\"second\") catch then {0}\n    return remaining.length()"
+            "remaining = entries.get(\"second\") catch then [0]\n    return remaining.length()"
         } else {
             "return entries.length"
         };
@@ -5221,14 +5221,14 @@ fn summary_refill_preserves_duplicate_child_occurrences() {
             r#"
 refill {{dst ~[String = [I32]]  -> Error!:
     ~dst.clear()
-    child ~= {{1}}
+    child ~= [1]
     ~dst.set("first", child)!
     {second}
 }}
 probe {{  -> I32, Error!:
-    entries ~[String = [I32]] = {{"old" = {{0}}}}
+    entries ~[String = [I32]] = ["old" = [0]]
     refill(~entries)!
-    detached ~= ~entries.remove("first") catch then {{0}}
+    detached ~= ~entries.remove("first") catch then [0]
     ~detached.push(2)
     {observe}
 }}
@@ -5256,9 +5256,9 @@ refill {{dst ~Scores, item I32, ready Bool  -> I32, Error!:
     {body}
 }}
 probe {{ready Bool  -> I32:
-    src ~Scores = {{"k" = 7}}
+    src ~Scores = ["k" = 7]
     score = src.get("k") catch then 0
-    dst ~Scores = {{"old" = score}}
+    dst ~Scores = ["old" = score]
     status = refill(~dst, score, ready) catch:
         ~src.clear()
         return dst.get("old") catch then 0

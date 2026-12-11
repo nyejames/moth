@@ -2,4 +2,4 @@ DISPLAY_TEXT must:
     display |This| -> String
 ;
 
-values [DISPLAY_TEXT] = {}
+values [DISPLAY_TEXT] = []

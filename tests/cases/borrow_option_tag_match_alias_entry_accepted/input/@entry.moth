@@ -7,9 +7,9 @@ probe {holder ~Link :
         none => io.line("absent")
         else => io.line("present")
     ;
-    fresh ~= Link({2})
+    fresh ~= Link([2])
     ~holder = fresh
 }
-holder ~= Link({1})
+holder ~= Link([1])
 writer ~= holder
 probe(~writer)

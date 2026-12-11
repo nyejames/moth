@@ -6,8 +6,8 @@
 [$in description:An idiomatic multi-page Moth website from entries and shared packages.]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:

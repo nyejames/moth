@@ -4,8 +4,8 @@ f type T {p ~Pair, v [I32], t T :
     ~p.left.items = v
     ~p.right.items.push(1)
 }
-frozen = {7}
-x ~= Leaf({1})
+frozen = [7]
+x ~= Leaf([1])
 pr ~= Pair(x, x)
 f(~pr, frozen, 0)
 io.line([: [frozen.length()]])

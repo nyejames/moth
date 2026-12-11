@@ -1279,7 +1279,7 @@ fn unknown_only_referent_reach_refuses_an_unrepresentable_bounded_write() {
     let fixture = PreparedHirFixture::new(
         r#"Pair = |flags [Bool]|
 edit {item ~Pair :
-    ~item.flags = {true}
+    ~item.flags = [true]
 }
 probe {item ~Pair :
     edit(~item)

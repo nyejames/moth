@@ -1,4 +1,4 @@
 -- shorthand in struct field rejected
 Buffer = |
-    items [4] = {},
+    items [4] = [],
 |

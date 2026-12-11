@@ -1048,8 +1048,8 @@ fn multi_bind_of_folded_slots_lowers_in_order_to_hir_and_js() {
 fn folded_source_calls_define_one_shared_local_per_materialisation() {
     let source = r#"
 pair #{  -> [I32], [I32], [I32], I32:
-    items [I32] = {1}
-    fresh_items [I32] = {2}
+    items [I32] = [1]
+    fresh_items [I32] = [2]
     return items, items, fresh_items, 7
 }
 

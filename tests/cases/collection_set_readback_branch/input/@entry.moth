@@ -1,5 +1,5 @@
 render_branch_write {  -> String:
-    values ~= {10, 20, 30}
+    values ~= [10, 20, 30]
     if true:
         ~values.set(1, 99) catch:
         ;

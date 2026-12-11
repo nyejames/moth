@@ -1211,7 +1211,7 @@ fn dormant_dependency_root_grouped_delimiters_report_eof_in_child_source() {
     .expect("should write entry page");
 
     for (case, dormant_work, expected_delimiter) in [
-        ("collection", "values = {\n    1,\n    2,\n", "}"),
+        ("collection", "values = [\n    1,\n    2,\n", "]"),
         ("grouping", "value = (\n    1 + 2\n", ")"),
     ] {
         let facade_source = "$export\nlabel #= \"components\"\n";

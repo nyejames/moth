@@ -313,7 +313,7 @@ fn parsed_annotation_resolution_preserves_unresolved_authored_name() {
 #[test]
 fn parsed_annotation_resolution_prefers_inner_spans_for_nested_unknown_types() {
     let source =
-        "outer_collection [MissingCollection] = {1}\nouter_map [String = MissingMap] = {}\n";
+        "outer_collection [MissingCollection] = [1]\nouter_map [String = MissingMap] = [=]\n";
     let mut string_table = StringTable::new();
     let path_fork = PathInternerFork::empty();
     let const_values = ConstValueStore::default();

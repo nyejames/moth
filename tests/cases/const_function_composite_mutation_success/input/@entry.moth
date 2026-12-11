@@ -7,7 +7,7 @@ Point = |
 |
 
 build #{  -> Point:
-    values ~= {1}
+    values ~= [1]
     ~values.push(2)
     made ~= Point(x = 3, y = 4)
     ~made.x = 7
@@ -19,7 +19,7 @@ render #{values [I32]  -> String:
 }
 
 grow #{  -> [I32]:
-    values ~= {1}
+    values ~= [1]
     ~values.push(2)
     return values
 }

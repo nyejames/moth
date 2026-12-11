@@ -18,10 +18,10 @@ element_at {values [F32], index I32  -> F32:
 }
 
 render_f32_mixed_collections {  -> String:
-    forward_values = {9_007_199_791_611_905, 0.0}
-    reverse_values = {0.0, 9_007_199_791_611_905}
-    simple_forward = {1, 2.5}
-    simple_reverse = {2.5, 1}
+    forward_values = [9_007_199_791_611_905, 0.0]
+    reverse_values = [0.0, 9_007_199_791_611_905]
+    simple_forward = [1, 2.5]
+    simple_reverse = [2.5, 1]
     forward_above = element_above(forward_values, 0)
     reverse_above = element_above(reverse_values, 1)
     forward_zero = element_at(forward_values, 1)

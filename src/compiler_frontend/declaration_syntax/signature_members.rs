@@ -1086,7 +1086,7 @@ fn parse_callback_slot(
         }
         _ => {
             return Err(unclosed_delimiter_eof_diagnostic(
-                Some(UnclosedDelimiter::Collection(opening)),
+                Some(UnclosedDelimiter::Brace(opening)),
                 current_source_span(token_stream),
                 None,
                 string_table,
@@ -1366,7 +1366,7 @@ fn collect_member_default_range(
                 }
             }
 
-            if tag == TokenTag::NEWLINE && scopes.is_empty() && !depth.in_template() {
+            if tag == TokenTag::NEWLINE && scopes.is_empty() && !depth.in_bracket() {
                 record_default_run(
                     &mut first_run,
                     runs,

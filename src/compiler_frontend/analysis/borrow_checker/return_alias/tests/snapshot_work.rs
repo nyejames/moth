@@ -166,9 +166,9 @@ fn archived_source(width: usize, is_map: bool) -> String {
         "    return h0.n + h0.f.tag\n}\n"
     });
     let value = if is_map {
-        "{\"seed\" = 0}"
+        "[\"seed\" = 0]"
     } else {
-        "Holder({1}, 0, Box(0))"
+        "Holder([1], 0, Box(0))"
     };
     for i in 0..width {
         writeln!(source, "v{i} ~= {value}").unwrap();

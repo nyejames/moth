@@ -566,7 +566,7 @@ const NAMED_CAPACITY_USE: &str = r#"
 size #I32 = capacity()
 Items as [size I32]
 probe {  -> I32:
-    items Items = {1, 2}
+    items Items = [1, 2]
     return items.length()
 }
 
@@ -576,7 +576,7 @@ probe {  -> I32:
 const VALID_CAPACITY: &str = "capacity #{  -> I32:\n    return 2\n}\n";
 
 const STALE_CAPACITY: &str = r#"capacity #{  -> I32:
-    items ~[I32] = {1}
+    items ~[I32] = [1]
     observer = items
     ~items.push(2)
     return observer.length()
@@ -662,7 +662,7 @@ fn required_capacity_initializer_and_default_report_the_same_stale_donor() {
 #[test]
 fn direct_const_call_in_collection_capacity_keeps_the_existing_grammar() {
     let source = format!(
-        "{VALID_CAPACITY}\nprobe {{  -> I32:\n    items [capacity() I32] = {{}}\n    return items.length()\n}}\n~[:[probe()]]\n"
+        "{VALID_CAPACITY}\nprobe {{  -> I32:\n    items [capacity() I32] = []\n    return items.length()\n}}\n~[:[probe()]]\n"
     );
     let reports = assert_diagnostic_parity(&source);
     let lines = reports.lines().collect::<Vec<_>>();
@@ -685,8 +685,8 @@ fn direct_const_call_in_collection_capacity_keeps_the_existing_grammar() {
 const GRAPH_ENTRY: &str = r#"@builder/test/parity package_graph, packaged, graph_source
 
 local_graph #{  -> [[I32]]:
-    child ~= {1}
-    return {child, child}
+    child ~= [1]
+    return [child, child]
 }
 
 observe #{source [[I32]]  -> I32:
@@ -723,10 +723,10 @@ imported_value = packaged
 
 const GRAPH_PACKAGE: &str = r#"private_graph #{shared Bool  -> [[I32]]:
     if shared:
-        child ~= {1}
-        return {child, child}
+        child ~= [1]
+        return [child, child]
     ;
-    return {{1}, {1}}
+    return [[1], [1]]
 }
 
 $export

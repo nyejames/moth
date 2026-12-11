@@ -400,7 +400,7 @@ fn body_local_redeclaration_shapes_use_duplicate_declaration() {
             "duplicated",
         ),
         (
-            "holder {  -> I32:\n    duplicated = {1, 2}\n    duplicated [I32] = {3}\n    return 1\n}\n",
+            "holder {  -> I32:\n    duplicated = [1, 2]\n    duplicated [I32] = [3]\n    return 1\n}\n",
             "duplicated",
         ),
         (
@@ -689,7 +689,7 @@ fn malformed_multi_bind_keeps_missing_target_priority_over_name_collision() {
 
 #[test]
 fn multi_bind_reports_double_equals_as_equality_mistake() {
-    let source = "a ~= 1\nb ~= 2\n~a, ~b == {3, 4}\n";
+    let source = "a ~= 1\nb ~= 2\n~a, ~b == [3, 4]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -873,9 +873,9 @@ fn assert_declaration_type_mismatch(source: &str) {
 #[test]
 fn rejects_capacity_without_element_for_new_and_visible_body_bindings() {
     for source in [
-        "run { :\n    items [8] = {1}\n}\n",
-        "run { :\n    known = {1}\n    known [8] = {1}\n}\n",
-        "run { :\n    known = {1}\n    known [8]? = none\n}\n",
+        "run { :\n    items [8] = [1]\n}\n",
+        "run { :\n    known = [1]\n    known [8] = [1]\n}\n",
+        "run { :\n    known = [1]\n    known [8]? = none\n}\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
@@ -889,7 +889,7 @@ fn rejects_capacity_without_element_for_new_and_visible_body_bindings() {
 #[test]
 fn rejects_a_value_binding_as_either_a_plain_type_or_collection_element() {
     for source in [
-        "capacity #I32 = 1\nrun { :\n    items ~[capacity] = {1, 2}\n}\n",
+        "capacity #I32 = 1\nrun { :\n    items ~[capacity] = [1, 2]\n}\n",
         "capacity #I32 = 1\nrun {  -> I32:\n    x capacity = 1\n    return x\n}\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
@@ -936,7 +936,7 @@ fn fixed_collection_alias_literal_is_accepted() {
     let (ast, _, string_table) = parse_single_file_ast(
         r#"
     Names as [2 String]
-    names Names = {"Priya"}
+    names Names = ["Priya"]
     "#,
     );
     let body = start_function_body(&ast);
@@ -958,7 +958,7 @@ fn fixed_collection_alias_literal_is_accepted() {
 
 #[test]
 fn nested_fixed_collection_literal_is_accepted() {
-    let (ast, _, string_table) = parse_single_file_ast("grid [2 [3 I32]] = {{1}, {2}}\n");
+    let (ast, _, string_table) = parse_single_file_ast("grid [2 [3 I32]] = [[1], [2]]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(decl) = &body[0].kind else {
@@ -981,7 +981,7 @@ fn immutable_fixed_collection_from_function_call_is_allowed() {
     let (ast, _, string_table) = parse_single_file_ast(
         r#"
     make {  -> [2 I32]:
-        return {1}
+        return [1]
     }
     
     items [2 I32] = make()
@@ -1012,7 +1012,7 @@ fn generic_identity_preserves_fixed_collection_shape() {
         return value
     }
     
-    items [2 I32] = {1}
+    items [2 I32] = [1]
     same = identity(items)
     "#,
     );
@@ -1038,7 +1038,7 @@ fn fixed_collection_struct_field_default_allows_empty_literal() {
     parse_single_file_ast(
         r#"
 Buffer = |
-    items [2 I32] = {},
+    items [2 I32] = [],
 |
 
 buffer ~= Buffer()
@@ -1048,7 +1048,7 @@ buffer ~= Buffer()
 
 #[test]
 fn mutable_empty_fixed_collection_is_allowed() {
-    let (ast, _, string_table) = parse_single_file_ast("items ~[2 I32] = {}\n");
+    let (ast, _, string_table) = parse_single_file_ast("items ~[2 I32] = []\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(decl) = &body[0].kind else {
@@ -1068,7 +1068,7 @@ fn mutable_empty_fixed_collection_is_allowed() {
 
 #[test]
 fn normal_collection_declaration() {
-    let (ast, _, string_table) = parse_single_file_ast("items [I32] = {1, 2}\n");
+    let (ast, _, string_table) = parse_single_file_ast("items [I32] = [1, 2]\n");
     let body = start_function_body(&ast);
     let NodeKind::VariableDeclaration(decl) = &body[0].kind else {
         panic!("expected declaration");
@@ -1088,7 +1088,7 @@ fn normal_collection_declaration() {
 fn fixed_and_growable_assignment_mismatch_is_rejected() {
     let failure = parse_single_file_ast_diagnostic(
         r#"
-growable [I32] = {1}
+growable [I32] = [1]
 items [2 I32] = growable
 "#,
     );
@@ -1099,7 +1099,7 @@ items [2 I32] = growable
 fn exact_fixed_capacity_mismatch_is_rejected() {
     let failure = parse_single_file_ast_diagnostic(
         r#"
-three [3 I32] = {1}
+three [3 I32] = [1]
 items [2 I32] = three
 "#,
     );

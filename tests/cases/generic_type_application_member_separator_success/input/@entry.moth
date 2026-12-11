@@ -47,7 +47,7 @@ describe_int_pair {pair Pair of String, I32, label String  -> String:
     return [: [pair.name]:[pair.amount]:[label]]
 }
 
-grid ~= Grid({"first", "second"}, 0)
+grid ~= Grid(["first", "second"], 0)
 ~grid.mark(1)
 second = grid.at(grid.last_index)!
 

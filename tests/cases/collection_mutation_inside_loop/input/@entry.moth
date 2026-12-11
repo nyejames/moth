@@ -1,5 +1,5 @@
 render_loop_mutation {  -> String:
-    values ~= {0}
+    values ~= [0]
     i ~= 0
     loop i < 3:
         ~values.push(i)

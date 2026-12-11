@@ -1,6 +1,6 @@
 Pair = |left [I32], right [I32]|
 
-items ~= {1}
+items ~= [1]
 pair ~= Pair(items, items)
 observed = pair.left
 ~pair.right.push(7)

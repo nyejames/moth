@@ -5,8 +5,8 @@ replace type T {holder ~Holder, source [I32], tag T :
 }
 
 probe {  -> I32:
-    source ~= {1}
-    holder ~= Holder({0})
+    source ~= [1]
+    holder ~= Holder([0])
     replace(~holder, source, 0)
     ~source.push(2)
     return holder.items.length()

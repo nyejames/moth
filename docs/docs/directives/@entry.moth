@@ -14,8 +14,8 @@
 [$in description:["Source directives for exports, build inputs, documentation, runtime fragments, regions and numeric constraints, with their attachment and operand rules."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Directives

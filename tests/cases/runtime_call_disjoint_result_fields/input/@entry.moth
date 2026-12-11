@@ -1,8 +1,8 @@
 Pair = |left [I32], right [I32]|
 
 pair {  -> Pair, [I32]:
-    shared = {1}
-    return Pair(shared, {2}), shared
+    shared = [1]
+    return Pair(shared, [2]), shared
 }
 
 probe {  -> String:

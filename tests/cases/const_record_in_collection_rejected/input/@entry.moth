@@ -5,4 +5,4 @@ Palette = |
 
 palette #= Palette()
 
-items = {palette}
+items = [palette]

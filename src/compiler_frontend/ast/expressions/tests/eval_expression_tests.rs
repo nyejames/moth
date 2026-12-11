@@ -1104,18 +1104,15 @@ fn parser_negation_over_out_of_range_operand_reports_fixed_range_error() {
 }
 
 #[test]
-fn curly_literal_into_fixed_reports_baseline_mismatch() {
-    let failure = parse_single_file_ast_diagnostic("small U8 = {1}\n");
+fn bracket_literal_into_fixed_reports_collection_mismatch() {
+    let failure = parse_single_file_ast_diagnostic("small U8 = [1]\n");
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let facts = diagnostic
         .family_view::<TypeMismatchView>()
         .expect("type-mismatch diagnostic should retain typed facts");
     assert_eq!(facts.context, TypeMismatchContext::Declaration);
     assert_eq!(ast_first_error_type_display(&failure, facts.expected), "U8");
-    assert_ne!(
-        ast_first_error_type_display(&failure, facts.found),
-        "String"
-    );
+    assert_eq!(ast_first_error_type_display(&failure, facts.found), "[I32]");
 }
 
 #[test]

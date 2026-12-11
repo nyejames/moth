@@ -445,6 +445,8 @@ unit_code! {
         InvalidMarkdownSectionMarker = 36,
         DuplicateMarkdownSectionMarker = 37,
         SuppliedGuardAcrossSkippedWrapper = 38,
+        EmptyBody = 39,
+        OrdinaryEntryFragment = 41,
     }
 }
 
@@ -588,6 +590,10 @@ impl InvalidTemplateStructureCode {
             InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper => {
                 (Self::SuppliedGuardAcrossSkippedWrapper, None, None)
             }
+            InvalidTemplateStructureReason::EmptyBody => (Self::EmptyBody, None, None),
+            InvalidTemplateStructureReason::OrdinaryEntryFragment => {
+                (Self::OrdinaryEntryFragment, None, None)
+            }
         }
     }
 
@@ -696,6 +702,8 @@ impl InvalidTemplateStructureCode {
             Self::SuppliedGuardAcrossSkippedWrapper => {
                 InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper
             }
+            Self::EmptyBody => InvalidTemplateStructureReason::EmptyBody,
+            Self::OrdinaryEntryFragment => InvalidTemplateStructureReason::OrdinaryEntryFragment,
         })
     }
 }

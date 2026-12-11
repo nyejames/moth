@@ -411,12 +411,13 @@ fn schema_classifications_match_frontend_semantics() {
         TokenTag::THIS,
         TokenTag::MUTABLE,
         TokenTag::OPEN_PARENTHESIS,
-        TokenTag::OPEN_CURLY,
+        TokenTag::TEMPLATE_HEAD,
         TokenTag::COPY,
     ] {
         assert!(tag.is_operand_start());
     }
     assert!(!TokenTag::RAW_STRING_LITERAL.is_operand_start());
+    assert!(!TokenTag::OPEN_CURLY.is_operand_start());
 
     assert!(TokenTag::RETURN_BANG.is_keyword());
     assert!(TokenTag::CAST.is_keyword());
@@ -541,7 +542,11 @@ fn stats_classification_uses_schema_authority() {
     // collection delimiters keep their own bucket.
     assert!(TokenTag::FAT_ARROW.is_stats_operator());
     assert!(TokenTag::FAT_ARROW.is_delimiter());
-    for tag in [TokenTag::OPEN_CURLY, TokenTag::CLOSE_CURLY, TokenTag::COMMA] {
+    for tag in [
+        TokenTag::TEMPLATE_HEAD,
+        TokenTag::TEMPLATE_CLOSE,
+        TokenTag::COMMA,
+    ] {
         assert!(!tag.is_stats_operator());
         let mut stats = TokenStats::default();
         stats.accumulate_tag(tag);

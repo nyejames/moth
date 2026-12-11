@@ -1,4 +1,4 @@
-items ~= {1, 2}
+items ~= [1, 2]
 writer ~= items
 value = writer.get(0)!
 length = items.length()

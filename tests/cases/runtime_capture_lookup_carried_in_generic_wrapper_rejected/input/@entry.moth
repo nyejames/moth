@@ -7,7 +7,7 @@ peek {target ~[String = I32], boxed Wrap of I32  -> I32:
     return boxed.value
 }
 probe {  -> I32, Error!:
-    scores ~= {"k" = 1}
+    scores ~= ["k" = 1]
     return peek(~scores, wrap(scores.get("k")!))
 }
 result = probe() catch then 0

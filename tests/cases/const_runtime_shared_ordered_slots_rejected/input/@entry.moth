@@ -1,5 +1,5 @@
 make #{  -> [I32], [I32]:
-    items [I32] = {1}
+    items [I32] = [1]
     return items, items
 }
 

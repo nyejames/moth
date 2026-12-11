@@ -1724,7 +1724,7 @@ fn pruned_fallback_map_leaves_no_runtime_map_demand() {
     // publication. Its map literal and `.length` must leave no map demand in the link facts.
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_single_page_project(
-            "value = 1 + 2 catch:\n    fallback_map = {1 = 2}\n    then fallback_map.length\n;\n~[: value=[value]]\n",
+            "value = 1 + 2 catch:\n    fallback_map = [1 = 2]\n    then fallback_map.length\n;\n~[: value=[value]]\n",
         ),
     );
 
@@ -1752,7 +1752,7 @@ fn live_fallback_map_demand_is_visible_to_the_published_probe() {
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_single_page_project(
             "risky {value I32  -> I32, Error!:\n    return value\n}\n\n\
-         value = risky(1) catch:\n    fallback_map = {1 = 2}\n    then fallback_map.length\n;\n\
+         value = risky(1) catch:\n    fallback_map = [1 = 2]\n    then fallback_map.length\n;\n\
          ~[: value=[value]]\n",
         ),
     );
@@ -5034,7 +5034,7 @@ fn registered_package_const_reexport_folds_under_dev_and_release() {
 // Keep this occurrence identical to the short service test's in-memory template.
 const ROUTED_CONST_SITE_TEMPLATE: &str = "[@builder/test/routepkg/forms decorate(\"label\")]\n";
 const ROUTED_CONST_SITE_PACKAGE: &str = r#"helper #{  -> I32:
-    values ~= {1}
+    values ~= [1]
     view = copy values
     ~values.push(2)
     return view.length()

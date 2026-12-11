@@ -11,4 +11,4 @@ render_step {limit I32  -> String:
     return [: [loop 0 to limit by 2 |item|:<p>[item]</p>;] ]
 }
 
-~[render_step(2)]
+~[:[render_step(2)]]

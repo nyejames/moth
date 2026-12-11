@@ -319,7 +319,7 @@ fn whole_activation_checks_anonymous_lookup_values_for_calls_and_invokes() {
     return observed
 }}
 probe {{  -> I32, Error!:
-    scores ~[String = I32] = {{"k" = 7}}
+    scores ~[String = I32] = ["k" = 7]
     return receive(~scores, {argument}){propagate}
 }}
 ~[:[probe()!]]
@@ -341,7 +341,7 @@ probe {{  -> I32, Error!:
 fn a_whole_map_set_reserves_before_lookup_and_activates_after_arithmetic() {
     let source = r#"
 probe {  -> I32, Error!:
-    scores ~[String = I32] = {"k" = 7}
+    scores ~[String = I32] = ["k" = 7]
     ~scores.set("k", scores.get("k")! + 1)!
     return scores.get("k")!
 }
@@ -492,7 +492,7 @@ fail {{items [I32]  -> I32, Failure!:\n\
     return! Failure({argument})\n\
 }}\n\
 probe {{  -> I32:\n\
-    child ~= {{1}}\n\
+    child ~= [1]\n\
     result = fail(child) catch |err|:\n\
         ~child.push(2)\n\
         return err.items.length()\n\

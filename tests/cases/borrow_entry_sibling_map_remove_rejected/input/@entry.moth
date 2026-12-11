@@ -8,6 +8,6 @@ f {h ~H  -> I32:
     ;
     return v.length() + r.length()
 }
-m ~[String = [I32]] = {"k" = {1}}
+m ~[String = [I32]] = ["k" = [1]]
 h ~= H(m, m)
 io.line([: [f(~h)]])

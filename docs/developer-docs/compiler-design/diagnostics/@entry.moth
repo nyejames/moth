@@ -6,15 +6,15 @@
 [$in description:["How compiler failures carry semantic context from owner to renderer."]]
 [$in head:<style>[theme_css] [diagrams_css]</style>]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     User failures and internal failures travel separate lanes as structured payloads with deferred rendering.
 ]
 
-[section, reference_content]
+[section, reference_content:]
 
 [section, $md:
     @../ (Compiler design) / @../templates-and-tir (Previous) / @../hir (Next)

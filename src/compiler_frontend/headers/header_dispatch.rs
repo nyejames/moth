@@ -985,6 +985,9 @@ pub(super) fn capture_function_body_range_from_cursor(
     // function-closer layout check must stay silent so the source-accurate grouped diagnostic wins.
     let mut saw_grouped_closer = false;
     let mut nesting = NestingDepth::default();
+    // Keep inspecting grouped semicolons for diagnostic ordering, but do not let an
+    // unmatched delimiter in a closed bracket change the callable's enclosing depth.
+    let mut bracket_boundary: Option<(TokenIndex, NestingDepth)> = None;
     let mut scope_headers = AlphaScopeHeaders::new(true, false);
     // Inline value-producing `if ... then` headers still owed their `else` on this physical line.
     // That `else` belongs to the inline expression, so it must not become the continuation of the
@@ -1012,6 +1015,11 @@ pub(super) fn capture_function_body_range_from_cursor(
         // parentheses/templates belongs to a default (e.g. catch capture pipes), or replaces a
         // callback's `}`. Probe once, and only if no earlier body error already owns recovery.
         let tag = current.tag();
+        if tag == TokenTag::TEMPLATE_HEAD && bracket_boundary.is_none() {
+            bracket_boundary = source
+                .bracket_closer(current.index())
+                .map(|close| (close, nesting));
+        }
         if tag == TokenTag::TYPE_PARAMETER_BRACKET && nesting.is_top_level() {
             record_opening =
                 if record_opening.is_none() && scope_headers.previous == Some(TokenTag::ASSIGN) {
@@ -1020,7 +1028,7 @@ pub(super) fn capture_function_body_range_from_cursor(
                     None
                 };
         } else if is_wrong_callback_closer(tag)
-            && nesting.in_curly_groups_only()
+            && nesting.in_brace_groups_only()
             && earliest_closer_evidence.is_none()
             && !saw_grouped_closer
             && let Some(opening_index) = record_opening.take()
@@ -1157,7 +1165,10 @@ pub(super) fn capture_function_body_range_from_cursor(
                 break current;
             }
             TokenTag::CLOSE_CURLY | TokenTag::EOF
-                if tag == TokenTag::EOF || nesting.is_top_level() =>
+                if tag == TokenTag::EOF
+                    || nesting.is_top_level()
+                    || (bracket_boundary.is_none()
+                        && nesting.has_open_bracket_outside_braces()) =>
             {
                 // An inner closer that was already misplaced or followed by code is the first
                 // structural error in the file, and this header error ends the compilation, so
@@ -1215,7 +1226,14 @@ pub(super) fn capture_function_body_range_from_cursor(
         if tag == TokenTag::NEWLINE {
             inline_if_elses_owed = 0;
         }
-        nesting.step_tag(tag);
+        if let Some((close, before_bracket)) = bracket_boundary
+            && current.index() == close
+        {
+            nesting = before_bracket;
+            bracket_boundary = None;
+        } else {
+            nesting.step_tag(tag);
+        }
     };
 
     if let Some(CloserEvidence::InvalidCallback(diagnostic)) = earliest_closer_evidence {

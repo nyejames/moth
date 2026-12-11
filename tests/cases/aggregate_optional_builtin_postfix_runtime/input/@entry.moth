@@ -16,13 +16,13 @@ optional_u64 {value U64  -> U64?:
 
 read_present {  -> U64?, Error!:
     origin = 4294967296
-    entries = {optional_u64(origin)}
+    entries = [optional_u64(origin)]
     return entries.get(0)!?
 }
 
 read_absent {  -> U64?, Error!:
     origin = 0
-    entries = {optional_u64(origin)}
+    entries = [optional_u64(origin)]
     return entries.get(0)!?
 }
 

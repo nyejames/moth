@@ -32,8 +32,8 @@ width #{value I32  -> I32:
 }
 
 imported_aliases #{  -> I32:
-    left ~= {5}
-    right ~= {6}
+    left ~= [5]
+    right ~= [6]
     ~left, ~right = shared_values()
     ~left.push(2)
     return left.length() * 10 + right.length()

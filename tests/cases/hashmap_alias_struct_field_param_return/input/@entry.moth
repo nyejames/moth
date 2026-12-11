@@ -13,7 +13,7 @@ get_score {p Person, key String  -> I32:
     ;
 }
 
-scores ~Scores = {"Priya" = 10}
+scores ~Scores = ["Priya" = 10]
 p ~= Person("Grace", scores)
 priya_score = get_score(p, "Priya")
 

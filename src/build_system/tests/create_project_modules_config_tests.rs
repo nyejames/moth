@@ -906,7 +906,7 @@ release_version #String = \"internal version\"
 project #= (
     name = \"game\",
     version = release_version,
-    package_libraries = {private_root, \"vendor\"},
+    package_libraries = [private_root, \"vendor\"],
 )
 ",
     )
@@ -943,7 +943,7 @@ project #= (
 
     fs::write(
         &config_path,
-        "nothing #[String] = {}\nproject #= (name = \"game\", package_libraries = nothing)\n",
+        "nothing #[String] = []\nproject #= (name = \"game\", package_libraries = nothing)\n",
     )
     .expect("should write config with explicit empty roots");
     let (_, loaded) = load_config_for_path_test(temp.path());
@@ -1081,9 +1081,9 @@ fn selected_package_config_diagnoses_authored_identity_and_library_policy() {
             None,
         ),
         (
-            "empty_roots #[String] = {}\nproject #= (name = \"renderer\", version = \"2027.2-debug\", package_libraries = empty_roots)\n",
+            "empty_roots #[String] = []\nproject #= (name = \"renderer\", version = \"2027.2-debug\", package_libraries = empty_roots)\n",
             "invalid_config.unknown_record_field",
-            "{",
+            "[",
             None,
         ),
     ] {
@@ -1139,19 +1139,19 @@ fn package_libraries_reject_wrong_elements_and_indirect_config_inputs() {
     let path = temp.path().join(settings::CONFIG_FILE_NAME);
     for (source, reason, span_text) in [
         (
-            "project #= (package_libraries = {42})\n",
+            "project #= (package_libraries = [42])\n",
             "invalid_config.invalid_config_value_shape",
-            "{",
+            "[",
         ),
         (
-            "empty_roots #[I32] = {}\nproject #= (package_libraries = empty_roots)\n",
+            "empty_roots #[I32] = []\nproject #= (package_libraries = empty_roots)\n",
             "invalid_config.invalid_config_value_shape",
-            "{",
+            "[",
         ),
         (
-            "$config\nroot_name #String = \"vendor\"\nroots #= {root_name}\nproject #= (package_libraries = roots)\n",
+            "$config\nroot_name #String = \"vendor\"\nroots #= [root_name]\nproject #= (package_libraries = roots)\n",
             "invalid_config.config_qualifier_fixed_field",
-            "{",
+            "[",
         ),
     ] {
         fs::write(&path, source).expect("should write config");

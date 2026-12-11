@@ -4,8 +4,8 @@
 [$in description:["Reference semantics, borrow validation, lifetime topology, declared regions and collector-free backend lowering."]]
 [$in head:[theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:

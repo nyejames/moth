@@ -1,5 +1,5 @@
 empty_values type T {  -> [T]:
-    return {}
+    return []
 }
 
 numbers [I32] = empty_values()

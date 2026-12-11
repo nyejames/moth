@@ -1,10 +1,10 @@
 Box = |items [I32]|
 wrap type T {a [I32], b [I32], t T  -> [Box], [Box]:
-    return {Box(a)}, {Box(b)}
+    return [Box(a)], [Box(b)]
 }
 probe {  -> I32:
-    x ~= {1}
-    y ~= {2}
+    x ~= [1]
+    y ~= [2]
     l1, l2 = wrap(x, y, 0)
     second = l2.get(0) catch:
         return 0

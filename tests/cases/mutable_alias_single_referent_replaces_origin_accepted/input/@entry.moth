@@ -6,10 +6,10 @@ identity {value [I32]  -> [I32]:
 }
 
 probe {  -> I32:
-    original ~= {1}
-    slot ~= {0}
+    original ~= [1]
+    slot ~= [0]
     writer ~= slot
-    ~writer = {3}
+    ~writer = [3]
     observed = identity(slot)
     ~original.push(4)
     return observed.length()

@@ -8,7 +8,7 @@ load_index {items ~[I32], idx I32  -> I32, Error!:
 }
 
 point = Point(1, 2)
-values ~= {point.x, point.y, 3}
+values ~= [point.x, point.y, 3]
 ~values.set(2, 8) catch:
 ;
 selected = load_index(~values, 1) catch:

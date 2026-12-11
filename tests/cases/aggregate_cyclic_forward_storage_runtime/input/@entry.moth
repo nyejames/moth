@@ -3,7 +3,7 @@ read_u64 {value U64  -> U64:
 }
 
 render_default {  -> String, Error!:
-    values ~= {1}
+    values ~= [1]
     ~values.push(values.get(0)! + 1)
     first = values.get(0)!
     second = values.get(1)!
@@ -11,7 +11,7 @@ render_default {  -> String, Error!:
 }
 
 render_u64 {  -> String, Error!:
-    values ~= {18_446_744_073_709_551_614}
+    values ~= [18_446_744_073_709_551_614]
     ~values.push(values.get(0)! + 1)
     first = values.get(0)!
     first_text String = cast read_u64(first)

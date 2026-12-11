@@ -5,7 +5,7 @@ observe #{this Box, removed I32  -> I32:
 }
 
 probe #{  -> I32:
-    box ~= Box({3, 4})
+    box ~= Box([3, 4])
     return box.observe((~box.values.remove(0))) catch then 0
 }
 

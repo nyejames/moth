@@ -2,6 +2,6 @@ identity {row [I32]  -> [I32]:
     return row
 }
 
-bucket ~= {"k" = {1}}
-~bucket.set("k", {identity(bucket.get("k")!).length()})!
+bucket ~= ["k" = [1]]
+~bucket.set("k", [identity(bucket.get("k")!).length()])!
 ~[:[bucket.get("k")!.length()]]

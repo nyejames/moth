@@ -159,12 +159,14 @@ fn moth_closure_literals_and_captures_leave_following_declarations_intact() {
 #[test]
 fn moth_bracket_construction_highlights_heads_and_keeps_raw_bodies_plain() {
     let highlighted = highlight_code_html(
-        "labels [[Char]] = [[:case; [name]], [:else: [other]]]\n\
+        "labels [[Char]] = [:[[:case; [name]]][ [:else: [other]]]]\n\
          fixed [3 I32] = [1, 2]\n\
+         nested = [[8], [9]]\n\
          scores [[Char] = I32] = [\"Priya\" = 10]\n\
          empty [[Char] = I32] = [=]\n\
          text [Char] = [..first, ..second: ..plain]\n\
-         status Status = ::Ready",
+         status Status = ::Ready\n\
+         preview = [render({value: value}, key = Status::Ready), $raw: if raw: text]",
         CodeLanguage::Moth,
     );
     assert!(highlighted.contains("<span class='moth-code-delimiter'>:</span>case; "));
@@ -182,7 +184,23 @@ fn moth_bracket_construction_highlights_heads_and_keeps_raw_bodies_plain() {
         2
     );
     assert!(highlighted.contains(" ..plain"));
+    assert!(highlighted.contains("</span> if raw: text"));
     assert!(highlighted.contains("<span class='moth-code-string'>&quot;Priya&quot;</span>"));
+}
+
+#[test]
+fn moth_highlighter_keeps_catch_handlers_in_code_until_their_terminator() {
+    let highlighted = highlight_code_html(
+        "scores = [\"key\" = read() catch |err|:\n\
+             if true:\nthen 1\n;\nthen 0\n;\n\
+         : catch then if 123]",
+        CodeLanguage::Moth,
+    );
+    for word in ["catch", "if", "then"] {
+        assert!(highlighted.contains(&format!("<span class='moth-code-keyword'>{word}</span>")));
+    }
+    assert!(highlighted.contains("<span class='moth-code-number'>0</span>"));
+    assert!(highlighted.contains("</span> catch then if 123"));
 }
 
 #[test]

@@ -1,5 +1,5 @@
 get_map {  -> [String = Bool]:
-    return {"Priya" = true}
+    return ["Priya" = true]
 }
 
 scores = get_map()

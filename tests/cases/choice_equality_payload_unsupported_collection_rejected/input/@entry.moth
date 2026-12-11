@@ -1,7 +1,7 @@
 Response :: Success, Err | items [I32] |;
 
-a = Response::Err({1, 2})
-b = Response::Err({1, 2})
+a = Response::Err([1, 2])
+b = Response::Err([1, 2])
 
 if a is b:
     io.line("unreachable")

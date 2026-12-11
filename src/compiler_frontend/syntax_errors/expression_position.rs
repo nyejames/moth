@@ -28,76 +28,73 @@ pub(crate) fn c_family_operator_mistake_at(
     token_stream: &AstCursor,
     start: usize,
 ) -> Option<DiagnosticDraft> {
-    let mut tags = [None; 4];
-    let mut tokens = [None; 4];
-    for offset in 0..tags.len() {
-        let Some(token) = token_stream.token_ref_at(start.saturating_add(offset)) else {
-            break;
-        };
-        tags[offset] = Some(token.tag());
-        tokens[offset] = Some(token);
-    }
-
-    let (reason, authored_length) = classify_c_family_operator(&tags)?;
-    let span = contiguous_operator_span(tokens.get(..authored_length)?)?;
+    let tokens = (start..).map_while(|index| token_stream.token_ref_at(index));
+    let (reason, span) = c_family_operator(tokens)?;
     Some(token_lexical::common_syntax_mistake(reason, Some(span)))
 }
 
-fn classify_c_family_operator(
-    tags: &[Option<TokenTag>; 4],
-) -> Option<(CommonSyntaxMistakeReason, usize)> {
-    match tags[0]? {
-        TokenTag::ASSIGN => {
-            let run_length = tags
-                .iter()
-                .flatten()
-                .take_while(|tag| **tag == TokenTag::ASSIGN)
-                .count();
-            (run_length >= 2).then_some((CommonSyntaxMistakeReason::EqualityOperator, run_length))
-        }
-        TokenTag::BANG if tags[1] == Some(TokenTag::ASSIGN) => {
-            Some((CommonSyntaxMistakeReason::InequalityOperator, 2))
-        }
-        TokenTag::AMPERSAND if tags[1] == Some(TokenTag::AMPERSAND) => {
-            Some((CommonSyntaxMistakeReason::LogicalAndOperator, 2))
-        }
-        TokenTag::TYPE_PARAMETER_BRACKET if tags[1] == Some(TokenTag::TYPE_PARAMETER_BRACKET) => {
-            Some((CommonSyntaxMistakeReason::LogicalOrOperator, 2))
-        }
-        _ => None,
+/// Recognise one contiguous operator inside the caller's token window.
+pub(crate) fn c_family_operator<'a>(
+    mut tokens: impl Iterator<Item = TokenRef<'a>>,
+) -> Option<(CommonSyntaxMistakeReason, SourceSpan)> {
+    let first = tokens.next()?;
+    let (continuation, reason) = match first.tag() {
+        TokenTag::ASSIGN => (
+            TokenTag::ASSIGN,
+            CommonSyntaxMistakeReason::EqualityOperator,
+        ),
+        TokenTag::BANG => (
+            TokenTag::ASSIGN,
+            CommonSyntaxMistakeReason::InequalityOperator,
+        ),
+        TokenTag::AMPERSAND => (
+            TokenTag::AMPERSAND,
+            CommonSyntaxMistakeReason::LogicalAndOperator,
+        ),
+        TokenTag::TYPE_PARAMETER_BRACKET => (
+            TokenTag::TYPE_PARAMETER_BRACKET,
+            CommonSyntaxMistakeReason::LogicalOrOperator,
+        ),
+        _ => return None,
+    };
+    let mut last = tokens.next()?;
+    if last.tag() != continuation || !tokens_are_adjacent(first, last) {
+        return None;
     }
+    let start = first.span().inline_range()?.start();
+    let end = last.span().inline_range()?.end();
+    let mut span = LocalSpan::exact_inline(start, end - start)?;
+    if first.tag() == TokenTag::ASSIGN {
+        for token in tokens {
+            if token.tag() != continuation || !tokens_are_adjacent(last, token) {
+                break;
+            }
+            let Some(widened) = token
+                .span()
+                .inline_range()
+                .and_then(|range| LocalSpan::exact_inline(start, range.end() - start))
+            else {
+                // A long run is still an operator even if its full span requires extended storage.
+                break;
+            };
+            span = widened;
+            last = token;
+        }
+    }
+
+    Some((reason, SourceSpan::new(first.source(), span)))
 }
 
-/// The authored span of a run of operator tokens written with no bytes between them.
-///
-/// WHAT: resolves each token's own byte range and accepts the run only when every token belongs to
-/// that source and each range starts exactly where the previous one ends.
-/// WHY: tags cannot prove that the user wrote `==` rather than `= =`, and a literal byte count
-/// could underline the whitespace between two separate tokens. A token whose span needs the
-/// source's extended table also fails the check, because an unresolvable range cannot prove
-/// adjacency and the caller must keep the ordinary syntax diagnostic instead.
-fn contiguous_operator_span(tokens: &[Option<TokenRef<'_>>]) -> Option<SourceSpan> {
-    let mut tokens = tokens.iter();
-    let first = (*tokens.next()?)?;
-    let first_range = first.span().inline_range()?;
-    let start = first_range.start();
-    let mut end = first_range.end();
-
-    for token in tokens {
-        let token = (*token)?;
-        if token.source() != first.source() {
-            return None;
-        }
-
-        let range = token.span().inline_range()?;
-        if range.start() != end {
-            return None;
-        }
-        end = range.end();
-    }
-
-    let length = end.checked_sub(start)?;
-    LocalSpan::exact_inline(start, length).map(|local| SourceSpan::new(first.source(), local))
+/// Tags do not prove adjacency. An extended span which cannot resolve inline
+/// keeps the ordinary token diagnostic instead of inventing an operator.
+pub(crate) fn tokens_are_adjacent(left: TokenRef<'_>, right: TokenRef<'_>) -> bool {
+    left.source() == right.source()
+        && left.span().inline_range().is_some_and(|left_range| {
+            right
+                .span()
+                .inline_range()
+                .is_some_and(|right_range| left_range.end() == right_range.start())
+        })
 }
 
 /// Report an equality whose first `=` a separator parser is about to consume.
@@ -113,19 +110,12 @@ pub(crate) fn separator_equality_mistake(
     second: Option<TokenRef<'_>>,
     third: Option<TokenRef<'_>>,
 ) -> Option<DiagnosticDraft> {
-    let first = first?;
-    let second = second?;
-    if first.tag() != TokenTag::ASSIGN || second.tag() != TokenTag::ASSIGN {
-        return None;
-    }
-
-    let third = third.filter(|token| token.tag() == TokenTag::ASSIGN);
-    let authored_length = if third.is_some() { 3 } else { 2 };
-    let span = contiguous_operator_span(&[Some(first), Some(second), third][..authored_length])?;
-    Some(token_lexical::common_syntax_mistake(
-        CommonSyntaxMistakeReason::EqualityOperator,
-        Some(span),
-    ))
+    let first = first.filter(|token| token.tag() == TokenTag::ASSIGN)?;
+    let tokens = [Some(first), second, third]
+        .into_iter()
+        .map_while(|token| token);
+    let (reason, span) = c_family_operator(tokens)?;
+    Some(token_lexical::common_syntax_mistake(reason, Some(span)))
 }
 
 /// Find a C-family operator in the small window a statement or field parser is inspecting.

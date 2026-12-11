@@ -5,7 +5,7 @@ wrap {items [I32]  -> Link:
 }
 
 probe {  -> I32:
-    items = {1}
+    items = [1]
     result ~= wrap(items)
     ~result.items.push(2)
     return result.items.length()

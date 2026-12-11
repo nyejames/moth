@@ -1,7 +1,7 @@
 -- The source read inside the loop still sees the live child alias created before it.
 
 probe {  -> I32:
-    slot ~= {1}
+    slot ~= [1]
     parent ~= slot
     child ~= parent
     flag ~= true

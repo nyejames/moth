@@ -9,4 +9,4 @@ live_const_call {  -> I32:
     return value
 }
 
-io.line([live_const_call()])
+io.line([:[live_const_call()]])

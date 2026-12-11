@@ -203,15 +203,3 @@ pub(crate) struct ExpectedMapContext {
     pub(crate) value_type_id: TypeId,
     pub(crate) map_type_id: Option<TypeId>,
 }
-
-/// Braces introduce both collection and map literals. The receiving type
-/// selects the grammar when known; otherwise the first entry decides.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum ExpectedCurlyLiteralContext {
-    /// No annotation: the literal shape must be discovered from the first entry.
-    Infer,
-    /// Explicit or contextual collection type.
-    Collection(ExpectedCollectionContext),
-    /// Explicit or contextual map type.
-    Map(ExpectedMapContext),
-}

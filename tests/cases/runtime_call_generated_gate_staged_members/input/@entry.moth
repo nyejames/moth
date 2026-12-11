@@ -14,7 +14,7 @@ relay {left Holder, right Holder, first ~[I32], second ~[I32] :
     ~second.push(next())
 }
 
-first ~= {1}
-second ~= {2, 3}
+first ~= [1]
+second ~= [2, 3]
 relay(Holder(0), Holder(1), ~first, ~second)
 ~[:left=[first.length()] right=[second.length()]]

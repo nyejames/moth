@@ -51,7 +51,7 @@ fn api_only_normal_root_keeps_exportable_headers_and_rejects_runtime_body() {
     // API-only roots have no start-body AST consumer, so preparation must diagnose an
     // unclosed runtime template while rejecting the body, including inside a collection.
     for file_path in ["src/@mod.moth", "src/@entry.moth"] {
-        for source in ["~[: broken", "values = {\n~[: broken"] {
+        for (source, opener_occurrence) in [("~[: broken", 0), ("values = [\n~[: broken", 1)] {
             let errors = expect_header_error(
                 parse_single_file_headers_with_entry(source, file_path, "src/@entry.moth"),
                 &format!(
@@ -86,7 +86,7 @@ fn api_only_normal_root_keeps_exportable_headers_and_rejects_runtime_body() {
             );
             assert_eq!(
                 diagnostic_label_span(diagnostic, 0),
-                Some(source_span_for(source, "[", 0)),
+                Some(source_span_for(source, "[", opener_occurrence)),
                 "the missing delimiter must label the opening bracket for {file_path}: {source:?}"
             );
         }
@@ -218,7 +218,7 @@ fn reached_root_rejects_const_fragments() {
 fn entry_root_synthesizes_start_without_export_surface() {
     let headers = expect_header_success(
         parse_single_file_headers_with_options(
-            "greeting #= \"hello\"\n~[greeting]\n",
+            "greeting #= \"hello\"\n~[:[greeting]]\n",
             Path::new("src/@entry.moth"),
             entry_root_options(),
         ),
@@ -425,7 +425,7 @@ fn entry_root_cannot_resolve_a_normal_root_local_declaration() {
 fn helper_file_cannot_resolve_an_entry_root_local_declaration() {
     let sources = [
         (
-            "greeting #= \"hello\"\n~[greeting]\n".to_owned(),
+            "greeting #= \"hello\"\n~[:[greeting]]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (
@@ -454,7 +454,7 @@ fn helper_file_cannot_resolve_an_entry_root_local_declaration() {
 fn helper_cannot_bind_an_entry_root_namespace() {
     let sources = [
         (
-            "greeting #= \"hello\"\n~[greeting]\n".to_owned(),
+            "greeting #= \"hello\"\n~[:[greeting]]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (
@@ -479,7 +479,7 @@ fn helper_cannot_bind_an_entry_root_namespace() {
 fn normal_root_export_cannot_reexport_an_entry_root_declaration() {
     let sources = [
         (
-            "greeting #= \"hello\"\n~[greeting]\n".to_owned(),
+            "greeting #= \"hello\"\n~[:[greeting]]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (

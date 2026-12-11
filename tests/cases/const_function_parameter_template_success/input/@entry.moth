@@ -10,6 +10,6 @@ list #{values [String]  -> String:
 }
 
 heading #String = render("hello")
-items #String = list({"a", "b", "c"})
+items #String = list(["a", "b", "c"])
 
 [:<main>[heading] items=[items]</main>]

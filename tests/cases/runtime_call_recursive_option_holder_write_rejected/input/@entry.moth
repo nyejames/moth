@@ -17,8 +17,8 @@ through {holder ~Link, first [I32], next [I32], flag Bool  -> Link?:
 }
 
 run {flag Bool  -> I32:
-    holder ~= Link({0})
-    if through(~holder, {1}, {2, 3}, flag) is |value|:
+    holder ~= Link([0])
+    if through(~holder, [1], [2, 3], flag) is |value|:
         return value.items.length()
     ;
     return 0

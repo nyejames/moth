@@ -7,14 +7,14 @@ show_first = true
     ORDER_RUNTIME_IF
 ]
 
-items [String] = {"A", "B"}
+items [String] = ["A", "B"]
 ~[loop items |item|:
     ORDER_RUNTIME_LOOP_[item]
 ]
 
-~["note"]
+~[:["note"]]
 note #= "identifier-value"
-~[note]
+~[:[note]]
 ~[:ORDER_RUNTIME_NESTED_BEFORE[$note: hidden]ORDER_RUNTIME_NESTED_AFTER]
 
 [:

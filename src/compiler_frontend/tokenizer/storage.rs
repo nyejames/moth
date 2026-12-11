@@ -544,6 +544,8 @@ pub(crate) struct SourceTokensBuilder {
     spans: Vec<LocalSpan>,
     token_stats: TokenStats,
     staged_numeric: usize,
+    bracket_pairs: Vec<(TokenIndex, TokenIndex)>,
+    open_brackets: Vec<usize>,
 }
 
 impl SourceTokensBuilder {
@@ -554,6 +556,8 @@ impl SourceTokensBuilder {
             spans: Vec::with_capacity(capacity),
             token_stats: TokenStats::default(),
             staged_numeric: 0,
+            bracket_pairs: Vec::new(),
+            open_brackets: Vec::new(),
         }
     }
 
@@ -622,6 +626,17 @@ impl SourceTokensBuilder {
         // Keep this check immediately before every array/statistics mutation. The caller-facing
         // preflight methods additionally protect side-store mutation in typed emitters.
         self.preflight_next_token()?;
+        let tag = shape.tag();
+        if matches!(tag, TokenTag::TEMPLATE_HEAD | TokenTag::TEMPLATE_CLOSE) {
+            // The preflight above proves this index fits the canonical token domain.
+            let index = TokenIndex::from_raw(self.shapes.len() as u32);
+            if tag == TokenTag::TEMPLATE_HEAD {
+                self.open_brackets.push(self.bracket_pairs.len());
+                self.bracket_pairs.push((index, index));
+            } else if let Some(pair) = self.open_brackets.pop() {
+                self.bracket_pairs[pair].1 = index;
+            }
+        }
         self.token_stats.accumulate_shape(shape);
         self.shapes.push(shape);
         self.spans.push(span);
@@ -638,7 +653,11 @@ impl SourceTokensBuilder {
                     self.spans
                         .capacity()
                         .saturating_mul(std::mem::size_of::<LocalSpan>()),
-                ),
+                )
+                .saturating_add(
+                    self.bracket_pairs.capacity() * std::mem::size_of::<(TokenIndex, TokenIndex)>(),
+                )
+                .saturating_add(self.open_brackets.capacity() * std::mem::size_of::<usize>()),
         );
         if numeric_literals.owner_source().is_none() && !numeric_literals.is_empty() {
             crate::compiler_bug!(
@@ -667,6 +686,7 @@ impl SourceTokensBuilder {
             source: self.source,
             shapes: self.shapes.into_boxed_slice(),
             spans: self.spans.into_boxed_slice(),
+            bracket_pairs: self.bracket_pairs.into_boxed_slice(),
             numeric_literals,
             path_syntax: None,
             sequence_store: TokenSequenceStore::new(self.source, len),
@@ -846,6 +866,7 @@ pub(crate) struct SourceTokensMemoryLedgerMetrics {
     pub(crate) shape_capacity_bytes: usize,
     pub(crate) span_bytes: usize,
     pub(crate) span_capacity_bytes: usize,
+    pub(crate) bracket_pair_bytes: usize,
     pub(crate) numeric_store_bytes: usize,
     pub(crate) numeric_store_capacity_bytes: usize,
     pub(crate) path_table: Option<(usize, usize, usize)>,
@@ -864,6 +885,8 @@ pub struct SourceTokens {
     pub(super) source: SourceId,
     pub(super) shapes: Box<[TokenShape]>,
     pub(super) spans: Box<[LocalSpan]>,
+    // Sorted by opening index. An unmatched opener retains its own index as the endpoint.
+    bracket_pairs: Box<[(TokenIndex, TokenIndex)]>,
     pub(super) numeric_literals: NumericLiteralStore,
     /// A path table is attached once its preparation owner reaches the immutable boundary.
     ///
@@ -897,6 +920,7 @@ impl SourceTokens {
             shape_capacity_bytes: shape_bytes,
             span_bytes,
             span_capacity_bytes: span_bytes,
+            bracket_pair_bytes: std::mem::size_of_val(self.bracket_pairs.as_ref()),
             numeric_store_bytes: self.numeric_literals.used_bytes(),
             numeric_store_capacity_bytes: self.numeric_literals.storage_bytes(),
             path_table,
@@ -912,6 +936,7 @@ impl SourceTokens {
         metrics
             .shape_bytes
             .saturating_add(metrics.span_bytes)
+            .saturating_add(metrics.bracket_pair_bytes)
             .saturating_add(metrics.numeric_store_bytes)
             .saturating_add(
                 metrics
@@ -946,6 +971,15 @@ impl SourceTokens {
     #[cfg(test)]
     pub(crate) fn numeric_literal_store(&self) -> &NumericLiteralStore {
         &self.numeric_literals
+    }
+
+    pub(crate) fn bracket_closer(&self, opening: TokenIndex) -> Option<TokenIndex> {
+        let pair = self
+            .bracket_pairs
+            .binary_search_by_key(&opening, |&(start, _)| start)
+            .ok()?;
+        let close = self.bracket_pairs[pair].1;
+        (close != opening).then_some(close)
     }
 
     pub(crate) fn token_stats(&self) -> TokenStats {

@@ -6,7 +6,7 @@ stamp {  -> I32:
 }
 
 probe {  -> I32:
-    holder ~= Holder({1, 2})
+    holder ~= Holder([1, 2])
     writer ~= holder.items
     pair = Pair(copy holder.items, stamp())
     ~writer.push(3)

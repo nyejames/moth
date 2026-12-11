@@ -1,5 +1,5 @@
 count_const #{  -> I32, I32:
-    values ~= {1, 2}
+    values ~= [1, 2]
     visits ~= 0
     loop values:
         ~visits += 1
@@ -11,7 +11,7 @@ count_const #{  -> I32, I32:
 }
 
 count_runtime {  -> I32, I32:
-    values ~= {1, 2}
+    values ~= [1, 2]
     visits ~= 0
     loop values:
         ~visits += 1

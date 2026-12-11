@@ -755,7 +755,7 @@ fn const_required_template_collection_loop_folds_iteration_bindings() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, context, mut string_table) = parse_const_required_template(
-        "[loop {\"Ada\", \"Bo\"} |name, index|:
+        "[loop [\"Ada\", \"Bo\"] |name, index|:
             [index]-[name];
         ]",
         &mut expression_builder,
@@ -805,7 +805,7 @@ fn const_required_template_collection_loop_follows_signed_steps() {
     ] {
         let authored_step = step.map_or_else(String::new, |step| format!(" {step}"));
         let source = format!(
-            "[loop {{\"a\", \"b\", \"c\", \"d\", \"e\"}}{authored_step} |item, index|:
+            "[loop [\"a\", \"b\", \"c\", \"d\", \"e\"]{authored_step} |item, index|:
                 [index]:[item];
             ]"
         );
@@ -823,7 +823,7 @@ fn const_required_template_collection_loop_folds_numeric_literal_source() {
     // from the body root before const folding can visit it.
     assert_eq!(
         fold_const_required_template(
-            "[loop {10, 20} |item, index|:
+            "[loop [10, 20] |item, index|:
                 [index]:[item];
             ]"
         ),
@@ -831,7 +831,7 @@ fn const_required_template_collection_loop_folds_numeric_literal_source() {
     );
     assert_eq!(
         fold_const_required_template(
-            "[loop {10, 20, 30, 40} by 2 |item, index|:
+            "[loop [10, 20, 30, 40] by 2 |item, index|:
                 [index]:[item];
             ]"
         ),
@@ -1219,7 +1219,7 @@ fn const_required_template_parent_joined_context_keeps_retained_collection_rejec
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[loop {10, 20} |item|:
+        "[loop [10, 20] |item|:
         [item]
     ]",
         &mut string_table,

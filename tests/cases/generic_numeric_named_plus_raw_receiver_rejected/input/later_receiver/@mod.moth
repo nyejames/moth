@@ -11,5 +11,5 @@ reject_later_receiver {  -> String:
     value = identity(base + 1)
     base_u8 U8 = base
     value_u64 U64 = value
-    return [value_u64]
+    return [:[value_u64]]
 }

@@ -337,7 +337,7 @@ capture_whole {value I32?  -> String:
 match_sequence {  -> String:
     result ~= ""
 
-    statuses = {Status::Pending, Status::Running, Status::Completed, Status::Failed}
+    statuses = [Status::Pending, Status::Running, Status::Completed, Status::Failed]
 
     loop statuses |s|:
         str = handle_status(s)

@@ -2,7 +2,7 @@
 @limits/DOUBLE DOUBLE
 @sizes capacity
 
-items ~[capacity String] = {}
+items ~[capacity String] = []
 ~items.push("a") catch:
 ;
 ~items.push("b") catch:

@@ -3,7 +3,7 @@ Holder = |
 |
 
 make_holder {seed I32  -> Holder:
-    return Holder(items = {seed})
+    return Holder(items = [seed])
 }
 
 seed = 1

@@ -1064,7 +1064,7 @@ fn rejects_catch_inside_parenthesized_field_access_base() {
 #[test]
 fn rejects_catch_inside_collection_literal_item() {
     assert_invalid_fallible_handling(
-        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> [I32]:\n    return {can_error() catch:\n        then 0\n    ;}\n}\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> [I32]:\n    return [can_error() catch:\n        then 0\n    ;]\n}\n",
         InvalidFallibleHandlingReason::CatchOutsideBoundary,
     );
 }
@@ -1096,7 +1096,7 @@ fn rejects_catch_inside_range_loop_bound() {
 #[test]
 fn rejects_catch_inside_collection_loop_source() {
     assert_invalid_fallible_handling(
-        "can_error {  -> [I32], Error!:\n    return {1, 2}\n}\n\nrecover {  -> I32:\n    count ~= 0\n    loop can_error() catch:\n        then {0}\n    ; |value|:\n        ~count = count + value\n    ;\n    return count\n}\n",
+        "can_error {  -> [I32], Error!:\n    return [1, 2]\n}\n\nrecover {  -> I32:\n    count ~= 0\n    loop can_error() catch:\n        then [0]\n    ; |value|:\n        ~count = count + value\n    ;\n    return count\n}\n",
         InvalidFallibleHandlingReason::CatchOutsideBoundary,
     );
 }
@@ -1214,7 +1214,7 @@ fn preserves_multiple_success_slots_through_catch() {
 #[test]
 fn catch_recovery_collection_element_mismatch_keeps_recovery_context() {
     let failure = parse_single_file_ast_diagnostic(
-        "f {  -> [I32], Error!:\n    return {1}\n}\n\nvalues [I32] = f() catch:\n    then {\"no\"}\n;\n",
+        "f {  -> [I32], Error!:\n    return [1]\n}\n\nvalues [I32] = f() catch:\n    then [\"no\"]\n;\n",
     );
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let mismatch = diagnostic
@@ -1229,7 +1229,7 @@ fn catch_recovery_collection_element_mismatch_keeps_recovery_context() {
 #[test]
 fn catch_recovery_map_value_mismatch_names_the_map_slot() {
     let failure = parse_single_file_ast_diagnostic(
-        "f {  -> [String = I32], Error!:\n    return {\"a\" = 1}\n}\n\nvalues [String = I32] = f() catch:\n    then {\"a\" = \"no\"}\n;\n",
+        "f {  -> [String = I32], Error!:\n    return [\"a\" = 1]\n}\n\nvalues [String = I32] = f() catch:\n    then [\"a\" = \"no\"]\n;\n",
     );
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let mismatch = diagnostic
@@ -1255,7 +1255,7 @@ fn rejects_catch_scope_layout_violations() {
             LayoutSite::nth(":", 1),
         ),
         (
-            "compute {  -> I32:\n    values = {3, 4, 5}\n    return values.get(0) + 1 catch:\n        then 7;\n    ;\n}\n",
+            "compute {  -> I32:\n    values = [3, 4, 5]\n    return values.get(0) + 1 catch:\n        then 7;\n    ;\n}\n",
             "invalid_scope_layout.multiline_closer_after_code",
             LayoutSite::first(";"),
             LayoutSite::nth(":", 1),

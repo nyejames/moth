@@ -5,6 +5,6 @@ outer {pr ~Pair  -> I32:
     ~pr.left.items.push(7)
     return r.length()
 }
-x ~= Leaf({1})
+x ~= Leaf([1])
 pr ~= Pair(x, x)
 io.line([: [outer(~pr)]])

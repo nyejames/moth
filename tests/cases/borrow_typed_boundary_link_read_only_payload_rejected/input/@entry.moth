@@ -2,7 +2,7 @@ pick {x [I32]  -> [I32]?:
     return x
 }
 f {dest ~[I32] :
-    source ~= {1}
+    source ~= [1]
     if pick(source) is |found|:
         ~dest = found
     ;

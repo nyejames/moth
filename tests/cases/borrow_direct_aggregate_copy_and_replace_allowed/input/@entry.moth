@@ -8,9 +8,9 @@ mutate_copy {items [I32]  -> I32:
 
 replace {items [I32]  -> I32:
     box ~= Box(child = items)
-    ~box.child = {9, 9, 9}
+    ~box.child = [9, 9, 9]
     return items.length() * 10 + box.child.length()
 }
 
-source ~[I32] = {1}
+source ~[I32] = [1]
 ~[:[mutate_copy(source)],[replace(source)],[source.length()]]

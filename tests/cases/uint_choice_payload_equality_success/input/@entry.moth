@@ -44,7 +44,7 @@ nested_different = Outer::Wrapped(Inner::Count(9)) is Outer::Wrapped(Inner::Coun
 field_same = origin.x is 3
 field_different = origin.y is 5
 
-items [U32] = {10, 20, 30}
+items [U32] = [10, 20, 30]
 first U32 = items.get(0) catch:
     then 0
 ;

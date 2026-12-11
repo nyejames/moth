@@ -3,7 +3,7 @@ can_error {  -> I32, Error!:
 }
 
 outer {  -> [I32]:
-    return {can_error()}
+    return [can_error()]
 }
 
 io.line([: [outer()]])

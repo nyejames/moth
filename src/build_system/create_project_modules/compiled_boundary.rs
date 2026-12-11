@@ -1369,6 +1369,7 @@ pub(crate) struct FrozenRenderRetentionMetrics {
     pub(crate) source_tokens_shape_capacity_bytes: usize,
     pub(crate) source_tokens_span_bytes: usize,
     pub(crate) source_tokens_span_capacity_bytes: usize,
+    pub(crate) source_tokens_bracket_pair_bytes: usize,
     pub(crate) source_tokens_numeric_store_bytes: usize,
     pub(crate) source_tokens_numeric_store_capacity_bytes: usize,
     pub(crate) source_tokens_path_store_bytes: usize,
@@ -1417,6 +1418,7 @@ impl FrozenRenderRetentionMetrics {
             source_tokens_shape_capacity_bytes: snapshot.source_tokens_shape_capacity_bytes,
             source_tokens_span_bytes: snapshot.source_tokens_span_bytes,
             source_tokens_span_capacity_bytes: snapshot.source_tokens_span_capacity_bytes,
+            source_tokens_bracket_pair_bytes: snapshot.source_tokens_bracket_pair_bytes,
             source_tokens_numeric_store_bytes: snapshot.source_tokens_numeric_store_bytes,
             source_tokens_numeric_store_capacity_bytes: snapshot
                 .source_tokens_numeric_store_capacity_bytes,

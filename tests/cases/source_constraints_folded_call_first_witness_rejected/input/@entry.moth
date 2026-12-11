@@ -10,4 +10,4 @@ mixed {n I32  -> I32:
     return first + second
 }
 
-io.line([mixed(2)])
+io.line([:[mixed(2)]])

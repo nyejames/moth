@@ -1,12 +1,12 @@
 $export
 make_shared #{  -> [[I32]]:
-    child ~= {1}
-    return {child, child}
+    child ~= [1]
+    return [child, child]
 }
 
 $export
 make_distinct #{  -> [[I32]]:
-    return {{1}, {1}}
+    return [[1], [1]]
 }
 
 $export

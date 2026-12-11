@@ -8,8 +8,8 @@ read_u64 {value U64  -> U64:
 render {  -> String, Error!:
     left = 4_294_967_296
     right = 1
-    pushed ~= {1}
-    replaced ~= {1}
+    pushed ~= [1]
+    replaced ~= [1]
     ~pushed.push(left + right)
     ~replaced.set(0, left + right)!
     left_text String = cast read_u64(left)

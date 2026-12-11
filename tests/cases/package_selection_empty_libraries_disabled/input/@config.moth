@@ -1,6 +1,6 @@
 @renderer::2027.2.0-debug as graphics
 
-roots #[String] = {}
+roots #[String] = []
 
 project #= (
     name = "game",

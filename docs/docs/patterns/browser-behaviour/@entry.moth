@@ -6,8 +6,8 @@
 [$in description:Separate static HTML from runtime DOM operations and typed event delivery.]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:

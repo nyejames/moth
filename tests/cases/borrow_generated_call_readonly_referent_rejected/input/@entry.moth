@@ -2,7 +2,7 @@ Box = |items [I32]|
 f type T {marker T, right ~Box :
     ~right.items.push(5)
 }
-audit_items = {0}
+audit_items = [0]
 audit_box ~= Box(audit_items)
 f(true, ~audit_box)
 io.line([:[audit_items.length()]])

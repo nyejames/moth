@@ -1119,7 +1119,7 @@ pub(crate) fn render_title_only<V>(
 }
 
 fn empty_collection_type_ambiguity_message() -> String {
-    "Cannot infer the type of an empty `{}` literal. Add an explicit type annotation.".to_owned()
+    "Cannot infer the type of an empty collection `[]` or map `[=]`. Add an explicit type annotation.".to_owned()
 }
 
 /// Renders the fixed empty-collection message and its explicit-type guidance.
@@ -1131,7 +1131,7 @@ pub(crate) fn render_empty_collection_type_ambiguity(
     RenderedPayload {
         message: empty_collection_type_ambiguity_message(),
         guidance: vec![
-            "Add an explicit type annotation, for example `scores [String = I32] = {}` for an empty map or `items [I32] = {}` for an empty collection.".to_owned(),
+            "Supply an element type for `[]` (for example `items [I32] = []`) or both key and value types for `[=]` (for example `scores [String = I32] = [=]`).".to_owned(),
         ],
     }
 }

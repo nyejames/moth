@@ -27,8 +27,8 @@
 [$in description:["Declare nominal Custom Types with common fields, variants, anonymous children and receiver methods in Moth."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Custom Types

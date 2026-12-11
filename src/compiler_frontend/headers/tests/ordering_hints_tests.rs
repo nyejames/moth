@@ -167,7 +167,7 @@ fn constant_initializer_content_value_records_content_hint() {
 #[test]
 fn source_directive_operand_records_content_hint() {
     let (output, mut strings, _span_builder, mut path_fork) =
-        prepare_source("$doc [@docs/intro.mtf]\nvalue #= 1\n");
+        prepare_source("$doc [:[@docs/intro.mtf]]\nvalue #= 1\n");
 
     let header = header_of_kind(&output.headers, "constant", |kind| {
         matches!(kind, HeaderKind::Constant { .. })
@@ -403,7 +403,7 @@ fn recollecting_content_hints_deduplicates_into_the_hint_set() {
 #[test]
 fn config_declaration_directive_operand_records_content_hint() {
     let (output, mut strings, _span_builder, mut path_fork) = prepare_source(
-        "$config\n$doc [@docs/intro.mtf]\napi_url #String = \"https://example.test\"\n",
+        "$config\n$doc [:[@docs/intro.mtf]]\napi_url #String = \"https://example.test\"\n",
     );
 
     let header = header_of_kind(&output.headers, "constant", |kind| {

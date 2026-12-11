@@ -169,11 +169,11 @@ fn per_file_fork_merge_remaps_non_identity_strings_across_multiple_files() {
     // that local ID past the first file's generated string in the module table.
     let sources = [
         (
-            "Foo #= \"a\"\n[public_surface_fragment]\n".to_owned(),
+            "Foo #= \"a\"\n[:[public_surface_fragment]]\n".to_owned(),
             "src/helper_a.moth".to_owned(),
         ),
         (
-            "Bar #= \"b\"\n[const_fragment]\n".to_owned(),
+            "Bar #= \"b\"\n[:[const_fragment]]\n".to_owned(),
             "src/helper.moth".to_owned(),
         ),
     ];

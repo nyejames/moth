@@ -249,7 +249,7 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
     ConstDependencyCase {
         what: "a loop binding must not create a dependency edge",
         source: concat!(
-            "imports #I32 = reader({1})\n",
+            "imports #I32 = reader([1])\n",
             "reader #{values [I32]  -> I32:\n",
             "    loop values |imports|:\n",
             "        return imports\n",
@@ -302,7 +302,7 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
         what: "map entry spellings must not hide constant references",
         source: concat!(
             "map_user #{  -> I32:\n",
-            "    mapping ~= {a = 1, b = 2}\n",
+            "    mapping ~= [a = 1, b = 2]\n",
             "    return a\n",
             "}\n",
             "a #I32 = 1\n",
@@ -463,7 +463,7 @@ fn sorts_strict_top_level_dependencies_before_dependents_and_appends_start_last(
 #[test]
 fn dependency_sort_preserves_root_activity_metadata() {
     let (headers, mut string_table, mut path_fork) =
-        parse_module_headers(&[("src/a.moth", "[static]\n~[runtime]\n")], "src/a.moth");
+        parse_module_headers(&[("src/a.moth", "[:[static]]\n~[runtime]\n")], "src/a.moth");
 
     let sorted = resolve_module_dependencies(
         headers,
@@ -903,7 +903,7 @@ fn capacity_references_across_header_type_surfaces_create_dependency_edges() {
                  |\n\
                  ;\n\
                  make{  -> [limit I32]:\n\
-                     return {}\n\
+                     return []\n\
                  }\n",
             ),
             ("src/b.moth", "limit #I32 = 16\n"),

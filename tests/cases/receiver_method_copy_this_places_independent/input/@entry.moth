@@ -11,7 +11,7 @@ snapshot_values {this Bucket  -> [I32]:
 }
 
 run {  -> String, Error!:
-    original ~= Bucket({1})
+    original ~= Bucket([1])
     whole_copy ~= original.snapshot()
     field_copy ~= original.snapshot_values()
 

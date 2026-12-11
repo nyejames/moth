@@ -1,4 +1,4 @@
-items #= {[$in title:Draft], [$in title:Final]}
+items #= [[$in title:Draft], [$in title:Final]]
 
 count_items {  -> I32:
     count ~I32 = 0

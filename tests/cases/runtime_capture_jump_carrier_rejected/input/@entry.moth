@@ -6,7 +6,7 @@ change {scores ~[String = I32]  -> I32:
 }
 
 probe {flag Bool  -> I32, Error!:
-    bucket ~= Bucket({"k" = 1})
+    bucket ~= Bucket(["k" = 1])
     score = bucket.scores.get("k")!
     first, second = if flag:
         then score, change(~bucket.scores)

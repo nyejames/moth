@@ -5,8 +5,8 @@
 [$in description:["Run Moth in a native application and expose Rust host functions."]]
 [$in head:[theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Lappet
@@ -14,4 +14,4 @@ listed = sync_navigation(sidebar_id)!
     Use an official native builder or embed Moth in a Rust application.
 ]
 
-[section, lappet_content]
+[section, lappet_content:]

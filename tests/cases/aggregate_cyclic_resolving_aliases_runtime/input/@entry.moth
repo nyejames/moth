@@ -1,7 +1,7 @@
 -- Keep each seeded alias read live while its source binding resolves.
 
 render_shared {  -> String, Error!:
-    values ~= {1}
+    values ~= [1]
     shared_alias = values
     ~values.push(shared_alias.get(0)! + 1)
     first = values.get(0)!
@@ -10,7 +10,7 @@ render_shared {  -> String, Error!:
 }
 
 render_copy {  -> String, Error!:
-    values ~= {1}
+    values ~= [1]
     copy_alias = copy values
     ~values.push(copy_alias.get(0)! + 1)
     first = values.get(0)!
@@ -19,7 +19,7 @@ render_copy {  -> String, Error!:
 }
 
 render_multi {  -> String, Error!:
-    values ~= {1}
+    values ~= [1]
     alias, count = if true:
         then copy values, 0
     else

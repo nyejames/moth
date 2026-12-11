@@ -4,9 +4,9 @@ key {  -> String:
     return "k"
 }
 
-bucket ~= Bucket({"k" = {1}})
+bucket ~= Bucket(["k" = [1]])
 score = bucket.scores.get("k")!
 scores ~= bucket.scores
 entry_key = key()
-~scores.set(entry_key, {2, 3})!
+~scores.set(entry_key, [2, 3])!
 ~[:[score.length()]]

@@ -31,7 +31,7 @@ mutate_struct {value ~Item  -> String:
 render_fresh_values {  -> String:
     computed_out = mutate_computed_int(1 + 2)
     template_out = mutate_template_string([:content])
-    collection_out = mutate_collection({1, 2, 3})
+    collection_out = mutate_collection([1, 2, 3])
     struct_out = mutate_struct(Item("x"))
 
     return [:function_call_mutable_param_fresh_values computed=[computed_out] template=[template_out] collection=[collection_out] struct=[struct_out]]

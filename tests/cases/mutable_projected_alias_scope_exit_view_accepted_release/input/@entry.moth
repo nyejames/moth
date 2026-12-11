@@ -9,10 +9,10 @@ identity {value Pair  -> Pair:
 }
 
 probe {  -> I32:
-    holder ~= Pair({9}, {0})
-    writer ~= {3}
+    holder ~= Pair([9], [0])
+    writer ~= [3]
     if true:
-        scoped ~= Pair({1}, {0})
+        scoped ~= Pair([1], [0])
         ~holder = identity(scoped)
         ~writer = holder.first
     ;

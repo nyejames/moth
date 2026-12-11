@@ -22,7 +22,7 @@ retained_disjoint #{  -> I32:
 
 -- The failed write selects its handler and does not invalidate the reader.
 failed_write #{  -> I32:
-    values ~= {7}
+    values ~= [7]
     view = values
     ~values.set(9, 42) catch:
     ;
@@ -31,9 +31,9 @@ failed_write #{  -> I32:
 
 -- The projection belongs to the old allocation, not the re-bound name.
 rebound #{  -> I32:
-    box ~= Box({1})
+    box ~= Box([1])
     view = box.items
-    ~box = Box({2, 3, 4})
+    ~box = Box([2, 3, 4])
     return view.length() * 10 + box.items.length()
 }
 

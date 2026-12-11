@@ -146,12 +146,12 @@ fn recursive_module(declarations: &[&str]) -> String {
 
 const SLOT_OR_ALIAS_STASH: &str = r#"
 stash {flag Bool, left ~Left, right ~Right, incoming [I32]  -> [I32]:
-    writer ~= {0}
+    writer ~= [0]
     if flag:
         ready = gate()
         ~writer = left.items
     else
-        ~writer = {0}
+        ~writer = [0]
     ;
     ~writer = right.items
     ~writer = identity(incoming)
@@ -183,7 +183,7 @@ shared_view {items [I32]  -> Link:
 changed_field {items [I32]  -> Link:
     value ~= Link(items)
     writer ~= value.items
-    ~writer = {7}
+    ~writer = [7]
     return value
 }
 
@@ -244,12 +244,12 @@ recursive {items [I32]  -> Link:
 fn separate_exits_and_value_if_keep_same_execution_pairs_through_forwarding_and_copy() {
     for (body, shared_body) in [
         (
-            "    if flag:\n        return Pair(a, {2})\n    ;\n    return Pair({3}, b)\n",
-            "    if flag:\n        return Pair(a, b)\n    ;\n    return Pair({3}, b)\n",
+            "    if flag:\n        return Pair(a, [2])\n    ;\n    return Pair([3], b)\n",
+            "    if flag:\n        return Pair(a, b)\n    ;\n    return Pair([3], b)\n",
         ),
         (
-            "    chosen Pair = if flag:\n        then Pair(a, {2})\n    else\n        then Pair({3}, b)\n    ;\n    return Pair(chosen.left, chosen.right)\n",
-            "    chosen Pair = if flag:\n        then Pair(a, b)\n    else\n        then Pair({3}, b)\n    ;\n    return Pair(chosen.left, chosen.right)\n",
+            "    chosen Pair = if flag:\n        then Pair(a, [2])\n    else\n        then Pair([3], b)\n    ;\n    return Pair(chosen.left, chosen.right)\n",
+            "    chosen Pair = if flag:\n        then Pair(a, b)\n    else\n        then Pair([3], b)\n    ;\n    return Pair(chosen.left, chosen.right)\n",
         ),
     ] {
         for (body, shares) in [(body, false), (shared_body, true)] {
@@ -312,9 +312,9 @@ Triple = |left [I32], middle [I32], right [I32]|
 
 select {flag Bool, a [I32], b [I32], c [I32], d [I32]  -> Triple:
     if flag:
-        return Triple(a, b, {3})
+        return Triple(a, b, [3])
     ;
-    return Triple({1}, c, d)
+    return Triple([1], c, d)
 }
 
 forward {flag Bool, items [I32], others [I32]  -> Triple:
@@ -769,7 +769,7 @@ unwrap_link {maybe Link?  -> Link:
 }
 
 probe {  -> I32:
-    source ~Link? = Link({1})
+    source ~Link? = Link([1])
     view = unwrap_link(source)
     return view.items.length()
 }
@@ -891,7 +891,7 @@ fn a_slot_assigned_a_place_writes_through_it_like_a_defined_alias() {
 Box = |items [I32]|
 
 stash {box ~Box, incoming [I32]  -> [I32]:
-    writer ~= {0}
+    writer ~= [0]
     ~writer = box.items
     ~writer = incoming
     size = writer.length()
@@ -899,7 +899,7 @@ stash {box ~Box, incoming [I32]  -> [I32]:
 }
 
 stash_after_self_update {box ~Box, incoming [I32]  -> [I32]:
-    writer ~= {0}
+    writer ~= [0]
     ~writer = writer
     ~writer = box.items
     ~writer = incoming
@@ -930,13 +930,13 @@ Left = |items [I32], pad I32|
 Right = |pad I32, items [I32]|
 
 stash {flag Bool, left ~Left, right ~Right  -> I32:
-    writer ~= {0}
+    writer ~= [0]
     if flag:
         ~writer = left.items
     else
         ~writer = right.items
     ;
-    ~writer = {7}
+    ~writer = [7]
     return writer.length()
 }
 "#,
@@ -1014,7 +1014,7 @@ fn elements_captured_from_one_fresh_collection_atom_are_not_must_aliases() {
 Box = |items [I32]|
 
 build {  -> [Box]:
-    return {Box({1}), Box({2})}
+    return [Box([1]), Box([2])]
 }
 
 probe {incoming [I32]  -> [I32]:
@@ -1043,21 +1043,21 @@ fn replacing_an_empty_caller_cell_keeps_member_success_reachable() {
 Box = |items [I32]|
 
 seed {boxes ~[Box] :
-    ~boxes = {Box({0})}
+    ~boxes = [Box([0])]
 }
 
 take {  -> I32, Error!:
-    boxes ~[Box] = {}
+    boxes ~[Box] = []
     seed(~boxes)
     removed ~= ~boxes.remove(0) catch |err|:
         return! err
     ;
-    ~removed.items = {1}
+    ~removed.items = [1]
     return removed.items.length()
 }
 
 lookup {  -> I32, Error!:
-    boxes ~[Box] = {}
+    boxes ~[Box] = []
     seed(~boxes)
     found = boxes.get(0)!
     return found.items.length()

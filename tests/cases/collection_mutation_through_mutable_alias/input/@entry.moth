@@ -4,7 +4,7 @@ mutate {items ~[I32]  -> I32:
 }
 
 render_mutable_alias {  -> String:
-    values ~= {1, 2}
+    values ~= [1, 2]
     len = mutate(~values)
     return [:collection_mutation_through_mutable_alias len=[len]]
 }

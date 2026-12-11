@@ -22,6 +22,7 @@ use crate::compiler_frontend::ast::statements::body_symbol::{
     parse_symbol_statement, parse_this_statement, reject_numeric_dependency_in_multi_bind,
 };
 use crate::compiler_frontend::ast::statements::branching::create_branch;
+use crate::compiler_frontend::ast::statements::collections::check_entry_bracket;
 use crate::compiler_frontend::ast::statements::declared_regions::classify_deferred_declared_region_header;
 use crate::compiler_frontend::ast::statements::diagnostics::{
     UnexpectedScopeCloseContext, last_child_closer_span, scope_closer_layout_error,
@@ -227,7 +228,7 @@ fn function_signature_opening(
 /// WHAT: a known `$config` token is never a statement or block-value entry, so every statement
 ///       and block-value start routes here instead of the generic unexpected-token path.
 /// WHY: one helper keeps the directive named and the span authored across body dispatch and
-///      curly-brace value parsing.
+///      ordinary bracket constructions.
 pub(crate) fn source_directive_wrong_target_error(
     token_stream: &AstCursor,
     string_table: &mut StringTable,
@@ -533,6 +534,15 @@ pub(crate) fn parse_function_body_statements(
             })
         {
             token_stream.advance();
+            check_entry_bracket(
+                token_stream,
+                &context,
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            )?;
             let fragment_span = Some(token_stream.current_span());
             let template = parse_statement_template(
                 token_stream,

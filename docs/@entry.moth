@@ -5,8 +5,8 @@
 [$in description:["Introduction to the Moth language and toolchain."]]
 [$in head:[theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 

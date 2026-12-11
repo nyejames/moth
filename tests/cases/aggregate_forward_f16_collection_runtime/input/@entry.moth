@@ -7,9 +7,9 @@ receive_f16 {value F16  -> String:
 render_forward_f16_collection {  -> String, Error!:
     left = 2048.0
     right = 1.0
-    values = {left + right, 0.5}
+    values = [left + right, 0.5]
     total = left + right
-    forwarded = {total}
+    forwarded = [total]
     left_text = receive_f16(left)
     right_text = receive_f16(right)
     actual = values.get(0)!

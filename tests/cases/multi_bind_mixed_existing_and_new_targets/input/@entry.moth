@@ -41,7 +41,7 @@ label ~= "old"
 ~label, index = description_pair()
 io.line([:heterogeneous label=[label] index=[index]])
 
-items ~[I32] = {}
+items ~[I32] = []
 failed_first, failed_second = set_pair(~items)
 ~items.push(0)
 passed_first, passed_second = set_pair(~items)

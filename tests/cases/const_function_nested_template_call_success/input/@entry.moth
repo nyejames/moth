@@ -22,7 +22,7 @@ choose #{flag Bool  -> String:
     ;
 }
 
-items #String = list({"a", "b"})
+items #String = list(["a", "b"])
 choice #String = choose(true)
 
 [: [items] [choice] ]

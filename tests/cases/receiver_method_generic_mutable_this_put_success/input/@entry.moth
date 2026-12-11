@@ -7,7 +7,7 @@ put type Item {this ~Grid of Item, index I32, value Item  -> Error!:
 }
 
 run {  -> I32, Error!:
-    grid ~= Grid({0})
+    grid ~= Grid([0])
     ~grid.put(0, 7)!
     return grid.values.get(0)!
 }

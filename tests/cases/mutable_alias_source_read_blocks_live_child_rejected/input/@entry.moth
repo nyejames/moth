@@ -2,7 +2,7 @@
 -- the child remains live is a foreign access, even though the reader is an alias itself.
 
 probe {  -> I32:
-    slot ~= {1}
+    slot ~= [1]
     parent ~= slot
     child ~= parent
     n = parent.length()

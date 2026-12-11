@@ -9,11 +9,11 @@ same_pair {value Pair  -> Pair:
 }
 
 probe {  -> I32:
-    original ~= Pair({1}, {0})
+    original ~= Pair([1], [0])
     holder ~= same_pair(original)
     writer ~= holder.first
     view = writer
-    ~holder = Pair({2, 3}, {4})
+    ~holder = Pair([2, 3], [4])
     assert(view.length() is 1, "the old view still observes one element")
     assert(holder.first.length() is 2, "the rebound holder reads its own field")
     return view.length()

@@ -10,7 +10,7 @@ Person = |
 |
 
 names {this Person  -> Names:
-    return {this.name}
+    return [this.name]
 }
 
 p = Person("Priya")

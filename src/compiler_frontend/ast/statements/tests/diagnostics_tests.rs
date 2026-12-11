@@ -151,9 +151,9 @@ fn assert_external_binding_collision(source: &str, name: &str) {
 #[test]
 fn loop_external_binding_collisions_retain_name_spans() {
     for (source, name) in [
-        ("items [I32] = {1}\nloop items |io|:\n;\n", "io"),
+        ("items [I32] = [1]\nloop items |io|:\n;\n", "io"),
         (
-            "items = {1}\nloop items |prelude_print|:\n;\n",
+            "items = [1]\nloop items |prelude_print|:\n;\n",
             "prelude_print",
         ),
         ("loop 0 to 2 |io|:\n;\n", "io"),

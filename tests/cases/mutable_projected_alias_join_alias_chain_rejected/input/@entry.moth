@@ -9,17 +9,17 @@ identity {value Pair  -> Pair:
 }
 
 probe {flag Bool  -> I32:
-    original ~= Pair({4}, {0})
+    original ~= Pair([4], [0])
     holder ~= identity(original)
-    snap ~= Pair({9}, {0})
+    snap ~= Pair([9], [0])
     if flag:
-        ~holder = Pair({1}, {0})
+        ~holder = Pair([1], [0])
         ~snap = identity(holder)
     ;
     other ~= holder
     writer ~= other.first
     view = snap.first
-    ~writer = {2, 3, 4}
+    ~writer = [2, 3, 4]
     return view.length()
 }
 

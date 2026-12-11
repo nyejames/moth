@@ -4,4 +4,4 @@ User = |
 
 UserKey as User
 
-bad [UserKey = I32] = {}
+bad [UserKey = I32] = [=]

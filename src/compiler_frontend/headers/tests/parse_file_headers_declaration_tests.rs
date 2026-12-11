@@ -580,7 +580,7 @@ fn start_function_local_references_do_not_create_module_dependencies() {
 #[test]
 fn loop_binding_symbols_remain_in_start_function_body() {
     let (headers, string_table) = parse_single_file_headers_with_table(
-        "items = {1, 2, 3}\n\
+        "items = [1, 2, 3]\n\
          \n\
          loop items |item, index|:\n\
              io.line([: [item]])\n\
@@ -614,7 +614,7 @@ fn loop_binding_symbols_remain_in_start_function_body() {
 fn top_level_expression_symbols_stay_in_implicit_start_body() {
     let (headers, string_table) = parse_single_file_headers_with_table(
         "func basic()\n\
-         items = {1, 2, 3}\n\
+         items = [1, 2, 3]\n\
          loop items |item, index|:\n\
              io.line([: [item]])\n\
          ;\n\
@@ -662,11 +662,11 @@ fn top_level_expression_symbols_stay_in_implicit_start_body() {
 fn compile_time_declarations_parse_as_headers_without_elevating_body_symbols() {
     let (headers, string_table) = parse_single_file_headers_with_table(
         "theme #= \"dark\"\n\
-         items = {theme}\n\
+         items = [theme]\n\
          loop items |item, index|:\n\
              io.line([: [item]])\n\
          ;\n\
-         ~[theme]\n\
+         ~[:[theme]]\n\
          theme\n",
     );
 

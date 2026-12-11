@@ -1,5 +1,5 @@
 render {  -> String:
     capacity = 4
-    items ~[capacity I32] = {}
+    items ~[capacity I32] = []
     return ""
 }

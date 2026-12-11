@@ -406,7 +406,7 @@ parse_count {text String  -> I32, Error!:
 fn builtin_named_parameter_with_cast_reports_builtin_call_shape() {
     let failure = parse_single_file_ast_diagnostic(
         r#"
-values ~= {1}
+values ~= [1]
 ~values.push(value = cast "2")
 "#,
     );

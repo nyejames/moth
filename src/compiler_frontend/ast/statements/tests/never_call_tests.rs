@@ -490,7 +490,7 @@ fn template_interpolation_rejects_a_never_call() {
 #[test]
 fn collection_element_rejects_a_never_call() {
     assert_value_use(
-        &with_fatal("collect {  -> [I32]:\n    return {fatal()}\n}\n"),
+        &with_fatal("collect {  -> [I32]:\n    return [fatal()]\n}\n"),
         "a collection element",
     );
 }
@@ -498,7 +498,7 @@ fn collection_element_rejects_a_never_call() {
 #[test]
 fn map_element_rejects_a_never_call() {
     assert_value_use(
-        &with_fatal("collect {  -> [I32 = I32]:\n    return {1 = fatal()}\n}\n"),
+        &with_fatal("collect {  -> [I32 = I32]:\n    return [1 = fatal()]\n}\n"),
         "a map element",
     );
 }

@@ -6,6 +6,6 @@ f {p Pair  -> I32:
     ~owned.left.items.push(1)
     return r.length()
 }
-x = Leaf({1})
+x = Leaf([1])
 pr = Pair(x, x)
 io.line([: [f(pr)]])

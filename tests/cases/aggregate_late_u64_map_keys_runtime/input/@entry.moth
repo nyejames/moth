@@ -20,16 +20,16 @@ record_operand {trace ~I32, digit I32, value U64  -> U64:
 }
 
 render_late_u64_map_keys {  -> String:
-    scores = {18_446_744_073_709_551_615 = 9, 18_446_744_073_709_551_614 = 7}
+    scores = [18_446_744_073_709_551_615 = 9, 18_446_744_073_709_551_614 = 7]
     result = read_scores(scores)
 
     -- The raw first entry defers the map; ready calls still run key then value in source order.
     trace ~I32 = 0
-    ordered = {
+    ordered = [
         0 = 0,
         record_operand(~trace, 1, 1) = record_operand(~trace, 2, 9),
         record_operand(~trace, 3, 2) = record_operand(~trace, 4, 7),
-    }
+    ]
     return [:[result] order=[trace] ordered_len=[ordered.length]]
 }
 

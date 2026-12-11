@@ -2,10 +2,10 @@ Box = |items [I32]|
 
 probe {flag Bool  -> I32:
     box Box, items ~[I32] = if flag:
-        shared ~= {1}
+        shared ~= [1]
         then Box(shared), shared
     else
-        other ~= {3}
+        other ~= [3]
         then Box(other), other
     ;
     ~items.push(2)

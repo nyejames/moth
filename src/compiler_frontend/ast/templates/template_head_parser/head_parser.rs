@@ -421,6 +421,15 @@ pub fn parse_template_head(
     let meaningful_item_compatibility = TemplateHeadCompatibility::fully_compatible_meaningful();
     let control_flow_compatibility = TemplateHeadCompatibility::control_flow_suffix();
     token_stream.advance();
+    if token_stream.current_tag() == TokenTag::START_TEMPLATE_BODY
+        && token_stream.peek_next_tag() == Some(TokenTag::TEMPLATE_CLOSE)
+    {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::EmptyBody,
+            Some(token_stream.current_span()),
+        )
+        .into());
+    }
 
     let mut last_known_span = Some(token_stream.current_span());
     while token_stream.position() < token_stream.length() {

@@ -11,8 +11,8 @@ pink #= [$css "inline": background-color: rgb(231, 133, 218); color: black;]
 orange #= [$css "inline": background-color: rgb(223, 162, 100); color: black;]
 green #= [$css "inline": background-color: rgb(109, 232, 138); color: black;]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [title, center: PROGRESS MATRIX]
 [section, $md:
@@ -298,7 +298,7 @@ template comment, valid only as a template-body child. Presentation roles previe
             [: Supported]
             [$md: Broad literal, mutation, indexing, loop, fixed-capacity, failure and diagnostics coverage, including multiline qualified choice constructors retained through header discovery. A deterministic fulfilment ledger checks stock conservation across repeated updates, partial requests, returns and caught helper errors. @https://github.com/nyejames/moth/tree/main/tests/cases/aggregate_late_u64_collection_runtime (aggregate_late_u64_collection_runtime) covers body-local numeric leaf inference. Concrete element mismatch fixtures reject storage widening.]
             [: JS / HTML]
-            [$md: Collection types use the bracket forms [$html:<code>&#91;T&#93;</code>] and [$html:<code>&#91;N T&#93;</code>], and map types use [$html:<code>&#91;K = V&#93;</code>]. A fixed type needs both a capacity and an element type. Value literals keep braces until the value literal cutover. Positive literals and visible [$html:<code>#I32</code>] constants supply fixed capacities. Numeric element inference follows @../collections/#collection-literals (Collection literals), while positions and lengths use I32. Growable push remains infallible and returns no value. Fixed push, get, set and remove retain their documented failure contracts. HTML-Wasm rejects collection lowering, including every collection holding a fixed scalar.]
+            [$md: Collection types use [$html:<code>&#91;T&#93;</code>] or [$html:<code>&#91;N T&#93;</code>] for a fixed capacity. Value brackets store elements in order, including one element in [$html:<code>&#91;8&#93;</code>]. An empty collection needs a receiving element type. Numeric element inference follows @../collections/#collection-literals (Collection literals). Growable push remains infallible and returns no value. Fixed push, get, set and remove retain their documented failure contracts. HTML-Wasm rejects collection lowering.]
         ]
 
         [data:
@@ -306,7 +306,7 @@ template comment, valid only as a template-body child. Presentation roles previe
             [: Partial]
             [$md: Broad frontend, HIR, borrow, JS and diagnostic coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/aggregate_late_u64_map_keys_runtime (aggregate_late_u64_map_keys_runtime) and duplicate-key fixtures cover numeric key inference. Float-key fixtures cover target rejection.]
             [: JS / HTML / backend validation for other targets]
-            [$md: HTML-JS supports insertion-ordered maps with fixed integer, Byte and canonical String-like keys, exact typed lookup and duplicate rejection. F16/F32/F64 and Dec keys remain unsupported. Numeric leaves follow @../collections/#hash-maps (Hash maps). The current frontend uses receiver context for empty map literals. The new syntax requires [$html:<code>&#91;=&#93;</code>] even with a map receiver. HTML-Wasm rejects map lowering.]
+            [$md: HTML-JS supports insertion-ordered map literals with fixed integer, Byte and String keys, exact typed lookup and duplicate rejection. Write [$html:<code>&#91;=&#93;</code>] with a known key and value type for an empty map. F16/F32/F64 and Dec keys remain unsupported. Numeric leaves follow @../collections/#hash-maps (Hash maps). HTML-Wasm rejects map lowering.]
         ]
 
         [data:
