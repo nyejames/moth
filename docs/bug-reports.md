@@ -70,6 +70,25 @@ A provider with a private `read_value #|box Box| -> I32` and an exported ordinar
 
 A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declaration `Box = |n I32 = one()|` reports `MOTH-RULE-0030` at `one()` on the pre-Phase 5 compiler. Compare the timing of struct field default folding with the function parameter default path. The canonical struct contract requires field defaults to evaluate at compile time.
 
+### A const body cannot name a constant-dependent alias or a choice declared later
+
+- Found: reconciliation of the parked Phase 5 notes. Reproduced at `c148b60e4` with `moth check --terse`.
+- Observed: with `capacity #I32 = 2`, a const `calculate` whose body declares `xs Items = {1, 2}`, then `result #I32 = calculate()` and finally `Items as {capacity I32}`, the body line reports `MOTH-RULE-0035` "Unknown type name 'Items'". Declaring the alias first renders `2`, and a later `Items as {I32}` checks cleanly because constant-free aliases publish before const bodies run. `Holder::Full(2)` in a const body called by an earlier constant reports `MOTH-RULE-0029` "Unknown variant" when the choice `Holder` is declared later and checks cleanly when it comes first.
+- Where: a const body's alias use adds no Stage 3 edge (the `SourceTypeAlias` arm in `src/compiler_frontend/headers/constant_dependencies.rs`).
+- Open question: `declarations-dependencies-and-ordering.mtf` says function-body references create no ordering edges, while `constant-folding.mtf` gives same-file constants source order. Whether these forward uses are legal is undecided. Post-syntax preparation Task 1 classifies body-related prerequisites but does not settle source legality.
+
+### A const body constructs a later struct against a stale field shell
+
+- Found: reconciliation of the parked Phase 5 notes. Reproduced at `c148b60e4`.
+- Observed: `capacity_a #I32 = calculate()`, then `calculate #|| -> I32:` with `cell = Cell({1, 2, 3})` and `return cell.items.length()`, then `k #I32 = 2` and `Cell = |items {k I32}|`. `moth check` is clean and the built page renders `3`, exceeding the fixed capacity. With `k` and `Cell` declared first, the constructor argument reports `MOTH-TYPE-0001`, expecting `{2 I32}`.
+- Investigate: the early constructor reads the struct shell before its exact field contract exists. Post-syntax preparation Task 3 requires early and late construction to receive the same exact contract. Add this late-declaration control there.
+
+### A body-local constant calling a const function in a const body is a compiler bug
+
+- Found: reconciliation of the parked Phase 5 notes. Reproduced at `c148b60e4`.
+- Observed: with `one #|| -> I32: return 1 ;` declared first, `calculate #|| -> I32:` containing `n #I32 = one()` and `return n`, reached from `result #I32 = calculate()`, fails with `MOTH-INFRA-0001` "Unfolded operation reached constant ingestion" (stage: constant evaluation). The same local in an ordinary function builds.
+- Investigate: trace how a body-local `#` initializer with a required const call reaches constant ingestion in `src/compiler_frontend/ast/const_values/store.rs`. It must fold or report a source diagnostic, not an infrastructure failure.
+
 ### Borrow diagnostic names an internal HIR temporary
 
 - Found: runtime template helper escape fix final integration audit, 2026-11. Confirmed by a source probe.
