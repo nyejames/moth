@@ -1,5 +1,5 @@
 -- Collection loops over an unannotated numeric literal. Each loop item shares the
--- literal's element class, which a typed {U64} consumer fixes. The first five forms
+-- literal's element class, which a typed [U64] consumer fixes. The first five forms
 -- each isolate one source-order position of that consumer: a receiver before the
 -- loop, a receiver after the loop, a template loop-body read, a statement loop-body
 -- read, and a receiver before a wrapped runtime loop. The last two forms cover an
@@ -11,7 +11,7 @@ read_u64 |value U64| -> String:
     return cast value
 ;
 
-receive_u64_list |values {U64}| -> String:
+receive_u64_list |values [U64]| -> String:
     len = values.length()
     return [:len=[len]]
 ;
@@ -71,7 +71,7 @@ read_f32 |value F32| -> F32:
 ;
 
 typed_float_source || -> String:
-    values {F32} = {1}
+    values [F32] = {1}
     return [:typed_float=[loop values |item|:[read_f32(item)];]]
 ;
 

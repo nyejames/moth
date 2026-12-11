@@ -2,9 +2,9 @@
 -- numeric leaves in the unannotated bindings receive U64 from the Packet field types.
 
 Packet = |
-    rows {{U64}},
-    names {String = U64},
-    maybe {U64}?,
+    rows [[U64]],
+    names [String = U64],
+    maybe [U64]?,
 |
 
 read_packet |packet Packet| -> String:

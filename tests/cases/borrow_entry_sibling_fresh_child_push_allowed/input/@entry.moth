@@ -1,4 +1,4 @@
-Leaf = |items {I32}|
+Leaf = |items [I32]|
 Pair = |left Leaf, right Leaf|
 
 probe |pr ~Pair| -> String:

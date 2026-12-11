@@ -27,7 +27,7 @@ runtime_remove || -> Removed:
     )
 ;
 -- Removing an aggregate detaches its collection edge, not the shared child allocation.
-Owner = |items {I32}|
+Owner = |items [I32]|
 
 const_detached #|| -> I32:
     child ~= {1}

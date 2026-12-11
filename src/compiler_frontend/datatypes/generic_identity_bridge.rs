@@ -150,16 +150,16 @@ fn display_type_identity_key_with_resolver<R: PathNameResolver>(
             fixed_capacity,
         } => match fixed_capacity {
             Some(cap) => format!(
-                "{{{cap} {}}}",
+                "[{cap} {}]",
                 display_type_identity_key_with_resolver(inner, path_reader, string_table)
             ),
             None => format!(
-                "{{{}}}",
+                "[{}]",
                 display_type_identity_key_with_resolver(inner, path_reader, string_table)
             ),
         },
         TypeIdentityKey::Map { key, value } => format!(
-            "{{{} = {}}}",
+            "[{} = {}]",
             display_type_identity_key_with_resolver(key, path_reader, string_table),
             display_type_identity_key_with_resolver(value, path_reader, string_table)
         ),

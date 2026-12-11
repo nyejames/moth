@@ -3846,7 +3846,7 @@ const CONST_GRAPH_PROFILES: [&[Flag]; 2] = [&[], &[Flag::Release]];
 
 const CONST_GRAPH_CONSUMER: &str = r"@builder/test/graphs/forms graph
 
-observe #|source {{I32}}| -> I32:
+observe #|source [[I32]]| -> I32:
     owned ~= copy source
     child ~= ~owned.remove(0) catch:
         return -1
@@ -4155,10 +4155,10 @@ fn registered_package_const_graph_sharing_changes_the_contract_and_both_consumer
             |(padding, second, expected)| {
                 let provider = format!(
                     r"{padding}$export @forms
-Duo = |first {{I32}}, second {{I32}}|
+Duo = |first [I32], second [I32]|
 
 pair #|| -> Duo:
-    items {{I32}} = {{1}}
+    items [I32] = {{1}}
     return Duo(first = items, second = {second})
 ;
 
@@ -4167,7 +4167,7 @@ make #|| -> Duo:
     return pair()
 ;
 
-collect #|| -> {{{{I32}}}}:
+collect #|| -> [[I32]]:
     made = pair()
     return {{made.first, made.second}}
 ;

@@ -18,10 +18,10 @@ TokenHash as String
 PublicKey as String
 
 -- Collection type aliases
-Names as {String}
-Scores as {I32}
-Values as {F64}
-Records as {Record}
+Names as [String]
+Scores as [I32]
+Values as [F64]
+Records as [Record]
 
 -- Option type aliases
 MaybeInt as I32?
@@ -134,8 +134,8 @@ Edge = |
 |
 
 Graph = |
-    nodes {Node},
-    edges {Edge},
+    nodes [Node],
+    edges [Edge],
 |
 
 Record = |
@@ -190,11 +190,11 @@ Expression ::
     Variable | name String |,
     BinaryOp | op String, left String, right String |,
     UnaryOp | op String, operand String |,
-    Call | name String, args {String} |,
+    Call | name String, args [String] |,
     Index | target String, index String |,
     Member | target String, name String |,
     Conditional | condition String, then_expr String, else_expr String |,
-    Lambda | params {String}, body String |,
+    Lambda | params [String], body String |,
 ;
 
 -- Pattern choice
@@ -203,7 +203,7 @@ Pattern ::
     Exact | value String |,
     Range | min I32, max I32 |,
     Regex | pattern String |,
-    Compound | patterns {String} |,
+    Compound | patterns [String] |,
 ;
 
 -- Receiver methods - immutable
@@ -279,7 +279,7 @@ update_email |this ~Person, new_email String|:
 
 -- Method call chains
 Container = |
-    items {I32},
+    items [I32],
     count I32,
 |
 
@@ -304,7 +304,7 @@ get_average |this Container| -> F64:
 ;
 
 NestedContainer = |
-    containers {Container},
+    containers [Container],
 |
 
 add_to_first |this ~NestedContainer, value I32|:
@@ -365,7 +365,7 @@ make_empty_metric || -> MetricSnapshot:
 
 -- Cross-type operations
 NodeLookup = |
-    nodes {Node},
+    nodes [Node],
 |
 
 find_node |this NodeLookup, id I32| -> Node?:
@@ -383,11 +383,11 @@ add_node |this ~NodeLookup, node Node|:
 ;
 
 EdgeLookup = |
-    edges {Edge},
+    edges [Edge],
 |
 
-find_edges_from |this EdgeLookup, from_id I32| -> {Edge}:
-    result ~{Edge} = {}
+find_edges_from |this EdgeLookup, from_id I32| -> [Edge]:
+    result ~[Edge] = {}
     loop this.edges |edge|:
         if edge.from_id is from_id:
             ~result.push(edge)

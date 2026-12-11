@@ -1,5 +1,5 @@
-Holder = |items {I32}|
-Retained = |items {I32}, token I32|
+Holder = |items [I32]|
+Retained = |items [I32], token I32|
 
 token || -> I32:
     return 0

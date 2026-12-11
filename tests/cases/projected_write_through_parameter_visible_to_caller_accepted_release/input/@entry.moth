@@ -2,7 +2,7 @@
 -- holder is a call-returned alias of a mutable parameter, the caller observes the changed field,
 -- both directly and through a forwarding wrapper.
 
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 
 identity |value Pair| -> Pair:
     return value

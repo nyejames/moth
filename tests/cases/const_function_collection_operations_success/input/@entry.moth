@@ -2,14 +2,14 @@
 -- grow fixed collections within capacity, and mutate a collection stored in a record field.
 
 Bag = |
-    items {I32},
+    items [I32],
 |
 
-render #|values {I32}| -> String:
+render #|values [I32]| -> String:
     return [: [loop values |value|:[value];] ]
 ;
 
-render_fixed #|values {3 I32}| -> String:
+render_fixed #|values [3 I32]| -> String:
     return [: [loop values |value|:[value];] ]
 ;
 
@@ -54,7 +54,7 @@ handler_return #|| -> I32:
 ;
 
 error_code #|| -> U32:
-    values {U32} = {1, 2}
+    values [U32] = {1, 2}
     return values.get(9) catch |err|:
         then err.code
     ;
@@ -75,14 +75,14 @@ double_failure #|| -> I32:
 ;
 
 error_message #|| -> String:
-    values {String} = {"a"}
+    values [String] = {"a"}
     return values.get(9) catch |err|:
         then err.message
     ;
 ;
 
 survives #|| -> I32:
-    made ~{1 I32} = {1}
+    made ~[1 I32] = {1}
     ~made.push(2) catch:
     ;
     return 0
@@ -107,8 +107,8 @@ removed #|| -> I32:
     ;
 ;
 
-grow #|| -> {3 I32}:
-    made ~{3 I32} = {1, 2}
+grow #|| -> [3 I32]:
+    made ~[3 I32] = {1, 2}
     ~made.push(3) catch:
     ;
     return made
@@ -133,7 +133,7 @@ outer_value #I32 = outer()
 nested_index_value #I32 = nested_index()
 double_failure_value #I32 = double_failure()
 removed_value #I32 = removed()
-fixed #{3 I32} = grow()
+fixed #[3 I32] = grow()
 bag #Bag = nested()
 fixed_text #String = render_fixed(fixed)
 nested_text #String = render(bag.items)

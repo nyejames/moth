@@ -646,7 +646,7 @@ fn projects_growable_collection() {
             element: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
             fixed_capacity: None,
         },
-        "growable {{String}} must project with fixed_capacity = None"
+        "growable [String] must project with fixed_capacity = None"
     );
 }
 
@@ -704,7 +704,7 @@ fn projects_ordered_map_preserving_key_value_order() {
     };
     assert_eq!(
         identity, expected,
-        "{{String = I32}} must preserve key/value order"
+        "[String = I32] must preserve key/value order"
     );
 
     // Swapping key and value must produce a distinct identity.
@@ -1390,7 +1390,6 @@ fn projects_collection_of_exported_generic_parameter() {
         (param.id, type_id)
     };
 
-    // {T} — a growable collection around an exported parameter.
     let collection_id = env.intern_collection(param_type_id, None);
 
     let identity = struct_parameter_identity("Container", 0, "T");
@@ -1411,7 +1410,7 @@ fn projects_collection_of_exported_generic_parameter() {
     };
     assert_eq!(
         projected, expected,
-        "{{T}} must recursively project the inner exported generic parameter"
+        "[T] must recursively project the inner exported generic parameter"
     );
 }
 

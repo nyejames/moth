@@ -1,4 +1,4 @@
-Holder = |items {I32}|
+Holder = |items [I32]|
 
 replace |holder ~Holder| -> I32:
     ~holder = Holder({4, 5, 6})
@@ -29,7 +29,7 @@ inspect_fallible |old Holder, next_length I32| -> String, Error!:
     return inspect(old, next_length)
 ;
 
-inspect_and_push |snapshot {I32}, items ~{I32}| -> I32:
+inspect_and_push |snapshot [I32], items ~[I32]| -> I32:
     ~items.push(3)
     return snapshot.length() * 10 + items.length()
 ;

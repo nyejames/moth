@@ -3525,7 +3525,7 @@ fn implicit_failure_cast_catch_retains_operand_and_conversion_contracts() {
     error_adapter(&hir, error, producer_error_local);
 
     let mut project =
-        failure_project("bad |values {I32}| -> I32:\n    return cast values catch then 0\n;\n");
+        failure_project("bad |values [I32]| -> I32:\n    return cast values catch then 0\n;\n");
     let failure = project
         .ast_result()
         .expect_ast_failure("a handler must not manufacture cast evidence");
@@ -5665,14 +5665,14 @@ fn implicit_failure_builtin_catch_lowers_numeric_get_and_set_arguments() {
     for (source, statement_index, has_success) in [
         (
             "recover |left I32, right I32| -> I32:\n\
-                 items {I32} = {9}\n\
+                 items [I32] = {9}\n\
                  value = items.get(left * right) catch then 0\n    return value\n;\n",
             1,
             true,
         ),
         (
             "recover |left I32, right I32|:\n\
-                 items ~{I32} = {9}\n\
+                 items ~[I32] = {9}\n\
                  ~items.set(0, left * right) catch:\n        io.line(\"fallback\")\n    ;\n;\n",
             1,
             false,
@@ -5716,7 +5716,7 @@ fn implicit_failure_zero_success_receiver_and_builtin_catches_keep_typed_error_c
         ),
         (
             "recover |value I32|:\n\
-                 items ~{I32} = {0}\n\
+                 items ~[I32] = {0}\n\
                  ~items.set(0, value) catch:\n        io.line(\"fallback\")\n    ;\n;\n",
             1,
         ),
@@ -6122,7 +6122,7 @@ fn composite_argument_accepts_nested_required_const_calls() {
         &[(
             "src/@entry.moth",
             "inner #|| -> I32:\n    return 1\n;\n\
-             outer #|values {I32}| -> I32:\n    return 1\n;\n\
+             outer #|values [I32]| -> I32:\n    return 1\n;\n\
              compute || -> I32:\n    return outer({inner()})\n;\n",
         )],
         "src/@entry.moth",
@@ -6146,7 +6146,7 @@ fn composite_argument_accepts_nested_const_calls_inside_arithmetic() {
         &[(
             "src/@entry.moth",
             "inner #|| -> I32:\n    return 1\n;\n\
-             outer #|values {I32}| -> I32:\n    return 1\n;\n\
+             outer #|values [I32]| -> I32:\n    return 1\n;\n\
              compute || -> I32:\n    return outer({inner() + 1})\n;\n",
         )],
         "src/@entry.moth",

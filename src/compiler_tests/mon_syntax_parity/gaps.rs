@@ -209,8 +209,8 @@ fn gap_cases() -> Vec<GapCase> {
     // from an explicit declaration, not a constructor argument slot, so the map is bound first.
     let empty_map = "scores = {=}";
     let source_empty_map_source = concat!(
-        "MapHolder = | scores {String = I32} |\n",
-        "scores {String = I32} = {=}\n",
+        "MapHolder = | scores [String = I32] |\n",
+        "scores [String = I32] = {=}\n",
         "data = MapHolder(scores = scores)\n",
     );
     let source_empty_map = gap_fixture(

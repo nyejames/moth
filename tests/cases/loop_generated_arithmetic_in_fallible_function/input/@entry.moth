@@ -6,7 +6,7 @@ LoopFault = |
     reason String,
 |
 
-sum_items |items {I32}| -> I32, Error!:
+sum_items |items [I32]| -> I32, Error!:
     total ~= 0
     loop items |item|:
         ~total = total + item
@@ -44,7 +44,7 @@ walk_to_int_max || -> I32, Error!:
 
 -- A custom error slot requires explicit mapping of the authored numeric failure.
 -- The collection loop still exercises its generated iteration update and success continuation.
-count_with_custom_error |items {I32}| -> I32, LoopFault!:
+count_with_custom_error |items [I32]| -> I32, LoopFault!:
     seen ~= 0
     loop items |item|:
         ~seen = seen + 1 catch:

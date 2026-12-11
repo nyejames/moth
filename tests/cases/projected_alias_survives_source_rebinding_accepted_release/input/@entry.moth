@@ -2,7 +2,7 @@
 -- a fresh struct must stay legal while the projected collection is still read. An intermediate
 -- alias and a direct projection both capture the referenced field storage at binding time.
 
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 
 probe ||:
     pair ~= Pair(first = {1}, second = {2})

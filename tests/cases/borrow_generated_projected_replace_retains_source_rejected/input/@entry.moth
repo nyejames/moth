@@ -1,6 +1,6 @@
-Holder = |items {I32}|
+Holder = |items [I32]|
 
-replace type T |holder ~Holder, source {I32}, tag T|:
+replace type T |holder ~Holder, source [I32], tag T|:
     ~holder.items = source
 ;
 

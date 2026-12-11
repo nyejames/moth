@@ -76,7 +76,7 @@ fn call_wide_lookup_conflicts_require_the_carried_receiver() {
 wrap |value I32| -> Wrap of I32:
     return Wrap(value)
 ;
-peek |target ~{String = I32}, boxed Wrap of I32| -> I32:
+peek |target ~[String = I32], boxed Wrap of I32| -> I32:
     ~target.clear()
     return boxed.value
 ;
@@ -90,8 +90,8 @@ probe || -> I32, Error!:
             "peek(~scores",
         ),
         (
-            r#"Bucket = |scores {String = I32}|
-change |scores ~{String = I32}| -> I32:
+            r#"Bucket = |scores [String = I32]|
+change |scores ~[String = I32]| -> I32:
     ~scores.clear()
     return 0
 ;
@@ -152,7 +152,7 @@ probe || -> I32:\n\
 #[test]
 fn scalar_map_lookup_stability_ends_at_last_use() {
     let lookup = "\
-scores ~{String = I32} = {\"Priya\" = 10}
+scores ~[String = I32] = {\"Priya\" = 10}
 score = scores.get(\"Priya\") catch:
     then 0
 ;
@@ -175,7 +175,7 @@ fn scalar_map_lookup_stability_survives_a_call_write_through() {
 replace |slot ~I32|:
     ~slot = 9
 ;
-scores ~{String = I32} = {\"k\" = 1}
+scores ~[String = I32] = {\"k\" = 1}
 score ~= scores.get(\"k\")!
 replace(~score)
 ~scores.clear()
@@ -194,7 +194,7 @@ Saved = |item I32|
 replace |saved ~Saved|:
     ~saved.item = 0
 ;
-scores ~{String = I32} = {\"k\" = 1}
+scores ~[String = I32] = {\"k\" = 1}
 value = scores.get(\"k\")!
 saved ~= Saved(value)
 replace(~saved)
@@ -208,7 +208,7 @@ replace(~saved)
 #[test]
 fn nested_lookup_stability_ends_at_last_use() {
     let lookup = "\
-Bucket = |rows {{I32}}|
+Bucket = |rows [[I32]]|
 bucket ~= Bucket({{1, 2}})
 row = bucket.rows.get(0)!
 item = row.get(0)!
@@ -232,7 +232,7 @@ fn retained_rhs_before_whole_binding_replacement() {
         ("writer ~= holder", "~writer = Holder(writer.items)"),
     ] {
         let source = format!(
-            "Holder = |items {{I32}}|\n\
+            "Holder = |items [I32]|\n\
              probe || -> I32:\n\
                  shared ~= {{1}}\n\
                  holder ~= Holder(shared)\n\
@@ -253,7 +253,7 @@ fn retained_rhs_before_whole_binding_replacement() {
 #[test]
 fn retained_rhs_rebases_a_lazy_child_of_the_retired_slot() {
     let prefix = "\
-Holder = |items {I32}|\n\
+Holder = |items [I32]|\n\
 probe || -> I32:\n\
     holder ~= Holder({1})\n\
     observer = Holder(holder.items)\n";
@@ -273,7 +273,7 @@ probe || -> I32:\n\
 #[test]
 fn retained_rhs_before_projected_cell_replacement() {
     let source = "\
-Holder = |items {I32}|\n\
+Holder = |items [I32]|\n\
 Outer = |holder Holder|\n\
 probe || -> I32:\n\
     shared ~= {1}\n\
@@ -293,11 +293,11 @@ probe || -> I32:\n\
 #[test]
 fn retained_rhs_does_not_launder_an_immutable_allocation() {
     let prefix = "\
-Holder = |items {I32}|\n\
-identity |value {I32}| -> {I32}:\n\
+Holder = |items [I32]|\n\
+identity |value [I32]| -> [I32]:\n\
     return value\n\
 ;\n\
-probe |input {I32}| -> I32:\n\
+probe |input [I32]| -> I32:\n\
     slot ~= identity(input)\n\
     holder ~= Holder(slot)\n";
     let suffix = "\
@@ -316,7 +316,7 @@ probe |input {I32}| -> I32:\n\
 #[test]
 fn retained_rhs_keeps_a_retired_writable_allocation_writable() {
     let source = "\
-Holder = |items {I32}|\n\
+Holder = |items [I32]|\n\
 probe || -> I32:\n\
     shared ~= {1}\n\
     holder ~= Holder(shared)\n\
@@ -395,11 +395,11 @@ fn retained_slot_write_conflicts_with_a_live_reborrow_after_join() {
 
 #[test]
 fn partial_slot_write_does_not_pollute_an_unrelated_field() {
-    let source = r"Box = |items {Bool}|
-identity |value {I32}| -> {I32}:
+    let source = r"Box = |items [Bool]|
+identity |value [I32]| -> [I32]:
     return value
 ;
-probe |flag Bool, input {I32}| -> I32:
+probe |flag Bool, input [I32]| -> I32:
     raw ~= {true}
     unrelated ~= Box(raw)
     a ~= {1}
@@ -419,8 +419,8 @@ probe |flag Bool, input {I32}| -> I32:
 }
 
 const DISJOINT_SELECT: &str = "\
-Pair = |left {I32}, right {I32}|\n\
-select |flag Bool, a {I32}, b {I32}| -> Pair:\n\
+Pair = |left [I32], right [I32]|\n\
+select |flag Bool, a [I32], b [I32]| -> Pair:\n\
     if flag:\n\
         return Pair(a, {2})\n\
     ;\n\
@@ -431,7 +431,7 @@ select |flag Bool, a {I32}, b {I32}| -> Pair:\n\
 fn a_repeated_call_does_not_export_same_iteration_disjointness() {
     let source = format!(
         "{DISJOINT_SELECT}\
-         Box = |items {{I32}}|\n\
+         Box = |items [I32]|\n\
          probe || -> I32:\n\
              items = {{1}}\n\
              saved_left ~= Box({{0}})\n\
@@ -462,9 +462,9 @@ fn a_repeated_call_does_not_export_same_iteration_disjointness() {
 fn fresh_call_wrappers_keep_inherited_disjoint_child_occurrences() {
     let source = format!(
         "{DISJOINT_SELECT}\
-         Box = |items {{I32}}|\n\
+         Box = |items [I32]|\n\
          Both = |left Box, right Box|\n\
-         wrap |items {{I32}}| -> Box:\n\
+         wrap |items [I32]| -> Box:\n\
              return Box(items)\n\
          ;\n\
          probe |flag Bool| -> I32:\n\
@@ -485,8 +485,8 @@ fn fresh_call_wrappers_keep_inherited_disjoint_child_occurrences() {
 #[test]
 fn projected_return_retains_the_writer_exemption_without_adding_a_coarse_root() {
     let source = "\
-Box = |items {I32}|\n\
-extract |box Box| -> {I32}:\n\
+Box = |items [I32]|\n\
+extract |box Box| -> [I32]:\n\
     return box.items\n\
 ;\n\
 probe || -> I32:\n\
@@ -517,8 +517,8 @@ probe || -> String:\n\
 #[test]
 fn only_direct_sharing_pairs_conflict_with_a_live_observer_after_copy() {
     let prefix = "\
-Triple = |a {I32}, b {I32}, c {I32}|\n\
-select |flag Bool, left {I32}, right {I32}| -> Triple:\n\
+Triple = |a [I32], b [I32], c [I32]|\n\
+select |flag Bool, left [I32], right [I32]| -> Triple:\n\
     if flag:\n\
         return Triple(left, left, {2})\n\
     ;\n\
@@ -547,8 +547,8 @@ probe |flag Bool| -> I32:\n\
 #[test]
 fn a_projected_call_actual_is_captured_before_replacing_its_holder() {
     let prefix = "\
-Box = |items {I32}|\n\
-wrap |value {I32}| -> Box:\n\
+Box = |items [I32]|\n\
+wrap |value [I32]| -> Box:\n\
     return Box(value)\n\
 ;\n\
 probe || -> I32:\n\
@@ -683,7 +683,7 @@ fn escaping_scalar_call_writes_both_projected_cells() {
              ~first = local\n\
              ~second = first\n\
          ;\n\
-         probe |left ~Cell, right ~Cell, left_source {I32}, right_source {I32}|:\n\
+         probe |left ~Cell, right ~Cell, left_source [I32], right_source [I32]|:\n\
              seed(~left.item, ~right.item, 0)\n\
          ;",
     );
@@ -785,7 +785,7 @@ fn imported_nested_call_sibling_conflicts_only_while_live() {
     ] {
         let source = format!(
             "\
-Inner = |items {{I32}}|\n\
+Inner = |items [I32]|\n\
 Box = |inner Inner|\n\
 pair || -> Box, Box:\n\
     shared = {{1}}\n\
@@ -857,8 +857,8 @@ probe || -> I32:\n\
 #[test]
 fn returned_optional_payload_conflicts_only_while_its_observer_is_live() {
     let prefix = "\
-Link = |items {I32}|\n\
-take_payload |maybe {I32}?, retain Bool| -> {I32}:\n\
+Link = |items [I32]|\n\
+take_payload |maybe [I32]?, retain Bool| -> [I32]:\n\
     if retain:\n\
         if maybe is |present|:\n\
             return present\n\
@@ -869,7 +869,7 @@ take_payload |maybe {I32}?, retain Bool| -> {I32}:\n\
 probe |retain Bool| -> I32:\n\
     child ~= {1}\n\
     observer ~= Link(child)\n\
-    source ~{I32}? = child\n\
+    source ~[I32]? = child\n\
     items ~= take_payload(source, retain)\n\
     result ~= Link(items)\n\
     ~result.items.push(2)\n";
@@ -883,15 +883,15 @@ probe |retain Bool| -> I32:\n\
         InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
     );
     let shared = r#"
-Link = |items {I32}|
-wrap |maybe {I32}?| -> Link:
+Link = |items [I32]|
+wrap |maybe [I32]?| -> Link:
     if maybe is |present|:
         return Link(present)
     ;
     return Link({2, 3})
 ;
 child ~= {1}
-source ~{I32}? = child
+source ~[I32]? = child
 result ~= wrap(source)
 ~result.items.push(2)
 "#;
@@ -906,7 +906,7 @@ result ~= wrap(source)
 #[test]
 fn a_call_can_return_owned_storage_from_a_lexically_immutable_local() {
     let source = "\
-Box = |items {I32}|\n\
+Box = |items [I32]|\n\
 make || -> Box:\n\
     shared = {1}\n\
     return Box(shared)\n\
@@ -924,7 +924,7 @@ fn copying_a_collapsed_construction_selector_preserves_plain_and_tracked_childre
     let source = |children, other| {
         format!(
             "{DISJOINT_SELECT}\
-         Together = |rows {{{{I32}}}}, other {{I32}}|\n\
+         Together = |rows [[I32]], other [I32]|\n\
          probe |flag Bool| -> I32:\n\
              items = {{1}}\n\
              selected = select(flag, items, items)\n\
@@ -954,7 +954,7 @@ fn call_return_and_store_can_share_one_fresh_allocation() {
     let source = |returned| {
         format!(
             "\
-Link = |items {{I32}}|\n\
+Link = |items [I32]|\n\
 Outer = |link Link|\n\
 replace |outer ~Outer| -> Link:\n\
     fresh ~= Link({{1}})\n\
@@ -987,11 +987,11 @@ fn imported_selector_resolves_without_a_consumer_hir_struct_layout() {
     };
 
     let source = "\
-Box = |items {I32}|\n\
+Box = |items [I32]|\n\
 make || -> Box:\n\
     return Box({1})\n\
 ;\n\
-items |box Box| -> {I32}:\n\
+items |box Box| -> [I32]:\n\
     return box.items\n\
 ;\n\
 probe || -> I32:\n\

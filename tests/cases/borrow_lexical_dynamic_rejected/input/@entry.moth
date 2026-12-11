@@ -1,6 +1,6 @@
 run |flag Bool| -> I32:
     child ~= {1}
-    outer ~{{I32}} = {{0}}
+    outer ~[[I32]] = {{0}}
     if flag:
         writer ~= outer
         ~writer.push(child)

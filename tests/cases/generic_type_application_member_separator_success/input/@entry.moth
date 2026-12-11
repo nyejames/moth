@@ -10,7 +10,7 @@ Pair type Name, Amount = |
 |
 
 Grid type Item = |
-    values {Item},
+    values [Item],
     last_index I32,
 |
 

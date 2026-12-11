@@ -1,4 +1,4 @@
-Bucket = | values {I32} |
+Bucket = | values [I32] |
 
 count |this Bucket| -> I32:
     return this.values.length()

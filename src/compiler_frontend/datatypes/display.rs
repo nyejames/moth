@@ -348,8 +348,8 @@ pub(crate) fn display_view_type<View: TypeDisplayView>(
                 Some(element) => {
                     let element_display = display_view_type(view, *element, table, path_table);
                     match fixed_capacity {
-                        Some(capacity) => format!("{{{capacity} {element_display}}}"),
-                        None => format!("{{{element_display}}}"),
+                        Some(capacity) => format!("[{capacity} {element_display}]"),
+                        None => format!("[{element_display}]"),
                     }
                 }
                 None => "Collection".to_owned(),
@@ -359,7 +359,7 @@ pub(crate) fn display_view_type<View: TypeDisplayView>(
             [key, value] => {
                 let key_display = display_view_type(view, *key, table, path_table);
                 let value_display = display_view_type(view, *value, table, path_table);
-                format!("{{{key_display} = {value_display}}}")
+                format!("[{key_display} = {value_display}]")
             }
             _ => "Map".to_owned(),
         },

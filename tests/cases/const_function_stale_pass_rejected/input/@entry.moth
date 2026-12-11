@@ -1,4 +1,4 @@
-size #|values {I32}| -> I32:
+size #|values [I32]| -> I32:
     return values.length()
 ;
 

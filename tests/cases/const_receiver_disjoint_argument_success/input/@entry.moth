@@ -1,4 +1,4 @@
-Box = |values {I32}|
+Box = |values [I32]|
 
 observe #|this Box, removed I32| -> I32:
     return removed + this.values.length()

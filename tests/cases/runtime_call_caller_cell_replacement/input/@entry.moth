@@ -1,11 +1,11 @@
-Box = |items {I32}|
+Box = |items [I32]|
 
-seed |boxes ~{Box}|:
+seed |boxes ~[Box]|:
     ~boxes = {Box({0})}
 ;
 
 direct || -> I32:
-    boxes ~{Box} = {}
+    boxes ~[Box] = {}
     seed(~boxes)
     removed ~= ~boxes.remove(0) catch:
         return 0
@@ -14,15 +14,15 @@ direct || -> I32:
     return removed.items.length()
 ;
 
-replace |items ~{I32}|:
+replace |items ~[I32]|:
     ~items = {1, 2, 3}
 ;
 
-forward |items ~{I32}|:
+forward |items ~[I32]|:
     replace(~items)
 ;
 
-relay |items ~{I32}|:
+relay |items ~[I32]|:
     forward(~items)
 ;
 
@@ -32,7 +32,7 @@ projected || -> I32:
     return box.items.length()
 ;
 
-replace_recursively |items ~{I32}, depth I32, take Bool|:
+replace_recursively |items ~[I32], depth I32, take Bool|:
     if depth > 0:
         replace_recursively(~items, depth - 1, take)
     else
@@ -54,7 +54,7 @@ identity |box Box| -> Box:
     return box
 ;
 
-rebind_local |box ~Box, child {I32}| -> I32:
+rebind_local |box ~Box, child [I32]| -> I32:
     -- The identity result shares the old referent but occupies a separate local cell.
     local ~= identity(box)
     old = local.items
@@ -70,7 +70,7 @@ local_only || -> I32:
     return seen * 100 + box.items.length() * 10 + child.length()
 ;
 
-replace_on_exit |box ~Box, success_child {I32}, error_child {I32}, ok Bool| -> I32, Error!:
+replace_on_exit |box ~Box, success_child [I32], error_child [I32], ok Bool| -> I32, Error!:
     if ok:
         ~box = Box(success_child)
         return 7

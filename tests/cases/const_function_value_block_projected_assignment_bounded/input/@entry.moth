@@ -1,7 +1,7 @@
 -- Replacing scalar and nested fields must not retain value-block results or
 -- traversal scratch. Both nested allocations are built before the loop.
 Holder = |value I32|
-Nested = |items {I32}|
+Nested = |items [I32]|
 Container = |inner Nested|
 Guard = |done Bool|
 

@@ -2862,10 +2862,10 @@ contract = "language.collections.fixed_capacity_must_be_int_constant"
 role = "primary"
 
 [[case]]
-id = "fixed_collection_shorthand_success"
-path = "fixed_collection_shorthand_success"
+id = "fixed_collection_local_capacity_success"
+path = "fixed_collection_local_capacity_success"
 tags = ["integration", "collections", "fixed-collections"]
-contract = "language.collections.fixed_shorthand_capacity"
+contract = "language.collections.fixed_local_capacity"
 role = "primary"
 
 [[case]]
@@ -2985,20 +2985,6 @@ id = "fixed_collection_exact_capacity_mismatch_rejected"
 path = "fixed_collection_exact_capacity_mismatch_rejected"
 tags = ["integration", "collections", "fixed-collections", "diagnostics"]
 contract = "language.collections.fixed_capacity_mismatch_rejected"
-role = "primary"
-
-[[case]]
-id = "fixed_collection_shorthand_empty_literal_rejected"
-path = "fixed_collection_shorthand_empty_literal_rejected"
-tags = ["integration", "collections", "fixed-collections", "diagnostics"]
-contract = "language.collections.fixed_shorthand_empty_literal_rejected"
-role = "primary"
-
-[[case]]
-id = "fixed_collection_shorthand_non_literal_rhs_rejected"
-path = "fixed_collection_shorthand_non_literal_rhs_rejected"
-tags = ["integration", "collections", "fixed-collections", "diagnostics"]
-contract = "language.collections.fixed_shorthand_non_literal_rhs_rejected"
 role = "primary"
 
 [[case]]

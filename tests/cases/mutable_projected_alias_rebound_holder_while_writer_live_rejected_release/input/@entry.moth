@@ -2,7 +2,7 @@
 -- rebinding of the holder cannot hide the older allocation. Reading the rebound holder while the
 -- alias is still live is conservatively rejected; see docs/bug-reports.md.
 
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 
 same_pair |value Pair| -> Pair:
     return value

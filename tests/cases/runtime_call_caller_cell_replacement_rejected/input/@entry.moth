@@ -1,12 +1,12 @@
-Box = |items {I32}|
+Box = |items [I32]|
 
-seed |boxes ~{Box}|:
+seed |boxes ~[Box]|:
     ~boxes = {Box({0})}
 ;
 
 -- The replacement makes the remove success path executable, so guard can return normally.
 guard || -> I32, Error!:
-    boxes ~{Box} = {}
+    boxes ~[Box] = {}
     seed(~boxes)
     removed ~= ~boxes.remove(0) catch |err|:
         return! err

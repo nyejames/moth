@@ -13,11 +13,11 @@ fn parsed_type_and_capacity_spans_retain_exact_ranges_after_remapping_and_rebind
 NamedAlias as {long_named}\n\
 QualifiedAlias as {long_qualified}.Child\n\
 AppliedAlias as {long_generic} of Child, String\n\
-CollectionAlias as {{Child}}\n\
-FixedLiteralAlias as {{7 Child}}\n\
-FixedNameAlias as {{{long_capacity} Child}}\n\
-MapAlias as {{Key = Value}}\n\
-NestedAlias as {{Key = {{Child}}}}\n\
+CollectionAlias as [Child]\n\
+FixedLiteralAlias as [7 Child]\n\
+FixedNameAlias as [{long_capacity} Child]\n\
+MapAlias as [Key = Value]\n\
+NestedAlias as [Key = [Child]]\n\
 OptionalAlias as Child?\n\
 BoolAlias as Bool\n\
 IntAlias as I32\n\
@@ -116,20 +116,20 @@ INFERRED #= 1\n"
         long_generic.clone(),
         "Child".to_owned(),
         "String".to_owned(),
-        "{".to_owned(),
+        "[".to_owned(),
         "Child".to_owned(),
-        "{".to_owned(),
+        "[".to_owned(),
         "Child".to_owned(),
         "7".to_owned(),
-        "{".to_owned(),
+        "[".to_owned(),
         "Child".to_owned(),
         long_capacity.clone(),
-        "{".to_owned(),
+        "[".to_owned(),
         "Key".to_owned(),
         "Value".to_owned(),
-        "{".to_owned(),
+        "[".to_owned(),
         "Key".to_owned(),
-        "{".to_owned(),
+        "[".to_owned(),
         "Child".to_owned(),
         "?".to_owned(),
         "Child".to_owned(),

@@ -8,14 +8,14 @@ Branch type T ::
 ;
 Packet type T = |value T|
 WidePacket as Packet of U64
-CollectionSlot type T = |values {T?}|
-MapSlot type T = |values {String = T?}|
+CollectionSlot type T = |values [T?]|
+MapSlot type T = |values [String = T?]|
 ChoiceSlots type T ::
-    Some |values {T?}|,
+    Some |values [T?]|,
     Empty,
 ;
-NestedSlot type T = |values {{T?}}|
-NestedMapSlot type T = |values {String = {T?}}|
+NestedSlot type T = |values [[T?]]|
+NestedMapSlot type T = |values [String = [T?]]|
 Sibling type T = |value T?, marker U64|
 Tagged type T = |value T?, marker T|
 
@@ -43,13 +43,13 @@ read_packet_optional |packet WidePacket?| -> String:
         none => then "missing"
     ;
 ;
-read_collection_u64 |values {U64?}| -> String:
+read_collection_u64 |values [U64?]| -> String:
     element = values.get(0) catch:
         then none
     ;
     return read_optional_u64(element)
 ;
-read_map_u64 |values {String = U64?}| -> String:
+read_map_u64 |values [String = U64?]| -> String:
     element = values.get("value") catch:
         then none
     ;
@@ -61,14 +61,14 @@ read_choice_u64 |choice ChoiceSlots of U64| -> String:
         Empty => then "missing"
     ;
 ;
-read_nested_u64 |values {{U64?}}| -> String:
-    inner_values {U64?} = values.get(0) catch:
+read_nested_u64 |values [[U64?]]| -> String:
+    inner_values [U64?] = values.get(0) catch:
         then {}
     ;
     return read_collection_u64(inner_values)
 ;
-read_nested_map_u64 |values {String = {U64?}}| -> String:
-    inner_values {U64?} = values.get("values") catch:
+read_nested_map_u64 |values [String = [U64?]]| -> String:
+    inner_values [U64?] = values.get("values") catch:
         then {}
     ;
     return read_collection_u64(inner_values)

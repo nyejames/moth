@@ -148,7 +148,7 @@ pub(crate) fn new_curly_literal(
 /// Finishes a retained collection literal once its element type is known.
 ///
 /// WHAT: `destination` is the collection type a consumer chose for this literal, when one was chosen. It may add
-///       optional wraps to the element at each raw nesting level (`{T?}`, `{{T?}}`), see `optional_collection_element`.
+///       optional wraps to the element at each raw nesting level (`[T?]`, `[[T?]]`), see `optional_collection_element`.
 /// WHY: the optional template slot is the only record of the element's `?`; the literal's own origin keeps the
 ///      raw numeric element, so without the destination the entries materialise bare and fail the field.
 pub(crate) fn complete_deferred_collection<'env>(
@@ -169,12 +169,7 @@ pub(crate) fn complete_deferred_collection<'env>(
     let element_mismatch_context =
         literal_entry_mismatch_context(mismatch_context, ValueReceiverContext::CollectionElement);
 
-    let explicit_element = match &collection_context {
-        Some(ExpectedCollectionContext::Explicit {
-            element_type_id, ..
-        }) => Some(*element_type_id),
-        _ => None,
-    };
+    let explicit_element = collection_context.map(|expected| expected.element_type_id);
     let elements = elements
         .into_iter()
         .map(|element| {
@@ -218,7 +213,7 @@ pub(crate) fn complete_deferred_collection<'env>(
 /// Finishes a retained map literal once its key and value types are known.
 ///
 /// WHAT: `destination` is the map type a consumer chose for this literal, when one was chosen. It may add
-///       optional wraps to the value at each raw nesting level (`{K = T?}`, `{K = {T?}}`), see `optional_map_sides`.
+///       optional wraps to the value at each raw nesting level (`[K = T?]`, `[K = [T?]]`), see `optional_map_sides`.
 /// WHY: the optional template slot is the only record of the value's `?`; the literal's own origin keeps the
 ///      raw numeric value, so without the destination the entry would fail the instantiated field.
 pub(crate) fn complete_deferred_map<'env>(
@@ -323,7 +318,7 @@ pub(crate) fn complete_deferred_map<'env>(
 ///
 /// WHAT: `destination` is the collection type the consumer chose, optionally inside an optional envelope.
 ///       Its element replaces `element` only when it is `element` with an optional wrap at each raw nesting level.
-/// WHY: a constructor's optional template slot (`{T?}` or `{{T?}}`) is the only place the `?` lives. A raw
+/// WHY: a constructor's optional template slot (`[T?]` or `[[T?]]`) is the only place the `?` lives. A raw
 ///      literal entry takes those wraps, so nested entries materialise at the authored field type. Typed
 ///      entries never match here, because they coerce to the element and an aggregate does not gain a `?`.
 fn optional_collection_element<'env>(
@@ -404,7 +399,7 @@ fn optional_entry_destination(
 /// WHAT: a destination matches when it equals `entry`, when its payload (after one envelope) equals `entry`,
 ///       or when both are collections or both are maps whose entries match recursively. Collections must share
 ///       a fixed capacity and maps must share a key type.
-/// WHY: only raw literal structure recurses. A typed `{U64}` entry does not match `{U64?}` here, so a typed
+/// WHY: only raw literal structure recurses. A typed `[U64]` entry does not match `[U64?]` here, so a typed
 ///      aggregate never becomes an optional-entry aggregate and still fails the field at its own boundary.
 fn optional_entry_matches(
     environment: &TypeEnvironment,
@@ -1181,13 +1176,7 @@ fn parse_collection_literal(
         value_mode: *value_mode,
     };
 
-    let known_element = match collection_context {
-        ExpectedCollectionContext::Explicit {
-            element_type_id, ..
-        } => Some(element_type_id),
-        ExpectedCollectionContext::CapacityOnlyShorthand { .. } => None,
-    };
-
+    let known_element = Some(collection_context.element_type_id);
     // The current token is an open curly brace; skip to the first value.
     token_stream.advance();
 
@@ -1231,27 +1220,10 @@ fn finish_collection_literal(
     expression_builder: &mut AstExpressionBuilder,
     site: LiteralSite,
 ) -> CollectionParseResult<CurlyLiteral> {
-    let fixed_capacity = match collection_context {
-        Some(ExpectedCollectionContext::Explicit { fixed_capacity, .. }) => fixed_capacity,
-        Some(ExpectedCollectionContext::CapacityOnlyShorthand { fixed_capacity }) => {
-            Some(fixed_capacity)
-        }
-        None => None,
-    };
+    let fixed_capacity = collection_context.and_then(|expected| expected.fixed_capacity);
 
     // The closer fixes the entry count. Deferred completion resolves element types
     // and builds the typed expression without checking the count again.
-    if matches!(
-        collection_context,
-        Some(ExpectedCollectionContext::CapacityOnlyShorthand { .. })
-    ) && build.entries.is_empty()
-    {
-        return Err(calls_data::invalid_collection_type(
-            InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous,
-            Some(site.opening_span),
-        )
-        .into());
-    }
 
     if let Some(capacity) = fixed_capacity
         && build.entries.len() > capacity
@@ -2041,14 +2013,7 @@ fn build_collection_expression(
     expression_builder: &mut AstExpressionBuilder,
 ) -> CollectionParseResult<OwnedExpr> {
     let (collection_type_id, fixed_capacity) = match collection_context {
-        Some(ExpectedCollectionContext::Explicit {
-            collection_type_id,
-            fixed_capacity,
-            ..
-        }) => (Some(collection_type_id), fixed_capacity),
-        Some(ExpectedCollectionContext::CapacityOnlyShorthand { fixed_capacity }) => {
-            (None, Some(fixed_capacity))
-        }
+        Some(expected) => (Some(expected.collection_type_id), expected.fixed_capacity),
         None => (None, None),
     };
 

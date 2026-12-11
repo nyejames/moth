@@ -1,4 +1,4 @@
-readings || -> {U8}, U8:
+readings || -> [U8], U8:
     first U8 = 7
     return {first, 8}, first
 ;

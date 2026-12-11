@@ -1,4 +1,4 @@
 append || -> Error!:
-    values ~{I32} = {}
+    values ~[I32] = {}
     ~values.push(1)!
 ;

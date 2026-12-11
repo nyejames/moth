@@ -40,8 +40,8 @@ neg_token || -> Token:
 ;
 
 -- Evaluates a token stream against a mutable value stack.
-eval_tokens |tokens {Token}| -> F64:
-    stack ~{F64} = {}
+eval_tokens |tokens [Token]| -> F64:
+    stack ~[F64] = {}
     loop tokens |token|:
         if token.kind is:
             Push(value) =>
@@ -68,7 +68,7 @@ eval_tokens |tokens {Token}| -> F64:
     return value
 ;
 
-apply_binary |stack ~{F64}, op_name String|:
+apply_binary |stack ~[F64], op_name String|:
     if stack.length() >= 2:
         -- `get` results alias stack storage, so take the operands from `remove`.
         b = ~stack.remove(1) catch:
@@ -101,7 +101,7 @@ compute_binary |a F64, b F64, op_name String| -> F64:
     return 0.0
 ;
 
-apply_neg |stack ~{F64}|:
+apply_neg |stack ~[F64]|:
     if stack.length() > 0:
         a = ~stack.remove(0) catch:
             then 0.0
@@ -111,8 +111,8 @@ apply_neg |stack ~{F64}|:
 ;
 
 -- Expression: ((3 + 4) * (5 - 2)) / 7
-build_expression_a || -> {Token}:
-    tokens ~{Token} = {}
+build_expression_a || -> [Token]:
+    tokens ~[Token] = {}
     ~tokens.push(push(3.0))
     ~tokens.push(push(4.0))
     ~tokens.push(add_token())
@@ -126,8 +126,8 @@ build_expression_a || -> {Token}:
 ;
 
 -- Expression: -(10 + 6) * 2
-build_expression_b || -> {Token}:
-    tokens ~{Token} = {}
+build_expression_b || -> [Token]:
+    tokens ~[Token] = {}
     ~tokens.push(push(10.0))
     ~tokens.push(push(6.0))
     ~tokens.push(add_token())
@@ -138,8 +138,8 @@ build_expression_b || -> {Token}:
 ;
 
 -- Longer churn expression.
-build_long_expression || -> {Token}:
-    tokens ~{Token} = {}
+build_long_expression || -> [Token]:
+    tokens ~[Token] = {}
     divisor I32 = 1
     loop 1 to 20 |i|:
         ~tokens.push(push(i / divisor))

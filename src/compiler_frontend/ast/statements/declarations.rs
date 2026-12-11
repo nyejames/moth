@@ -14,7 +14,7 @@ use crate::compiler_frontend::ast::const_values::binding::{
 };
 use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::expressions::error::{ExpressionParseError, NumericDeferral};
+use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOperationView, ExpressionView,
@@ -26,19 +26,17 @@ use crate::compiler_frontend::ast::expressions::parse_expression_input::{
 use crate::compiler_frontend::ast::module_ast::environment::config_resolution::expression_for_resolved_build_config_value;
 use crate::compiler_frontend::ast::module_ast::scope_context::AuthoredBindingFacts;
 use crate::compiler_frontend::ast::numeric_construction::{
-    BindingContinuation, DeferredExpressionSuffix, NumericContinuation, NumericContinuationId,
-    classify_recipe, register_binding_annotation,
+    BindingContinuation, NumericContinuation, NumericContinuationId, classify_recipe,
+    register_binding_annotation,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::directed_recipe_shape;
-use crate::compiler_frontend::ast::statements::collections::{CurlyLiteral, new_curly_literal};
 use crate::compiler_frontend::ast::statements::functions::{
     SignatureDefaultMode, SignatureTypeFallbackPolicy, signature_member_to_declaration,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::{
-    TypeResolutionContext, TypeResolutionContextInputs, fold_collection_capacity,
-    resolve_parsed_type_annotation,
+    TypeResolutionContext, TypeResolutionContextInputs, resolve_parsed_type_annotation,
 };
 use crate::compiler_frontend::ast::{
     ContextKind, ScopeContext,
@@ -61,7 +59,6 @@ use crate::compiler_frontend::compiler_messages::{
 
 use crate::compiler_frontend::build_config::BuildInputName;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
-use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
 use crate::compiler_frontend::declaration_syntax::build_config_contract::{
     build_input_type_from_parsed, parsed_type_span,
 };
@@ -79,8 +76,7 @@ use crate::compiler_frontend::syntax_errors::signature_position::check_signature
 use crate::compiler_frontend::tokenizer::tokens::{TokenRange, TokenTag};
 use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_explicit_type_boundary;
 use crate::compiler_frontend::type_coercion::parse_context::{
-    CastTargetContext, ExpectedCollectionContext, ExpectedCurlyLiteralContext, ExpectedType,
-    cast_target_context_for_type_id, parse_expectation_for_type_id,
+    CastTargetContext, ExpectedType, cast_target_context_for_type_id, parse_expectation_for_type_id,
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 
@@ -91,21 +87,6 @@ use crate::compiler_frontend::value_mode::ValueMode;
 /// emission as `InfrastructureFailure`, not become an authored declaration diagnostic.
 type DeclarationResult<T> = Result<T, ExpressionParseError>;
 
-/// Returns `Some(capacity)` when the parsed type is a capacity-only shorthand `{N}`.
-///
-/// WHAT: detects shorthand collection annotations where the element type is inferred.
-/// WHY: shorthand declarations need special handling to fold capacity first and
-///      parse the initializer as a collection literal with capacity context.
-fn capacity_only_shorthand(type_ref: &ParsedTypeRef) -> Option<&ParsedCollectionCapacity> {
-    match type_ref {
-        ParsedTypeRef::Collection {
-            element,
-            fixed_capacity: Some(capacity),
-            ..
-        } if matches!(element.as_ref(), ParsedTypeRef::Inferred) => Some(capacity),
-        _ => None,
-    }
-}
 /// Inspect the first authored initializer token in canonical source coordinates.
 fn initializer_starts_with_type_parameter(source: &AstCursor, range: Option<TokenRange>) -> bool {
     let Some(range) = range else {
@@ -523,139 +504,6 @@ pub fn resolve_declaration_syntax(
     // ----------------------------
     //  Resolve declared type
     // ----------------------------
-
-    if let Some(capacity) = capacity_only_shorthand(&declaration_syntax.type_annotation) {
-        let folded_capacity = fold_collection_capacity(
-            capacity,
-            Some(&*context),
-            type_interner.environment_mut_for_derived_types(),
-            const_values,
-        )?;
-
-        let mut initializer_stream = declaration_initializer_stream(
-            source_owner,
-            declaration_syntax.initializer_range,
-            declaration_syntax.span,
-        )?;
-
-        // Shorthand requires an immediate collection literal initializer.
-        if initializer_stream.current_tag() != TokenTag::OPEN_CURLY {
-            return Err(calls_data::invalid_collection_type(
-                InvalidCollectionTypeReason::ShorthandNonLiteralRhs,
-                Some(initializer_stream.current_span()),
-            )
-            .into());
-        }
-
-        let collection_context = ExpectedCollectionContext::CapacityOnlyShorthand {
-            fixed_capacity: folded_capacity,
-        };
-        let literal_span = Some(initializer_stream.current_span());
-        let parsed_literal = new_curly_literal(
-            &mut initializer_stream,
-            ExpectedCurlyLiteralContext::Collection(collection_context),
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            &value_mode,
-            string_table,
-            path_fork,
-            TypeMismatchContext::Declaration,
-            retain_pending_origin,
-        )?;
-
-        // The collection literal parser stops at the closing `}` without consuming it.
-        // Advance past it so the remainder of the declaration validation sees EOF.
-        if initializer_stream.current_tag() == TokenTag::CLOSE_CURLY {
-            initializer_stream.advance();
-        }
-
-        let parsed_initializer = match parsed_literal {
-            CurlyLiteral::Ready(expression) => expression,
-            CurlyLiteral::Retained(deferred) => {
-                if !retain_pending_origin {
-                    let deferral =
-                        ExpressionParseError::NumericDeferral(Box::new(NumericDeferral {
-                            items: vec![ExpressionRpnItem::PendingNumericExpression {
-                                expression: Box::new(deferred),
-                                span: literal_span,
-                            }],
-                            expected: ExpectedType::Infer,
-                            value_mode: value_mode.to_owned(),
-                            span: literal_span,
-                            suffix: DeferredExpressionSuffix::None,
-                            complete_fragment: true,
-                        }));
-                    return Err(deferral.reject_at_boundary_without_numeric_retention(
-                        "the collection initializer of a declaration",
-                    ));
-                }
-                ensure_initializer_stream_ends(&mut initializer_stream, string_table)?;
-                let continuation = register_pending_declaration(
-                    context,
-                    type_interner,
-                    expression_builder,
-                    path_fork,
-                    qualified_name,
-                    declaration_syntax.span,
-                    binding_span,
-                    value_mode.to_owned(),
-                    declaration_syntax.binding_mode.is_mutable(),
-                    vec![ExpressionRpnItem::PendingNumericExpression {
-                        expression: Box::new(deferred),
-                        span: literal_span,
-                    }],
-                    None,
-                )?;
-                return Ok(DeclarationLowering::PendingNumeric(continuation));
-            }
-        };
-
-        // Shorthand already rejected empty literals during parsing, but immutable
-        // empty fixed collections are also invalid for explicit fixed annotations.
-        // Post-parse validation for token consumption and constant folding.
-        let initializer_is_compile_time_constant = if declaration_syntax
-            .binding_mode
-            .is_compile_time()
-            && !has_deferred_required_call(parsed_initializer.id(), expression_builder, context)?
-        {
-            initializer_is_compile_time_constant(
-                expression_builder.view_owned(parsed_initializer)?,
-                context,
-                expression_builder,
-                const_values,
-                path_fork,
-            )?
-        } else {
-            true
-        };
-
-        if declaration_syntax.binding_mode.is_compile_time()
-            && !initializer_is_compile_time_constant
-        {
-            return Err(choices_control_flow::compile_time_evaluation_error(
-                CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
-                path_fork.component(qualified_name),
-                declaration_syntax.span,
-            )
-            .into());
-        }
-
-        ensure_initializer_stream_ends(&mut initializer_stream, string_table)?;
-
-        return Ok(DeclarationLowering::Ready(Declaration {
-            id: qualified_name,
-            type_id: expression_builder
-                .view_owned(parsed_initializer)?
-                .require_single(ValueReceiverContext::Declaration)?,
-            type_syntax: None,
-            value_mode: value_mode.to_owned(),
-            value: DeclarationValue::Initializer(parsed_initializer.id()),
-            binding_span: None,
-            config_contract,
-        }));
-    }
 
     let resolved_annotation = {
         let mut type_resolution_context =
@@ -1124,9 +972,8 @@ pub fn resolve_declaration_syntax(
 /// Requires a declaration initializer to end after its single expression.
 ///
 /// WHAT: skips trailing newlines and reports any leftover token as an unexpected token.
-/// WHY: the expression parser stops at a token it cannot continue with, and shorthand literals
-///      bypass it entirely, so every declaration boundary must check the remaining tokens itself,
-///      including one whose numeric fragment is retained for body completion.
+/// WHY: the expression parser stops at a token it cannot continue with, so every declaration
+///      boundary checks the remaining tokens, including when numeric completion is deferred.
 fn ensure_initializer_stream_ends(
     initializer_stream: &mut AstCursor<'_>,
     string_table: &mut StringTable,

@@ -1,14 +1,14 @@
-Duo = |first {I32}, second {I32}|
+Duo = |first [I32], second [I32]|
 Bundle = |left Duo, right Duo|
 
 make #|| -> Duo:
-    items {I32} = {1}
+    items [I32] = {1}
     return Duo(first = items, second = items)
 ;
 
 make_distinct #|| -> Duo:
-    first {I32} = {1}
-    second {I32} = {1}
+    first [I32] = {1}
+    second [I32] = {1}
     return Duo(first = first, second = second)
 ;
 

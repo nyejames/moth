@@ -405,7 +405,7 @@ sentinel = 0\n\
 }
 
 const ENTRY_BOX_DEFINITION: &str = r#"
-Box = |items {I32}|
+Box = |items [I32]|
 probe |input Box|:
     prior ~= Box(input.items)
     target ~= Box(prior.items)
@@ -485,7 +485,7 @@ fn first_heap_definition_matches_retirement_with_sparse_facts() {
 #[test]
 fn reentered_heap_definition_rebases_the_captured_and_retained_child() {
     let source = r#"
-Box = |items {I32}|
+Box = |items [I32]|
 probe |prior Box, flag Bool|:
     loop flag:
         target ~= Box(prior.items)
@@ -1027,7 +1027,7 @@ after = returned
 fn projected_load_through_an_alias_keeps_the_old_allocation() {
     for source in [
         r#"
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 probe || -> I32:
 pair ~= Pair(first = {1}, second = {2})
 view = pair
@@ -1037,7 +1037,7 @@ return old.length()
 ;
 "#,
         r#"
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 probe || -> I32:
 pair ~= Pair(first = {1}, second = {2})
 old = pair.first
@@ -1063,7 +1063,7 @@ fn projected_writer_can_outlive_a_directly_constructed_holder() {
         ),
     ] {
         let source = format!(
-            "Pair = |first {{I32}}, second {{I32}}|\n\
+            "Pair = |first [I32], second [I32]|\n\
              probe || -> I32:\n\
              holder ~= Pair({{1}}, {{0}})\n\
              writer ~= holder.first\n\
@@ -1088,7 +1088,7 @@ fn projected_writer_can_outlive_a_directly_constructed_holder() {
 #[test]
 fn mutable_projected_alias_conservatively_blocks_rebound_holder_read() {
     let source = r#"
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 same_pair |value Pair| -> Pair:
 return value
 ;
@@ -1109,7 +1109,7 @@ return read_after + writer.length()
 #[test]
 fn retained_writer_can_read_the_old_leaf_of_a_rebound_call_result() {
     let source = "\
-Pair = |first {I32}, second {I32}|\n\
+Pair = |first [I32], second [I32]|\n\
 same_pair |value Pair| -> Pair:\n\
 return value\n\
 ;\n\
@@ -1225,7 +1225,7 @@ fn alias_without_recorded_cells_checks_provenance_on_update() {
     let source = r#"
 probe ||:
 source ~= {1, 2}
-target ~{I32} = {0}
+target ~[I32] = {0}
 observer = source
 ~target = {4}
 after = observer.length()
@@ -1368,7 +1368,7 @@ return mutate_and_read(~writer.first, writer.first)
 #[test]
 fn fresh_alias_write_records_referent_storage_across_a_loop_backedge() {
     let source = r#"
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 probe || -> I32:
@@ -1401,7 +1401,7 @@ probe || -> I32:
 #[test]
 fn joined_alias_with_a_slot_path_keeps_the_referent_value() {
     let source = r#"
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 probe |flag Bool| -> I32:
@@ -1434,7 +1434,7 @@ probe |flag Bool| -> I32:
 #[test]
 fn derived_shared_view_read_is_not_a_foreign_slot_access() {
     let source = r#"
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 probe || -> I32:
@@ -1457,7 +1457,7 @@ probe || -> I32:
 #[test]
 fn source_slot_read_still_conflicts_with_the_mutable_alias() {
     let source = r#"
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 probe || -> I32:
@@ -1483,7 +1483,7 @@ probe || -> I32:
 #[test]
 fn projected_alias_chain_keeps_referent_overlap_for_replacement() {
     let source = r#"
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 
 same_pair |value Pair| -> Pair:
     return value
@@ -1513,16 +1513,16 @@ probe || -> I32:
 #[test]
 fn projected_alias_fresh_write_checks_mutability_of_storage_only() {
     let source = r#"
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
 return value
 ;
 
 probe || -> I32:
 original = {1, 2}
 slot ~= Pair(first = {0}, second = {0})
-writer ~{I32} = {0}
+writer ~[I32] = {0}
 ~writer = slot.first
 ~writer = identity(original)
 ~writer = {3}
@@ -1540,7 +1540,7 @@ return original.length()
 #[test]
 fn joined_alias_fresh_write_weakly_updates_possible_referents() {
     let source = r#"
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
 return value
 ;
 
@@ -1549,7 +1549,7 @@ original ~= {1, 2}
 slot ~= {0}
 ~slot = identity(original)
 spare ~= {5}
-writer ~{I32} = {0}
+writer ~[I32] = {0}
 if flag:
     ~writer = slot
 else
@@ -1755,7 +1755,7 @@ fn named_heap_sibling_writes_check_shared_children_across_holder_alternatives() 
         ),
     ] {
         let source = format!(
-            "Pair = |left {{I32}}, right {{I32}}|\n\
+            "Pair = |left [I32], right [I32]|\n\
              probe |flag Bool| -> I32:\n\
              items ~= {{3, 4}}\n\
              {setup}\n\
@@ -1859,7 +1859,7 @@ fn projected_cell_replacement_does_not_mutate_old_shared_value() {
 #[test]
 fn nested_mutable_call_reports_a_retained_reference() {
     let source = "\
-Box = |values {I32}|\n\
+Box = |values [I32]|\n\
 Pair = |left Box, right Box|\n\
 probe ||:\n\
 child = Box({2})\n\
@@ -1962,7 +1962,7 @@ fn duplicate_collection_children_remain_aliased_after_removal() {
     for (binding, removed, surviving) in [
         ("entries ~= {child, child}", "0", "0"),
         (
-            r#"entries ~{String = {I32}} = {"first" = child, "second" = child}"#,
+            r#"entries ~[String = [I32]] = {"first" = child, "second" = child}"#,
             r#""first""#,
             r#""second""#,
         ),
@@ -1984,8 +1984,8 @@ fn duplicate_collection_children_remain_aliased_after_removal() {
 #[test]
 fn copy_keeps_a_lazy_child_reachable_by_two_paths() {
     let source = "\
-Box = |items {I32}|\n\
-Pair = |right {I32}, left Box|\n\
+Box = |items [I32]|\n\
+Pair = |right [I32], left Box|\n\
 probe |input Box| -> I32:\n\
     source = Pair(input.items, input)\n\
     owned ~= copy source\n\
@@ -2002,7 +2002,7 @@ fn scalar_lookup_survives_write_through_until_exact_replacement() {
     let fixture = |replacement| {
         format!(
             r#"
-scores ~{{String = I32}} = {{"k" = 7}}
+scores ~[String = I32] = {{"k" = 7}}
 slot ~= 0
 writer ~= slot
 score = scores.get("k")!
@@ -2028,7 +2028,7 @@ fn lookup_observations_distinguish_direct_and_conditional_overwrite() {
         format!(
             r#"
 probe |flag Bool| -> I32, Error!:
-    scores ~{{String = I32}} = {{"k" = 7}}
+    scores ~[String = I32] = {{"k" = 7}}
     score ~= scores.get("k")!
     ~scores.clear()
     {replacement}
@@ -2050,8 +2050,8 @@ fn construction_retains_lookup_on_the_selected_field_only() {
     let fixture = |replacement, observed| {
         format!(
             r#"
-Bucket = |scores {{String = {{I32}}}}|
-Saved = |item {{I32}}, count I32|
+Bucket = |scores [String = [I32]]|
+Saved = |item [I32], count I32|
 bucket ~= Bucket({{"k" = {{1, 2}}}})
 score ~= bucket.scores.get("k")!
 saved ~= Saved(score, 3)
@@ -2081,9 +2081,9 @@ second = saved.item
 fn option_wrapped_shared_view_blocks_whole_mutable_call() {
     for (payload, aliases) in [("holder.items", true), ("copy holder.items", false)] {
         let source = format!(
-            r#"Holder = |items {{I32}}|
+            r#"Holder = |items [I32]|
 
-inspect |items {{I32}}?, count I32| -> I32:
+inspect |items [I32]?, count I32| -> I32:
     if items is |found|:
         return found.length() * 10 + count
     ;
@@ -2097,7 +2097,7 @@ replace |holder ~Holder| -> I32:
 
 probe || -> I32:
     holder ~= Holder({{1}})
-    maybe {{I32}}? = {payload}
+    maybe [I32]? = {payload}
     first = replace(~holder)
     return inspect(maybe, first)
 ;

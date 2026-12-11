@@ -1277,7 +1277,7 @@ fn unknown_only_referent_reach_refuses_an_unrepresentable_bounded_write() {
     use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 
     let fixture = PreparedHirFixture::new(
-        r#"Pair = |flags {Bool}|
+        r#"Pair = |flags [Bool]|
 edit |item ~Pair|:
     ~item.flags = {true}
 ;

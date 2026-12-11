@@ -1047,15 +1047,15 @@ fn multi_bind_of_folded_slots_lowers_in_order_to_hir_and_js() {
 #[test]
 fn folded_source_calls_define_one_shared_local_per_materialisation() {
     let source = r#"
-pair #|| -> {I32}, {I32}, {I32}, I32:
-    items {I32} = {1}
-    fresh_items {I32} = {2}
+pair #|| -> [I32], [I32], [I32], I32:
+    items [I32] = {1}
+    fresh_items [I32] = {2}
     return items, items, fresh_items, 7
 ;
 
 probe || -> I32:
-    left ~{I32}, right {I32}, distinct {I32}, sentinel I32 = pair()
-    other_left ~{I32}, other_right {I32}, other_distinct {I32}, last I32 = pair()
+    left ~[I32], right [I32], distinct [I32], sentinel I32 = pair()
+    other_left ~[I32], other_right [I32], other_distinct [I32], last I32 = pair()
     return last
 ;
 

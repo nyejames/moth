@@ -1,4 +1,4 @@
-Bucket = |rows {{I32}}|
+Bucket = |rows [[I32]]|
 
 bucket ~= Bucket({{1, 2}})
 row = bucket.rows.get(0)!

@@ -1,5 +1,5 @@
-Holder = |items {I32}|
-Pair = |items {I32}, next I32|
+Holder = |items [I32]|
+Pair = |items [I32], next I32|
 
 replace |holder ~Holder| -> I32:
     ~holder = Holder({4, 5, 6})

@@ -5,7 +5,7 @@ render #|title String| -> String:
     return [: <section><b>[title]</b></section> ]
 ;
 
-list #|values {String}| -> String:
+list #|values [String]| -> String:
     return [: [loop values |value|:[value];] ]
 ;
 

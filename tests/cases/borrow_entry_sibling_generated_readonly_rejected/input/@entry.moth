@@ -1,6 +1,6 @@
-Leaf = |items {I32}|
+Leaf = |items [I32]|
 Pair = |left Leaf, right Leaf|
-f type T |p ~Pair, v {I32}, t T|:
+f type T |p ~Pair, v [I32], t T|:
     ~p.left.items = v
     ~p.right.items.push(1)
 ;

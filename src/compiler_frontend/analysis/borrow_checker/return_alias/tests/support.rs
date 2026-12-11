@@ -1052,9 +1052,9 @@ relay |pair ~Pair| -> I32:
 
 #[test]
 fn same_winner_loan_twin_preserves_downstream_conflict() {
-    let source = r#"Leaf = |items {I32}, n I32|
+    let source = r#"Leaf = |items [I32], n I32|
 Pair = |left Leaf, right Leaf|
-relay |pair ~Pair, incoming {I32}| -> I32:
+relay |pair ~Pair, incoming [I32]| -> I32:
     ~pair.left.n = 17
     ~pair.right.n = 23
     ~pair.left.items = incoming
@@ -1102,7 +1102,7 @@ fn ordered_scalar_effects_reach_map_error_and_later_bottom() {
     let fixture = ResultFixture::new(
         r#"Leaf = |n I32|
 Pair = |left Leaf, right Leaf|
-Saved = |items {I32}|
+Saved = |items [I32]|
 replace |pair ~Pair|:
     ~pair.right.n = 17
     ~pair.left.n = 23
@@ -1111,12 +1111,12 @@ stop || -> !:
     loop true:
     ;
 ;
-failed |pair ~Pair, saved ~Saved, incoming {I32}, map ~{String = I32}| -> I32, Error!:
+failed |pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]| -> I32, Error!:
     replace(~pair)
     ~saved.items = incoming
     return ~map.remove("missing")!
 ;
-bottom |pair ~Pair, saved ~Saved, incoming {I32}, map ~{String = I32}| -> !:
+bottom |pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]| -> !:
     unused = failed(~pair, ~saved, incoming, ~map) catch then 0
     stop()
 ;
@@ -1462,7 +1462,7 @@ fn assert_replacement_and_result(
 }
 
 const PENDING_ALIAS_STASH: &str = r#"
-stash |flag Bool, delay Bool, target ~Holder, child {I32}| -> Holder?:
+stash |flag Bool, delay Bool, target ~Holder, child [I32]| -> Holder?:
     writer ~= {0}
     if flag:
         missing ~= pick()?
@@ -2129,12 +2129,12 @@ fn staged_collection_relay_entry_work() {
         let mut source =
             String::from("Holder = |tag I32|\ngate |left Holder, right Holder|:\n    return\n;\n");
         if retarget {
-            source.push_str("put |dest ~{I32}, tag I32, value ~{I32}|:\n    ~dest = value\n;\n");
+            source.push_str("put |dest ~[I32], tag I32, value ~[I32]|:\n    ~dest = value\n;\n");
         }
         source.push_str("next || -> I32:\n    return 7\n;\n");
         source.push_str("relay |left Holder, right Holder");
         for i in 0..width {
-            write!(source, ", items_{i} ~{{I32}}").unwrap();
+            write!(source, ", items_{i} ~[I32]").unwrap();
         }
         source.push_str("|:\n    gate(left, right)\n");
         if retarget {
@@ -2586,17 +2586,17 @@ fn independent_write_requires_a_live_linear_gate_to_be_projectable() {
         r#"Leaf = |tag I32|
 Holder = |child Leaf|
 Saved = |value I32|
-gate |left {Holder}, right {Holder}|:
+gate |left [Holder], right [Holder]|:
     return
 ;
 control |x Leaf|:
-    left {Holder} = {}
+    left [Holder] = {}
     right = {Holder(x)}
     gate(left, right)
     return
 ;
 relay |x Leaf, out ~Saved|:
-    left {Holder} = {}
+    left [Holder] = {}
     right = {Holder(x)}
     gate(left, right)
     ~out.value = 17
@@ -2844,10 +2844,10 @@ fn nonlocal_gate_preserves_a_named_child_guard_below_collection_members() {
         r#"Leaf = |tag I32|
 Holder = |child Leaf|
 Saved = |value I32|
-gate |a {Holder}, b {Holder}|:
+gate |a [Holder], b [Holder]|:
     return
 ;
-relay |a {Holder}, b {Holder}, out ~Saved| -> I32:
+relay |a [Holder], b [Holder], out ~Saved| -> I32:
     gate(a, b)
     ~out.value = 17
     return out.value
@@ -2865,7 +2865,7 @@ disjoint || -> I32:
     return relay(left, right, ~out)
 ;
 incomplete |x Leaf| -> I32:
-    left {Holder} = {}
+    left [Holder] = {}
     right = {Holder(x)}
     out ~= Saved(0)
     return relay(left, right, ~out)
@@ -2999,7 +2999,7 @@ fn sparse_forward_skips_unrelated_diamonds() {
     const DIAMONDS: usize = 16;
     let mut source = String::new();
     for i in 0..DIAMONDS {
-        source.push_str(&format!("Holder{i} = |items {{I32}}|\n"));
+        source.push_str(&format!("Holder{i} = |items [I32]|\n"));
     }
     let params = (0..DIAMONDS)
         .flat_map(|i| [format!("target_{i} ~Holder{i}"), format!("take_{i} Bool")])
@@ -3050,8 +3050,8 @@ fn sparse_compaction_preserves_the_join_before_visibility_narrowing() {
 
     let fixture = ResultFixture::new(
         r#"
-Holder = |items {I32}|
-choose |target ~Holder, take Bool, step Bool, hidden I32, entry_only I32, incoming {I32}|:
+Holder = |items [I32]|
+choose |target ~Holder, take Bool, step Bool, hidden I32, entry_only I32, incoming [I32]|:
     if take:
         ~target.items = incoming
     ;
@@ -3168,8 +3168,8 @@ fn a_definite_mutation_through_an_absent_receiver_does_not_publish_later_stores(
     // element update and a clear an erase, but both still need their receiver: skipping either
     // would publish the `rows` store from a path that cannot run.
     for (holder, mutation) in [
-        ("{{I32}}", "~holder.push(child)"),
-        ("{String = {I32}}", "~holder.clear()"),
+        ("[[I32]]", "~holder.push(child)"),
+        ("[String = [I32]]", "~holder.clear()"),
     ] {
         with_results(
             &format!(
@@ -3178,7 +3178,7 @@ pick |flag Bool| -> {holder}?:
     return none
 ;
 
-stash |rows ~{{{{I32}}}}, child {{I32}}, flag Bool| -> {holder}?:
+stash |rows ~[[I32]], child [I32], flag Bool| -> {holder}?:
     holder ~= pick(flag)?
     {mutation}
     ~rows.push(child)
@@ -3234,13 +3234,13 @@ fn a_bottom_alias_alternative_does_not_discard_the_slot_alternative() {
     // still aliases `box.items` and stores `incoming` there.
     with_results(
         r#"
-Box = |items {I32}|
+Box = |items [I32]|
 
 nothing || -> Box?:
     return none
 ;
 
-stash |flag Bool, box ~Box, incoming {I32}| -> {I32}:
+stash |flag Bool, box ~Box, incoming [I32]| -> [I32]:
     writer ~= {0}
     if flag:
         maybe = nothing()
@@ -3272,7 +3272,7 @@ fn a_resolved_bottom_alias_alternative_keeps_the_published_slot_store() {
     // `pick` resolves to `none`, the bottom alias arm reaches it too and must not retract it.
     let pick = "pick || -> Holder?:\n    return none\n;\n";
     for order in [[pick, PENDING_ALIAS_STASH], [PENDING_ALIAS_STASH, pick]] {
-        let source = format!("Holder = |items {{I32}}|\n\n{}", order.join("\n"));
+        let source = format!("Holder = |items [I32]|\n\n{}", order.join("\n"));
         with_results(&source, |function, checker| {
             let facts = facts(checker, function("stash"));
             assert!(has_entry_cell_write(
@@ -3551,10 +3551,10 @@ retarget |stale ~Holder, executed ~Holder, value I32| -> !:
 
     // A staged nested value must not hide retained input from a terminating call.
     for (ty, initial, saved, inner, token, retaining) in [
-        ("{I32}", "{1}", ".length()", "incoming", "0", true),
-        ("{I32}", "{1}", ".length()", "incoming", "token()", true),
+        ("[I32]", "{1}", ".length()", "incoming", "0", true),
+        ("[I32]", "{1}", ".length()", "incoming", "token()", true),
         (
-            "{I32}",
+            "[I32]",
             "{1}",
             ".length()",
             "copy incoming",

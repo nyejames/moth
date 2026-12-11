@@ -1,4 +1,4 @@
-Box = |removed I32, values {I32}|
+Box = |removed I32, values [I32]|
 
 stale #|| -> I32:
     values ~= {1, 2}

@@ -1,5 +1,5 @@
 Listing = |
-    cards {String},
+    cards [String],
 |
 
 render_card |card String| -> String:

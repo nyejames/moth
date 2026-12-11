@@ -128,7 +128,7 @@ fn assert_retained_call_permission(
 #[test]
 fn replacement_does_not_require_old_referent_permission() {
     check_place_access_source(
-        r#"Box = |items {I32}|
+        r#"Box = |items [I32]|
 replace |right ~Box|:
     ~right.items = {5}
 ;
@@ -146,7 +146,7 @@ io.line([:[items.length()]])
 
 #[test]
 fn mutating_a_retained_referent_requires_actual_authority() {
-    let source = r#"Box = |items {I32}|
+    let source = r#"Box = |items [I32]|
 push |right ~Box|:
     ~right.items.push(5)
 ;
@@ -163,7 +163,7 @@ io.line([:[items.length()]])
 
 #[test]
 fn retained_call_permission_does_not_name_a_fresh_actual_temporary() {
-    let source = r#"Box = |items {I32}|
+    let source = r#"Box = |items [I32]|
 push |right ~Box|:
     ~right.items.push(5)
 ;
@@ -185,7 +185,7 @@ io.line([:[original.length()]])
 #[test]
 fn replace_then_mutate_does_not_require_entry_payload() {
     check_place_access_source(
-        r#"Box = |items {I32}|
+        r#"Box = |items [I32]|
 replace_then_push |right ~Box|:
     ~right.items = {9}
     ~right.items.push(1)
@@ -201,7 +201,7 @@ io.line([:[items.length()]])
 
 #[test]
 fn may_preserve_requires_entry_payload() {
-    let source = r#"Box = |items {I32}|
+    let source = r#"Box = |items [I32]|
 maybe_replace_then_push |replace Bool, right ~Box|:
     if replace:
         ~right.items = {9}
@@ -221,7 +221,7 @@ probe |replace Bool|:
 
 #[test]
 fn joined_actual_requires_authority_for_every_retained_referent() {
-    let source = r#"Box = |items {I32}|
+    let source = r#"Box = |items [I32]|
 push |right ~Box|:
     ~right.items.push(5)
 ;
@@ -241,7 +241,7 @@ probe |replace Bool|:
 
 #[test]
 fn permission_check_ignores_retained_paths_excluded_by_the_identity_guard() {
-    let source = r#"Inner = |items {I32}|
+    let source = r#"Inner = |items [I32]|
 Pair = |left Inner, right Inner|
 update |pair ~Pair|:
     ~pair.left.items = {2}
@@ -281,7 +281,7 @@ fn equal_entry_holders_keep_the_authority_of_each_written_route() {
         ),
     ] {
         let source = format!(
-            r#"Inner = |items {{I32}}|
+            r#"Inner = |items [I32]|
 Pair = |writable Inner, readonly Inner|
 replace |choice ~Inner|:
     ~choice.items = {{3}}
@@ -313,7 +313,7 @@ mutate(~pair)
 
 #[test]
 fn terminal_write_requires_authority_on_forwarding() {
-    let source = r#"Box = |items {I32}|
+    let source = r#"Box = |items [I32]|
 push_forever |right ~Box| -> !:
     ~right.items.push(5)
     loop true:
@@ -323,7 +323,7 @@ push_forever |right ~Box| -> !:
 forward_forever |right ~Box| -> !:
     push_forever(~right)
 ;
-probe |items {I32}| -> !:
+probe |items [I32]| -> !:
     box ~= Box(items)
     forward_forever(~box)
 ;
@@ -336,7 +336,7 @@ probe |items {I32}| -> !:
 
 #[test]
 fn imported_call_keeps_retained_path_authority() {
-    let source = r#"Box = |items {I32}|
+    let source = r#"Box = |items [I32]|
 push |right ~Box|:
     ~right.items.push(5)
 ;
@@ -1164,7 +1164,7 @@ control |flag Bool, pair ~Pair| -> I32:
 //      must stay NoWrite: it does not mutate the value it replaces.
 #[test]
 fn projected_write_through_call_returned_holder_publishes_parameter_mutation() {
-    let source = r#"Pair = | first {I32}, second {I32} |
+    let source = r#"Pair = | first [I32], second [I32] |
 
 identity |value Pair| -> Pair:
     return value
@@ -1193,7 +1193,7 @@ wrapper |value ~Pair|:
 
 #[test]
 fn public_call_summary_map_set_only_writes_receiver_parameter() {
-    let source = r#"mutate |scores ~{String = String}, key String, value String|:
+    let source = r#"mutate |scores ~[String = String], key String, value String|:
 ~scores.set(key, value) catch:
 ;
 ;"#;
@@ -2211,7 +2211,7 @@ return input + 1
 #[test]
 fn map_remove_return_local_retains_fresh_alias_summary() {
     let source = r#"
-remove_value |scores ~{String = String}| -> String, Error!:
+remove_value |scores ~[String = String]| -> String, Error!:
 return ~scores.remove("key")!
 ;
 "#;
@@ -2268,25 +2268,25 @@ fn removal_from_proven_empty_families_keeps_only_the_error_lane() {
     for (name, setup, remove, can_succeed) in [
         (
             "empty map",
-            "boxes ~{String = Pair} = {}",
+            "boxes ~[String = Pair] = {}",
             r#"~boxes.remove("k")!"#,
             false,
         ),
         (
             "cleared map",
-            "boxes ~{String = Pair} = {\"k\" = Pair({false})}\n~boxes.clear()",
+            "boxes ~[String = Pair] = {\"k\" = Pair({false})}\n~boxes.clear()",
             r#"~boxes.remove("k")!"#,
             false,
         ),
         (
             "map after sole removal",
-            "boxes ~{String = Pair} = {\"k\" = Pair({false})}\nfirst = ~boxes.remove(\"k\")!",
+            "boxes ~[String = Pair] = {\"k\" = Pair({false})}\nfirst = ~boxes.remove(\"k\")!",
             r#"~boxes.remove("k")!"#,
             false,
         ),
         (
             "empty collection",
-            "boxes ~{Pair} = {}",
+            "boxes ~[Pair] = {}",
             "~boxes.remove(0)!",
             false,
         ),
@@ -2298,13 +2298,13 @@ fn removal_from_proven_empty_families_keeps_only_the_error_lane() {
         ),
         (
             "empty fixed collection",
-            "boxes ~{2 Pair} = {}",
+            "boxes ~[2 Pair] = {}",
             "~boxes.remove(0)!",
             false,
         ),
         (
             "fixed collection after sole removal",
-            "boxes ~{2 Pair} = {Pair({false})}\nfirst = ~boxes.remove(0)!",
+            "boxes ~[2 Pair] = {Pair({false})}\nfirst = ~boxes.remove(0)!",
             "~boxes.remove(0)!",
             false,
         ),
@@ -2316,7 +2316,7 @@ fn removal_from_proven_empty_families_keeps_only_the_error_lane() {
         ),
         (
             "possibly populated map",
-            r#"boxes ~{String = Pair} = {}
+            r#"boxes ~[String = Pair] = {}
 if populate:
     ~boxes.set("k", Pair({false}))!
 ;"#,
@@ -2325,7 +2325,7 @@ if populate:
         ),
     ] {
         let fixture = PreparedHirFixture::new(&format!(
-            r#"Pair = |flags {{Bool}}|
+            r#"Pair = |flags [Bool]|
 edit |item ~Pair|:
     ~item.flags = {{true}}
 ;
@@ -2773,11 +2773,11 @@ fn mutable_user_argument_is_accepted_without_false_shared_conflict() {
 #[test]
 fn mutable_call_uses_rvalue_backed_binding_as_its_access_actor() {
     let source = r#"
-make_values || -> {I32}:
+make_values || -> [I32]:
 return {1}
 ;
 
-mutate |values ~{I32}|:
+mutate |values ~[I32]|:
 ~values.push(2)
 ;
 
@@ -2928,7 +2928,7 @@ fn builtin_receiver_edit_checks_a_live_lookup_on_a_sibling_receiver() {
     let edit = "~pair.right.push(7)";
     for (right, shared) in [("{2}", false), ("items", true)] {
         let source = format!(
-            "Pair = |left {{I32}}, right {{I32}}|\n\
+            "Pair = |left [I32], right [I32]|\n\
              probe || -> I32, Error!:\n\
              items ~= {{1}}\n\
              pair ~= Pair(items, {right})\n\
@@ -4611,7 +4611,7 @@ retained_reference |value ~String, fallback String, trigger I32| -> String:
 #[test]
 fn call_clear_effect_live() {
     let source = r#"
-Scores as {String = I32}
+Scores as [String = I32]
 
 edit |scores ~Scores|:
     ~scores.clear()
@@ -4632,7 +4632,7 @@ show |value ~I32|:
     io.line([:[value]])
 ;
 
-scores ~{String = I32} = {"k" = 7}
+scores ~[String = I32] = {"k" = 7}
 score ~= scores.get("k")!
 ~scores.clear()
 show(~score)
@@ -4684,7 +4684,7 @@ fn identity_call_transports_both_scalar_and_heap_lookup_values() {
     use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
     for (ty, payload, read) in [
         ("I32", "7", "forwarded + 0"),
-        ("{I32}", "{7}", "forwarded.length()"),
+        ("[I32]", "{7}", "forwarded.length()"),
     ] {
         let fixture = |before, after| {
             format!(
@@ -4692,7 +4692,7 @@ fn identity_call_transports_both_scalar_and_heap_lookup_values() {
 identity |value {ty}| -> {ty}:
     return value
 ;
-scores ~{{String = {ty}}} = {{"k" = {payload}}}
+scores ~[String = {ty}] = {{"k" = {payload}}}
 score = scores.get("k")!
 forwarded = identity(score)
 {before}
@@ -4743,7 +4743,7 @@ fn summary_scalar_descriptors_limit_dependencies_to_selected_source() {
             r#"fresh |value I32| -> I32:
     return 3
 ;
-scores ~{String = I32} = {"k" = 7}
+scores ~[String = I32] = {"k" = 7}
 score = scores.get("k") catch then 0
 forwarded = fresh(score)
 ~scores.clear()
@@ -4758,7 +4758,7 @@ forwarded = fresh(score)
             r#"count_of |value I32| -> I32:
     return 0
 ;
-scores ~{String = I32} = {"k" = 7}
+scores ~[String = I32] = {"k" = 7}
 score = scores.get("k") catch then 0
 n = count_of(score)
 ~scores.clear()
@@ -4774,7 +4774,7 @@ n = count_of(score)
 pack |item I32| -> Saved:
     return Saved(item, 3)
 ;
-scores ~{String = I32} = {"k" = 7}
+scores ~[String = I32] = {"k" = 7}
 score = scores.get("k")!
 saved = pack(score)
 ~scores.clear()
@@ -4790,7 +4790,7 @@ saved = pack(score)
 pack |item I32, count I32| -> Saved:
     return Saved(item, count)
 ;
-scores ~{String = I32} = {"k" = 7}
+scores ~[String = I32] = {"k" = 7}
 score = scores.get("k") catch then 0
 saved = pack(score, 3)
 ~scores.clear()
@@ -4930,7 +4930,7 @@ store |dst ~Saved, item I32|:
     ~dst.item = item
 ;
 probe |replace Bool| -> I32:
-    scores ~{{String = I32}} = {{"k" = 7}}
+    scores ~[String = I32] = {{"k" = 7}}
     score = scores.get("k") catch then 0
     saved ~= Saved(3)
     store(~saved, score)
@@ -5038,14 +5038,14 @@ fn exported_fresh_receiver_loans_do_not_depend_on_field_order() {
     use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
 
     for (fields, values) in [
-        ("item I32, box {I32}", "score, box"),
-        ("box {I32}, item I32", "box, score"),
+        ("item I32, box [I32]", "score, box"),
+        ("box [I32], item I32", "box, score"),
     ] {
         let fixture = |score| {
             format!(
                 r#"
 Saved = |{fields}|
-pack |seed {{I32}}| -> Saved:
+pack |seed [I32]| -> Saved:
     box ~= copy seed
     score = {score}
     return Saved({values})
@@ -5070,13 +5070,13 @@ fn summary_lookup_dependencies_survive_scalar_forwarding_and_catch() {
     let fixture = |success_before, success_after| {
         format!(
             r#"
-lookup |scores {{String = I32}}| -> I32, Error!:
+lookup |scores [String = I32]| -> I32, Error!:
     return scores.get("k")!
 ;
-forward |scores {{String = I32}}| -> I32, Error!:
+forward |scores [String = I32]| -> I32, Error!:
     return lookup(scores)!
 ;
-probe |scores ~{{String = I32}}| -> I32:
+probe |scores ~[String = I32]| -> I32:
     value = forward(scores) catch:
         ~scores.clear()
         return 0
@@ -5099,7 +5099,7 @@ probe |scores ~{{String = I32}}| -> I32:
 fn summary_import_only_scalar_lookup_activates_observation() {
     use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
     let source = r#"
-Scores as {String = I32}
+Scores as [String = I32]
 lookup |scores Scores| -> I32:
     return scores.get("k") catch then 0
 ;
@@ -5125,7 +5125,7 @@ Wrapped = |plain Saved, dependent I32|
 pack |plain Saved, value I32| -> Wrapped:
     return Wrapped(plain, value)
 ;
-scores ~{{String = I32}} = {{"k" = 7}}
+scores ~[String = I32] = {{"k" = 7}}
 score = scores.get("k")!
 plain = Saved(3)
 wrapped = pack(plain, score)
@@ -5143,11 +5143,11 @@ wrapped = pack(plain, score)
 fn summary_transport_keeps_raw_permission_but_restricts_new_shared_edge() {
     use super::borrow_checker_fact_tests::check_place_access_source;
     let declarations = r#"
-Link = |items {I32}|
-raw |items {I32}| -> {I32}:
+Link = |items [I32]|
+raw |items [I32]| -> [I32]:
     return items
 ;
-wrap |items {I32}| -> Link:
+wrap |items [I32]| -> Link:
     return Link(items)
 ;
 "#;
@@ -5179,7 +5179,7 @@ fn summary_clear_refill_transports_new_members_and_kills_old_members() {
             };
             let source = format!(
                 r#"
-Scores as {{String = I32}}
+Scores as [String = I32]
 refill |dst ~Scores, value I32| -> Error!:
     ~dst.clear()
     ~dst.set("k", value)!
@@ -5219,14 +5219,14 @@ fn summary_refill_preserves_duplicate_child_occurrences() {
         };
         let source = format!(
             r#"
-refill |dst ~{{String = {{I32}}}}| -> Error!:
+refill |dst ~[String = [I32]]| -> Error!:
     ~dst.clear()
     child ~= {{1}}
     ~dst.set("first", child)!
     {second}
 ;
 probe || -> I32, Error!:
-    entries ~{{String = {{I32}}}} = {{"old" = {{0}}}}
+    entries ~[String = [I32]] = {{"old" = {{0}}}}
     refill(~entries)!
     detached ~= ~entries.remove("first") catch then {{0}}
     ~detached.push(2)
@@ -5250,7 +5250,7 @@ fn a_refill_failure_erases_old_members_without_importing_success_members() {
     let fixture = |body, success_clear| {
         format!(
             r#"
-Scores as {{String = I32}}
+Scores as [String = I32]
 refill |dst ~Scores, item I32, ready Bool| -> I32, Error!:
     ~dst.clear()
     {body}

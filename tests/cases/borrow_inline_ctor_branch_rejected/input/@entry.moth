@@ -1,7 +1,7 @@
-Box = |items {I32}|
+Box = |items [I32]|
 
 probe |flag Bool| -> I32:
-    box Box, items ~{I32} = if flag:
+    box Box, items ~[I32] = if flag:
         shared ~= {1}
         then Box(shared), shared
     else

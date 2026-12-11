@@ -1,4 +1,4 @@
-Link = |items {I32}|
+Link = |items [I32]|
 
 pick |again Bool, holder ~Link| -> Link?:
     if again:
@@ -9,7 +9,7 @@ pick |again Bool, holder ~Link| -> Link?:
     return none
 ;
 
-through |holder ~Link, next {I32}, flag Bool| -> Link?:
+through |holder ~Link, next [I32], flag Bool| -> Link?:
     writer ~= pick(flag, ~holder)?
     ~writer.items = next
     return writer

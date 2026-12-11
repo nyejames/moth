@@ -1,7 +1,7 @@
 @sizes capacity
 
 render_imported || -> String:
-    items ~{capacity String} = {}
+    items ~[capacity String] = {}
     ~items.push("a") catch:
     ;
     ~items.push("b") catch:

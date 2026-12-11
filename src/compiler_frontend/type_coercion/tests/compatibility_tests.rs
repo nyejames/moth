@@ -81,8 +81,8 @@ fn collection_element_scalars_keep_distinct_identities() {
     let byte_collection =
         env.intern_collection(builtin_type_ids::fixed_scalar(FixedScalar::Byte), None);
 
-    // Different element scalars make different collection types, so `{Byte}` is not accepted
-    // where `{U8}` is expected, or the reverse.
+    // Different element scalars make different collection types, so `[Byte]` is not accepted
+    // where `[U8]` is expected, or the reverse.
     assert!(!is_type_compatible(byte_collection, u8_collection, &env));
     assert!(!is_type_compatible(u8_collection, byte_collection, &env));
 }

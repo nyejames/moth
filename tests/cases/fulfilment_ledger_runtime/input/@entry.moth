@@ -34,7 +34,7 @@ orders = {
     Order::Request(2),
     Order::Request(0),
 }
-ledger ~{String} = {}
+ledger ~[String] = {}
 accepted ~= 0
 partial ~= 0
 rejected ~= 0

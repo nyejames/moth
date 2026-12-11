@@ -4,7 +4,7 @@ Task = |
     id TaskId,
 |
 
-TaskList as {Task}
+TaskList as [Task]
 MaybeTask as Task?
 
 identity type T |value T| -> T:

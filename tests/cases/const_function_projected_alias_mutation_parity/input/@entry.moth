@@ -1,5 +1,5 @@
 Point = |
-    values {I32},
+    values [I32],
 |
 
 const_alias #|| -> I32:
@@ -72,7 +72,7 @@ const_storage #|| -> I32:
     return aliased * 1000000 + assigned * 10000 + rebound * 100 + copied
 ;
 
-replace_parameter #|input {I32}| -> I32:
+replace_parameter #|input [I32]| -> I32:
     holder ~= Point(input)
     ~holder.values = {8, 9}
     return holder.values.length() * 10 + input.length()

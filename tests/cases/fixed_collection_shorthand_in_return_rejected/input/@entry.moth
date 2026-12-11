@@ -1,4 +1,4 @@
 -- shorthand in return type rejected
-make || -> {4}:
+make || -> [4]:
     return {}
 ;

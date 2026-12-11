@@ -1,5 +1,5 @@
 render || -> String:
     capacity I32 = 2
-    items {capacity I32} = {}
+    items [capacity I32] = {}
     return ""
 ;

@@ -2,7 +2,7 @@ render_card |card String| -> String:
     return [: [card]]
 ;
 
-render_listing |cards {String}| -> String:
+render_listing |cards [String]| -> String:
     output ~= [: <section>]
     loop cards |card|:
         ~output = [: [output][render_card(card)]]

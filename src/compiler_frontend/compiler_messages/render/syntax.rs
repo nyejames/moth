@@ -250,7 +250,7 @@ pub(crate) fn invalid_type_annotation_message(
             "Reserved trait keywords are not valid in type annotations.".to_string()
         }
         InvalidTypeAnnotationReason::TraitThisMustBeDirect => {
-            "`This` must be used directly in trait requirements. Composed forms such as `This?`, `{This}`, and `This of T` are deferred.".to_string()
+            "`This` must be used directly in trait requirements. Composed forms such as `This?`, `[This]`, and `This of T` are deferred.".to_string()
         }
         InvalidTypeAnnotationReason::AsNotValidHere => {
             "`as` is not valid here. It is only supported in type aliases, dependency clauses, and choice payload patterns.".to_string()
@@ -356,7 +356,7 @@ pub(crate) fn common_syntax_mistake_message(
             "`as` is not valid here. It is only supported in type aliases, dependency clauses, and choice payload patterns.".to_string()
         }
         CommonSyntaxMistakeReason::InvalidCompileTimeBindingSpacing => {
-            "Invalid compile-time binding syntax. Use `name #= value` for inferred constants or `name #Type = value` for explicit constant types. For collection and option types, attach `#` to the first token of the type: `names #{String} = ...` or `value #String? = ...`.".to_string()
+            "Invalid compile-time binding syntax. Use `name #= value` for inferred constants or `name #Type = value` for explicit constant types. For collection and option types, attach `#` to the first token of the type: `names #[String] = ...` or `value #String? = ...`.".to_string()
         }
         CommonSyntaxMistakeReason::InvalidChoiceVariantSpacing { gap } => {
             let gap_description = match gap {
@@ -369,7 +369,7 @@ pub(crate) fn common_syntax_mistake_message(
             )
         }
         CommonSyntaxMistakeReason::InvalidMutableBindingSpacing => {
-            "Invalid mutable binding syntax. Use `name ~= value` for inferred mutable bindings or `name ~Type = value` for explicit mutable types. For collection types, attach `~` to the first token of the type: `values ~{String} = ...`.".to_string()
+            "Invalid mutable binding syntax. Use `name ~= value` for inferred mutable bindings or `name ~Type = value` for explicit mutable types. For collection types, attach `~` to the first token of the type: `values ~[String] = ...`.".to_string()
         }
         CommonSyntaxMistakeReason::InvalidSymbolicSpacing { error } => {
             symbolic_spacing_message(*error)

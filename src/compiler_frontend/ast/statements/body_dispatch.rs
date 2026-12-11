@@ -269,7 +269,7 @@ fn keyword_binding_name_error(
         || next.is_builtin_scalar_type_name()
         || matches!(
             next,
-            TokenTag::SYMBOL | TokenTag::DATATYPE_NONE | TokenTag::OPEN_CURLY | TokenTag::COMMA
+            TokenTag::SYMBOL | TokenTag::DATATYPE_NONE | TokenTag::TEMPLATE_HEAD | TokenTag::COMMA
         );
     if !name_shape || !logical_line_has_assignment(token_stream) {
         return None;

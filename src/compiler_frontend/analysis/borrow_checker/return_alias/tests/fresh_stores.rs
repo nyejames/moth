@@ -941,7 +941,7 @@ probe || -> I32:
 #[test]
 fn fresh_store_same_winner_keeps_store_and_loan_alternatives() {
     let source = r#"Box = |tag I32|
-Holder = |f Box, items {I32}|
+Holder = |f Box, items [I32]|
 Pair = |left Holder, right Holder|
 StoreView = |earlier Box, later Box, winner I32|
 stores |pair ~Pair| -> I32:
@@ -949,7 +949,7 @@ stores |pair ~Pair| -> I32:
     ~pair.right.f = Box(23)
     return pair.right.f.tag
 ;
-loans |pair ~Pair, incoming {I32}| -> I32:
+loans |pair ~Pair, incoming [I32]| -> I32:
     ~pair.left.f = Box(17)
     ~pair.left.items = incoming
     ~pair.right.f = Box(23)
@@ -959,7 +959,7 @@ observe_stores |pair ~Pair| -> Box, Box:
     winner = stores(~pair)
     return pair.left.f, pair.right.f
 ;
-observe_loans |pair ~Pair, incoming {I32}| -> {I32}:
+observe_loans |pair ~Pair, incoming [I32]| -> [I32]:
     winner = loans(~pair, incoming)
     return pair.right.items
 ;
@@ -1168,7 +1168,7 @@ fn fresh_store_failed_prefix_keeps_graph_and_executed_retention() {
         r#"Box = |tag I32|
 Holder = |f Box|
 Pair = |left Holder, right Holder|
-Saved = |items {I32}|
+Saved = |items [I32]|
 replace |pair ~Pair|:
     ~pair.right.f = Box(17)
     ~pair.left.f = Box(23)
@@ -1177,12 +1177,12 @@ stop || -> !:
     loop true:
     ;
 ;
-failed |pair ~Pair, saved ~Saved, incoming {I32}, map ~{String = I32}| -> I32, Error!:
+failed |pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]| -> I32, Error!:
     replace(~pair)
     ~saved.items = incoming
     return ~map.remove("missing")!
 ;
-bottom |pair ~Pair, saved ~Saved, incoming {I32}, map ~{String = I32}| -> !:
+bottom |pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]| -> !:
     unused = failed(~pair, ~saved, incoming, ~map) catch then 0
     stop()
 ;

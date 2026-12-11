@@ -395,8 +395,6 @@ define_stable_reason_keys! {
         &InvalidCollectionTypeCode::CapacityOverflow => "invalid_collection_type.capacity_overflow",
         &InvalidCollectionTypeCode::InitializerExceedsFixedCapacity => "invalid_collection_type.initializer_exceeds_fixed_capacity",
         &InvalidCollectionTypeCode::EmptyImmutableFixedCollection => "invalid_collection_type.empty_immutable_fixed_collection",
-        &InvalidCollectionTypeCode::ShorthandEmptyLiteralAmbiguous => "invalid_collection_type.shorthand_empty_literal_ambiguous",
-        &InvalidCollectionTypeCode::ShorthandNonLiteralRhs => "invalid_collection_type.shorthand_non_literal_rhs",
     },
 
     InvalidMapTypeReason => {

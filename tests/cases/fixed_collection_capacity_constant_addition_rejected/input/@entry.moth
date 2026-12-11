@@ -1,6 +1,6 @@
 capacity #I32 = 2
 
 render || -> String:
-    items {capacity + 2 I32} = {}
+    items [capacity + 2 I32] = {}
     return ""
 ;

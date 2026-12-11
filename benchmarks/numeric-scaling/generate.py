@@ -51,7 +51,7 @@ def fixture(shape, size):
     elif shape == "aggregate-forwarding":
         lines += ["identity type T |value T| -> T:", "    return value", ";", "aggregates ||:"]
         for i in range(size):
-            lines += [f"    items_{i} = {{1, 2}}", f"    forwarded_items_{i} = identity(items_{i})", f"    received_items_{i} {{U64}} = forwarded_items_{i}", f"    map_{i} = {{1 = 2, 3 = 4}}", f"    forwarded_map_{i} = identity(map_{i})", f"    received_map_{i} {{U64 = U64}} = forwarded_map_{i}"]
+            lines += [f"    items_{i} = {{1, 2}}", f"    forwarded_items_{i} = identity(items_{i})", f"    received_items_{i} [U64] = forwarded_items_{i}", f"    map_{i} = {{1 = 2, 3 = 4}}", f"    forwarded_map_{i} = identity(map_{i})", f"    received_map_{i} [U64 = U64] = forwarded_map_{i}"]
         lines += [";"]
     elif shape == "safety-pruning":
         lines += ["identity type T |value T| -> T:", "    return value", ";", "safety ||:", "    captured U64 = 7"]

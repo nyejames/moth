@@ -24,8 +24,8 @@ fn result_without_registered_nominal_identity_keeps_its_opaque_footprint() {
     use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
 
     let (ast, mut paths, mut strings) = parse_single_file_ast(
-        r#"Link = |items {I32}|
-wrap |left {I32}, right {I32}, branch Bool| -> Link:
+        r#"Link = |items [I32]|
+wrap |left [I32], right [I32], branch Bool| -> Link:
     if branch:
         return Link(left)
     ;
@@ -102,7 +102,7 @@ pick |again Bool, holder ~Link| -> Link?:
 "#;
 
 const WRITE_THROUGH_PICK: &str = r#"
-through |holder ~Link, first {I32}, next {I32}, flag Bool| -> Link?:
+through |holder ~Link, first [I32], next [I32], flag Bool| -> Link?:
     writer ~= pick(flag, ~holder)?
     ~holder.items = first
     ~writer.items = next
@@ -129,7 +129,7 @@ pong |depth I32, holder ~Link| -> Link?:
 "#;
 
 const WRITE_THROUGH_PING: &str = r#"
-relay |holder ~Link, next {I32}| -> Link?:
+relay |holder ~Link, next [I32]| -> Link?:
     writer ~= ping(3, ~holder)?
     ~writer.items = next
     return writer
@@ -137,7 +137,7 @@ relay |holder ~Link, next {I32}| -> Link?:
 "#;
 
 fn recursive_module(declarations: &[&str]) -> String {
-    let mut source = String::from("Link = |items {I32}|\n");
+    let mut source = String::from("Link = |items [I32]|\n");
     for declaration in declarations {
         source.push_str(declaration);
     }
@@ -145,7 +145,7 @@ fn recursive_module(declarations: &[&str]) -> String {
 }
 
 const SLOT_OR_ALIAS_STASH: &str = r#"
-stash |flag Bool, left ~Left, right ~Right, incoming {I32}| -> {I32}:
+stash |flag Bool, left ~Left, right ~Right, incoming [I32]| -> [I32]:
     writer ~= {0}
     if flag:
         ready = gate()
@@ -164,42 +164,42 @@ stash |flag Bool, left ~Left, right ~Right, incoming {I32}| -> {I32}:
 fn indexed_paths_preserve_slot_order_and_projected_overwrite() {
     with_results(
         r#"
-Link = |items {I32}|
+Link = |items [I32]|
 
-wrap |items {I32}| -> Link:
+wrap |items [I32]| -> Link:
     temp = Link(items)
     return temp
 ;
 
-wrap_copy |items {I32}| -> Link:
+wrap_copy |items [I32]| -> Link:
     return Link(copy items)
 ;
 
-shared_view |items {I32}| -> Link:
+shared_view |items [I32]| -> Link:
     view = items
     return Link(view)
 ;
 
-changed_field |items {I32}| -> Link:
+changed_field |items [I32]| -> Link:
     value ~= Link(items)
     writer ~= value.items
     ~writer = {7}
     return value
 ;
 
-unwrap_link |link Link| -> {I32}:
+unwrap_link |link Link| -> [I32]:
     return link.items
 ;
 
-unwrap_temp |items {I32}| -> {I32}:
+unwrap_temp |items [I32]| -> [I32]:
     return Link(items).items
 ;
 
-ordered |first {I32}, second {I32}| -> I32, {I32}, {I32}:
+ordered |first [I32], second [I32]| -> I32, [I32], [I32]:
     return 1, second, copy first
 ;
 
-recursive |items {I32}| -> Link:
+recursive |items [I32]| -> Link:
     return recursive(items)
 ;
 "#,
@@ -255,14 +255,14 @@ fn separate_exits_and_value_if_keep_same_execution_pairs_through_forwarding_and_
         for (body, shares) in [(body, false), (shared_body, true)] {
             let source = format!(
                 r#"
-Pair = |left {{I32}}, right {{I32}}|
+Pair = |left [I32], right [I32]|
 
-forward |flag Bool, items {{I32}}| -> Pair:
+forward |flag Bool, items [I32]| -> Pair:
     selected = select(flag, items, items)
     return copy selected
 ;
 
-select |flag Bool, a {{I32}}, b {{I32}}| -> Pair:
+select |flag Bool, a [I32], b [I32]| -> Pair:
 {body};
 "#
             );
@@ -308,16 +308,16 @@ select |flag Bool, a {{I32}}, b {{I32}}| -> Pair:
 fn pairs_from_different_exits_do_not_become_transitive_after_substitution() {
     with_results(
         r#"
-Triple = |left {I32}, middle {I32}, right {I32}|
+Triple = |left [I32], middle [I32], right [I32]|
 
-select |flag Bool, a {I32}, b {I32}, c {I32}, d {I32}| -> Triple:
+select |flag Bool, a [I32], b [I32], c [I32], d [I32]| -> Triple:
     if flag:
         return Triple(a, b, {3})
     ;
     return Triple({1}, c, d)
 ;
 
-forward |flag Bool, items {I32}, others {I32}| -> Triple:
+forward |flag Bool, items [I32], others [I32]| -> Triple:
     selected = select(flag, items, items, others, others)
     return copy selected
 ;
@@ -344,7 +344,7 @@ forward |flag Bool, items {I32}, others {I32}| -> Triple:
 fn stores_are_lane_specific_and_catch_projects_failure_stores_to_its_own_success() {
     with_results(
         r#"
-fail_after_write |rows ~{{I32}}, child {I32}, ok Bool| -> I32, Error!:
+fail_after_write |rows ~[[I32]], child [I32], ok Bool| -> I32, Error!:
     if ok:
         return 7
     ;
@@ -352,7 +352,7 @@ fail_after_write |rows ~{{I32}}, child {I32}, ok Bool| -> I32, Error!:
     return! Error("failed")
 ;
 
-write_on_success |rows ~{{I32}}, child {I32}, ok Bool| -> I32, Error!:
+write_on_success |rows ~[[I32]], child [I32], ok Bool| -> I32, Error!:
     if ok:
         ~rows.push(child)
         return 7
@@ -360,7 +360,7 @@ write_on_success |rows ~{{I32}}, child {I32}, ok Bool| -> I32, Error!:
     return! Error("failed")
 ;
 
-caught |rows ~{{I32}}, child {I32}, ok Bool| -> I32:
+caught |rows ~[[I32]], child [I32], ok Bool| -> I32:
     status = fail_after_write(~rows, child, ok) catch then 0
     return status
 ;
@@ -428,7 +428,7 @@ relay |dst ~Holder, x Item, y Item, choose_x Bool, fail Bool| -> Item:
     ;
     return value
 ;
-loan_or_fallback |items {I32}, fallback I32| -> I32:
+loan_or_fallback |items [I32], fallback I32| -> I32:
     return items.get(0) catch then fallback
 ;
 stop || -> !:
@@ -716,16 +716,16 @@ fn captured_option_payload_and_new_stored_subtree_keep_distinct_store_coordinate
 fn a_result_and_projected_store_share_one_retained_object() {
     with_results(
         r#"
-Link = |items {I32}|
+Link = |items [I32]|
 Outer = |link Link|
 
-replace |outer ~Outer, items {I32}| -> Link:
+replace |outer ~Outer, items [I32]| -> Link:
     fresh ~= Link(items)
     ~outer.link = fresh
     return fresh
 ;
 
-through_call |outer ~Outer, items {I32}| -> Link:
+through_call |outer ~Outer, items [I32]| -> Link:
     return replace(~outer, items)
 ;
 "#,
@@ -755,7 +755,7 @@ through_call |outer ~Outer, items {I32}| -> Link:
 fn returned_option_payload_keeps_the_caller_argument_borrowed() {
     let fixture = ResultFixture::new(
         r#"
-Link = |items {I32}|
+Link = |items [I32]|
 
 stop || -> !:
     assert(false, "missing link")
@@ -888,9 +888,9 @@ fn a_slot_assigned_a_place_writes_through_it_like_a_defined_alias() {
     // `incoming` into `box.items`. Treating it as a rebind would publish the entry items.
     with_results(
         r#"
-Box = |items {I32}|
+Box = |items [I32]|
 
-stash |box ~Box, incoming {I32}| -> {I32}:
+stash |box ~Box, incoming [I32]| -> [I32]:
     writer ~= {0}
     ~writer = box.items
     ~writer = incoming
@@ -898,7 +898,7 @@ stash |box ~Box, incoming {I32}| -> {I32}:
     return box.items
 ;
 
-stash_after_self_update |box ~Box, incoming {I32}| -> {I32}:
+stash_after_self_update |box ~Box, incoming [I32]| -> [I32]:
     writer ~= {0}
     ~writer = writer
     ~writer = box.items
@@ -926,8 +926,8 @@ fn projected_aliases_acquired_on_different_branches_keep_their_own_selectors() {
     // holders would apply each selector to both holders and store heap data into scalar `pad`.
     with_results(
         r#"
-Left = |items {I32}, pad I32|
-Right = |pad I32, items {I32}|
+Left = |items [I32], pad I32|
+Right = |pad I32, items [I32]|
 
 stash |flag Bool, left ~Left, right ~Right| -> I32:
     writer ~= {0}
@@ -974,7 +974,7 @@ fn a_joined_slot_alternative_still_acquires_an_assigned_alias_in_every_order() {
     let declarations = [
         "gate || -> I32:\n    return seed()\n;\n",
         "seed || -> I32:\n    return 1\n;\n",
-        "identity |value {I32}| -> {I32}:\n    return value\n;\n",
+        "identity |value [I32]| -> [I32]:\n    return value\n;\n",
         SLOT_OR_ALIAS_STASH,
     ];
     let mut expected = None;
@@ -986,7 +986,7 @@ fn a_joined_slot_alternative_still_acquires_an_assigned_alias_in_every_order() {
                 order.reverse();
             }
             let source = format!(
-                "Left = |items {{I32}}|\nRight = |items {{I32}}|\n\n{}",
+                "Left = |items [I32]|\nRight = |items [I32]|\n\n{}",
                 order.join("\n")
             );
             with_results(&source, |function, checker| {
@@ -1011,13 +1011,13 @@ fn elements_captured_from_one_fresh_collection_atom_are_not_must_aliases() {
     // Replacing one capture's field must not strongly kill the other capture's items.
     with_results(
         r#"
-Box = |items {I32}|
+Box = |items [I32]|
 
-build || -> {Box}:
+build || -> [Box]:
     return {Box({1}), Box({2})}
 ;
 
-probe |incoming {I32}| -> {I32}:
+probe |incoming [I32]| -> [I32]:
     boxes ~= build()
     first ~= boxes.get(0) catch:
         return incoming
@@ -1040,14 +1040,14 @@ probe |incoming {I32}| -> {I32}:
 fn replacing_an_empty_caller_cell_keeps_member_success_reachable() {
     let fixture = ResultFixture::new(
         r#"
-Box = |items {I32}|
+Box = |items [I32]|
 
-seed |boxes ~{Box}|:
+seed |boxes ~[Box]|:
     ~boxes = {Box({0})}
 ;
 
 take || -> I32, Error!:
-    boxes ~{Box} = {}
+    boxes ~[Box] = {}
     seed(~boxes)
     removed ~= ~boxes.remove(0) catch |err|:
         return! err
@@ -1057,7 +1057,7 @@ take || -> I32, Error!:
 ;
 
 lookup || -> I32, Error!:
-    boxes ~{Box} = {}
+    boxes ~[Box] = {}
     seed(~boxes)
     found = boxes.get(0)!
     return found.items.length()
@@ -1102,8 +1102,8 @@ lookup || -> I32, Error!:
 fn resultless_replacement_publishes_the_cell_write() {
     with_results(
         r#"
-Holder = |items {I32}|
-replace |holder ~Holder, source {I32}|:
+Holder = |items [I32]|
+replace |holder ~Holder, source [I32]|:
     ~holder.items = source
 ;
 "#,
@@ -1450,7 +1450,7 @@ overwrite_link |dest ~I32, source ~I32|:
 fn direct_append_exports_the_entry_member_and_implicit_predecessor() {
     with_replayed_export(
         r#"
-append_child |rows ~{{I32}}, child {I32}|:
+append_child |rows ~[[I32]], child [I32]|:
     ~rows.push(child)
 ;
 "#,
@@ -1491,7 +1491,7 @@ append_child |rows ~{{I32}}, child {I32}|:
 fn repeated_append_widens_the_explicit_member() {
     with_replayed_export(
         r#"
-append_child |rows ~{{I32}}, child {I32}|:
+append_child |rows ~[[I32]], child [I32]|:
     ~rows.push(child)
     ~rows.push(child)
 ;
@@ -1516,7 +1516,7 @@ append_child |rows ~{{I32}}, child {I32}|:
 #[test]
 fn scalar_append_covers_the_implicit_predecessor() {
     with_replayed_export(
-        "append |rows ~{I32}, value I32|:\n    ~rows.push(value)\n;\n",
+        "append |rows ~[I32], value I32|:\n    ~rows.push(value)\n;\n",
         "append",
         |facts| {
             let mut covered = false;
@@ -1546,8 +1546,8 @@ fn append_exports_the_implicit_member_and_nested_scalar_and_edge_only_edits() {
     use crate::compiler_frontend::public_call_summary::CallParameterPath;
 
     let fixture = ResultFixture::new(
-        "Inner = |value I32, heap {I32}|\nRow = |tag I32, inner Inner|\n\
-         append_child |rows ~{Row}, child Row, incoming {I32}|:\n    ~rows.push(child)\n;\n",
+        "Inner = |value I32, heap [I32]|\nRow = |tag I32, inner Inner|\n\
+         append_child |rows ~[Row], child Row, incoming [I32]|:\n    ~rows.push(child)\n;\n",
     );
     let checker = fixture.checker();
     let function = named_function(&checker, "append_child");
@@ -1975,7 +1975,7 @@ fn clear_effect_admits_both_named_map_resets() {
 
     let candidate = admitted_replay(
         r#"
-Scores as {String = I32}
+Scores as [String = I32]
 edit |scores ~Scores|:
     ~scores.clear()
 ;

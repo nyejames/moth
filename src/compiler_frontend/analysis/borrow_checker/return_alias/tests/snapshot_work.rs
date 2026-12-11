@@ -140,10 +140,10 @@ fn assert_snapshot_family_work(family: &str, is_map: bool, width: usize) {
 fn archived_source(width: usize, is_map: bool) -> String {
     let mut source = String::from("Tag = |tag I32|\ngate |a Tag, b Tag|:\n    return\n;\n");
     if !is_map {
-        source.push_str("Box = |tag I32|\nHolder = |items {I32}, n I32, f Box|\n");
+        source.push_str("Box = |tag I32|\nHolder = |items [I32], n I32, f Box|\n");
     }
     source.push_str("relay |a Tag, b Tag");
-    let formal = if is_map { "{String = I32}" } else { "Holder" };
+    let formal = if is_map { "[String = I32]" } else { "Holder" };
     for i in 0..width {
         write!(source, ", h{i} ~{formal}").unwrap();
     }

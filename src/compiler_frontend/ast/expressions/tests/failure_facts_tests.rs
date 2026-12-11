@@ -1555,7 +1555,7 @@ fn catch_dependencies_batch_activation_before_reclassifying_the_consumer() {
 #[test]
 fn propagated_map_remove_consumes_own_typed_error_summary() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "remove_value |scores ~{String = String}| -> String, Error!:\n    return ~scores.remove(\"key\")!\n;\n",
+        "remove_value |scores ~[String = String]| -> String, Error!:\n    return ~scores.remove(\"key\")!\n;\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "remove_value");
     let expression = returned_value(body, &ast.expressions);
@@ -1648,9 +1648,9 @@ fn classifier_walks_a_4096_deep_runtime_arithmetic_chain_on_a_1_mib_stack() {
 #[test]
 fn statement_collection_loop_step_failure_code_requires_an_explicit_step() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "stepped_statement |values {I32}, step I64|:\n    loop values by step:\n    ;\n;\n\
-         literal_statement |values {I32}|:\n    loop values by 2:\n    ;\n;\n\
-         unstepped_statement |values {I32}|:\n    loop values:\n    ;\n;\n",
+        "stepped_statement |values [I32], step I64|:\n    loop values by step:\n    ;\n;\n\
+         literal_statement |values [I32]|:\n    loop values by 2:\n    ;\n;\n\
+         unstepped_statement |values [I32]|:\n    loop values:\n    ;\n;\n",
     );
     let stepped = function_body_by_name(&ast, &path_fork, &string_table, "stepped_statement");
     let step_span = stepped
@@ -1721,7 +1721,7 @@ fn collection_loop_step_failure_follows_the_header_operand_evaluation() {
     // WHY: the source and step are evaluated before the zero check, so the first failure
     //      witness must be the source call, never the later `by step` guard.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "build |base I32| -> {I32}:\n    doubled = base + base\n    return {doubled}\n;\n\
+        "build |base I32| -> [I32]:\n    doubled = base + base\n    return {doubled}\n;\n\
          probe |base I32, step I64| -> I32:\n    loop build(base) by step |item|:\n    ;\n    return 0\n;\n",
     );
     let probe = function_body_by_name(&ast, &path_fork, &string_table, "probe");

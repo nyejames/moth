@@ -41,7 +41,7 @@ loop stride_items by minimum_step |item, index|:
     ~minimum = [:[minimum]([item],[index])]
 ;
 
-empty_items {I32} = {}
+empty_items [I32] = {}
 empty_forward ~= 0
 loop empty_items by 2 |item, index|:
     ~empty_forward += 1

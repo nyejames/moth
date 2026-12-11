@@ -2,17 +2,17 @@ Box type T = |
     value T,
 |
 
-single type T |value T| -> {T}:
+single type T |value T| -> [T]:
     return {value}
 ;
 
-wrap_collection type T |value T| -> Box of {T}:
+wrap_collection type T |value T| -> Box of [T]:
     return Box(single(value))
 ;
 
-values {I32} = single(1)
-second_values {I32} = single(2)
-values_without_capacity {I32} = second_values
-boxed_values Box of {String} = wrap_collection("leaf")
+values [I32] = single(1)
+second_values [I32] = single(2)
+values_without_capacity [I32] = second_values
+boxed_values Box of [String] = wrap_collection("leaf")
 
 io.line([: generic_constructed_types_success [values.length()] [values_without_capacity.length()]])

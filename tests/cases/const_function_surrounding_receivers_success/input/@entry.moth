@@ -6,7 +6,7 @@ double #|value I32| -> I32:
 -- function. Preparing the const body must tolerate both without resolving either as its dependency.
 
 capacity #I32 = 2
-Names as {capacity String}
+Names as [capacity String]
 
 Point = |
     x I32 = 0,

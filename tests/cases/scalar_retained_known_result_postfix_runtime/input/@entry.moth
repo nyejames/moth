@@ -14,7 +14,7 @@
 --    carries the first step's declared `Meter` result into the second source
 --    method step before either pending argument resolves.
 -- 4. `make_items(item_count).length()` and `meter.amounts(method_count).length()`
---    resolve the collection builtin from the declared `{I32}` result, and
+--    resolve the collection builtin from the declared `[I32]` result, and
 --    `make_scores(score_count).length` resolves the map length property the same
 --    way, so each observable length is 3.
 -- 5. A no-success mutable method statement and a free call statement each run
@@ -41,15 +41,15 @@ make_meter |value U64| -> Meter:
     return Meter(amount = value)
 ;
 
-amounts |this Meter, count U64| -> {I32}:
+amounts |this Meter, count U64| -> [I32]:
     return {1, 2, 3}
 ;
 
-make_items |count U64| -> {I32}:
+make_items |count U64| -> [I32]:
     return {1, 2, 3}
 ;
 
-make_scores |count U64| -> {String = I32}:
+make_scores |count U64| -> [String = I32]:
     return {"Priya" = 10, "Rob" = 12, "Emmy" = 7}
 ;
 

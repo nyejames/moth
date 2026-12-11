@@ -1,4 +1,4 @@
-Pair = |left {I32}, right {I32}|
+Pair = |left [I32], right [I32]|
 
 choose |flag Bool, first ~Pair, second ~Pair| -> Pair:
     if flag:

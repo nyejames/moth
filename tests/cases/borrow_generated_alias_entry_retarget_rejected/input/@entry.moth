@@ -1,4 +1,4 @@
-f type T |marker T, dest ~{I32}|:
+f type T |marker T, dest ~[I32]|:
     root ~= {1}
     source ~= root
     ~dest = source

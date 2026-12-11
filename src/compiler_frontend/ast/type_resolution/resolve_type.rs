@@ -8,7 +8,7 @@
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::type_resolution::{
     TypeResolutionResult,
-    collections::fold_collection_capacity_with_failure_kind,
+    collections::fold_collection_capacity,
     context::{ResolvedTypeAnnotation, TypeResolutionContext, TypeResolutionFailureKind},
     generics::instantiate_generic_nominal,
     lookup::{
@@ -215,7 +215,7 @@ fn resolve_parsed_type_ref(
                     *failure_kind = TypeResolutionFailureKind::CapacityNotConstant;
                     None
                 }
-                Some(capacity) => Some(fold_collection_capacity_with_failure_kind(
+                Some(capacity) => Some(fold_collection_capacity(
                     capacity,
                     scope_context,
                     context.type_environment,

@@ -1,11 +1,11 @@
-# MOTH-TYPE-0001 reports the constructor argument at line 4, column 25 with expected {U64?} and
-# found {U64}. No html_wasm block is declared.
+# MOTH-TYPE-0001 reports the constructor argument at line 4, column 25 with expected [U64?] and
+# found [U64]. No html_wasm block is declared.
 
 [backends.html]
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-TYPE-0001"]
-message_contains = ["expected {U64?}", "found {U64}"]
+message_contains = ["expected [U64?]", "found [U64]"]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-TYPE-0001"

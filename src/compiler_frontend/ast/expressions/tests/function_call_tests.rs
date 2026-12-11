@@ -679,7 +679,7 @@ fn whole_numeric_call_arguments_use_f64_parameter_destinations() {
 fn generic_call_diagnostic_retains_exact_multibyte_callee_span() {
     let function_name = "f".repeat(1024);
     let source = format!(
-        "{function_name} type T || -> {{T}}:\n    return {{}}\n;\n\nprefix = \"é\"\nvalue = {function_name}()\n"
+        "{function_name} type T || -> [T]:\n    return {{}}\n;\n\nprefix = \"é\"\nvalue = {function_name}()\n"
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let call_start = source

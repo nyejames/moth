@@ -1,11 +1,11 @@
 -- A typed value `if` transports the derivation ledger through its join. Reading the joined value
 -- while the exclusive alias it was derived from stays live is not a foreign access.
 
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 
-show |items {I32}| -> I32:
+show |items [I32]| -> I32:
     return items.length()
 ;
 

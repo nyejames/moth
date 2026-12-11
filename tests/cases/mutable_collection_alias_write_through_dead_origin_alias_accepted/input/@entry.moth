@@ -1,7 +1,7 @@
 -- The same write through a collection alias is legal once the shared origin alias has no later
 -- use: the push mutates storage that only the mutable alias still refers to.
 
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 

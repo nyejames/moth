@@ -2,9 +2,9 @@
 -- one direct cell but a second possible write target, so it cannot strongly replace that cell;
 -- `original` stays observable through `slot` and must not be mutated.
 
-Pair = | first {I32} |
+Pair = | first [I32] |
 
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 

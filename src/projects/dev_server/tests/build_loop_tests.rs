@@ -718,7 +718,7 @@ fn diagnosed_config_change_exposes_source_only_repair_to_dev_watchers() {
 
     fs::write(
         &config,
-        "roots #{String} = {}\nproject #= (name = \"docs\", package_libraries = roots)\n\
+        "roots #[String] = {}\nproject #= (name = \"docs\", package_libraries = roots)\n\
          html #= (dev_output = \"_next\")\n",
     )
     .expect("expose the library as ordinary source and change output settings");
@@ -861,7 +861,7 @@ fn config_entry_alias_can_disable_the_previous_default_library() {
 
     fs::write(
         staged.join("settings.moth"),
-        "roots #{String} = {}\nproject #= (name = \"docs\", package_libraries = roots)\n",
+        "roots #[String] = {}\nproject #= (name = \"docs\", package_libraries = roots)\n",
     )
     .expect("stage valid config under an unrelated library path");
     let installed = root.join("packages/live");

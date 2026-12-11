@@ -1,7 +1,7 @@
-pick |x {I32}| -> {I32}:
+pick |x [I32]| -> [I32]:
     return x
 ;
-f |dest ~{I32}|:
+f |dest ~[I32]|:
     root ~= {1}
     source ~= root
     ~dest = pick(source)

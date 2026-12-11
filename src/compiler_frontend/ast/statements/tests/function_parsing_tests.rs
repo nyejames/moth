@@ -85,6 +85,24 @@ fn assert_invalid_receiver_call(source: &str, expected_reason_key: &'static str)
 //  Signature parsing
 // --------------------------
 
+#[test]
+fn rejects_brace_type_in_member_after_generic_collection_argument() {
+    let source = "f |boxed Box of [I32], tail {I32}|:\n;\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0014",
+        Some("invalid_type_annotation.expected_type_annotation"),
+    );
+    let mut spans = ExtendedSpanBuilder::new();
+    let brace = LocalSpan::exact(source.find('{').unwrap() as u32, 1, &mut spans)
+        .expect("opening brace span fits");
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(SourceSpan::new(SourceId::COMPILATION_ROOT, brace))
+    );
+}
+
 // -----------------------------
 //  Never return contract syntax
 // -----------------------------
@@ -147,17 +165,14 @@ fn bare_never_is_rejected_in_alias_position() {
 
 #[test]
 fn bare_never_is_rejected_in_collection_type_position() {
-    // A growable collection's leading slot is capacity syntax, so a bare `!` there is rejected
-    // as a capacity-only shorthand rather than a type annotation.
     assert_function_diagnostic(
-        "f || -> {!}:\n;\n",
-        "MOTH-SYNTAX-0016",
-        Some("invalid_collection_type.shorthand_capacity_not_allowed"),
+        "f || -> [!]:\n;\n",
+        "MOTH-SYNTAX-0014",
+        Some("invalid_type_annotation.expected_type_annotation"),
     );
 
-    // A map value slot reaches ordinary type parsing and keeps the expected type diagnostic.
     assert_function_diagnostic(
-        "f || -> {String = !}:\n;\n",
+        "f || -> [String = !]:\n;\n",
         "MOTH-SYNTAX-0014",
         Some("invalid_type_annotation.expected_type_annotation"),
     );
@@ -1062,7 +1077,7 @@ fn start_function_distinguishes_user_and_host_calls() {
 #[test]
 fn rejects_immutable_collection_place_argument_to_mutable_parameter() {
     assert_function_diagnostic(
-        "touch |items ~{I32}| -> I32:\n    return items.length()\n;\n\nvalues = {1, 2, 3}\ncount = touch(values)\n",
+        "touch |items ~[I32]| -> I32:\n    return items.length()\n;\n\nvalues = {1, 2, 3}\ncount = touch(values)\n",
         "MOTH-RULE-0054",
         Some("invalid_call_shape.immutable_place_mutable_access_required"),
     );
@@ -1071,7 +1086,7 @@ fn rejects_immutable_collection_place_argument_to_mutable_parameter() {
 #[test]
 fn rejects_collection_element_type_mismatch_with_mutability_relaxation() {
     assert_type_mismatch_context(
-        "sum |items {I32}| -> I32:\n    return items.length()\n;\n\nvalues ~= {true, false}\ncount = sum(values)\n",
+        "sum |items [I32]| -> I32:\n    return items.length()\n;\n\nvalues ~= {true, false}\ncount = sum(values)\n",
         TypeMismatchContext::FunctionArgument,
     );
 }

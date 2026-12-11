@@ -1,4 +1,4 @@
-Scores as {String = I32}
+Scores as [String = I32]
 
 edit |scores ~Scores|:
     ~scores.clear()

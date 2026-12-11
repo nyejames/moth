@@ -1,6 +1,6 @@
-Holder = |items {I32}|
+Holder = |items [I32]|
 
-replace |holder ~Holder, source {I32}|:
+replace |holder ~Holder, source [I32]|:
     ~holder.items = source
 ;
 

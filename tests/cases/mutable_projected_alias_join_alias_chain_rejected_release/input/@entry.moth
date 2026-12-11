@@ -2,7 +2,7 @@
 -- path that snapshots the holder keeps `snap` as a possible alias, so taking a mutable
 -- projection through the transport conflicts with the later read of `snap`.
 
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 
 identity |value Pair| -> Pair:
     return value

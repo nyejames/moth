@@ -940,7 +940,7 @@ fn capacity_references_extract_value_refs_without_treating_element_type_as_value
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let file_path = PathBuf::from("src/test.moth");
-    let source = "make |items ~{capacity MyType}| -> I32:\n    return 1\n;\n";
+    let source = "make |items ~[capacity MyType]| -> I32:\n    return 1\n;\n";
     let (output, mut span_builder) = prepare_single_file_with_fork(
         source,
         &file_path,
@@ -1462,7 +1462,7 @@ fn collect_parsed_type_anchor_snapshots(
             span,
             fixed_capacity,
         } => {
-            push_parsed_type_anchor(*span, "{".to_owned(), snapshots);
+            push_parsed_type_anchor(*span, "[".to_owned(), snapshots);
             collect_parsed_type_anchor_snapshots(element, string_table, snapshots);
             if let Some(capacity) = fixed_capacity {
                 match capacity {
@@ -1480,7 +1480,7 @@ fn collect_parsed_type_anchor_snapshots(
             }
         }
         ParsedTypeRef::Map { key, value, span } => {
-            push_parsed_type_anchor(*span, "{".to_owned(), snapshots);
+            push_parsed_type_anchor(*span, "[".to_owned(), snapshots);
             collect_parsed_type_anchor_snapshots(key, string_table, snapshots);
             collect_parsed_type_anchor_snapshots(value, string_table, snapshots);
         }

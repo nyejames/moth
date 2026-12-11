@@ -1,7 +1,7 @@
 -- Passing the source alias to a shared call is still a read through it while the child alias is
 -- live.
 
-show |items {I32}| -> I32:
+show |items [I32]| -> I32:
     return items.length()
 ;
 

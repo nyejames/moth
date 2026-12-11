@@ -1,5 +1,5 @@
 Pair = |left I32, right I32|
-Box = |items {I32}|
+Box = |items [I32]|
 
 -- Extending one field's lifetime must not make a separate field stale.
 disjoint #|| -> I32:

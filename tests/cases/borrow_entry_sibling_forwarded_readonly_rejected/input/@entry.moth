@@ -1,9 +1,9 @@
-Leaf = |items {I32}|
+Leaf = |items [I32]|
 Pair = |left Leaf, right Leaf|
-set |p ~Pair, v {I32}|:
+set |p ~Pair, v [I32]|:
     ~p.left.items = v
 ;
-f |p ~Pair, v {I32}|:
+f |p ~Pair, v [I32]|:
     set(~p, v)
     ~p.right.items.push(1)
 ;

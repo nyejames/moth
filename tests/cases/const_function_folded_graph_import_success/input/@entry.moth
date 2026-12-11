@@ -1,11 +1,11 @@
 @provider shared_value, distinct_value, make_shared, make_distinct, read_private
 
-local_shared #|| -> {{I32}}:
+local_shared #|| -> [[I32]]:
     child ~= {1}
     return {child, child}
 ;
 
-local_distinct #|| -> {{I32}}:
+local_distinct #|| -> [[I32]]:
     return {{1}, {1}}
 ;
 
@@ -13,7 +13,7 @@ local_shared_value #= local_shared()
 local_distinct_value #= local_distinct()
 
 -- The tens digit is the copied sibling's length; the units digit is the source child's.
-observe #|source {{I32}}| -> I32:
+observe #|source [[I32]]| -> I32:
     owned ~= copy source
     child ~= ~owned.remove(0) catch:
         return -1

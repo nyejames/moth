@@ -1,4 +1,4 @@
-Inner = |values {I32}|
+Inner = |values [I32]|
 Outer = |inner Inner|
 
 stale #|| -> I32:

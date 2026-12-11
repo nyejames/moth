@@ -1,6 +1,6 @@
 Leaf = |item I32|
 Holder = |inner Leaf|
-WithCollections = |list {I32}, map {String = I32}|
+WithCollections = |list [I32], map [String = I32]|
 
 replace |holder ~Holder| -> I32:
     ~holder = Holder(Leaf(9))

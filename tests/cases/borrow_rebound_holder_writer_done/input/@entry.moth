@@ -1,4 +1,4 @@
-Pair = |first {I32}, second {I32}|
+Pair = |first [I32], second [I32]|
 
 holder ~= Pair({1}, {0})
 writer ~= holder.first

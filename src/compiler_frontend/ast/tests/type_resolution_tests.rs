@@ -103,7 +103,7 @@ fn expected_source_span(source: &str, text: &str) -> SourceSpan {
 
 #[test]
 fn signature_member_ast_diagnostic_retains_exact_member_anchor() {
-    let source = "bad |items {F64 = I32}|:\n;\n";
+    let source = "bad |items [F64 = I32]|:\n;\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -145,7 +145,7 @@ Widget = |\n\
 
 #[test]
 fn choice_variant_ast_diagnostic_retains_exact_variant_anchor() {
-    let source = "Status :: WithValue |value {F64 = I32}|;\n";
+    let source = "Status :: WithValue |value [F64 = I32]|;\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -313,7 +313,7 @@ fn parsed_annotation_resolution_preserves_unresolved_authored_name() {
 #[test]
 fn parsed_annotation_resolution_prefers_inner_spans_for_nested_unknown_types() {
     let source =
-        "outer_collection {MissingCollection} = {1}\nouter_map {String = MissingMap} = {}\n";
+        "outer_collection [MissingCollection] = {1}\nouter_map [String = MissingMap] = {}\n";
     let mut string_table = StringTable::new();
     let path_fork = PathInternerFork::empty();
     let const_values = ConstValueStore::default();
@@ -332,7 +332,7 @@ fn parsed_annotation_resolution_prefers_inner_spans_for_nested_unknown_types() {
             span: Some(expected_source_span(source, "MissingCollection")),
             local_binding: None,
         }),
-        span: Some(expected_source_span(source, "{MissingCollection}")),
+        span: Some(expected_source_span(source, "[MissingCollection]")),
         fixed_capacity: None,
     };
     let collection_diagnostic = resolve_parsed_type_annotation(
@@ -366,7 +366,7 @@ fn parsed_annotation_resolution_prefers_inner_spans_for_nested_unknown_types() {
             span: Some(expected_source_span(source, "MissingMap")),
             local_binding: None,
         }),
-        span: Some(expected_source_span(source, "{String = MissingMap}")),
+        span: Some(expected_source_span(source, "[String = MissingMap]")),
     };
     let map_diagnostic = resolve_parsed_type_annotation(
         &map,
@@ -984,7 +984,7 @@ fn nested_fixed_collections_fold_both_capacities() {
 fn struct_field_alias_bare_capacity_constant_folds_after_constants() {
     let source = r#"
 capacity #I32 = 4
-Names as {capacity String}
+Names as [capacity String]
 
 Buffer = |
     items Names,
@@ -1306,7 +1306,7 @@ fn function_return_bare_capacity_constant_folds_to_type_id() {
     let source = r#"
 capacity #I32 = 3
 
-make || -> {capacity I32}:
+make || -> [capacity I32]:
     assert(false, "signature only")
 ;
 "#;
@@ -1439,19 +1439,19 @@ fn assert_source_invalid_map_type(
 #[test]
 fn map_type_syntax_resolves_across_source_type_surfaces() {
     let source = r#"
-StringScores as {String = I32}
-NestedScores as {String = StringScores}
+StringScores as [String = I32]
+NestedScores as [String = StringScores]
 
 User = |
     scores StringScores,
-    grouped {Bool = StringScores},
+    grouped [Bool = StringScores],
 |
 
 Payload ::
     WithMap | values NestedScores |
 ;
 
-use_maps |scores StringScores, direct {Bool = {String = I32}}| -> {Char = StringScores}:
+use_maps |scores StringScores, direct [Bool = [String = I32]]| -> [Char = StringScores]:
     assert(false, "signature only")
 ;
 "#;
@@ -1533,32 +1533,32 @@ use_maps |scores StringScores, direct {Bool = {String = I32}}| -> {Char = String
 #[test]
 fn map_type_syntax_rejects_invalid_source_key_types() {
     assert_source_invalid_map_type(
-        "bad |items {F64 = I32}|:\n;\n",
+        "bad |items [F64 = I32]|:\n;\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for F64 keys",
     );
     assert_source_invalid_map_type(
-        "User = |\n    id I32,\n|\n\nbad |items {User = I32}|:\n;\n",
+        "User = |\n    id I32,\n|\n\nbad |items [User = I32]|:\n;\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for struct keys",
     );
     assert_source_invalid_map_type(
-        "bad |items {{String} = I32}|:\n;\n",
+        "bad |items [[String] = I32]|:\n;\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for collection keys",
     );
     assert_source_invalid_map_type(
-        "bad |items {{String = I32} = I32}|:\n;\n",
+        "bad |items [[String = I32] = I32]|:\n;\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for map keys",
     );
     assert_source_invalid_map_type(
-        "bad |items {String = {String = {String = I32}}}|:\n;\n",
+        "bad |items [String = [String = [String = I32]]]|:\n;\n",
         "invalid_map_type.excessive_inline_nesting",
         "ExcessiveInlineNesting for depth-three inline maps",
     );
     assert_source_invalid_map_type(
-        "Holder type Key = |\n    values {Key = I32},\n|\n",
+        "Holder type Key = |\n    values [Key = I32],\n|\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for generic map keys",
     );
@@ -1724,7 +1724,7 @@ fn map_type_rejects_excessive_inline_nesting() {
         &PathInternerFork::empty(),
     ));
 
-    // {String = {String = {String = I32}}} is depth 3 and should be rejected
+    // [String = [String = [String = I32]]] is depth 3 and should be rejected.
     let parsed = ParsedTypeRef::Map {
         key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
         value: Box::new(ParsedTypeRef::Map {
@@ -1784,7 +1784,7 @@ fn map_type_allows_two_level_nesting() {
         &const_values,
     );
 
-    // {String = {String = I32}} is depth 2 and should be allowed
+    // [String = [String = I32]] is depth 2 and should be allowed.
     let parsed = ParsedTypeRef::Map {
         key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
         value: Box::new(ParsedTypeRef::Map {

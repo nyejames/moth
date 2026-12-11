@@ -11,7 +11,7 @@ list = [:
 ]
 
 items = {"one", "two"}
-empty {String} = {}
+empty [String] = {}
 
 rendered = [list:
     [loop items |item|:

@@ -1,5 +1,5 @@
 Bucket = |
-    values {I32},
+    values [I32],
 |
 
 mutate |this Bucket| -> Error!:

@@ -832,15 +832,15 @@ fn snapshot_witness_generated_diagnostics() {
 }
 
 const QUOTIENT_SOURCE: &str = r#"
-Holder = |items {I32}|
-put |h ~Holder, a {I32}, b {I32}, c {I32}, d {I32}, choose_a Bool, tag I32|:
+Holder = |items [I32]|
+put |h ~Holder, a [I32], b [I32], c [I32], d [I32], choose_a Bool, tag I32|:
     if choose_a:
         ~h.items = a
     else
         ~h.items = b
     ;
 ;
-relay |h ~Holder, a {I32}, b {I32}, c {I32}, d {I32}, choose_a Bool|:
+relay |h ~Holder, a [I32], b [I32], c [I32], d [I32], choose_a Bool|:
     put(~h, a, b, c, d, choose_a, 0)
 ;
 probe || -> I32:
@@ -856,15 +856,15 @@ probe || -> I32:
 "#;
 
 const SHORT_QUOTIENT_SOURCE: &str = r#"
-Holder = |items {I32}|
-put |h ~Holder, a {I32}, b {I32}, choose_a Bool, tag I32|:
+Holder = |items [I32]|
+put |h ~Holder, a [I32], b [I32], choose_a Bool, tag I32|:
     if choose_a:
         ~h.items = a
     else
         ~h.items = b
     ;
 ;
-relay |h ~Holder, a {I32}, b {I32}, choose_a Bool|:
+relay |h ~Holder, a [I32], b [I32], choose_a Bool|:
     put(~h, a, b, choose_a, 0)
 ;
 probe || -> I32:
@@ -877,8 +877,8 @@ probe || -> I32:
 "#;
 
 const NESTED_QUOTIENT_SOURCE: &str = r#"
-Holder = |items {I32}|
-put |h ~Holder, k ~Holder, a {I32}, b {I32}, c {I32}, d {I32}, first Bool|:
+Holder = |items [I32]|
+put |h ~Holder, k ~Holder, a [I32], b [I32], c [I32], d [I32], first Bool|:
     if first:
         ~h.items = a
         ~k.items = c
@@ -887,7 +887,7 @@ put |h ~Holder, k ~Holder, a {I32}, b {I32}, c {I32}, d {I32}, first Bool|:
         ~k.items = a
     ;
 ;
-relay |h ~Holder, k ~Holder, a {I32}, b {I32}, c {I32}, d {I32}, first Bool|:
+relay |h ~Holder, k ~Holder, a [I32], b [I32], c [I32], d [I32], first Bool|:
     put(~h, ~k, a, b, c, d, first)
 ;
 probe || -> I32:
@@ -904,13 +904,13 @@ probe || -> I32:
 "#;
 
 const RETURNED_LOAN_SOURCE: &str = r#"
-Leaf = |items {I32}|
+Leaf = |items [I32]|
 Pair = |left Leaf, right Leaf|
-put |p ~Pair, v {I32}, tag I32| -> {I32}:
+put |p ~Pair, v [I32], tag I32| -> [I32]:
     ~p.left.items = v
     return p.right.items
 ;
-relay |p ~Pair, v {I32}| -> {I32}:
+relay |p ~Pair, v [I32]| -> [I32]:
     return put(~p, v, 1)
 ;
 probe || -> I32:

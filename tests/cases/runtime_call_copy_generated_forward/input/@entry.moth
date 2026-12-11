@@ -2,8 +2,8 @@
 
 probe |flag Bool| -> String:
     child = {1}
-    first Shell of {I32} = Shell(child)
-    second Shell of {I32} = Shell(child)
+    first Shell of [I32] = Shell(child)
+    second Shell of [I32] = Shell(child)
     spare = {2}
     selected = forward(flag, first, second, spare)
     owned ~= copy selected

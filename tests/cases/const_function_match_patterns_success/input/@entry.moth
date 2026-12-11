@@ -81,7 +81,7 @@ tally #|limit I32| -> I32:
     return total
 ;
 
-first_large #|values {I32}| -> I32:
+first_large #|values [I32]| -> I32:
     loop values |value|:
         if value is:
             >= 10 => return value

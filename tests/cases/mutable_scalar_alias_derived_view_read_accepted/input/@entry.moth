@@ -1,11 +1,11 @@
 -- Reading a shared view derived through the mutable alias is not a foreign access to the slot.
 -- The view is dead before the later mutation, so the mutation stays legal.
 
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 
-show |items {I32}| -> I32:
+show |items [I32]| -> I32:
     return items.length()
 ;
 

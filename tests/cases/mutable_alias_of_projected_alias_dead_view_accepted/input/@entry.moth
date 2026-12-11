@@ -1,7 +1,7 @@
 -- The alias chain only blocks the replacement while the view can still be used. The view is read
 -- before the write, so the write is legal.
 
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 
 same_pair |value Pair| -> Pair:
     return value

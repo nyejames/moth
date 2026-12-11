@@ -20,7 +20,7 @@ description_pair || -> String, I32:
     return "fresh", 9
 ;
 
-set_pair |items ~{I32}| -> I32, I32:
+set_pair |items ~[I32]| -> I32, I32:
     ~items.set(0, 9) catch: return 1, 2;
     return 3, 4
 ;
@@ -41,7 +41,7 @@ label ~= "old"
 ~label, index = description_pair()
 io.line([:heterogeneous label=[label] index=[index]])
 
-items ~{I32} = {}
+items ~[I32] = {}
 failed_first, failed_second = set_pair(~items)
 ~items.push(0)
 passed_first, passed_second = set_pair(~items)

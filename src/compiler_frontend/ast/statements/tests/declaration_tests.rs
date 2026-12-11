@@ -400,7 +400,7 @@ fn body_local_redeclaration_shapes_use_duplicate_declaration() {
             "duplicated",
         ),
         (
-            "holder || -> I32:\n    duplicated = {1, 2}\n    duplicated {I32} = {3}\n    return 1\n;\n",
+            "holder || -> I32:\n    duplicated = {1, 2}\n    duplicated [I32] = {3}\n    return 1\n;\n",
             "duplicated",
         ),
         (
@@ -870,27 +870,64 @@ fn assert_declaration_type_mismatch(source: &str) {
     assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
 }
 
-// --------------------------
-//  Capacity-only shorthand declarations
-// --------------------------
+#[test]
+fn rejects_capacity_without_element_for_new_and_visible_body_bindings() {
+    for source in [
+        "run ||:\n    items [8] = {1}\n;\n",
+        "run ||:\n    known = {1}\n    known [8] = {1}\n;\n",
+        "run ||:\n    known = {1}\n    known [8]? = none\n;\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.shorthand_capacity_not_allowed"),
+        );
+    }
+}
 
 #[test]
-fn shorthand_fixed_collection_declaration_infers_element_type() {
-    let (ast, _, string_table) = parse_single_file_ast("items {2} = {1, 2}\n");
+fn rejects_a_value_binding_as_either_a_plain_type_or_collection_element() {
+    for source in [
+        "capacity #I32 = 1\nrun ||:\n    items ~[capacity] = {1, 2}\n;\n",
+        "capacity #I32 = 1\nrun || -> I32:\n    x capacity = 1\n    return x\n;\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0036", None);
+        let mut spans = ExtendedSpanBuilder::new();
+        let start = source.rfind("capacity").unwrap() as u32;
+        let name =
+            LocalSpan::exact(start, "capacity".len() as u32, &mut spans).expect("type name fits");
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(SourceSpan::new(SourceId::COMPILATION_ROOT, name))
+        );
+    }
+}
+
+#[test]
+fn optional_nested_collection_keeps_each_type_boundary() {
+    let (ast, _, _) = parse_single_file_ast("items [[I32]]? = none\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(decl) = &body[0].kind else {
         panic!("expected declaration");
     };
 
+    let outer = ast
+        .type_environment
+        .option_inner_type(decl.type_id)
+        .and_then(|type_id| ast.type_environment.collection_shape(type_id))
+        .expect("the option contains the outer collection");
+    let inner = ast
+        .type_environment
+        .collection_shape(outer.element_type)
+        .expect("the outer collection contains inner collections");
+    assert_eq!(outer.fixed_capacity, None);
+    assert_eq!(inner.fixed_capacity, None);
     assert_eq!(
-        display_type_with_resolver(
-            decl.type_id,
-            &ast.type_environment,
-            &string_table,
-            &PathInternerBuilder::new().freeze(),
-        ),
-        "{2 I32}"
+        inner.element_type,
+        builtin_type_ids::fixed_scalar(FixedScalar::I32)
     );
 }
 
@@ -898,7 +935,7 @@ fn shorthand_fixed_collection_declaration_infers_element_type() {
 fn fixed_collection_alias_literal_is_accepted() {
     let (ast, _, string_table) = parse_single_file_ast(
         r#"
-    Names as {2 String}
+    Names as [2 String]
     names Names = {"Priya"}
     "#,
     );
@@ -915,13 +952,13 @@ fn fixed_collection_alias_literal_is_accepted() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "{2 String}"
+        "[2 String]"
     );
 }
 
 #[test]
 fn nested_fixed_collection_literal_is_accepted() {
-    let (ast, _, string_table) = parse_single_file_ast("grid {2 {3 I32}} = {{1}, {2}}\n");
+    let (ast, _, string_table) = parse_single_file_ast("grid [2 [3 I32]] = {{1}, {2}}\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(decl) = &body[0].kind else {
@@ -935,7 +972,7 @@ fn nested_fixed_collection_literal_is_accepted() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "{2 {3 I32}}"
+        "[2 [3 I32]]"
     );
 }
 
@@ -943,11 +980,11 @@ fn nested_fixed_collection_literal_is_accepted() {
 fn immutable_fixed_collection_from_function_call_is_allowed() {
     let (ast, _, string_table) = parse_single_file_ast(
         r#"
-    make || -> {2 I32}:
+    make || -> [2 I32]:
         return {1}
     ;
     
-    items {2 I32} = make()
+    items [2 I32] = make()
     "#,
     );
     let body = start_function_body(&ast);
@@ -963,7 +1000,7 @@ fn immutable_fixed_collection_from_function_call_is_allowed() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "{2 I32}"
+        "[2 I32]"
     );
 }
 
@@ -975,7 +1012,7 @@ fn generic_identity_preserves_fixed_collection_shape() {
         return value
     ;
     
-    items {2 I32} = {1}
+    items [2 I32] = {1}
     same = identity(items)
     "#,
     );
@@ -992,7 +1029,7 @@ fn generic_identity_preserves_fixed_collection_shape() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "{2 I32}"
+        "[2 I32]"
     );
 }
 
@@ -1001,7 +1038,7 @@ fn fixed_collection_struct_field_default_allows_empty_literal() {
     parse_single_file_ast(
         r#"
 Buffer = |
-    items {2 I32} = {},
+    items [2 I32] = {},
 |
 
 buffer ~= Buffer()
@@ -1011,7 +1048,7 @@ buffer ~= Buffer()
 
 #[test]
 fn mutable_empty_fixed_collection_is_allowed() {
-    let (ast, _, string_table) = parse_single_file_ast("items ~{2 I32} = {}\n");
+    let (ast, _, string_table) = parse_single_file_ast("items ~[2 I32] = {}\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(decl) = &body[0].kind else {
@@ -1025,13 +1062,13 @@ fn mutable_empty_fixed_collection_is_allowed() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "{2 I32}"
+        "[2 I32]"
     );
 }
 
 #[test]
 fn normal_collection_declaration() {
-    let (ast, _, string_table) = parse_single_file_ast("items {I32} = {1, 2}\n");
+    let (ast, _, string_table) = parse_single_file_ast("items [I32] = {1, 2}\n");
     let body = start_function_body(&ast);
     let NodeKind::VariableDeclaration(decl) = &body[0].kind else {
         panic!("expected declaration");
@@ -1043,7 +1080,7 @@ fn normal_collection_declaration() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "{I32}"
+        "[I32]"
     );
 }
 
@@ -1051,8 +1088,8 @@ fn normal_collection_declaration() {
 fn fixed_and_growable_assignment_mismatch_is_rejected() {
     let failure = parse_single_file_ast_diagnostic(
         r#"
-growable {I32} = {1}
-items {2 I32} = growable
+growable [I32] = {1}
+items [2 I32] = growable
 "#,
     );
     assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
@@ -1062,8 +1099,8 @@ items {2 I32} = growable
 fn exact_fixed_capacity_mismatch_is_rejected() {
     let failure = parse_single_file_ast_diagnostic(
         r#"
-three {3 I32} = {1}
-items {2 I32} = three
+three [3 I32] = {1}
+items [2 I32] = three
 "#,
     );
     assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);

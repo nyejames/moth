@@ -1,6 +1,6 @@
-Bucket = |scores {String = {I32}}|
+Bucket = |scores [String = [I32]]|
 
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 

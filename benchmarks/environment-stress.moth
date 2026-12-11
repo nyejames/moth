@@ -12,7 +12,7 @@ CssClass as String
 EpochMs as I32
 
 -- Collection / option aliases
-ClassList as {CssClass}
+ClassList as [CssClass]
 MaybePx as Px?
 MaybeColor as HexColor?
 
@@ -92,7 +92,7 @@ Spacing ::
 
 Paint ::
     Solid | color HexColor |,
-    Gradient | stops {ColorStop} |,
+    Gradient | stops [ColorStop] |,
     Image | url String, repeat Bool |,
 ;
 

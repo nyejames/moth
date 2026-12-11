@@ -245,7 +245,7 @@ pub(crate) fn invalid_collection_type_message(reason: InvalidCollectionTypeReaso
             "Fixed collection capacity must be greater than zero."
         }
         InvalidCollectionTypeReason::ShorthandCapacityNotAllowed => {
-            "Capacity-only shorthand is not allowed in type signatures, aliases, fields, or return types."
+            "A fixed collection type requires both a capacity and an element type."
         }
         InvalidCollectionTypeReason::ZeroCapacity => {
             "Fixed collection capacity must be greater than zero."
@@ -260,12 +260,6 @@ pub(crate) fn invalid_collection_type_message(reason: InvalidCollectionTypeReaso
         }
         InvalidCollectionTypeReason::EmptyImmutableFixedCollection => {
             "Immutable binding initialized with an empty fixed collection literal is not allowed."
-        }
-        InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous => {
-            "Capacity-only shorthand requires a non-empty collection literal so the element type can be inferred."
-        }
-        InvalidCollectionTypeReason::ShorthandNonLiteralRhs => {
-            "Capacity-only shorthand requires a collection literal initializer."
         }
     }
 }

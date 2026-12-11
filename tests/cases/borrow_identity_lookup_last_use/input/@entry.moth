@@ -1,8 +1,8 @@
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 
-Bucket = |scores {String = {I32}}|
+Bucket = |scores [String = [I32]]|
 
 bucket ~= Bucket({"k" = {1, 2}})
 score = bucket.scores.get("k")!

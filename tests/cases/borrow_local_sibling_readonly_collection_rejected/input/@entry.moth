@@ -1,4 +1,4 @@
-Leaf = |items {I32}|
+Leaf = |items [I32]|
 Pair = |left Leaf, right Leaf|
 frozen = {7}
 x ~= Leaf({1})

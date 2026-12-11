@@ -1,7 +1,7 @@
 -- The implicit `some` for an option parameter does not delay the read.
-Holder = |items {I32}|
+Holder = |items [I32]|
 
-inspect |items {I32}, count I32| -> I32:
+inspect |items [I32], count I32| -> I32:
     return items.length() * 10 + count
 ;
 
@@ -10,7 +10,7 @@ replace |holder ~Holder| -> I32:
     return 0
 ;
 
-inspect_optional |items {I32}?, count I32| -> I32:
+inspect_optional |items [I32]?, count I32| -> I32:
     if items is |found|:
         return found.length() * 10 + count
     ;

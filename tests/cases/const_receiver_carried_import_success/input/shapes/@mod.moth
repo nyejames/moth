@@ -33,7 +33,7 @@ status #|| -> Status:
     return Status::Waiting
 ;
 
-shared #|this Parcel| -> {I32}, {I32}:
+shared #|this Parcel| -> [I32], [I32]:
     values ~= {this.size}
     return values, values
 ;

@@ -1,4 +1,4 @@
-identity |row {I32}| -> {I32}:
+identity |row [I32]| -> [I32]:
     return row
 ;
 

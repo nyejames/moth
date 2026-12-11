@@ -187,7 +187,7 @@ fn trait_requirement_rejects_mutable_this_after_receiver() {
 #[test]
 fn trait_requirement_rejects_composed_this_type_forms() {
     let result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |This, values {This}|\n;\n",
+        "BAD must:\n    wrong |This, values [This]|\n;\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );

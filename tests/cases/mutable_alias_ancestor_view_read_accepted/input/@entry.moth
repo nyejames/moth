@@ -2,7 +2,7 @@
 -- from it. Reading either view while the child is live is not a foreign access; the later
 -- mutation goes through the child.
 
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 

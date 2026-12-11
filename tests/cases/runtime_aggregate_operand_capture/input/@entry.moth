@@ -1,7 +1,7 @@
-Holder = |count I32, items {I32}|
-Captured = |before Bool, snapshot {I32}, after Bool|
-Choice :: Captured |before Bool, snapshot {I32}, after Bool|, Empty;
-Retained = |items {I32}, token I32, peer {I32}|
+Holder = |count I32, items [I32]|
+Captured = |before Bool, snapshot [I32], after Bool|
+Choice :: Captured |before Bool, snapshot [I32], after Bool|, Empty;
+Retained = |items [I32], token I32, peer [I32]|
 
 replace |holder ~Holder| -> Bool:
     ~holder = Holder(3, {4, 5, 6})
@@ -22,7 +22,7 @@ probe || -> String, Error!:
     c ~= Holder(2, {1, 2})
     choice = Choice::Captured(c.count is 2, copy c.items, replace(~c))
     l ~= Holder(2, {1, 2})
-    list {{Bool}} = {{l.count is 2}, {not replace(~l)}}
+    list [[Bool]] = {{l.count is 2}, {not replace(~l)}}
     first_row = list.get(0)!
     second_row = list.get(1)!
     first = first_row.get(0)!

@@ -1034,23 +1034,16 @@ pub(crate) fn reject_numeric_dependency_in_multi_bind(
 enum BindingDeclarationAttempt {
     /// The authored target is a marked or annotated binding declaration.
     Declaration,
-    /// A binding marker began the target and its own grammar rejected it.
+    /// An unambiguous declaration target was rejected by its own grammar.
     Invalid(DiagnosticDraft),
     /// The tokens do not begin a binding declaration.
     Expression,
 }
 
-/// Classify the tokens after a symbol name as a binding declaration attempt.
-///
-/// WHAT: speculatively parses the canonical binding target at the position after the name when
-///       the next token can start one.
-/// WHY: a visible name followed by any current declaration shape is a redeclaration, so dispatch
-///      must reuse the binding-target grammar rather than enumerate type-token spellings. Ordinary
-///      call statements such as `name(...)` must not pay for a speculative parse that would build
-///      and discard a type diagnostic.
-///      Bare `name = value` stays with the write path because its target has no marker or
-///      annotation, while a target that begins with `~` or `#` is unambiguously a declaration
-///      attempt even when its spacing is wrong: a new name reports the same marker error.
+/// Reuse binding-target syntax to distinguish a redeclaration from an expression
+/// after a visible name. Bare `name = value` still belongs to the write path.
+/// An explicit marker commits to declaration syntax even if malformed; a bracket
+/// can also open a template, so an assignment must confirm the declaration.
 fn binding_declaration_attempt(
     token_stream: &AstCursor,
     name: StringId,
@@ -1073,8 +1066,20 @@ fn binding_declaration_attempt(
         &mut span_builder,
     ) {
         Ok(target) if target.declares_explicitly() => BindingDeclarationAttempt::Declaration,
-        Err(HeaderParseFailure::Diagnostic(diagnostic)) if starts_with_marker => {
-            BindingDeclarationAttempt::Invalid(diagnostic)
+        Err(HeaderParseFailure::Diagnostic(diagnostic)) => {
+            let confirms_bracket_declaration = next_tag == Some(TokenTag::TEMPLATE_HEAD)
+                && match declaration_cursor.current_tag() {
+                    TokenTag::ASSIGN => true,
+                    TokenTag::QUESTION_MARK => declaration_cursor
+                        .token_ref_at_offset(1)
+                        .is_some_and(|token| token.tag() == TokenTag::ASSIGN),
+                    _ => false,
+                };
+            if starts_with_marker || confirms_bracket_declaration {
+                BindingDeclarationAttempt::Invalid(diagnostic)
+            } else {
+                BindingDeclarationAttempt::Expression
+            }
         }
         _ => BindingDeclarationAttempt::Expression,
     }
@@ -1450,10 +1455,7 @@ pub(crate) fn parse_symbol_statement(
                 return Ok(());
             }
 
-            // A declaration shape after an existing name is a redeclaration. The authored shape
-            // decides, so nominal, alias, generic, qualified and collection annotations and both
-            // postfix markers all reach the ordinary duplicate rule. A marked target whose own
-            // grammar rejects it keeps that more specific diagnostic.
+            // A visible name cannot be redeclared, but a confirmed target keeps its own error.
             _ => match binding_declaration_attempt(token_stream, symbol_id, string_table) {
                 BindingDeclarationAttempt::Declaration => {
                     return Err(context
@@ -1497,17 +1499,9 @@ pub(crate) fn parse_symbol_statement(
 
     // Declaration shapes must reach the binding owner, which diagnoses a collision at the name
     // token. Other host uses keep call parsing, including its malformed-call diagnostics.
-    let starts_declaration = token_stream.peek_next_tag().is_some_and(|tag| {
-        tag.is_builtin_scalar_type_name()
-            || matches!(
-                tag,
-                TokenTag::ASSIGN
-                    | TokenTag::MUTABLE
-                    | TokenTag::HASH
-                    | TokenTag::SYMBOL
-                    | TokenTag::OPEN_CURLY
-            )
-    });
+    let starts_declaration = token_stream
+        .peek_next_tag()
+        .is_some_and(binding_target_can_start);
     if !starts_declaration
         && context
             .lookup_visible_external_function(symbol_id)

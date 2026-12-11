@@ -1578,10 +1578,10 @@ fn i7_scalar_result_pair_and_terminal_keep_one_provenance() {
         guard::{Predicate, Role},
     };
     let mut fixture = PreparedHirFixture::new(
-        r#"provider |dst ~Bool, a Bool, b Bool, left_loan {Bool}, right_loan {Bool}|:
+        r#"provider |dst ~Bool, a Bool, b Bool, left_loan [Bool], right_loan [Bool]|:
     ~dst = a
 ;
-relay |dst ~Bool, a Bool, b Bool, left_loan {Bool}, right_loan {Bool}| -> Bool, Bool:
+relay |dst ~Bool, a Bool, b Bool, left_loan [Bool], right_loan [Bool]| -> Bool, Bool:
     provider(~dst, a, b, left_loan, right_loan)
     return dst, dst
 ;
@@ -1712,14 +1712,14 @@ fn i7_scalar_entry_choice_follows_distinct_receiving_cells_and_terminal() {
 
     for independent in [false, true] {
         let mut fixture = PreparedHirFixture::new(
-            r#"seed_choice |dest ~Bool, low Bool, high Bool, low_loan {Bool}, high_loan {Bool}|:
+            r#"seed_choice |dest ~Bool, low Bool, high Bool, low_loan [Bool], high_loan [Bool]|:
     ~dest = low
 ;
-transport |dest ~Bool, first Bool, second Bool, extra {Bool}| -> Bool, Bool:
+transport |dest ~Bool, first Bool, second Bool, extra [Bool]| -> Bool, Bool:
     ~dest = first
     return first, second
 ;
-relay |dest ~Bool, low Bool, high Bool, low_loan {Bool}, high_loan {Bool}, extra {Bool}| -> Bool, Bool:
+relay |dest ~Bool, low Bool, high Bool, low_loan [Bool], high_loan [Bool], extra [Bool]| -> Bool, Bool:
     first_source ~= false
     second_source ~= false
     seed_choice(~first_source, low, high, low_loan, high_loan)
@@ -1903,7 +1903,7 @@ fn i7_opaque_result_routes_keep_their_nested_sources_through_a_relay() {
             "second.item",
         ),
         (
-            "|items {String}|",
+            "|items [String]|",
             "Pack({left})",
             "Pack({right})",
             "first.items.get(0) catch then \"fallback\"",
@@ -1911,7 +1911,7 @@ fn i7_opaque_result_routes_keep_their_nested_sources_through_a_relay() {
         ),
     ] {
         let parameters =
-            "left String, right String, reserved String, left_loan {Bool}, right_loan {Bool}";
+            "left String, right String, reserved String, left_loan [Bool], right_loan [Bool]";
         let arguments = "left, right, reserved, left_loan, right_loan";
         let mut fixture = PreparedHirFixture::new(&format!(
             r#"Pack = {pack}
@@ -2727,13 +2727,13 @@ fn stabilized(source: &str) -> (PreparedHirFixture, BorrowCheckReport) {
 #[test]
 fn validation_role_selection_covers_direct_and_forwarded_retarget() {
     let (direct, direct_report) =
-        stabilized("f |dest ~{I32}|:\n    source ~= {1}\n    ~dest = source\n;\n");
+        stabilized("f |dest ~[I32]|:\n    source ~= {1}\n    ~dest = source\n;\n");
     let direct_roles = roles_of(&direct_report, function(&direct, "f"));
     assert_eq!(direct_roles, [0]);
 
     let (forwarded, forwarded_report) = stabilized(
-        "set |dest ~{I32}, source ~{I32}|:\n    ~dest = source\n;\n\
-         f |dest ~{I32}|:\n    source ~= {1}\n    set(~dest, ~source)\n;\n",
+        "set |dest ~[I32], source ~[I32]|:\n    ~dest = source\n;\n\
+         f |dest ~[I32]|:\n    source ~= {1}\n    set(~dest, ~source)\n;\n",
     );
     assert_eq!(
         roles_of(&forwarded_report, function(&forwarded, "f")),
@@ -2747,23 +2747,23 @@ fn validation_role_selection_covers_direct_and_forwarded_retarget() {
     );
 
     let (result, report) = stabilized(
-        r#"pick |source ~{I32}| -> {I32}:
+        r#"pick |source ~[I32]| -> [I32]:
     return source
 ;
-both |source {I32}| -> {I32}, I32:
+both |source [I32]| -> [I32], I32:
     return source, 1
 ;
-maybe |source {I32}| -> {I32}, Error!:
+maybe |source [I32]| -> [I32], Error!:
     return source
 ;
-call |dest ~{I32}, source ~{I32}|:
+call |dest ~[I32], source ~[I32]|:
     ~dest = pick(~source)
 ;
-multi |dest ~{I32}|:
+multi |dest ~[I32]|:
     source ~= {1}
     ~dest, n = both(source)
 ;
-recover |dest ~{I32}|:
+recover |dest ~[I32]|:
     source ~= {1}
     ~dest = maybe(source) catch then source
 ;
@@ -2821,7 +2821,7 @@ recover |dest ~{I32}|:
 fn field_updates_with_and_without_a_loop_have_no_role_demand() {
     for source in [
         "Leaf = |item I32|\nf |metric ~Leaf|:\n    ~metric.item = metric.item + 1\n;\n",
-        "Box = |items {I32}|\nf |metric ~Box|:\n    ~metric.items = {1}\n;\n",
+        "Box = |items [I32]|\nf |metric ~Box|:\n    ~metric.items = {1}\n;\n",
         "Leaf = |item I32|\nf |metric ~Leaf, limit I32|:\n\
              loop metric.item < limit:\n        ~metric.item = metric.item + 1\n    ;\n;\n",
     ] {
@@ -2836,7 +2836,7 @@ fn field_updates_with_and_without_a_loop_have_no_role_demand() {
 #[test]
 fn validation_rejects_missing_or_stale_role_index() {
     let mut fixture =
-        PreparedHirFixture::new("f |dest ~{I32}|:\n    source ~= {1}\n    ~dest = source\n;\n");
+        PreparedHirFixture::new("f |dest ~[I32]|:\n    source ~= {1}\n    ~dest = source\n;\n");
     // Keep a leading unowned block until after indexing so compaction moves the body.
     let mut unused = fixture.hir.blocks[0].clone();
     unused.id = BlockId(fixture.hir.blocks.len() as u32);
@@ -3583,10 +3583,10 @@ marker || -> I32:
 gate |actual Leaf, expected Leaf, stamp I32|:
     return
 ;
-borrow_view |value Loan, receiver {{Bool}}| -> Loan:
+borrow_view |value Loan, receiver [Bool]| -> Loan:
     return value
 ;
-relay |root ~Root, replacement Leaf, value Loan, receiver {{Bool}}| -> View:
+relay |root ~Root, replacement Leaf, value Loan, receiver [Bool]| -> View:
     ~root.left.item = replacement
     gate(root.right.item, replacement, {stamp})
     selected = borrow_view(value, receiver)

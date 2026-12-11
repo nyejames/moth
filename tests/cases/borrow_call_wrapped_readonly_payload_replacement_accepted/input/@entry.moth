@@ -1,5 +1,5 @@
-Box = |items {I32}|
-wrap |items {I32}| -> Box:
+Box = |items [I32]|
+wrap |items [I32]| -> Box:
     return Box(items)
 ;
 f |right ~Box|:

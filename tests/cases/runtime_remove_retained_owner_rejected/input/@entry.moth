@@ -1,4 +1,4 @@
-Owner = |items {I32}|
+Owner = |items [I32]|
 
 runtime_detached || -> I32:
     child ~= {1}

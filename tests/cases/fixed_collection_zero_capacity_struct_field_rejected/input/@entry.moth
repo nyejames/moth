@@ -1,5 +1,5 @@
 Buffer = |
-    items {0 I32},
+    items [0 I32],
 |
 
 render || -> String:

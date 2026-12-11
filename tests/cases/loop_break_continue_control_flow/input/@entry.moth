@@ -139,7 +139,7 @@ loop early_continue_count < 3:
 ;
 
 -- A mutable collection stays usable after a break leaves the value-if branch.
-borrow_items ~{I32} = {}
+borrow_items ~[I32] = {}
 borrow_i ~= 0
 loop borrow_i < 5:
     ~borrow_i = borrow_i + 1

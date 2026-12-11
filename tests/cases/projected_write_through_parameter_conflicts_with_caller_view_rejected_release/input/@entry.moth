@@ -1,7 +1,7 @@
 -- The call mutates `p.first` through a projected alias inside the callee, so a shared view of
 -- that field held by the caller may not remain in use across the call.
 
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 
 identity |value Pair| -> Pair:
     return value

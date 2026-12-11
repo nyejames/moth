@@ -1,5 +1,5 @@
 Ledger = |
-    entries {I64} = {},
+    entries [I64] = {},
     marker I64 = 0,
 |
 amount I64 = 9007199254740993

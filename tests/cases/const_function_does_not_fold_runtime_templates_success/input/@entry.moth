@@ -6,7 +6,7 @@ helper #|| -> I32:
     return 1
 ;
 
-render |items {I32}| -> String:
+render |items [I32]| -> String:
     return [: [loop items |item|:[item];] ]
 ;
 

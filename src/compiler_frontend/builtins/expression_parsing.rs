@@ -56,7 +56,7 @@ pub(crate) fn parse_curly_literal_expression(
                     map_type_id: Some(*type_id),
                 })
             } else if let Some(shape) = type_environment.collection_shape(*type_id) {
-                ExpectedCurlyLiteralContext::Collection(ExpectedCollectionContext::Explicit {
+                ExpectedCurlyLiteralContext::Collection(ExpectedCollectionContext {
                     collection_type_id: *type_id,
                     element_type_id: shape.element_type,
                     fixed_capacity: shape.fixed_capacity,

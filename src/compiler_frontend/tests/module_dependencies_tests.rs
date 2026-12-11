@@ -249,7 +249,7 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
         what: "a loop binding must not create a dependency edge",
         source: concat!(
             "imports #I32 = reader({1})\n",
-            "reader #|values {I32}| -> I32:\n",
+            "reader #|values [I32]| -> I32:\n",
             "    loop values |imports|:\n",
             "        return imports\n",
             "    ;\n",
@@ -694,7 +694,7 @@ fn capacity_reference_in_collection_type_orders_constant_before_user() {
         &[
             (
                 "src/a.moth",
-                "@b capacity\nmake |items ~{capacity I32}| -> I32:\n    return 1\n;\n",
+                "@b capacity\nmake |items ~[capacity I32]| -> I32:\n    return 1\n;\n",
             ),
             ("src/b.moth", "capacity #I32 = 64\n"),
         ],
@@ -750,7 +750,7 @@ fn capacity_reference_same_file_forward_reference_is_rejected() {
         .expect("test path should be UTF-8");
     let mut span_builder = ExtendedSpanBuilder::new();
     let lexed = tokenize(
-        "make |items ~{capacity I32}| -> I32:\n    return 1\n;\ncapacity #I32 = 64\n",
+        "make |items ~[capacity I32]| -> I32:\n    return 1\n;\ncapacity #I32 = 64\n",
         interned_path,
         TokenizerEntryMode::SourceFile,
         &style_directives,
@@ -826,7 +826,7 @@ fn capacity_reference_in_function_signature_creates_dependency_edge() {
         &[
             (
                 "src/a.moth",
-                "@b size\nmake |items ~{size I32}| -> I32:\n    return 1\n;\n",
+                "@b size\nmake |items ~[size I32]| -> I32:\n    return 1\n;\n",
             ),
             ("src/b.moth", "size #I32 = 8\n"),
         ],
@@ -859,7 +859,7 @@ fn capacity_reference_in_function_signature_creates_dependency_edge() {
 fn capacity_reference_in_type_alias_creates_dependency_edge() {
     let (headers, mut string_table, mut path_fork) = parse_module_headers(
         &[
-            ("src/a.moth", "@b limit\nItems as {limit I32}\n"),
+            ("src/a.moth", "@b limit\nItems as [limit I32]\n"),
             ("src/b.moth", "limit #I32 = 16\n"),
         ],
         "src/a.moth",
@@ -895,13 +895,13 @@ fn capacity_references_across_header_type_surfaces_create_dependency_edges() {
                 "src/a.moth",
                 "@b limit\n\
                  Buffer = |\n\
-                     items {limit I32},\n\
+                     items [limit I32],\n\
                  |\n\
                  Status :: Pending |\n\
-                     items {limit I32},\n\
+                     items [limit I32],\n\
                  |\n\
                  ;\n\
-                 make|| -> {limit I32}:\n\
+                 make|| -> [limit I32]:\n\
                      return {}\n\
                  ;\n",
             ),
@@ -941,8 +941,8 @@ fn binds_each_supported_type_capacity_occurrence_before_edge_deduplication() {
              cols #I32 = 3\n\
              Row = |value I32|\n\
              Wrapper type T = |value T|\n\
-             Grid as {rows {cols Row}}\n\
-             Panel = |first Wrapper of {rows Row}, field Grid, resized {cols Row}, repeated {rows Row}, again {cols Row}|\n",
+             Grid as [rows [cols Row]]\n\
+             Panel = |first Wrapper of [rows Row], field Grid, resized [cols Row], repeated [rows Row], again [cols Row]|\n",
         )],
         "src/app.moth",
     );
@@ -1146,7 +1146,7 @@ fn qualified_alias_transitively_waits_for_fixed_capacity_constant() {
             ("src/app.moth", "@limits as limits\nNames as limits.Fixed\n"),
             (
                 "src/limits.moth",
-                "limit #I32 = 2\nFixed as {limit String}\n",
+                "limit #I32 = 2\nFixed as [limit String]\n",
             ),
         ],
         "src/app.moth",

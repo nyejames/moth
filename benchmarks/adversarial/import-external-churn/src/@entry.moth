@@ -16,12 +16,12 @@
 page_title #= [: [project_name] v[version]]
 [$in title:[page_title]]
 
-items ~{String} = {}
+items ~[String] = {}
 loop 0 to base_count |i|:
     ~items.push([: item-[i]])
 ;
 
-metrics ~{Metric} = {}
+metrics ~[Metric] = {}
 loop 0 to scaled_count() |i|:
     phase = (i / 1) * pi_value()
     ~metrics.push(build_metric([: metric-[i]], phase))
@@ -39,7 +39,7 @@ sqrt_value = sqrt(25.0)
 label_len = label_length(project_name)
 name_len = length(project_name)
 
-render_items |items {String}| -> String:
+render_items |items [String]| -> String:
     output ~= [: <ul>]
     loop items |item|:
         if has_marker(item):
@@ -53,7 +53,7 @@ render_items |items {String}| -> String:
     return output
 ;
 
-render_metrics |metrics {Metric}| -> String:
+render_metrics |metrics [Metric]| -> String:
     output ~= [: <div class="metrics">]
     loop metrics |metric|:
         status = status_for(metric.value)

@@ -1,5 +1,5 @@
 map_probe || -> I32:
-    receiver ~{String = I32} = {"k" = 7}
+    receiver ~[String = I32] = {"k" = 7}
     value = receiver.get("k") catch:
         return 0
     ;

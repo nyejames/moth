@@ -1,6 +1,6 @@
-Link = |items {I32}|
+Link = |items [I32]|
 
-store_items |items {I32}| -> Link:
+store_items |items [I32]| -> Link:
     holder ~= Link({0})
     ~holder.items = items
     return holder

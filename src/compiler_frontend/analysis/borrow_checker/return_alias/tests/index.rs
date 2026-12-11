@@ -242,7 +242,7 @@ relay |fail Bool| -> I32:
 fn reaching_writer_keeps_map_members_and_intrinsic_results_on_their_own_edges() {
     let fixture = ResultFixture::new(
         r#"
-relay |scores {String = I32}| -> I32:
+relay |scores [String = I32]| -> I32:
     present = scores.contains("key")
     if present:
         return scores.get("key") catch then 0
@@ -690,10 +690,10 @@ fn sparse_canonical_schema_survives_block_renumbering() {
 fn generated_delivery_factoring_does_not_change_the_declared_caller_schema() {
     let mut fixture = ResultFixture::new(
         r#"
-LeftHolder = |items {I32}|
-RightHolder = |items {Bool}|
+LeftHolder = |items [I32]|
+RightHolder = |items [Bool]|
 
-independent |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs {I32}, ys {Bool}| -> {I32}, {Bool}:
+independent |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys [Bool]| -> [I32], [Bool]:
     if a:
         ~left.items = xs
     ;
@@ -703,7 +703,7 @@ independent |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs {I32}, ys 
     return left.items, right.items
 ;
 
-coupled |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs {I32}, ys {Bool}| -> {I32}, {Bool}:
+coupled |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys [Bool]| -> [I32], [Bool]:
     if a:
         ~left.items = xs
         ~right.items = ys
@@ -711,7 +711,7 @@ coupled |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs {I32}, ys {Boo
     return left.items, right.items
 ;
 
-caller |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs {I32}, ys {Bool}| -> {I32}, {Bool}:
+caller |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys [Bool]| -> [I32], [Bool]:
     return independent(~left, ~right, a, b, xs, ys)
 ;
 "#,
@@ -803,8 +803,8 @@ caller |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs {I32}, ys {Bool
 #[test]
 fn sparse_supports_do_not_assume_an_ordinary_call_reconverges() {
     let source = r#"
-LeftHolder = |items {I32}|
-RightHolder = |items {I32}|
+LeftHolder = |items [I32]|
+RightHolder = |items [I32]|
 
 pending || -> I32:
     return pending()
@@ -1493,7 +1493,7 @@ fn imported_and_native_appends_compose() {
     let relay = lower_imported_relay(
         r#"
 $export
-append |rows ~{{I32}}, child {I32}|:
+append |rows ~[[I32]], child [I32]|:
     ~rows.push(child)
 ;
 "#,
@@ -1501,17 +1501,17 @@ append |rows ~{{I32}}, child {I32}|:
         r#"
 @donor append
 
-both_dispatched |rows ~{{I32}}, first {I32}, second {I32}|:
+both_dispatched |rows ~[[I32]], first [I32], second [I32]|:
     append(~rows, first)
     append(~rows, second)
 ;
 
-native_first |rows ~{{I32}}, first {I32}, second {I32}|:
+native_first |rows ~[[I32]], first [I32], second [I32]|:
     ~rows.push(first)
     append(~rows, second)
 ;
 
-native_last |rows ~{{I32}}, first {I32}, second {I32}|:
+native_last |rows ~[[I32]], first [I32], second [I32]|:
     append(~rows, first)
     ~rows.push(second)
 ;
@@ -1557,7 +1557,7 @@ fn imported_routed_results_preserve_custody_and_bottom_error() {
     let relay = lower_imported_relay(
         r#"
 $export
-Pack = |item String, items {String}|
+Pack = |item String, items [String]|
 $export
 provide |branch Bool, dst ~I32, left String, right String, spare String| -> Pack, Pack, String, I32!:
     ~dst = 17
@@ -1578,7 +1578,7 @@ relay |branch Bool, prefix ~Bool, dst ~I32, spare String, right String, left Str
     return a, b, c
 ;
 
-projected |branch Bool, dst ~I32, spare String, right String, left String| -> String, {String}, String, I32!:
+projected |branch Bool, dst ~I32, spare String, right String, left String| -> String, [String], String, I32!:
     a, b, c = provide(branch, ~dst, left, right, spare) catch:
         return! 1
     ;
@@ -2315,7 +2315,7 @@ Holder = |field String|
             "Holder, effect",
             CallField::Field(0),
         ),
-        ("{String}", "", "effect", CallField::Elem),
+        ("[String]", "", "effect", CallField::Elem),
     ] {
         let clause_at = |port| {
             let receiver = ObjectRef::Entry(port);

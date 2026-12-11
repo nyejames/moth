@@ -2,7 +2,7 @@
 -- referent. Pushing through the alias then mutates storage that an earlier shared alias still
 -- reads, so the push must stay rejected.
 
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 

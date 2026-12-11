@@ -2,7 +2,7 @@
 -- pre-header with an error branch and continues in a success block, so the loop entry edge is
 -- not allowed to start from the block that was current before the head was lowered.
 
-load_items || -> {I32}, Error!:
+load_items || -> [I32], Error!:
     return {2, 4, 6}
 ;
 

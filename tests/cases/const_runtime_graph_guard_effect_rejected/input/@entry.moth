@@ -1,4 +1,4 @@
-Duo = |first {I32}, second {I32}|
+Duo = |first [I32], second [I32]|
 make #|| -> Duo:
     child ~= {1}
     return Duo(child, child)

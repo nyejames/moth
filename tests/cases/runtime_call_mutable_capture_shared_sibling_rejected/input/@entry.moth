@@ -1,4 +1,4 @@
-Pair = |left {I32}, right {I32}|
+Pair = |left [I32], right [I32]|
 
 next || -> I32:
     return 7

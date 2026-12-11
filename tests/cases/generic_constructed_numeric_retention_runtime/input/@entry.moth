@@ -16,11 +16,11 @@ Duo type T, U = |floating T, whole U|
 read_u64 |value U64| -> String:
     return cast value
 ;
-read_packet_collection_u64 |value Packet of {U64}| -> String, Error!:
+read_packet_collection_u64 |value Packet of [U64]| -> String, Error!:
     element = value.value.get(0)!
     return cast element
 ;
-read_packet_map_u64 |value Packet of {String = U64}| -> String, Error!:
+read_packet_map_u64 |value Packet of [String = U64]| -> String, Error!:
     element = value.value.get("max")!
     return cast element
 ;

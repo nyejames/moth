@@ -3,7 +3,7 @@ Row = |shown I32, hidden I32|
 render #|| -> String:
     x ~= 1
     held = x
-    values ~{I32} = {1, held, 3}
+    values ~[I32] = {1, held, 3}
     rows ~= {Row(4, held)}
     selected ~Row? = Row(5, held)
     ~x = 2

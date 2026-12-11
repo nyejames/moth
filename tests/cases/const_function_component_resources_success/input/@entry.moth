@@ -3,7 +3,7 @@
 
 Card = |
     body String,
-    styles {String},
+    styles [String],
 |
 
 make #|title String| -> Card:
@@ -13,7 +13,7 @@ make #|title String| -> Card:
     )
 ;
 
-list_styles #|styles {String}| -> String:
+list_styles #|styles [String]| -> String:
     return [: [loop styles |style|:[style];] ]
 ;
 

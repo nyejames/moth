@@ -12,8 +12,8 @@ identity_copy type T |value T| -> T:
     return stored
 ;
 
-empty_values type T || -> {T}:
-    values {T} = {}
+empty_values type T || -> [T]:
+    values [T] = {}
     return values
 ;
 
@@ -28,7 +28,7 @@ choose type T |value T| -> Maybe of T:
 ;
 
 value I32 = identity_copy(41)
-values {I32} = empty_values()
+values [I32] = empty_values()
 box Box of String = wrap("leaf")
 choice Maybe of I32 = choose(value)
 

@@ -1,7 +1,7 @@
-Box = |items {I32}|
+Box = |items [I32]|
 
-pair #|| -> Box, {I32}:
-    child {I32} = {1}
+pair #|| -> Box, [I32]:
+    child [I32] = {1}
     return Box(child), child
 ;
 
@@ -10,11 +10,11 @@ identity |value Box| -> Box:
 ;
 
 probe |flag Bool| -> String:
-    box Box, items ~{I32} = if flag:
-        inner_box Box, inner_items ~{I32} = pair()
+    box Box, items ~[I32] = if flag:
+        inner_box Box, inner_items ~[I32] = pair()
         then inner_box, inner_items
     else
-        inner_box Box, inner_items ~{I32} = pair()
+        inner_box Box, inner_items ~[I32] = pair()
         then inner_box, inner_items
     ;
     forwarded = identity(box)

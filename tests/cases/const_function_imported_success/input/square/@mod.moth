@@ -35,7 +35,7 @@ packed #|value I32| -> I32:
 ;
 
 $export
-shared_values #|| -> {I32}, {I32}:
+shared_values #|| -> [I32], [I32]:
     values ~= {1}
     return values, values
 ;

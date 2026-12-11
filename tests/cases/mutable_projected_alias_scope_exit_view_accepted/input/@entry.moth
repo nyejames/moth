@@ -2,7 +2,7 @@
 -- after the block-local binding leaves scope because the value is still reachable through the
 -- surviving holder and alias.
 
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 
 identity |value Pair| -> Pair:
     return value

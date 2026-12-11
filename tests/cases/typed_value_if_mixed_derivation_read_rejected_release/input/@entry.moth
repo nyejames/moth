@@ -1,11 +1,11 @@
 -- Only one branch derives the joined value through the exclusive alias. Derivation is a must
 -- fact, so the other branch loses the exemption and the read conflicts with the live alias.
 
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 
-show |items {I32}| -> I32:
+show |items [I32]| -> I32:
     return items.length()
 ;
 

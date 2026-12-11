@@ -2,7 +2,7 @@ Wrap type T = |value T|
 wrap type T |value T| -> Wrap of T:
     return Wrap(value)
 ;
-peek |target ~{String = I32}, boxed Wrap of I32| -> I32:
+peek |target ~[String = I32], boxed Wrap of I32| -> I32:
     ~target.clear()
     return boxed.value
 ;

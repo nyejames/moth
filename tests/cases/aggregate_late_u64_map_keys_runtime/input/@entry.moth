@@ -1,7 +1,7 @@
--- Raw U64 map keys and values are materialised by a later {U64 = U64} receiver.
+-- Raw U64 map keys and values are materialised by a later [U64 = U64] receiver.
 -- Max and max-1 stay distinct keys, and the absent lower key remains absent.
 
-read_scores |scores {U64 = U64}| -> String:
+read_scores |scores [U64 = U64]| -> String:
     top = scores.get(18_446_744_073_709_551_615) catch:
         then 0
     ;

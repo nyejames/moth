@@ -84,7 +84,7 @@ probe_shaped || -> String:
 ;
 
 probe_container || -> String:
-    fallback ~{U64} = {0}
+    fallback ~[U64] = {0}
     values ~= fallible_identity({1}) catch then fallback
     ~values.push(4294967305)
     text ~= [:]

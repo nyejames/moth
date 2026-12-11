@@ -1,5 +1,5 @@
 Holder = |
-    items {I32},
+    items [I32],
 |
 
 make_holder |seed I32| -> Holder:

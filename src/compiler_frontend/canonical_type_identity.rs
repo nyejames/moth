@@ -66,8 +66,8 @@ pub(crate) enum CanonicalTypeIdentity {
     /// Public-interface projection never constructs this variant.
     ModulePrivateNominal(ModulePrivateNominalIdentity),
     ExternalOpaque(ExternalOpaqueTypeIdentity),
-    /// Collection identity includes fixed capacity: `None` is growable `{T}`, while `Some(cap)`
-    /// is fixed `{N T}`. Capacity is semantic identity, not an allocation hint.
+    /// Collection identity includes fixed capacity: `None` is growable `[T]`, while `Some(cap)`
+    /// is fixed `[N T]`. Capacity is semantic identity, not an allocation hint.
     Collection {
         element: Box<CanonicalTypeIdentity>,
         fixed_capacity: Option<usize>,

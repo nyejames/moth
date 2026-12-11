@@ -1,8 +1,8 @@
 -- A later operand that propagates failure lowers into its own blocks. The
 -- earlier shared read is still taken before it runs.
-Holder = |items {I32}|
+Holder = |items [I32]|
 
-inspect |items {I32}, count I32| -> I32:
+inspect |items [I32], count I32| -> I32:
     return items.length() * 10 + count
 ;
 

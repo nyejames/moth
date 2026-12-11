@@ -314,12 +314,12 @@ stop(~slot, replace(~other))
 fn whole_activation_checks_anonymous_lookup_values_for_calls_and_invokes() {
     let source = |fallible, propagate, argument| {
         format!(
-            r#"receive |target ~{{String = I32}}, observed I32| -> I32{fallible}:
+            r#"receive |target ~[String = I32], observed I32| -> I32{fallible}:
     ~target.clear()
     return observed
 ;
 probe || -> I32, Error!:
-    scores ~{{String = I32}} = {{"k" = 7}}
+    scores ~[String = I32] = {{"k" = 7}}
     return receive(~scores, {argument}){propagate}
 ;
 ~[:[probe()!]]
@@ -341,7 +341,7 @@ probe || -> I32, Error!:
 fn a_whole_map_set_reserves_before_lookup_and_activates_after_arithmetic() {
     let source = r#"
 probe || -> I32, Error!:
-    scores ~{String = I32} = {"k" = 7}
+    scores ~[String = I32] = {"k" = 7}
     ~scores.set("k", scores.get("k")! + 1)!
     return scores.get("k")!
 ;
@@ -487,8 +487,8 @@ fn authored_error_retains_actual_until_the_handler_finishes_reading_it() {
     let source = |argument| {
         format!(
             "\
-Failure = |items {{I32}}|\n\
-fail |items {{I32}}| -> I32, Failure!:\n\
+Failure = |items [I32]|\n\
+fail |items [I32]| -> I32, Failure!:\n\
     return! Failure({argument})\n\
 ;\n\
 probe || -> I32:\n\

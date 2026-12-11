@@ -1,4 +1,4 @@
-get_map || -> {String = Bool}:
+get_map || -> [String = Bool]:
     return {"Priya" = true}
 ;
 

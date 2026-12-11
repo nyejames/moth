@@ -5,7 +5,7 @@ format #|value String| -> String:
     return [: n=[value] ]
 ;
 
-list #|values {String}| -> String:
+list #|values [String]| -> String:
     return [: [loop values |value|:[format(value)];] ]
 ;
 

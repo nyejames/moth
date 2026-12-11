@@ -38,23 +38,7 @@ pub(crate) type CollectionCapacityResult<T> = Result<T, DiagnosticDraft>;
 ///      `ParsedCollectionCapacity::Literal`, so an out-of-domain literal reports the closest
 ///      existing diagnostic, `CapacityOverflow`, rather than rebuilding an
 ///      `invalid_number_literal` diagnostic from unavailable text.
-pub(crate) fn fold_collection_capacity(
-    capacity: &ParsedCollectionCapacity,
-    scope_context: Option<&ScopeContext>,
-    type_environment: &mut TypeEnvironment,
-    const_values: &ConstValueStore,
-) -> CollectionCapacityResult<usize> {
-    let mut failure_kind = TypeResolutionFailureKind::Other;
-    fold_collection_capacity_with_failure_kind(
-        capacity,
-        scope_context,
-        type_environment,
-        const_values,
-        &mut failure_kind,
-    )
-}
-
-pub(crate) fn fold_collection_capacity_with_failure_kind(
+pub(super) fn fold_collection_capacity(
     capacity: &ParsedCollectionCapacity,
     scope_context: Option<&ScopeContext>,
     type_environment: &mut TypeEnvironment,

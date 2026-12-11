@@ -1,10 +1,10 @@
-Pair = |flags {Bool}|
-Two = |left {String = Pair}, right {String = Pair}|
+Pair = |flags [Bool]|
+Two = |left [String = Pair], right [String = Pair]|
 duplicate |two Two| -> Two:
     return copy two
 ;
 probe || -> String, Error!:
-    shared ~{String = Pair} = {}
+    shared ~[String = Pair] = {}
     two ~= Two(shared, shared)
     copied ~= duplicate(two)
     ~copied.left.clear()

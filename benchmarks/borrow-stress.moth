@@ -45,12 +45,12 @@ counter ~= Counter(0)
 bump_many(~counter, 2)
 counter_summary = render_counter(counter)
 
-buckets ~{Bucket} = {}
+buckets ~[Bucket] = {}
 loop 0 to 12 |i|:
     ~buckets.push(Bucket([: bucket-[i] ], i))
 ;
 
-messages ~{String} = {}
+messages ~[String] = {}
 sample_bucket ~= Bucket("sample", 1)
 sample_message = consume_bucket(~sample_bucket)
 ~messages.push(sample_message)

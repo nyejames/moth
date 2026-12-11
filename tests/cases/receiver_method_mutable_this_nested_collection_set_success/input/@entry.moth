@@ -3,7 +3,7 @@ Bucket = |
 |
 
 Container = |
-    values {I32},
+    values [I32],
 |
 
 set_seven |this ~Bucket| -> Error!:

@@ -615,7 +615,7 @@ fn union_projected_edges_walk(
 /// a nested declared substitution pairs
 /// through its own projection. A concrete shape witnesses the peer edges its pattern names. Any
 /// other mismatch is left for coercion to report.
-/// WHY: `Packet of A` projects onto `Packet of {B}` as `A -> {B}`, so the numeric leaf behind `B`
+/// WHY: `Packet of A` projects onto `Packet of [B]` as `A -> [B]`, so the numeric leaf behind `B`
 /// joins only when the pattern is walked against the edge's existing shape. That walk allocates no
 /// synthetic envelope node per comparison.
 fn union_pattern_shape(

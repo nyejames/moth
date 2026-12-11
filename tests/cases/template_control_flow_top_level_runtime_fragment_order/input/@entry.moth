@@ -7,7 +7,7 @@ show_first = true
     ORDER_RUNTIME_IF
 ]
 
-items {String} = {"A", "B"}
+items [String] = {"A", "B"}
 ~[loop items |item|:
     ORDER_RUNTIME_LOOP_[item]
 ]

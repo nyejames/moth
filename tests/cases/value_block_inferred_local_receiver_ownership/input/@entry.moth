@@ -17,7 +17,7 @@ role_name |role Role| -> String:
     ;
 ;
 
-empty_labels type A || -> {A}:
+empty_labels type A || -> [A]:
     return {}
 ;
 
@@ -104,7 +104,7 @@ nested_summary |count I32| -> Summary:
 typed_context_summary |count I32| -> Summary:
     note String? = if count > 3 then "noted" else none
     label = if note is |text| then text else "plain"
-    labels {String} = if count > 3 then empty_labels() else {"seeded"}
+    labels [String] = if count > 3 then empty_labels() else {"seeded"}
     return Summary(label, Role::Scout, labels.length())
 ;
 

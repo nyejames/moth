@@ -1,7 +1,7 @@
 -- A whole-expression catch protects the retained get while later members use
 -- its known collection shape. A later exact receiver selects the nested leaves.
 
-receive_rows |rows {{U64}}| -> String, Error!:
+receive_rows |rows [[U64]]| -> String, Error!:
     first_row = rows.get(0)!
     first = first_row.get(0)!
     return cast first

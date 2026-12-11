@@ -74,7 +74,7 @@ fn both_alias_presentations_reject_a_read_that_the_slot_accepts() {
 #[test]
 fn inspecting_an_optional_call_result_does_not_read_its_retained_payload() {
     for source in [
-        r#"Link = |items {I32}|
+        r#"Link = |items [I32]|
 id |holder ~Link| -> Link?:
     return holder
 ;
@@ -228,8 +228,8 @@ fn factored_roles_match_small_exhaustive_oracle() {
     ];
     for (name, body, expected) in bodies {
         let fixture = PreparedHirFixture::new(&format!(
-            "put |dest ~{{I32}}, value ~{{I32}}|:\n    ~dest = value\n;\n\
-             target |a ~{{I32}}, b ~{{I32}}|:\n    left ~= {{1}}\n    right ~= {{2}}\n    root ~= {{3}}\n    source ~= root\n    {body}\n;\n"
+            "put |dest ~[I32], value ~[I32]|:\n    ~dest = value\n;\n\
+             target |a ~[I32], b ~[I32]|:\n    left ~= {{1}}\n    right ~= {{2}}\n    root ~= {{3}}\n    source ~= root\n    {body}\n;\n"
         ));
         let checker = checker(&fixture);
         let function = fixture
@@ -246,10 +246,10 @@ fn factored_roles_match_small_exhaustive_oracle() {
     let entry = directory.path().join("@entry.moth");
     fs::write(
         &entry,
-        r#"put |dest ~{I32}, value ~{I32}|:
+        r#"put |dest ~[I32], value ~[I32]|:
     ~dest = value
 ;
-target type T |a ~{I32}, b ~{I32}| -> {T}:
+target type T |a ~[I32], b ~[I32]| -> [T]:
     left ~= {1}
     right ~= {2}
     put(~a, ~left)
@@ -258,7 +258,7 @@ target type T |a ~{I32}, b ~{I32}| -> {T}:
 ;
 a ~= {3}
 b ~= {4}
-result {I32} = target(~a, ~b)
+result [I32] = target(~a, ~b)
 io.line([:[result.length()]])
 "#,
     )
@@ -405,7 +405,7 @@ fn assert_factored_roles_match_oracle(
 #[test]
 fn two_disjoint_retargets_use_four_extra_runs_without_publishing_anchors() {
     let fixture = PreparedHirFixture::new(
-        "target |a ~{I32}, b ~{I32}|:\n    left ~= {1}\n    right ~= {2}\n    ~a = left\n    ~b = right\n;\n",
+        "target |a ~[I32], b ~[I32]|:\n    left ~= {1}\n    right ~= {2}\n    ~a = left\n    ~b = right\n;\n",
     );
     let mut checker = checker(&fixture);
     let indices = checker.build_public_call_summaries().unwrap();

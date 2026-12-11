@@ -2,10 +2,10 @@
 -- must not consume the handler's return value as an argument or write its target.
 
 Row = |
-    cells {I32},
+    cells [I32],
 |
 
-render #|cells {I32}| -> String:
+render #|cells [I32]| -> String:
     return [: [loop cells |cell|:[cell];] ]
 ;
 

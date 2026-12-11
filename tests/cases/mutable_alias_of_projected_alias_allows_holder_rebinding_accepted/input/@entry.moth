@@ -2,7 +2,7 @@
 -- whole-binding replacement of `holder` remains legal while the alias chain is live, and the old
 -- alias keeps observing the old field while the rebound holder sees its own.
 
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 
 same_pair |value Pair| -> Pair:
     return value

@@ -12,7 +12,7 @@
 --
 -- The language forbids nested generic applications (MOTH-SYNTAX-0015), so
 -- substitution depth is reached with structural wrappers around a single
--- application instead: {Cell of T}, {{Cell of T}}, Pair of A, B.
+-- application instead: [Cell of T], [[Cell of T]], Pair of A, B.
 --
 -- One point in the `generic_instantiation` scaling series declared in
 -- benchmarks/manifest.toml. Every point uses this identical generated
@@ -35,11 +35,11 @@ unwrap type T |cell Cell of T| -> T:
     return cell.value
 ;
 
-count_cells type T |cells {Cell of T}| -> I32:
+count_cells type T |cells [Cell of T]| -> I32:
     return cells.length()
 ;
 
-count_nested type T |cells {{Cell of T}}| -> I32:
+count_nested type T |cells [[Cell of T]]| -> I32:
     return cells.length()
 ;
 
@@ -144,9 +144,9 @@ drive0000 || -> I32:
     p = Pair(v, Kind0001(0))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0000} = {}
+    cells ~[Cell of Kind0000] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0000}} = {}
+    nest ~[[Cell of Kind0000]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -159,9 +159,9 @@ drive0001 || -> I32:
     p = Pair(v, Kind0002(1))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0001} = {}
+    cells ~[Cell of Kind0001] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0001}} = {}
+    nest ~[[Cell of Kind0001]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -174,9 +174,9 @@ drive0002 || -> I32:
     p = Pair(v, Kind0003(2))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0002} = {}
+    cells ~[Cell of Kind0002] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0002}} = {}
+    nest ~[[Cell of Kind0002]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -189,9 +189,9 @@ drive0003 || -> I32:
     p = Pair(v, Kind0004(3))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0003} = {}
+    cells ~[Cell of Kind0003] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0003}} = {}
+    nest ~[[Cell of Kind0003]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -204,9 +204,9 @@ drive0004 || -> I32:
     p = Pair(v, Kind0005(4))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0004} = {}
+    cells ~[Cell of Kind0004] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0004}} = {}
+    nest ~[[Cell of Kind0004]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -219,9 +219,9 @@ drive0005 || -> I32:
     p = Pair(v, Kind0006(5))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0005} = {}
+    cells ~[Cell of Kind0005] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0005}} = {}
+    nest ~[[Cell of Kind0005]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -234,9 +234,9 @@ drive0006 || -> I32:
     p = Pair(v, Kind0007(6))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0006} = {}
+    cells ~[Cell of Kind0006] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0006}} = {}
+    nest ~[[Cell of Kind0006]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -249,9 +249,9 @@ drive0007 || -> I32:
     p = Pair(v, Kind0008(7))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0007} = {}
+    cells ~[Cell of Kind0007] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0007}} = {}
+    nest ~[[Cell of Kind0007]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -264,9 +264,9 @@ drive0008 || -> I32:
     p = Pair(v, Kind0009(8))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0008} = {}
+    cells ~[Cell of Kind0008] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0008}} = {}
+    nest ~[[Cell of Kind0008]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -279,9 +279,9 @@ drive0009 || -> I32:
     p = Pair(v, Kind0010(9))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0009} = {}
+    cells ~[Cell of Kind0009] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0009}} = {}
+    nest ~[[Cell of Kind0009]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -294,9 +294,9 @@ drive0010 || -> I32:
     p = Pair(v, Kind0011(10))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0010} = {}
+    cells ~[Cell of Kind0010] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0010}} = {}
+    nest ~[[Cell of Kind0010]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -309,9 +309,9 @@ drive0011 || -> I32:
     p = Pair(v, Kind0012(11))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0011} = {}
+    cells ~[Cell of Kind0011] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0011}} = {}
+    nest ~[[Cell of Kind0011]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -324,9 +324,9 @@ drive0012 || -> I32:
     p = Pair(v, Kind0013(12))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0012} = {}
+    cells ~[Cell of Kind0012] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0012}} = {}
+    nest ~[[Cell of Kind0012]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -339,9 +339,9 @@ drive0013 || -> I32:
     p = Pair(v, Kind0014(13))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0013} = {}
+    cells ~[Cell of Kind0013] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0013}} = {}
+    nest ~[[Cell of Kind0013]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -354,9 +354,9 @@ drive0014 || -> I32:
     p = Pair(v, Kind0015(14))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0014} = {}
+    cells ~[Cell of Kind0014] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0014}} = {}
+    nest ~[[Cell of Kind0014]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -369,9 +369,9 @@ drive0015 || -> I32:
     p = Pair(v, Kind0016(15))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0015} = {}
+    cells ~[Cell of Kind0015] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0015}} = {}
+    nest ~[[Cell of Kind0015]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -384,9 +384,9 @@ drive0016 || -> I32:
     p = Pair(v, Kind0017(16))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0016} = {}
+    cells ~[Cell of Kind0016] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0016}} = {}
+    nest ~[[Cell of Kind0016]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -399,9 +399,9 @@ drive0017 || -> I32:
     p = Pair(v, Kind0018(17))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0017} = {}
+    cells ~[Cell of Kind0017] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0017}} = {}
+    nest ~[[Cell of Kind0017]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -414,9 +414,9 @@ drive0018 || -> I32:
     p = Pair(v, Kind0019(18))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0018} = {}
+    cells ~[Cell of Kind0018] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0018}} = {}
+    nest ~[[Cell of Kind0018]] = {}
     ~sum += count_nested(nest)
     return sum
 ;
@@ -429,9 +429,9 @@ drive0019 || -> I32:
     p = Pair(v, Kind0000(19))
     ~sum += left(p).slot
     ~sum += right(p).slot
-    cells ~{Cell of Kind0019} = {}
+    cells ~[Cell of Kind0019] = {}
     ~sum += count_cells(cells)
-    nest ~{{Cell of Kind0019}} = {}
+    nest ~[[Cell of Kind0019]] = {}
     ~sum += count_nested(nest)
     return sum
 ;

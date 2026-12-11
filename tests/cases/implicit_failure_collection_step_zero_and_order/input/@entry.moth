@@ -1,17 +1,17 @@
 -- Collection headers capture the source (and its length) before the step, each exactly once.
 -- A runtime zero step fails with 306 before the empty-source check, so the body never runs.
 
-source_items |log ~String| -> {I32}, Error!:
+source_items |log ~String| -> [I32], Error!:
     ~log = [:[log]S]
     return {10, 20, 30, 40, 50}
 ;
 
-source_empty |log ~String| -> {I32}, Error!:
+source_empty |log ~String| -> [I32], Error!:
     ~log = [:[log]E]
     return {}
 ;
 
-source_broken |log ~String| -> {I32}, Error!:
+source_broken |log ~String| -> [I32], Error!:
     ~log = [:[log]S]
     return! Error("source unavailable")
 ;

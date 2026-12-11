@@ -1,4 +1,4 @@
-Box = |field {I32}|
+Box = |field [I32]|
 mutate |a ~Box, b Box| -> I32:
     ~a.field.push(3)
     return b.field.length()

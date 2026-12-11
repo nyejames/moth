@@ -1,5 +1,5 @@
-AuditBox = |audit_child {I32}|
-f |dest ~{I32}|:
+AuditBox = |audit_child [I32]|
+f |dest ~[I32]|:
     root ~= {1}
     source ~= root
     ~dest = source

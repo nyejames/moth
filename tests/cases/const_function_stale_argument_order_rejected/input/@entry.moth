@@ -1,4 +1,4 @@
-combine #|removed I32, view {I32}| -> I32:
+combine #|removed I32, view [I32]| -> I32:
     return removed + view.length()
 ;
 

@@ -1,6 +1,6 @@
-Bucket = |scores {String = I32}|
+Bucket = |scores [String = I32]|
 
-change |scores ~{String = I32}| -> I32:
+change |scores ~[String = I32]| -> I32:
     ~scores.clear()
     return 0
 ;

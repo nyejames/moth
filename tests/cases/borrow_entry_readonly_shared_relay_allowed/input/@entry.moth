@@ -1,10 +1,10 @@
-Leaf = |items {I32}|
+Leaf = |items [I32]|
 Pair = |left Leaf, right Leaf|
-get type T |p ~Pair, v {I32}, tag T| -> {I32}:
+get type T |p ~Pair, v [I32], tag T| -> [I32]:
     ~p.left.items = v
     return p.right.items
 ;
-relay |p ~Pair, v {I32}| -> {I32}:
+relay |p ~Pair, v [I32]| -> [I32]:
     return get(~p, v, 1)
 ;
 v = {1}

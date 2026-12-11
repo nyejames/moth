@@ -1,4 +1,4 @@
-Box = |items {I32}|
+Box = |items [I32]|
 f |right ~Box|:
     ~right.items.push(5)
 ;

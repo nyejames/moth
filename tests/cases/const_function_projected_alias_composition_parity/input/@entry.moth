@@ -1,7 +1,7 @@
 -- A projected alias composed through an earlier projected alias keeps the canonical collection
 -- identity, while an explicit copy of the same composed projection stays independent.
 Inner = |
-    values {I32},
+    values [I32],
 |
 
 Outer = |

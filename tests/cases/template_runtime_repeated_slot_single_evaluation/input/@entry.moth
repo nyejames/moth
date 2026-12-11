@@ -6,14 +6,14 @@ repeater = [:
     </section>
 ]
 
-mark_once |values ~{I32}| -> String:
+mark_once |values ~[I32]| -> String:
     ~values.push(1)
     count = values.length()
     return [:count=[count]]
 ;
 
 show = true
-values ~{I32} = {}
+values ~[I32] = {}
 
 rendered = [repeater:
     [$in item:

@@ -15,7 +15,7 @@ use super::support::{
 
 fn map_source(map_literal: &str, key_type: &str, value_type: &str) -> String {
     format!(
-        "MapHolder = | items {{{key_type} = {value_type}}} |\n\
+        "MapHolder = | items [{key_type} = {value_type}] |\n\
          data = MapHolder(items = {map_literal})\n"
     )
 }
@@ -53,7 +53,7 @@ fn schema_rejected_map_fixture(
     key_type: SchemaType,
     map_value: &str,
 ) -> ParityFixture {
-    let declarations = format!("MapHolder = | items {{{key_type_name} = I32}} |\n");
+    let declarations = format!("MapHolder = | items [{key_type_name} = I32] |\n");
     fixture(
         name,
         format!("items = {map_value}"),
@@ -68,7 +68,7 @@ fn schema_rejected_map_fixture(
         SourceExpectation::Reject {
             code: "MOTH-SYNTAX-0016-MAP",
             reason: SourceReason::InvalidMapKeyType,
-            site: in_declarations(&declarations, "{", 1),
+            site: in_declarations(&declarations, "[", 1),
         },
         MonExpectation::SchemaRejected {
             code: MonErrorCode::InvalidMapKey,
@@ -84,7 +84,7 @@ fn map_fixtures() -> Vec<ParityFixture> {
     fixtures.push(map_fixture(
         "typed_string_map_with_nested_collections",
         nested_map.to_owned(),
-        map_source(nested_map, "String", "{I32}"),
+        map_source(nested_map, "String", "[I32]"),
         SchemaType::String,
         SchemaType::Collection {
             element: Box::new(SchemaType::I32),
@@ -106,8 +106,8 @@ fn map_fixtures() -> Vec<ParityFixture> {
     ));
 
     let fixed_map = "{5 = 10, 255 = 20}";
-    let fixed_source = "MapHolder = | items {U8 = I32} |\n\
-entries {U8 = I32} = {5 = 10, 255 = 20}\n\
+    let fixed_source = "MapHolder = | items [U8 = I32] |\n\
+entries [U8 = I32] = {5 = 10, 255 = 20}\n\
 data = MapHolder(items = entries)\n"
         .to_owned();
     fixtures.push(map_fixture(
@@ -209,7 +209,7 @@ fn collection_fixtures() -> Vec<ParityFixture> {
         "scalars = {1, -2, 3}, cells = {Cell(value = 4), Cell(value = 5)}, nested = {{1, 2}, {3}}";
     let source = format!(
         "Cell = | value I32 |\n\
-         CollectionHolder = | scalars {{I32}}, cells {{Cell}}, nested {{{{I32}}}} |\n\
+         CollectionHolder = | scalars [I32], cells [Cell], nested [[I32]] |\n\
          data = CollectionHolder({literal})\n"
     );
     let fixture = fixture(

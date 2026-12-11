@@ -1,7 +1,7 @@
 $export
 Card = |
     body String,
-    styles {String},
+    styles [String],
 |
 
 $export
@@ -13,6 +13,6 @@ make #|title String| -> Card:
 ;
 
 $export
-list_styles #|styles {String}| -> String:
+list_styles #|styles [String]| -> String:
     return [: [loop styles |style|:[style];] ]
 ;

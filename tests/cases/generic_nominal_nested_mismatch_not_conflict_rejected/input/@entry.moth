@@ -4,7 +4,7 @@ Pair type A, B = |
 |
 
 Outer type T, U = |
-    inner {Pair of T, {U}},
+    inner [Pair of T, [U]],
     other T,
     other2 U
 |

@@ -1,4 +1,4 @@
-make_names #|| -> {String}:
+make_names #|| -> [String]:
     return {"a", "b"}
 ;
 

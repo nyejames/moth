@@ -2,7 +2,7 @@
 -- The joined state keeps `snap` as a possible alias of the holder, so taking a mutable
 -- projection of the holder conflicts with the later read of `snap`.
 
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 
 identity |value Pair| -> Pair:
     return value

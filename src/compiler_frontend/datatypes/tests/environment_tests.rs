@@ -218,7 +218,7 @@ fn display_renders_builtin_names() {
 }
 
 #[test]
-fn display_renders_collection_with_braces() {
+fn display_renders_collection_with_brackets() {
     let mut env = TypeEnvironment::new();
     let table = StringTable::new();
     let int = builtin_type_ids::fixed_scalar(FixedScalar::I32);
@@ -232,7 +232,7 @@ fn display_renders_collection_with_braces() {
 
     assert_eq!(
         display_type(collection, &env, &table, &empty_path_table()),
-        "{I32}"
+        "[I32]"
     );
 }
 
@@ -1833,11 +1833,11 @@ fn display_type_renders_growable_and_fixed_collections() {
 
     assert_eq!(
         display_type(growable, &env, &table, &empty_path_table()),
-        "{I32}"
+        "[I32]"
     );
     assert_eq!(
         display_type(fixed_64, &env, &table, &empty_path_table()),
-        "{64 I32}"
+        "[64 I32]"
     );
 }
 
@@ -1852,7 +1852,7 @@ fn display_type_renders_nested_fixed_collections() {
 
     assert_eq!(
         display_type(outer_fixed, &env, &table, &empty_path_table()),
-        "{4 {8 I32}}"
+        "[4 [8 I32]]"
     );
 }
 
@@ -1912,7 +1912,7 @@ fn display_renders_map_type() {
 
     assert_eq!(
         display_type(map_type, &env, &table, &empty_path_table()),
-        "{String = I32}"
+        "[String = I32]"
     );
 }
 
@@ -1928,7 +1928,7 @@ fn display_renders_nested_map_type() {
 
     assert_eq!(
         display_type(outer_map, &env, &table, &empty_path_table()),
-        "{String = {String = I32}}"
+        "[String = [String = I32]]"
     );
 }
 

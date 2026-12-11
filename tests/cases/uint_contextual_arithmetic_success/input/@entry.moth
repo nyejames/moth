@@ -149,11 +149,11 @@ mutable_assign = mutable_assign_text()
 optional_payload U32? = 1 + 2
 optional_text String = if optional_payload is |payload| then [payload] else "none"
 point Point = Point(x = 1 + 2)
-elements {U32} = {1 + 2}
+elements [U32] = {1 + 2}
 element_value U32 = elements.get(0) catch:
     then 0
 ;
-keyed {String = U32} = { "a" = 1 + 2 }
+keyed [String = U32] = { "a" = 1 + 2 }
 keyed_value U32 = keyed.get("a") catch:
     then 0
 ;

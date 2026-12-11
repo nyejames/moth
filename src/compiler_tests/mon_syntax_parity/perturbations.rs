@@ -510,7 +510,7 @@ fn map_spacing_fixture(
     let map_literal = format!("{{{}{entry}}}", case.prefix);
     let literal = format!("items = {map_literal}");
     let source = format!(
-        "MapHolder = | items {{String = I32}} |\n\
+        "MapHolder = | items [String = I32] |\n\
          data = MapHolder(items = {map_literal})\n"
     );
     let schema = Schema::record(vec![Field::required(

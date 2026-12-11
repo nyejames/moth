@@ -1,6 +1,6 @@
-Box = |values {I32}|
+Box = |values [I32]|
 
-identity #|view {I32}| -> {I32}:
+identity #|view [I32]| -> [I32]:
     return view
 ;
 

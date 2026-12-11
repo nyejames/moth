@@ -139,7 +139,10 @@ pub(crate) fn starts_rejected_choice_payload_shorthand(tag: TokenTag) -> bool {
     tag.is_builtin_scalar_type_name()
         || matches!(
             tag,
-            TokenTag::DATATYPE_NONE | TokenTag::OPEN_CURLY | TokenTag::MUTABLE | TokenTag::SYMBOL
+            TokenTag::DATATYPE_NONE
+                | TokenTag::TEMPLATE_HEAD
+                | TokenTag::MUTABLE
+                | TokenTag::SYMBOL
         )
 }
 

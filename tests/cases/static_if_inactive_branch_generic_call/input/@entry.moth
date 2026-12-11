@@ -12,13 +12,13 @@ identity type A |value A| -> A:
     return value
 ;
 
-append_label |target ~{String}|:
+append_label |target ~[String]|:
     ~target.push("inactive")
 ;
 
 active ~= 0
 inactive ~= ""
-labels ~{String} = {}
+labels ~[String] = {}
 
 if enabled:
     ~active = identity(41) + 1

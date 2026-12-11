@@ -2,7 +2,7 @@
 -- binding, independent of order. The large whole literal rounds directly at F32,
 -- so it stays above the binary64 detour value 2^53.
 
-element_above |values {F32}, index I32| -> Bool:
+element_above |values [F32], index I32| -> Bool:
     threshold F32 = 9_007_199_254_740_992.0
     value = values.get(index) catch:
         then 0.0
@@ -10,7 +10,7 @@ element_above |values {F32}, index I32| -> Bool:
     return value > threshold
 ;
 
-element_at |values {F32}, index I32| -> F32:
+element_at |values [F32], index I32| -> F32:
     value = values.get(index) catch:
         then 0.0
     ;

@@ -1,11 +1,11 @@
 $export
-make_shared #|| -> {{I32}}:
+make_shared #|| -> [[I32]]:
     child ~= {1}
     return {child, child}
 ;
 
 $export
-make_distinct #|| -> {{I32}}:
+make_distinct #|| -> [[I32]]:
     return {{1}, {1}}
 ;
 
@@ -19,7 +19,7 @@ private_shared #= make_shared()
 private_distinct #= make_distinct()
 
 $export
-read_private #|shared Bool| -> {{I32}}:
+read_private #|shared Bool| -> [[I32]]:
     -- Resolve the private constants in the retained body's own declaration scope.
     if shared:
         selected_shared #= private_shared

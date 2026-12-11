@@ -1,10 +1,10 @@
 -- Positive: aliases, struct fields, function parameter/return maps.
 
-Scores as {String = I32}
+Scores as [String = I32]
 
 Person = |
     name String,
-    scores {String = I32},
+    scores [String = I32],
 |
 
 get_score |p Person, key String| -> I32:

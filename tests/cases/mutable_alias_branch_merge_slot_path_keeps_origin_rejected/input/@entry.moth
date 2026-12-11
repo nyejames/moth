@@ -2,7 +2,7 @@
 -- write can land in the alias's own cell or in the slot, so the slot may still hold `original`;
 -- the later mutation of `original` must stay rejected while the observed alias is live.
 
-identity |value {I32}| -> {I32}:
+identity |value [I32]| -> [I32]:
     return value
 ;
 

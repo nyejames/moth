@@ -1,5 +1,5 @@
-Box = |items {I32}|
-wrap |a {I32}, b {I32}| -> {Box}, {Box}:
+Box = |items [I32]|
+wrap |a [I32], b [I32]| -> [Box], [Box]:
     return {Box(a)}, {Box(b)}
 ;
 l1, l2 = wrap({1}, {2})

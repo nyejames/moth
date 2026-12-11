@@ -1,4 +1,4 @@
-measure #|values {String}| -> I32:
+measure #|values [String]| -> I32:
     return values.length()
 ;
 

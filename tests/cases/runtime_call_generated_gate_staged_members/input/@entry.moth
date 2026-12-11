@@ -8,7 +8,7 @@ next || -> I32:
     return 7
 ;
 
-relay |left Holder, right Holder, first ~{I32}, second ~{I32}|:
+relay |left Holder, right Holder, first ~[I32], second ~[I32]|:
     gate(left, right)
     ~first.push(next())
     ~second.push(next())

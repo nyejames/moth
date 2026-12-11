@@ -12,7 +12,7 @@ alias_scale_zero |value Dec0| -> Dec:
     return value
 ;
 
-relay_row |values {Dec2}, row NumberRow| -> {Dec2}, Dec3?:
+relay_row |values [Dec2], row NumberRow| -> [Dec2], Dec3?:
     return values, row.selected
 ;
 
@@ -39,7 +39,7 @@ box NumberBox of Dec2 = NumberBox(9.75)
 box_value Dec2 = box.value
 box_text = text_of(box_value)
 
-values {Dec2} = {7.25, 8.50}
+values [Dec2] = {7.25, 8.50}
 selected Dec3? = 6.125
 row NumberRow = NumberRow(selected = selected)
 passed_values, passed_optional = relay_row(values, row)

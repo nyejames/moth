@@ -9,7 +9,7 @@
 //! - token-to-type annotation parsing for declaration/signature contexts
 //! - the single builtin-scalar spelling owner: token tag to `FixedScalar` identity and back
 //! - optional suffix (`?`) annotation rules
-//! - collection type parsing with fixed-capacity syntax (e.g. `{64 I32}`, `{T}`)
+//! - collection type parsing with fixed-capacity syntax (e.g. `[64 I32]`, `[T]`)
 //! - parsed-ref walkers used by header dependency extraction
 //!
 //! This module does NOT own:

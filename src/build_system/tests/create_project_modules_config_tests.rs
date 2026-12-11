@@ -943,7 +943,7 @@ project #= (
 
     fs::write(
         &config_path,
-        "nothing #{String} = {}\nproject #= (name = \"game\", package_libraries = nothing)\n",
+        "nothing #[String] = {}\nproject #= (name = \"game\", package_libraries = nothing)\n",
     )
     .expect("should write config with explicit empty roots");
     let (_, loaded) = load_config_for_path_test(temp.path());
@@ -1081,7 +1081,7 @@ fn selected_package_config_diagnoses_authored_identity_and_library_policy() {
             None,
         ),
         (
-            "empty_roots #{String} = {}\nproject #= (name = \"renderer\", version = \"2027.2-debug\", package_libraries = empty_roots)\n",
+            "empty_roots #[String] = {}\nproject #= (name = \"renderer\", version = \"2027.2-debug\", package_libraries = empty_roots)\n",
             "invalid_config.unknown_record_field",
             "{",
             None,
@@ -1144,7 +1144,7 @@ fn package_libraries_reject_wrong_elements_and_indirect_config_inputs() {
             "{",
         ),
         (
-            "empty_roots #{I32} = {}\nproject #= (package_libraries = empty_roots)\n",
+            "empty_roots #[I32] = {}\nproject #= (package_libraries = empty_roots)\n",
             "invalid_config.invalid_config_value_shape",
             "{",
         ),

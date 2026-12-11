@@ -1,5 +1,5 @@
-Box = |items {I32}|
-f |right ~Box, other {I32}|:
+Box = |items [I32]|
+f |right ~Box, other [I32]|:
     ~right.items = other
 ;
 audit_items = {0}

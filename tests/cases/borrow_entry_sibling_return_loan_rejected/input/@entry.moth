@@ -1,10 +1,10 @@
-Leaf = |items {I32}|
+Leaf = |items [I32]|
 Pair = |left Leaf, right Leaf|
-g |p ~Pair, v {I32}| -> {I32}:
+g |p ~Pair, v [I32]| -> [I32]:
     ~p.left.items = v
     return p.right.items
 ;
-outer |pr ~Pair, vv ~{I32}| -> I32:
+outer |pr ~Pair, vv ~[I32]| -> I32:
     r = g(~pr, vv)
     ~vv.push(1)
     return r.length()

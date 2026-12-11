@@ -1,4 +1,4 @@
-Pair = |left {I32}, right {I32}|
+Pair = |left [I32], right [I32]|
 
 items ~= {1}
 pair ~= Pair(items, items)

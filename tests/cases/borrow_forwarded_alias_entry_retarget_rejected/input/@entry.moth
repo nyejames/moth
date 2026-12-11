@@ -1,7 +1,7 @@
-set |dest ~{I32}, source ~{I32}|:
+set |dest ~[I32], source ~[I32]|:
     ~dest = source
 ;
-f |dest ~{I32}|:
+f |dest ~[I32]|:
     root ~= {1}
     source ~= root
     set(~dest, ~source)

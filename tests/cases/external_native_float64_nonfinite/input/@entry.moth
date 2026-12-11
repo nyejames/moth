@@ -76,7 +76,7 @@ forward |value F64| -> F64:
 -- Each consumer receives a runtime host call, not a foldable numeric expression.
 observe |selector U32, consumer I32| -> I32, Error!:
     if consumer is 1:
-        stored {F64} = {float_payload(selector)}
+        stored [F64] = {float_payload(selector)}
         return stored.length()
     ;
     if consumer is 2:

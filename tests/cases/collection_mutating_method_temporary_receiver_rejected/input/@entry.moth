@@ -1,4 +1,4 @@
-make_values || -> {I32}:
+make_values || -> [I32]:
     return {1, 2, 3}
 ;
 

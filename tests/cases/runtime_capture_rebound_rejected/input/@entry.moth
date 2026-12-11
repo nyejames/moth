@@ -1,4 +1,4 @@
-Pair = |first {I32}, second {I32}|
+Pair = |first [I32], second [I32]|
 
 same_pair |value Pair| -> Pair:
     return value

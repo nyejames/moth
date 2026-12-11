@@ -1034,8 +1034,8 @@ impl<'a> HirDisplayContext<'a> {
                         |arg| self.render_type_with_environment(type_environment, *arg, depth + 1),
                     );
                     match fixed_capacity {
-                        Some(capacity) => format!("{{{capacity} {element}}}"),
-                        None => format!("{{{element}}}"),
+                        Some(capacity) => format!("[{capacity} {element}]"),
+                        None => format!("[{element}]"),
                     }
                 }
                 TypeConstructor::Builtin(BuiltinTypeConstructor::OrderedMap) => {
@@ -1047,7 +1047,7 @@ impl<'a> HirDisplayContext<'a> {
                         || "?".to_owned(),
                         |arg| self.render_type_with_environment(type_environment, *arg, depth + 1),
                     );
-                    format!("{{{key} = {value}}}")
+                    format!("[{key} = {value}]")
                 }
                 TypeConstructor::Builtin(BuiltinTypeConstructor::Option) => {
                     let inner = arguments.first().map_or_else(

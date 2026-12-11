@@ -1,4 +1,4 @@
-store |rows ~{{I32}}, child {I32}, ok Bool| -> I32, Error!:
+store |rows ~[[I32]], child [I32], ok Bool| -> I32, Error!:
     if ok:
         ~rows.push(child)
         return 7
@@ -7,7 +7,7 @@ store |rows ~{{I32}}, child {I32}, ok Bool| -> I32, Error!:
 ;
 
 probe |ok Bool| -> String:
-    rows ~{{I32}} = {{0}}
+    rows ~[[I32]] = {{0}}
     child ~= {1}
     status = store(~rows, child, ok) catch:
         return "unexpected failure"

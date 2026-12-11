@@ -310,11 +310,11 @@ omitted_default = with_default()
 optional_payload Dec4? = 0.1 + 0.2
 optional_text String = if optional_payload is |payload| then render_dec_text(payload) else "none"
 point Point = Point(x = 0.1 + 0.2)
-elements {Dec4} = {0.1 + 0.2}
+elements [Dec4] = {0.1 + 0.2}
 element_value Dec4 = elements.get(0) catch:
     then 0
 ;
-keyed {String = Dec4} = { "a" = 0.1 + 0.2 }
+keyed [String = Dec4] = { "a" = 0.1 + 0.2 }
 keyed_value Dec4 = keyed.get("a") catch:
     then 0
 ;

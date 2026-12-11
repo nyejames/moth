@@ -2080,7 +2080,7 @@ pub(super) fn fixture_function(fixture: &PreparedHirFixture, name: &str) -> Func
 #[test]
 fn first_call_input_must_fit_the_destination_outcome_before_any_inputs_are_installed() {
     let fixture = PreparedHirFixture::new(
-        "returns_pair |source {I32}| -> I32, {I32}:\n    return 1, source\n;\n",
+        "returns_pair |source [I32]| -> I32, [I32]:\n    return 1, source\n;\n",
     );
     let provider = fixture_function(&fixture, "returns_pair");
     let provider_contract = fixture
@@ -3436,7 +3436,7 @@ fn generated_body_validates_admitted_alias_entries() {
 #[test]
 fn generated_call_keeps_retained_path_authority() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let source = r#"Box = |items {I32}|
+    let source = r#"Box = |items [I32]|
 push |right ~Box|:
     ~right.items.push(5)
 ;
@@ -4167,16 +4167,16 @@ fn final_generated_failure_lanes_keep_external_candidates_without_validation_onl
 
 #[test]
 fn rewritten_generated_handler_store_reaches_its_base_caller() {
-    const SOURCE: &str = "stash type T |marker T, rows ~{{I32}}, child {I32}| -> I32:\n\
+    const SOURCE: &str = "stash type T |marker T, rows ~[[I32]], child [I32]| -> I32:\n\
             ~rows.push(child)\n    return 3\n;\n\
-        forward type T |marker T, rows ~{{I32}}, child {I32}, value I32, again Bool| -> I32:\n\
+        forward type T |marker T, rows ~[[I32]], child [I32], value I32, again Bool| -> I32:\n\
             if again:\n        return relay(~rows, child, value, false)\n    ;\n\
             result = late(value) catch then stash(\"handler\", ~rows, child)\n\
             return result\n;\n\
         late |value I32| -> I32:\n    return value + 2147483647\n;\n\
-        relay |rows ~{{I32}}, child {I32}, value I32, again Bool| -> I32:\n\
+        relay |rows ~[[I32]], child [I32], value I32, again Bool| -> I32:\n\
             return forward(\"caller\", ~rows, child, value, again)\n;\n\
-        rows ~{{I32}} = {{0}}\n\
+        rows ~[[I32]] = {{0}}\n\
         result = relay(~rows, {1}, 2, true)\n~[:[result]]\n";
     let (frontend, warning_owner) = compile_owned_service_fixture(SOURCE, false, &[]);
     let CompilationOutcome::Success {
@@ -4286,14 +4286,14 @@ fn routed_private_builtin_error_message_store_is_fresh() {
     return value + 2147483647
 ;
 
-recover |messages ~{String}, value I32| -> I32:
+recover |messages ~[String], value I32| -> I32:
     return risky_sum(value) catch |problem|:
         ~messages.push(problem.message)
         then 0
     ;
 ;
 
-messages ~{String} = {}
+messages ~[String] = {}
 result = recover(~messages, 2)
 ~[:[result]]
 "#;
@@ -4358,7 +4358,7 @@ fn assert_no_success_private_call_skips_suffix(total: &str, has_error_lane: bool
             total = TOTAL_EXPRESSION\n\
             assert(false, [:stop [total]])\n\
             return total\n;\n\
-        probe |rows ~{I32}, value I32|:\n\
+        probe |rows ~[I32], value I32|:\n\
             stop(value)\n    ~rows.push(1)\n;\n\
         ~[:ok]\n";
     let source = SOURCE.replace("TOTAL_EXPRESSION", total);
@@ -4457,14 +4457,14 @@ fn private_lane_refresh_propagates_error_stores_around_local_recursion() {
     return total
 ;
 
-ping |rows ~{{I32}}, child {I32}, again Bool, value I32| -> I32:
+ping |rows ~[[I32]], child [I32], again Bool, value I32| -> I32:
     if again:
         return pong(~rows, child, true, value)
     ;
     return 7
 ;
 
-pong |rows ~{{I32}}, child {I32}, fail Bool, value I32| -> I32:
+pong |rows ~[[I32]], child [I32], fail Bool, value I32| -> I32:
     if fail:
         ~rows.push(child)
         return stop(value)
@@ -4472,7 +4472,7 @@ pong |rows ~{{I32}}, child {I32}, fail Bool, value I32| -> I32:
     return ping(~rows, child, false, value)
 ;
 
-pruned |rows ~{{I32}}, child {I32}, value I32| -> Bool:
+pruned |rows ~[[I32]], child [I32], value I32| -> Bool:
     result = calm(value) < calm(1) catch:
         ~rows.push(child)
         return true
@@ -4597,13 +4597,13 @@ fn private_lane_handler_widens_result_topology_through_generated_caller() {
     use crate::compiler_frontend::tests::borrow_fixture_support::summarize_prepared_call_allocations;
     use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 
-    const DECLARATIONS: &str = r#"Pair = |left {I32}, right {I32}|
+    const DECLARATIONS: &str = r#"Pair = |left [I32], right [I32]|
 
 late |value I32| -> I32:
     return value + 2147483647
 ;
 
-select |flag Bool, a {I32}, b {I32}, value I32| -> Pair:
+select |flag Bool, a [I32], b [I32], value I32| -> Pair:
     total = late(value) catch:
         return Pair(a, a)
     ;
@@ -4681,7 +4681,7 @@ select |flag Bool, a {I32}, b {I32}, value I32| -> Pair:
 
     let source = format!(
         "{DECLARATIONS}\n\
-        relay type T |flag Bool, a {{I32}}, b {{I32}}, value I32, marker T| -> Pair:\n\
+        relay type T |flag Bool, a [I32], b [I32], value I32, marker T| -> Pair:\n\
             return select(flag, a, b, value)\n;\n\
         chosen = relay(true, {{1}}, {{2}}, 2, \"generated\")\n\
         ~[:[chosen.left.length()]]\n"
@@ -4727,11 +4727,11 @@ select |flag Bool, a {I32}, b {I32}, value I32| -> Pair:
 
 #[test]
 fn private_lane_refresh_handles_a_write_through_a_newly_reachable_holder() {
-    const SOURCE: &str = r#"Holder = |items {I32}|
+    const SOURCE: &str = r#"Holder = |items [I32]|
 
 produce |value I32| -> Holder:
     total = value + 2147483647
-    empty {Holder} = {}
+    empty [Holder] = {}
     item = empty.get(total) catch:
         assert(false, "empty")
     ;
@@ -4742,7 +4742,7 @@ recover |holder ~Holder, value I32| -> Holder:
     return produce(value) catch then holder
 ;
 
-probe |holder ~Holder, value I32| -> {I32}:
+probe |holder ~Holder, value I32| -> [I32]:
     selected ~= recover(~holder, value)
     ~selected.items = {7}
     return selected.items

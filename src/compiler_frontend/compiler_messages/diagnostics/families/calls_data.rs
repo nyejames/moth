@@ -213,8 +213,6 @@ unit_code! {
         CapacityOverflow = 6,
         InitializerExceedsFixedCapacity = 7,
         EmptyImmutableFixedCollection = 8,
-        ShorthandEmptyLiteralAmbiguous = 9,
-        ShorthandNonLiteralRhs = 10,
     }
 }
 
@@ -235,10 +233,6 @@ impl InvalidCollectionTypeCode {
             InvalidCollectionTypeReason::EmptyImmutableFixedCollection => {
                 Self::EmptyImmutableFixedCollection
             }
-            InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous => {
-                Self::ShorthandEmptyLiteralAmbiguous
-            }
-            InvalidCollectionTypeReason::ShorthandNonLiteralRhs => Self::ShorthandNonLiteralRhs,
         }
     }
 
@@ -265,10 +259,6 @@ impl InvalidCollectionTypeCode {
             Self::EmptyImmutableFixedCollection => {
                 InvalidCollectionTypeReason::EmptyImmutableFixedCollection
             }
-            Self::ShorthandEmptyLiteralAmbiguous => {
-                InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous
-            }
-            Self::ShorthandNonLiteralRhs => InvalidCollectionTypeReason::ShorthandNonLiteralRhs,
         }
     }
 }

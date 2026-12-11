@@ -1,15 +1,15 @@
-Box = |items {I32}|
-Holder = |boxes {Box}|
+Box = |items [I32]|
+Holder = |boxes [Box]|
 
-seed |dest ~{Box}, source ~{Box}|:
+seed |dest ~[Box], source ~[Box]|:
     ~dest = source
 ;
 
-guard |dest ~Box, incoming {I32}, skip Bool| -> I32, Error!:
+guard |dest ~Box, incoming [I32], skip Bool| -> I32, Error!:
     if skip:
         return 0
     ;
-    empty ~{Box} = {}
+    empty ~[Box] = {}
     holder ~= Holder(empty)
     source ~= {Box({10})}
     seed(~holder.boxes, ~source)

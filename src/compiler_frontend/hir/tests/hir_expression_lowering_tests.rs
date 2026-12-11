@@ -2160,10 +2160,10 @@ mark || -> I32:
 later || -> I32:
     return 4
 ;
-consume |marker I32, slot ~I32, fixed ~I32, fresh ~I32, snapshot {I32}, tail I32, link ~I32|:
+consume |marker I32, slot ~I32, fixed ~I32, fresh ~I32, snapshot [I32], tail I32, link ~I32|:
     ~fixed = marker
 ;
-probe |holder ~Holder, slot ~I32, list {I32}, owner ~I32|:
+probe |holder ~Holder, slot ~I32, list [I32], owner ~I32|:
     alias ~= owner
     consume(fixed = ~holder.inner.item, slot = ~slot, link = ~alias, snapshot = copy list, fresh = 7, marker = mark(), tail = later())
 ;

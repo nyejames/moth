@@ -784,8 +784,8 @@ fn scalar_map_lookup_protects_its_receiver_but_not_an_independent_map() {
     let fixture = |receiver, capture| {
         format!(
             r#"
-scores ~{{String = I32}} = {{"k" = 7}}
-other ~{{String = I32}} = {{"k" = 9}}
+scores ~[String = I32] = {{"k" = 7}}
+other ~[String = I32] = {{"k" = 9}}
 score = scores.get("k")!
 observed = {capture}
 ~{receiver}.set("different", 11) catch:
@@ -814,7 +814,7 @@ fn collection_lookup_value_keeps_receiver_live_until_its_last_use() {
 fn map_get_and_collection_get_failure_do_not_acquire_lookup_dependencies() {
     for (declaration, get, change) in [
         (
-            r#"receiver ~{String = I32} = {"k" = 7}"#,
+            r#"receiver ~[String = I32] = {"k" = 7}"#,
             r#"get("missing")"#,
             "~receiver.clear()",
         ),
@@ -838,9 +838,9 @@ fn clear_refill_kills_only_definitely_erased_lookup_members() {
         format!(
             r#"
 probe |flag Bool| -> I32, Error!:
-    src ~{{String = I32}} = {{"k" = 7}}
+    src ~[String = I32] = {{"k" = 7}}
     score = src.get("k")!
-    dst ~{{String = I32}} = {{"k" = score}}
+    dst ~[String = I32] = {{"k" = score}}
     {clear}
     ~src.clear()
     {refill}
@@ -861,9 +861,9 @@ fn member_forward_remove_live() {
         let fixture = |before, after| {
             format!(
                 r#"
-src ~{{String = I32}} = {{"k" = 7}}
+src ~[String = I32] = {{"k" = 7}}
 score = src.get("k")!
-dst ~{{String = I32}} = {{"k" = score}}
+dst ~[String = I32] = {{"k" = score}}
 {before}
 forwarded = {member}
 seen = forwarded + 0
@@ -883,9 +883,9 @@ fn remove_transports_existing_dependencies_without_acquiring_its_own() {
     let fixture = |receiver| {
         format!(
             r#"
-src ~{{String = I32}} = {{"k" = 7}}
+src ~[String = I32] = {{"k" = 7}}
 score = src.get("k")!
-dst ~{{String = I32}} = {{"k" = score}}
+dst ~[String = I32] = {{"k" = score}}
 removed = ~dst.remove("k")!
 ~{receiver}.clear()
 ~[:[removed]]
@@ -1416,7 +1416,7 @@ fn check_unequal_path_alias_activity(
         bool_expression, expression, statement,
     };
 
-    let source = "scores ~{String = I32} = {\"Priya\" = 10}\nresult = scores\n";
+    let source = "scores ~[String = I32] = {\"Priya\" = 10}\nresult = scores\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
     let mut hir = lower_hir(
@@ -1605,7 +1605,7 @@ fn map_get_operation_result_alias_retains_receiver_root() {
     //      handling transfers the success value.
     // WHY: later conflict analysis reads this alias state; integration only sees the
     //      resulting conflict, not which root the get binding aliases.
-    let source = r#"scores ~{String = I32} = {"Priya" = 10}
+    let source = r#"scores ~[String = I32] = {"Priya" = 10}
 score = scores.get("Priya") catch:
 then 0
 ;
@@ -1660,7 +1660,7 @@ fn map_remove_result_is_fresh_owned() {
     //      receiver alias root, unlike `get`.
     // WHY: the Fresh result-alias decision is a hidden transfer fact; if remove aliased
     //      the receiver, a later mutation would falsely conflict with the removed value.
-    let source = r#"scores ~{String = String} = {"Priya" = "ten"}
+    let source = r#"scores ~[String = String] = {"Priya" = "ten"}
 removed = ~scores.remove("Priya") catch:
 then ""
 ;
@@ -1720,7 +1720,7 @@ sentinel = 0"#;
 fn map_set_final_use_records_advisory_transfer_without_invalidating_roots() {
     // WHAT: `set` MayConsumeShared on final-use non-copy key and value inputs records transfer advice.
     // WHY: optional destruction responsibility must not rewrite mandatory source state.
-    let source = r#"scores ~{String = String} = {}
+    let source = r#"scores ~[String = String] = {}
 key ~= "key"
 value ~= "hello"
 ~scores.set(key, value) catch:
@@ -1811,7 +1811,7 @@ sentinel = 0"#;
 
 #[test]
 fn earlier_nonconsuming_read_of_a_shared_row_downgrades_later_transfer() {
-    let source = r#"scores ~{String = String} = {}
+    let source = r#"scores ~[String = String] = {}
 key ~= "key"
 value ~= "hello"
 ~scores.set(key, value) catch:
@@ -1882,7 +1882,7 @@ fn map_set_later_use_keeps_mutable_inputs_borrowed() {
     // WHAT: `set` MayConsumeShared on later-use key and value inputs borrows rather than moving.
     // WHY: last-use classification must not unconditionally move; the root stays live so
     //      the binding remains usable, which a regression to always-move would break.
-    let source = r#"scores ~{String = String} = {}
+    let source = r#"scores ~[String = String] = {}
 key ~= "key"
 value ~= "hello"
 ~scores.set(key, value) catch:
@@ -1943,7 +1943,7 @@ label = value
 #[test]
 fn later_use_nested_map_literal_records_borrow_without_invalidating_root() {
     let source = r#"value ~= "hello"
-scores ~{String = {String = String}} = {"outer" = {"inner" = value}}
+scores ~[String = [String = String]] = {"outer" = {"inner" = value}}
 label = value
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
@@ -1992,7 +1992,7 @@ fn nested_map_literal_records_inner_transfer_without_invalidating_root() {
     // WHAT: a nested map literal records transfer advice for its inner value.
     // WHY: the work-stack traversal must leave mandatory source state intact.
     let source = r#"value ~= "hello"
-scores ~{String = {String = String}} = {"outer" = {"inner" = value}}
+scores ~[String = [String = String]] = {"outer" = {"inner" = value}}
 sentinel = 0"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -3679,8 +3679,8 @@ fn unequal_depth_diamond_merges_both_roots_in_one_merge_visit() {
         bool_expression, expression, statement,
     };
 
-    let source = "left ~{String = I32} = {\"Priya\" = 10}\n\
-                  right ~{String = I32} = {\"Rob\" = 20}\n\
+    let source = "left ~[String = I32] = {\"Priya\" = 10}\n\
+                  right ~[String = I32] = {\"Rob\" = 20}\n\
                   view = left\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -4177,9 +4177,9 @@ fn root_and_projected_alias_entries_reject_the_read_after_retarget() {
 #[test]
 fn forwarded_alias_entry_rejects_the_caller_read() {
     assert_alias_read_conflict(
-        "set |dest ~{I32}, source ~{I32}|:\n    \
+        "set |dest ~[I32], source ~[I32]|:\n    \
          ~dest = source\n;\n\
-         f |dest ~{I32}|:\n    \
+         f |dest ~[I32]|:\n    \
          root ~= {1}\n    \
          source ~= root\n    \
          set(~dest, ~source)\n    \

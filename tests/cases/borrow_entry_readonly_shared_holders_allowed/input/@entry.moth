@@ -1,4 +1,4 @@
-Box = |field {I32}|
+Box = |field [I32]|
 fetch |a ~Box, b ~Box| -> I32:
     return a.field.length() + b.field.length()
 ;

@@ -2,7 +2,7 @@
 -- freshly built value and snapshots it, so `snap` may alias the holder after the join. Taking
 -- a mutable projection of the holder while `snap` is still read later conflicts with it.
 
-Pair = | first {I32}, second {I32} |
+Pair = | first [I32], second [I32] |
 
 identity |value Pair| -> Pair:
     return value

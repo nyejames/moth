@@ -3,7 +3,7 @@ User = |
 |
 
 Bag = |
-    values {I32},
+    values [I32],
 |
 
 read_score |this User| -> I32:

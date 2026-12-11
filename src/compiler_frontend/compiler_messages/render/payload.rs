@@ -1131,7 +1131,7 @@ pub(crate) fn render_empty_collection_type_ambiguity(
     RenderedPayload {
         message: empty_collection_type_ambiguity_message(),
         guidance: vec![
-            "Add an explicit type annotation, for example `scores {String = I32} = {}` for an empty map or `items {I32} = {}` for an empty collection.".to_owned(),
+            "Add an explicit type annotation, for example `scores [String = I32] = {}` for an empty map or `items [I32] = {}` for an empty collection.".to_owned(),
         ],
     }
 }

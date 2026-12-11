@@ -1,7 +1,7 @@
 -- A collection loop captures its iterable storage once. Rebinding the holder inside the body must
 -- not switch later iterations to the replacement field.
 
-Holder = | rows {{I32}} |
+Holder = | rows [[I32]] |
 
 probe ||:
     holder ~= Holder({{1}, {2, 3}})

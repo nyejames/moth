@@ -46,7 +46,6 @@ pub(crate) use recursive_types::{
 };
 // Re-export the context/input/result types so callers outside this module can keep
 // importing them from `ast::type_resolution` without knowing which submodule owns them.
-pub(crate) use collections::fold_collection_capacity;
 pub(crate) use context::{
     ResolvedTypeAlias, ResolvedTypeAnnotation, TypeResolutionContext, TypeResolutionContextInputs,
     TypeResolutionFailureKind,

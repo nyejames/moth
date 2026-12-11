@@ -16,7 +16,7 @@ wrap_error_packet type T |value T| -> Packet of T:
 fail_receiver type T |this Packet of T| -> String, T!:
     return! this.value
 ;
-get_values type T |this Packet of T| -> {T}:
+get_values type T |this Packet of T| -> [T]:
     return {this.value}
 ;
 

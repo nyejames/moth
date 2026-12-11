@@ -1729,7 +1729,7 @@ fn never_call_reachability_keeps_nested_argument_calls_and_map_facts() {
     let registry = ExternalPackageRegistry::new();
     let (build_result, mut path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_registry(
-            r#"callee |value I32, values {I32 = {I32 = I32}}| -> !:
+            r#"callee |value I32, values [I32 = [I32 = I32]]| -> !:
     assert(false)
 ;
 

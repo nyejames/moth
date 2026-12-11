@@ -1,7 +1,7 @@
-Pair = |left {I32}, retained {String = {{I32}}}|
+Pair = |left [I32], retained [String = [[I32]]]|
 
 probe || -> String:
-    child {I32} = {1}
+    child [I32] = {1}
     original = Pair(child, {"item" = {child}})
     detached ~= copy original
     ~detached.left.push(2)

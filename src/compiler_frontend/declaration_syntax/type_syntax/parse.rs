@@ -19,7 +19,7 @@ use crate::compiler_frontend::datatypes::parsed::ParsedCollectionCapacity;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
 use crate::compiler_frontend::numeric_text::parse::materialize_fixed_scalar;
-use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenPayloadOrigin, TokenRange, TokenRangeError,
@@ -36,10 +36,7 @@ use moth_lexical::numeric::grammar::{NumericLiteralKind, NumericLiteralSign};
 ///      successful declaration and signature parse, and infrastructure failures must abort
 ///      through the typed lane instead of becoming source diagnostics.
 type TypeParseResult<T> = Result<T, HeaderParseFailure>;
-/// A borrowed, checked canonical window used for collection/map speculation.
-///
-/// The type parser never materialises a second owned token stream from a braced body. Every
-/// speculative side and nested parse is a bounded range over the same source-owned arrays.
+/// A checked range over the source-owned tokens inside a bracket type.
 #[derive(Clone, Copy)]
 struct TypeTokenWindow<'a> {
     source: &'a SourceTokens,
@@ -138,10 +135,6 @@ impl<'a> TypeTokenWindow<'a> {
 
     fn cursor(self) -> Result<TokenCursor<'a>, TokenRangeError> {
         TokenCursor::new(self.source, self.range)
-    }
-
-    fn source_id(self) -> SourceId {
-        self.range.source()
     }
 }
 
@@ -254,7 +247,7 @@ fn parse_type_atom(
             ))
         }
 
-        TokenTag::OPEN_CURLY => parse_collection_type(token_stream, context, string_table),
+        TokenTag::TEMPLATE_HEAD => parse_bracket_type(token_stream, context, string_table),
 
         TokenTag::AS => Err(HeaderParseFailure::Diagnostic(
             names_declarations::invalid_type_annotation(
@@ -413,43 +406,38 @@ fn parse_type_postfixes(
     parse_optional_type_suffix(token_stream, with_generic_arguments, context)
 }
 
-/// Parse a type annotation enclosed in `{...}`.
-///
-/// WHAT: handles both growable and fixed collection syntax at the parser boundary.
-///
-/// Two main cases:
-///  1. Growable: `{T}` — the entire inner content parses as a single type.
-///  2. Fixed:    `{N T}` — tokens before the element type become the capacity syntax.
-///
-/// Capacity-only shorthand (`{N}`) is only valid for declaration targets, where the
-/// element type is inferred.
-fn parse_collection_type(
+/// The lexer shares bracket tokens between templates and types. Only an `=` at
+/// this bracket level selects a map, so nested maps remain valid collection elements.
+fn parse_bracket_type(
     token_stream: &mut DeclarationCursor<'_>,
     context: TypeAnnotationContext,
     string_table: &mut StringTable,
 ) -> TypeParseResult<ParsedTypeRef> {
     let span = current_source_span(token_stream);
-    token_stream.advance(); // consume '{'
-    let inner_range = collect_collection_inner_range(token_stream)?;
+    token_stream.advance();
+    let inner_range = collect_bracket_type_inner_range(token_stream)?;
+    if inner_range.is_empty() {
+        let closing_span = current_source_span(token_stream);
+        token_stream.advance();
+        let found = DiagnosticToken::from_static_tag(TokenTag::TEMPLATE_CLOSE);
+        return Err(HeaderParseFailure::Diagnostic(
+            names_declarations::invalid_type_annotation(
+                context,
+                InvalidTypeAnnotationReason::ExpectedTypeAnnotation { found },
+                closing_span,
+            ),
+        ));
+    }
     let source_tokens = token_stream.canonical_cursor().source_tokens();
     let inner = TypeTokenWindow::new(source_tokens, inner_range, token_stream.payload_origin())
         .map_err(|error| {
             HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
                 CompilerStage::HeaderParsing,
-                format!("collection type inner range was invalid: {error:?}",),
+                format!("collection type inner range was invalid: {error:?}"),
             ))
         })?;
-    token_stream.advance(); // consume the outer '}'
+    token_stream.advance();
 
-    if inner.is_empty() {
-        return Ok(ParsedTypeRef::Collection {
-            element: Box::new(ParsedTypeRef::Inferred),
-            span,
-            fixed_capacity: None,
-        });
-    }
-
-    // Map type syntax `{K = V}` takes precedence over collection capacity splitting.
     match scan_top_level_assigns(inner) {
         TopLevelAssignScan::None => {}
         TopLevelAssignScan::One(assign_idx) => {
@@ -468,88 +456,101 @@ fn parse_collection_type(
         }
     }
 
-    if collection_type_slice_can_start_type(inner, context, string_table)? {
-        let parsed_slice = parse_type_slice(inner, context, string_table)?;
-        if let Some(extra_token) = parsed_slice.next_token {
-            let found = inner
-                .diagnostic_token_from_ref(extra_token.view, string_table)
-                .map_err(|error| {
-                    HeaderParseFailure::Infrastructure(
-                        InfrastructureFailure::malformed_token_projection(
-                            "collection element trailing token",
-                            error,
-                        ),
-                    )
-                })?;
-            return Err(HeaderParseFailure::Diagnostic(
-                token_lexical::expected_token_from_projections(
-                    crate::compiler_frontend::compiler_messages::DiagnosticToken::from_static_tag(
-                        TokenTag::CLOSE_CURLY,
-                    ),
-                    Some(found),
-                    Some(SourceSpan::new(inner.source_id(), extra_token.span)),
-                ),
-            ));
-        }
-
-        let element = parsed_slice.parsed_type;
-        reject_trait_this_composition(&element, context, span)?;
-        return Ok(ParsedTypeRef::Collection {
-            element: Box::new(element),
-            span,
-            fixed_capacity: None,
-        });
-    }
-
-    for split_idx in 1..inner.len() {
-        let Some(type_tokens) = inner.subrange(split_idx, inner.len()) else {
-            continue;
-        };
-        if !collection_type_slice_can_start_type(type_tokens, context, string_table)? {
-            continue;
-        }
-
-        if let Some(element) = parse_type_slice_exact(type_tokens, context, string_table)? {
-            reject_trait_this_composition(&element, context, span)?;
-            return Ok(ParsedTypeRef::Collection {
-                element: Box::new(element),
+    if inner.len() == 1 && inner.token_tag_at(0) == Some(TokenTag::NUMERIC_LITERAL) {
+        return Err(HeaderParseFailure::Diagnostic(
+            calls_data::invalid_collection_type(
+                InvalidCollectionTypeReason::ShorthandCapacityNotAllowed,
                 span,
-                fixed_capacity: parsed_capacity(
-                    inner
-                        .subrange(0, split_idx)
-                        .expect("split range is bounded"),
-                    string_table,
-                )?,
-            });
+            ),
+        ));
+    }
+
+    // Keep a brace after a named capacity in the element slot so the error points at the brace.
+    let (element_tokens, fixed_capacity) = if starts_capacity_prefix(inner)
+        || (inner.token_tag_at(0) == Some(TokenTag::SYMBOL)
+            && inner.token_tag_at(1) == Some(TokenTag::OPEN_CURLY))
+    {
+        if inner
+            .token_tag_at(1)
+            .is_some_and(capacity_expression_continues)
+        {
+            return Err(invalid_capacity_expression(inner.token_span_at(0)));
         }
+        let capacity = parsed_capacity(inner, string_table)?;
+        let element = inner
+            .subrange(1, inner.len())
+            .expect("capacity has a following token");
+        (element, Some(capacity))
+    } else {
+        (inner, None)
+    };
+
+    let parsed = parse_type_slice(element_tokens, context, string_table)?;
+    if let Some(extra) = parsed.next_token {
+        if fixed_capacity.is_none()
+            && inner.token_tag_at(0) == Some(TokenTag::SYMBOL)
+            && (capacity_expression_continues(extra.tag())
+                || (matches!(parsed.parsed_type, ParsedTypeRef::Qualified { .. })
+                    && token_can_start_type_atom(extra.tag())))
+        {
+            return Err(invalid_capacity_expression(inner.token_span_at(0)));
+        }
+        return Err(unexpected_type_slice_token(
+            element_tokens,
+            extra,
+            string_table,
+        ));
     }
 
-    if matches!(context, TypeAnnotationContext::DeclarationTarget) {
-        return Ok(ParsedTypeRef::Collection {
-            element: Box::new(ParsedTypeRef::Inferred),
-            span,
-            fixed_capacity: parsed_capacity(inner, string_table)?,
-        });
-    }
+    let element = parsed.parsed_type;
+    reject_trait_this_composition(&element, context, span)?;
+    Ok(ParsedTypeRef::Collection {
+        element: Box::new(element),
+        span,
+        fixed_capacity,
+    })
+}
 
-    Err(HeaderParseFailure::Diagnostic(
-        calls_data::invalid_collection_type(
-            InvalidCollectionTypeReason::ShorthandCapacityNotAllowed,
-            span,
-        ),
+fn starts_capacity_prefix(tokens: TypeTokenWindow<'_>) -> bool {
+    tokens.token_tag_at(0) == Some(TokenTag::NUMERIC_LITERAL)
+        || (tokens.token_tag_at(0) == Some(TokenTag::SYMBOL)
+            && tokens
+                .token_tag_at(1)
+                .is_some_and(token_can_start_type_atom))
+}
+
+fn capacity_expression_continues(tag: TokenTag) -> bool {
+    matches!(
+        tag,
+        TokenTag::ADD
+            | TokenTag::SUBTRACT
+            | TokenTag::MULTIPLY
+            | TokenTag::DIVIDE
+            | TokenTag::MODULUS
+            | TokenTag::INT_DIVIDE
+            | TokenTag::EXPONENT
+            | TokenTag::OPEN_PARENTHESIS
+            | TokenTag::DOT
+    )
+}
+
+fn invalid_capacity_expression(span: Option<SourceSpan>) -> HeaderParseFailure {
+    HeaderParseFailure::Diagnostic(calls_data::invalid_collection_type(
+        InvalidCollectionTypeReason::CapacityNotConstant,
+        span,
     ))
 }
 
-/// Collect the canonical range between the current opening `{` and its matching `}`.
-fn collect_collection_inner_range(
+/// Bound recursive type parsing so it cannot consume tokens after the matching `]`.
+fn collect_bracket_type_inner_range(
     token_stream: &mut DeclarationCursor<'_>,
 ) -> TypeParseResult<TokenRange> {
     let start = token_stream.canonical_cursor().position();
-    let mut nested_collection_depth = 0usize;
+    let mut bracket_depth = 0usize;
 
     loop {
         match token_stream.current_tag() {
-            TokenTag::CLOSE_CURLY if nested_collection_depth == 0 => {
+            TokenTag::TEMPLATE_CLOSE if bracket_depth == 0 => {
                 let end = token_stream.canonical_cursor().position();
                 return TokenRange::try_new_for(
                     token_stream.canonical_cursor().source_tokens(),
@@ -562,17 +563,21 @@ fn collect_collection_inner_range(
                     )))
                 });
             }
-            TokenTag::CLOSE_CURLY => {
-                nested_collection_depth = nested_collection_depth.saturating_sub(1);
+            TokenTag::TEMPLATE_CLOSE => {
+                bracket_depth = bracket_depth.saturating_sub(1);
                 token_stream.advance();
             }
-            TokenTag::OPEN_CURLY => {
-                nested_collection_depth = nested_collection_depth.saturating_add(1);
+            TokenTag::TEMPLATE_HEAD => {
+                bracket_depth = bracket_depth.saturating_add(1);
                 token_stream.advance();
             }
             TokenTag::EOF => {
                 return Err(HeaderParseFailure::Diagnostic(
-                    token_lexical::expected_token_from_projections(crate::compiler_frontend::compiler_messages::DiagnosticToken::from_static_tag(TokenTag::CLOSE_CURLY), Some(DiagnosticToken::from_static_tag(TokenTag::EOF)), current_source_span(token_stream)),
+                    token_lexical::expected_token_from_projections(
+                        DiagnosticToken::from_static_tag(TokenTag::TEMPLATE_CLOSE),
+                        Some(DiagnosticToken::from_static_tag(TokenTag::EOF)),
+                        current_source_span(token_stream),
+                    ),
                 ));
             }
             _ => token_stream.advance(),
@@ -580,121 +585,100 @@ fn collect_collection_inner_range(
     }
 }
 
-/// WHAT: accepts only a single integer literal or a single bare symbol token.
-///       Anything else (arithmetic, calls, field access, floats, etc.) is rejected
-///       with a structured diagnostic so users get the narrow-rule message at the
-///       syntax site rather than a generic parse failure.
-/// WHY: the language only allows literal-or-bare-const capacity in type position;
-///      named constants can still hold arithmetic before they are used in type annotations.
-///      Header parsing has no boundary scalar, so literals materialise at `I64`, the widest
-///      lossless signed carrier; capacity resolution owns the exact `I32` capacity bound.
-///      Capacity must be a positive integer literal.
+/// Header parsing materialises a literal at `I64` so semantic resolution can
+/// apply the positive `I32` bound and check the value and type of named constants.
 fn parsed_capacity(
     tokens: TypeTokenWindow<'_>,
     string_table: &mut StringTable,
-) -> TypeParseResult<Option<ParsedCollectionCapacity>> {
-    if tokens.is_empty() {
-        return Ok(None);
-    }
-    if tokens.len() == 1 {
-        let token_span = tokens.token_span_at(0);
-        match tokens.token_tag_at(0) {
-            Some(TokenTag::NUMERIC_LITERAL) => {
-                let token = tokens.get(0).ok_or_else(|| {
-                    HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-                        CompilerStage::HeaderParsing,
-                        "capacity token payload is invalid",
-                    ))
-                })?;
-                let numeric = match tokens.payload_origin {
-                    Some(origin) => token.numeric_literal_in(origin.strings, string_table),
-                    None => token.numeric_literal().map(|literal| literal.cloned()),
-                }
-                .map_err(|error| {
-                    HeaderParseFailure::Infrastructure(
-                        InfrastructureFailure::malformed_token_projection(
-                            "collection capacity numeric payload",
-                            error,
-                        ),
-                    )
-                })?
-                .ok_or_else(|| {
-                    HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-                        CompilerStage::HeaderParsing,
-                        "capacity token payload is invalid",
-                    ))
-                })?;
-
-                if numeric.kind != NumericLiteralKind::WholeNumber {
-                    return Err(HeaderParseFailure::Diagnostic(
-                        calls_data::invalid_collection_type(
-                            InvalidCollectionTypeReason::CapacityNotInt,
-                            token_span,
-                        ),
-                    ));
-                }
-
-                let value = materialize_fixed_scalar(
-                    &numeric,
-                    numeric.sign,
-                    FixedScalar::I64,
-                    string_table,
+) -> TypeParseResult<ParsedCollectionCapacity> {
+    let token_span = tokens.token_span_at(0);
+    match tokens.token_tag_at(0) {
+        Some(TokenTag::NUMERIC_LITERAL) => {
+            let token = tokens.get(0).ok_or_else(|| {
+                HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
+                    CompilerStage::HeaderParsing,
+                    "capacity token payload is invalid",
+                ))
+            })?;
+            let numeric = match tokens.payload_origin {
+                Some(origin) => token.numeric_literal_in(origin.strings, string_table),
+                None => token.numeric_literal().map(|literal| literal.cloned()),
+            }
+            .map_err(|error| {
+                HeaderParseFailure::Infrastructure(
+                    InfrastructureFailure::malformed_token_projection(
+                        "collection capacity numeric payload",
+                        error,
+                    ),
                 )
-                .map_err(|reason| {
-                    HeaderParseFailure::Diagnostic(token_lexical::invalid_number_literal(
-                        numeric.source_text,
-                        reason,
+            })?
+            .ok_or_else(|| {
+                HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
+                    CompilerStage::HeaderParsing,
+                    "capacity token payload is invalid",
+                ))
+            })?;
+
+            if numeric.kind != NumericLiteralKind::WholeNumber {
+                return Err(HeaderParseFailure::Diagnostic(
+                    calls_data::invalid_collection_type(
+                        InvalidCollectionTypeReason::CapacityNotInt,
                         token_span,
-                    ))
-                })?
-                .as_i64()
-                .ok_or_else(|| {
-                    HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-                        CompilerStage::HeaderParsing,
-                        "capacity literal must materialise as a signed I64 carrier",
-                    ))
-                })?;
+                    ),
+                ));
+            }
 
-                if numeric.sign == NumericLiteralSign::Negative {
-                    return Err(HeaderParseFailure::Diagnostic(
-                        calls_data::invalid_collection_type(
-                            InvalidCollectionTypeReason::NegativeCapacity,
+            let value =
+                materialize_fixed_scalar(&numeric, numeric.sign, FixedScalar::I64, string_table)
+                    .map_err(|reason| {
+                        HeaderParseFailure::Diagnostic(token_lexical::invalid_number_literal(
+                            numeric.source_text,
+                            reason,
                             token_span,
-                        ),
-                    ));
-                }
-
-                return Ok(Some(ParsedCollectionCapacity::Literal {
-                    value,
-                    span: token_span,
-                }));
-            }
-            Some(TokenTag::SYMBOL) => {
-                let Some(name) = tokens
-                    .token_string_id_in(0, string_table)
-                    .map_err(HeaderParseFailure::Infrastructure)?
-                else {
-                    return Err(HeaderParseFailure::Infrastructure(
-                        InfrastructureFailure::internal(
+                        ))
+                    })?
+                    .as_i64()
+                    .ok_or_else(|| {
+                        HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
                             CompilerStage::HeaderParsing,
-                            "symbol token is missing its string payload",
-                        ),
-                    ));
-                };
-                return Ok(Some(ParsedCollectionCapacity::BareConstant {
-                    name,
-                    span: token_span,
-                    local_binding: None,
-                }));
-            }
-            _ => {}
-        }
-    }
+                            "capacity literal must materialise as a signed I64 carrier",
+                        ))
+                    })?;
 
-    let span = tokens.get(0).map(TokenRef::source_span);
-    Err(HeaderParseFailure::Diagnostic(
-        calls_data::invalid_collection_type(InvalidCollectionTypeReason::CapacityNotConstant, span),
-    ))
+            if numeric.sign == NumericLiteralSign::Negative {
+                return Err(HeaderParseFailure::Diagnostic(
+                    calls_data::invalid_collection_type(
+                        InvalidCollectionTypeReason::NegativeCapacity,
+                        token_span,
+                    ),
+                ));
+            }
+
+            Ok(ParsedCollectionCapacity::Literal {
+                value,
+                span: token_span,
+            })
+        }
+        Some(TokenTag::SYMBOL) => {
+            let Some(name) = tokens
+                .token_string_id_in(0, string_table)
+                .map_err(HeaderParseFailure::Infrastructure)?
+            else {
+                return Err(HeaderParseFailure::Infrastructure(
+                    InfrastructureFailure::internal(
+                        CompilerStage::HeaderParsing,
+                        "symbol token is missing its string payload",
+                    ),
+                ));
+            };
+            Ok(ParsedCollectionCapacity::BareConstant {
+                name,
+                span: token_span,
+                local_binding: None,
+            })
+        }
+        _ => Err(invalid_capacity_expression(token_span)),
+    }
 }
 
 // -------------------------
@@ -707,7 +691,7 @@ enum TopLevelAssignScan {
     Multiple,
 }
 
-/// Scan a canonical range for top-level `=` tokens while tracking nested delimiters.
+/// Ignore separators inside nested types and malformed parenthesised or braced fragments.
 fn scan_top_level_assigns(tokens: TypeTokenWindow<'_>) -> TopLevelAssignScan {
     let mut depth = 0usize;
     let mut first_assign = None;
@@ -716,8 +700,10 @@ fn scan_top_level_assigns(tokens: TypeTokenWindow<'_>) -> TopLevelAssignScan {
             continue;
         };
         match tag {
-            TokenTag::OPEN_CURLY | TokenTag::OPEN_PARENTHESIS => depth += 1,
-            TokenTag::CLOSE_CURLY | TokenTag::CLOSE_PARENTHESIS => {
+            TokenTag::TEMPLATE_HEAD | TokenTag::OPEN_CURLY | TokenTag::OPEN_PARENTHESIS => {
+                depth += 1
+            }
+            TokenTag::TEMPLATE_CLOSE | TokenTag::CLOSE_CURLY | TokenTag::CLOSE_PARENTHESIS => {
                 depth = depth.saturating_sub(1);
             }
             TokenTag::ASSIGN if depth == 0 => {
@@ -733,7 +719,7 @@ fn scan_top_level_assigns(tokens: TypeTokenWindow<'_>) -> TopLevelAssignScan {
     first_assign.map_or(TopLevelAssignScan::None, TopLevelAssignScan::One)
 }
 
-/// Parse a map type from the canonical range between `{` and `}`.
+/// Parse a map type from the canonical range between `[` and `]`.
 fn parse_map_type_from_inner_window(
     inner: TypeTokenWindow<'_>,
     assign_idx: usize,
@@ -760,8 +746,8 @@ fn parse_map_type_from_inner_window(
         ));
     }
 
-    let key = try_parse_map_side(key_tokens, context, string_table, span)?;
-    let value = try_parse_map_side(value_tokens, context, string_table, span)?;
+    let key = parse_map_side(key_tokens, context, string_table, span)?;
+    let value = parse_map_side(value_tokens, context, string_table, span)?;
 
     reject_trait_this_composition(&key, context, span)?;
     reject_trait_this_composition(&value, context, span)?;
@@ -773,117 +759,55 @@ fn parse_map_type_from_inner_window(
     })
 }
 
-/// Attempt to parse one side of a map type (`K` or `V`) from a canonical range.
-fn try_parse_map_side(
+fn parse_map_side(
     tokens: TypeTokenWindow<'_>,
     context: TypeAnnotationContext,
     string_table: &mut StringTable,
     span: Option<SourceSpan>,
 ) -> TypeParseResult<ParsedTypeRef> {
-    if let Some(parsed) = parse_type_slice_exact(tokens, context, string_table)? {
-        return Ok(parsed);
-    }
-
-    if map_side_looks_like_fixed_capacity(tokens, context, string_table)? {
+    if tokens.len() > 1 && starts_capacity_prefix(tokens) {
         return Err(HeaderParseFailure::Diagnostic(
             calls_data::invalid_map_type(InvalidMapTypeReason::FixedCapacityNotAllowed, span),
         ));
     }
 
-    if map_side_looks_like_postfix_capacity(tokens, context, string_table)? {
-        return Err(HeaderParseFailure::Diagnostic(
-            calls_data::invalid_map_type(InvalidMapTypeReason::FixedCapacityNotAllowed, span),
-        ));
-    }
-
-    let parsed_slice = parse_type_slice(tokens, context, string_table)?;
-    if let Some(extra_token) = parsed_slice.next_token {
-        let found = tokens
-            .diagnostic_token_from_ref(extra_token.view, string_table)
-            .map_err(|error| {
-                HeaderParseFailure::Infrastructure(
-                    InfrastructureFailure::malformed_token_projection(
-                        "map side trailing token",
-                        error,
-                    ),
-                )
-            })?;
-        return Err(HeaderParseFailure::Diagnostic(
-            token_lexical::expected_token_from_projections(
-                crate::compiler_frontend::compiler_messages::DiagnosticToken::from_static_tag(
-                    TokenTag::CLOSE_CURLY,
-                ),
-                Some(found),
-                Some(SourceSpan::new(tokens.source_id(), extra_token.span)),
-            ),
-        ));
-    }
-
-    Ok(parsed_slice.parsed_type)
-}
-fn map_side_looks_like_fixed_capacity(
-    tokens: TypeTokenWindow<'_>,
-    context: TypeAnnotationContext,
-    string_table: &mut StringTable,
-) -> TypeParseResult<bool> {
-    for split_idx in 1..tokens.len() {
-        let Some(type_tokens) = tokens.subrange(split_idx, tokens.len()) else {
-            continue;
-        };
-        if collection_type_slice_can_start_type(type_tokens, context, string_table)?
-            && parse_type_slice_exact(type_tokens, context, string_table)?.is_some()
-            && parsed_capacity(
-                tokens
-                    .subrange(0, split_idx)
-                    .expect("capacity range is bounded"),
-                string_table,
-            )?
-            .is_some()
-        {
-            return Ok(true);
-        }
-    }
-
-    Ok(false)
-}
-
-/// Detect postfix capacity-like syntax on a map-type side.
-fn map_side_looks_like_postfix_capacity(
-    tokens: TypeTokenWindow<'_>,
-    context: TypeAnnotationContext,
-    string_table: &mut StringTable,
-) -> TypeParseResult<bool> {
-    for split_idx in 1..=tokens.len() {
-        let Some(type_tokens) = tokens.subrange(0, split_idx) else {
-            continue;
-        };
-        if !collection_type_slice_can_start_type(type_tokens, context, string_table)? {
-            continue;
-        }
-        if parse_type_slice_exact(type_tokens, context, string_table)?.is_some() {
-            let Some(remaining) = tokens.subrange(split_idx, tokens.len()) else {
-                continue;
-            };
-            if remaining.is_empty() {
-                continue;
-            }
-            return Ok(matches!(
-                remaining.token_tag_at(0),
-                Some(TokenTag::COLON) | Some(TokenTag::NUMERIC_LITERAL)
+    let parsed = parse_type_slice(tokens, context, string_table)?;
+    if let Some(extra) = parsed.next_token {
+        if matches!(
+            extra.tag(),
+            TokenTag::START_TEMPLATE_BODY | TokenTag::NUMERIC_LITERAL
+        ) {
+            return Err(HeaderParseFailure::Diagnostic(
+                calls_data::invalid_map_type(InvalidMapTypeReason::FixedCapacityNotAllowed, span),
             ));
         }
+        return Err(unexpected_type_slice_token(tokens, extra, string_table));
     }
-    Ok(false)
+    Ok(parsed.parsed_type)
+}
+
+fn unexpected_type_slice_token(
+    tokens: TypeTokenWindow<'_>,
+    extra: TokenRef<'_>,
+    string_table: &mut StringTable,
+) -> HeaderParseFailure {
+    match tokens.diagnostic_token_from_ref(extra, string_table) {
+        Ok(found) => {
+            HeaderParseFailure::Diagnostic(token_lexical::expected_token_from_projections(
+                DiagnosticToken::from_static_tag(TokenTag::TEMPLATE_CLOSE),
+                Some(found),
+                Some(extra.source_span()),
+            ))
+        }
+        Err(error) => HeaderParseFailure::Infrastructure(
+            InfrastructureFailure::malformed_token_projection("bracket type trailing token", error),
+        ),
+    }
 }
 
 struct ParsedTypeSlice<'a> {
     parsed_type: ParsedTypeRef,
-    next_token: Option<ParsedTypeSliceToken<'a>>,
-}
-
-struct ParsedTypeSliceToken<'a> {
-    view: TokenRef<'a>,
-    span: LocalSpan,
+    next_token: Option<TokenRef<'a>>,
 }
 
 /// Parse a bounded canonical range as a type annotation.
@@ -900,78 +824,15 @@ fn parse_type_slice<'a>(
     })?;
     let mut stream = DeclarationCursor::new(cursor).with_payload_origin(tokens.payload_origin);
     let parsed_type = parse_required_type(&mut stream, context, string_table)?;
-    let next_token = match stream.canonical_cursor().current() {
-        Some(view) if stream.current_tag() != TokenTag::EOF => Some(ParsedTypeSliceToken {
-            view,
-            span: view.span(),
-        }),
-        _ => None,
-    };
+    let next_token = stream
+        .canonical_cursor()
+        .current()
+        .filter(|_| stream.current_tag() != TokenTag::EOF);
 
     Ok(ParsedTypeSlice {
         parsed_type,
         next_token,
     })
-}
-
-fn parse_type_slice_exact(
-    tokens: TypeTokenWindow<'_>,
-    context: TypeAnnotationContext,
-    string_table: &mut StringTable,
-) -> TypeParseResult<Option<ParsedTypeRef>> {
-    let parsed_slice = match parse_type_slice(tokens, context, string_table) {
-        Ok(parsed_slice) => parsed_slice,
-        Err(HeaderParseFailure::Diagnostic(_)) => return Ok(None),
-        Err(HeaderParseFailure::Infrastructure(error)) => {
-            return Err(HeaderParseFailure::Infrastructure(error));
-        }
-    };
-    Ok(parsed_slice
-        .next_token
-        .is_none()
-        .then_some(parsed_slice.parsed_type))
-}
-
-/// Heuristic check: can the leading tokens of a range start a valid type annotation?
-fn collection_type_slice_can_start_type(
-    tokens: TypeTokenWindow<'_>,
-    context: TypeAnnotationContext,
-    string_table: &mut StringTable,
-) -> TypeParseResult<bool> {
-    let Some(first_tag) = tokens.token_tag_at(0) else {
-        return Ok(false);
-    };
-
-    let can_start = match first_tag {
-        tag if tag.is_builtin_scalar_type_name() => true,
-        TokenTag::OPEN_CURLY => true,
-
-        TokenTag::TRAIT_THIS => matches!(context, TypeAnnotationContext::TraitRequirement),
-
-        TokenTag::SYMBOL => {
-            if tokens.token_tag_at(1) == Some(TokenTag::DOT) {
-                tokens
-                    .token_string_id_in(2, string_table)?
-                    .is_some_and(|member| symbol_spelling_looks_type_name(member, string_table))
-            } else {
-                tokens
-                    .token_string_id_in(0, string_table)?
-                    .is_some_and(|name| symbol_spelling_looks_type_name(name, string_table))
-            }
-        }
-
-        _ => false,
-    };
-
-    Ok(can_start)
-}
-
-fn symbol_spelling_looks_type_name(name: StringId, string_table: &StringTable) -> bool {
-    string_table
-        .resolve(name)
-        .chars()
-        .next()
-        .is_some_and(|first| first.is_uppercase())
 }
 
 fn parse_generic_arguments(
@@ -989,7 +850,7 @@ fn parse_generic_arguments(
 
     if !allow_generic_application {
         return Err(HeaderParseFailure::Diagnostic(
-            nested_generic_application_error(span, context),
+            nested_generic_application_error(span),
         ));
     }
     match parsed_type {
@@ -1047,7 +908,7 @@ fn parse_generic_arguments(
             token if generic_argument_list_is_finished(token) => break,
             TokenTag::OF => {
                 return Err(HeaderParseFailure::Diagnostic(
-                    nested_generic_application_error(current_source_span(token_stream), context),
+                    nested_generic_application_error(current_source_span(token_stream)),
                 ));
             }
             _other => {
@@ -1106,20 +967,21 @@ fn comma_separates_signature_member(
     let Some(next) = following.current().map(TokenRef::tag) else {
         return false;
     };
-    token_can_start_type_specification(next)
+    // Leave a brace with the member parser so it can report the invalid annotation there.
+    next == TokenTag::OPEN_CURLY || token_can_start_type_specification(next)
 }
 
 /// Recognise type starts for generic comma disambiguation and declaration dispatch.
 /// Declaration dispatch also accepts `~` and `#` markers before the type itself.
 pub(crate) fn token_can_start_type_specification(tag: TokenTag) -> bool {
+    token_can_start_type_atom(tag) || matches!(tag, TokenTag::MUTABLE | TokenTag::HASH)
+}
+
+fn token_can_start_type_atom(tag: TokenTag) -> bool {
     tag.is_builtin_scalar_type_name()
         || matches!(
             tag,
-            TokenTag::SYMBOL
-                | TokenTag::OPEN_CURLY
-                | TokenTag::TRAIT_THIS
-                | TokenTag::MUTABLE
-                | TokenTag::HASH
+            TokenTag::SYMBOL | TokenTag::TEMPLATE_HEAD | TokenTag::TRAIT_THIS
         )
 }
 
@@ -1134,7 +996,7 @@ fn parse_generic_type_argument(
 
     if token_stream.current_tag() == TokenTag::OF {
         return Err(HeaderParseFailure::Diagnostic(
-            nested_generic_application_error(current_source_span(token_stream), context),
+            nested_generic_application_error(current_source_span(token_stream)),
         ));
     }
 
@@ -1153,7 +1015,7 @@ fn generic_argument_list_is_finished(tag: TokenTag) -> bool {
             | TokenTag::NEWLINE
             | TokenTag::COLON
             | TokenTag::TYPE_PARAMETER_BRACKET
-            | TokenTag::CLOSE_CURLY
+            | TokenTag::TEMPLATE_CLOSE
             | TokenTag::BANG
             | TokenTag::QUESTION_MARK
             | TokenTag::EOF
@@ -1162,10 +1024,7 @@ fn generic_argument_list_is_finished(tag: TokenTag) -> bool {
     )
 }
 
-fn nested_generic_application_error(
-    span: Option<SourceSpan>,
-    _context: TypeAnnotationContext,
-) -> DiagnosticDraft {
+fn nested_generic_application_error(span: Option<SourceSpan>) -> DiagnosticDraft {
     generics_traits_api::invalid_generic_application(
         GenericApplicationErrorReason::NestedApplication,
         span,

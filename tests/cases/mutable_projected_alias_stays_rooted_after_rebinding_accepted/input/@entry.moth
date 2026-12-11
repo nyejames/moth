@@ -3,9 +3,9 @@
 -- observing the old field, and write-through must leave the rebound pair's field unchanged. A
 -- nested projection roots in the innermost containing object captured at binding time.
 
-Pair = | first {I32}, second {I32} |
-Inner = | first {I32}, second {I32} |
-Outer = | inner Inner, label {I32} |
+Pair = | first [I32], second [I32] |
+Inner = | first [I32], second [I32] |
+Outer = | inner Inner, label [I32] |
 
 probe ||:
     pair ~= Pair({1}, {2})

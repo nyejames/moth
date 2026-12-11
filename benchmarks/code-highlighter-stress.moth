@@ -95,7 +95,7 @@ parse |source String| -> Maybe I32:
     return Some(number)
 ;
 
-total |values {I32}| -> I32:
+total |values [I32]| -> I32:
     copy sum = 0
     for value in values:
         sum += value
@@ -120,7 +120,7 @@ scale |this Point F64| -> Point F64:
     return Point(value, this.y * 2.0)
 ;
 
-push |this {I32}, value I32|:
+push |this [I32], value I32|:
     this += value
 ;
 
@@ -328,7 +328,7 @@ describe |color Color| -> String:
 ;
 
 -- option handling
-first |values {I32}| -> Maybe I32:
+first |values [I32]| -> Maybe I32:
     if values:
         return Some(values[0])
     return Empty
@@ -346,7 +346,7 @@ scores #= {"alpha" = 10, "beta" = 20, "gamma" = 30}
 nested #= { {1, 2}, {3, 4}, {5, 6} }
 
 -- loops over collections
-sum_all |values {I32}| -> I32:
+sum_all |values [I32]| -> I32:
     copy result = 0
     for value in values:
         result += value
@@ -366,7 +366,7 @@ pair type A, B = |
 -- aliases
 type Name = String
 type Index = I32
-type Lookup = {String = I32}
+type Lookup = [String = I32]
 
 -- casts
 as_int = value as I32
@@ -435,7 +435,7 @@ Square must SHAPE
 Polygon must SHAPE and COMPARABLE and SERIALIZABLE
 
 -- generic parameter bounds
-sort type A is COMPARABLE |values {A}| -> {A}:
+sort type A is COMPARABLE |values [A]| -> [A]:
     return values
 ;
 
@@ -522,7 +522,7 @@ classify |score F64| -> String:
     return "fail"
 ;
 
-format |values {String}| -> String:
+format |values [String]| -> String:
     copy parts = ""
     for index to values.length() by 1:
         if index > 0:
@@ -903,7 +903,7 @@ divide |a F64, b F64| -> F64:
 ;
 
 -- nested control flow
-process_all |values {I32}| -> I32:
+process_all |values [I32]| -> I32:
     copy total = 0
     for value in values:
         if value is 0:
@@ -1166,7 +1166,7 @@ render_document |renderer| -> String:
 ;
 
 -- Example: batch processing
-batch |items {I32}| -> I32:
+batch |items [I32]| -> I32:
     copy processed = 0
     for item in items:
         if item is 0:
@@ -1183,7 +1183,7 @@ distance |a Point F64, b Point F64| -> F64:
 ;
 
 -- Example: string utilities
-join |parts {String}, separator String| -> String:
+join |parts [String], separator String| -> String:
     copy result = ""
     for index to parts.length():
         if index > 0:
@@ -1193,7 +1193,7 @@ join |parts {String}, separator String| -> String:
 ;
 
 -- Example: lookup table
-find |table {String = I32}, key String| -> Maybe I32:
+find |table [String = I32], key String| -> Maybe I32:
     if key in table:
         return Some(table[key])
     return Empty
@@ -1231,7 +1231,7 @@ next_state |current String, event String| -> String:
 -- Example: cache with fixed capacity
 cache = |
     capacity I32,
-    entries {String = String},
+    entries [String = String],
 |
 
 insert_cache |this cache, key String, value String|:
@@ -1260,7 +1260,7 @@ is_separator |char| -> Bool:
 ;
 
 -- Example: report generation
-report |title String, rows {Row}| -> String:
+report |title String, rows [Row]| -> String:
     copy html = "<h1>" + title + "</h1>"
     html += "<table>"
     for row in rows:
@@ -1278,7 +1278,7 @@ retry |action || -> Bool, attempts I32| -> Bool:
 ;
 
 -- Example: weighted choice
-choose |weights {F64}| -> I32:
+choose |weights [F64]| -> I32:
     copy total_weight = 0.0
     for weight in weights:
         total_weight += weight
@@ -1298,7 +1298,7 @@ Node type A ::
 ;
 
 -- Example: tree walk
-walk |node Node I32| -> {I32}:
+walk |node Node I32| -> [I32]:
     match node:
         Leaf | value, | => return {value}
         Branch | left, right, | => return walk(left) + walk(right)

@@ -1,5 +1,5 @@
 $export
-Shell type T = |items T, sibling {I32}|
+Shell type T = |items T, sibling [I32]|
 
 retain type T |child T| -> Shell of T:
     return Shell(child, {0})

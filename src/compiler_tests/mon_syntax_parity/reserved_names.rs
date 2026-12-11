@@ -320,7 +320,7 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
     );
     let string_keyed_map = string_keyed_map
         .with_source_override(format!(
-            "MapHolder = | map {{String = I32}} |\ndata = MapHolder(map = {map_value})\n"
+            "MapHolder = | map [String = I32] |\ndata = MapHolder(map = {map_value})\n"
         ))
         .with_source_nominal_type("", "MapHolder");
     fixtures.push(string_keyed_map);

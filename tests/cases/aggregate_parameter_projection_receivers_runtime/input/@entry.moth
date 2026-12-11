@@ -5,38 +5,38 @@
 -- A known I64 parameter also types the raw leaf of a named operand argument as a plain call,
 -- including through one optional collection or map layer.
 
-read_u64s |values {U64}| -> String, Error!:
+read_u64s |values [U64]| -> String, Error!:
     first = values.get(0)!
     return cast first
 ;
 
-read_i64s |values {I64}| -> String, Error!:
+read_i64s |values [I64]| -> String, Error!:
     first = values.get(0)!
     return cast first
 ;
 
-read_optional |values {U64}?| -> I32:
+read_optional |values [U64]?| -> I32:
     return if values is:
         |present| => then present.length()
         none => then 0
     ;
 ;
 
-read_optional_map |values {U64 = U64}?| -> I32:
+read_optional_map |values [U64 = U64]?| -> I32:
     return if values is:
         |present| => then present.length
         none => then 0
     ;
 ;
 
-read_optional_i64s |values {I64}?| -> String, Error!:
+read_optional_i64s |values [I64]?| -> String, Error!:
     return if values is:
         |present| => then cast present.get(0)!
         none => then "missing"
     ;
 ;
 
-read_optional_i64_map |values {String = I64}?| -> String, Error!:
+read_optional_i64_map |values [String = I64]?| -> String, Error!:
     return if values is:
         |present| => then cast present.get("a")!
         none => then "missing"

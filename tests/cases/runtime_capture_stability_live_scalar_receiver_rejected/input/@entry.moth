@@ -1,4 +1,4 @@
-Bucket = |scores {String = I32}|
+Bucket = |scores [String = I32]|
 
 key || -> String:
     return "k"

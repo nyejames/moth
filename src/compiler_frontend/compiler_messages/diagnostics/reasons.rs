@@ -815,9 +815,7 @@ pub enum InvalidTypeAnnotationReason {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidCollectionTypeReason {
     NegativeCapacity,
-    /// Capacity-only shorthand `{N}` is not allowed in type signatures, aliases,
-    /// struct fields, or return types. It is only valid for declaration targets
-    /// where the initializer provides the element type.
+    /// A fixed collection type is missing its element type.
     ShorthandCapacityNotAllowed,
     /// Fixed collection capacity must be greater than zero.
     ZeroCapacity,
@@ -834,11 +832,6 @@ pub enum InvalidCollectionTypeReason {
     },
     /// Immutable binding initialized with an empty fixed collection literal.
     EmptyImmutableFixedCollection,
-    /// Capacity-only shorthand declaration requires a non-empty collection literal
-    /// so the element type can be inferred.
-    ShorthandEmptyLiteralAmbiguous,
-    /// Capacity-only shorthand declaration requires a collection literal initializer.
-    ShorthandNonLiteralRhs,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

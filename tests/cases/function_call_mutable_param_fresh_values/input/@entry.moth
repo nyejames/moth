@@ -18,7 +18,7 @@ mutate_template_string |value ~String| -> String:
     return value
 ;
 
-mutate_collection |values ~{I32}| -> I32:
+mutate_collection |values ~[I32]| -> I32:
     ~values.push(4)
     return values.length()
 ;

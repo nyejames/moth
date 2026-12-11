@@ -256,7 +256,7 @@ pub fn parse_function_signature_syntax_with_evaluation(
         tag if tag.is_builtin_scalar_type_name()
             || matches!(
                 tag,
-                TokenTag::DATATYPE_NONE | TokenTag::OPEN_CURLY | TokenTag::SYMBOL
+                TokenTag::DATATYPE_NONE | TokenTag::TEMPLATE_HEAD | TokenTag::SYMBOL
             ) =>
         {
             let found = current_diagnostic_token(token_stream, string_table)?.ok_or_else(|| {

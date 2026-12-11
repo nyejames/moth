@@ -183,25 +183,12 @@ pub(crate) fn cast_target_context_for_type_id(
     }
 }
 
-/// Collection-specific parse-time context passed into collection literal parsing.
-///
-/// WHAT: replaces `Option<TypeId>` element hints with the full collection shape
-///       so fixed capacity, element type, and exact semantic identity are available
-///       when the literal is parsed against an explicit or inferred target.
-/// WHY: collection literal behavior differs between growable, fixed, and shorthand
-///      declaration contexts; the parser needs the full shape to validate length
-///      and produce the correct canonical `TypeId`.
+/// Known collection shape at the literal boundary, including its exact type and capacity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ExpectedCollectionContext {
-    /// Explicit collection annotation (growable or fixed) with known element type.
-    Explicit {
-        collection_type_id: TypeId,
-        element_type_id: TypeId,
-        fixed_capacity: Option<usize>,
-    },
-
-    /// Capacity-only shorthand `{N}`: element must be inferred from the literal.
-    CapacityOnlyShorthand { fixed_capacity: usize },
+pub(crate) struct ExpectedCollectionContext {
+    pub(crate) collection_type_id: TypeId,
+    pub(crate) element_type_id: TypeId,
+    pub(crate) fixed_capacity: Option<usize>,
 }
 
 /// Map-specific parse-time context passed into map literal parsing.
@@ -217,13 +204,8 @@ pub(crate) struct ExpectedMapContext {
     pub(crate) map_type_id: Option<TypeId>,
 }
 
-/// Unified curly-brace literal context that distinguishes collections, maps,
-/// and inferred targets so the parser can dispatch to the correct literal shape.
-///
-/// WHAT: replaces the raw `ExpectedCollectionContext` at the expression-dispatch
-///       boundary so `{...}` can lower to either a collection or a map.
-/// WHY: the same source token (`{`) introduces two different literal shapes;
-///      the decision is made from the expected type or from the first entry.
+/// Braces introduce both collection and map literals. The receiving type
+/// selects the grammar when known; otherwise the first entry decides.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ExpectedCurlyLiteralContext {
     /// No annotation: the literal shape must be discovered from the first entry.

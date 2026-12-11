@@ -1,10 +1,10 @@
-Pair = |left {I32}, right {I32}|
+Pair = |left [I32], right [I32]|
 
-peek |value {I32}| -> I32:
+peek |value [I32]| -> I32:
     return value.length()
 ;
 
-put |value ~{I32}, number I32|:
+put |value ~[I32], number I32|:
     ~value.push(number)
 ;
 

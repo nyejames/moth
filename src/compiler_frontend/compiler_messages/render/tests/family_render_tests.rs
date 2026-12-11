@@ -1061,19 +1061,11 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
         ),
         (
             calls_data::invalid_collection_type(
-                InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous,
+                InvalidCollectionTypeReason::ShorthandCapacityNotAllowed,
                 None,
             ),
-            "Capacity-only shorthand requires a non-empty collection literal so the element type can be inferred.",
-            "ShorthandEmptyLiteralAmbiguous",
-        ),
-        (
-            calls_data::invalid_collection_type(
-                InvalidCollectionTypeReason::ShorthandNonLiteralRhs,
-                None,
-            ),
-            "Capacity-only shorthand requires a collection literal initializer.",
-            "ShorthandNonLiteralRhs",
+            "A fixed collection type requires both a capacity and an element type.",
+            "ShorthandCapacityNotAllowed",
         ),
         (
             generics_traits_api::invalid_generic_parameter(

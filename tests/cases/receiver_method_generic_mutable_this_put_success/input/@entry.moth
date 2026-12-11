@@ -1,5 +1,5 @@
 Grid type Item = |
-    values {Item},
+    values [Item],
 |
 
 put type Item |this ~Grid of Item, index I32, value Item| -> Error!:
