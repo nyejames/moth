@@ -8,7 +8,9 @@ use crate::timing_scope_attributed;
 
 use crate::builder_surface::BuilderSurface;
 use crate::builder_surface::definition::CORE_SOURCE_PACKAGE_PREFIXES;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::{
+    ExternalImportResolutionTable, ExternalImportSourceOwner,
+};
 use crate::compiler_frontend::build_config::{
     BuildConfigContractFact, BuildConfigInputSet, BuildConfigResolutionIndex,
     BuilderConfigGlobalSet, ResolvedBuildConfigMap,
@@ -112,6 +114,7 @@ pub(super) struct BoundaryCompilationContext<'a> {
     style_directives: &'a StyleDirectiveRegistry,
     external_packages: &'a Arc<ExternalPackageRegistry>,
     builder_surface: &'a BuilderSurface,
+    external_import_source_owner: ExternalImportSourceOwner<'a>,
     completed_packages: &'a CompletedSourcePackageRegistry,
     /// One immutable resolved configuration namespace for this project/package boundary.
     build_config_values: Arc<ResolvedBuildConfigMap>,
@@ -142,6 +145,7 @@ impl<'a> BoundaryCompilationContext<'a> {
         style_directives: &'a StyleDirectiveRegistry,
         external_packages: &'a Arc<ExternalPackageRegistry>,
         builder_surface: &'a BuilderSurface,
+        external_import_source_owner: ExternalImportSourceOwner<'a>,
         completed_packages: &'a CompletedSourcePackageRegistry,
         build_config_values: ResolvedBuildConfigMap,
         canonical_source_facts: Vec<BuildConfigContractFact>,
@@ -157,6 +161,7 @@ impl<'a> BoundaryCompilationContext<'a> {
             style_directives,
             external_packages,
             builder_surface,
+            external_import_source_owner,
             completed_packages,
             build_config_values: Arc::new(build_config_values),
             canonical_source_facts,
@@ -815,6 +820,7 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
             external_packages: effective_external_packages,
             build_config_values: effective_build_config_values,
             external_dependency_resolution_table: effective_external_dependency_resolution_table,
+            external_import_source_owner: self.boundary.external_import_source_owner,
             source_provider_dependencies: &source_provider_dependencies,
             provider_materialisations: self.provider_materialisations,
             global_string_table: Some(self.global_string_table),

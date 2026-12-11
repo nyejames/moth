@@ -9,7 +9,7 @@ use crate::compiler_frontend::compiler_messages::diagnostic_types::TypeDisplayId
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::facts::{
     CountFact, FactCapacityError, FactCodec, IdRemap, OptStringFact, OptTokenFact, OptTypeFact,
-    OptUnitFact, PathFact, StringFact, TypeFact, UnitCode, UnitFact, unit_code,
+    PathFact, StringFact, TypeFact, UnitCode, UnitFact, unit_code,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
     LabelDraftMessage, LabelMessageCode,
@@ -22,19 +22,18 @@ use crate::compiler_frontend::compiler_messages::render::{
     render_duplicate_trait_requirement, render_generic_bound_private_surface_leak,
     render_invalid_function_signature, render_invalid_generic_application,
     render_invalid_generic_instantiation, render_invalid_generic_parameter,
-    render_invalid_parameter_contract, render_invalid_receiver_declaration,
-    render_invalid_this_usage, render_invalid_trait_conformance,
-    render_invalid_trait_incompatibility, render_invalid_trait_keyword_usage,
-    render_private_type_in_exported_api, render_title_only, render_trait_name_used_as_type,
-    render_trait_private_surface_leak, render_unknown_trait, render_unsupported_trait_feature,
+    render_invalid_receiver_declaration, render_invalid_this_usage,
+    render_invalid_trait_conformance, render_invalid_trait_incompatibility,
+    render_invalid_trait_keyword_usage, render_private_type_in_exported_api, render_title_only,
+    render_trait_name_used_as_type, render_trait_private_surface_leak, render_unknown_trait,
+    render_unsupported_trait_feature,
 };
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticSeverity, GenericApplicationErrorReason, GenericInferenceSubject,
     InvalidFunctionSignatureReason, InvalidGenericInstantiationReason,
-    InvalidGenericParameterReason, InvalidParameterContractReason,
-    InvalidReceiverDeclarationReason, InvalidThisUsageReason, InvalidTraitConformanceReason,
-    InvalidTraitIncompatibilityReason, InvalidTraitKeywordUsageReason, ParameterContractKind,
-    PublicGenericOwnerKind,
+    InvalidGenericParameterReason, InvalidReceiverDeclarationReason, InvalidThisUsageReason,
+    InvalidTraitConformanceReason, InvalidTraitIncompatibilityReason,
+    InvalidTraitKeywordUsageReason, PublicGenericOwnerKind,
 };
 use crate::compiler_frontend::datatypes::generic_bindings::BindingConflict;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -73,97 +72,6 @@ unit_code! {
         EmptyArgumentList = 2,
         MissingArgumentAfterComma = 3,
         NestedApplication = 4,
-    }
-}
-
-unit_code! {
-    impl ParameterContractKind {
-        Wire = 1,
-        Route = 2,
-    }
-}
-
-unit_code! {
-    pub(crate) enum InvalidParameterContractCode {
-        MissingSpecification = 1,
-        InvalidPosition = 2,
-        WireArrowNotAllowed = 3,
-        RouteOutputMissing = 4,
-        RouteRepeatedArrow = 5,
-        NestedContract = 6,
-        MutableParameter = 7,
-        ParameterDefault = 8,
-        ReceiverContract = 9,
-        MultipleSpecificationTypes = 10,
-    }
-}
-
-impl InvalidParameterContractCode {
-    pub(crate) fn of(reason: &InvalidParameterContractReason) -> Self {
-        Self::split(*reason).0
-    }
-
-    fn split(
-        reason: InvalidParameterContractReason,
-    ) -> (
-        Self,
-        Option<ParameterContractKind>,
-        Option<ParameterContractKind>,
-    ) {
-        use InvalidParameterContractReason as Reason;
-        match reason {
-            Reason::MissingSpecification { contract } => {
-                (Self::MissingSpecification, Some(contract), None)
-            }
-            Reason::InvalidPosition { contract } => (Self::InvalidPosition, Some(contract), None),
-            Reason::WireArrowNotAllowed => (Self::WireArrowNotAllowed, None, None),
-            Reason::RouteOutputMissing => (Self::RouteOutputMissing, None, None),
-            Reason::RouteRepeatedArrow => (Self::RouteRepeatedArrow, None, None),
-            Reason::NestedContract { outer, inner } => {
-                (Self::NestedContract, Some(outer), Some(inner))
-            }
-            Reason::MutableParameter { contract } => (Self::MutableParameter, Some(contract), None),
-            Reason::ParameterDefault { contract } => (Self::ParameterDefault, Some(contract), None),
-            Reason::ReceiverContract { contract } => (Self::ReceiverContract, Some(contract), None),
-            Reason::MultipleSpecificationTypes { contract } => {
-                (Self::MultipleSpecificationTypes, Some(contract), None)
-            }
-        }
-    }
-
-    pub(crate) fn to_reason(
-        self,
-        contract: Option<ParameterContractKind>,
-        nested_contract: Option<ParameterContractKind>,
-    ) -> Option<InvalidParameterContractReason> {
-        use InvalidParameterContractReason as Reason;
-        Some(match self {
-            Self::MissingSpecification => Reason::MissingSpecification {
-                contract: contract?,
-            },
-            Self::InvalidPosition => Reason::InvalidPosition {
-                contract: contract?,
-            },
-            Self::WireArrowNotAllowed => Reason::WireArrowNotAllowed,
-            Self::RouteOutputMissing => Reason::RouteOutputMissing,
-            Self::RouteRepeatedArrow => Reason::RouteRepeatedArrow,
-            Self::NestedContract => Reason::NestedContract {
-                outer: contract?,
-                inner: nested_contract?,
-            },
-            Self::MutableParameter => Reason::MutableParameter {
-                contract: contract?,
-            },
-            Self::ParameterDefault => Reason::ParameterDefault {
-                contract: contract?,
-            },
-            Self::ReceiverContract => Reason::ReceiverContract {
-                contract: contract?,
-            },
-            Self::MultipleSpecificationTypes => Reason::MultipleSpecificationTypes {
-                contract: contract?,
-            },
-        })
     }
 }
 
@@ -913,27 +821,6 @@ diagnostic_family! {
 }
 
 diagnostic_family! {
-    INVALID_PARAMETER_CONTRACT {
-        internal: 1038,
-        stable: "MOTH-SYNTAX-0038",
-        category: DiagnosticCategory::Syntax,
-        severity: DiagnosticSeverity::Error,
-        title: "Invalid parameter contract",
-        facts: [
-            code: UnitFact<InvalidParameterContractCode>,
-            contract: OptUnitFact<ParameterContractKind>,
-            nested_contract: OptUnitFact<ParameterContractKind>,
-        ],
-        labels: [],
-        extra: None,
-        ctor: manual,
-        reason_key: code,
-        view: InvalidParameterContractView,
-        render: render_invalid_parameter_contract,
-    }
-}
-
-diagnostic_family! {
     INVALID_THIS_USAGE {
         internal: 3040,
         stable: "MOTH-RULE-0040",
@@ -1066,7 +953,6 @@ unit_code! {
         ReceiverMutabilityMismatch = 11,
         ParameterCountMismatch = 12,
         ParameterModeMismatch = 13,
-        ParameterContractMismatch = 14,
         ParameterTypeMismatch = 15,
         ReturnCountMismatch = 16,
         ReturnTypeMismatch = 17,
@@ -1092,7 +978,6 @@ impl InvalidTraitConformanceCode {
             Reason::ReceiverMutabilityMismatch { .. } => Self::ReceiverMutabilityMismatch,
             Reason::ParameterCountMismatch { .. } => Self::ParameterCountMismatch,
             Reason::ParameterModeMismatch { .. } => Self::ParameterModeMismatch,
-            Reason::ParameterContractMismatch { .. } => Self::ParameterContractMismatch,
             Reason::ParameterTypeMismatch { .. } => Self::ParameterTypeMismatch,
             Reason::ReturnCountMismatch { .. } => Self::ReturnCountMismatch,
             Reason::ReturnTypeMismatch { .. } => Self::ReturnTypeMismatch,
@@ -1122,9 +1007,6 @@ pub(crate) enum InvalidTraitConformanceShape<Type> {
         found: usize,
     },
     ParameterModeMismatch {
-        parameter_index: usize,
-    },
-    ParameterContractMismatch {
         parameter_index: usize,
     },
     ParameterTypeMismatch {
@@ -1174,9 +1056,6 @@ impl<Type> InvalidTraitConformanceShape<Type> {
             Shape::ParameterModeMismatch { .. } => {
                 InvalidTraitConformanceCode::ParameterModeMismatch
             }
-            Shape::ParameterContractMismatch { .. } => {
-                InvalidTraitConformanceCode::ParameterContractMismatch
-            }
             Shape::ParameterTypeMismatch { .. } => {
                 InvalidTraitConformanceCode::ParameterTypeMismatch
             }
@@ -1219,8 +1098,7 @@ impl FactCodec for InvalidTraitConformanceFact {
                 CountFact::encode(expected, &mut words[1..2])?;
                 CountFact::encode(found, &mut words[2..3])?;
             }
-            InvalidTraitConformanceShape::ParameterModeMismatch { parameter_index }
-            | InvalidTraitConformanceShape::ParameterContractMismatch { parameter_index } => {
+            InvalidTraitConformanceShape::ParameterModeMismatch { parameter_index } => {
                 CountFact::encode(parameter_index, &mut words[1..2])?;
             }
             InvalidTraitConformanceShape::ParameterTypeMismatch {
@@ -1271,9 +1149,6 @@ impl FactCodec for InvalidTraitConformanceFact {
             Code::ParameterModeMismatch => Shape::ParameterModeMismatch {
                 parameter_index: CountFact::decode(words.get(1..2)?)?,
             },
-            Code::ParameterContractMismatch => Shape::ParameterContractMismatch {
-                parameter_index: CountFact::decode(words.get(1..2)?)?,
-            },
             Code::ParameterTypeMismatch => Shape::ParameterTypeMismatch {
                 parameter_index: CountFact::decode(words.get(1..2)?)?,
                 expected_type: TypeFact::decode(words.get(2..3)?)?,
@@ -1321,7 +1196,6 @@ pub(crate) fn decode_invalid_trait_conformance_names(
             | InvalidTraitConformanceCode::ReceiverMutabilityMismatch
             | InvalidTraitConformanceCode::ParameterCountMismatch
             | InvalidTraitConformanceCode::ParameterModeMismatch
-            | InvalidTraitConformanceCode::ParameterContractMismatch
             | InvalidTraitConformanceCode::ParameterTypeMismatch
             | InvalidTraitConformanceCode::ReturnCountMismatch
             | InvalidTraitConformanceCode::ReturnTypeMismatch
@@ -1396,13 +1270,6 @@ fn split_invalid_trait_conformance(
         } => {
             reason_name = Some(requirement_name);
             Shape::ParameterModeMismatch { parameter_index }
-        }
-        Reason::ParameterContractMismatch {
-            requirement_name,
-            parameter_index,
-        } => {
-            reason_name = Some(requirement_name);
-            Shape::ParameterContractMismatch { parameter_index }
         }
         Reason::ParameterTypeMismatch {
             requirement_name,
@@ -1671,18 +1538,6 @@ diagnostic_family! {
     }
 }
 
-pub(crate) fn invalid_parameter_contract(
-    reason: InvalidParameterContractReason,
-    span: Option<SourceSpan>,
-) -> DiagnosticDraft {
-    let (code, contract, nested_contract) = InvalidParameterContractCode::split(reason);
-    DiagnosticDraft::with_facts(&INVALID_PARAMETER_CONTRACT, span, |cursor| {
-        cursor.push::<UnitFact<InvalidParameterContractCode>>(&code)?;
-        cursor.push::<OptUnitFact<ParameterContractKind>>(&contract)?;
-        cursor.push::<OptUnitFact<ParameterContractKind>>(&nested_contract)
-    })
-}
-
 pub(crate) fn invalid_generic_parameter(
     reason: InvalidGenericParameterReason,
     span: Option<SourceSpan>,
@@ -1789,7 +1644,6 @@ pub(crate) fn duplicate_trait_requirement(
 pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES: &[FamilyRow] = &[
     INVALID_GENERIC_APPLICATION,
     INVALID_GENERIC_PARAMETER,
-    INVALID_PARAMETER_CONTRACT,
     INVALID_THIS_USAGE,
     INVALID_RECEIVER_DECLARATION,
     INVALID_GENERIC_INSTANTIATION,

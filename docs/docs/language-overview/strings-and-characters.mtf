@@ -1,18 +1,48 @@
-Moth has two string source forms and one character form. Both string forms share one semantic `String` type at ordinary typed boundaries.
+Use `String` for text. Moth defines it as a transparent alias for
+`["[Char]"]`, a growable collection of Unicode scalar values. The two
+spellings name exactly the same type.
 
 [codeblock, $code "moth":
-    escaped_slice = "Hello\nworld"
-    letter = '🦋'
+    quoted String = "Hi"
+    letters [Char] = ['H', 'i']
+    greeting = [:Hi]
 
-    name = "Priya"
-    message = [:
-        Hello, [name]
-    ]
+    characters [Char] = quoted
+    message String = letters
+    same = characters is message    -- true
 ]
 
-### Quoted string slices
+A quoted literal, a list of characters and a text template can all produce
+the same string. Switching the type spelling requires no cast and makes
+no copy. Use `["[Char]"]` when you want to draw attention to the elements.
+The usual rules for shared access and mutation apply to both spellings.
 
-Double quotes create escaped string slices. They support exactly these escapes:
+### Strings in generic code
+
+A function that takes a collection can work on a string. Look at the
+element type to see what the function repeats.
+
+[codeblock, $code "moth":
+    duplicate type Item {
+        items [Item] -> [Item]
+    :
+        return [..items, ..items]
+    }
+
+    numbers = duplicate([1, 2])        -- [1, 2, 1, 2]
+    echo String = duplicate("Hi")      -- "HiHi"
+    words [String] = duplicate(["Hi"]) -- ["Hi", "Hi"]
+]
+
+In `duplicate("Hi")`, `Item` is `Char`. The result is a collection of
+characters, so it is still a `String`. In the last call, `Item` is itself
+`String`. The function repeats whole strings. Spread opens one level in
+both calls. See @../generics/ (Generics) and @../aliases/#type-aliases (Type aliases).
+
+### Quoted text
+
+Double quotes enclose text. For example, `"Hello\nworld"` contains a line
+break. Moth accepts the following escapes in quoted text.
 
 - `\\` for a backslash
 - `\"` for a double quote
@@ -25,114 +55,90 @@ across a physical newline.
 
 ### MON string boundary
 
-Source quoted slices keep exactly the five escapes listed above; source widening is deferred. MON literal data uses its own bounded decoder, which additionally accepts `\u{H...}` with 1–6 ASCII hex digits; no source escape implementation is shared. This does not change source availability. MON accepts only quoted strings and characters; raw template syntax is not a MON string literal, while a folded or runtime-evaluated template result is an ordinary serialisable `String`. See @../mon/#mon-format (MON format).
-
-A quoted string slice is read-only content. It has no character or substring
-mutation surface and isn't concatenated with `+`. A slice may be read,
-compared, passed, returned, stored and inserted into templates. A mutable
-binding that currently holds a slice may be reassigned. That doesn't make the
-slice contents mutable.
-
-[codeblock, $code "moth":
-    name ~= "Priya"
-    ~name = "Rob"  -- reassigns the mutable binding, doesn't mutate the slice
-]
+MON accepts the five escapes above and Unicode escapes of the form `\u{H...}` with one to six ASCII hexadecimal digits. A MON string literal uses quotes. A Moth text template can supply a serialisable value after it evaluates. See @../mon/#mon-format (MON format).
 
 ### Characters
 
-Single quotes create `Char` values.
+Single quotes enclose a character. A character and a text containing one
+character have different types.
 
-### Template strings
+[codeblock, $code "moth":
+    letter Char = 'H'
+    text String = "H"
+    count = text.length()   -- 1
+]
 
-Square brackets create string templates. Templates produce owned string values
-and may fold at compile time or lower to runtime string construction.
+Length and collection positions count Unicode scalar values. A displayed
+symbol can contain several scalars. A fresh literal or template can fill
+a fixed collection such as `["[16 Char]"]` when the compiler can prove it
+fits. An existing string keeps its type. See
+@../collections/#fixed-collections (Fixed collections).
 
-Templates are the idiomatic and canonical way to:
-
-- concatenate strings
-- interpolate values
-- build runtime or compile-time text
-- produce strings that need full template composition
+### Joining text
 
 [codeblock, $code "moth":
     first = "Hello, "
     second = "world"
-    message = [first, second]
-
-    name = "Priya"
-    greeting = [: Hello, [name]]
+    parts [String] = [first, second]    -- two strings
+    joined String = [..first, ..second] -- "Hello, world"
+    greeting = [:[first][second]!]      -- "Hello, world!"
 ]
 
-Use ["[left, right]"] for concatenation. Don't use `+`:
+Each unspread head item contributes one element. `..` adds the elements of a
+collection. In a text body, each text contribution already contributes its
+characters. Spreading `parts` gives two texts again because spread opens only
+one level. The `+` operator accepts numbers only.
 
-[codeblock, $code "moth":
-    -- VALID: template concatenation
-    joined = [left, right]
-
-    -- INVALID: + is a numeric operator only
-    joined = left + right
-]
-
-Source `String + String` is invalid because `+` is a numeric operator only.
-Runtime equality compares content for every `String` origin, and String map
-keys use the same content rule. Non-JS map lowering remains target-gated. See
-@../progress (Progress matrix) for current target support.
-
-### One semantic `String` type
-
-Quoted slices and template-produced strings share one `String` type at
-ordinary typed boundaries. They share:
-
-- parameter and return compatibility
-- equality
-- choice payload equality
-- collection and map value use
-- `String` map-key use
-- casts
-- IO and external `StringContent` boundaries
-- template insertion
-- aliases and generic use where `String` is concrete
-
-Construction origin doesn't create hidden equality, hashing, map-key or
-call-compatibility rules.
+Use `""` for empty text. An empty ordinary template body is invalid even
+when the result type is known. See @../templates (Templates) for interpolation,
+formatting, control flow and how slots compose text.
 
 ### Equality
 
-`String` supports `is` and `is not`. `String` doesn't support ordering
-operators (`<`, `<=`, `>`, `>=`).
+Strings support `is` and `is not`. Two strings are equal when they
+contain the same characters in the same order, regardless of how you
+constructed them. Leading spaces and differences in case count.
 
 [codeblock, $code "moth":
-    slice = "hello"
-    template = [: hello]
-
-    -- VALID: equality across both forms
-    same = slice is template
-
-    -- INVALID: ordering is not supported
-    -- ordered = slice < template
+    same = "Hi" is [:Hi]              -- true
+    different = "Hi" is not " Hi"     -- true
 ]
 
-### Binding reassignment versus content mutation
+Strings have no ordering operators. Individual `Char` values support
+both equality and ordering.
 
-A mutable binding that holds a string can be reassigned. Quoted slices are
-immutable. Templates produce owned `String` values. The current source
-surface does not yet expose in-place string mutation operations.
+Among collections only `String` has content equality. It also supports
+@../collections/#hash-maps (Hash map) keys and participates in
+@../custom-types/#equality (Custom Type equality).
+
+### Changing text
+
+A fresh mutable binding lets you edit text with ordinary collection operations.
+You can also replace the whole value.
 
 [codeblock, $code "moth":
-    text ~= "initial"
-    ~text = "replacement"  -- valid: reassigns the binding
-
-    -- No mutation API exists:
-    -- text.append("more")  -- invalid
-    -- text[0] = 'X'        -- invalid
+    text ~= "Hi"
+    ~text.push('!')        -- "Hi!"
+    ~text = "Hello"        -- "Hello"
 ]
 
-### Templates
+Mutation needs exclusive access. If a map still needs the text as a key,
+use `copy` when storing the key to keep editing the original independently.
+See @../collections/#hash-maps (Hash maps) for examples.
 
-Templates own interpolation, formatting, slots, wrappers and structured
-content. See @../templates (Templates) for the complete system.
+### Formatting a value in a body
 
-Quoted slices and templates both participate in the language's `String` surface.
-Expression-position raw backtick slices aren't implemented. Inside a template
-body, backticks, backslashes and physical newlines are ordinary body text
-available to the active formatter.
+An ordinary head takes elements. A body or slot that expects text can also
+format supported values. The choice of type spelling makes no difference.
+
+[codeblock, $code "moth":
+    count I32 = 42
+    numbers = [count]              -- a collection of integers
+    digits String = [:[count]]     -- "42"
+    chars [Char] = [:[count]]      -- "42"
+    invalid String = [count]       -- an integer is not a Char
+]
+
+In a template body, backticks, backslashes and physical newlines reach the
+active formatter as body text. Backticks do not delimit raw string literals
+in expressions.

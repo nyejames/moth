@@ -1,8 +1,8 @@
 //! String helpers for the JS runtime.
 //!
-//! WHAT: canonical runtime handling for Moth `String` values and value-to-string conversion.
-//! WHY: generic output formatting has a distinct contract from typed String operations and must
-//!      preserve the existing nullish and map-display behavior.
+//! WHAT: generic display conversion for `@core/io` console output via `__moth_io_write`.
+//! WHY: absent values render as empty text and maps use a placeholder instead of JavaScript
+//!      object text.
 
 use crate::backends::js::JsEmitter;
 

@@ -520,7 +520,6 @@ fn catch_handler_warning_codes() -> Vec<&'static str> {
         success_types: vec![builtin_type_ids::fixed_scalar(FixedScalar::I32)],
         authored_success_slot_count: 1,
         error_type: None,
-        parameter_contracts: Vec::new(),
     }));
     let success_types = [builtin_type_ids::fixed_scalar(FixedScalar::I32)];
     let site = CatchFallibleHandlerSite {

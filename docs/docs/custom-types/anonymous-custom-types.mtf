@@ -1,0 +1,243 @@
+An anonymous Custom Type has ordinary Custom Type semantics without an
+independently writable source type name. Its hidden nominal identity belongs
+either to an inline declaration or to a literal site in a const context.
+Runtime construction uses an established anonymous type and cannot invent one.
+
+Identical fields do not make independently declared anonymous types
+compatible. Named and anonymous values share the same access, copy, equality
+and compile-time rules.
+
+### Declaration-owned anonymous types
+
+An inline field declaration supplies a stable hidden type for that field:
+
+[codeblock, $code "moth":
+    Window = (
+        title String,
+        bounds = (
+            width I32,
+            height I32,
+        ),
+    )
+
+    window = Window("Game", bounds = (width = 1280, height = 720))
+    bounds = window.bounds
+]
+
+Every `Window.bounds` uses the identity owned by that declaration.
+The fresh literal receives that exact type from the field. Projecting it into
+the local `bounds` preserves its type and alias relationship.
+
+A value materialised from a separate constant keeps that constant's identity:
+
+[codeblock, $code "moth":
+    other_bounds #= (width = 1280, height = 720)
+
+    -- Rejected: other_bounds has a different hidden nominal type.
+    invalid_window = Window("Game", bounds = other_bounds)
+]
+
+Context supplies the type of a new literal. It does not convert an existing
+value by matching its shape. A named field-only type still requires its
+named constructor.
+
+Inline declarations use the full Custom Type grammar, including common
+fields and one variant section. Their anonymous descendants have their own
+declaration-owned identities. Distinct member paths, including fields in
+different variants, remain distinct declarations.
+
+### Runtime construction
+
+Every runtime anonymous literal needs an established anonymous receiving type.
+This applies recursively, including nonempty literals and nested children.
+The receiver may come from a declared field or an existing hidden-typed place.
+Its fields can receive ordinary runtime expressions.
+
+[codeblock, $code "moth":
+    resize {
+        window ~Window, width I32, height I32
+    :
+        ~window.bounds = (width = width, height = height)
+    }
+]
+
+Source context determines this rule, not whether the initialiser happens to
+fold. An ordinary binding does not provide a receiver merely by using literal
+field values:
+
+[codeblock, $code "moth":
+    invalid_values {
+        title String
+    :
+        -- Rejected: neither literal has an established receiving type.
+        from_input = (title = title)
+        literal_only = (count = 3)
+    }
+]
+
+Use a named Custom Type for a new runtime shape. Later uses and sibling
+expressions cannot supply a missing receiver. A diagnostic identifies the
+unreceived literal rather than assigning it a new hidden identity.
+
+Entries have unique names and value expressions. They carry no type
+annotations or field access qualifiers. Initialisers use the surrounding
+scope and run once in source order. Earlier field labels introduce no local
+bindings for later initialisers.
+
+### Const-owned anonymous types
+
+A const-context literal may establish its own hidden nominal identity when
+no anonymous receiver supplies one:
+
+[codeblock, $code "moth":
+    defaults #= (
+        saved = (count = 3),
+        fresh = (enabled = true),
+    )
+
+    state ~= defaults
+    ~state.fresh.enabled = false
+    independent = copy state
+    count = independent.saved.count
+]
+
+Each const literal site without a receiver owns a distinct type, even when
+its labels, order and leaf types match another site's. Evaluation of that
+site, runtime materialisation, aliases and explicit copies preserve its identity.
+`#` requires compile-time evaluation without selecting another type family.
+
+Const inference still needs enough evidence to type the fields. Bare `none`
+cannot infer an optional type, an untyped empty collection cannot infer an
+element type and a bare closure cannot infer a callback signature.
+
+### Empty values
+
+Empty runtime literals follow the same receiving rule as nonempty ones:
+
+[codeblock, $code "moth":
+    Container = (child = ())
+    container = Container(child = ())
+
+    check_empty_values {:
+        -- Rejected: these runtime literals have no receiving type.
+        empty = ()
+        holder = (child = ())
+    }
+]
+
+The declaration of `Container.child` establishes its hidden type. Its constructor
+therefore supplies the receiving context for `child = ()`. A receiving type
+with defaulted fields can also accept `()`, applying those field defaults.
+See @#construction-and-fields (Construction and fields).
+
+Named empty declarations, inline empty type declarations and const empty values
+remain valid. Materialising an already completed constant preserves its type:
+
+[codeblock, $code "moth":
+    Marker = ()
+    marker = Marker()
+
+    empty_value #= ()
+    runtime_empty = empty_value
+]
+
+Independent const empty literal sites have distinct nominal identities.
+`()` is not a universal tuple or unit type, and ordinary no-value function
+completion remains separate. A later use cannot supply the missing receiving
+type for an independently authored runtime empty literal.
+
+### Context through value-producing branches
+
+An established anonymous receiver can type a fresh literal through a
+value-producing conditional:
+
+[codeblock, $code "moth":
+    default_size #= (width = 1280, height = 720)
+    size ~= default_size
+
+    ~size = if wide {
+        then (width = 1920, height = 1080)
+    else:
+        then (width = 1280, height = 720)
+    }
+]
+
+Both branches construct the already established type of `size`. Without a
+receiver, runtime branch literals are rejected. Const branch literals may
+own distinct identities and do not unify by shape. The compiler does not
+choose the first branch's type for the others, infer fields from sibling
+expressions or infer a closed variant set from values.
+
+Known inline field types also supply their declared field receivers and
+defaults. See @#construction-and-fields (Construction and fields).
+
+### Crossing ordinary boundaries
+
+A named Custom Type carries its anonymous children through ordinary function
+arguments, results and module boundaries. The permission includes transitively
+nested children:
+
+[codeblock, $code "moth":
+    window_width {
+        window Window -> I32
+    :
+        return window.bounds.width
+    }
+]
+
+The parameter names `Window`, whose declaration already establishes
+`bounds`. A receiver can project and bind that hidden child locally.
+The hidden identity remains the same in another module.
+
+An exported anonymous constant also preserves its original identity through
+imports, aliases and re-exports. Eligible whole constants can become runtime
+values. See @../constants/#constant-custom-values (Constant Custom Type values).
+
+These boundaries introduce no spelling for an independently authored hidden
+parameter type, result type, alias or trait-conformance target. Anonymous
+types have no directly attached methods.
+
+A hidden value cannot independently determine a collection or map element type,
+or serve as an arbitrary generic argument. Inline type declarations belong to
+declared fields. A named type containing anonymous children can appear in
+collection, option and generic positions through the named type.
+
+Publishing a hidden child with its named owner or constant does not make an
+unrelated private named type public. Ordinary public-interface restrictions
+still apply.
+
+### Enclosing generics
+
+Inline anonymous declarations inherit the named owner's generic parameters.
+Their identity includes the declaration origin and enclosing concrete
+specialisation. Corresponding children of `Envelope of String` and
+`Envelope of I32` are different types, even when that child's own fields
+are concrete.
+
+[codeblock, $code "moth":
+    Envelope type T = (
+        payload = (
+            value T,
+        ),
+    )
+
+    envelope = Envelope(payload = (value = "Hello"))
+]
+
+The declared relationship between `payload.value` and `T` supports
+ordinary immediate inference of `String`. It does not infer undeclared
+structure or inspect a function body. A contextual literal in a generic body
+receives the specialised declaration identity rather than defining a new one. See
+@../generics/#generic-inference (Generic inference).
+
+### Access and capabilities
+
+Anonymous values follow ordinary reference, mutation, copy, borrow and lifetime
+rules. Nesting creates no implicit copy, new region or lifetime exemption.
+A mutable container can replace an eligible slot without gaining authority
+to mutate a readonly child stored there.
+
+Declared callback slots follow the separate @../closures/ (closure contract),
+including inside anonymous common or payload fields. A literal can receive
+such a declared slot, but it cannot independently infer a callback signature.
+Sharing notation with MON adds no source serialisation operation.

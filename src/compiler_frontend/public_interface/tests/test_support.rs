@@ -16,7 +16,7 @@ use crate::compiler_frontend::ast::{
     ResolvedPublicTypeRootKind, ResolvedTraitRequirementFact,
 };
 use crate::compiler_frontend::datatypes::ReceiverKey;
-use crate::compiler_frontend::datatypes::definitions::{FieldDefinition, StructTypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterListId, NominalTypeId, TypeId};
 use crate::compiler_frontend::semantic_identity::{
@@ -98,12 +98,12 @@ pub(crate) fn register_struct(
     let path = path_fork
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    env.register_nominal_struct(StructTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
         fields,
         generic_parameters,
-        const_record: false,
+        variants: Box::new([]),
     })
 }
 
@@ -166,6 +166,8 @@ pub(crate) fn receiver_entry(
         receiver,
         source_file: PathId::ROOT,
         receiver_mutable: false,
+        evaluation: crate::compiler_frontend::datatypes::CallableEvaluation::Runtime,
+        imported_origin: None,
         value_carried: true,
         signature,
     }

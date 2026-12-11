@@ -494,9 +494,7 @@ fn expand_expression<'a>(
                 push_expression(entry.value().id(), context, out);
             }
         }
-        Operation::Struct { fields }
-        | Operation::Choice { fields, .. }
-        | Operation::RouteConstruct { fields, .. } => {
+        Operation::Struct { fields } | Operation::Choice { fields, .. } => {
             for field in fields.iter() {
                 push_expression(field.value().id(), context, out);
             }
@@ -705,6 +703,7 @@ fn expand_owned_runtime_template_node<'a>(
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::ChildTemplate { .. }
         | OwnedRuntimeTemplateNode::ConditionalWrapper { .. }
+        | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }

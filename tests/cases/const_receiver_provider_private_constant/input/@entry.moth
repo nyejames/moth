@@ -1,0 +1,5 @@
+@provider coordinate, caption
+start #I32 = 99
+number #I32 = coordinate()
+label #String = caption()
+~[:[start],[number],[label]]

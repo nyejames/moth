@@ -25,15 +25,11 @@ use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::{
-    GenericInferenceSubject, InvalidCallShapeReason, InvalidGenericInstantiationReason,
-    ValueReceiverContext,
+    GenericInferenceSubject, InvalidGenericInstantiationReason, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, TypeDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::{CustomVariantDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::environment::{
     GenericParameter as EnvironmentGenericParameter, TypeEnvironment,
 };
@@ -47,7 +43,7 @@ use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 pub(crate) enum GenericNominalTemplate<'a> {
     StructFields(&'a [ConstructorField]),
-    ChoiceVariants(&'a [ChoiceVariantDefinition]),
+    ChoiceVariants(&'a [CustomVariantDefinition]),
 }
 
 /// Contextual facts available before a nominal constructor's arguments are parsed.
@@ -61,7 +57,6 @@ pub(crate) struct GenericNominalConstructorContext<'a> {
     pub diagnostic_name: CallDiagnosticName<'static>,
     pub template: GenericNominalTemplate<'a>,
     pub span: Option<SourceSpan>,
-    pub route_input_evidence: Option<(TypeId, TypeId)>,
 }
 
 /// Contextual bindings and source evidence collected before argument parsing.
@@ -154,23 +149,6 @@ pub(crate) fn seed_generic_nominal_constructor(
         &mut evidence_locations,
         string_table,
     )?;
-
-    if let Some((template_type_id, concrete_type_id)) = constructor_context.route_input_evidence {
-        let mut evidence_context = NominalBindingEvidenceContext {
-            nominal_path: constructor_context.nominal_path,
-            diagnostic_name: constructor_context.diagnostic_name,
-            bindings: &mut bindings,
-            evidence_locations: &mut evidence_locations,
-            type_environment,
-            string_table,
-        };
-        collect_route_input_binding_evidence(
-            &mut evidence_context,
-            template_type_id,
-            concrete_type_id,
-            constructor_context.span,
-        )?;
-    }
 
     Ok(GenericNominalConstructorSeed {
         bindings,
@@ -406,44 +384,36 @@ fn collect_expected_type_bindings(
                 }
             }
 
-            // A concrete struct definition of the same path lets us bind field types.
-            Some(TypeDefinition::Struct(def)) if &def.path == constructor_context.nominal_path => {
-                if let GenericNominalTemplate::StructFields(template_fields) =
-                    constructor_context.template
-                {
-                    let Some(expected_fields) = type_environment.fields_for(expected_type_id)
-                    else {
-                        continue;
-                    };
-                    if template_fields.len() != expected_fields.len() {
-                        continue;
+            // A concrete custom definition of the same path binds the constructor template's half.
+            Some(TypeDefinition::Custom(def)) if &def.path == constructor_context.nominal_path => {
+                match constructor_context.template {
+                    GenericNominalTemplate::StructFields(template_fields) => {
+                        let expected_fields = def.fields.as_ref();
+                        if template_fields.len() != expected_fields.len() {
+                            continue;
+                        }
+                        collect_pairwise_type_bindings(
+                            template_fields
+                                .iter()
+                                .zip(expected_fields)
+                                .map(|(template, expected)| (template.type_id, expected.type_id)),
+                            &mut evidence_context,
+                            constructor_context.span,
+                        )?;
                     }
-                    collect_pairwise_type_bindings(
-                        template_fields
-                            .iter()
-                            .zip(expected_fields)
-                            .map(|(template, expected)| (template.type_id, expected.type_id)),
-                        &mut evidence_context,
-                        constructor_context.span,
-                    )?;
-                }
-            }
-
-            // A concrete choice definition of the same path lets us bind variant payload types.
-            Some(TypeDefinition::Choice(def)) if &def.path == constructor_context.nominal_path => {
-                if let GenericNominalTemplate::ChoiceVariants(template_variants) =
-                    constructor_context.template
-                {
-                    let Some(expected_variants) = type_environment.variants_for(expected_type_id)
-                    else {
-                        continue;
-                    };
-                    collect_choice_variant_bindings(
-                        template_variants,
-                        expected_variants,
-                        &mut evidence_context,
-                        constructor_context.span,
-                    )?;
+                    GenericNominalTemplate::ChoiceVariants(template_variants) => {
+                        let Some(expected_variants) =
+                            type_environment.variants_for(expected_type_id)
+                        else {
+                            continue;
+                        };
+                        collect_choice_variant_bindings(
+                            template_variants,
+                            expected_variants,
+                            &mut evidence_context,
+                            constructor_context.span,
+                        )?;
+                    }
                 }
             }
 
@@ -577,57 +547,6 @@ fn collect_nominal_binding_evidence(
     }
 }
 
-/// Collect concrete Route input evidence for a generic choice's trailing field.
-///
-/// WHAT: unifies the selected payload field with the concrete input and records bindings only
-///      when the complete structural walk matches.
-/// WHY: Route contracts require exact semantic types, so structural mismatches and repeated
-///      generic conflicts are input mismatches rather than ordinary missing inference evidence.
-fn collect_route_input_binding_evidence(
-    context: &mut NominalBindingEvidenceContext<'_>,
-    template_type_id: TypeId,
-    concrete_type_id: TypeId,
-    span: Option<SourceSpan>,
-) -> Result<(), CallValidationError> {
-    let canonical_parameters = context
-        .type_environment
-        .canonical_parameters_for_nominal(context.nominal_path)
-        .ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "Generic nominal '{}' has no canonical parameter list after registration",
-                    context
-                        .diagnostic_name
-                        .rendered_callee_name(context.string_table)
-                ),
-            )
-        })?;
-
-    match context
-        .type_environment
-        .try_collect_type_parameter_bindings_typeid(
-            template_type_id,
-            concrete_type_id,
-            &mut *context.bindings,
-        ) {
-        Ok(true) => {
-            context.evidence_locations.record_first_bindings(
-                canonical_parameters,
-                &*context.bindings,
-                span,
-            );
-            Ok(())
-        }
-        Ok(false) | Err(_) => Err(calls_data::invalid_call_shape(
-            InvalidCallShapeReason::RouteInputFieldMismatch,
-            None,
-            span,
-        )
-        .into()),
-    }
-}
-
 /// Pairwise generic binding collection between two `TypeId` slices.
 ///
 /// WHAT: for each position, collects one template-to-concrete binding pair with evidence.
@@ -650,8 +569,8 @@ fn collect_pairwise_type_bindings(
 /// WHAT: for each variant in the choice declaration template, match it with the corresponding
 /// expected variant and, if both are record payloads, delegate to `collect_pairwise_type_bindings`.
 fn collect_choice_variant_bindings(
-    template_variants: &[ChoiceVariantDefinition],
-    expected_variants: &[ChoiceVariantDefinition],
+    template_variants: &[CustomVariantDefinition],
+    expected_variants: &[CustomVariantDefinition],
     context: &mut NominalBindingEvidenceContext<'_>,
     span: Option<SourceSpan>,
 ) -> Result<(), CallValidationError> {
@@ -660,17 +579,11 @@ fn collect_choice_variant_bindings(
     }
 
     for (template_variant, expected_variant) in template_variants.iter().zip(expected_variants) {
-        let (
-            ChoiceVariantPayloadDefinition::Record {
-                fields: template_fields,
-            },
-            ChoiceVariantPayloadDefinition::Record {
-                fields: expected_fields,
-            },
-        ) = (&template_variant.payload, &expected_variant.payload)
-        else {
+        let template_fields = template_variant.payload.as_ref();
+        let expected_fields = expected_variant.payload.as_ref();
+        if template_fields.is_empty() || expected_fields.is_empty() {
             continue;
-        };
+        }
         if template_fields.len() != expected_fields.len() {
             continue;
         }

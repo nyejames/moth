@@ -26,6 +26,9 @@ You can also rename a whole namespace.
 
 A dependency alias is visible only in the file where it is written. It does not change the exported name in the source file, and it is not automatically re-exported.
 
+The new name follows the imported symbol's category. Functions, constants and
+namespaces use `snake_case`, types use `PascalCase` and traits use `UPPER_CASE`.
+
 ### No shadowing
 
 An alias cannot hide an existing name. If `render` is already declared in the file, `@other render` is an error. Pick a different local name instead.

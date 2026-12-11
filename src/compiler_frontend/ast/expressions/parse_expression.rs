@@ -174,9 +174,9 @@ fn pending_typed_error_input<'a, 'env, 'tokens>(
     );
     deferred_input.stop_at_named_entry = input.stop_at_named_entry;
     deferred_input.stop_at_adjacent_operand = input.stop_at_adjacent_operand;
+    deferred_input.template_head_item = input.template_head_item;
     deferred_input.numeric_deferral_owner = input.numeric_deferral_owner;
     deferred_input.retain_pending_numeric_fragment = input.retain_pending_numeric_fragment;
-    deferred_input.route_argument_context = input.route_argument_context;
     deferred_input.mismatch_context = input.mismatch_context;
     deferred_input
 }
@@ -433,7 +433,6 @@ fn create_expression_until_with_seeded_items_inner(
     );
     inner_input.numeric_deferral_owner = input.numeric_deferral_owner;
     inner_input.retain_pending_numeric_fragment = input.retain_pending_numeric_fragment;
-    inner_input.route_argument_context = input.route_argument_context;
     inner_input.stop_at_named_entry = input.stop_at_named_entry;
     inner_input.stop_at_adjacent_operand = input.stop_at_adjacent_operand;
     let mut collected = seed_items;
@@ -1243,6 +1242,7 @@ fn collect_expression_fragment_into(
         // Inside a group the `)` is always consumed, so a missing `)` reports as a delimiter error.
         // A group is never a receiving boundary and takes expected-result evidence from its own
         // parse, so only the root keeps the grammar's boundary and consumption policy.
+        let template_head_item = input.template_head_item && !in_group && expression.is_empty();
         let mut dispatch_state = ExpressionDispatchState {
             expected_type: input.expected_type,
             cast_target_context: input.cast_target_context,
@@ -1255,7 +1255,7 @@ fn collect_expression_fragment_into(
             expression,
             next_number_negative: &mut next_number_negative,
             retain_pending_numeric_fragment: input.retain_pending_numeric_fragment,
-            route_argument_context: input.route_argument_context,
+            template_head_item,
             mismatch_context: input.mismatch_context,
             stop_at_adjacent_operand: input.stop_at_adjacent_operand && !in_group,
             group_frames: &mut group_frames,
@@ -1271,7 +1271,6 @@ fn collect_expression_fragment_into(
             input.string_table,
             input.path_fork,
         )?;
-        input.route_argument_context = None;
         let (close_group, early_value) = match dispatch_step {
             ExpressionTokenStep::Continue => (false, None),
             ExpressionTokenStep::Advance => {
@@ -1479,7 +1478,6 @@ fn create_expression_until_with_policy(
     // its consumer could never retain the complete position.
     inner_input.numeric_deferral_owner = input.numeric_deferral_owner;
     inner_input.retain_pending_numeric_fragment = input.retain_pending_numeric_fragment;
-    inner_input.route_argument_context = input.route_argument_context;
 
     let result = create_expression_with_trailing_newline_policy(inner_input);
 

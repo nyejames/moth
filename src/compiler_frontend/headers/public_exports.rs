@@ -16,7 +16,7 @@
 //! - Pass 1 collects all public authored declarations for every root file.
 //! - Pass 2 resolves public dependencies against the completed authored export maps.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::builtins::casts::traits::is_core_cast_trait_name;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -76,9 +76,10 @@ struct PublicExportDependencyResolutionInput<'a, 'provider> {
     selection: &'a DependencySelection,
     selection_index: usize,
     exporting_source: &'a PathId,
+    source_files: &'a SourceDatabase,
     external_package_registry: &'a ExternalPackageRegistry,
     source_provider_dependencies: &'a SourceProviderDependencySet<'provider>,
-    external_dependency_resolution_table: &'a ExternalImportResolutionTable,
+    external_imports: ExternalImportSourceResolutions<'a>,
     string_table: &'a mut StringTable,
     path_fork: &'a mut PathInternerFork,
 }
@@ -143,7 +144,7 @@ pub(super) fn build_public_exports(
     source_files: &SourceDatabase,
     external_package_registry: &ExternalPackageRegistry,
     source_provider_dependencies: &SourceProviderDependencySet<'_>,
-    external_dependency_resolution_table: &ExternalImportResolutionTable,
+    external_imports: ExternalImportSourceResolutions<'_>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> PublicExportDataResult<()> {
@@ -185,20 +186,20 @@ pub(super) fn build_public_exports(
         module_symbols,
         source_package_locations,
         resolver,
+        source_files,
         external_package_registry,
         source_provider_dependencies,
-        external_dependency_resolution_table,
+        external_imports,
         string_table,
         path_fork,
     )?;
     build_module_root_public_dependencies(
         module_symbols,
         module_root_locations,
-        resolver,
         source_files,
         external_package_registry,
         source_provider_dependencies,
-        external_dependency_resolution_table,
+        external_imports,
         string_table,
         path_fork,
     )?;
@@ -282,9 +283,10 @@ fn build_source_package_public_dependencies(
     module_symbols: &mut ModuleSymbols,
     mut export_locations: FxHashMap<String, PublicExportLocations>,
     resolver: &ProjectPathResolver,
+    source_files: &SourceDatabase,
     external_package_registry: &ExternalPackageRegistry,
     source_provider_dependencies: &SourceProviderDependencySet<'_>,
-    external_dependency_resolution_table: &ExternalImportResolutionTable,
+    external_imports: ExternalImportSourceResolutions<'_>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> PublicExportDataResult<()> {
@@ -325,9 +327,10 @@ fn build_source_package_public_dependencies(
                             selection,
                             selection_index,
                             exporting_source: &root_file_interned,
+                            source_files,
                             external_package_registry,
                             source_provider_dependencies,
-                            external_dependency_resolution_table,
+                            external_imports,
                             string_table,
                             path_fork,
                         },
@@ -452,11 +455,10 @@ fn build_module_root_public_exports_pass1(
 fn build_module_root_public_dependencies(
     module_symbols: &mut ModuleSymbols,
     mut export_locations: FxHashMap<PathId, PublicExportLocations>,
-    _resolver: &ProjectPathResolver,
-    _source_files: &SourceDatabase,
+    source_files: &SourceDatabase,
     external_package_registry: &ExternalPackageRegistry,
     source_provider_dependencies: &SourceProviderDependencySet<'_>,
-    external_dependency_resolution_table: &ExternalImportResolutionTable,
+    external_imports: ExternalImportSourceResolutions<'_>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> PublicExportDataResult<()> {
@@ -523,9 +525,10 @@ fn build_module_root_public_dependencies(
                         selection,
                         selection_index,
                         exporting_source: &root_source,
+                        source_files,
                         external_package_registry,
                         source_provider_dependencies,
-                        external_dependency_resolution_table,
+                        external_imports,
                         string_table,
                         path_fork,
                     },
@@ -567,8 +570,9 @@ fn resolve_public_export_dependency_or_provider(
         selection,
         selection_index,
         exporting_source,
+        source_files,
         external_package_registry,
-        external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies,
         string_table,
         path_fork,
@@ -631,57 +635,57 @@ fn resolve_public_export_dependency_or_provider(
             "external provider dependency is missing its checked target fact",
         )));
     }
-    if let Some(provider_target) = dependency.dependency.provider_target.as_ref() {
-        let mut scratch = Vec::new();
-        let source_str = path_fork.render_portable(*exporting_source, &*string_table, &mut scratch);
-        if let Some(resolved) =
-            external_dependency_resolution_table.get(&source_str, provider_target.raw_prefix())
-        {
-            if !provider_target.remaining_components().is_empty() {
-                return Err(HeaderParseFailure::Diagnostic(
-                    imports::direct_symbol_path_import(
-                        dependency.dependency.path,
-                        Some(dependency.dependency.span),
-                    ),
-                ));
-            }
-            let package = external_package_registry
-                .get_package_by_id(resolved.package_id)
+    if let Some(provider_target) = dependency.dependency.provider_target.as_ref()
+        && let Some(resolved) = external_imports.get_for_source(
+            source_files,
+            dependency.dependency.dependency_shell_id.source,
+            provider_target.raw_prefix(),
+        )
+    {
+        if !provider_target.remaining_components().is_empty() {
+            return Err(HeaderParseFailure::Diagnostic(
+                imports::direct_symbol_path_import(
+                    dependency.dependency.path,
+                    Some(dependency.dependency.span),
+                ),
+            ));
+        }
+        let package = external_package_registry
+            .get_package_by_id(resolved.package_id)
+            .ok_or_else(|| {
+                HeaderParseFailure::Diagnostic(imports::missing_import_target(
+                    dependency.dependency.path,
+                    Some(dependency.dependency.span),
+                ))
+            })?;
+        if !package.source_bindable {
+            return Err(HeaderParseFailure::Diagnostic(
+                imports::invalid_import_path(
+                    dependency.dependency.path,
+                    InvalidImportPathReason::ImplicitPackage,
+                    Some(dependency.dependency.span),
+                ),
+            ));
+        }
+        let symbol_name = string_table.resolve(selection.source_name);
+        let Some(symbol_id) =
+            external_package_registry.resolve_package_symbol(&package.path, symbol_name)
+        else {
+            let diagnostic_path = path_fork
+                .try_intern_child(dependency.dependency.path, selection.source_name)
                 .ok_or_else(|| {
-                    HeaderParseFailure::Diagnostic(imports::missing_import_target(
-                        dependency.dependency.path,
-                        Some(dependency.dependency.span),
+                    HeaderParseFailure::Diagnostic(token_lexical::source_span_capacity(
+                        0,
+                        u32::MAX,
+                        SourceSpanCapacityResource::LogicalPath,
+                        None,
                     ))
                 })?;
-            if !package.source_bindable {
-                return Err(HeaderParseFailure::Diagnostic(
-                    imports::invalid_import_path(
-                        dependency.dependency.path,
-                        InvalidImportPathReason::ImplicitPackage,
-                        Some(dependency.dependency.span),
-                    ),
-                ));
-            }
-            let symbol_name = string_table.resolve(selection.source_name);
-            let Some(symbol_id) =
-                external_package_registry.resolve_package_symbol(&package.path, symbol_name)
-            else {
-                let diagnostic_path = path_fork
-                    .try_intern_child(dependency.dependency.path, selection.source_name)
-                    .ok_or_else(|| {
-                        HeaderParseFailure::Diagnostic(token_lexical::source_span_capacity(
-                            0,
-                            u32::MAX,
-                            SourceSpanCapacityResource::LogicalPath,
-                            None,
-                        ))
-                    })?;
-                return Err(HeaderParseFailure::Diagnostic(
-                    imports::missing_import_target(diagnostic_path, Some(selection.source_span)),
-                ));
-            };
-            return Ok(PublicExportTarget::External(symbol_id));
-        }
+            return Err(HeaderParseFailure::Diagnostic(
+                imports::missing_import_target(diagnostic_path, Some(selection.source_span)),
+            ));
+        };
+        return Ok(PublicExportTarget::External(symbol_id));
     }
 
     resolve_public_export_dependency(

@@ -1,4 +1,4 @@
-A constant initializer must fully evaluate during AST construction.
+A constant initialiser must evaluate completely at compile time.
 
 [codeblock, $code "moth":
     base #I32 = 4
@@ -15,7 +15,7 @@ A constant may depend on:
 - imported constants
 - foldable operators
 - foldable casts
-- foldable struct construction
+- foldable Custom Type construction
 - foldable templates
 - other compile-time values
 
@@ -39,17 +39,17 @@ Circular constant dependencies are compilation errors. That includes a cycle for
 
 ### Structural values fold without final text
 
-A folded `String` is not always plain text. A file path, and the bare site root `@/`, fold to a
-`String` that carries a structural anchor rather than characters, because the final URL depends on
-output placement the frontend has not chosen yet.
+A file path and the bare site root `@/` fold to values of type `String`.
+The compiler preserves an anchor for each URL until the builder knows
+where the output will go.
 
 [codeblock, $code "moth":
     logo #= @assets/logo.svg
     image #= [: <img src="[logo]">]
 ]
 
-Both are complete constants. The compiler knows the whole semantic value, so composition, storage,
-export and template insertion all fold normally.
+Both are complete constants. Composition, storage, export, spread and
+template insertion all preserve their anchors.
 
 What cannot fold is an operation that needs the final characters while an anchor is unresolved, such
 as comparing one of these strings against a literal URL. That is diagnosed rather than folded
@@ -71,18 +71,7 @@ Examples:
 - `F64 -> String` uses Moth's stable formatter.
 - Compile-time and runtime template interpolation use the same F64 formatting.
 
-The compiler must not change the result of a shared operation by folding it. A required const function has no runtime body. Its deliberate access exception is described in @../functions/function-declarations (Function declarations).
-
-### Advisory const facts
-
-The compiler may discover private const facts for optimisation.
-
-Those facts do not:
-
-- change source semantics
-- create dependency-bindable declarations
-- participate in header dependency sorting
-- turn a runtime binding into a source constant
+The compiler must not change the result of a shared operation by folding it. A required const function has no runtime body. Its deliberate access exception is described in @../functions/#function-declarations (Function declarations).
 
 ### Static Bool control flow
 
@@ -90,38 +79,21 @@ An ordinary `if` condition may fold to a known `Bool`. A `$config`-marked `Bool`
 input is one source of that folded value. `$config` does not add a separate
 conditional form.
 
-Both branches first parse, resolve and type-check as normal source. Stage 4 then selects
-one branch, preserving the selected branch's lexical scope; inactive executable work does
-not reach HIR or later analysis. Runtime conditions remain runtime branches.
+Moth checks both branches before selecting one. The selected branch keeps
+its lexical scope. Only that branch executes. A runtime condition still
+chooses a branch at runtime.
 
-This is not target conditional compilation. Ordinary `$config` values and static `if`
-cannot remove declarations or dependencies. Future structural source selection waits for
-`$feature`; advisory const facts do not create source constants or structural conditional
-compilation.
+A static condition selects executable work. It cannot remove declarations
+or dependencies. A runtime binding remains a runtime binding even when
+the compiler can predict its value.
 
-Stage 4 performs this selection after final constant values and full branch validation,
-then derives terminality and executable facts from the selected AST.
+### Required evaluation
 
-### Mandatory evaluation and optional optimisation
-
-Required `#` constants and source const-function calls must evaluate during
-Stage 4 semantic compilation in every build profile. The compiler also performs
-deterministic, semantics-preserving eager folding of pure typed expressions when
-needed or justified by measured cost. Any compile-time diagnostic retains its
-authored source meaning. Early folding preserves selected fast-operation evidence
-for `$safe_math`, failure and catch validation obligations and any data needed
-by the selected static branches.
-
-An ordinary runtime function does not become a compile-time function merely
-because an optimiser could evaluate one call. Optional whole-function folding
-never influences static source selection, constraint verification or source
-acceptance. Debug and release must construct equivalent validated HIR from the
-same semantic inputs.
-
-The compiler performs no ordinary-function folding in any build profile.
-Optional post-semantic folding is deferred: a future pass needs benchmark
-evidence of an advantage over backend optimisation and must operate only after
-semantic verification.
+A `#` binding or a const function call must evaluate at compile time in
+every build profile. An ordinary function cannot supply a required constant.
+Optimisation cannot change source validity, static selection, failure order
+or constraint checks. For example, an operation that uses fast arithmetic
+still counts against `$safe_math` when its result folds to a constant.
 
 Required const execution remains bounded by typed project settings:
 

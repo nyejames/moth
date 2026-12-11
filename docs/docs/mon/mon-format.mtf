@@ -1,14 +1,7 @@
-The MON format is Moth Object Notation as serialised literal data: one root
-record written in the shared MON notation and restricted to literal values.
-Every value in a completed document must be a supported literal form.
-
-A MON reader never evaluates Moth expressions. Arithmetic, templates, calls,
-casts, field projections, variables and constant references are rejected even
-when the compiler could fold them. Rejection happens before expression
-evaluation, not after evaluating and inspecting a result.
-
-The standalone Rust crate `moth_mon` owns the codec. The compiler provides the
-same API and Rust types through the convenience re-export `moth::mon`. Full standalone-use examples belong in the crate documentation rather than this format reference.
+Moth Object Notation (MON) stores one record of literal data. A schema
+defines the types, names and defaults that the reader expects. Expressions
+such as calls, casts, arithmetic and templates are invalid even when their
+result is constant.
 
 ### One root record
 
@@ -27,7 +20,7 @@ omitted. These forms have the same record meaning:
     )
 ]
 
-A lone scalar, collection or choice is not a document. Put it in a named root
+A lone scalar, collection or variant is not a document. Put it in a named root
 field. The explicit empty root is `()`. Empty and comments-only input denotes
 an empty root record. Validation still checks every required field.
 
@@ -41,7 +34,7 @@ invalid. The file and in-memory document grammars are identical.
 
 Values nest recursively subject to resource limits and the receiving schema.
 Supported values are records, ordered collections, maps, quoted strings,
-characters, booleans, numeric literal data, `none`, literal choices and
+characters, booleans, numeric literal data, `none`, literal variant values and
 qualified nominal record data.
 
 Record fields have unique identifier labels and explicit `= value` entries.
@@ -56,15 +49,24 @@ the only line breaks; CRLF counts as one break. Every other Unicode whitespace
 character is horizontal whitespace and may separate the label from `=`. At
 least one whitespace character must also follow `=`; the value may start after
 a newline. A comment cannot replace either required whitespace character, and
-a line comment cannot bridge the label to an `=` on a later line. This format
-tightening rejects missing `=` spacing and label-to-`=` line breaks that an
-earlier reader accepted.
+a line comment cannot bridge the label to an `=` on a later line.
 
-MON collections may contain different literal kinds and different record
-shapes. The receiving schema enforces its element type. Heterogeneous text
-changes no Moth collection typing rule and adds no `Any` type to Moth.
+Square brackets enclose literal sequences and maps. A MON sequence keeps one
+element per written item, including when all of its elements are texts.
+Nested sequences keep their boundaries. The receiving schema checks each
+element. There is no source construction inference, splicing, interpolation,
+wrapper, directive or head/body form in MON.
 
-Maps preserve insertion order. Keys use the supported Moth map-key families:
+[codeblock, $code "text":
+    chapters = ["Introduction", "Installation"],
+    rows = [[1, 2], [3, 4]],
+    positions = ["intro" = 1, "install" = 2],
+]
+
+MON can read heterogeneous literal kinds and record shapes before validation.
+The schema enforces the collection element type.
+
+Maps preserve insertion order. The supported Moth map-key families are
 `String`, `Bool`, `Char`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`
 and `Byte`, with each width retaining its own range and comparison. Bare names
 are references, not key shorthand, and are invalid as
@@ -79,47 +81,66 @@ on either side.
 Duplicate keys are rejected rather than keeping the first or last value. Keys
 compare as decoded values under the receiving key contract, so different escape
 or numeric spellings cannot evade uniqueness. A key of one declared type never
-matches another. String and Char remain distinct, and Bool is not a numeric
-key. Record labels remain identifiers, while map keys are data: a
-string-keyed map does not become a record.
+matches another. A text key and a single `Char` key remain distinct. A `Bool`
+key is never numeric. Record labels are identifiers. A map with text keys
+remains a map.
 
-The empty forms never change kind:
-
-- `{=}` is always an empty map and the spacing exception for non-empty map
-  entries; `{}` is always an empty collection.
-- A map schema rejects `{}` and a collection schema rejects `{=}`. Schema
-  context never changes a container's kind.
+An empty sequence uses `["[]"]` and an empty map uses `["[=]"]`.
+The schema checks the kind. It cannot reinterpret an empty sequence as text
+or a map. Quote empty text as `""`.
 
 [codeblock, $code "text":
-    scores = {"Priya" = 10, "Rob" = 12},
-    empty_scores = {=},
-    empty_items = {},
+    scores = ["Priya" = 10, "Rob" = 12],
+    empty_scores = [=],
+    empty_items = [],
     empty_record = (),
 ]
 
 ### Reserved user names
 
-Moth and MON apply the shared name law from
-@../language-overview/#comments-and-naming (Comments and naming) to user names.
-It covers record labels, named arguments and nominal qualifiers. It also
-covers choice and variant names plus schema field and payload names. Schema
-preparation and text reading enforce the rule. Validation and encoding also
-enforce it for programmatic values and defaults.
-The format rejects invalid names such as `__LoOp`,
+Moth and MON share the lexical identifier and reserved-name rules from
+@../language-overview/#comments-and-naming (Comments and naming). MON does not
+apply Moth source declaration-category casing. The shared rules cover record
+labels, named arguments and nominal qualifiers. They also
+cover Custom Type and variant names, schema field and payload names, supplied values and defaults.
+The format rejects invalid names such as `__LoOp`, `_Select`,
 `_U64`, `dec01` and `dec257`.
-Invalid supplied names report `InvalidIdentifier`. Preparation projects invalid
-schema names to `InvalidSchema` and invalid default names to `InvalidDefault`.
+`String`, `string` and `_string` are ordinary MON identifiers. Their spelling
+does not give a field a text schema.
 
-`true`, `false` and `none` remain literal values, not user names. Quoted String
-data and string map keys remain unrestricted by reserved-name matching.
+An invalid name reports `InvalidIdentifier` in data, `InvalidSchema` in a schema and `InvalidDefault` in a default value.
+
+`true`, `false` and `none` remain literal values. Reserved-name matching
+does not restrict quoted text or text map keys.
 
 ### Strings and characters
 
-Strings use double quotes and Char uses single quotes. A Char decodes as
-exactly one Unicode scalar value. String contents are preserved without
-Unicode normalisation or implicit line-ending conversion. An unescaped newline
-or CRLF inside a string stays byte-for-byte content, because MON is data, not
-Moth source.
+Use double quotes for Moth text and single quotes for one `Char`. A character decodes as exactly one Unicode scalar value. MON preserves
+text without Unicode normalisation or line-ending conversion. An unescaped
+newline or CRLF inside a string stays byte-for-byte content.
+
+[codeblock, $code "text":
+    initial = 'H',
+    greeting = "Hi",
+    blank = "",
+    words = ["Hello", "World"],
+    no_words = [],
+    one_blank = [""],
+    counts = ["Hi" = 2],
+]
+
+In Moth source, `"Hi"`, `["['H', 'i']"]` and `["[:Hi]"]` can all produce
+the same text. A producer writes that value as `"Hi"` in MON, including in a
+map key. A text schema rejects a character list, even an empty list.
+The fields `words`, `no_words` and `one_blank` all have type `["[String]"]`.
+They contain two texts, no texts and one empty text respectively.
+
+A Moth field declared as `String` or `["[Char]"]` always uses the same
+quoted representation. This also applies to defaults and map keys.
+
+A standalone schema can explicitly request a sequence of character
+literals. This is a distinct data format from quoted text. A reader follows
+the schema even when there are no elements to inspect.
 
 MON strings accept exactly `\\`, `\"`, `\n`, `\r`, `\t` and `\u{H...}`.
 MON characters accept exactly `\\`, `\'`, `\n`, `\r`, `\t` and `\u{H...}`.
@@ -129,11 +150,9 @@ non-hex digits, surrogate values and out-of-range scalars fail. `\0`, `\xNN`,
 fixed-width `\uXXXX`, an escaped physical newline and every other unknown
 escape fail.
 
-Templates are producer syntax only and are not accepted string literals in
-MON. A folded const template and an evaluated runtime template are each an
-ordinary String that a producer quotes; an unevaluated template is not a
-serialisable value. Compile time versus runtime concerns the producer and
-never changes document validity.
+The producer must finish evaluating a template and resolve any deferred
+characters before encoding. MON never accepts template syntax. Text from a
+const template and text produced at runtime follow the same rules.
 
 ### Numeric data
 
@@ -180,28 +199,15 @@ decimal data are retained and round-tripped without a second arithmetic
 runtime. Unsupported concrete adapters fail explicitly rather than narrowing
 or converting through a binary float.
 
-The public Rust API names destinations with `SchemaType::I8` through
-`SchemaType::I64`, `SchemaType::U8` through `SchemaType::U64`,
-`SchemaType::F16`, `SchemaType::F32`, `SchemaType::F64` and `SchemaType::Byte`.
-`SchemaType::Integer` retains arbitrary-precision whole-number data.
-`SchemaType::Decimal { scale }` retains exact decimal data. These Rust
-data-family names add no Moth source types. MON performs no source inference
-or numeric default selection and has no numeric-profile API or aliases.
+Programmatic values and defaults must match the schema's declared type.
+For example, an `I32` value of 1 cannot fill an `I64` field. Use the declared
+precision to round a binary float and reject a non-finite result. A schema
+never infers the numeric type from the value.
 
-Programmatic values and defaults keep their exact variants. `Value::I32(1)`
-cannot satisfy an `I64` or `F64` schema. Each fixed integer uses its matching
-Rust integer carrier, while `Value::F16`, `Value::F32` and `Value::F64` use
-`f64` carriers. Validation rounds a matching float carrier at that variant's
-precision and rejects non-finite results. The carrier does not change the
-schema identity or provide cross-type conversion. For Moth source semantics,
-see @../numbers/#numeric-types (Numeric types) and
-@../numbers/#numeric-literals (Numeric literals).
+See @../numbers/#numeric-types (Numeric types) and
+@../numbers/#numeric-literals (Numeric literals) for source expressions.
 
-`moth-lexical` owns shared numeric grammar, direct materialisation and
-formatting. The source compiler and MON schema independently select their
-receivers. Source expression context never permits MON arithmetic.
-
-### Structs and choices
+### Custom Types
 
 Both nested record forms are accepted:
 
@@ -217,64 +223,68 @@ follows the shared constructor argument rules without invoking user code.
 A qualifier is one identifier: Unicode alphabetic or underscore start,
 Unicode alphanumeric or underscore continuation, case-sensitive. Dotted paths,
 aliases and registry lookup are invalid. As in Moth source, a qualified variant
-is one lexical header: write `Choice::Variant` with no whitespace, line break
+is one lexical header: write `Type::Variant` with no whitespace, line break
 or comment on either side of `::`. The receiving schema determines the
-expected nominal type. An explicit qualifier is an additional checked
+expected nominal type. An unnamed anonymous Custom Type schema has no qualifier name and accepts contextual `::Variant` only. It never exposes a synthetic compiler name. An explicit qualifier is an additional checked
 assertion, never ignored and never used to select another schema. Matching
 payload shapes do not make unrelated nominal types interchangeable.
 
-Choice data uses Moth-shaped variants rather than an invented tagged-record
-mapping:
+A Custom Type schema has ordered common fields and an optional closed variant set. A field-only type decodes record data. A type with variants selects its active alternative with the following forms:
 
 [codeblock, $code "text":
-    widgets = {
+    widgets = [
         ::Text("Gold"),
         Widget::Progress(value = 0.4),
         ::Ready,
-    },
+    ],
 ]
 
-A unit variant has no parentheses and a payload variant requires them.
+Count common fields and the selected payload together. A zero-field alternative has no parentheses. Every alternative with fields requires them, including a bare declared variant with common fields and an all-defaulted constructor.
 
-For both nominal and choice payloads, `(` must follow the constructor name or
+For both field-only and variant-bearing Custom Types, `(` must follow the constructor name or
 variant on the same logical line, with only horizontal whitespace between.
 A line break or `--` comment means the head has no payload; the remaining input
 fails through ordinary parsing. This intentionally tightens MON's earlier
 acceptance of payload openers after line breaks or comments.
-`::Text(...)` uses the expected choice from the receiving schema, while an
-explicit `Widget` qualifier must name that same expected choice. An unknown
+`::Text(...)` uses the expected Custom Type from the receiving schema, while an
+explicit `Widget` qualifier must name that same expected Custom Type. An unknown
 or mismatching explicit name fails.
 
-Positional arguments precede named arguments. Target slots are routed once,
-every required slot is supplied exactly once, and unknown variants, duplicate
-payload fields, wrong arity and payload type mismatches fail. Choice payload
-fields have no defaults. Typed encoding checks any supplied qualifier before
-omitting it, and prefers unqualified named records with named choice payloads.
+Positional arguments precede named arguments and fill common fields first, then active payload fields, each in declaration order. Each field accepts one value. Unknown variants, unknown labels,
+duplicate arguments, extra arguments and missing required fields fail.
+
+[codeblock, $code "text":
+    size = Size(width = 1280),
+    event = ::Resized(1280),
+    previous = WindowEvent::Opened,
+]
+
+Suppose the schema declares `Size` and the `Resized` variant of `WindowEvent`
+with a required `width I32` and a default `height I32 = 720`. Both supplied
+widths receive that validated height. A variant with any common or active payload fields needs parentheses even when all its fields have defaults. A zero-field alternative rejects them.
+
+Typed encoding checks an explicit qualifier before omitting it. It prefers
+unqualified named records and named common and active payload fields.
 
 ### Schemas, defaults and options
 
-Schemas define ordinary data shapes, field types, nominal identities, choice
-variants and explicit default values. They do not define a second expression
+Schemas define ordinary data shapes, field types, nominal Custom Type identities, common fields, variants and explicit default values. They do not define a second expression
 language. Records are closed: every unknown field fails, including a
 misspelling of a field whose correct name has a default. Maps provide the
 explicit dynamic-key surface. Each schema declares its own numeric types by
 explicit width or decimal scale, with the lossless `Integer`/`Decimal`
 family retained.
 
-V1 supplies a small immutable Rust schema description for host callers. The
-engine defines its save-data contract once and supplies it explicitly. A
-prepared schema and its defaults are validated when prepared, before any
-document is processed, and the immutable prepared schema is reused across
-calls. Schema misuse is a structured failure, not a panic. There are no
-schema files, remote schema loading, runtime schema editing, registries or
-predicate DSLs.
+A reader can reuse a prepared schema across documents. Preparation validates
+field names, types and defaults before reading any data. Decoding requires
+an explicit schema and performs no registry or remote lookups.
 
 Eligibility is derived transitively from the complete concrete schema. Every
 field, element, map entry and variant payload must have a supported mapping,
 and an unsupported member makes the enclosing shape ineligible even when the
-current instance does not use it. Functions, wires, routes, closures, live
+current instance does not use it. Functions, closures, live
 handles, unresolved resource pieces and deferred computations have no
-ordinary data encoding. A completed runtime-generated String is eligible. No
+ordinary data encoding. Completed runtime-generated text is eligible. No
 mandatory serialisation trait, per-type marker, rename or skip attribute,
 custom codec hook or constructor execution participates in decoding.
 
@@ -292,31 +302,34 @@ an exact decimal that cannot fit its declared scale. The same inexact supplied
 decimal reports `NumericScale`. Resource-budget failures retain their budget
 codes in either context.
 
-For a parent field `layout` with no default, omission fails even when every
-field inside the Layout schema has a default. Supplying `layout = ()`
+A host-declared required field stays required. For a parent field `layout` with no schema default, omission fails even when every field inside the Layout schema has a default. Supplying `layout = ()`
 permits those inner defaults to apply. If `layout` itself has a default,
 omission uses that complete value. `()` remains an empty record at the format
-level; it becomes a completed default-valued record only when its receiving
+level. It becomes a completed default-valued record only when its receiving
 schema permits every omission.
 
-Normal typed encoding emits all completed fields, including explicit `none`
-and values equal to defaults.
+This schema-driven contract accepts nested empty records. It is separate from
+Moth source admission, which requires an established anonymous receiving type
+for every runtime anonymous literal node, empty or nonempty. Const literal
+sites can establish their own hidden identities.
+
+The schema includes defaults for anonymous children. A reader uses those
+values directly. It never guesses a default from the shape of a child or
+runs Moth code.
+
+Normal typed encoding emits all completed common and active payload fields, including explicit `none` and values equal to defaults.
 
 ### Trees, not graphs
 
 The data format represents value trees. Repeated shared source values are
 encoded at each occurrence, and decoding establishes no preserved alias
-relationship or allocation identity. Public `Value` is an owned tree, so cyclic
-host data cannot be represented by this API. Public `SchemaType` values form finite
-owned schema trees rather than named schema references. Each schema describes only
-its explicit nesting levels, and the codec validates values against those levels
-and the receiver's limits. Applications can encode graph links as ordinary
-identifiers and reconstruct them explicitly.
+relationship or allocation identity. Each schema describes a finite number
+of nesting levels. To store a graph, encode links as ordinary identifiers
+and reconstruct them explicitly.
 
 ### Limits and first errors
 
-The codec consumes complete documents and fails fast. Incremental input,
-streams and multiple-document framing remain deferred. Finite configurable
+The codec reads one complete document and stops at the first error. Configurable
 budgets bound input bytes, nesting, node counts (including one additional
 node for each map entry), numeric digits, default expansions, decoded bytes
 and encoded output bytes. The default depth budget is
@@ -333,17 +346,14 @@ syntax and schema errors.
 
 Both operations publish only complete successful results. On failure, partial
 values and output buffers are discarded and no partial public result exists.
-Each failure carries a stable `MonErrorCode`, a field or element path and an
-original-input half-open byte span where available. `MonError` implements
-`Display` and `std::error::Error` for ordinary Rust reporting and propagation
-without retaining input text or compiler context. Callers can still inspect
-the structured code, path, span and detail independently of rendered text.
+Each failure reports a stable code, a field or element path and a half-open
+byte span in the original input where available. Callers can inspect these
+fields independently of the message.
 
 ### Deterministic writing
 
 Typed record fields write in schema declaration order. Collection and map
-order is preserved. Public `encode_document` and `encode_value` emit compact
-output; pretty formatting is private to writer tests and has no public mode.
+order is preserved. The encoder writes compact output.
 Given the same ordered value, schema and encoder version, output is
 deterministic, with no promise that all semantically equivalent documents share
 identical bytes.
@@ -354,11 +364,7 @@ numeric categories.
 
 ### Resources and versions
 
-MON carries resource identifiers as ordinary strings. Compiler structural
-resource pieces are resolved to their final characters before encoding, and
-an unresolved value fails conversion to concrete MON data. V1 performs no
-path discovery, URL generation, filesystem checks or resource loading, and no
-string scan reconstructs dependencies.
+MON carries resource identifiers as ordinary text. Resolve each identifier to its final characters before encoding. The reader never scans strings for dependencies, generates URLs or loads files.
 
 The receiver supplies the schema. There is no mandatory schema header,
 reserved universal version field or automatic schema discovery. Applications

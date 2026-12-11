@@ -10,9 +10,9 @@
 //!
 //! The shared template formatter pipeline owns whitespace normalization before code reaches this
 //! module. This module owns presentation and the `<code>` wrapper; HTML character escaping is
-//! shared with `$escape_html` through `styles/escape_html.rs`. Exact Moth source-word classification
-//! comes from the shared `moth_lexical::words` inventory; this module never keeps a second current
-//! Moth word list.
+//! shared with `$escape_html` through `styles/escape_html.rs`. Moth word roles reuse
+//! `moth_lexical::words` with presentation-only adjustments for accepted syntax whose
+//! compiler grammar migration is still pending.
 //!
 //! The production scanner is one byte-indexed pass over borrowed source slices. It batches plain
 //! runs, escapes directly into one owned output string per text piece and uses maximal munch for
@@ -209,8 +209,6 @@ struct CodeScanner<'source> {
     contract_state: ContractState,
     generic_declaration: bool,
     moth_delimiter_depth: usize,
-    loop_header_depth: Option<usize>,
-    in_pipe_group: bool,
     css_brace_depth: usize,
     expected_word_role: Option<ExpectedWordRole>,
     dependency_state: DependencyHighlightState,
@@ -228,8 +226,6 @@ impl<'source> CodeScanner<'source> {
             contract_state: ContractState::None,
             generic_declaration: false,
             moth_delimiter_depth: 0,
-            loop_header_depth: None,
-            in_pipe_group: false,
             css_brace_depth: 0,
             expected_word_role: None,
             dependency_state: DependencyHighlightState::None,
@@ -356,9 +352,7 @@ impl<'source> CodeScanner<'source> {
                 }
 
                 if self.language == CodeLanguage::Moth {
-                    // Each structural `|` opens or closes a paired pipe group.
                     if byte == b'|' {
-                        self.in_pipe_group = !self.in_pipe_group;
                         self.scan_delimiter(output);
                         return;
                     }
@@ -382,7 +376,7 @@ impl<'source> CodeScanner<'source> {
                         return;
                     }
 
-                    if matches!(byte, b':' | b';') {
+                    if byte == b':' {
                         if self.operator_length().is_some() {
                             self.scan_operator(output);
                         } else {
@@ -705,9 +699,6 @@ impl<'source> CodeScanner<'source> {
         if self.language == CodeLanguage::Moth {
             self.update_moth_delimiter_depth();
             self.update_template_frames();
-            if matches!(self.bytes[self.index], b'|' | b':') {
-                self.end_loop_header_at_top_level();
-            }
             self.reset_declaration_context();
         }
 

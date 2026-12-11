@@ -8,54 +8,60 @@ A value-producing `if` sends values to an immediate receiving site.
 
 The inline `then` and `else` form stays on one logical line.
 
-### Inline option and choice predicates
+### Inline pattern predicates
 
-The inline form also supports option-present capture and choice-variant predicates:
+The inline form supports option-present capture, variant predicates and
+common-field patterns:
 
 [codeblock, $code "moth":
     label = if maybe_name is |name| then name else "guest"
     score = if status is Ready then 1 else 0
+    horizontal = if position is |x| then x else 0
 ]
 
 ### Block form
 
 [codeblock, $code "moth":
-    label = if ready:
+    label = if ready {
         then "ready"
-    else
+    else:
         then "waiting"
-    ;
+    }
 ]
 
 `then` sends one or more values from the active branch to the receiver.
 
-The block form closes inline when its opening `:` and its `;` share a line, as in `value = if ready: then 1 else then 2;`. A multiline block closes with `;` alone after its body, or on the line that begins its terminal `else`, as in `else then "waiting";`. See @../language-overview/#blocks-and-statements (Blocks and statements).
+A single brace pair follows the condition and encloses both branches. The
+line-initial `else:` starts the second branch. See
+@../language-overview/#blocks-and-statements (Blocks and statements).
 
 The block form with `then` is supported at the same closed receiving sites as the inline form: declarations, assignments, multi-bind and returns.
 
-### Block option and choice predicates
+### Block pattern predicates
 
-The block form also supports option-present capture and choice-variant predicates:
+The block form supports the same option and Custom Type patterns:
 
 [codeblock, $code "moth":
-    label = if maybe_name is |name|:
+    label = if maybe_name is |name| {
         then name
-    else
+    else:
         then "guest"
-    ;
+    }
 
-    score = if status is Ready:
+    score = if status is Ready {
         then 1
-    else
+    else:
         then 0
-    ;
+    }
 ]
 
-These are one-arm single-predicate value matches, not full `if value is:` matches. They require `else`.
+These are single-predicate value matches. Each block form requires `else:`,
+including an irrefutable common-field pattern. The inline form keeps bare
+`else`. Full matches instead use their exhaustiveness rules.
 
 ### Receiving sites
 
-Value-producing control flow is accepted only at these closed receiving sites:
+A block can supply values directly to these sites.
 
 - declarations
 - assignments
@@ -64,13 +70,11 @@ Value-producing control flow is accepted only at these closed receiving sites:
 
 An assignment receiving a branch result prefixes its existing target with `~`.
 In a multi-bind, prefix each existing target and leave each new binding
-unmarked, as in `~count, message = if ready: ...`. The results are read before
+unmarked, as in `~count, message = if ready { ... }`. The results are read before
 existing targets are written. See @../functions/#returns-and-multiple-values
 (Returns and multiple values) for the receiving rules.
 
-It is not a general expression form. Nested `then` receivers are deferred.
-
-A value-producing block is invalid directly inside:
+A value-producing block cannot appear directly inside another `then` or in the following positions.
 
 - function arguments
 - operator operands
@@ -81,7 +85,7 @@ A value-producing block is invalid directly inside:
 
 ### Completeness
 
-- A value-producing `if` requires `else`.
+- A value-producing binary `if` requires its `else` branch.
 - Every reachable branch must produce the required values or leave the value-producing block.
 - Returning, diverging and `break` or `continue` targeting an enclosing loop all leave the block.
 - A loop nested inside a branch consumes its own `break` and `continue`, so they cannot complete the branch. The branch must still produce, exit or diverge after the loop.
@@ -97,15 +101,17 @@ A standalone Never call may complete a block-form branch because that branch
 diverges rather than producing a value:
 
 [codeblock, $code "moth":
-    fatal |message String| -> !:
+    fatal {
+        message String -> !
+    :
         assert(false, message)
-    ;
+    }
 
-    name = if ready:
+    name = if ready {
         then "Priya"
-    else
+    else:
         fatal("name unavailable")
-    ;
+    }
 ]
 
 The Never call does not produce `String` and no coercion occurs. The inline
@@ -124,13 +130,36 @@ An all-diverging producer keeps the existing no-producing-path diagnostic.
 Both branches must satisfy normal completeness, receiving arity and type rules first. A known Bool then selects one validated branch, so no runtime branch or hidden merge value is needed. Runtime conditions retain the existing value-producing behavior.
 
 [codeblock, $code "moth":
-    label = if enabled:
+    label = if enabled {
         then "on"
-    else
+    else:
         then "off"
-    ;
+    }
 ]
 
-The selected body keeps its child scope. Calls and other executable work from the inactive body do not reach generated materialisation, HIR or later analysis.
+The selected body keeps its child scope. The inactive body does no work.
 
-Option-present and choice-predicate inline and block forms use the same receiving-site model and are covered by the pattern references.
+Option-present and Custom Type predicates use the same receiving-site model
+and the rules in @#patterns-and-exhaustiveness (Patterns and exhaustiveness).
+
+### Anonymous result identity
+
+An established anonymous receiving type propagates into fresh literals in
+each producing branch:
+
+[codeblock, $code "moth":
+    default_size #= (width = 1280, height = 720)
+    size ~= default_size
+
+    ~size = if wide {
+        then (width = 1920, height = 1080)
+    else:
+        then (width = 1280, height = 720)
+    }
+]
+
+Without that receiver, runtime anonymous branch literals are rejected.
+Const literal sites can establish distinct nominal identities, and matching
+field names do not unify them. The first branch does not establish the other
+branch's type. See
+@../custom-types/#anonymous-custom-types (Anonymous custom types).

@@ -7,7 +7,6 @@
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::datatypes::definitions::ChoiceVariantPayloadDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::expressions::OPTION_SOME_VARIANT_INDEX;
@@ -139,14 +138,15 @@ impl CallField {
                 },
                 inner,
             )?;
-        } else if let Some(fields) = types.fields_for(ty) {
-            for (ordinal, field) in fields.iter().enumerate() {
-                visit(Self::Field(ordinal as u32), field.type_id)?;
+        } else {
+            if let Some(fields) = types.fields_for(ty) {
+                for (ordinal, field) in fields.iter().enumerate() {
+                    visit(Self::Field(ordinal as u32), field.type_id)?;
+                }
             }
-        } else if let Some(variants) = types.variants_for(ty) {
-            for (variant, definition) in variants.iter().enumerate() {
-                if let ChoiceVariantPayloadDefinition::Record { fields } = &definition.payload {
-                    for (field, definition) in fields.iter().enumerate() {
+            if let Some(variants) = types.variants_for(ty) {
+                for (variant, definition) in variants.iter().enumerate() {
+                    for (field, definition) in definition.payload.iter().enumerate() {
                         visit(
                             Self::Payload {
                                 variant: variant as u32,
@@ -171,10 +171,7 @@ impl CallField {
                         .then_some(inner);
                 }
                 let payload = &types.variants_for(ty)?.get(variant as usize)?.payload;
-                let ChoiceVariantPayloadDefinition::Record { fields } = payload else {
-                    return None;
-                };
-                Some(fields.get(field as usize)?.type_id)
+                Some(payload.get(field as usize)?.type_id)
             }
             Self::Elem => types
                 .collection_element_type(ty)

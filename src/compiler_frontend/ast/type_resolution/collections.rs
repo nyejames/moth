@@ -2,6 +2,10 @@
 //!
 //! WHAT: resolves the narrow `ParsedCollectionCapacity` forms (integer literal or bare
 //!       constant name) into a canonical `usize` capacity used by `TypeEnvironment`.
+//!       A bare constant already bound to its module-local declaration in the defining header
+//!       reads that declaration directly; every other occurrence looks the name up in scope.
+//!       Both routes still require explicit compile-time-constant provenance and a folded
+//!       positive `I32` capacity.
 //! WHY: keeping capacity folding separate from the rest of type resolution lets
 //!      `resolve_type.rs` focus on parsed-ref orchestration and diagnostic-type conversion,
 //!      while this module owns the constant-evaluation boundary for collection sizes.
@@ -9,7 +13,7 @@
 //!      this boundary owns the final range check against the exact `I32` capacity domain.
 
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
-use crate::compiler_frontend::ast::module_ast::scope_context::{ScopeContext, ValueDeclarationRef};
+use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::type_resolution::context::TypeResolutionFailureKind;
 use crate::compiler_frontend::compiler_messages::InvalidCollectionTypeReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -26,7 +30,8 @@ pub(crate) type CollectionCapacityResult<T> = Result<T, DiagnosticDraft>;
 /// WHAT: resolves the narrow `ParsedCollectionCapacity` forms (integer literal or bare
 ///       constant name) directly without invoking the full expression parser.
 /// WHY: the parser already rejected general capacity forms, so type resolution only
-///      needs to validate literals and look up bare constants in the visible scope.
+///      needs to validate literals and resolve bare constants, through a header binding when
+///      the defining header proved one and by name in the visible scope otherwise.
 ///      Capacity is a positive `I32` value: header parsing has no resolved environment, so it
 ///      materialises the literal at `Bits64` and this boundary re-checks the value against the
 ///      exact `I32` capacity domain. The literal's source text is not retained in
@@ -64,23 +69,27 @@ pub(crate) fn fold_collection_capacity_with_failure_kind(
     match capacity {
         ParsedCollectionCapacity::Literal { value, .. } => validate_capacity_value(*value, span),
 
-        ParsedCollectionCapacity::BareConstant { name, .. } => {
+        ParsedCollectionCapacity::BareConstant {
+            name,
+            local_binding,
+            ..
+        } => {
             let Some(scope_context) = scope_context else {
                 return Err(capacity_not_constant(failure_kind, span));
             };
 
-            let Some(declaration_ref) = scope_context.get_value_reference(name, span)? else {
-                return Err(capacity_not_constant(failure_kind, span));
-            };
-
-            let declaration = match &declaration_ref {
-                ValueDeclarationRef::Local { declaration, .. } => declaration.as_ref(),
-                ValueDeclarationRef::Shared(declaration) => declaration,
-                // An unresolved body-local numeric binding has no declaration or folded value
-                // yet, so it can never satisfy the capacity constant contract.
-                ValueDeclarationRef::PendingNumeric { .. } => {
-                    return Err(capacity_not_constant(failure_kind, span));
+            let declaration_ref;
+            let declaration = match local_binding {
+                Some(path) => scope_context.bound_module_declaration(path),
+                None => {
+                    declaration_ref = scope_context.get_reference(name);
+                    declaration_ref
+                        .as_ref()
+                        .and_then(|reference| reference.ready_declaration())
                 }
+            };
+            let Some(declaration) = declaration else {
+                return Err(capacity_not_constant(failure_kind, span));
             };
 
             if !scope_context.is_explicit_compile_time_constant(declaration) {

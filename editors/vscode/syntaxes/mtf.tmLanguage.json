@@ -1,0 +1,43 @@
+{
+  "version": "0.3.0",
+  "name": "Moth Template File",
+  "scopeName": "source.mtf",
+  "patterns": [
+    {
+      "name": "meta.template.body.moth",
+      "begin": "^",
+      "end": "(?!)",
+      "contentName": "meta.embedded.block.markdown.moth text.html.markdown",
+      "patterns": [
+        { "include": "source.moth#markdown-fragment" }
+      ]
+    }
+  ],
+  "injections": {
+    "L:meta.template.body.moth - (meta.template.code | meta.template.comment.note | string.quoted.double.moth | string.quoted.single.char.moth | comment.line.double-dash.moth)": {
+      "patterns": [
+        { "include": "source.moth#template-note" },
+        { "include": "source.moth#template-slot" },
+        { "include": "#mtf-template" }
+      ]
+    }
+  },
+  "repository": {
+    "mtf-template": {
+      "name": "meta.template.moth",
+      "begin": "\\[",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.template.begin.moth" }
+      },
+      "end": "\\]",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.template.end.moth" }
+      },
+      "patterns": [
+        { "include": "source.moth#template-head-until-formatter" },
+        { "include": "source.moth#template-formatter-fallbacks" },
+        { "include": "source.moth#template-body-markdown" }
+      ]
+    }
+  }
+}

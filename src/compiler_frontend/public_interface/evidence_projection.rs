@@ -7,8 +7,7 @@
 //!
 //! WHY: the compiler design overview requires reusable evidence as a separate collection, not
 //! a declaration variant. Keeping the evidence projection in its own module separates it from
-//! the declaration join, trait projection and local finalization while preserving its
-//! proven projection logic.
+//! the declaration join, trait projection and local finalization.
 
 use super::model::{
     PublicDeclarationRecord, PublicDeclarationSemantics, PublicEvidenceOwnership,
@@ -173,10 +172,8 @@ pub(super) fn project_reusable_evidence(
         records.push(record);
     }
 
-    // The evidence environment stores records in a deterministic insertion Vec (header
-    // processing order), and the canonical_evidence iterator preserves that order. The
-    // output is therefore deterministic without a separate sort, and canonical identity
-    // types need not derive Ord merely for evidence ordering.
+    // The evidence environment and its iterator preserve deterministic header-processing order.
+    // Interface closure sorts the published evidence by canonical identity.
     Ok(records)
 }
 
@@ -224,14 +221,13 @@ fn project_target_type_identity(
     };
 
     let nominal_id = match definition {
-        TypeDefinition::Struct(def) => def.id,
-        TypeDefinition::Choice(def) => def.id,
+        TypeDefinition::Custom(def) => def.id,
         _ => {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
                     "public-interface draft evidence projection: the evidence target TypeId({}) \
-                 resolved to {:?}, not a nominal struct or choice; source conformance targets \
+                 resolved to {:?}, not a nominal custom type; source conformance targets \
                  must be same-file nominal types",
                     evidence.target_type_id.0, definition
                 ),
@@ -465,7 +461,7 @@ fn project_one_evidence_record(
 
         // Use the exact validated evidence method path to obtain its defining method name.
         // Matching only the public nominal declaration for the exact target origin and its
-        // attached method with that defining name proves a same-named method on a different
+        // attached method with that defining name excludes a same-named method on another receiver.
         let method_name = context
             .path_fork
             .component(requirement_evidence.method_path)

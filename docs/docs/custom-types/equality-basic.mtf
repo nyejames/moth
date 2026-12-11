@@ -1,0 +1,31 @@
+Use `is` and `is not` to compare values of the same Custom Type when all
+its possible fields support equality.
+
+[codeblock, $code "moth":
+    Position = (x I32, y I32)
+
+    first = Position(10, 20)
+    second = Position(10, 20)
+    same = first is second
+]
+
+`same` is true because both fields are equal. Types with variants also
+compare their selected tag and active payload.
+
+Every possible field matters when deciding whether equality is available.
+Text fields of type `String` compare by character content. Any other
+collection, a map or a callback disables equality for the whole type, even
+in an inactive variant. Pattern matching still works.
+
+Matching shapes never make two independently declared types equal.
+An explicit `copy` keeps the original type while creating independent
+storage:
+
+[codeblock, $code "moth":
+    original ~= Position(10, 20)
+    independent ~= copy original
+    ~independent.x = 30
+]
+
+The write changes only the copy. See @../memory (Memory) for reference and
+copy rules.

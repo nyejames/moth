@@ -105,36 +105,35 @@ fn keeps_unknown_field_policy_on_nodes() {
 }
 
 #[test]
-fn project_policy_snapshot_preserves_known_policies_and_unknown_fallback() {
-    let policies = BuilderSurface::with_mandatory_core()
-        .config_schemas
-        .project()
-        .project_field_config_policies();
+fn project_policy_snapshot_contains_only_known_field_policies() {
+    let surface = BuilderSurface::with_mandatory_core();
+    let schema = surface.config_schemas.project();
+    assert_eq!(
+        schema.node(schema.root()).unknown_fields,
+        UnknownFieldPolicy::Reject
+    );
+    let policies = schema.project_field_config_policies();
 
-    assert_eq!(
-        policies.policy_for("name"),
-        ProjectFieldConfigPolicy::FixedOnly
-    );
-    assert_eq!(
-        policies.policy_for("version"),
-        ProjectFieldConfigPolicy::Configurable
-    );
-    assert_eq!(
-        policies.policy_for("template_const_loop_iteration_limit"),
-        ProjectFieldConfigPolicy::FixedOnly
-    );
-    assert_eq!(
-        policies.policy_for("max_errors_per_module"),
-        ProjectFieldConfigPolicy::FixedOnly
-    );
-    assert_eq!(
-        policies.policy_for("max_errors_per_project"),
-        ProjectFieldConfigPolicy::FixedOnly
-    );
-    assert_eq!(
-        policies.policy_for("unregistered_metadata"),
-        ProjectFieldConfigPolicy::Configurable
-    );
+    for name in ["version", "author", "license"] {
+        assert_eq!(
+            policies.policy_for(name),
+            Some(ProjectFieldConfigPolicy::Configurable),
+        );
+    }
+    for name in [
+        "name",
+        "template_const_loop_iteration_limit",
+        "const_work_limit",
+        "const_memory_limit_mb",
+        "max_errors_per_module",
+        "max_errors_per_project",
+    ] {
+        assert_eq!(
+            policies.policy_for(name),
+            Some(ProjectFieldConfigPolicy::FixedOnly),
+        );
+    }
+    assert_eq!(policies.policy_for("unregistered_metadata"), None);
 }
 
 #[test]

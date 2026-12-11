@@ -166,6 +166,7 @@ fn build_local_layout(function: &WasmLirFunction) -> Result<LocalLayout, Infrast
 
     for local in sorted_locals.iter().skip(parameter_count) {
         let val_type = match local.ty {
+            // Unit locals have no Wasm value; this i32 only reserves their local slot.
             WasmAbiType::Void => ValType::I32,
             _ => abi_to_val_type(local.ty)?,
         };

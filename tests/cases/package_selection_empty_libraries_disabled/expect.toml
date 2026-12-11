@@ -1,0 +1,17 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-CONFIG-0001"]
+message_contains = [
+    "'2027.2-debug' for config setting 'renderer'",
+    "project.package_libraries disables package lookup",
+]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-CONFIG-0001"
+reason = "invalid_config.invalid_project_setting_value"
+path = "input/@config.moth"
+line = 1
+column = 12

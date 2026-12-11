@@ -41,7 +41,7 @@ Use:
 - `docs/bug-reports.md` for incidental issues and bugs found by Correctness audits
 - `index.md` only as a file and module locator
 
-The public unsuffixed files under `docs/docs/design-scope/` own accepted deferred implementation, open questions and excluded language boundaries. The progress matrix tracks implementation of accepted design only.
+The unsuffixed files under `docs/docs/design-scope/` explain the language's principles and boundaries. Write public references, `docs/compiler-design-overview.md` and `docs/build-system-design.md` as descriptions of the design. Keep implementation status, including deferred support, in the progress matrices. Keep proposals and open questions in the roadmap or linked research notes.
 
 ## Authority and architecture
 

@@ -21,6 +21,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::datatypes::number::NumberValue;
@@ -319,6 +320,8 @@ pub(crate) struct PublicConstTemplate {
     pub(crate) kind: PublicConstTemplateKind,
     pub(crate) pieces: Vec<PublicConstTemplatePiece>,
     pub(crate) conditional_child_wrappers: Vec<PublicConstTemplate>,
+    /// Dependencies of the companion folded String, excluding guards retained only for reuse.
+    pub(crate) folded_provenance: SyntheticInterfaceProvenance,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -339,6 +342,8 @@ pub(crate) enum PublicConstTemplateKind {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PublicConstTemplatePiece {
     Text(OwnedFoldedString),
+    /// A dependency of this output position. It contributes no text or output presence.
+    Provenance(SyntheticInterfaceProvenance),
     Slot(PublicConstTemplateSlot),
     SuppliedGuard {
         key: PublicTemplateSlotKey,
@@ -391,6 +396,7 @@ impl PublicConstTemplate {
         };
         kind_bytes
             .saturating_add(cloned_slice_bytes(&self.pieces, template_piece_bytes))
+            .saturating_add(self.folded_provenance.cloned_allocation_bytes())
             .saturating_add(cloned_slice_bytes(
                 &self.conditional_child_wrappers,
                 Self::cloned_allocation_bytes,
@@ -416,6 +422,7 @@ fn slot_key_bytes(key: &PublicTemplateSlotKey) -> usize {
 fn template_piece_bytes(piece: &PublicConstTemplatePiece) -> usize {
     match piece {
         PublicConstTemplatePiece::Text(string) => folded_string_bytes(string),
+        PublicConstTemplatePiece::Provenance(provenance) => provenance.cloned_allocation_bytes(),
         PublicConstTemplatePiece::SuppliedGuard { key, body } => {
             slot_key_bytes(key).saturating_add(cloned_slice_bytes(body, template_piece_bytes))
         }
@@ -440,15 +447,23 @@ fn folded_string_bytes(string: &OwnedFoldedString) -> usize {
             OwnedFoldedStringPiece::Text(text) => text.len(),
             OwnedFoldedStringPiece::SiteRoot => 0,
             OwnedFoldedStringPiece::Resource(origin) => {
-                let owner_bytes = match origin.owner() {
+                let (package, owner_path) = match origin.owner() {
                     StableResourceOwnerId::Module(module) => {
-                        module.package().name().len() + module.logical_module_path().len()
+                        (module.package(), module.logical_module_path())
                     }
                     StableResourceOwnerId::Provider(provider) => {
-                        provider.package().name().len() + provider.provider_kind().len()
+                        (provider.package(), provider.provider_kind())
                     }
                 };
-                owner_bytes.saturating_add(origin.logical_path().as_str().len())
+                let build_bytes = package
+                    .exact_build()
+                    .map_or(0, |build| build.as_str().len());
+                package
+                    .name()
+                    .len()
+                    .saturating_add(build_bytes)
+                    .saturating_add(owner_path.len())
+                    .saturating_add(origin.logical_path().as_str().len())
             }
         }),
     }
@@ -846,7 +861,15 @@ pub(crate) fn resolve_choice_variant_name(
     type_environment: &TypeEnvironment,
     string_table: &StringTable,
 ) -> Result<String, InfrastructureFailure> {
-    let variants = type_environment.variants_for(type_id).ok_or_else(|| {
+    let variants = if type_environment
+        .custom_type_for(type_id)
+        .is_some_and(CustomTypeDefinition::has_variants)
+    {
+        type_environment.variants_for(type_id)
+    } else {
+        None
+    }
+    .ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::ConstantEvaluation,
             format!(

@@ -878,6 +878,7 @@ pub(super) struct BorrowTransferContext<'a> {
     pub choices: &'a [HirChoice],
     pub expressions: &'a HirExpressionStore,
     pub call_operands: Option<&'a CallOperandSchedule>,
+    pub retention_ports: Option<(&'a [EntryPort], &'a [LocalId])>,
     pub scoped_operand_holders: Option<&'a FxHashSet<LocalId>>,
     pub type_environment: &'a TypeEnvironment,
     pub type_projection:

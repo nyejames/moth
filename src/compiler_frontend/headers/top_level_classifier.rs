@@ -240,61 +240,6 @@ impl SymbolStatementStart {
     }
 }
 
-/// Detect whether a repeated top-level symbol is starting another header declaration through the
-/// canonical source owner.
-///
-/// WHAT: reuses the indexed tag classifier over a checked source-local follower index.
-/// WHY: duplicate-header lookahead reads bounded `SourceTokens` facts without cloning.
-pub(super) fn starts_duplicate_top_level_header_declaration_at_source(
-    tokens: &SourceTokens,
-    follower_index: TokenIndex,
-) -> bool {
-    classify_symbol_statement_start_at_source(tokens, follower_index.index())
-        .starts_header_declaration()
-}
-
-/// Detect whether the current canonical `must` token starts a trait declaration rather than
-/// conformance.
-///
-/// The shared scanned body keeps source and bounded fact-view callers on the same lookahead.
-pub(super) fn starts_trait_declaration_after_must_at_source(
-    tokens: &SourceTokens,
-    current_index: TokenIndex,
-) -> bool {
-    starts_trait_declaration_after_must_scanned(
-        TokenFactView::from_source(tokens),
-        current_index.index(),
-    )
-}
-
-fn starts_trait_declaration_after_must_scanned(
-    tokens: TokenFactView<'_>,
-    current_index: usize,
-) -> bool {
-    let Some(current) = tokens.get(current_index) else {
-        return false;
-    };
-    current.tag == TokenTag::MUST
-        && current_index
-            .checked_add(1)
-            .and_then(|index| tokens.get(index))
-            .is_some_and(|token| token.tag == TokenTag::COLON)
-}
-
-/// Detect whether the canonical follower starts specialized generic conformance.
-///
-/// The implementation shares the scanned lookahead core with all remaining source and bounded
-/// fact-view callers.
-pub(super) fn starts_specialized_generic_conformance_declaration_at_source(
-    tokens: &SourceTokens,
-    start_index: TokenIndex,
-) -> bool {
-    starts_specialized_generic_conformance_at_scanned(
-        TokenFactView::from_source(tokens),
-        start_index.index(),
-    )
-}
-
 #[cfg(test)]
 #[path = "tests/top_level_classifier_tests.rs"]
 mod top_level_classifier_tests;

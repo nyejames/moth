@@ -4,7 +4,15 @@ A template can be required to finish during compilation.
 
 ### Named const templates
 
-A normal constant binding can hold a folded template string.
+A constant binding can hold a completed collection such as a string. An open template
+declaration can instead expose slots for an application. A const function
+returns completed values. It cannot return an unresolved insert or an open
+wrapper.
+
+[codeblock, $code "moth":
+    sections #[String] = ["Introduction", "Reference"]
+    navigation #[String] = [..sections, "Examples"]
+]
 
 [codeblock, $code "moth":
     site_name #= "Moth"
@@ -21,9 +29,10 @@ returned from a function remains a value and does not become a page fragment by 
 
 Every bare direct [$html:<code>&#91;...&#93;</code>] fragment in `@entry.moth` is const-required by default.
 It must fold even if an ordinary template expression in the same position would
-be runtime-dependent. Use direct [$html:<code>~&#91;...&#93;</code>] to request a runtime body fragment.
-The file's presence makes its directory entry-eligible, so metadata-only pages
-remain valid. The removed direct [$html:<code>#&#91;...&#93;</code>] spelling has no compatibility alias.
+be runtime-dependent. Put `$runtime` on the preceding line to request a runtime
+body fragment. It takes no operand and attaches to exactly one direct entry
+fragment under the ordinary source-directive rules.
+The file makes its directory entry-eligible, so metadata-only pages remain valid.
 
 [codeblock, $code "moth":
     [$md:
@@ -31,13 +40,11 @@ remain valid. The removed direct [$html:<code>#&#91;...&#93;</code>] spelling ha
     ]
 ]
 
-The bare direct form in the entry file:
+An HTML entry expects `String`. To emit the completed heading above, write
+`["[..heading]"]`. A numeric insert inside a text body formats as text. An
+ordinary head item still contributes one element, so it must be a `Char`.
 
-- is valid only as top-level entry fragment syntax
-- must fully fold, reporting a constant-required diagnostic for runtime dependence
-- records its position relative to explicit [$html:<code>~&#91;...&#93;</code>] runtime fragments
-- is handed to the project builder
-- never becomes HIR runtime code
+The builder keeps const and runtime fragments in source order. Only the runtime fragments execute at startup.
 
 ### Builder slot contributions
 
@@ -62,14 +69,14 @@ The HTML destinations are:
 - `title`: escaped title text, with the builder's route then project-name fallback
 - `description`: escaped meta description text, omitted when absent
 - `lang`: escaped `<html lang>` value, with the builder default when absent
-- `favicon`: escaped icon URL from a tracked resource or a permitted String
+- `favicon`: escaped icon URL from a tracked resource or a permitted string
 - `body_style`: escaped body style attribute, with the builder default when absent
 - `stylesheets`: one tracked local CSS resource per insert, linked in first-origin order
 - `head`: raw additional head HTML, appended after the builder's dedicated head content
 - the implicit default destination: ordered body fragments
 
-A direct named insert must fold to a compile-time value. [$html:<code>~&#91;$in name: ...&#93;</code>]
-is not a runtime named builder contribution. A nonconstant
+A direct named insert must fold to a compile-time value. `$runtime` cannot
+annotate a named builder contribution. A nonconstant
 contribution and a name the builder has not registered are diagnosed at their
 authored source. Nested, stored and aliased inserts remain ordinary template
 composition and never become builder messages. Ordinary template slots are
@@ -108,9 +115,11 @@ Named contributions keep their structural resources live, including on a page wi
 ]
 
 A const template `if` conditionally includes one body when its `Bool` condition
-is true. It can also test an option with `is |name|`, making the captured value
-available only inside the selected body. A false condition or absent option
-produces structural no-output. Template `if` has no `else` or `else if` form.
+is true. It can also use an option-present or Custom Type pattern, making its
+captures available only inside the selected body. A false condition or
+non-matching pattern produces structural no-output. Template `if` has no
+`else` or `else if` form. The shared pattern contract belongs to
+@../branching/#patterns-and-exhaustiveness (Patterns and exhaustiveness).
 
 The selector and body must be compile-time evaluable even when the body is not
 selected. A runtime expression in an inactive body is rejected. Only a selected
@@ -147,13 +156,7 @@ The maximum accepted configured value is `1_000_000`.
 The configured value must be a positive folded `I32`. Zero, negative values and
 values above `1_000_000` are rejected.
 
-The limit counts visited iterations, not source positions. A literal zero step
-is rejected by the loop header with `MOTH-SYNTAX-0029`. A step that folds to
-zero is rejected with `MOTH-SYNTAX-0022`
-(`invalid_template_structure.template_loop_step_is_zero`), even when the source
-is empty or the range would visit nothing. A const float range step that rounds
-back to the current counter is rejected with `MOTH-SYNTAX-0022`
-(`invalid_template_structure.template_loop_step_no_progress`).
+The limit counts visited iterations. A literal or folded zero step is invalid even when the loop would visit nothing. A floating-point range must also make progress after rounding.
 
 A const conditional loop folds to no-output only when its condition is
 compile-time `false`.
@@ -161,8 +164,15 @@ compile-time `false`.
 A compile-time `true` condition and a runtime or unknown condition are rejected
 because the compiler does not prove loop termination.
 
+Template loops require a header. The statement shorthand `loop { ... }` does
+not introduce `["[loop: ...]"]` or change this const-template rule. Required const
+statement loops use the const-function execution budget instead.
+
 Runtime template control flow remains owned by @../templates/#template-control-flow (Template control flow).
 
 ### MON data boundary
 
-A folded const template is an ordinary `String` that an encoder can quote. An unevaluated template is not a serialisable value. Compile time versus runtime concerns the producer and never changes document validity. The MON data format is independent of the producer and its runtime environment. See @../mon/#mon-format (MON format).
+A completed text template has type `String`. MON encodes it as quoted
+text once all its characters are known. Resolve any resource anchors before
+encoding. An unevaluated template cannot be serialised. The same rules apply
+to runtime and compile-time values. See @../mon/#mon-format (MON format).

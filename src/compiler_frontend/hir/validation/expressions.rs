@@ -10,7 +10,6 @@ use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastPolicyId, is_folded_collection_capacity_erasure,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_operators::comparison_supported;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
@@ -20,7 +19,7 @@ use crate::compiler_frontend::hir::expressions::{
 };
 use crate::compiler_frontend::hir::hir_side_table::HirLocation;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId};
-use crate::compiler_frontend::hir::operators::{HirBinOp, HirUnaryOp};
+use crate::compiler_frontend::hir::operators::HirBinOp;
 use crate::compiler_frontend::hir::patterns::{HirMatchArm, HirPattern};
 use crate::compiler_frontend::hir::places::HirPlace;
 
@@ -486,55 +485,6 @@ impl<'a> HirValidator<'a> {
                 }
             }
 
-            HirExpressionKind::RouteConstruct {
-                choice_id,
-                variant_index,
-                fields: field_range,
-                future_input,
-            } => {
-                let fields = self.variant_fields(*field_range)?;
-                let Some(choice) = self.module.choices.get(choice_id.0 as usize) else {
-                    return Err(self.error_with_hir(format!(
-                        "Invalid ChoiceId {choice_id:?} in RouteConstruct"
-                    )));
-                };
-                if choice.id != *choice_id || choice.frontend_type_id != expression.ty {
-                    return Err(self.error_with_hir(
-                        "RouteConstruct choice identity does not match its expression type",
-                    ));
-                }
-                let Some(variant) = choice.variants.get(*variant_index) else {
-                    return Err(self.error_with_hir(
-                        format!(
-                            "RouteConstruct variant index {variant_index} is out of range for choice {choice_id:?}"
-                        ),
-                    ));
-                };
-                // One future input supplies exactly the trailing field, so captures fill every
-                // other field; without an input they fill the whole payload.
-                if fields.len() + usize::from(*future_input) != variant.fields.len() {
-                    return Err(self.error_with_hir(
-                        "RouteConstruct captures must fill every variant field except the one future input",
-                    ));
-                }
-                for (actual, expected) in fields.iter().zip(variant.fields.iter()) {
-                    if actual.name != Some(expected.name) {
-                        return Err(self.error_with_hir(
-                            format!(
-                                "RouteConstruct field name {:?} does not match declared prefix name {:?}",
-                                actual.name, expected.name
-                            ),
-                        ));
-                    }
-                    let actual_value = self.expression_row(actual.value)?;
-                    if actual_value.ty != expected.ty {
-                        return Err(self.error_with_hir(format!(
-                            "RouteConstruct field type mismatch for prefix field {:?}",
-                            expected.name
-                        )));
-                    }
-                }
-            }
             // Reads the root and projection list before the walk queues index children, so a
             // malformed place fails here. The type resolves after the indexes validate.
             HirExpressionKind::Load(place) | HirExpressionKind::Copy(place) => {
@@ -600,14 +550,6 @@ impl<'a> HirValidator<'a> {
                 }
             }
 
-            HirExpressionKind::UnaryOp { op, .. } => {
-                if *op == HirUnaryOp::Neg {
-                    return Err(self.error_with_hir(
-                        "Plain HirUnaryOp::Neg must be lowered through HirStatementKind::NumericOp",
-                    ));
-                }
-            }
-
             HirExpressionKind::StructConstruct {
                 struct_id,
                 fields: field_range,
@@ -645,8 +587,10 @@ impl<'a> HirValidator<'a> {
                 self.map_entries(*entry_range)?;
             }
 
-            // Payload and cast checks read their validated source, so they run after the walk.
+            // Payload and cast checks read validated sources after the walk; ranges and
+            // logical unary expressions need no additional pre-walk checks.
             HirExpressionKind::Range { .. }
+            | HirExpressionKind::UnaryOp { .. }
             | HirExpressionKind::VariantPayloadGet { .. }
             | HirExpressionKind::Cast { .. } => {}
         }
@@ -843,16 +787,10 @@ impl<'a> HirValidator<'a> {
         Ok(current_type)
     }
 
-    /// WHAT: returns `true` when `type_id` resolves to a struct type (concrete or generic instance).
-    /// WHY: field-place validation needs to distinguish struct types from other compound types.
+    /// Whether `type_id` resolves to a field-only custom type, including generic instances.
     pub(super) fn is_struct_type(&self, type_id: TypeId) -> bool {
-        match self.type_environment.get(type_id) {
-            Some(TypeDefinition::Struct(..)) => true,
-            Some(TypeDefinition::GenericInstance(instance)) => self
-                .type_environment
-                .struct_definition(instance.base)
-                .is_some(),
-            _ => false,
-        }
+        self.type_environment
+            .custom_type_for(type_id)
+            .is_some_and(|definition| definition.is_field_only())
     }
 }

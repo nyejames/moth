@@ -1,3 +1,0 @@
-project #= (
-    name = "wiring_route_empty_parentheses_rejected")
-html #= ()

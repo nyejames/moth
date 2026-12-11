@@ -14,4 +14,10 @@ The codec depends only on `moth-lexical` within the workspace. Use `moth_mon` fo
 
 The crate-level Rust documentation contains the complete, executable schema and round-trip example. Run it with `cargo test -p moth-mon --doc`.
 
-Moth-native encode/decode, automatic schema extraction, `$mon` and the static project builder remain undelivered. This Rust codec does not deliver source `{=}`, Unicode escapes or contextual `::Variant` construction.
+A text schema uses `SchemaType::String` and `Value::String`. A schema for a
+sequence of `Char` values expects separate character literals. The receiver
+chooses the format, including for empty values. `encode_document` and
+`encode_value` produce compact output.
+
+See the [progress matrix](../../docs/docs/progress/@entry.moth) for the
+codec's grammar coverage and Moth integration.

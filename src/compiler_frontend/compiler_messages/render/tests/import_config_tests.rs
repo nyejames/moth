@@ -3,11 +3,13 @@
 //! WHAT: verifies config and import diagnostic messages render correctly.
 //! WHY: these messages share path/string-table formatting concerns.
 
-use crate::compiler_frontend::compiler_messages::InvalidConfigReason;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::compiler_messages::render::import_config::{
     dependency_namespace_used_as_value_message, explicit_source_extension_message,
-    invalid_config_message,
+    invalid_config_message, invalid_dependency_clause_message,
+};
+use crate::compiler_frontend::compiler_messages::{
+    InvalidConfigReason, InvalidDependencyClauseReason,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -216,4 +218,13 @@ fn plus_prefixed_source_extension_uses_the_ordinary_extensionless_binding() {
         message,
         "Dependency paths must not include the `.mtf` source-file extension: `@+notes.mtf`.\nUse `@+notes` instead.",
     );
+}
+
+#[test]
+fn reserved_package_binding_name_suggests_a_replacement_alias() {
+    let message = invalid_dependency_clause_message(
+        InvalidDependencyClauseReason::ReservedExternalPackageBindingName,
+    );
+    assert!(message.contains("reserved by Moth"));
+    assert!(message.contains("alias with `as`"));
 }

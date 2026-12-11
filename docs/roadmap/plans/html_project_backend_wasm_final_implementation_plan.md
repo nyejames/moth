@@ -8,7 +8,7 @@ Implement the HTML project builder mixed JavaScript and Wasm backend strategy, f
 
 - Status: queued.
 - Current slice: activation inventory not started.
-- Blockers: delivered canonical module/link inputs, dense HIR with native result channels, unified numeric semantics and the required physical-layout/runtime capabilities.
+- Blockers: delivered canonical module/link inputs, dense HIR with native result channels, unified Custom Type construction and pattern places, unified numeric semantics and the required physical-layout/runtime capabilities.
 - Next action: refresh owners and record the activation revision and validation results in local working notes.
 
 ## Hard prerequisites
@@ -18,8 +18,12 @@ Implement the HTML project builder mixed JavaScript and Wasm backend strategy, f
 - per-function link facts and target validation roots
 - dense HIR values and places, native zero/one/multiple success slots and separate error CFG channels, with the supported JS/Wasm consumers migrated
 - delivered `HirFunctionReturnContract::Never` and `HirTerminator::NeverCall`, zero-result ABI for Never functions, and call plus defensive unreachable semantics for local, cross-module, generated and binding-backed Never targets (see `docs/compiler-design-overview.md` for HIR callable contracts and terminators, and the language function/call references for the source contract)
-- removal of Reactivity V1 without a replacement observation or scheduler runtime
+- removal of Reactivity V1 without a replacement observation model; consume the delivered Channels V1 scheduler instead of creating a second async runtime
 - exact I*/U*/F* identities and I32/F64 defaults, D15 result domains, per-operation F16 completion, runtime Byte and U32 Error.code, with actual scalar target coverage inventoried
+
+- delivered host-integrated Channels V1 on HTML-JS, compiler suspension/transfer/cleanup facts and a reviewed portable continuation/host ABI handoff with native mechanism evidence
+- delivered complete physical memory planning for Channels and ordinary values, including full-control collector-free strategy and verification contracts
+- delivered unified Custom Type identities, common/payload fields, hidden public closure, resolved capture places and sharing-preserving constant materialisation, with ordinary borrow/lifetime facts
 
 These are capability gates, not a requirement to wait for every later optimisation in the compiler
 foundation work. Confirm the required checkpoints have merged and refresh actual target support at
@@ -32,10 +36,12 @@ lowering. The completed compact typed-expression and native result-channel found
 - `docs/build-system-design.md` for HTML project builder, mixed-target planning, physical variants, runtime and memory, output ownership
 - `docs/developer-docs/style-guide/style-guide.mtf`, `testing.mtf` and `validation.mtf`
 - `docs/docs/progress/@entry.moth` for current support
+- `docs/docs/async/channels.mtf` for the accepted Channels source contract; the canonical compiler, memory and build handoffs and Lappet host ABI for its delivered execution requirements
 - `docs/developer-docs/wasm-optimisation/wasm-optimisation.mtf` for
   emission quality and compiler versus runtime optimisation ownership
 - canonical package/module references for the graph contract
 - canonical numeric and cast references for exact widths, bounded numeric inference, plain cast, Byte and Dec semantics
+- `docs/docs/custom-types/` and `docs/docs/constants/constant-custom-values.mtf` for nominal layout inputs, construction, pattern places, copying, equality and completed constant graphs
 
 ## Activation snapshot to refresh
 
@@ -87,7 +93,7 @@ Consume these completed compiler/build inputs. The referenced permanent document
 - backend config fingerprints (see `docs/build-system-design.md` "Physical variants")
 - output manifest ownership (see `docs/build-system-design.md` "Output ownership")
 - direct const `@entry.moth` builder-slot destinations, entry-presence facts and runtime-fragment counts from compiled module metadata (see `docs/build-system-design.md` "Builder slots and entry roots" and "Entry candidates and selection")
-- validated `$layout` representation contracts when delivered. ABI and struct-lowering phases honour offsets, alignment and those contracts without inventing a new nominal type category
+- validated `$layout` representation contracts when delivered. ABI and aggregate-lowering phases honour offsets, alignment and those contracts without inventing a new nominal type category
 - canonical exact numeric identities, scalar size/alignment/stride facts and explicit numeric failure/conversion HIR, with no pending inference state
 - dense HIR stores and typed ranges, native result shapes and the final success/error CFG after private failure-channel convergence
 
@@ -103,6 +109,31 @@ success edge and the error value only on its error edge. Backend arrays, records
 encode a physical ABI where needed, but never become synthetic semantic tuple or fallible types.
 Preserve exactly-once producer evaluation and evaluate all receiving RHS values before assignment.
 Slot identity alone proves no fresh allocation, disjointness or ownership transfer.
+
+### Channels handoff
+
+Refresh the delivered Channels implementation and validated memory handoff
+before selecting Wasm LIR, continuation representation or cross-target
+wrappers. Consume compiler-inferred suspension, explicit task-dispatch and
+select/send/receive CFG outcomes, native result slots, bounded task/queue
+lifetimes, semantic endpoint release and planned cancellation cleanup. No
+source-level async types, independent scheduler or universal dispatcher
+for synchronous bodies. Require portable suspend/resume and host wakeup
+ABI evidence rather than assuming optional Wasm stack switching. Keep
+unsupported execution gated until the corresponding parity tests pass.
+
+The full backend implementation must deliver channel behavior on Wasm
+with the same ownership and commit rules as HTML-JS: rendezvous, bounded
+FIFO buffering, multiple endpoints, last-sender drain, last-reader failure,
+atomic selection, nested suspension, function-owned join, error and
+cancellation cleanup, global deadlock reporting and real host ingress.
+Preserve ordinary call, result/error and fragment contracts across
+suspension, including cross-target edges under the approved target policy.
+Add explicit task/frame/queue/registration coverage to collector-free
+verification and measure synchronous call overhead, task memory, wait
+storage and cancellation cost. The activation review must turn these into
+concrete LIR, runtime/ABI and integration tasks in the relevant phases.
+Authored Wasm mechanism fixtures alone are not language/backend delivery.
 
 ### Numeric handoff
 
@@ -251,7 +282,7 @@ See `docs/build-system-design.md` "Entry and package link planning" and "Per-fun
 
 - Replace any remaining `BackendBuilder::build_backend(Vec<Module>, ...)` with consumption of `ProjectCompilation`.
 - Build HTML link plans from entry assemblies and per-function link facts.
-- Compute exact reachable function and runtime-fact unions for each entry.
+- Compute exact reachable function and runtime-fact unions for each entry. Include closure bodies and their private dependencies when reachable formation needs them. Charge execution effects to invocation. Preserve the scoped callback workload on supported HTML-Wasm paths and keep precise pre-lowering refusals for unsupported reachable handler uses.
 - Plan one Wasm selected-function closure per entry physical variant. Do not map semantic modules one-to-one to Wasm binaries.
 - Keep backend-facing access narrow: module artefacts, generated sidecars, entry assemblies, package facade and runtime metadata.
 - Remove source-path graph reconstruction from the builder.
@@ -325,14 +356,14 @@ Context: consume the delivered scalar ABI and complete aggregate/runtime lowerin
 - Remove any remaining unconditional legacy default-integer-as-I64 bridge. Use exact I32/I64/U32/U64 types and their validated carriers. Preserve the signed-64-bit decimal formatter and explicit I64/U64 support.
 - Consolidate redundant legacy `StringFromI64` bridge instructions into semantic numeric formatting when general scalar formatting lands. Preserve the complete signed-64-bit decimal formatter and direct I32 input handling rather than replacing every 64-bit formatter with `StringFromI32`.
 - Preserve the delivered no-result contract as an empty result list. Extend the supported aggregate and cross-target ABI from native zero/one/multiple success slots plus the separate error channel, without reintroducing `Void` or a semantic carrier.
-- Consume scalar ABI mappings and complete mappings for handles, strings, collections, structs, choices, options and errors.
-- Consume compiler-owned physical struct layouts: field offsets, alignment, scalar widths/strides and representation constraints. Lower construction, field access, mutation and ownership hooks from those facts.
+- Consume scalar ABI mappings and complete mappings for handles, collections including text, unified Custom Types, options and errors.
+- Consume compiler-owned physical Custom Type layouts: common fields, selected payload, optional discriminant, field offsets, alignment, scalar widths/strides and representation constraints. Lower construction, field access, mutation and ownership hooks from those facts. Hidden anonymous identities use the same layout owner as named types.
 - Honour compiler-owned `$layout` contracts when present. Do not manufacture a new nominal type category, a universal C ABI or SoA layout here.
 - Preserve one-byte Byte/U8/I8 fields, two-byte I16/U16/F16 fields and compact scalar collection strides rather than widening stored values to their carrier width.
 - Error payloads retain `code U32 = 0` with i32 carrier semantics. Values above I32::MAX remain valid.
 - Document-title capability belongs to JavaScript affinity where the host advertises it. This mixed-backend plan does not implement `io.set_title`, feature selection or `$export` migration.
-- Complete Wasm choice lowering from validated tag/payload layouts: construction, equality, matching and generic choices.
-- Design runtime string model: allocation, UTF-8 layout, interpolation helpers, host string extraction and release hooks. Keep backend ownership here. Defer profiling-led string-building work to its existing owner without moving output assembly into TIR.
+- Complete Wasm Custom Type lowering from validated common-field/tag/payload layouts: construction, nominal equality, resolved shared/mutable pattern projections, whole-value replacement and generic instances. Preserve source-field/discriminant separation and graph-sharing facts. Retire reachable aggregate/access rejections only when executable coverage proves the delivered operations.
+- Lower `String` and `[Char]` from the same validated collection identity. Test identical UTF-8 handling, scalar indexing, interpolation, host extraction and cleanup across both spellings. Keep allocation and release hooks consistent with the compiler-owned physical plan. Defer profiling-led string-building work to its existing owner without moving output assembly into TIR.
 - Complete supported numeric conversions and recoverable numeric error channels through the existing checked operation and Error owners. Replace their reachable rejections only with covered lowerings.
 - Deliver the arbitrary-precision Dec runtime and its exact conversion, scale and per-operation rounding contracts through ordinary runtime ownership.
 - Complete runtime Bool template interpolation alongside the ordinary string helpers. Retain its existing target rejection until covered delivery.

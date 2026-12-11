@@ -149,9 +149,13 @@ pub(crate) struct FoldedConstTemplatePattern {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FoldedConstTemplatePiece {
     Text(String),
+    Provenance(SyntheticInterfaceProvenance),
     Resource(ResourceId),
     SiteRoot,
-    Slot(SlotOccurrenceId),
+    Slot {
+        occurrence: SlotOccurrenceId,
+        selected_default: bool,
+    },
     SuppliedGuard {
         key: SlotKey,
         body: Vec<FoldedConstTemplatePiece>,
@@ -437,6 +441,48 @@ impl FoldOutputState {
         }
     }
 
+    /// Merge an already selected dependency set without adding a projection position.
+    ///
+    /// A child has paid for its own backing. Its parent must check the new union while the
+    /// parent's old set and the child's set are still live.
+    pub(super) fn merge_provenance(
+        &mut self,
+        provenance: &SyntheticInterfaceProvenance,
+    ) -> Result<(), TemplateError> {
+        if provenance.is_subset_of(&self.provenance) {
+            return Ok(());
+        }
+        if self.limits.is_some() {
+            self.charge_text(self.provenance.union_allocation_bytes(provenance))?;
+        }
+        self.provenance.merge(provenance);
+        Ok(())
+    }
+
+    /// Retains the dependencies of a selected read at its current projection position.
+    ///
+    /// The aggregate supports declaration eligibility. The positioned copy remains inside
+    /// any unresolved guard when template reconstruction later selects its body.
+    pub(super) fn record_selected_provenance(
+        &mut self,
+        provenance: &SyntheticInterfaceProvenance,
+    ) -> Result<(), TemplateError> {
+        if provenance.is_empty() {
+            return Ok(());
+        }
+        if self.projection_pieces.is_some() {
+            self.charge_piece()?;
+            if self.limits.is_some() {
+                self.charge_text(provenance.cloned_allocation_bytes())?;
+            }
+        }
+        self.merge_provenance(provenance)?;
+        if let Some(pieces) = &mut self.projection_pieces {
+            pieces.push(FoldedConstTemplatePiece::Provenance(provenance.clone()));
+        }
+        Ok(())
+    }
+
     /// Append an already charged child projection without charging it again.
     ///
     /// The producing state charged these pieces under the piece charge ([`Self::charge_piece`]);
@@ -457,6 +503,11 @@ impl FoldOutputState {
         for piece in pieces_to_append {
             match piece {
                 FoldedConstTemplatePiece::Text(text) => self.append_projection_text(text),
+                FoldedConstTemplatePiece::Provenance(provenance) => {
+                    if let Some(pieces) = &mut self.projection_pieces {
+                        pieces.push(FoldedConstTemplatePiece::Provenance(provenance.clone()));
+                    }
+                }
                 FoldedConstTemplatePiece::Resource(resource) => {
                     if let Some(pieces) = &mut self.projection_pieces {
                         pieces.push(FoldedConstTemplatePiece::Resource(*resource));
@@ -467,9 +518,15 @@ impl FoldOutputState {
                         pieces.push(FoldedConstTemplatePiece::SiteRoot);
                     }
                 }
-                FoldedConstTemplatePiece::Slot(occurrence) => {
+                FoldedConstTemplatePiece::Slot {
+                    occurrence,
+                    selected_default,
+                } => {
                     if let Some(pieces) = &mut self.projection_pieces {
-                        pieces.push(FoldedConstTemplatePiece::Slot(*occurrence));
+                        pieces.push(FoldedConstTemplatePiece::Slot {
+                            occurrence: *occurrence,
+                            selected_default: *selected_default,
+                        });
                     }
                 }
                 FoldedConstTemplatePiece::SuppliedGuard { key, body, span } => {
@@ -507,10 +564,14 @@ impl FoldOutputState {
     pub(super) fn append_slot(
         &mut self,
         occurrence: SlotOccurrenceId,
+        selected_default: bool,
     ) -> Result<(), TemplateError> {
         self.charge_piece()?;
         if let Some(pieces) = &mut self.projection_pieces {
-            pieces.push(FoldedConstTemplatePiece::Slot(occurrence));
+            pieces.push(FoldedConstTemplatePiece::Slot {
+                occurrence,
+                selected_default,
+            });
         }
         Ok(())
     }
@@ -970,6 +1031,10 @@ pub(super) fn fold_tir_node_into_buffer(
             Ok(())
         }
 
+        TemplateIrNodeKind::Provenance(provenance) => {
+            output_state.record_selected_provenance(provenance)
+        }
+
         TemplateIrNodeKind::DynamicExpression { expression, site_id, .. } => {
             let effective_expression = fold_input
                 .effective_expression_for_site(&*fold_context.expression_builder, *site_id)?;
@@ -1007,7 +1072,7 @@ pub(super) fn fold_tir_node_into_buffer(
                     )?
                 }
             };
-            output_state.provenance.merge(&emission.provenance);
+            output_state.merge_provenance(&emission.provenance)?;
 
             let wrapped_emission = if insertion.is_aggregate() {
                 emission
@@ -1019,7 +1084,7 @@ pub(super) fn fold_tir_node_into_buffer(
                     occurrence_context.as_ref(),
                 )?
             };
-            output_state.provenance.merge(&wrapped_emission.provenance);
+            output_state.merge_provenance(&wrapped_emission.provenance)?;
 
             append_template_result_to_buffer(wrapped_emission, output_state, fold_context)
         }
@@ -1036,7 +1101,7 @@ pub(super) fn fold_tir_node_into_buffer(
             let folded_body = fold_tir_node(*body, fold_context, fold_input, FoldInsertion::None)?;
             // The retained body ships with the projection, so its provenance must reach the
             // export-boundary checks like any other projected content.
-            output_state.provenance.merge(&folded_body.provenance);
+            output_state.merge_provenance(&folded_body.provenance)?;
             if let Some(reason) = folded_body.refusal {
                 output_state.refusal = Some(reason);
                 return Ok(());
@@ -1092,7 +1157,7 @@ pub(super) fn fold_tir_node_into_buffer(
                         fold_context,
                         fold_input,
                     )?;
-                    output_state.provenance.merge(&emission.provenance);
+                    output_state.merge_provenance(&emission.provenance)?;
                     append_template_result_to_buffer(emission, output_state, fold_context)?;
                 }
                 return Ok(());
@@ -1106,7 +1171,12 @@ pub(super) fn fold_tir_node_into_buffer(
             {
                 let (value, provenance) =
                     resolve_const_string_value(&*fold_context.const_values, default)?;
-                output_state.provenance.merge(&provenance);
+                if occurrence_closed {
+                    output_state.record_selected_provenance(&provenance)?;
+                } else {
+                    // An open default's provenance belongs to the projected slot occurrence.
+                    output_state.merge_provenance(&provenance)?;
+                }
                 output_state.append_emission_value(value, fold_context.string_table);
 
                 // A closed occurrence is already fixed for this application. Its public
@@ -1132,7 +1202,10 @@ pub(super) fn fold_tir_node_into_buffer(
                 // An open occurrence keeps a marker so the enclosing application can
                 // still route content into it. The application that composed a closed
                 // occurrence already materialized its fallback above.
-                output_state.append_slot(placeholder.occurrence_id)?;
+                output_state.append_slot(
+                    placeholder.occurrence_id,
+                    resolution.is_none() && placeholder.default.is_some(),
+                )?;
                 output_state.emitted_output = true;
             }
             Ok(())
@@ -1248,9 +1321,9 @@ fn fold_tir_dynamic_expression(
     // This is the exact selected dynamic-expression payload. Binding
     // substitution has already happened, so its metadata includes any
     // resolved loop/branch binding provenance without a second AST walk.
-    output_state.provenance.merge(&expression_provenance(
+    output_state.record_selected_provenance(expression_provenance(
         fold_context.expression_builder.view(resolved)?,
-    ));
+    ))?;
 
     if matches!(
         fold_context.expression_builder.view(resolved)?.operation(),
@@ -1274,7 +1347,7 @@ fn fold_tir_dynamic_expression(
             fold_context,
             fold_input,
         )?;
-        output_state.provenance.merge(&nested_result.provenance);
+        output_state.merge_provenance(&nested_result.provenance)?;
         return append_template_result_to_buffer(nested_result, output_state, fold_context);
     }
 
@@ -1420,12 +1493,13 @@ fn nested_template_reference(
     nested_template_reference(inner, fold_context)
 }
 
-fn expression_provenance(expression: ExpressionView<'_>) -> SyntheticInterfaceProvenance {
+pub(super) fn expression_provenance(
+    expression: ExpressionView<'_>,
+) -> &SyntheticInterfaceProvenance {
+    static EMPTY: SyntheticInterfaceProvenance = SyntheticInterfaceProvenance::empty();
     expression
         .occurrence_facts()
-        .map_or_else(SyntheticInterfaceProvenance::empty, |facts| {
-            facts.provenance.clone()
-        })
+        .map_or(&EMPTY, |facts| &facts.provenance)
 }
 
 /// Folds a module-local child-template reference against the module store.

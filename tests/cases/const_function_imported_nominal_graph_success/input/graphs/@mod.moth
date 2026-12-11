@@ -1,0 +1,7 @@
+$export
+@parts RelayParts, assemble_parts as reexported_parts
+
+$export
+direct_parts #|| -> RelayParts:
+    return reexported_parts(true)
+;

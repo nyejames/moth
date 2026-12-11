@@ -40,7 +40,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
@@ -929,23 +929,24 @@ fn constant_record_owns_choice_with_stable_variant_name() {
     let choice_path = path_fork
         .try_intern_portable_path("Status", &mut string_table)
         .expect("test path fits");
-    let variants: Box<[ChoiceVariantDefinition]> = Box::new([
-        ChoiceVariantDefinition {
+    let variants: Box<[CustomVariantDefinition]> = Box::new([
+        CustomVariantDefinition {
             name: string_table.intern("Active"),
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Unit,
+            payload: Box::new([]),
             span: None,
         },
-        ChoiceVariantDefinition {
+        CustomVariantDefinition {
             name: string_table.intern("Inactive"),
             tag: 1,
-            payload: ChoiceVariantPayloadDefinition::Unit,
+            payload: Box::new([]),
             span: None,
         },
     ]);
-    let (_, choice_type_id) = env.register_nominal_choice(ChoiceTypeDefinition {
+    let (_, choice_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: choice_path,
+        fields: Box::new([]),
         variants,
         generic_parameters: None,
     });

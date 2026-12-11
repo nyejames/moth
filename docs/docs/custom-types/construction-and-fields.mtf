@@ -1,0 +1,191 @@
+A constructor creates a fresh Custom Type value. A type without variants
+uses its own name. A type with variants selects one, as described in
+@#variants (Variants).
+
+[codeblock, $code "moth":
+    Point = (
+        x I32,
+        y I32 = 0,
+    )
+
+    first = Point(10)
+    second = Point(x = 10, y = 20)
+]
+
+The constructor checks each supplied value against the declared field type.
+An eligible raw numeric literal receives that exact type. An already typed
+value must match it. `I32` and `U32` remain different types despite having
+the same width, as do `Byte` and `U8`.
+
+### Constructor arguments
+
+The effective fields are common fields in declaration order, followed by the
+selected variant's payload fields in declaration order. Field-only types use
+just their common fields.
+
+Positional arguments fill that ordered list. After the first named argument,
+name every remaining argument. Each field can receive one argument. Unknown
+labels, duplicate supplies and excess arguments are errors. A named argument
+can skip an earlier defaulted field.
+
+Supplied expressions evaluate once in authored order before their values are
+routed into field slots. Naming the arguments in a different order does not
+reorder their effects. These are the ordinary
+@../functions/#calls-and-access (call argument rules).
+
+### Explicit defaults
+
+Each omitted field needs a declared default. Defaults must be valid
+compile-time expressions in the declaring environment. They are checked even
+when every constructor call supplies that field. Runtime construction consumes
+completed values and does not evaluate default expressions again.
+
+An optional type alone does not make a field optional to construct.
+Supplying `none` to an optional field keeps it absent, even when the field
+has a present default.
+
+Named child types require an explicit value or field default:
+
+[codeblock, $code "moth":
+    Size = (
+        width I32 = 1280,
+        height I32 = 720,
+    )
+
+    Required = (
+        bounds Size,
+    )
+
+    Defaulted = (
+        bounds Size = Size(),
+    )
+
+    required = Required(bounds = Size(width = 1920))
+    defaulted = Defaulted()
+]
+
+`Required()` is invalid. Defaults inside `Size` do not default the
+`Required.bounds` field. A fresh anonymous literal cannot stand in for the
+named constructor merely because its fields match.
+
+### Derived inline defaults
+
+A declaration-owned anonymous type without variants derives a default when
+every child field has an explicit or recursively derived default:
+
+[codeblock, $code "moth":
+    Window = (
+        title String,
+        settings = (
+            visible Bool = true,
+            bounds = (
+                width I32 = 1280,
+                height I32 = 720,
+            ),
+        ),
+    )
+
+    first = Window("Game")
+    second = Window("Game", settings = ())
+    third = Window("Game", settings = (bounds = (width = 1920)))
+]
+
+`first` and `second` both have bounds of 1280 by 720. `third` has
+bounds of 1920 by 720. All three use `visible = true`.
+
+The compiler derives defaults from children to parents while completing the
+declaration. A required descendant makes the containing anonymous field
+required too. An omission reports the relevant nested path, such as
+`settings.bounds.width`.
+
+A supplied nested literal uses its own field defaults. It replaces the
+field's default rather than deep-merging an authored parent value into it.
+This derivation applies to inline declaration-owned anonymous types.
+Const-inferred literals and named child fields do not gain it.
+
+### Defaults and generics
+
+A default cannot depend on a generic parameter for its type, evaluation or
+value construction. Concrete defaults remain valid inside a generic
+declaration. An entirely concrete inline subtree can derive a default, with
+its hidden nominal identity bound to each enclosing concrete instance.
+
+A subtree with a required `T` field cannot derive a default. Neither can an
+empty value that needs `T` to determine its type. Defaults supply no
+inference for generic arguments. See @../generics (Generics).
+
+### Variant selection stays explicit
+
+An inline anonymous field with variants is required, even when it has one
+variant or every payload field has a default:
+
+[codeblock, $code "moth":
+    Connection = (
+        state = (:
+            Disconnected,
+            Connected = (session_id I64),
+        ),
+    )
+
+    connection = Connection(state = ::Disconnected)
+]
+
+To give such a field an explicit default variant, declare a named type:
+
+[codeblock, $code "moth":
+    State = (:
+        Disconnected,
+        Connected = (session_id I64),
+    )
+
+    Connection = (
+        state State = ::Disconnected,
+    )
+]
+
+There is no implicit first variant, default-tag annotation or additional
+assignment that chooses a default for an inline declaration.
+
+### Independent default applications
+
+Each independent use of a default creates a fresh runtime value graph.
+Repeated references within that default remain shared, while separate uses
+remain independent. Equal but independently allocated children are not merged.
+Applying the same child default to two fields creates independent child
+graphs when the compiler derives their parent default.
+
+Default derivation and materialisation use the ordinary bounded compile-time
+value rules. They do not introduce a runtime recursive default search or
+implicit source `copy`. See
+@../constants/#constant-custom-values (Constant Custom Type values).
+
+### Field reads and writes
+
+Use a dot to read a common field. To write one, start from a mutable place
+and prefix the whole field access with `~`.
+
+[codeblock, $code "moth":
+    point ~= Point(10, 20)
+    ~point.x = 30
+    horizontal = point.x
+]
+
+Common fields are available on every variant. Payload fields require a
+successful @#payload-patterns (pattern capture), even when the constructor or
+an earlier condition identifies the variant. Repeated payload names do not
+become common fields.
+
+Reading an existing field uses shared access. A mutable parent may replace
+an eligible field slot, but an existing referenced child keeps its incoming
+permissions. Storing a readonly child in a mutable aggregate neither copies
+it nor grants permission to mutate it. See @../memory (Memory) for the full
+access and lifetime rules and @#mutable-receivers (Mutable receivers) for
+whole-value replacement.
+
+### MON data
+
+A MON receiving schema can supply a nominal type for unqualified literal
+entries. Moth source still uses the named constructor for a named field-only
+type. An explicit MON qualifier must match its schema. The codec applies
+prepared defaults without evaluating source expressions. See
+@../mon/#mon-format (MON format).

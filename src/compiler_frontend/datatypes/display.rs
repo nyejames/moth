@@ -20,7 +20,7 @@ use crate::compiler_frontend::symbols::string_interning::{
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
-use super::definitions::{ChoiceVariantPayloadDefinition, TypeDefinition};
+use super::definitions::TypeDefinition;
 use super::environment::TypeEnvironment;
 use super::ids::{BuiltinTypeConstructor, BuiltinTypeKey, TypeConstructor, TypeId};
 
@@ -105,12 +105,9 @@ pub(crate) enum TypeDisplayShape<Id> {
     NoneType,
     Number(NumberScale),
     FixedScalar(FixedScalar),
-    Struct {
+    Custom {
         path: PathId,
-        const_record: bool,
-    },
-    Choice {
-        path: PathId,
+        has_variants: bool,
     },
     Collection {
         fixed_capacity: Option<usize>,
@@ -130,11 +127,11 @@ pub(crate) enum TypeDisplayShape<Id> {
     AnonymousConstRecord,
 }
 
-/// One variant of a choice, reduced to the facts the spelling reads.
+/// One custom variant reduced to the facts the spelling reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ChoiceVariantShape {
+pub(crate) struct CustomVariantShape {
     pub(crate) name: StringId,
-    pub(crate) has_record_payload: bool,
+    pub(crate) has_payload: bool,
 }
 
 /// Read access to one source of type definitions, keyed by that source's identity type.
@@ -158,8 +155,9 @@ pub(crate) trait TypeDisplayView {
     /// Success return type ids of a function shape, in declaration order.
     fn function_return_ids(&self, type_id: Self::Id) -> impl Iterator<Item = Self::Id>;
 
-    /// Variants of a choice shape, in declaration order.
-    fn choice_variants(&self, type_id: Self::Id) -> impl Iterator<Item = ChoiceVariantShape>;
+    /// Variants of a variant-bearing custom type, in declaration order.
+    /// A field-only type has none.
+    fn custom_variants(&self, type_id: Self::Id) -> impl Iterator<Item = CustomVariantShape>;
 
     /// True only for generic parameters, which the render layer reports as unresolved names.
     fn is_generic_parameter(&self, type_id: Self::Id) -> bool {
@@ -188,12 +186,9 @@ impl TypeDisplayView for TypeEnvironment {
                 BuiltinTypeKey::Number(scale) => TypeDisplayShape::Number(scale),
                 BuiltinTypeKey::FixedScalar(scalar) => TypeDisplayShape::FixedScalar(scalar),
             },
-            TypeDefinition::Struct(struct_definition) => TypeDisplayShape::Struct {
-                path: struct_definition.path,
-                const_record: struct_definition.const_record,
-            },
-            TypeDefinition::Choice(choice_definition) => TypeDisplayShape::Choice {
-                path: choice_definition.path,
+            TypeDefinition::Custom(definition) => TypeDisplayShape::Custom {
+                path: definition.path,
+                has_variants: definition.has_variants(),
             },
             TypeDefinition::Constructed(constructed) => match &constructed.constructor {
                 TypeConstructor::Builtin(BuiltinTypeConstructor::Collection { fixed_capacity }) => {
@@ -263,19 +258,21 @@ impl TypeDisplayView for TypeEnvironment {
             .flatten()
     }
 
-    fn choice_variants(&self, type_id: TypeId) -> impl Iterator<Item = ChoiceVariantShape> {
-        let Some(TypeDefinition::Choice(choice)) = self.get(type_id) else {
+    fn custom_variants(&self, type_id: TypeId) -> impl Iterator<Item = CustomVariantShape> {
+        let Some(TypeDefinition::Custom(definition)) = self.get(type_id) else {
             crate::compiler_bug!(
                 CompilerStage::AstConstruction,
-                "choice variants are read only after the shape reports a choice"
+                "custom variants are read only after the shape reports a custom type"
             );
         };
-        choice.variants.iter().map(|variant| ChoiceVariantShape {
+        let variants = if self.custom_members_published(type_id) {
+            definition.variants.as_ref()
+        } else {
+            &[]
+        };
+        variants.iter().map(|variant| CustomVariantShape {
             name: variant.name,
-            has_record_payload: matches!(
-                variant.payload,
-                ChoiceVariantPayloadDefinition::Record { .. }
-            ),
+            has_payload: !variant.payload.is_empty(),
         })
     }
 }
@@ -328,32 +325,23 @@ pub(crate) fn display_view_type<View: TypeDisplayView>(
         TypeDisplayShape::NoneType => "None".to_owned(),
         TypeDisplayShape::Number(scale) => scale.to_string(),
         TypeDisplayShape::FixedScalar(scalar) => scalar.name().to_owned(),
-        TypeDisplayShape::Struct { path, const_record } => {
-            let name = path_name(path, path_table, table, "<anonymous struct>");
-            if const_record {
-                format!("const record {name}")
-            } else {
-                name
+        TypeDisplayShape::Custom { path, has_variants } => {
+            if !has_variants {
+                return path_name(path, path_table, table, "<anonymous struct>");
             }
-        }
-        TypeDisplayShape::Choice { path } => {
-            let name = path_name(path, path_table, table, "<choice>");
-            let variant_names: Vec<String> = view
-                .choice_variants(type_id)
-                .map(|variant| {
-                    let base = table.resolve(variant.name).to_owned();
-                    if variant.has_record_payload {
-                        format!("{base}(...)")
-                    } else {
-                        base
-                    }
-                })
-                .collect();
-            if variant_names.is_empty() {
-                format!("{name}::{{}}")
-            } else {
-                format!("{name}::{{{}}}", variant_names.join(", "))
+            let mut display = path_name(path, path_table, table, "<choice>");
+            display.push_str("::{");
+            for (index, variant) in view.custom_variants(type_id).enumerate() {
+                if index != 0 {
+                    display.push_str(", ");
+                }
+                display.push_str(table.resolve(variant.name));
+                if variant.has_payload {
+                    display.push_str("(...)");
+                }
             }
+            display.push('}');
+            display
         }
         TypeDisplayShape::Collection { fixed_capacity } => {
             match view.argument_ids(type_id).first() {

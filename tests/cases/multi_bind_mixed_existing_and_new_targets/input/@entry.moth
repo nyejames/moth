@@ -52,3 +52,15 @@ original ~= 11
 writer ~= original
 ~writer, alias_result = pair(~calls, 1, 20)
 io.line([:alias original=[original] result=[alias_result] calls=[calls]])
+
+alias_pair |value I32| -> I32, I32:
+    return value, value + 1
+;
+read_alias_after_multi_bind |value I32| -> I32:
+    base ~= value + 0
+    view ~= base
+    ~view, extra = alias_pair(3)
+    seen = view * 10 + extra
+    return seen
+;
+io.line([:alias read-after=[read_alias_after_multi_bind(1)]])

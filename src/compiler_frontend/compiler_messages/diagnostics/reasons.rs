@@ -307,7 +307,6 @@ pub enum InvalidConstAccessReason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnsupportedBackendFeatureReason {
-    ConstructorRoutes,
     HashmapConstruction,
     HashmapOperation,
     RuntimeCasts,
@@ -339,7 +338,6 @@ pub enum UnsupportedBackendFeatureReason {
 impl UnsupportedBackendFeatureReason {
     pub(crate) fn feature_name(self) -> &'static str {
         match self {
-            Self::ConstructorRoutes => "constructor routes",
             Self::HashmapConstruction => "hashmap construction",
             Self::HashmapOperation => "hashmap operation",
             Self::RuntimeCasts => "runtime casts",
@@ -535,7 +533,6 @@ pub enum InvalidConfigReason {
         directory: StringId,
         target: StringId,
     },
-    ConfigImportUnsupported,
     FileValuePathUnsupported,
     SourceFileFolderCollision {
         file_name: StringId,
@@ -674,67 +671,6 @@ pub enum PublicGenericOwnerKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ParameterContractKind {
-    Wire,
-    Route,
-}
-
-impl ParameterContractKind {
-    /// Every authored parameter-contract kind, in spelling order.
-    pub const ALL: [ParameterContractKind; 2] =
-        [ParameterContractKind::Wire, ParameterContractKind::Route];
-
-    /// The one compiler-owned head spelling for this contract kind.
-    ///
-    /// WHAT: the single definition of the `Wire` and `Route` literals used by the contract
-    ///       parser, the reserved-name registry, declaration validation and diagnostics.
-    /// WHY: the spelling is syntax with one owner; copies drift and let one site accept a name
-    ///      the others reject.
-    pub const fn spelling(self) -> &'static str {
-        match self {
-            ParameterContractKind::Wire => "Wire",
-            ParameterContractKind::Route => "Route",
-        }
-    }
-
-    /// The contract kind for one authored head spelling, if it is compiler-owned.
-    pub fn from_spelling(spelling: &str) -> Option<ParameterContractKind> {
-        ParameterContractKind::ALL
-            .into_iter()
-            .find(|kind| kind.spelling() == spelling)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InvalidParameterContractReason {
-    MissingSpecification {
-        contract: ParameterContractKind,
-    },
-    InvalidPosition {
-        contract: ParameterContractKind,
-    },
-    WireArrowNotAllowed,
-    RouteOutputMissing,
-    RouteRepeatedArrow,
-    NestedContract {
-        outer: ParameterContractKind,
-        inner: ParameterContractKind,
-    },
-    MutableParameter {
-        contract: ParameterContractKind,
-    },
-    ParameterDefault {
-        contract: ParameterContractKind,
-    },
-    ReceiverContract {
-        contract: ParameterContractKind,
-    },
-    MultipleSpecificationTypes {
-        contract: ParameterContractKind,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PathKind {
     Empty,
     TrailingSeparator,
@@ -776,7 +712,7 @@ pub enum InvalidDependencyClauseReason {
     NamespaceAliasWithSelections,
     InvalidSelectionDelimiter,
     DependencyClauseNotAllowed,
-    /// The reserved `@project` namespace cannot be used as a nested dependency path.
+    /// The dependency names a path under `@project` or binds it outside its owning project.
     ProjectGlobalsPathReserved,
     /// The project package facade cannot declare a dependency on its own `@project` provider.
     ProjectGlobalsFacadeDependencyNotAllowed,
@@ -789,6 +725,24 @@ pub enum InvalidDependencyClauseReason {
     ///       name was parsed as another selection. The diagnostic points at that name with a
     ///       secondary label on the continuation comma.
     ContinuationEnteredStatement,
+    BuildQualifierNotAllowed,
+    ExpectedBuildQualifier,
+    ExternalPackageNameRequired,
+    ExternalPackageSelectionsNotAllowed,
+    ReservedExternalPackageRoot,
+    ReservedExternalPackageBindingName,
+    DuplicateExternalPackageName,
+    DuplicateExternalPackageRoot,
+    InvalidBuildYear,
+    InvalidBuildMonth,
+    InvalidBuildDay,
+    InvalidBuildMinor,
+    InvalidBuildMicro,
+    BuildCounterLeadingZero,
+    BuildCounterOutOfRange,
+    InvalidBuildLabelStart,
+    InvalidBuildLabelCharacter,
+    InvalidBuildLabelUnderscore,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -832,6 +786,8 @@ pub enum InvalidCompileTimePathReason {
     ///
     /// Provider-owned files supply imports and runtime assets; they have no content file value.
     ProviderOwnedContentTarget,
+    /// The path belongs to a configured package library, not the consuming source tree.
+    PackageLibraryPath,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1290,7 +1246,6 @@ pub enum ReservedNameOwner {
     BuiltinType,
     Keyword,
     CoreTrait,
-    ParameterContract,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1382,7 +1337,6 @@ pub enum InvalidDeclarationReason {
     MissingInitializerExpression,
     DeclarationRequiresModuleTopLevel,
     ConstFunctionCannotBeGeneric,
-    ConstFunctionCannotBeReceiverMethod,
     ConstFunctionUnsupportedParameter { parameter_name: StringId },
     ConstFunctionCannotReturnError,
     ConstFunctionCannotReturnNever,
@@ -1420,10 +1374,6 @@ pub enum InvalidTraitConformanceReason {
         found: usize,
     },
     ParameterModeMismatch {
-        requirement_name: StringId,
-        parameter_index: usize,
-    },
-    ParameterContractMismatch {
         requirement_name: StringId,
         parameter_index: usize,
     },
@@ -1568,6 +1518,7 @@ pub enum InvalidReceiverCallReason {
     /// `~` authored with no receiver call following it.
     MutableMarkerOnNonReceiverCall,
     AmbiguousGenericBoundMethod,
+    ConstSignatureDependencyUnresolved,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -2017,13 +1968,6 @@ pub enum IncompatibleChoiceComparisonReason {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InvalidRouteOutputReason {
-    /// The signature's resolved `Route` output is neither a choice type nor a generic parameter,
-    /// so no variant could ever satisfy the future-input contract.
-    NotChoiceOrGeneric,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidCallShapeReason {
     MissingArgument {
@@ -2054,12 +1998,6 @@ pub enum InvalidCallShapeReason {
     PositionalAfterNamed,
 
     NamedArgumentsNotSupported,
-    WireArgumentOrigin,
-    WireArgumentMutableMarker,
-    RouteArgumentNotDirect,
-    RouteForwardingContractMismatch,
-    RouteParameterRead,
-    RouteInputFieldMismatch,
 
     MutableAccessRequired {
         parameter_name: Option<StringId>,

@@ -1,100 +1,165 @@
-Moth uses explicit block delimiters. A colon opens a block and a semicolon closes it.
+Braces enclose executable scopes, callable signatures and trait requirements.
+Control-flow headers precede their bodies. A callable places its signature
+inside the braces and separates it from the implementation with a colon.
+Plain scopes contain statements directly. The surrounding construct determines
+the scope's control-flow targets. Statements run in source order until control
+flow exits or redirects execution.
 
 [codeblock, $code "moth":
-    Status :: Ready, Busy;
+    Status = (: Ready, Busy )
 
-    greet |name String| -> Bool: return name is "Priya";
+    report {
+        status Status
+    :
+        if status {
+            case Ready:
+                io.line("ready")
 
-    label |ready Bool| -> String:
-        if ready:
-            return "Rob"
-        else return "Emmy";
-    ;
-
-    pick |status Status| -> String:
-        if status is:
-            Ready => return "Emmy"
-            else => return "Huw";
-    ;
+            case Busy:
+                io.line("busy")
+        }
+    }
 ]
 
-### Contract
+Custom Type declarations use parentheses, with a colon before their variants.
+Callback signatures and trait requirements use head-only braces without an
+implementation colon. See @../functions (Functions), @../closures (Closures)
+and @../traits (Traits).
 
-- `:` opens a function body, `if`/`else` or option-capture branch, match, loop, `catch` handler, value-producing block, trait, declared region or another block-form construct. `::` opens a choice declaration.
-- `;` closes the active block.
-- A semicolon closes a scope. It never terminates an ordinary statement.
-- Statements inside a block are evaluated in source order unless control flow exits or redirects the block.
-- Child blocks create child scopes.
-- Indentation is for readability. Explicit delimiters define block boundaries, and indentation never decides scope.
-- Blank lines and whitespace inside a block are legal. Empty inline and empty multiline blocks are also legal as source layout.
-- Opening punctuation inside expressions, types or templates is not a scope opener.
-- The language has no general authored lexical-block construct or control-flow labels.
-- Immediate `identifier:` headers in executable statement position are reserved for declared regions. Full declared-region semantics remain deferred.
-- Normal control-flow keywords remain ordinary language forms. Future compiler-owned directive blocks use `$async:` and `$checked:`; both spellings are deferred and are not declared regions.
-- Exact `_:` is invalid.
+### Block layout
 
-### Physical placement
+A callable or control's opening brace stays on its introducer's logical line.
+An external control header follows ordinary expression-continuation rules.
+Its opening body brace ends the header at that construct's own nesting depth.
+Braces inside a nested call, constructor, collection or template belong to that
+nested construct.
 
-- At most one scope may open on a physical line. A scope opener cannot share a physical line with the opener of an enclosing scope that is still open.
-- A scope closes inline when its opening site and its `;` share a physical line.
-- Otherwise it is a multiline scope. Its `;` must stand alone on a later line, with only whitespace before it.
-- Only whitespace or a `--` comment may follow a closer on its line. No statement, declaration, second `;` or other code may follow it.
-- A comment cannot precede a closer on its line because `--` consumes the rest of that line.
-- Two independent block-form constructs cannot share a physical line. The first closer ends its line.
+Callable, callback and trait heads treat newlines as whitespace and use commas
+between members. A callable's colon is required even when its head or body is
+empty. Canonical named-function layout puts the signature on a new line after
+the opening brace and the colon on its own line. When the head is empty, with
+no parameters and no return contract, keep the colon beside the opening brace
+as `name {:`. Small head-only callback signatures may remain inline. Control
+bodies and plain scopes have no opening head/body colon.
 
-### Branch exceptions
-
-The terminal `else` body of an `if` or the terminal match arm may close on the line that introduces it.
-
-- The terminal `else` body may close on the line that begins with `else`, as in `else io.line("waiting");`.
-- The terminal match arm may close on the line that contains its `=>`, as in `else => return "busy";`.
-
-One final `;` closes the whole `if`/`else` or match. The exception covers the terminal branch only. A `;` after an intermediate `then` statement or an intermediate match arm is invalid. An intermediate match arm keeps its dedicated match-arm delimiter diagnostic.
-
-Once a valid closer ends an `if` body, the `if` is complete. If an `else` follows that closer, it is outside an `if` and is rejected as an unexpected `else`.
-
-### Missing and misplaced closers
-
-`MOTH-SYNTAX-0041` reports a misplaced opener or closer. It covers a nested opener on one line, a multiline closer after code, code after a closer and a second closer on one line. The diagnostic points at the offending token and labels the opener or closer that explains it.
-
-`MOTH-SYNTAX-0042` reports a scope that never closes. It names the construct, labels its opener, asks for the missing `;` and labels any visible `;` that closed an inner scope instead.
-
-Indentation never decides scope. Recovery follows the authored scope structure, and no suggestion can insert a closer or change which scope a line belongs to.
-
-### Coming from statement-terminating semicolons
-
-If you are used to semicolons ending statements, read `;` as a closing brace instead. Do not add one at the end of each line inside a block. Add the single `;` that finishes a scope once its body has ended. A misplaced `;` closes its scope early, so the lines that follow belong outside that scope.
-
-### Rejected shapes
-
-Each shape below is invalid on its own.
+Newlines separate ordinary statements. A body can be empty or contain a
+single statement inline. Nested blocks and their closing braces may share a
+physical line. A closing brace may follow a statement in a multiline block.
+A comment can follow the closer. Start the next sibling statement on a new
+logical line. Formatting multiline blocks with a separate aligned closer is a
+convention rather than a grammar requirement.
 
 [codeblock, $code "moth":
-    -- Invalid: a nested opener cannot share the enclosing opener's line.
-    run ||: if true: io.line("ready");
-    ;
+    run {:
+        if ready { update() }
+    }
 ]
+
+Each example has its own required declarations or receiving context.
+
+A contextual closure passed inside a control header's call retains its own
+braces and colon:
 
 [codeblock, $code "moth":
-    -- Invalid: this `;` closes the function, not the assignment.
-    compute ||:
-        total = 1 + 2;
-    ;
+    if accepts(
+        value,
+        {candidate:
+            return check(candidate)
+        },
+    ) {
+        publish()
+    }
 ]
+
+Here `accepts` declares a callback parameter. The body brace follows the call's
+closing parenthesis. Contextual closure admission and the existing expression
+rules determine which operands are valid. Braces alone never create a general
+block expression.
+
+### Branch scopes
+
+A binary `if condition { ... }` encloses both branches in one brace pair. Its
+optional line-initial `else:` ends the first branch's scope and starts the
+second. Each branch's declarations stay local to that branch. A nested
+conditional closes before the enclosing one resumes.
+
+A full match uses `if subject {` followed on the next logical line by a
+`case`. Each case header starts a logical line and ends with a colon. Its
+nonempty body continues until the next arm at that match depth or the closing
+brace. A final statement `else:` may be empty. Captures belong to their arm's
+guard and body. Case and fallback headers are canonically indented one level,
+with body statements another level. Binary `else:` aligns with its `if`.
+Indentation does not determine parsing.
+
+A subjectless `if { ... }` requires at least one ordinary predicate case and
+a final fallback. It selects the first successful case in source order.
+The separate `select { ... }` statement chooses fairly among ready channel
+offers and allows an optional fallback. See @../branching/#pattern-matching
+(Pattern matching) and @../async (Channels and readiness).
+
+A missing closing brace belongs to its opener. A brace or colon in quoted
+text, a nested template or an embedded language does not close an outer head
+or scope. Commas do not separate statements or match arms.
+
+### Producing a result
 
 [codeblock, $code "moth":
-    -- Invalid: code follows the `if` closer on its line.
-    report ||:
-        if true: io.line("ready"); io.line("after")
-        ;
-    ;
+    caption {
+        ready Bool -> String
+    :
+        label = if ready {
+            then "Ready"
+        else:
+            then "Waiting"
+        }
+        return label
+    }
 ]
+
+`then` supplies values to the enclosing value-producing control. `return`
+exits the current callable invocation. A body has no implicit final-expression
+result. Value-producing controls retain their closed receiving sites in
+@../branching/#value-producing-if (Value-producing if).
+
+### Plain scopes
+
+In statement context, `{ ... }` creates a plain lexical scope:
 
 [codeblock, $code "moth":
-    -- Invalid: a second closer follows the `if` closer.
-    finish ||:
-        if true: io.line("ready");;
-    ;
+    {
+        temporary = calculate()
+        inspect(temporary)
+    }
 ]
 
-Nested language features may add their own structural rules. Branching, loops, functions, declared regions and template control flow document those forms in detail.
+Ordinary bindings are local to the scope and obey no-shadowing. The scope
+preserves the surrounding callable, loop and value-production targets for
+`return`, `break`, `continue` and `then`. A closure creates its own callable
+boundary instead. Plain scopes are statement forms, including inside eligible
+const bodies. They are not values and do not enable nested named definitions
+or runtime work in configuration files. `{}` is an empty plain scope. A
+contextual closure still requires its head/body colon and a receiving callback
+signature.
+
+A plain scope creates no declared lifetime region, bulk-allocation domain or
+child-task join. Inferred storage may outlive a local binding when ordinary
+lifetime proof permits it. Source-scope endpoint release still occurs on exit.
+Straight-line plain scopes are transparent to placement into an enclosing
+declared region. See @../memory/#declared-regions (Declared regions).
+
+### Named regions and construction
+
+In runtime statement context, `$region scratch` annotates a following plain
+scope, loop, statement conditional/match or readiness selection. Each directly
+owned executable body gets a declared region, with a fresh activation per loop
+iteration.
+Explicit `into scratch` places eligible storage in that body's region. The
+directive does not label control-flow exits or place ordinary declarations
+implicitly. There is no anonymous declared region or `into _`. See
+@../memory/#declared-regions (Declared regions) for targets, lifetime boundaries
+and placement.
+
+Square brackets describe collection and map types and construct their values.
+Text is a collection of `Char` values. In a template, a colon separates the
+head from the body. Braces, semicolons and arm-like words in template text, quoted strings or
+embedded languages remain literal content.

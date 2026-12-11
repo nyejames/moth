@@ -4,7 +4,7 @@
 //! `content #String` constant with compact directive and body-range facts.
 use super::prepare_moth_template_file;
 use crate::builder_surface::PackageOrigin;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::builder_surface::{SourceFileKind, SourceFileKindRegistry, SourcePackageRegistry};
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::{
@@ -383,7 +383,7 @@ fn ast_from_moth_template_source(source: &str) -> (Ast, StringTable, PathInterne
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &SourceProviderDependencySet::default(),
         Some(&project_path_resolver),
         &source_files,
@@ -676,6 +676,7 @@ css_private #= "private"
             crate::build_system::create_project_modules::source_package_discovery::
                 build_source_package_boundary_indexes(
                     &source_packages,
+                    None,
                     &source_file_kinds,
                     &crate::builder_surface::external_import_providers::registry::
                         ExternalImportProviderRegistry::default(),
@@ -1079,7 +1080,7 @@ css_private #= "private"
         let headers = bind_module_headers(
             prepared_syntax,
             &external_package_registry,
-            &ExternalImportResolutionTable::default(),
+            ExternalImportSourceResolutions::default(),
             source_provider_dependencies,
             Some(&self.project_path_resolver),
             &self.source_files,
@@ -2517,7 +2518,7 @@ fn moth_template_folded_output_matches_authored_markdown_template() {
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &SourceProviderDependencySet::default(),
         Some(&project_path_resolver),
         &crate::compiler_frontend::source::SourceDatabase::empty(),

@@ -1,0 +1,42 @@
+Match a variant to use its payload fields. Name only the fields you need
+between pipes.
+
+[codeblock, $code "moth":
+    Status = (:
+        Ready,
+        Failed = (
+            message String = "unknown error",
+            code I32 = 0,
+        ),
+    )
+
+    status = Status::Failed()
+    if status {
+        case Ready:
+            io.line("ready")
+        case Failed |message|:
+            io.line(message)
+    }
+]
+
+The capture reads the default message and omits `code`. Fields can appear
+in any order. Use `as` when the local name should differ:
+
+[codeblock, $code "moth":
+    case Failed |message as error_text|:
+        io.line(error_text)
+]
+
+Captures read the stored value without copying it. A mutable capture writes
+through to a mutable subject:
+
+[codeblock, $code "moth":
+    status ~= Status::Failed()
+    if status is Failed |~code| {
+        ~code = 503
+    }
+]
+
+Use common fields with a dot. Payload fields need a successful pattern.
+See @../branching/#patterns-and-exhaustiveness (Patterns and exhaustiveness)
+for guards and complete matches.

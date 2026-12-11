@@ -20,12 +20,11 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::expressions::expression_types::{
     ConstRecordState, FallibleExpressionHandling, FallibleHandling,
 };
-use crate::compiler_frontend::ast::expressions::failure_classification::AstBuiltinFailureSummaries;
+use crate::compiler_frontend::ast::expressions::failure_classification::selected_function_failure_facts;
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-    StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
@@ -296,12 +295,12 @@ pub(crate) fn choice_type_id(
     let variant_definitions = variants
         .iter()
         .enumerate()
-        .map(|(tag, variant)| ChoiceVariantDefinition {
+        .map(|(tag, variant)| CustomVariantDefinition {
             name: variant.id,
             tag,
             payload: match &variant.payload {
                 crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayload::Unit => {
-                    ChoiceVariantPayloadDefinition::Unit
+                    Box::new([])
                 }
                 crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayload::Record {
                     fields,
@@ -314,23 +313,22 @@ pub(crate) fn choice_type_id(
                             span: field.binding_span,
                         })
                         .collect::<Vec<_>>();
-                    ChoiceVariantPayloadDefinition::Record {
-                        fields: field_definitions.into_boxed_slice(),
-                    }
+                    field_definitions.into_boxed_slice()
                 }
             },
             span: variant.span,
         })
         .collect::<Vec<_>>();
 
-    let definition = ChoiceTypeDefinition {
+    let definition = CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
+        fields: Box::new([]),
         variants: variant_definitions.into_boxed_slice(),
         generic_parameters: None,
     };
 
-    let (_, type_id) = type_environment.register_nominal_choice(definition);
+    let (_, type_id) = type_environment.register_nominal_custom(definition);
     type_id
 }
 
@@ -364,15 +362,15 @@ pub(crate) fn build_ast_with_choices(
                 })
                 .collect::<Vec<_>>();
 
-            let definition = StructTypeDefinition {
+            let definition = CustomTypeDefinition {
                 id: NominalTypeId(0),
                 path: *name,
                 fields: field_definitions.into_boxed_slice(),
                 generic_parameters: None,
-                const_record: false,
+                variants: Box::new([]),
             };
 
-            let _ = type_environment.register_nominal_struct(definition);
+            let _ = type_environment.register_nominal_custom(definition);
         }
     }
 
@@ -387,45 +385,11 @@ pub(crate) fn build_ast_with_choices(
         {
             continue;
         }
-        let variant_definitions = choice_def
-            .variants
-            .iter()
-            .enumerate()
-            .map(|(tag, variant)| ChoiceVariantDefinition {
-                name: variant.id,
-                tag,
-                payload: match &variant.payload {
-                    crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayload::Unit => {
-                        ChoiceVariantPayloadDefinition::Unit
-                    }
-                    crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayload::Record {
-                        fields,
-                    } => {
-                        let field_definitions = fields
-                            .iter()
-                            .map(|field| FieldDefinition {
-                                name: field.id,
-                                type_id: field.type_id,
-                                span: field.binding_span,
-                            })
-                            .collect::<Vec<_>>();
-                        ChoiceVariantPayloadDefinition::Record {
-                            fields: field_definitions.into_boxed_slice(),
-                        }
-                    }
-                },
-                span: variant.span,
-            })
-            .collect::<Vec<_>>();
-
-        let definition = ChoiceTypeDefinition {
-            id: NominalTypeId(0),
-            path: choice_def.nominal_path,
-            variants: variant_definitions.into_boxed_slice(),
-            generic_parameters: None,
-        };
-
-        let _ = type_environment.register_nominal_choice(definition);
+        choice_type_id(
+            &mut type_environment,
+            choice_def.nominal_path,
+            &choice_def.variants,
+        );
     }
 
     // Constructed expression types were selected in the issuing environment before append.
@@ -434,14 +398,9 @@ pub(crate) fn build_ast_with_choices(
         .expect("completed fixture expression store");
     // HIR projects the same function failure facts production finalization retains.
     let template_ir_store = crate::compiler_frontend::ast::templates::tir::TemplateIrStore::new();
-    let function_failure_facts = AstBuiltinFailureSummaries::compute(
-        &[&nodes],
-        &template_ir_store,
-        &const_values,
-        &expressions,
-    )
-    .expect("fixture failure facts")
-    .into_function_facts();
+    let function_failure_facts =
+        selected_function_failure_facts(&nodes, &template_ir_store, &const_values, &expressions)
+            .expect("fixture failure facts");
 
     Ast {
         synthesizes_entry_start: true,

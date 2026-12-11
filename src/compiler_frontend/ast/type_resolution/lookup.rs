@@ -238,8 +238,11 @@ impl TypeResolutionContext<'_> {
 /// WHAT: searches generic parameters, visible type aliases, visible source declarations,
 ///       visible external types, visible traits, and builtin type names in order, returning
 ///       the canonical `TypeId` when one is registered or an appropriate diagnostic.
-/// WHY: this is the single lookup path for source-authored bare type names; centralizing it keeps
-///      the priority order between parameters, aliases, declarations, and builtins explicit.
+/// WHY: this is the name-based lookup for source-authored bare type names that carry no header
+///      binding, or whose bound type metadata is not available yet; centralizing it keeps the
+///      priority order between parameters, aliases, declarations, and builtins explicit.
+///      An occurrence already bound to a module-local declaration in its defining header reads
+///      `resolve_bound_local_type` instead.
 pub(super) fn resolve_named_type_from_context(
     type_name: StringId,
     span: Option<SourceSpan>,
@@ -331,6 +334,27 @@ pub(super) fn resolve_named_type_from_context(
         context.visible_type_name_candidates(type_name),
         failure_kind,
     ))
+}
+
+/// Consume an already selected module-local alias or non-generic nominal declaration.
+///
+/// WHAT: reads the completed alias target or registered nominal type for a declaration path that
+///      header binding already proved, without repeating any visibility lookup.
+/// WHY: the defining header owns that proof, so this read needs no name resolution. A pending
+///      alias has no completed metadata; the caller retains the usual diagnostic path.
+pub(super) fn resolve_bound_local_type(
+    path: PathId,
+    context: &TypeResolutionContext<'_>,
+) -> Option<TypeId> {
+    if let Some(alias) = context
+        .resolved_type_aliases
+        .and_then(|aliases| aliases.get(&path))
+    {
+        return Some(alias.target_type_id);
+    }
+
+    let declaration = resolve_declaration_by_path(context.declaration_table, None, &path)?;
+    registered_declaration_type_id(declaration, context)
 }
 
 /// Find a visible trait name matching the supplied identifier.

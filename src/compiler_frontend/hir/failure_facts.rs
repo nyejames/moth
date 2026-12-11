@@ -9,6 +9,9 @@
 //! exist, so verification can read this record after they are gone.
 
 use crate::compiler_frontend::ast::AstConstraintStatementSpan;
+use crate::compiler_frontend::ast::expressions::failure_classification::{
+    EquationPredicate, PredicateNode,
+};
 use crate::compiler_frontend::ast::expressions::failure_facts::FailureWitnessSite;
 use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -23,6 +26,8 @@ pub(crate) struct HirFunctionFailureFacts {
     pub(crate) boundary: HirBuiltinFailureBoundary,
     /// Source evidence promises no escaping failure, independently of ordinary private inference.
     pub(crate) infallible_cast_evidence: Option<InfallibleCastEvidenceContract>,
+    /// Temporary reachability terms over exact call targets, consumed at failure convergence.
+    pub(crate) predicates: Vec<PredicateNode<CallTarget>>,
     pub(crate) contributors: Vec<HirBuiltinFailureContributor>,
     /// Deferred assertion-message checks are not escaping function producers.
     pub(crate) assertion_message_calls: Vec<HirBuiltinFailureContributor>,
@@ -203,6 +208,7 @@ pub(crate) enum HirBuiltinFailureBoundary {
 
 #[derive(Debug, Clone)]
 pub(crate) struct HirBuiltinFailureContributor {
+    pub(crate) condition: EquationPredicate,
     pub(crate) source: HirBuiltinFailureSource,
     pub(crate) span: Option<SourceSpan>,
     pub(crate) codes: Vec<BuiltinErrorCode>,

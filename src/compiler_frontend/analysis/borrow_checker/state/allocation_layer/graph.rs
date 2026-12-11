@@ -950,6 +950,23 @@ impl BorrowState {
         .is_break()
     }
 
+    pub(in super::super::super) fn visit_retained_allocations(
+        &self,
+        ids: &[AllocId],
+        mut visit: impl FnMut(AllocId),
+    ) {
+        let _ = self.walk_explicit_allocations(
+            &self.layer.table.borrow(),
+            ids,
+            false,
+            false,
+            |_, id| {
+                visit(id);
+                ControlFlow::Continue(())
+            },
+        );
+    }
+
     fn alloc_readable_closure(&self, ids: &[AllocId]) -> Vec<AllocId> {
         self.alloc_closure(ids, false)
     }

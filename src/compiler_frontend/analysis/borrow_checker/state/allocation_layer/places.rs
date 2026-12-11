@@ -559,9 +559,24 @@ impl BorrowState {
         aliases_only: bool,
         local_mutable: &[bool],
     ) -> ResolvedCells {
+        self.resolve_wrapper_retaining_permissions(wrapper, aliases_only, local_mutable, false)
+    }
+
+    fn resolve_wrapper_retaining_permissions(
+        &self,
+        wrapper: WrapperId,
+        aliases_only: bool,
+        local_mutable: &[bool],
+        transparent_root: bool,
+    ) -> ResolvedCells {
         let readonly = |wrapper: WrapperId| {
             (!wrapper.is_call_owned() && local_mutable.get(wrapper.local) == Some(&false))
                 .then_some(wrapper.local)
+        };
+        let root_readonly = if transparent_root {
+            None
+        } else {
+            readonly(wrapper)
         };
         let permission_origin = |owner: WrapperId| {
             if owner.is_call_owned() {
@@ -571,12 +586,12 @@ impl BorrowState {
             }
         };
         let Some(row) = self.binding_row(wrapper) else {
-            return self.implicit_slot(wrapper, aliases_only, readonly(wrapper));
+            return self.implicit_slot(wrapper, aliases_only, root_readonly);
         };
         let mut active = FxHashSet::default();
         let mut completed: FxHashMap<_, ResolvedCells> = FxHashMap::default();
         let mut parents = Vec::new();
-        let mut frame = self.resolution_frame(row, aliases_only, readonly(wrapper));
+        let mut frame = self.resolution_frame(row, aliases_only, root_readonly);
         loop {
             increment_frontend_counter(FrontendCounter::BorrowRetirementWrapperRows);
             if let Some(alt) = frame.alternatives.next() {
@@ -1001,7 +1016,17 @@ impl BorrowState {
         local_mutable: &[bool],
         keys: impl IntoIterator<Item = FieldKey>,
     ) -> PlaceResolution {
-        self.resolve_place_from_wrapper(WrapperId::current(local), local_mutable, keys)
+        self.resolve_place_from_wrapper(WrapperId::current(local), local_mutable, keys, false)
+    }
+
+    /// A hidden aggregate operand holds a shared loan while evaluating its siblings.
+    /// When storing it, ignore only that wrapper's restriction, not its incoming route.
+    pub(in super::super::super) fn resolve_stored_operand(
+        &self,
+        local: usize,
+        local_mutable: &[bool],
+    ) -> PlaceResolution {
+        self.resolve_place_from_wrapper(WrapperId::current(local), local_mutable, [], true)
     }
 
     pub(in super::super::super) fn resolve_place_wrapper(
@@ -1009,7 +1034,7 @@ impl BorrowState {
         wrapper: WrapperId,
         local_mutable: &[bool],
     ) -> PlaceResolution {
-        self.resolve_place_from_wrapper(wrapper, local_mutable, [])
+        self.resolve_place_from_wrapper(wrapper, local_mutable, [], false)
     }
 
     pub(in super::super::super) fn resolve_place_wrappers(
@@ -1043,9 +1068,15 @@ impl BorrowState {
         wrapper: WrapperId,
         local_mutable: &[bool],
         keys: impl IntoIterator<Item = FieldKey>,
+        transparent_root: bool,
     ) -> PlaceResolution {
         let local = wrapper.local;
-        let binding = self.resolve_wrapper(wrapper, false, local_mutable);
+        let binding = self.resolve_wrapper_retaining_permissions(
+            wrapper,
+            false,
+            local_mutable,
+            transparent_root,
+        );
         let mut address = binding.addresses;
         let base_owner = match address.definite() {
             Some(CellId::Slot(slot)) => Some(slot),

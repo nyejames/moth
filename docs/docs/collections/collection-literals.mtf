@@ -1,74 +1,111 @@
-Collections form ordered, zero-indexed, homogeneous groups.
-
-Collection types and literals use braces.
-
-[codeblock, $code "moth":
-    values ~= {1, 2, 3}
-    names {String} = {"Priya", "Rob"}
-]
-
-### Literal inference
-
-- A non-empty literal has one homogeneous element shape. Its retained numeric leaves can wait for eligible exact receivers in the same body before defaulting.
-- Whole-number origins stay in the integer family. A non-empty literal with raw whole and decimal/exponent values selects the binary-float family in either item order. Whole values materialise directly at the selected float precision.
-- A bound integer keeps its integer family. `{count, 2.5}` is rejected rather than reclassified.
-- Every already typed item must match one exact element type. Arithmetic promotion does not search for a collection storage type. Convert differently typed items explicitly.
-- Element type and fixed capacity remain stable through mutation.
+Square brackets construct an ordered collection or a map. A binding,
+assignment, parameter, return, field, field default or collection entry can
+supply the immediate receiving type.
 
 [codeblock, $code "moth":
-    accept_u64_values |items {U64}|:
-    ;
-
-    values = {1, 2, 3}
-    accept_u64_values(values)
-
-    first {F32} = {1, 2.5}
-    second {F32} = {2.5, 1}
-
-    count = 1
-    -- Invalid: count keeps its integer family.
-    mixed = {count, 2.5}
+    counts = [1, 2]
+    labels = ["Build", "Test"]
+    letters = ['H', 'i']
+    bytes [Byte] = [77, 79]
+    scores [String = I32] = ["Priya" = 10]
 ]
 
-The same numeric-origin rules can pass through a known collection, map,
-nominal/generic or optional shape when that shape already exists. They do not
-infer an empty container or anonymous-record structure.
+Each ordinary item contributes one element. `letters` holds two `Char`
+values. Its type is `String`, the built-in alias for `["[Char]"]`.
+The two elements in `labels` are whole strings. Its type is `["[String]"]`,
+which you can also write as `["[[Char]]"]`.
 
-@../numbers/#numeric-literals (Numeric literals) owns numeric leaf inference,
-family selection and defaults.
+A direct key and value entry establishes a map. An equals sign inside an
+argument or nested construction belongs to that expression.
 
-An empty literal needs an explicit collection type at its declaration or field
-default site.
+A declaration fixes the collection's shape. Later uses cannot reinterpret
+it. Within a known shape, raw numeric leaves can still receive exact numeric
+types under @../numbers/#numeric-literals (Numeric literals). Whole and
+decimal literal origins select the binary-float family together in either
+order. Already typed items keep their types.
+
+### Spreading and nesting
 
 [codeblock, $code "moth":
-    values ~{I32} = {}
+    first = [1, 2]
+    second = [3, 4]
+    rows = [first, second]        -- two rows
+    flat = [..first, ..second, 5] -- five integers
+    same_rows = [..rows]          -- two rows
+    one_row = [[..first, ..second]]
 ]
 
-The compiler does not infer an empty collection from:
+Spread opens one collection level. A spread of `rows` contributes its two
+rows. To combine a runtime number of rows, iterate over them and compose
+each row in the body.
 
-- a later `push`
-- later assignment
-- a loop
-- a function argument
-- HIR use
-- borrow analysis
+[codeblock, $code "moth":
+    joined [I32] = [loop rows |row|:[row]]
+]
 
-### Collection versus map literals
+A spread reads its operand once at the written position. Later effects cannot
+change which elements it read. The receiving collection has independent
+membership. Existing elements keep their usual access and sharing rules.
+Storing `first` as one row retains that row. Spreading it builds new
+membership from its elements. Use `copy` on a place when the elements
+themselves must be independent. If construction fails, no partial result
+reaches the binding. Earlier explicit effects still stand.
 
-A top-level key/value entry with `=` makes a non-empty brace literal a map
-literal.
+Use spread in an ordinary collection head. A call argument, map entry or
+direct slot argument cannot use spread in place of a value. An inner
+collection can use spread to build that value. See @../templates/#template-slots
+(Template slots).
 
-Every entry in that literal must then be a key/value pair.
+### Contributing to a body
 
-Collection items and map entries cannot be mixed.
+A colon opens a body. The head keeps its normal element and spread rules.
+In a body collecting elements of type `T`, a `T` adds one element and a
+collection of those elements adds its members. When `T` is itself a
+collection, one such collection still adds a single element.
 
-### Syntax boundaries
+[codeblock, $code "moth":
+    row = [1, 2]
+    matrix = [[3, 4], [5, 6]]
+    single = [row]                       -- one row
+    elements = [:[row]]                  -- two integers
+    all_rows [[I32]] = [:[row][matrix]]  -- three rows
+]
 
-- Collections do not use square-bracket indexing.
-- Square brackets belong to templates.
-- Element reads and writes use compiler-owned collection members.
-- `~` is binding or access mode. It is not part of collection type identity.
+Without a receiver, use the type of each ordinary item, the element type
+of each spread and the scalar or immediate element type of each body child.
+The unannotated body in `all_rows` would give conflicting evidence. Supply
+the intended type explicitly. A nested template produces its own collection.
+A structural `if` or `loop` passes the receiving context to its body.
+See @../templates/#template-basics (Template basics) for text formatting
+and @../templates/#template-control-flow (Template control flow) for loops.
 
-### Collection literal MON data boundary
+### Empty values and bodies
 
-Source and MON data share the empty-container distinction: `{}` is always a collection and `{=}` is always a map; a receiving type or schema cannot change the container's kind. See @../mon/#mon-format (MON format) for the MON literal-data contract. Shared notation is owned by @../language-overview/#mon-syntax (MON syntax).
+[codeblock, $code "moth":
+    title String = []
+    labels [String] = []
+    blank [I32] = []
+    no_rows [[I32]] = []
+    one_row [[I32]] = [:[]]
+    other_rows = [[], [1, 2]]
+    scores [String = I32] = [=]
+]
+
+An empty collection needs type evidence. In the head of `other_rows`, the
+second row provides the type of the first. Write an empty collection
+without a colon. An ordinary empty template body is an error even when
+the receiving type is known. Layout whitespace in a non-text body supplies
+no elements. Text bodies preserve content according to their formatter. The ordinary restrictions
+on empty fixed values still apply.
+
+In `one_row`, the child `["[]"]` constructs a single empty row.
+An empty template body cannot stand in for that row. For no rows, use
+the empty collection shown in `no_rows`.
+
+An empty map uses `["[=]"]` and requires both key and value types. A map
+receiver rejects `["[]"]`. An optional receiver can wrap a completed empty
+value as present. Only `none` denotes absence.
+
+See @#hash-maps (Hash maps) for keyed construction. MON uses the same
+delimiters for literal containers. It preserves each sequence element and
+requires quotes for text. See @../mon/#mon-format (MON format).

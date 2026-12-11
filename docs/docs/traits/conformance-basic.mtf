@@ -3,17 +3,19 @@ A type does not satisfy a trait because it happens to have the right methods. It
 ### Method plus conformance
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT must:
-        display |This| -> String
-    ;
+    DISPLAY_TEXT = {
+        display {This -> String},
+    }
 
-    Label = |
+    Label = (
         text String,
-    |
+    )
 
-    display |this Label| -> String:
+    display {
+        this Label -> String
+    :
         return this.text
-    ;
+    }
 
     Label must DISPLAY_TEXT
 ]
@@ -26,4 +28,4 @@ The method must have the same receiver mutability, parameter types, return type 
 
 ### Only same-file nominal types
 
-You can conform structs, choices and aligned generic constructors declared in the same file. You cannot conform builtins, imported types or types from another file.
+You can conform named Custom Types and aligned generic constructors declared in the same file. You cannot conform builtins, imported types or types from another file.

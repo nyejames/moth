@@ -1,17 +1,16 @@
-//! Const loop folding mechanics for template control flow.
+//! Compile-time loop cursors and template fold bindings.
 //!
-//! WHAT: Drives compile-time numeric range iteration and collection iteration for
-//!       const-required template loops, and builds the per-iteration fold bindings
-//!       that template folding substitutes into body expressions.
-//!
-//! WHY: const-loop header and binding mechanics have a focused owner, leaving
-//! `template_folding.rs` responsible for fold orchestration and final value-boundary policy.
+//! Const templates use range and collection cursors to expand their bodies. Const
+//! function statements share the range cursor but can exit before advancing a stalled
+//! counter. This module owns cursor arithmetic and leaves body execution to its callers.
 
 use crate::compiler_frontend::ast::ast_nodes::{
     Declaration, LoopBindings, RangeEndKind, RangeLoopSpec,
 };
 use crate::compiler_frontend::ast::const_values::const_execution::TirLiveItem;
-use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstValueId, ConstValuePayload, ConstValueStore,
+};
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, OccurrenceFacts,
 };
@@ -133,11 +132,11 @@ enum ConstRangeCursorKind {
 /// WHAT: the start, end and optional step after transparent coercion unwrapping.
 /// WHY: both counter classes read the same three slots, so one small record keeps the class
 ///      constructors from repeating the driver's operand plumbing.
-struct ConstRangeOperands {
-    start: FixedScalarValue,
-    end: FixedScalarValue,
+pub(crate) struct ConstRangeOperands {
+    pub(crate) start: FixedScalarValue,
+    pub(crate) end: FixedScalarValue,
     /// The authored step. `None` keeps the independent `+1` default.
-    step: Option<FixedScalarValue>,
+    pub(crate) step: Option<FixedScalarValue>,
 }
 
 impl ConstRangeCursor {
@@ -155,13 +154,28 @@ impl ConstRangeCursor {
             .step
             .map(|id| const_numeric_expression(expressions.view(id)?, constants))
             .transpose()?;
-        // The header selected its iteration domain from the bound types before any operand value
-        // substitution, and those substitutions preserve operand types, so the spec's domain is
-        // this cursor's exact counter domain.
+        Self::from_operands(
+            range,
+            ConstRangeOperands { start, end, step },
+            limit,
+            span,
+            step_span,
+            StalledStepPolicy::Immediate,
+        )
+    }
+
+    fn from_operands(
+        range: &RangeLoopSpec,
+        operands: ConstRangeOperands,
+        limit: usize,
+        span: Option<SourceSpan>,
+        step_span: Option<SourceSpan>,
+        stall_policy: StalledStepPolicy,
+    ) -> Result<Self, TemplateError> {
+        // The typed header already selected the exact counter domain from the bound types.
         let NumericScalar::Fixed(scalar) = range.domain else {
             return Err(invalid_range_bounds(span));
         };
-        let operands = ConstRangeOperands { start, end, step };
         let kind = match scalar.class() {
             FixedScalarClass::SignedInteger | FixedScalarClass::UnsignedInteger => {
                 integer_cursor_kind(scalar, operands, range.end_kind, step_span, span)?
@@ -181,22 +195,26 @@ impl ConstRangeCursor {
             limit,
             span,
             step_span,
-            stall_policy: StalledStepPolicy::Immediate,
+            stall_policy,
             pending_no_progress: None,
         })
     }
 
-    pub(crate) fn new_lenient(
+    pub(crate) fn for_execution(
         range: &RangeLoopSpec,
-        expressions: &AstExpressionBuilder,
-        constants: &ConstValueStore,
+        operands: ConstRangeOperands,
         limit: usize,
         span: Option<SourceSpan>,
         step_span: Option<SourceSpan>,
     ) -> Result<Self, TemplateError> {
-        let mut cursor = Self::new(range, expressions, constants, limit, span, step_span)?;
-        cursor.stall_policy = StalledStepPolicy::Deferred;
-        Ok(cursor)
+        Self::from_operands(
+            range,
+            operands,
+            limit,
+            span,
+            step_span,
+            StalledStepPolicy::Deferred,
+        )
     }
 
     pub(crate) fn iteration_count(&self) -> usize {
@@ -519,8 +537,16 @@ fn const_numeric_expression_value(
     }
 }
 
+pub(crate) fn const_range_operand_value(
+    id: ConstValueId,
+    constants: &ConstValueStore,
+    span: Option<SourceSpan>,
+) -> Result<FixedScalarValue, TemplateError> {
+    const_numeric_payload(id, constants).ok_or_else(|| invalid_range_bounds(span))
+}
+
 fn const_numeric_payload(
-    id: crate::compiler_frontend::ast::const_values::store::ConstValueId,
+    id: ConstValueId,
     constants: &ConstValueStore,
 ) -> Option<FixedScalarValue> {
     match constants.payload(id)? {

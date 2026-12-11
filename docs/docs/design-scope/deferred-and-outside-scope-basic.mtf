@@ -1,55 +1,16 @@
-Moth has three ways to describe a feature that isn't available today.
+A type tells you what belongs in a collection, a field or a callback.
+The expression still tells you how to build it.
 
-### Accepted but not built yet
+[codeblock, $code "moth":
+    rows [[I32]] = []     -- no rows
+    one [[I32]] = [[]]    -- one empty row
+]
 
-Some features belong to the accepted design but aren't built yet. Examples
-include declared regions, recursive choice types and the future compiler-owned
-`$async:` block spelling. These features may appear in the progress matrix as
-implementation work.
+The type of `one` tells the inner brackets to build an empty collection
+of integers. An empty body has a different job. For example, `["[card:]"]`
+applies a wrapper without supplying any content. Use `["[]"]` for an
+empty collection and `""` for empty text.
 
-### Still being considered
-
-Some ideas have no final contract. Moth may consider distinct primitive-backed
-nominal wrappers, narrow named function references and checked proof-budget
-blocks.
-
-The `$checked:` spelling and compiler-owned direction are agreed for future
-documentation, but proof-tier semantics, deterministic limits and soundness
-evidence remain open. Code inside or outside any eventual block would still
-follow the same mandatory safety rules.
-
-Target-, OS-, architecture- and backend-specific source is outside scope, not
-deferred; builders own platform mapping, and builder identity is not physical
-target identity.
-
-### Directive boundaries
-
-Compiler-known directives may carry language or structural meaning. Arbitrary
-macros and builder AST transformations remain outside scope. Ordinary
-`$config` values and static `if` cannot remove declarations or dependencies.
-
-Future `$feature` may select source structure before graph publication from
-bootstrap-known data and selected-builder identity. Known feature names must be
-distinguished from enabled features so typos cannot silently disable code.
-Excluded regions still need a sound structural boundary before unknown syntax
-can be skipped.
-
-Future `$layout` preserves nominal identity, and `$test` remains a deferred root purpose. `$export` is the source modifier for explicit public-facade declarations and re-exports. Custom
-metadata remains open design. Project configuration stays a closed named record.
-
-### Not part of Moth's design
-
-Some features conflict with Moth's design goals. The compiler rejects them, and
-the error message won't say "coming soon" because they aren't accepted work.
-
-### Why exclude features?
-
-Moth prefers:
-
-- one clear mechanism over many specialised forms
-- static resolution over runtime dynamism
-- explicit behaviour over implicit magic
-- small surface area over broad feature coverage
-
-When a feature would make the language broader, more implicit or harder to
-reason about locally, Moth says no.
+A runtime record also needs a receiving type. You can fill an anonymous
+field declared by its parent. Give the record a name if you need to use
+its type in other declarations.

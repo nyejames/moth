@@ -862,6 +862,80 @@ impl BackendBuilder for RegisteredJsPackageBuilder {
 }
 
 #[test]
+fn exact_package_install_cannot_overlap_a_registered_sdk_source_tree() {
+    use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
+    use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
+
+    let temp = tempfile::tempdir().expect("project directory");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let project_root = root.join("project");
+    let library = project_root.join("packages");
+    let installation = library.join("renderer/2027.2-debug");
+    let marker_root = root.join("marker");
+    fs::create_dir_all(&installation).expect("installed build");
+    fs::create_dir(&marker_root).expect("disjoint registration");
+    fs::write(marker_root.join("@package.moth"), "").expect("registered marker facade");
+    let config = project_root.join("@config.moth");
+    let request = "@renderer::2027.2-debug";
+    fs::write(
+        &config,
+        format!("{request}\nproject #= (name = \"game\")\n"),
+    )
+    .expect("project config");
+    fs::write(project_root.join("@entry.moth"), "[: home]\n").expect("project entry");
+    fs::write(
+        installation.join("@config.moth"),
+        "project #= (name = \"renderer\", version = \"2027.2-debug\")\n",
+    )
+    .expect("selected config");
+    fs::write(installation.join("@package.moth"), "").expect("selected facade");
+    for registered in [installation.clone(), library] {
+        // The ancestor has no facade. Overlap must win before either root is indexed.
+        let builder = RegisteredJsPackageBuilder {
+            project_root: project_root.clone(),
+            package_root: registered.clone(),
+            marker_root: marker_root.clone(),
+            reverse_registration: false,
+        };
+        let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+        let result = build_project(
+            &builder,
+            project_root.to_str().expect("UTF-8 project root"),
+            &[],
+            &BuildConfigInputSet::new(),
+            &mut discovery_stops,
+        )
+        .unwrap_or_else(|never| match never {});
+        let reports = diagnosed_reports(&result);
+        assert_eq!(reports.counts().errors, 1);
+        let (report, diagnostic) = reports.iter().next().expect("overlap diagnostic");
+        assert_eq!(diagnostic.descriptor().code, "MOTH-CONFIG-0001");
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some("invalid_config.invalid_project_setting_value")
+        );
+        let site = DiagnosticRenderContext::for_report(report)
+            .site_position(diagnostic.primary_site())
+            .expect("authored dependency site");
+        assert_eq!(site.host_path, Some(config.as_path()));
+        assert_eq!(site.line, request);
+        let facts = || {
+            diagnostic
+                .string_ids()
+                .iter()
+                .map(|id| report.context().strings().resolve(*id))
+        };
+        let installed = portable_path_text(&installation);
+        let registered = portable_path_text(&registered);
+        assert!(facts().any(|fact| fact == installed));
+        assert!(
+            facts()
+                .any(|fact| fact.contains("@builder/test/campaign") && fact.contains(&registered))
+        );
+    }
+}
+
+#[test]
 fn build_html_registered_source_package_preserves_provider_identity_and_order() {
     let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
     let temporary = tempfile::tempdir().expect("should create campaign roots");

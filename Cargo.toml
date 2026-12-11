@@ -71,6 +71,8 @@ notify = "8.2.0"
 moth-host = { path = "crates/moth-host" }
 moth-lexical = { path = "crates/moth-lexical" }
 moth-mon = { path = "crates/moth-mon" }
+obver_parser = { git = "https://github.com/nyejames/obver_parser", rev = "8a7a575df153e5b3253175f69a5e5cdf6960ed07" }
+unicode-normalization = "0.1"
 unicode-width = "0.2"
 
 # Exact Number coefficients and single-pass quotient/remainder arithmetic.

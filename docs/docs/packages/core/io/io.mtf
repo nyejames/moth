@@ -1,4 +1,4 @@
-`@core/io` is Moth's broad, high-level host IO package. It owns console output, global input polling and the queued title helper. The prelude injects the bare `io` namespace as a compile-time alias to `@core/io`, so normal source files can call `io.line(...)` without an explicit dependency clause. An explicit `@core/io` clause binds the same `io` namespace. An alias such as `@core/io as output` creates a file-local namespace name.
+`@core/io` is Moth's broad, high-level host IO package. It owns console output, global input polling and the title helper. The prelude injects the bare `io` namespace as a compile-time alias to `@core/io`, so normal source files can call `io.line(...)` without an explicit dependency clause. An explicit `@core/io` clause binds the same `io` namespace. An alias such as `@core/io as output` creates a file-local namespace name.
 
 `@core/io` belongs to the binding-backed Core package family. It exposes free functions and one opaque type. It does not expose source-defined receiver methods. See @../../#package-origins-and-backing (Package origins and backing) for origin and backing rules.
 
@@ -12,7 +12,7 @@ Every operation still has one observable Moth contract. A backend chooses how to
 
 ### Relationship to focused packages
 
-`io` may offer the convenient common operation of a domain that a focused package covers in detail. It doesn't duplicate that package's complete API or reimplement its semantics, and both use the same underlying owner where practical. `@core/time` owns `Duration`, `TimeMark` and `Timestamp`, so `io` doesn't provide a second set of time values. Targeted browser input belongs to future `@builder/web/*` packages, while `io.input` provides a portable global view.
+`io` may offer the convenient common operation of a domain that a focused package covers in detail. It doesn't duplicate that package's complete API or reimplement its semantics, and both use the same underlying owner where practical. `@core/time` owns `Duration`, `TimeMark` and `Timestamp`, so `io` doesn't provide a second set of time values. Targeted browser input belongs to `@builder/web/*` packages, while `io.input` provides a portable global view.
 
 ### Console helpers
 
@@ -52,7 +52,9 @@ Console helpers write string content to the host's output surface. Each helper t
 
 Hosts preserve the content and order of every call. A stream-oriented host such as a terminal can realise `print` and `line` as an ordinary write and a write followed by a newline. A record-oriented host such as a browser console shows each call as its own entry, so `print` and `line` look the same there. Moth doesn't buffer output to join `print` calls or render a newline the host doesn't show.
 
-The output boundary accepts `String` values only. Templates produce `String` values, so template interpolation provides the way to format non-string content for output.
+Console helpers accept `String`. Their parameter supplies the text context
+for a template body. Use `["io.line([:[count]])"]` to format a number. The
+ordinary head in `["io.line([count])"]` would require a `Char` element.
 
 [codeblock, $code "moth":
     io.print("loading...")
@@ -68,11 +70,11 @@ The output boundary accepts `String` values only. Templates produce `String` val
     io.line([: count = [count]])
 ]
 
-Passing a non-string value directly to a console helper fails at the output boundary. Interpolate the value into a template first.
+Console helpers take text. A text body can format a number or Boolean. For other types, check @../../../templates/#template-basics (Template basics) or convert the value explicitly.
 
 ### Input polling
 
-Input polling lives under `io.input.*`. The handle type `io.input.Input` stays opaque. Pass it to the input functions. Do not construct it with struct syntax or inspect its fields.
+Input polling lives under `io.input.*`. The input functions accept an opaque `io.input.Input` handle. The handle exposes no public constructor or fields.
 
 The host owns the listeners that observe keyboard and pointer events and records their effect inside the handle. Moth never receives a host callback. A program observes recorded input only through explicit `update` and query calls, which run synchronously like any other call.
 
@@ -83,22 +85,22 @@ The host owns the listeners that observe keyboard and pointer events and records
 
     io.input.update(~input)
 
-    if io.input.key_pressed(input, "d"):
+    if io.input.key_pressed(input, "d") {
         io.line("pressed d")
-    ;
+    }
 
-    if io.input.pointer_down(input, "left"):
+    if io.input.pointer_down(input, "left") {
         x = io.input.pointer_x(input)
         y = io.input.pointer_y(input)
 
         io.line([: pointer [x], [y]])
-    ;
+    }
 
     last_key = io.input.last_key_pressed(input)
 
-    if last_key is |key|:
+    if last_key is |key| {
         io.line([: last key: [key]])
-    ;
+    }
 
     io.input.close(~input)
 ]
@@ -236,9 +238,9 @@ Calling `close` again or calling `update` after `close` does nothing. After `clo
 
 Teardown is explicit. Host garbage collection doesn't define when a handle stops observing input.
 
-### Queued title helper
+### Setting the title
 
-**Accepted queued design.** `io.set_title(text)` takes one ordinary shared
+`io.set_title(text)` takes one ordinary shared
 `String`, returns no source-visible value and has no recoverable error channel.
 
 [codeblock, $code "moth":
@@ -248,48 +250,34 @@ Teardown is explicit. Host garbage collection doesn't define when a handle stops
 ]
 
 The call sets the title of the current user-facing host surface to exactly the
-supplied String content. HTML-JS realises it as the live document title. It does
+supplied string content. HTML-JS realises it as the live document title. It does
 not reapply the initial title prefix or postfix, mutate builder slot metadata,
 change the route or rewrite the static output file.
 
 Initial document metadata comes from a direct root builder slot, not from
 `io.set_title`.
 
-A stable binding identity carries a title-capability requirement in
-per-function link facts. HTML-JS will supply that capability through the browser
-document title. A standalone or embedded JavaScript host is eligible only when it
-explicitly supplies the same host contract. The existing whole-module HTML-Wasm
-path rejects reachable calls before lowering. Later mixed output may keep the call
-on its JavaScript side through ordinary affinity rules, without a Wasm title
-bridge in this work.
+Every reachable call requires a host that can set the title. Unreachable
+calls still undergo source checks but impose no host requirement. A host
+that advertises this capability must honour it.
 
-Emit the helper only for reachable calls on a capable host and use Moth's
-canonical String-content conversion. An unreachable call or one removed by
-ordinary static specialisation contributes no target requirement, but its
-source is still frontend-validated. A host missing a facility it advertised
-violates its host contract. Unsupported hosts never receive a silent no-op.
-
-### Backend behaviour
-
-HTML-JS maps console helpers to the browser console, one entry per call, and input helpers to global keyboard and pointer listeners on the browser window. HTML-Wasm rejects reachable Core IO calls before lowering until it gains equivalent support.
+In a browser, console helpers write one entry per call. Input helpers observe
+keyboard and pointer events on the browser window.
 
 ### Unsupported source forms
 
-- Do not construct `Input` with struct syntax.
+- Obtain `Input` through the package functions.
 - Do not inspect `Input` fields directly.
 - Do not pass non-string values to console helpers.
 - Do not pass the `io` namespace record itself as a runtime value.
 - Direct symbol-path clauses such as `@core/io/line` face rejection. Use direct selections or a namespace clause.
 
-### Scope boundaries
+### Task scheduling
 
-Operations that wait, suspend or run Moth code later need structured async and a host-ingress contract. They include sleep, timeouts, intervals, frame callbacks, event waits, fetch and network IO, WebSocket and server-sent events, listeners that call into Moth and asynchronous file selection or image loading. `io` provides no synchronous-looking forms of them and no general callback mechanism.
-
-Browser-specific event control belongs to future `@builder/web/*` packages. This covers targeted DOM and canvas input sources, propagation, default suppression, composition and IME events, clipboard access and drag and drop.
-
-Complete filesystem, path and networking APIs belong to focused packages. `io` may later offer a few common high-level file operations.
-
-Further global input is deferred: a physical key or scancode API, typed key and button values, modifier state, wheel scrolling, pointer deltas, focus queries, touch gestures, gamepads, pressed and released collections and an ordered event queue. Non-JS lowerings are also deferred. See @../../../progress (progress matrix) for current target availability.
+`io.task.yield()` gives another ready task or the host a chance to run.
+`io.task.cancel_children()` requests cooperative cancellation of the current
+invocation's outstanding children. The parent still joins them on exit.
+See @../../../async (Channels).
 
 ### Related concepts
 

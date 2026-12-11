@@ -316,7 +316,7 @@ fn resolve_stored_constant_reference(
         let Some(name) = path_fork.component(path) else {
             return Ok(expression);
         };
-        context.get_value_reference(&name, span).ok().flatten()
+        context.get_reference(&name)
     } else {
         None
     };
@@ -647,7 +647,8 @@ fn validate_named_only_slots_in_node(
         | TemplateIrNodeKind::AggregateOutput
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. }
-        | TemplateIrNodeKind::RetainedNumericIntake(_) => {}
+        | TemplateIrNodeKind::RetainedNumericIntake(_)
+        | TemplateIrNodeKind::Provenance(_) => {}
     }
 
     Ok(())

@@ -42,8 +42,8 @@ without copying source or running the package as a page.
     [$in title:Functions]
     [$in description:Functions, parameters and returns.]
 
-    [navbar]
-    [sidebar]
+    [..navbar]
+    [..sidebar]
 
     [$md:
         # Functions
@@ -51,17 +51,18 @@ without copying source or running the package as a page.
         Functions declare their parameters and results.
     ]
 
-    [introduction]
+    [..introduction]
 ]
 
-The page mixes authored Markdown with imported templates. A `.mtf` asset
-supplies a compile-time `content` String, so a longer chapter can stay in
+Each `..` adds the characters of a completed string to the page. The Markdown
+body contributes its own text between the imported fragments. A `.mtf` asset
+supplies a compile-time `content` string, so a longer chapter can stay in
 `introduction.mtf` instead of making the entry file unwieldy.
 
-Direct entry templates fold at compile time. A direct `["~[...]"]` fragment
-asks for runtime evaluation instead. A template stored in a binding stays an
-ordinary String value, and it becomes page output only when something inserts
-it.
+Direct entry templates fold at compile time. Put `$runtime` on the preceding
+line to make one direct entry template a runtime body fragment. A template
+stored in a binding stays an ordinary string value, and it becomes page output
+only when something inserts it.
 
 ### Publish a small helper surface
 

@@ -9,8 +9,7 @@
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 #[cfg(any(test, feature = "show_hir"))]
 use crate::compiler_frontend::datatypes::definitions::{
-    BuiltinTypeDefinition, ChoiceTypeDefinition, ConstructedTypeDefinition, FunctionTypeDefinition,
-    StructTypeDefinition, TypeDefinition,
+    BuiltinTypeDefinition, ConstructedTypeDefinition, FunctionTypeDefinition, TypeDefinition,
 };
 #[cfg(any(test, feature = "show_hir"))]
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -789,39 +788,6 @@ impl<'a> HirDisplayContext<'a> {
                 };
                 format!("variant_construct({carrier_label}, tag={variant_index}){fields_str}")
             }
-            HirExpressionKind::RouteConstruct {
-                choice_id,
-                variant_index,
-                fields,
-                future_input,
-            } => {
-                let carrier_label = self.variant_carrier_label(&HirVariantCarrier::Choice {
-                    choice_id: *choice_id,
-                });
-                let fields = expressions.variant_fields(*fields);
-                let fields_str = if fields.is_empty() {
-                    String::new()
-                } else {
-                    let rendered: Vec<String> = fields
-                        .iter()
-                        .map(|field| {
-                            let name_str = field
-                                .name
-                                .map(|name| self.string_table.resolve(name))
-                                .unwrap_or("?");
-                            format!(
-                                "{}: {}",
-                                name_str,
-                                self.render_expression(expressions, field.value)
-                            )
-                        })
-                        .collect();
-                    format!(", fields=[{}]", rendered.join(", "))
-                };
-                format!(
-                    "route_construct({carrier_label}, tag={variant_index}, future_input={future_input}){fields_str}"
-                )
-            }
             HirExpressionKind::VariantPayloadGet {
                 carrier,
                 source,
@@ -991,9 +957,13 @@ impl<'a> HirDisplayContext<'a> {
                 BuiltinTypeKey::None => "()".to_owned(),
                 BuiltinTypeKey::FixedScalar(scalar) => scalar.name().to_owned(),
             },
-            TypeDefinition::Struct(StructTypeDefinition { path, .. }) => self.path_label(*path),
-            TypeDefinition::Choice(ChoiceTypeDefinition { path, .. }) => {
-                format!("Choice({})", self.path_label(*path))
+            TypeDefinition::Custom(definition) => {
+                let label = self.path_label(definition.path);
+                if definition.has_variants() {
+                    format!("Choice({label})")
+                } else {
+                    label
+                }
             }
             TypeDefinition::Function(FunctionTypeDefinition {
                 parameters,
@@ -1452,7 +1422,6 @@ impl Display for HirBinOp {
 impl Display for HirUnaryOp {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
-            HirUnaryOp::Neg => write!(f, "-"),
             HirUnaryOp::Not => write!(f, "!"),
         }
     }

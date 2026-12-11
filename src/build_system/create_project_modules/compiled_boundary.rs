@@ -20,7 +20,6 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::{
     BoundaryAccumulator, SuccessfulWarningBoundary, SuccessfulWarningPosition,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
 use crate::compiler_frontend::compiler_messages::diagnostics::report::DiagnosticReportSet;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
@@ -574,7 +573,7 @@ pub(crate) struct CompiledSourcePackage {
 }
 
 impl CompiledSourcePackage {
-    /// The `@`-stripped package prefix for this boundary.
+    /// The `@`-stripped canonical name used for display, not the registry key.
     pub(crate) fn package_prefix(&self) -> &str {
         self.package_identity.name()
     }
@@ -714,10 +713,10 @@ impl PackageBoundaryId {
 
 /// One incrementally maintained registry of completed source-package boundaries.
 ///
-/// WHAT: stores completed packages contiguously, resolves package prefixes to dense
+/// WHAT: stores completed packages contiguously, resolves canonical boundary keys to dense
 ///       [`PackageBoundaryId`] values, and records the package dependency graph (provider and
 ///       consumer edges) exactly once when each package publishes.
-/// WHY: boundary compilation and module readiness checks both need package prefix lookup and
+/// WHY: boundary compilation and module readiness checks both need package key lookup and
 ///      dependency adjacency; one registry keeps both in a single build-owned owner.
 /// MUST NOT: store project modules, merge package artefacts into one vector, or expose
 /// package-local dense handles as cross-boundary semantic identities.
@@ -786,15 +785,16 @@ impl CompletedSourcePackageRegistry {
         package: &CompiledSourcePackage,
         dependency_prefixes: &[String],
     ) -> Result<SourcePackagePublication, InfrastructureFailure> {
-        let prefix = package.package_prefix().to_owned();
-        if self.by_prefix.contains_key(prefix.as_str()) {
+        let package_key = package.package_identity.source_package_key();
+        if self.by_prefix.contains_key(package_key.as_ref()) {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::ProjectBuildAssembly,
-                format!("source package @{} completed more than once", prefix),
+                format!("source package @{package_key} completed more than once"),
             ));
         }
 
         // Validate the finished boundary and package root before any mutation.
+        let prefix = package.package_prefix();
         package.validate()?;
 
         // Resolve every dependency prefix before any mutation so a failing publication leaves
@@ -892,7 +892,7 @@ impl CompletedSourcePackageRegistry {
         let package_id = PackageBoundaryId(self.packages.len());
         Ok(SourcePackagePublication {
             package_id,
-            prefix,
+            prefix: package_key.into_owned(),
             resolved_providers,
             materialisation_rows,
             const_materialisation_rows,
@@ -1037,8 +1037,16 @@ impl CompletedSourcePackageRegistry {
         Ok(package_id)
     }
 
-    pub(crate) fn by_prefix(&self, package_prefix: &str) -> Option<PackageBoundaryId> {
-        self.by_prefix.get(package_prefix).copied()
+    pub(crate) fn by_prefix(&self, package_key: &str) -> Option<PackageBoundaryId> {
+        self.by_prefix.get(package_key).copied()
+    }
+
+    pub(crate) fn by_identity(
+        &self,
+        identity: &StablePackageIdentity,
+    ) -> Option<PackageBoundaryId> {
+        let id = self.by_prefix(identity.source_package_key().as_ref())?;
+        (self.packages[id.0].package_identity == *identity).then_some(id)
     }
 
     pub(crate) fn package(
@@ -1718,18 +1726,18 @@ impl ProjectFrontendCompilation {
         let project_source = project_source.or_else(|| self.project_source_database.clone());
         self.project_source_database = project_source;
         self.stage_transient_warnings(warning_owner)?;
-        self.retain_successful_warning_identity_domains(warning_owner);
+        self.retain_successful_source_identity_domains(warning_owner);
         Ok(CompilationOutcome::Success {
             value: self,
             warnings: None,
         })
     }
-    fn retain_successful_warning_identity_domains(&self, warning_owner: &mut BoundaryAccumulator) {
+    fn retain_successful_source_identity_domains(&self, warning_owner: &mut BoundaryAccumulator) {
         if let (Some(identity), Some(source_database)) = (
             self.project.structure.stable_package_identity(),
             self.project_source_database.as_ref(),
         ) {
-            warning_owner.retain_successful_warning_identity_domain(identity, source_database);
+            warning_owner.retain_successful_source_identity_domain(identity, source_database);
         }
         for (package, source_database) in self
             .source_packages
@@ -1738,7 +1746,7 @@ impl ProjectFrontendCompilation {
             .zip(&self.source_packages.source_databases)
         {
             if let Some(source_database) = source_database.as_ref() {
-                warning_owner.retain_successful_warning_identity_domain(
+                warning_owner.retain_successful_source_identity_domain(
                     &package.package_identity,
                     source_database,
                 );
@@ -1844,10 +1852,8 @@ impl ProjectFrontendCompilation {
 
         let project_domain = project.structure.stable_package_identity().cloned();
         let project_source = project_source.or(project_source_database);
-        let trailing_facade_failure = trailing_facade_failure.map(|failure| {
-            let diagnostic_strings = DiagnosticStringBuilder::new(warning_owner.string_table_mut());
-            failure.into_prepared_failure(&diagnostic_strings)
-        });
+        let trailing_facade_failure = trailing_facade_failure
+            .map(|failure| failure.into_prepared_failure(warning_owner.string_table()));
         warning_owner.discard_successful_warnings();
         let mut accumulator = std::mem::replace(warning_owner, BoundaryAccumulator::new());
         if let Some(source) = project_source.as_ref() {
@@ -1947,13 +1953,16 @@ impl ProjectFrontendCompilation {
             diagnostic_count += metrics.diagnostic_count;
             saw_infrastructure |= metrics.missing_source_error;
         }
-        if let Some(failure) = trailing_facade_failure {
+        if let Some((failure, package_sources)) = trailing_facade_failure {
             match failure {
                 PreparedFailure::Diagnosed(batch) => {
                     let metrics = append_prepared_frontend_diagnostics(
                         &mut accumulator,
                         batch,
-                        project_source.as_ref().map(|source| (source, None)),
+                        package_sources
+                            .as_ref()
+                            .or(project_source.as_ref())
+                            .map(|source| (source, None)),
                         diagnostic_count,
                         &mut can_freeze,
                     );

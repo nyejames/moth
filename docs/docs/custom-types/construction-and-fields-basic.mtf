@@ -1,0 +1,39 @@
+Call the type's constructor to create a value. Supply arguments by position
+or name the fields you want to set.
+
+[codeblock, $code "moth":
+    Player = (name String, score I32 = 0)
+
+    newcomer = Player("Priya")
+    leader = Player(name = "Rob", score = 10)
+    high_score = leader.score
+]
+
+`newcomer` uses the default score of zero. `leader` supplies both fields.
+The dot reads its score, so `high_score` gets 10.
+
+A mutable binding allows eligible field writes:
+
+[codeblock, $code "moth":
+    player ~= Player("Priya")
+    ~player.score = 10
+]
+
+Inline anonymous fields can derive their defaults from their children:
+
+[codeblock, $code "moth":
+    Window = (
+        title String,
+        bounds = (
+            width I32 = 1280,
+            height I32 = 720,
+        ),
+    )
+
+    ordinary = Window("Game")
+    wide = Window("Game", bounds = (width = 1920))
+]
+
+`ordinary` uses 1280 by 720. `wide` replaces the width and keeps the
+height's default of 720. Each construction gets independent default storage.
+A field without a default still needs a value.

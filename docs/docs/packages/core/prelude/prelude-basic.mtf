@@ -8,7 +8,7 @@ The `io` namespace comes available in normal source files. It exposes Core IO he
     io.line("Hello from the prelude")
 ]
 
-The compiler-owned `Error` type also stays available for `Error!` flows.
+Moth also provides the type names `String` and `Error` without an import.
 
 ### What still needs a dependency clause
 

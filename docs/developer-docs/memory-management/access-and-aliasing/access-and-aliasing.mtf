@@ -134,7 +134,7 @@ baseline keeps that capability conservative until canonical semantics adopt the 
 - Loops use fixed-point future-use reasoning.
 
 [codeblock, $code "moth":
-    items ~= {"a", "b"}
+    items ~[String] = ["a", "b"]
     shared = items
     inspect(shared)
 
@@ -142,7 +142,7 @@ baseline keeps that capability conservative until canonical semantics adopt the 
 ]
 
 [codeblock, $code "moth":
-    items ~= {"a", "b"}
+    items ~[String] = ["a", "b"]
     shared = items
 
     change(~items)   -- invalid: shared is used again below
@@ -184,9 +184,71 @@ A mutable declaration initialized from a fresh value creates an independent muta
 
 Mutable binding syntax differs from call-site exclusive access. Mutability is an access property, not separate semantic type identity.
 
+## Custom Type fields and pattern captures
+
+Named and anonymous Custom Types use the same access rules. Their common fields
+and selected payload fields are storage projections of one nominal value.
+Constness changes the execution boundary, not the type or its access model.
+The @../../../docs/custom-types (Custom Type reference) owns construction,
+field selection and pattern syntax.
+
+A pattern capture observes the selected field in its actual storage. An
+unmarked capture is a shared alias, while a marked mutable capture writes
+through an eligible mutable place. Neither form implicitly copies a field.
+A computed subject evaluates once into a shared temporary. That temporary
+supplies shared captures without granting source mutation authority.
+
+Replacing a captured slot and mutating a referenced child are distinct
+operations. A mutable parent can replace an eligible slot, but a readonly
+child keeps its incoming permissions. Two different field paths may reach
+the same child allocation. Overlap follows actual storage and provenance,
+not labels or hidden nominal type names.
+
+### Guarded selection
+
+A guarded pattern proceeds in this order:
+
+1. Evaluate the subject once for the attempt and test the selected tag.
+2. Establish readonly views of the selected fields and protect the tag and
+   selected projections that make the pattern valid.
+3. Evaluate the guard using those views.
+4. On success, activate the requested mutable captures and enter the body.
+5. On a false guard, retire the attempt's views and try the next arm.
+
+Guard effects remain visible on either outcome. The guard may mutate storage
+proven disjoint from its views and selection, including an uncaptured common
+field. It cannot change the selected tag or invalidate a selected projection.
+The protection is specific to that selection, rather than an unconditional
+whole-object loan. Different field names alone do not prove that referenced
+children are disjoint.
+
+Runtime code uses ordinary static borrow validation for these accesses.
+Const execution uses actual storage and generation witnesses under the
+contract below. It validates capture and selection witnesses after the guard
+on both the true and false result edges before activating captures or trying
+another arm. A false result cannot hide a stale selection. It uses no runtime
+borrow checker or static const exclusivity pass.
+
+### Scope and whole-value replacement
+
+The same resolved projections serve matches, single-predicate conditionals,
+repeated statement predicate loops and existing conditional template heads.
+Each successful loop attempt creates fresh capture bindings. Their lexical
+end does not end a loan retained by a derived value. Ordinary future-use and
+lifetime rules govern the last possible observation.
+
+A whole-place replacement, including `~this = value`, writes through the
+existing mutable place. The replacement has the same nominal type and commits
+only after its right-hand side succeeds. If it fails first, the old value
+remains while earlier right-hand-side effects retain their normal behaviour.
+Live captures block an overlapping replacement until their last potential use.
+The new value supplies or defaults its common fields again. A tag change does
+not retain old fields implicitly or detach surviving references from their
+allocation family.
+
 ## Const execution: generational access validation
 
-A source const function executes only at compile time, sequentially and within a bounded evaluation owned by the compiler. It retains Moth's reference, mutation, projection and explicit-copy semantics. It can mutate local evaluation state, but cannot perform IO, asynchronous work, channels, Wiring, external mutable-state access or other externally observable effects. Existing const callable restrictions remain in force. The runtime borrow checker and static lifetime-topology rules do not apply to these bodies.
+A source const function executes only at compile time, sequentially and within a bounded evaluation owned by the compiler. It retains Moth's reference, mutation, projection and explicit-copy semantics. It can mutate local evaluation state, but cannot perform IO, asynchronous work, channels, external mutable-state access or other externally observable effects. Closures are runtime-only. Existing const callable restrictions remain in force. The runtime borrow checker and static lifetime-topology rules do not apply to these bodies.
 
 ### Access permissions and invalidation
 
@@ -202,11 +264,11 @@ An immutable reference records a generation witness at acquisition. Every use va
 
 Reference identity belongs to actual dynamic storage, not spelling, declaration path, folded value ID or a frame's lexical lifetime. No-shadowing simplifies name lookup but a new call or loop iteration still creates new binding instances. Mutable write-through aliases designate the same place. A fresh returned binding can hold a reference to an existing allocation without aliasing its source binding cell. Rebinding a separate slot does not mutate the detached allocation. A reference to a location that was actually replaced or removed must not silently retarget unrelated storage. Mutable handles also require valid targets and permission, even though competing mutable writes do not invalidate them solely for exclusivity.
 
-Overlap includes the same resolved place, ancestor and descendant storage and the same shared child reached through distinct aggregate paths. A write to an independent struct field does not invalidate an existing immutable reference to a disjoint sibling. A whole-place replacement invalidates the affected projection references. A reference to an aggregate becomes invalid when overlapping descendant storage changes, including mutation through another path to a shared child. Deriving from an already-invalidated aggregate reference is invalid even if the requested field would otherwise be disjoint. Collection structural edits may conservatively invalidate collection-origin projections rather than track shifted positions. A detached stored value and a projection that still belongs to a container are distinct. Do not infer disjointness from different authored paths alone.
+Overlap includes the same resolved place, ancestor and descendant storage and the same shared child reached through distinct aggregate paths. A write to an independent Custom Type field does not invalidate an existing immutable reference to a disjoint sibling. A whole-place replacement invalidates the affected projection references. A reference to an aggregate becomes invalid when overlapping descendant storage changes, including mutation through another path to a shared child. Deriving from an already-invalidated aggregate reference is invalid even if the requested field would otherwise be disjoint. Collection structural edits may conservatively invalidate collection-origin projections rather than track shifted positions. A detached stored value and a projection that still belongs to a container are distinct. Do not infer disjointness from different authored paths alone.
 
 Within an evaluation, stored and returned references preserve actual allocation relationships, including multiple results and repeated aggregate children. Explicit `copy` makes an independent graph while preserving its internal sharing. No const-only implicit-copy rule exists. Existing immutable constants and external inputs cannot be changed. The implementation retains bounded live storage for the whole required evaluation, including nested calls, so a reference may outlive the binding that named it. It releases that state at the evaluation boundary. Source-created cyclic graphs and declared-region execution remain outside the initial supported const surface. No live reference or mutable storage identity escapes into folded values or runtime code.
 
-When a const result becomes runtime data, the compiler freezes an owned graph. It preserves sharing across fields and result slots without equating allocations that merely contain equal values. The new materialisation has its own runtime allocations. Ordinary receiving and access rules apply to those allocations, not the permissions of interpreter bindings or references.
+When a const result becomes runtime data, the compiler freezes an owned graph. It preserves sharing across fields and result slots without equating allocations that merely contain equal values. Each independent runtime receiving occurrence materialises its own graph, with each shared allocation created once within that occurrence. Applying a completed field default uses the same rule. Independent applications of one child default remain independent when deriving a parent default. Ordinary receiving and access rules apply to the new allocations, not the permissions of interpreter bindings or references. Later reads of an already materialised binding are ordinary aliases.
 
 The interpreter may use an attempt-local mutation clock and direct/subtree generations for structural places. The exact layout is an implementation choice, but must detect overlap through shared allocations as well as projection ancestors. A shared child is not automatically an independent field. Reuse the existing deterministic const work and memory limits for all storage, graph traversal, invalidation, copy and value publication. This contract needs no alias-counting registry, static control-flow analysis or runtime memory strategy.
 
@@ -229,10 +291,11 @@ The compiler checks signatures, types, eligibility and statically evident mutati
 - A copied cyclic graph must be allocated wholly into one declared region. Copying a cycle into an ordinary inferred region is invalid. Preserving internal alias topology does not override the rule that direct source-created cycles require one declared region.
 - The copied graph shares no mutable allocation with the source graph.
 - Immutable scalar storage may be physically reused only where identity and alias behaviour are unobservable.
-- Copying through a Wire reads and copies the binding's current value. It does not copy or forward the binding capability.
+- Custom Type copy eligibility checks every common and possible payload field after substitution, including inactive variants. The operation copies only the actual reachable value graph. A possible callback field makes the whole type non-copyable even when its variant is inactive or its callback captures nothing. A copy of an eligible data field is still valid.
 - External opaque handles and resources are non-copyable unless their semantic profile defines a genuine independent-copy operation.
 - A non-copyable graph member produces a source diagnostic. The compiler must not silently retain an alias.
-Expressions can construct new values from shared inputs: constructing a result doesn't implicitly copy the inputs. Template interpolation reads inputs and produces a new output string.
+
+Text interpolation reads its inputs and produces text. A sequence construction creates fresh membership. A `..` spread reads its source membership and elements once at its authored position. Stored reference-valued elements retain their normal sharing, permissions and lifetime obligations. A direct nested head creates a fresh row. An ordinary insertion of an existing row retains that row itself. Only an explicit eligible `copy` duplicates the reachable graph. A later operand cannot change which elements an earlier spread or copy captured.
 
 [codeblock, $code "moth":
     -- conceptual: non-copyable external handle inside a graph
@@ -242,7 +305,7 @@ Expressions can construct new values from shared inputs: constructing a result d
 ## Exclusive access with ~
 
 [codeblock, $code "moth":
-    items ~{String} = {"Priya"}
+    items ~[String] = ["Priya"]
 
     update(~items)
     ~items.push("Rob")
@@ -253,7 +316,7 @@ The source form `~place` requests access to an existing mutable place for a writ
 ## Fresh values and hidden locals
 
 [codeblock, $code "moth":
-    update({"fresh"})
+    update(["fresh"])
     update(Vector2(x = 1.0, y = 2.0))
     update([: generated])
 ]
@@ -261,7 +324,7 @@ The source form `~place` requests access to an existing mutable place for a writ
 These forms are valid for ordinary mutable parameters. Source `~` on a fresh value isn't:
 
 [codeblock, $code "moth":
-    update(~{"fresh"})   -- invalid
+    update(~["fresh"])   -- invalid
     update(~Vector2(x = 1.0, y = 2.0))   -- invalid
 ]
 
@@ -306,14 +369,14 @@ The `get` result supplies the addition and its shared access ends before
 `push` dispatches, so Moth accepts this call:
 
 [codeblock, $code "moth":
-    values ~= {1}
+    values ~= [1]
     ~values.push(values.get(0)! + 1)
 ]
 
 Writing the read first has the same effect:
 
 [codeblock, $code "moth":
-    values ~= {1}
+    values ~= [1]
     v = values.get(0)! + 1
     ~values.push(v)
 ]
@@ -325,14 +388,14 @@ reservation already blocks the nested call's overlapping mutable acquisition.
 
 Existing values stored in aggregates retain shared reference semantics by default. `copy` creates independent storage. At a proven final use, the compiler may realise the same source operation as an ownership transfer without changing source meaning.
 
-This applies to structs, choices, collections, maps, templates and other supported aggregates.
+This applies to named and anonymous Custom Types, collections, maps, templates and other supported aggregates.
 
 - Storing a value does not automatically make the aggregate an independent owner of a duplicated child.
 - Two aggregate fields may share one allocation.
 - Explicit `copy` is required when stored children need independent lifetime or independent mutable graphs.
 - A proven final-use store may be lowered as inferred transfer without changing source meaning.
 - Maps semantically own their entry structure while keys and values follow the same shared/copy/inferred-transfer rules as other stored values.
-- Map lookup keys are borrowed.
+- Lookup borrows its key temporarily. A retained `String` key protects its shared storage against mutation for as long as the map retains it. `set` may insert, so assume retention unless replacement is proven. Replacement keeps the stored key. Neither proven replacement nor failed insertion retains the incoming key. Use `copy` for independent edits.
 - `get` returns a shared alias to stored data. The same map can't be mutated while that shared result remains live.
 - `remove` removes an entry and returns the removed value under the normal lifetime and ownership rules; it does not define a general source-level consuming argument mode.
 - `set` doesn't silently duplicate keys or values outside ordinary copy and transfer rules.
@@ -404,7 +467,7 @@ rule lives in `docs/docs/bindings/shadowing.mtf`.
 - @../ (Memory management): concise memory-model contract
 - @../borrow-validation (Borrow validation): how shared and exclusive access are checked
 - @../lifetime-regions-and-escape-validation (Lifetime regions and escape validation): retained edges, escapes and region topology
-- @../declared-regions (Declared regions): accepted `name:` / `into name` placement and destination lifetimes
+- @../declared-regions (Declared regions): `$region name` / `into name` placement and destination lifetimes
 - @../ownership-and-drops (Affine ownership and drops): affine cleanup responsibility after access validation
 - @../retained-edge-counting (Retained Edge Counting): why ordinary aliases are never counted
 - @../../language/ (Language reference): canonical source syntax and semantics

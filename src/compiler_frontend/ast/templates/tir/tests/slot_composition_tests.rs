@@ -1340,7 +1340,7 @@ fn route_loose_content_to_positional_slots() {
     let mut store = TemplateIrStore::new();
     let wrapper = build_wrapper_with_slots(
         &mut store,
-        vec![SlotKey::Positional(0), SlotKey::Positional(1)],
+        vec![SlotKey::Positional(3), SlotKey::Positional(1)],
     );
 
     let first_child = build_child_template_node(&mut store, &mut string_table);
@@ -1350,15 +1350,14 @@ fn route_loose_content_to_positional_slots() {
     let routed = route_fill_against_wrapper(&store, wrapper, fill, &string_table)
         .expect("routing should succeed");
 
-    // Two authored child contributions fill two positional slots in authored
-    // order. The default and named buckets stay empty because the wrapper
-    // declares only positional slots.
+    // Route the authored chunks to ascending declared keys, not declaration order
+    // or a dense sequence of indices.
     assert_eq!(
-        routed.nodes_for_slot(&SlotKey::Positional(0)),
+        routed.nodes_for_slot(&SlotKey::Positional(1)),
         &[first_child]
     );
     assert_eq!(
-        routed.nodes_for_slot(&SlotKey::Positional(1)),
+        routed.nodes_for_slot(&SlotKey::Positional(3)),
         &[second_child]
     );
     assert!(
@@ -1366,17 +1365,6 @@ fn route_loose_content_to_positional_slots() {
         "a positional-only wrapper has no default bucket"
     );
     assert!(routed.named_nodes.is_empty());
-    assert!(
-        !collect_tir_slot_schema(&store, wrapper)
-            .expect("wrapper schema")
-            .has_default_slot
-    );
-    assert_eq!(
-        collect_tir_slot_schema(&store, wrapper)
-            .expect("wrapper schema")
-            .positional_slots,
-        [0, 1].into_iter().collect()
-    );
 }
 
 #[test]

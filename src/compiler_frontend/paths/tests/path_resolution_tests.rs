@@ -52,6 +52,7 @@ fn prepared_source_package_roots(
     crate::build_system::create_project_modules::source_package_discovery::
         build_source_package_boundary_indexes(
             source_packages,
+            None,
             &SourceFileKindRegistry::default(),
             &ExternalImportProviderRegistry::default(),
             &mut prep_string_table,
@@ -699,6 +700,33 @@ fn canonicalized_source_package_file_resolves_to_package_prefixed_logical_path()
     assert_eq!(
         logical_path,
         PathBuf::from("builder/test/html").join("helpers.moth")
+    );
+}
+
+#[test]
+fn direct_template_entry_keeps_lexical_identity_when_roots_overlap() {
+    let physical_root = PathBuf::from("physical");
+    let lexical_root = physical_root.join("alias");
+    let entry = lexical_root.join("page.mtf");
+    let kinds = SourceFileKindRegistry::new();
+    let resolver = ProjectPathResolver::new_with_module_roots(
+        lexical_root,
+        physical_root.clone(),
+        PreparedSourcePackageRoots::default(),
+        &kinds,
+        ModuleRootTable::empty(),
+    )
+    .with_direct_template_entry(entry.clone(), PathBuf::from("page.mtf"));
+
+    assert_eq!(
+        resolver.logical_path_for_canonical_file(&entry).unwrap(),
+        PathBuf::from("page.mtf")
+    );
+    assert_eq!(
+        resolver
+            .logical_path_for_canonical_file(&physical_root.join("content.mtf"))
+            .unwrap(),
+        PathBuf::from("content.mtf")
     );
 }
 

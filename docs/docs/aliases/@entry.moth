@@ -10,19 +10,20 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
 [$in title:["Aliases"]]
-[$in description:["Type aliases, dependency aliases and choice payload capture aliases in Moth."]]
+[$in description:["Type aliases, dependency aliases and named field capture aliases in Moth."]]
 [$in head:[language_theme_head]]
 
 [navbar]
 [sidebar]
-init_docs_sidebar()!
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Aliases
 
-    An alias gives an existing type, dependency or payload field a local name. It
+    An alias gives an existing type, dependency or captured field a local name. It
     doesn't create a value, conversion or new nominal type.
 
     Moth keeps `as` narrower than languages with broad renaming or casting
@@ -52,7 +53,7 @@ init_docs_sidebar()!
 [section:
     [doc_level:
         [$in key:payload-capture-aliases]
-        [$in title:Payload capture aliases]
+        [$in title:Field capture aliases]
         [$in advanced:[payload_capture_aliases]]
 
         [payload_capture_aliases_basic]

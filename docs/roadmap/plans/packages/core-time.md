@@ -16,15 +16,12 @@ exposed but does not own, and coverage ownership. It cannot accept public API or
 ```text
 STATUS: semantic contract published and implemented; corrections and the accepted arithmetic surface delivered
 CURRENT_SLICE: none - the contract, the four corrections and the five arithmetic functions are complete
-BLOCKERS: a Wasm lowering set still waits for a target decision; the repeated same-name `catch`
-binder defect below is inherited and owned outside this package; the umbrella programme keeps the
-package lane paused under the roadmap order until MON syntax, MON Rust tooling, Wiring V1 and
-native result-slot/Core const-eval checkpoints land. Data-layout Phase 3 closeout
-`4cfd9d492` is accepted.
+BLOCKERS: a Wasm lowering set waits for a target decision. The repeated same-name `catch` binder
+defect below is owned outside this package. The main roadmap controls when package work resumes.
 NEXT_ACTION: none required; a Wasm lowering set is the next candidate and needs its own accepted decision
 ```
 
-The delivered numeric migration gives default numeric parameters/accessors F64 contracts.
+Data-layout Phase 3 closed at `4cfd9d492`. The delivered numeric migration gives default numeric parameters/accessors F64 contracts.
 Historical Float evidence below retains its checkpoint meaning, not a supported type identity.
 Preserve opaque time domains, units, arithmetic range/exactness and code 304 at the read boundary.
 Shared external validation uses resolved F64 without package-specific guards.
@@ -64,7 +61,7 @@ every arithmetic function can be a one-expression inline lowering over the milli
 
 `src/backends/js/package_bindings/core/time.rs` builds `__moth_time_timestamp_from_iso_string` and
 `__moth_time_to_iso_string`. Both apply compiler-owned failure lanes: the parse helper applies the
-canonical String content boundary `__moth_string_value`, matches the published grammar with one
+canonical text content boundary `__moth_string_value`, matches the published grammar with one
 anchored regular expression, validates the calendar and offset fields, truncates fractional digits
 toward zero, converts a numeric offset and range-checks the instant; the render helper tests the
 renderable window before truncating and never lets `toISOString()` throw. Failure goes through the
@@ -265,7 +262,7 @@ rejected through target validation.
 
 An audit found that the package's observable behaviour was whatever `Date.parse` and `toISOString()
 ` did, including local-time interpretation of designator-less text, calendar rollover, an unowned
-error code, a missing String content boundary and a reachable host `RangeError` from an infallible
+error code, a missing text content boundary and a reachable host `RangeError` from an infallible
 signature. The contract was published first, then the parser was rewritten against it, `to_iso_string`
 became fallible over a validating helper, and the registration module collapsed to one descriptor
 table. The same slice added the five accepted arithmetic functions and fixed an unrelated

@@ -116,7 +116,7 @@ fn const_freeze_charges_definition_occurrence_and_owned_edge_once() -> Result<()
                         freeze_staged(candidate, &storage, publication, live, 0, &mut memo)?;
                     let occurrence =
                         freeze_staged(candidate, &storage, publication, occurrence, 0, &mut memo)?;
-                    Ok::<_, ConstantFoldError>(Some(vec![definition, occurrence]))
+                    Ok::<_, ConstantFoldError>(Some(vec![definition.root, occurrence.root]))
                 })();
                 let memo_bytes = memo.scratch_bytes;
                 drop(memo);
@@ -468,6 +468,7 @@ fn staged_annotation_charges_owned_template_text_but_not_interned_text() {
                         text,
                     ))],
                     conditional_child_wrappers: Vec::new(),
+                    folded_provenance: Default::default(),
                 },
                 folded: None,
             },

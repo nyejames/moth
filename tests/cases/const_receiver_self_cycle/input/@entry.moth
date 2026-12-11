@@ -1,0 +1,5 @@
+Cell = |value I32|
+
+repeat #|this Cell| -> I32:
+    return this.repeat()
+;

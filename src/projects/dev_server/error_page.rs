@@ -3,6 +3,7 @@
 //! Compiler diagnostics are converted into escaped HTML so failed builds still render safely and
 //! remain connected to hot reload via the injected SSE client snippet.
 
+use crate::compiler_frontend::ast::templates::styles::escape_html::push_escaped_html_text;
 use crate::compiler_frontend::compiler_errors::CompilationResult;
 use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
 use crate::compiler_frontend::compiler_messages::render::dev_server;
@@ -175,21 +176,6 @@ fn current_timestamp_unix_seconds() -> u64 {
     }
 }
 
-pub fn escape_html(input: &str) -> String {
-    let mut escaped = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#39;"),
-            _ => escaped.push(ch),
-        }
-    }
-    escaped
-}
-
 pub fn format_compiler_messages(result: &CompilationResult<()>) -> String {
     let lines =
         crate::compiler_frontend::compiler_messages::render::terse::format_terse_compilation_result(
@@ -218,8 +204,9 @@ pub fn render_runtime_error_page(
     origin: &str,
     build_version: u64,
 ) -> String {
-    let escaped_details = escape_html(details);
-    let details_html = format!("<pre class=\"msg\">{escaped_details}</pre>");
+    let mut details_html = String::from("<pre class=\"msg\">");
+    push_escaped_html_text(&mut details_html, details);
+    details_html.push_str("</pre>");
     render_error_page_shell(title, &details_html, origin, build_version)
 }
 
@@ -234,7 +221,8 @@ fn render_error_page_shell(
     origin: &str,
     build_version: u64,
 ) -> String {
-    let escaped_title = escape_html(title);
+    let mut escaped_title = String::with_capacity(title.len());
+    push_escaped_html_text(&mut escaped_title, title);
     let timestamp = current_timestamp_unix_seconds();
     let dev_client = dev_client_snippet(origin, build_version, None);
 
@@ -273,7 +261,7 @@ fn render_compiler_diagnostics(
     ));
     if let Some(stop_line) = discovery_stops.stop_line() {
         diagnostics_html.push_str("<p class=\"guidance\">");
-        diagnostics_html.push_str(&escape_html(&stop_line));
+        push_escaped_html_text(&mut diagnostics_html, &stop_line);
         diagnostics_html.push_str("</p>");
     }
     diagnostics_html.push_str("</section>");

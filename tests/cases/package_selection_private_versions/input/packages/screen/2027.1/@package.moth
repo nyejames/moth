@@ -1,0 +1,4 @@
+@graphics palette
+
+$export
+render #= palette

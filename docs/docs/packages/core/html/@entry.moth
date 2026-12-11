@@ -6,7 +6,8 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
 [$in title:["@core/html"]]
 [$in description:["Compile-time HTML markup helpers from the universal Core source package."]]
@@ -14,13 +15,13 @@
 
 [navbar]
 [sidebar]
-init_docs_sidebar()!
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # @core/html
 
     `@core/html` provides compile-time layout and formatting helpers through a
-    source-backed Core package. Each helper remains an ordinary exported
-    constant that folds into a `String`, rather than a hidden HTML syntax layer.
+    source-backed Core package. Each helper is an exported constant.
+    Applying it to constant content produces a `String` at compile time.
     The package publishes through a directly contained `@package.moth`. The
     common builder surface registers it under every builder, including custom
     SDK builders, so it is never selected by builder configuration.

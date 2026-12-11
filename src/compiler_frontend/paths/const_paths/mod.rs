@@ -8,14 +8,20 @@
 //! identifier and punctuation tokens parsed by the header-owned dependency-clause parser,
 //! never part of a path row.
 
-use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
-use crate::compiler_frontend::compiler_messages::{CapacityResource, PathKind};
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    project_config, token_lexical,
+};
+use crate::compiler_frontend::compiler_messages::{
+    CapacityResource, DependencyClauseKind, InvalidDependencyClauseReason, PathKind,
+};
+use crate::compiler_frontend::paths::path_syntax::PathBuildQualifierSyntax;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::lexer::{
-    TokenizeResult, current_source_span, map_token_emit_error,
+    TokenizeResult, current_source_span, map_token_emit_error, source_span_for_bytes,
 };
 use crate::compiler_frontend::tokenizer::tokens::{TokenStream, TokenTag};
+use moth_lexical::is_line_break;
 
 mod components;
 type PathComponents = Vec<StringId>;
@@ -85,12 +91,84 @@ pub fn parse_file_path(
     mint_path_token(stream, root)
 }
 
-/// Emit one canonical path shape and its source-owned syntax row from the same packed span.
+/// Emit the canonical path token, extending its span only when config has a qualifier.
 fn mint_path_token(stream: &mut TokenStream<'_>, root: PathId) -> TokenizeResult<TokenTag> {
+    let qualifier = scan_build_qualifier(stream)?;
     let source = stream.file_id;
     stream
-        .emit_path(root)
+        .emit_path(root, qualifier)
         .map_err(|error| map_token_emit_error(error, source))
+}
+
+fn scan_build_qualifier(
+    stream: &mut TokenStream<'_>,
+) -> TokenizeResult<Option<PathBuildQualifierSyntax>> {
+    let same_line_whitespace = |ch: char| ch.is_whitespace() && !is_line_break(ch);
+    if !stream
+        .peek()
+        .is_some_and(|&ch| ch == ':' || same_line_whitespace(ch))
+    {
+        return Ok(None);
+    }
+
+    // Check attached and spaced separators here, before their suffix can be lexed as code.
+    let mut lookahead = stream.chars.clone();
+    let mut separator_start = stream.byte_offset;
+    while let Some(&ch) = lookahead.peek()
+        && same_line_whitespace(ch)
+    {
+        separator_start += ch.len_utf8() as u32;
+        lookahead.next();
+    }
+    if lookahead.next() != Some(':') || lookahead.next() != Some(':') {
+        return Ok(None);
+    }
+
+    let reason = if !stream.allows_path_build_qualifiers {
+        Some(InvalidDependencyClauseReason::BuildQualifierNotAllowed)
+    } else if separator_start != stream.byte_offset
+        || !lookahead.next().is_some_and(|ch| ch.is_ascii_digit())
+    {
+        Some(InvalidDependencyClauseReason::ExpectedBuildQualifier)
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        let separator_span = source_span_for_bytes(stream, separator_start, separator_start + 2)?;
+        return Err(project_config::invalid_dependency_clause(
+            DependencyClauseKind::Namespace,
+            reason,
+            Some(separator_span),
+        )
+        .into());
+    }
+
+    let path_span = current_source_span(stream)?.local();
+    stream.next();
+    stream.next();
+    let start = stream.byte_offset;
+    let mut spelling = String::new();
+    // Leave Moth delimiters and comments to the normal lexer. ObVer owns validation
+    // of everything else, including malformed Unicode anywhere in the spelling.
+    while let Some(ch) = stream.peek().copied() {
+        if ch.is_whitespace()
+            || matches!(
+                ch,
+                ':' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '|'
+            )
+            || (ch == '-' && stream.chars.clone().nth(1) == Some('-'))
+        {
+            break;
+        }
+        spelling.push(ch);
+        stream.next();
+    }
+    let span = source_span_for_bytes(stream, start, stream.byte_offset)?.local();
+    Ok(Some(PathBuildQualifierSyntax {
+        spelling: spelling.into_boxed_str(),
+        span,
+        path_span,
+    }))
 }
 
 /// WHAT: Parses the path components of one path token.

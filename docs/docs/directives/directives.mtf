@@ -1,6 +1,7 @@
 Directives modify existing constructs. Template-head directives modify the containing
-template. Source directives annotate the following declaration or statement when
-their own target contract permits it. The compiler owns all directives.
+template. Source directives annotate the following construct when their own
+target contract permits it. Targets include declarations, statements and direct
+entry fragments. The compiler owns all directives.
 
 ### Template-head directives
 
@@ -13,7 +14,7 @@ A template-head directive belongs to the template that contains it:
 Template heads separate meaningful items with commas, including directives and
 expressions. Each head directive has its own operand and compatibility rules. A directive
 name may occur only once per template head.
-See @../templates/#template-directives (Template directives).
+See @../template-directives (Template directives).
 
 ### Source directives
 
@@ -24,10 +25,12 @@ Source directives attach to one following construct:
     greeting #= "Hello"
 
     $doc [: Parses input text.]
-    parse_text |source String| -> String:
+    parse_text {
+        source String -> String
+    :
         $todo [: Add Unicode escapes.]
         return source
-    ;
+    }
 ]
 
 `$export` publishes a declaration or strict direct-selection dependency clause
@@ -41,14 +44,18 @@ instead:
     root_value #= "root"
 
     $export @forms
-    button #|label String| -> String:
+    button #{
+        label String -> String
+    :
         return label
-    ;
+    }
 
     $export @forms/validation
-    validate |value String| -> String:
+    validate {
+        value String -> String
+    :
         return value
-    ;
+    }
 ]
 
 Consumers reach those names as `@child root_value`, `@child/forms button` and
@@ -90,9 +97,8 @@ for Markdown or [$html:<code>$doc &#91;: ...&#93;</code>] for ordinary template 
 
 `$todo value` annotates a declaration or a complete executable statement,
 including a branch, loop or return. It also requires a compile-time `String`
-operand. It is validated and discarded for now, without a runtime effect,
-builder output or automatic diagnostic. A future consumer can add a use without
-changing its source syntax.
+operand. Moth checks it without emitting a diagnostic for the note itself.
+It produces no page content or runtime work.
 
 `$doc` and `$todo` are source directives, not template-head directives.
 `$note` is the template-only comment directive and works only as a child of a
@@ -104,20 +110,81 @@ constraints. They attach like other source modifiers and each owns an
 independent semantic guarantee. See @./#constraints (Constraints) for
 placement, reach, proof policy and trap behaviour.
 
+### Runtime entry fragments
+
+`$runtime` takes no operand and annotates exactly one following direct
+top-level template fragment in `@entry.moth`:
+
+[codeblock, $code "moth":
+    [:Static introduction]
+
+    $runtime
+    [:Welcome, [current_user()]]
+
+    [:Static footer]
+]
+
+Bare direct fragments stay const-required. `$runtime` explicitly selects the
+runtime body lane even when the fragment's content can fold. It uses ordinary
+source-directive attachment, so the fragment begins on a later line and a
+blank physical line breaks attachment. The directive does not change the
+default for later fragments.
+
+The target must be a direct entry fragment without a named builder `$in`
+destination. Assigned, returned or nested templates, ordinary declarations,
+functions and fragments outside `@entry.moth` are unsuitable targets. A
+template-head `$runtime` is a placement error. A nested construct cannot
+override a const-required parent's evaluation context.
+
+Static and runtime fragments retain their authored order. Runtime fragments
+publish only after successful entry startup, under the unchanged
+@../project-structure/#entry-runtime-and-fragments (entry-fragment contract).
+This directive changes evaluation placement, not mutability or access.
+
+### Region directive
+
+`$region name` declares a named lifetime for each directly owned executable
+body of the following standalone runtime plain scope, loop, statement
+conditional, match or `select`. It takes exactly one bare
+`snake_case` identifier, not a constant expression. The identifier introduces
+the label rather than looking up a value. `_`, quoted strings, calls, named
+operands and extra operands are
+invalid. The ordinary word `region` remains an identifier.
+
+[codeblock, $code "moth":
+    $region scratch
+    loop posts |post| {
+        html String into scratch = render_post(post)
+        use(html)
+    }
+]
+
+Each entered iteration has a fresh region. A conditional, match or `select` enters only
+its selected body's region. Headers run before entry, and membership requires
+explicit `into name`. The directive cannot attach directly to a function,
+closure, catch, value-producing control, individual `case` or `else`, type, trait or
+template. It never searches inside an unsuitable target for eligible braces.
+An annotated plain scope inside a runtime body provides a local region there.
+Regions remain unavailable in const bodies, config and other non-runtime
+contexts. See @../memory/#declared-regions (Declared regions) for label scope,
+placement, cleanup and the single unused-region warning per annotation.
+
 ### Attachment and stacking
 
 A contiguous run of source directives attaches to the **immediately following**
-declaration or statement. All directives in the run attach to that same
-construct independently. Their order does not change the target or meaning.
+construct. All directives in the run attach to that same construct
+independently. Their order does not change the target or meaning.
 
 Different directives may occupy separate consecutive lines or share a line,
 separated by whitespace. Commas are not used:
 
 [codeblock, $code "moth":
     $doc [: Returns a greeting.] $todo [: Consider localisation.]
-    greeting || -> String:
+    greeting {
+        -> String
+    :
         return "Hello"
-    ;
+    }
 ]
 
 The target construct begins on a later line, never after the final directive
@@ -151,11 +218,13 @@ The general directive surface is:
 ]
 
 The directive contract selects which of these forms is legal. A named operand
-has exactly one key and value, without a type annotation. Operands use the
-ordinary compile-time expression rules and may contain balanced nested
-templates. `$config` accepts no operand. `$export` accepts no operand or one
-bare `@route` path after its name. The target construct still starts on a later
-line. Parenthesized calls such as `$name(...)` are not directive syntax.
+has exactly one key and value, without a type annotation. Expression operands
+use ordinary compile-time rules and may contain balanced nested templates.
+`$config` and `$runtime` accept no operand. `$export` accepts no operand or one
+bare `@route` path. `$region` requires one bare identifier declaring its label.
+Route and label operands are not evaluated expressions. The target construct still
+starts on a later line. Parenthesised calls such as `$name(...)` are not
+directive syntax.
 
 A route operand names a public suffix under the declaring facade. It uses
 slash-separated path components, not a file path. A bare `@` is an empty path
@@ -173,12 +242,6 @@ find a later eligible one. A known directive in the wrong context is a
 placement error, not an unknown name.
 
 Module roles come from `@mod.moth`, `@package.moth` and `@entry.moth`
-filenames. Project and builder settings are ordinary records in
+filenames. Project and builder settings are anonymous custom values in
 `@config.moth`, a reserved build-only filename with no module role. Source
 files and builders cannot register directives or use them as macros.
-
-### Compiler references
-
-- @https://github.com/nyejames/moth/blob/main/src/compiler_frontend/style_directives/specs.rs (Directive specification)
-- @https://github.com/nyejames/moth/blob/main/src/compiler_frontend/headers/file_parser.rs (Top-level attachment)
-- @https://github.com/nyejames/moth/blob/main/src/compiler_frontend/ast/statements/body_dispatch.rs (Statement attachment)

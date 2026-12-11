@@ -132,13 +132,6 @@ Determinism lets parallel compilation merge results in canonical order. Diagnost
 
 **Cost:** filesystem layout carries semantic constraints authors must learn.
 
-## Roadmap and current status
-
-- **Accepted design:** canonical graph, provider-first waves and immutable module compilation once per boundary.
-- **Current implementation:** fixed root roles, presence-based entries, canonical module compilation and scoped packages are delivered. The progress matrix rows for project config and project-local packages carry the remaining partial coverage.
-- **Queued work:** capability-checked runtime title mutation. Builder slots own initial document metadata.
-- **Deferred or outside scope:** old flat module handoff and default package-folder scanning as the primary model.
-
 ## Compiler references
 
 - @https://github.com/nyejames/moth/blob/main/src/build_system/create_project_modules/module_identity.rs (Structural module identities)

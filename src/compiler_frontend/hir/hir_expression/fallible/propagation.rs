@@ -25,7 +25,7 @@ impl<'a> HirBuilder<'a> {
         span: &Option<SourceSpan>,
     ) -> Result<(HirValueRange, Option<CallOperandSiteId>), HirConstructionFailure> {
         let mut lowered = self.lower_call_operands(callee, args, receiver, span)?;
-        self.flush_pending_call_prelude(&mut lowered.prelude)?;
+        self.flush_expression_prelude(&mut lowered.prelude)?;
         let args = self
             .module
             .expressions
@@ -94,7 +94,7 @@ impl<'a> HirBuilder<'a> {
                     CallOperandCallee::Map(op),
                     arguments, Some((receiver, receiver_access(facts.receiver_requires_mutable))), &span,
                 )?;
-                self.flush_pending_call_prelude(&mut lowered.prelude)?;
+                self.flush_expression_prelude(&mut lowered.prelude)?;
                 let (&receiver, arguments) = lowered.values.split_first().ok_or_else(|| {
                     InfrastructureFailure::hir_transformation("Fallible map producer lacks a receiver")
                 })?;

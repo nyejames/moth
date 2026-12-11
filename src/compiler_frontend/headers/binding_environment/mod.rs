@@ -48,7 +48,7 @@ pub(crate) use visible_names::{VisibleNameBinding, VisibleNameRegistry, check_al
 
 pub(crate) use builder::BindingEnvironmentBuilder;
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -91,7 +91,7 @@ impl From<InfrastructureFailure> for BindingEnvironmentError {
 pub(crate) struct BindingEnvironmentInput<'a> {
     pub(crate) module_symbols: &'a ModuleSymbols,
     pub(crate) external_package_registry: &'a ExternalPackageRegistry,
-    pub(crate) external_dependency_resolution_table: &'a ExternalImportResolutionTable,
+    pub(crate) external_imports: ExternalImportSourceResolutions<'a>,
     pub(crate) source_provider_dependencies: &'a SourceProviderDependencySet<'a>,
     pub(crate) source_files: &'a SourceDatabase,
     pub(crate) string_table: &'a mut StringTable,
@@ -116,7 +116,7 @@ pub(crate) fn prepare_binding_environment(
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: input.module_symbols,
         external_package_registry: input.external_package_registry,
-        external_dependency_resolution_table: input.external_dependency_resolution_table,
+        external_imports: input.external_imports,
         source_provider_dependencies: input.source_provider_dependencies,
         source_files: input.source_files,
         string_table: input.string_table,

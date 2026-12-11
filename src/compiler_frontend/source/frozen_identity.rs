@@ -5,17 +5,11 @@
 //! WHY:  source slots, source snapshots, line starts, extended spans and path nodes must cross one
 //!       consuming boundary without a second source database or copied source text.
 //!
-//! [`FrozenIdentityContext::from_parts`] consumes the merged root [`StringTable`] and a finalized
-//! [`SourceDatabase`]. The source database moves its existing arrays and path table into a
-//! [`FrozenSourceDatabase`], while the string table moves its existing string allocations into a
-//! [`FrozenStringTable`] held behind a shared owner. Every `PathId` therefore remains paired
-//! with the exact `StringId` table that issued its components.
-//!
-//! One merged root freeze can be shared across project/package identity domains: each additional
-//! domain moves only its own finalized [`SourceDatabase`] through
-//! [`FrozenIdentityContext::from_shared_strings`] with a clone of the root's shared string
-//! allocation. Sharing the owner shares the one frozen string allocation; no source text or
-//! string allocation is copied.
+//! The owning diagnostic freeze shares one merged [`FrozenStringTable`] across the identity
+//! contexts it publishes. Contexts with their own source or path tables join it through
+//! [`FrozenIdentityContext::from_shared_strings`] or [`FrozenIdentityContext::from_frozen_sources`].
+//! Some diagnostic domains reuse a context already built for an earlier domain. Every `PathId`
+//! stays paired with the string table that issued its components.
 
 use super::line_index::LineIndex;
 use super::{FrozenSourceDatabase, SourceDatabase, SourceId, SourceRecord};
@@ -28,12 +22,7 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::symbols::string_interning::{FrozenStringTable, StringId};
 use std::sync::Arc;
 
-/// Late-bound owner for one generic body or scope chain's final frozen identity.
-///
-/// The handle is created before semantic work can finish its source span builders, then installed
-/// exactly once at the final render boundary. Retained tokens always carry this handle alongside
-/// their `SourceId`; they never expose a donor ID without an owner that can resolve it after the
-/// mutable source builder is dropped.
+/// Path spelling for diagnostic sites resolved through a frozen identity handle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum FrozenSitePathDisplay {
     /// Boundary-relative logical path: the established presentation for package diagnostics.
@@ -43,6 +32,11 @@ pub(crate) enum FrozenSitePathDisplay {
     CanonicalHost,
 }
 
+/// Late-bound reference to the frozen identity of a source domain.
+///
+/// Retained generic bodies and scope chains carry this handle so their donor source identities
+/// remain resolvable after the mutable source builder is dropped. The owning diagnostic freeze
+/// installs the completed context once.
 #[derive(Clone, Debug)]
 pub(crate) struct FrozenIdentityHandle {
     identity: Arc<std::sync::OnceLock<Arc<FrozenIdentityContext>>>,
@@ -165,14 +159,7 @@ pub(crate) struct FrozenIdentityContext {
     strings: Arc<FrozenStringTable>,
 }
 impl FrozenIdentityContext {
-    /// Consume the merged root string table and finalized source database.
-    ///
-    /// The source database's [`SourceDatabase::freeze`] operation moves retained snapshots,
-    /// installed extended-span tables and its path trie. Construction-only load failures and
-    /// canonical-path lookup state are dropped before the frozen owner is published. No source
-    /// text or span storage is cloned, and no independent path table is created. The frozen
-    /// string allocation is placed behind a shared owner so later package domains can reuse it
-    /// through [`Self::from_shared_strings`] without copying.
+    /// Build a test identity context directly from its matching string and source tables.
     #[cfg(test)]
     pub(crate) fn from_parts(strings: StringTable, sources: SourceDatabase) -> Self {
         Self {
@@ -186,10 +173,9 @@ impl FrozenIdentityContext {
     /// Only the source owner moves: [`SourceDatabase::freeze`] moves this domain's retained
     /// snapshots, installed extended-span tables and path trie into a fresh
     /// [`FrozenSourceDatabase`]. Construction-only load failures and canonical-path lookup state
-    /// are dropped before publication. Sharing the owner shares the one merged root string
-    /// allocation created by [`Self::from_parts`]; no source text or string allocation is copied.
-    /// Callers must pass the exact shared table that issued the [`StringId`] components stored
-    /// in `sources`' path trie.
+    /// are dropped before publication. The diagnostic freeze supplies the merged string
+    /// allocation and shares its owner without copying strings. The table must resolve the
+    /// exact [`StringId`] components stored in the source database's path trie.
     pub(crate) fn from_shared_strings(
         strings: Arc<FrozenStringTable>,
         sources: SourceDatabase,

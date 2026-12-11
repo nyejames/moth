@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "effects=231/231 record=1/2/3/7 payload=1/2/3 guard=true/false"

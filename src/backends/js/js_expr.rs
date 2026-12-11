@@ -53,18 +53,6 @@ impl<'hir> JsEmitter<'hir> {
                 variant_index,
                 fields,
             } => self.lower_variant_construct(carrier, *variant_index, *fields),
-            HirExpressionKind::RouteConstruct {
-                choice_id,
-                variant_index,
-                fields,
-                ..
-            } => self.lower_variant_construct(
-                &HirVariantCarrier::Choice {
-                    choice_id: *choice_id,
-                },
-                *variant_index,
-                *fields,
-            ),
 
             HirExpressionKind::Bool(value) => Ok(value.to_string()),
             HirExpressionKind::Char(value) => Ok(escape_js_char(*value)),
@@ -111,31 +99,24 @@ impl<'hir> JsEmitter<'hir> {
                 };
 
                 if let Some(fixed_capacity) = collection_shape.fixed_capacity {
-                    // Capacities are source-visible I32 counts, so their emitted literal uses the
-                    // exact I32 carrier (a decimal Number).
-                    let capacity = i64::from(i32::try_from(fixed_capacity).map_err(|_| {
+                    let capacity = i32::try_from(fixed_capacity).map_err(|_| {
                         InfrastructureFailure::internal(
                             CompilerStage::BackendLowering,
                             "JS fixed collection capacity exceeds the I32 capacity carrier",
                         )
-                    })?);
-                    let capacity = FixedScalarValue::signed(FixedScalar::I32, capacity)
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::BackendLowering,
-                                "JS fixed collection capacity exceeds the I32 capacity carrier",
-                            )
-                        })?;
-                    let fixed_capacity =
-                        JsNumericCarrier::fixed_literal(capacity).ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::BackendLowering,
-                                "JS fixed collection capacity exceeds the I32 capacity carrier",
-                            )
-                        })?;
+                    })?;
+                    // A checked i32 always fits the signed I32 scalar and the JS Number carrier.
+                    let Some(capacity_literal) =
+                        FixedScalarValue::signed(FixedScalar::I32, i64::from(capacity))
+                            .and_then(JsNumericCarrier::fixed_literal)
+                    else {
+                        crate::compiler_bug!(
+                            CompilerStage::BackendLowering,
+                            "JS backend cannot format a checked I32 collection capacity"
+                        );
+                    };
                     Ok(format!(
-                        "__moth_fixed_collection({}, {})",
-                        items, fixed_capacity
+                        "__moth_fixed_collection({items}, {capacity_literal})"
                     ))
                 } else {
                     Ok(items)
@@ -319,7 +300,9 @@ impl<'hir> JsEmitter<'hir> {
     /// WHY: choice carriers are object literals with a `tag` property, so equality
     /// must compare tags rather than using reference equality.
     fn is_choice_type_id(&self, type_id: TypeId) -> bool {
-        self.type_environment.variants_for(type_id).is_some()
+        self.type_environment
+            .custom_type_for(type_id)
+            .is_some_and(|definition| definition.has_variants())
     }
 
     // ----------------------------
@@ -571,7 +554,6 @@ impl<'hir> JsEmitter<'hir> {
 
         loop {
             rendered.push_str(match operator {
-                HirUnaryOp::Neg => "(-",
                 HirUnaryOp::Not => "(!",
             });
             closing_parentheses += 1;
@@ -647,7 +629,6 @@ pub(crate) fn escape_js_string(value: &str) -> String {
             '\n' => escaped.push_str("\\n"),
             '\r' => escaped.push_str("\\r"),
             '\t' => escaped.push_str("\\t"),
-            '\0' => escaped.push_str("\\0"),
             control if control.is_control() => {
                 escaped.push_str(&format!("\\u{:04X}", control as u32));
             }
@@ -734,21 +715,10 @@ pub(super) fn js_cast_expression_for_policy(
 }
 
 fn escape_js_char(value: char) -> String {
-    let mut escaped = String::from("\"");
-
-    match value {
-        '\\' => escaped.push_str("\\\\"),
-        '"' => escaped.push_str("\\\""),
-        '\n' => escaped.push_str("\\n"),
-        '\r' => escaped.push_str("\\r"),
-        '\t' => escaped.push_str("\\t"),
-        '\0' => escaped.push_str("\\0"),
-        control if control.is_control() => {
-            escaped.push_str(&format!("\\u{:04X}", control as u32));
-        }
-        normal => escaped.push(normal),
+    if value == '\0' {
+        // The closing quote immediately follows the NUL escape in a Char literal.
+        return "\"\\0\"".to_owned();
     }
 
-    escaped.push('"');
-    escaped
+    escape_js_string(value.encode_utf8(&mut [0; 4]))
 }

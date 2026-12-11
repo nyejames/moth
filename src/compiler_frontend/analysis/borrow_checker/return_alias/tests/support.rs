@@ -3548,6 +3548,88 @@ retarget |stale ~Holder, executed ~Holder, value I32| -> !:
             assert!(requires(cell(1)), "the call wrote the post-retarget actual");
         },
     );
+
+    // A staged nested value must not hide retained input from a terminating call.
+    for (ty, initial, saved, inner, token, retaining) in [
+        ("{I32}", "{1}", ".length()", "incoming", "0", true),
+        ("{I32}", "{1}", ".length()", "incoming", "token()", true),
+        (
+            "{I32}",
+            "{1}",
+            ".length()",
+            "copy incoming",
+            "token()",
+            false,
+        ),
+        ("I32", "1", "", "incoming", "0", true),
+        ("I32", "1", "", "incoming", "token()", true),
+        ("I32", "1", "", "copy incoming", "token()", false),
+    ] {
+        let source = format!(
+            r#"
+Inner = |items {ty}|
+Outer = |inner Inner, token I32|
+Saved = |payload Outer|
+token || -> I32:
+    return 0
+;
+save_forever |saved ~Saved, incoming ~{ty}| -> !:
+    ~saved.payload = Outer(Inner({inner}), {token})
+    loop true:
+        io.line([:[saved.payload.inner.items{saved}]])
+    ;
+;
+outer || -> !:
+    saved ~= Saved(Outer(Inner({initial}), 0))
+    incoming ~= {initial}
+    save_forever(~saved, ~incoming)
+;
+"#
+        );
+        let fixture = ResultFixture::new(&source);
+        fixture.with_results(|function, checker| {
+            let callee = function("save_forever");
+            let summary = facts(checker, callee);
+            assert_eq!(summary.success, Lane::Bottom);
+            assert_eq!(summary.error, Lane::Bottom);
+            assert_eq!(
+                summary.may_retain,
+                if retaining { &[1][..] } else { &[][..] },
+                "{ty}, {inner}, {token}",
+            );
+            let outer = named_function(checker, "outer");
+            let argument = checker
+                .collect_reachable_blocks(outer)
+                .unwrap()
+                .into_iter()
+                .find_map(|id| {
+                    let block = checker.block_by_id_or_error(id, outer.id).unwrap();
+                    match block.terminator {
+                        HirTerminator::NeverCall {
+                            target: CallTarget::Local(target),
+                            args,
+                            ..
+                        } if target == callee => Some(checker.module.expressions.values(args)[1]),
+                        _ => None,
+                    }
+                })
+                .expect("the caller dispatches without returning");
+            let report = fixture.checker().run_cold().unwrap();
+            assert_eq!(
+                report
+                    .analysis
+                    .value_fact(argument)
+                    .unwrap()
+                    .optional_transfer,
+                if retaining {
+                    OptionalTransferStatus::Borrow
+                } else {
+                    OptionalTransferStatus::Transfer
+                },
+                "{ty}, {inner}, {token}",
+            );
+        });
+    }
 }
 
 #[test]

@@ -1,13 +1,15 @@
 A function with an explicit typed error path marks one return slot with `!`.
 
 [codeblock, $code "moth":
-    parse_number |text String| -> I32, Error!:
-        if text is "":
+    parse_number {
+        text String -> I32, Error!
+    :
+        if text is "" {
             return! Error("Missing number", 200)
-        ;
+        }
 
         return 42
-    ;
+    }
 ]
 
 ### Signature contract
@@ -24,7 +26,9 @@ error type can be used when the function contract requires it.
 
 ### Returning an error
 
-`return! expression` leaves through the current function's error channel.
+`return! expression` leaves through the innermost callable invocation's error
+channel. Inside a closure it returns from that closure, not its forming
+function. Ordinary lexical scopes do not change the destination.
 
 - The current function must declare an error slot.
 - Exactly one error value is required.
@@ -37,11 +41,13 @@ error type can be used when the function contract requires it.
 A function may declare only an error slot:
 
 [codeblock, $code "moth":
-    validate |ready Bool| -> Error!:
-        if not ready:
+    validate {
+        ready Bool -> Error!
+    :
+        if not ready {
             return! Error("not ready")
-        ;
-    ;
+        }
+    }
 ]
 
 - The arrow is required: `-> Error!`.
@@ -51,20 +57,20 @@ A function may declare only an error slot:
   enclosing error-only function's error channel and terminates that path.
 
 [codeblock, $code "moth":
-    Failure = |
+    Failure = (
         message String,
-    |
+    )
 
-    fail |message String| -> Failure!:
+    fail {
+        message String -> Failure!
+    :
         return! Failure(message)
-    ;
+    }
 ]
 
 ### Implicit failure at function boundaries
 
-Checked numeric work produces implicit built-in failure. It neither wraps nor
-implicitly panics. The enclosing handler or function contract delivers that
-failure under the accepted rules:
+Checked arithmetic can fail without an explicit error return. The function signature determines where that failure goes.
 
 - A private function with no error slot infers and propagates it within the same module.
 - A built-in `Error!` slot materialises the corresponding `Error` when failure escapes local handling.
@@ -76,21 +82,22 @@ also covers receiver methods, generics and re-exports. A transparent alias of
 `Error` keeps its built-in identity; an unrelated wrapper does not. User-defined
 failure-conversion traits, error-conversion hooks and generic adapter searches
 are outside Moth's design scope, so mapping into a custom error stays explicit.
-Current compiler support remains documented by @../progress (Progress).
 
 Map implicit failure into a custom error with `catch` and `return!`:
 
 [codeblock, $code "moth":
-    GeometryError ::
+    GeometryError = (:
         InvalidDimensions,
-    ;
+    )
 
-    area |width I32, height I32| -> I32, GeometryError!:
-        result = width * height catch:
+    area {
+        width I32, height I32 -> I32, GeometryError!
+    :
+        result = width * height catch {
             return! GeometryError::InvalidDimensions
-        ;
+        }
         return result
-    ;
+    }
 ]
 
 Returning a custom error on one path does not discharge another escaping

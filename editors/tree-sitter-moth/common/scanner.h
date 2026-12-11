@@ -1,0 +1,800 @@
+#include "tree_sitter/parser.h"
+#include <string.h>
+
+#define JOIN_(a, b) a##b
+#define JOIN(a, b) JOIN_(a, b)
+#define SCANNER(suffix) JOIN(SCANNER_PREFIX, _external_scanner_##suffix)
+
+// Keep each root's external order in sync with lexical.js and the Moth
+// grammar. MON stops at PAYLOAD_OPEN, MTF at SOURCE_VARIANT_UNICODE_START.
+enum {
+    FIELD_SEPARATOR, MAP_SEPARATOR, CHAR_ESCAPE_QUOTE, PAYLOAD_OPEN,
+    BLOCK_OPEN, STATEMENT_BREAK,
+    SUM_OPERATOR, PRODUCT_OPERATOR, ORDER_OPERATOR, POWER_OPERATOR,
+    NEGATE, EXCLUSIVE, SITE_ROOT_URL, SELECTION_GAP, CAPTURE_OPEN, INLINE_GAP, PATH_MEMBER_DOT,
+    DIRECTIVE_OPERAND_START, DIRECTIVE_TARGET_START, DIRECTIVE_UNICODE_TARGET_START, BARE_SLOT_ASSIGN,
+    SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START,
+    CONST_TYPE_MARKER, MUTABLE_TYPE_MARKER, CONST_BINDING, MUTABLE_BINDING, BINDING_TYPE_GAP,
+    TYPE_COMMA, RETURN_ARROW, TRAIT_RECEIVER_OPEN,
+    ASSIGNMENT_OPERATOR, COMPARISON_BREAK, SUM_BREAK, CONTINUED_SUM_OPERATOR,
+    INLINE_BRANCH_GAP, MATCH_IS, ARM_COLON,
+    CASE_PATTERN_START, REQUIRED_ARM_COLON,
+    ANNOTATION_GAP, ANNOTATION_BREAK, ANNOTATION_STOP, CONFIGURATION_BREAK, ANNOTATION_OPERAND_END,
+    DEPENDENCY_START, DEPENDENCY_AS, DEPENDENCY_COMMA, DEPENDENCY_NAMESPACE_END,
+    DEPENDENCY_CONTINUATION_COMMA,
+    INVALID_DEPENDENCY_NAME, DEPENDENCY_RESERVED_PREFIX,
+};
+
+// Unicode White_Space is also Rust char::is_whitespace; it excludes U+FEFF.
+static bool is_whitespace(int32_t ch) {
+    return (ch >= '\t' && ch <= '\r') || ch == ' ' || ch == 0x85 ||
+           ch == 0xa0 || ch == 0x1680 || (ch >= 0x2000 && ch <= 0x200a) ||
+           ch == 0x2028 || ch == 0x2029 || ch == 0x202f || ch == 0x205f ||
+           ch == 0x3000;
+}
+
+static bool finish_token(TSLexer *lexer, int symbol) {
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    lexer->result_symbol = symbol;
+    return true;
+}
+
+// The full following whitespace scalar participates in incremental relexing,
+// but never in the returned operator span.
+static bool finish_spaced_operator(TSLexer *lexer, int symbol) {
+    lexer->mark_end(lexer);
+    if (!is_whitespace(lexer->lookahead)) return false;
+    lexer->advance(lexer, false);
+    lexer->result_symbol = symbol;
+    return true;
+}
+
+#ifdef SCAN_MOTH_EXPRESSIONS
+static bool is_line_ending(int32_t ch) {
+    return ch == '\r' || ch == '\n';
+}
+
+static void advance_horizontal_whitespace(TSLexer *lexer) {
+    while (is_whitespace(lexer->lookahead) && !is_line_ending(lexer->lookahead)) {
+        lexer->advance(lexer, false);
+    }
+}
+
+static bool possible_label_char(int32_t ch) {
+    return ch == '_' || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+           (ch >= '0' && ch <= '9') || (ch >= 0x80 && !is_whitespace(ch));
+}
+
+static bool possible_label_start(int32_t ch) {
+    return possible_label_char(ch) && !(ch >= '0' && ch <= '9');
+}
+
+enum SourceWordClass {
+    SOURCE_SYMBOL, SOURCE_RESERVED, SOURCE_RESERVED_PREFIX, SOURCE_AS, SOURCE_CONFIG_TYPE,
+};
+
+static enum SourceWordClass scan_source_word(TSLexer *lexer) {
+    static const char *const input_types[] = {
+        "Bool", "Char", "F16", "F32", "F64", "I8", "I16", "I32", "I64",
+        "String", "U8", "U16", "U32", "U64",
+    };
+    static const char *const words[] = {
+        "Byte", "False", "None", "This", "True", "_", "and", "assert", "break", "by",
+        "case", "cast", "catch", "continue", "copy", "else", "false",
+        "if", "into", "is", "loop", "must", "none", "not", "of", "or",
+        "return", "then", "this", "to", "true", "type",
+    };
+    char word[sizeof("continue")];
+    size_t length = 0;
+    while (lexer->lookahead < 0x80 && possible_label_char(lexer->lookahead)) {
+        const int32_t ch = lexer->lookahead;
+        lexer->advance(lexer, false);
+        if (length == sizeof(word) - 1) return SOURCE_SYMBOL;
+        word[length++] = (char)ch;
+    }
+    word[length] = '\0';
+    const bool non_ascii_tail = lexer->lookahead >= 0x80 && possible_label_char(lexer->lookahead);
+    if (non_ascii_tail) lexer->advance(lexer, false);
+    // `as` also separates an alias from its provider or selection.
+    if (strcmp(word, "as") == 0) return non_ascii_tail ? SOURCE_RESERVED_PREFIX : SOURCE_AS;
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        if (strcmp(word, words[i]) == 0) return non_ascii_tail ? SOURCE_RESERVED_PREFIX : SOURCE_RESERVED;
+    }
+    for (size_t i = 0; i < sizeof(input_types) / sizeof(input_types[0]); i++) {
+        if (strcmp(word, input_types[i]) == 0) return non_ascii_tail ? SOURCE_RESERVED_PREFIX : SOURCE_CONFIG_TYPE;
+    }
+    return SOURCE_SYMBOL;
+}
+
+#ifdef SCAN_MOTH_BINDINGS
+static bool source_word_is_symbol(enum SourceWordClass word) {
+    return word == SOURCE_SYMBOL || word == SOURCE_RESERVED_PREFIX;
+}
+
+static bool advance_source_name(TSLexer *lexer) {
+    if (!possible_label_start(lexer->lookahead) || !source_word_is_symbol(scan_source_word(lexer))) return false;
+    // The classifier only needs to look through a possibly reserved prefix.
+    while (possible_label_char(lexer->lookahead)) lexer->advance(lexer, false);
+    return true;
+}
+
+static bool match_word(TSLexer *lexer, const char *word) {
+    while (*word && lexer->lookahead == *word) {
+        lexer->advance(lexer, false);
+        word++;
+    }
+    return !*word && !possible_label_char(lexer->lookahead);
+}
+
+static bool starts_branch_header(TSLexer *lexer) {
+    const int32_t ch = lexer->lookahead;
+    return (ch == 'c' && match_word(lexer, "case")) || (ch == 'e' && match_word(lexer, "else"));
+}
+
+static void advance_line_comment(TSLexer *lexer) {
+    do {
+        lexer->advance(lexer, false);
+    } while (!lexer->eof(lexer) && !is_line_ending(lexer->lookahead));
+}
+
+static bool follows_line_initial_sum(TSLexer *lexer) {
+    if (!is_whitespace(lexer->lookahead) || is_line_ending(lexer->lookahead)) {
+        // An edit to the last byte can turn this scalar into whitespace.
+        if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+        return false;
+    }
+    advance_horizontal_whitespace(lexer);
+    // Do not consume the statement break for a bare operator or one followed
+    // only by a comment: an unrelated binding or arm may be on the next line.
+    if (lexer->eof(lexer) || is_line_ending(lexer->lookahead)) return false;
+    const bool minus = lexer->lookahead == '-';
+    lexer->advance(lexer, false);
+    if (!minus) return true;
+    const bool comment = lexer->lookahead == '-';
+    if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+    return !comment;
+}
+
+static int line_initial_continuation(TSLexer *lexer, const bool *valid) {
+    // Look through layout without owning it. The normal lexer retains
+    // comment nodes and the returned token spans just the first break.
+    for (;;) {
+        while (is_whitespace(lexer->lookahead)) lexer->advance(lexer, false);
+        if (lexer->lookahead != '-') break;
+        lexer->advance(lexer, false);
+        if (lexer->lookahead != '-') {
+            return valid[SUM_BREAK] && follows_line_initial_sum(lexer) ? SUM_BREAK : STATEMENT_BREAK;
+        }
+        advance_line_comment(lexer);
+    }
+    if (valid[SUM_BREAK] && lexer->lookahead == '+') {
+        lexer->advance(lexer, false);
+        return follows_line_initial_sum(lexer) ? SUM_BREAK : STATEMENT_BREAK;
+    }
+    if (valid[COMPARISON_BREAK] && lexer->lookahead == 'i' && match_word(lexer, "is")) {
+        if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+        return COMPARISON_BREAK;
+    }
+    if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+    return STATEMENT_BREAK;
+}
+#endif
+
+static void advance_line_ending(TSLexer *lexer) {
+    const bool cr = lexer->lookahead == '\r';
+    lexer->advance(lexer, false);
+    if (cr && lexer->lookahead == '\n') lexer->advance(lexer, false);
+}
+
+#ifdef SCAN_MOTH_BINDINGS
+// Only waive the initializer for the immediately adjacent contract shape.
+static bool starts_configuration_target(TSLexer *lexer) {
+    if (lexer->lookahead == '$') return true;
+    if (!advance_source_name(lexer) || !is_whitespace(lexer->lookahead) ||
+        is_line_ending(lexer->lookahead)) return false;
+    advance_horizontal_whitespace(lexer);
+    if (lexer->lookahead != '#') return false;
+    lexer->advance(lexer, false);
+    // A contract is a primitive word and at most one attached optional marker.
+    // The existing type grammar still owns the target's authored CST.
+    if (scan_source_word(lexer) != SOURCE_CONFIG_TYPE) return false;
+    if (lexer->lookahead == '?') lexer->advance(lexer, false);
+    if (lexer->eof(lexer) || is_line_ending(lexer->lookahead)) return true;
+    const bool gap = is_whitespace(lexer->lookahead);
+    advance_horizontal_whitespace(lexer);
+    if (lexer->eof(lexer) || is_line_ending(lexer->lookahead)) return true;
+    if (lexer->lookahead == '-') {
+        lexer->advance(lexer, false);
+        return lexer->lookahead == '-';
+    }
+    if (!gap || lexer->lookahead != '=') return false;
+    lexer->advance(lexer, false);
+    return is_whitespace(lexer->lookahead);
+}
+
+// The gate owns no bytes. Even on failure it must commit before the ordinary
+// lexer can skip to a later comment and make that comment's newline attach.
+static bool follows_annotation_break(TSLexer *lexer, bool configuration) {
+    while (true) {
+        advance_horizontal_whitespace(lexer);
+        if (lexer->eof(lexer) || is_line_ending(lexer->lookahead) || lexer->lookahead == '}') {
+            return false;
+        }
+        if (lexer->lookahead != '-') {
+            return configuration ? starts_configuration_target(lexer) : !starts_branch_header(lexer);
+        }
+        lexer->advance(lexer, false);
+        if (lexer->lookahead != '-') return !configuration;
+        advance_line_comment(lexer);
+        if (lexer->eof(lexer)) return false;
+        advance_line_ending(lexer);
+    }
+}
+
+static bool scan_annotation_break(TSLexer *lexer, const bool *valid) {
+    lexer->mark_end(lexer);
+    advance_line_ending(lexer);
+    const bool configuration = valid[CONFIGURATION_BREAK];
+    const int gate = configuration ? CONFIGURATION_BREAK : ANNOTATION_BREAK;
+    const int symbol = follows_annotation_break(lexer, configuration) ? gate : ANNOTATION_STOP;
+    lexer->result_symbol = symbol;
+    return valid[symbol];
+}
+#endif
+
+static bool scan_statement_break(TSLexer *lexer, const bool *valid, bool recovery) {
+    advance_line_ending(lexer);
+    lexer->mark_end(lexer);
+#ifdef SCAN_MOTH_BINDINGS
+    if (!recovery && (valid[COMPARISON_BREAK] || valid[SUM_BREAK])) {
+        lexer->result_symbol = line_initial_continuation(lexer, valid);
+        return true;
+    }
+#else
+    (void)valid;
+    (void)recovery;
+#endif
+    lexer->result_symbol = STATEMENT_BREAK;
+    return true;
+}
+
+// Recovery only: the ordinary lexer still owns identifier validity.
+static bool next_line_starts_binding(TSLexer *lexer) {
+    advance_line_ending(lexer);
+    advance_horizontal_whitespace(lexer);
+    if (!possible_label_char(lexer->lookahead)) return false;
+    do lexer->advance(lexer, false);
+    while (possible_label_char(lexer->lookahead));
+    if (!is_whitespace(lexer->lookahead) || is_line_ending(lexer->lookahead)) return false;
+    advance_horizontal_whitespace(lexer);
+    if (lexer->lookahead != '=') return false;
+    lexer->advance(lexer, false);
+    if (!is_whitespace(lexer->lookahead)) return false;
+    lexer->advance(lexer, false);
+    return true;
+}
+
+static bool scan_symbolic_operator(TSLexer *lexer, const bool *valid, bool horizontal) {
+    const int32_t ch = lexer->lookahead;
+    int symbol;
+    switch (ch) {
+        case '+': case '-': symbol = SUM_OPERATOR; break;
+        case '*': case '/': case '%': symbol = PRODUCT_OPERATOR; break;
+        case '<': case '>': symbol = ORDER_OPERATOR; break;
+        case '^': symbol = POWER_OPERATOR; break;
+        default: return false;
+    }
+#ifdef SCAN_MOTH_BINDINGS
+    const bool assignment = horizontal && valid[ASSIGNMENT_OPERATOR] && symbol != ORDER_OPERATOR;
+#else
+    const bool assignment = false;
+    (void)horizontal;
+#endif
+    if (!valid[symbol] && !assignment) return false;
+    lexer->advance(lexer, false);
+    if ((ch == '/' && lexer->lookahead == '/') ||
+        (symbol == ORDER_OPERATOR && lexer->lookahead == '=')) {
+        lexer->advance(lexer, false);
+    }
+    if (assignment && lexer->lookahead == '=') {
+        lexer->advance(lexer, false);
+        return finish_spaced_operator(lexer, ASSIGNMENT_OPERATOR);
+    }
+    if (!valid[symbol]) return false;
+    // The missing right operand, not the authored operator, is the error at EOF.
+    if (lexer->eof(lexer)) {
+        lexer->mark_end(lexer);
+        lexer->result_symbol = symbol;
+        return true;
+    }
+    // In statement position, don't adopt the next binding's name as an
+    // operand. Delimited expressions can still use it as part of a map key.
+    if (!valid[STATEMENT_BREAK]) return finish_spaced_operator(lexer, symbol);
+    lexer->mark_end(lexer);
+    if (!is_whitespace(lexer->lookahead)) return false;
+    advance_horizontal_whitespace(lexer);
+    if (is_line_ending(lexer->lookahead) && next_line_starts_binding(lexer)) return false;
+    lexer->result_symbol = symbol;
+    return true;
+}
+
+static bool finish_attached_prefix(TSLexer *lexer, int symbol) {
+    lexer->mark_end(lexer);
+    const int32_t next = lexer->lookahead;
+    if (!next || is_whitespace(next) || next == '-' || next == '=') return false;
+    // Attached numerals belong to the grammar's existing signed tokens.
+    if (symbol == NEGATE && next >= '0' && next <= '9') return false;
+    lexer->advance(lexer, false);
+    lexer->result_symbol = symbol;
+    return true;
+}
+
+#ifdef SCAN_MOTH_BINDINGS
+static bool scan_binding_marker(TSLexer *lexer, const bool *valid) {
+    const bool constant = lexer->lookahead == '#';
+    const int type = constant ? CONST_TYPE_MARKER : MUTABLE_TYPE_MARKER;
+    const int assignment = constant ? CONST_BINDING : MUTABLE_BINDING;
+    lexer->advance(lexer, false);
+    if (valid[assignment] && lexer->lookahead == '=') {
+        lexer->advance(lexer, false);
+        return finish_spaced_operator(lexer, assignment);
+    }
+    return valid[type] && finish_attached_prefix(lexer, type);
+}
+
+static bool scan_binding_type_gap(TSLexer *lexer) {
+    const int32_t ch = lexer->lookahead;
+    if (!(ch == '[' || ch == '_' || (ch >= 'A' && ch <= 'Z') ||
+          (ch >= 'a' && ch <= 'z') || ch >= 0x80)) return false;
+    lexer->mark_end(lexer);
+    lexer->advance(lexer, false);
+    lexer->result_symbol = BINDING_TYPE_GAP;
+    return true;
+}
+
+static bool scan_type_comma(TSLexer *lexer) {
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    // Do not commit a delimiter-free list to another item before an `=`.
+    // On a trailing multi-bind comma this would consume the next statement.
+    advance_horizontal_whitespace(lexer);
+    if (lexer->lookahead == '=') return false;
+    if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+    lexer->result_symbol = TYPE_COMMA;
+    return true;
+}
+#endif
+
+static bool scan_site_root(TSLexer *lexer) {
+    lexer->advance(lexer, false);
+    if (lexer->lookahead != '/') return false;
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    switch (lexer->lookahead) {
+        case 0: break;
+        case ':': case ']': case ')': case '}': case ',': case ';':
+            lexer->advance(lexer, false);
+            break;
+        default:
+            if (!is_whitespace(lexer->lookahead)) return false;
+            lexer->advance(lexer, false);
+    }
+    lexer->result_symbol = SITE_ROOT_URL;
+    return true;
+}
+
+// A zero-width decision leaves the next grammar token's range intact.
+static bool scan_gap(TSLexer *lexer, int symbol) {
+    const int32_t ch = lexer->lookahead;
+    if (!ch) return false;
+    lexer->mark_end(lexer);
+    lexer->advance(lexer, false);
+    if (ch == '-' && lexer->lookahead == '-') return false;
+    lexer->result_symbol = symbol;
+    return true;
+}
+
+#ifdef SCAN_MOTH_BINDINGS
+static bool scan_dependency_separator(TSLexer *lexer, bool provider) {
+    lexer->mark_end(lexer);
+    const enum SourceWordClass word = scan_source_word(lexer);
+    if (word != SOURCE_AS) {
+        lexer->result_symbol = SELECTION_GAP;
+        return provider;
+    }
+    lexer->mark_end(lexer);
+    // Do not claim an unfinished alias: keep the following statement separate.
+    if (!is_whitespace(lexer->lookahead)) return false;
+    advance_horizontal_whitespace(lexer);
+    if (!possible_label_start(lexer->lookahead)) return false;
+    lexer->advance(lexer, false);
+    lexer->result_symbol = DEPENDENCY_AS;
+    return true;
+}
+
+// Retain comments and line breaks for the ordinary parser.
+static bool scan_dependency_layout(TSLexer *lexer, bool *crossed_line) {
+    for (;;) {
+        while (is_whitespace(lexer->lookahead)) {
+            if (crossed_line && is_line_ending(lexer->lookahead)) *crossed_line = true;
+            lexer->advance(lexer, false);
+        }
+        if (lexer->lookahead != '-') return true;
+        lexer->advance(lexer, false);
+        if (lexer->lookahead != '-') return false;
+        advance_line_comment(lexer);
+    }
+}
+
+// Check an ambiguous run of names once, on its first continuing comma.
+// An alias establishes the dependency interpretation and ends this run.
+static bool starts_dependency_continuation(TSLexer *lexer) {
+    for (;;) {
+        if (!possible_label_start(lexer->lookahead)) return false;
+        do lexer->advance(lexer, false);
+        while (possible_label_char(lexer->lookahead));
+        advance_horizontal_whitespace(lexer);
+        if (lexer->lookahead == 'a') {
+            if (!match_word(lexer, "as") || !is_whitespace(lexer->lookahead)) return false;
+            advance_horizontal_whitespace(lexer);
+            return possible_label_start(lexer->lookahead);
+        }
+        if (lexer->lookahead != ',') break;
+        lexer->advance(lexer, false);
+        if (!scan_dependency_layout(lexer, NULL)) return false;
+        // Keep preceding selections if the tail comma is unfinished.
+        if (lexer->eof(lexer) || lexer->lookahead == '@' || lexer->lookahead == '$') return true;
+    }
+    if (lexer->lookahead == '-') {
+        lexer->advance(lexer, false);
+        return lexer->lookahead == '-';
+    }
+    return is_line_ending(lexer->lookahead) || lexer->eof(lexer);
+}
+
+static bool scan_dependency_comma(TSLexer *lexer, const bool *valid) {
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    bool crossed_line = false;
+    if (!scan_dependency_layout(lexer, &crossed_line) || lexer->eof(lexer)) return false;
+    int symbol = DEPENDENCY_COMMA;
+    if (crossed_line && valid[DEPENDENCY_CONTINUATION_COMMA]) {
+        if (!starts_dependency_continuation(lexer)) return false;
+        symbol = DEPENDENCY_CONTINUATION_COMMA;
+    } else if (crossed_line && !possible_label_start(lexer->lookahead)) {
+        return false;
+    }
+    if (!valid[symbol]) return false;
+    if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+    lexer->result_symbol = symbol;
+    return true;
+}
+
+// These keywords close an inline expression or start a return producer.
+// Unlike INLINE_GAP, do not win over expression continuations.
+static bool scan_inline_branch_gap(TSLexer *lexer, const char *keyword) {
+    if (!match_word(lexer, keyword)) return false;
+    if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+    lexer->result_symbol = INLINE_BRANCH_GAP;
+    return true;
+}
+
+// Commit to a match opener, not an ordinary comparison with a missing RHS.
+// The following brace participates in relexing but keeps its own token range.
+static bool scan_match_is(TSLexer *lexer) {
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    advance_horizontal_whitespace(lexer);
+    if (lexer->lookahead != '{') return false;
+    lexer->advance(lexer, false);
+    lexer->result_symbol = MATCH_IS;
+    return true;
+}
+
+// Do not give an empty arm the beginning of the next arm as its body.
+// Comments and line breaks in this lookahead still belong to the parser.
+static bool starts_arm_body(TSLexer *lexer) {
+    for (;;) {
+        while (is_whitespace(lexer->lookahead)) lexer->advance(lexer, false);
+        if (lexer->lookahead != '-') break;
+        lexer->advance(lexer, false);
+        if (lexer->lookahead != '-') return true;
+        advance_line_comment(lexer);
+    }
+    return !lexer->eof(lexer) && lexer->lookahead != '}' && !starts_branch_header(lexer);
+}
+
+static bool scan_arm_colon(TSLexer *lexer, bool required) {
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    if (lexer->lookahead == ':') return false;
+    const bool complete = !required || starts_arm_body(lexer);
+    if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+    if (!complete) return false;
+    lexer->result_symbol = required ? REQUIRED_ARM_COLON : ARM_COLON;
+    return true;
+}
+#endif
+
+static bool scan_symbol_start(TSLexer *lexer, const bool *valid, int symbol, int unicode_symbol) {
+    lexer->mark_end(lexer);
+    switch (scan_source_word(lexer)) {
+        case SOURCE_SYMBOL:
+            lexer->result_symbol = symbol;
+            return valid[symbol];
+        case SOURCE_RESERVED_PREFIX:
+            // The grammar validates the non-ASCII continuation scalar.
+            lexer->result_symbol = unicode_symbol;
+            return valid[unicode_symbol];
+        default:
+            return false;
+    }
+}
+
+#ifdef SCAN_MOTH_BINDINGS
+// Recovery must not take the broken requirement's closing pipe for the
+// opener of a new requirement. Only the pipe itself belongs to this token.
+static bool scan_trait_receiver_open(TSLexer *lexer) {
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    for (;;) {
+        while (is_whitespace(lexer->lookahead)) lexer->advance(lexer, false);
+        if (lexer->lookahead != '-') break;
+        lexer->advance(lexer, false);
+        if (lexer->lookahead != '-') return false;
+        while (lexer->lookahead && !is_line_ending(lexer->lookahead)) {
+            lexer->advance(lexer, false);
+        }
+    }
+    if (lexer->lookahead == '~') lexer->advance(lexer, false);
+    for (const char *receiver = "This"; *receiver; receiver++) {
+        if (lexer->lookahead != *receiver) return false;
+        lexer->advance(lexer, false);
+    }
+    if (possible_label_char(lexer->lookahead)) return false;
+    if (lexer->lookahead) lexer->advance(lexer, false);
+    lexer->result_symbol = TRAIT_RECEIVER_OPEN;
+    return true;
+}
+#endif
+
+static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizontal,
+                                 bool gap, bool selection_gap) {
+    const int32_t ch = lexer->lookahead;
+#ifdef SCAN_MOTH_BINDINGS
+    // After the break token, the operator may be at column zero.
+    if (valid[CONTINUED_SUM_OPERATOR] && (ch == '+' || ch == '-')) {
+        lexer->advance(lexer, false);
+        return !is_line_ending(lexer->lookahead) && finish_spaced_operator(lexer, CONTINUED_SUM_OPERATOR);
+    }
+#endif
+    if (gap && (valid[DIRECTIVE_TARGET_START] || valid[DIRECTIVE_UNICODE_TARGET_START])
+        && possible_label_char(ch)) {
+        return scan_symbol_start(lexer, valid, DIRECTIVE_TARGET_START, DIRECTIVE_UNICODE_TARGET_START);
+    }
+#ifdef SCAN_MOTH_BINDINGS
+    if (valid[INVALID_DEPENDENCY_NAME] && possible_label_start(ch)) {
+        lexer->mark_end(lexer);
+        const enum SourceWordClass word = scan_source_word(lexer);
+        if (word == SOURCE_SYMBOL) return false;
+        // The generated identifier lexer, not this approximate probe, owns
+        // whether the non-ASCII scalar belongs to a longer identifier.
+        if (word == SOURCE_RESERVED_PREFIX) {
+            lexer->result_symbol = DEPENDENCY_RESERVED_PREFIX;
+            return valid[DEPENDENCY_RESERVED_PREFIX];
+        }
+        lexer->mark_end(lexer);
+        if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+        lexer->result_symbol = INVALID_DEPENDENCY_NAME;
+        return true;
+    }
+#endif
+    if (ch == '.' && gap && valid[PATH_MEMBER_DOT]) return finish_token(lexer, PATH_MEMBER_DOT);
+    if (horizontal) {
+        if (ch == '{' && valid[BLOCK_OPEN]) return finish_token(lexer, BLOCK_OPEN);
+        if (ch == '|' && valid[CAPTURE_OPEN]) return finish_token(lexer, CAPTURE_OPEN);
+        if (!gap && (valid[SOURCE_VARIANT_START] || valid[SOURCE_VARIANT_UNICODE_START]) &&
+            possible_label_char(ch)) {
+            return scan_symbol_start(lexer, valid, SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START);
+        }
+#ifdef SCAN_MOTH_BINDINGS
+        if (gap && ch == '$' && valid[ANNOTATION_GAP]) return scan_gap(lexer, ANNOTATION_GAP);
+        if (ch == '|' && valid[TRAIT_RECEIVER_OPEN]) return scan_trait_receiver_open(lexer);
+        if (ch == ',' && valid[TYPE_COMMA]) return scan_type_comma(lexer);
+        if (ch == '-' && valid[RETURN_ARROW]) {
+            lexer->advance(lexer, false);
+            return lexer->lookahead == '>' && finish_token(lexer, RETURN_ARROW);
+        }
+        if (ch == ':' && (valid[ARM_COLON] || valid[REQUIRED_ARM_COLON])) {
+            return scan_arm_colon(lexer, valid[REQUIRED_ARM_COLON]);
+        }
+        // A contextual prefix such as `casework` is not an arm marker.
+        if (valid[CASE_PATTERN_START] && (gap || !possible_label_char(ch))) {
+            return scan_gap(lexer, CASE_PATTERN_START);
+        }
+#endif
+        const bool selection = gap && selection_gap && valid[SELECTION_GAP] && possible_label_start(ch);
+#ifdef SCAN_MOTH_BINDINGS
+        if (ch == ',' && (valid[DEPENDENCY_COMMA] || valid[DEPENDENCY_CONTINUATION_COMMA])) {
+            return scan_dependency_comma(lexer, valid);
+        }
+        // A closing quote ends a clause path immediately. The shared path
+        // lexer already consumes attached name characters in bare components.
+        const bool dependency_provider = valid[DEPENDENCY_AS] && valid[SELECTION_GAP];
+        if (valid[DEPENDENCY_AS] && ((dependency_provider && possible_label_start(ch)) || (gap && ch == 'a'))) {
+            return scan_dependency_separator(lexer, dependency_provider);
+        }
+#endif
+        if (selection || valid[INLINE_GAP]) return scan_gap(lexer, selection ? SELECTION_GAP : INLINE_GAP);
+#ifdef SCAN_MOTH_BINDINGS
+        if (ch == 'i' && (valid[INLINE_BRANCH_GAP] || valid[MATCH_IS])) {
+            lexer->mark_end(lexer);
+            lexer->advance(lexer, false);
+            if (valid[MATCH_IS] && lexer->lookahead == 's') return scan_match_is(lexer);
+            return valid[INLINE_BRANCH_GAP] && scan_inline_branch_gap(lexer, "f");
+        }
+        if (valid[INLINE_BRANCH_GAP] && (ch == 't' || ch == 'e')) {
+            lexer->mark_end(lexer);
+            return scan_inline_branch_gap(lexer, ch == 't' ? "then" : "else");
+        }
+#endif
+        // An attached label extends the directive name; an attached `(` cannot start its operand.
+        if (valid[DIRECTIVE_OPERAND_START] && (gap || (ch != '(' && !possible_label_char(ch)))) {
+            switch (ch) {
+                case ':': case ',': case ']': case '}': case ')': case '=': break;
+                default: return scan_gap(lexer, DIRECTIVE_OPERAND_START);
+            }
+        }
+    }
+#ifdef SCAN_MOTH_BINDINGS
+    // At file scope, a leading path is a clause, not a standalone path expression.
+    if (ch == '@' && valid[DEPENDENCY_START]) return scan_gap(lexer, DEPENDENCY_START);
+#endif
+    if (ch == '@' && valid[SITE_ROOT_URL]) return scan_site_root(lexer);
+#ifdef SCAN_MOTH_BINDINGS
+    const bool spaced = gap && horizontal;
+    if (spaced && ((ch == '#' && (valid[CONST_TYPE_MARKER] || valid[CONST_BINDING])) ||
+                   (ch == '~' && (valid[MUTABLE_TYPE_MARKER] || valid[MUTABLE_BINDING])))) {
+        return scan_binding_marker(lexer, valid);
+    }
+    if (spaced && valid[BINDING_TYPE_GAP]) return scan_binding_type_gap(lexer);
+#endif
+    if (ch == '~' && valid[EXCLUSIVE]) {
+        lexer->advance(lexer, false);
+        return finish_attached_prefix(lexer, EXCLUSIVE);
+    }
+    if (ch == '-' && valid[NEGATE] && !(gap && valid[SUM_OPERATOR])) {
+        lexer->advance(lexer, false);
+        return finish_attached_prefix(lexer, NEGATE);
+    }
+    return gap && scan_symbolic_operator(lexer, valid, horizontal);
+}
+#endif
+
+void *SCANNER(create)(void) { return NULL; }
+void SCANNER(destroy)(void *payload) { (void)payload; }
+unsigned SCANNER(serialize)(void *payload, char *buffer) {
+    (void)payload;
+    (void)buffer;
+    return 0;
+}
+void SCANNER(deserialize)(void *payload, const char *buffer, unsigned length) {
+    (void)payload;
+    (void)buffer;
+    (void)length;
+}
+
+bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
+    (void)payload;
+    const bool field = valid_symbols[FIELD_SEPARATOR];
+    const bool map = valid_symbols[MAP_SEPARATOR];
+    const bool quote = valid_symbols[CHAR_ESCAPE_QUOTE];
+    // Keep real line boundaries available for recovery without letting
+    // speculative gap or opening-delimiter tokens hide ordinary punctuation.
+    const bool recovery = field && map && quote;
+#ifdef SCAN_PAYLOAD_OPEN
+    const bool payload_open = valid_symbols[PAYLOAD_OPEN] && !recovery;
+#else
+    const bool payload_open = false;
+#endif
+#ifdef SCAN_MOTH_EXPRESSIONS
+    const bool moth = !recovery;
+    bool selection_gap = true;
+#else
+    const bool moth = false;
+#endif
+    if (!field && !map && !quote && !payload_open && !moth) return false;
+#ifdef SCAN_MOTH_BINDINGS
+    if (moth && valid_symbols[DEPENDENCY_NAMESPACE_END]) {
+        // Do not finish an aliased namespace before stray same-line selections.
+        lexer->mark_end(lexer);
+        advance_horizontal_whitespace(lexer);
+        if (lexer->lookahead == '-') {
+            lexer->advance(lexer, false);
+            if (lexer->lookahead != '-') return false;
+        } else if (!lexer->eof(lexer) && !is_line_ending(lexer->lookahead)) {
+            return false;
+        }
+        if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+        lexer->result_symbol = DEPENDENCY_NAMESPACE_END;
+        return true;
+    }
+#endif
+
+    // Comments are ordinary extras. After a comment the scanner sees its line
+    // ending, which can start a map separator's gap but not a field's gap.
+    bool horizontal = true;
+    bool gap = false;
+    while (is_whitespace(lexer->lookahead)) {
+        if (lexer->lookahead == '\r' || lexer->lookahead == '\n') {
+#ifdef SCAN_MOTH_EXPRESSIONS
+#ifdef SCAN_MOTH_BINDINGS
+            if (moth && valid_symbols[ANNOTATION_OPERAND_END]) {
+                // Commit the incomplete operand before recovery can take a
+                // value or branch token from the next physical line.
+                lexer->mark_end(lexer);
+                advance_line_ending(lexer);
+                lexer->result_symbol = ANNOTATION_OPERAND_END;
+                return true;
+            }
+            if (moth && (valid_symbols[ANNOTATION_BREAK] || valid_symbols[ANNOTATION_STOP] ||
+                         valid_symbols[CONFIGURATION_BREAK])) {
+                return scan_annotation_break(lexer, valid_symbols);
+            }
+#endif
+            if (valid_symbols[STATEMENT_BREAK]) return scan_statement_break(lexer, valid_symbols, recovery);
+#endif
+            if (!map && !quote && !moth) return false;
+            horizontal = false;
+        }
+#ifdef SCAN_MOTH_EXPRESSIONS
+        selection_gap &= lexer->lookahead == ' ' || lexer->lookahead == '\t';
+#endif
+        gap = true;
+        lexer->advance(lexer, true);
+    }
+
+#ifdef SCAN_MOTH_BINDINGS
+    if (moth && (valid_symbols[ANNOTATION_STOP] || valid_symbols[ANNOTATION_OPERAND_END]) &&
+        (lexer->eof(lexer) || lexer->lookahead == '}')) {
+        lexer->mark_end(lexer);
+        if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+        lexer->result_symbol = valid_symbols[ANNOTATION_OPERAND_END] ? ANNOTATION_OPERAND_END : ANNOTATION_STOP;
+        return true;
+    }
+#endif
+
+    // Do not commit malformed raw Char to the compound escape production.
+    // Mark only the quote; the escape and its closing quote are grammar tokens.
+    if (quote && lexer->lookahead == '\'') {
+        lexer->advance(lexer, false);
+        lexer->mark_end(lexer);
+        if (lexer->lookahead != '\\') return false;
+        lexer->advance(lexer, false);
+        lexer->result_symbol = CHAR_ESCAPE_QUOTE;
+        return true;
+    }
+
+    // Only commit horizontal trivia when a payload actually follows. Skipped
+    // trivia is not part of the opener's range; line endings block this token.
+    if (payload_open && horizontal && lexer->lookahead == '(') {
+        return finish_token(lexer, PAYLOAD_OPEN);
+    }
+#ifdef SCAN_MOTH_EXPRESSIONS
+    // Without a target on its line, `$slot` permits an attached default.
+    if (moth && horizontal && lexer->lookahead == '=' && valid_symbols[BARE_SLOT_ASSIGN]) {
+        return finish_token(lexer, BARE_SLOT_ASSIGN);
+    }
+#endif
+    if (!gap || (!map && !(field && horizontal)) || lexer->lookahead != '=') {
+#ifdef SCAN_MOTH_EXPRESSIONS
+        return moth && scan_moth_expression(lexer, valid_symbols, horizontal, gap, selection_gap);
+#else
+        return false;
+#endif
+    }
+
+    lexer->advance(lexer, false);
+    return finish_spaced_operator(lexer, field && horizontal ? FIELD_SEPARATOR : MAP_SEPARATOR);
+}

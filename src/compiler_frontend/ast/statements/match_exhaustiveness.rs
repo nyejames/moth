@@ -19,6 +19,7 @@ use crate::compiler_frontend::ast::statements::match_patterns::{
 use crate::compiler_frontend::compiler_messages::NonExhaustiveMatchReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::number::NumberValue;
@@ -373,12 +374,12 @@ pub(crate) fn enforce_match_exhaustiveness(
 
     if let MatchExhaustivenessSubject::Known { type_id, .. } = &check.subject {
         let subject_type_id = *type_id;
-        // A subject with a declared variant set follows the choice rule. Generic struct
-        // instances are also `GenericInstance`, so the variant set decides, not the kind.
+        // A subject with a closed variant set follows the choice rule. Field-only custom types
+        // also answer `variants_for`, so the variant set itself decides, not the kind.
         if check
             .type_environment
-            .variants_for(subject_type_id)
-            .is_some()
+            .custom_type_for(subject_type_id)
+            .is_some_and(CustomTypeDefinition::has_variants)
         {
             return enforce_choice_variants(subject_type_id, subject_span, &check);
         }

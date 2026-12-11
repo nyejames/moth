@@ -1,0 +1,172 @@
+A variant selects one representation of a Custom Type. Every value keeps
+the type's common fields and carries the selected variant's payload fields.
+All variants belong to the same nominal type.
+
+[codeblock, $code "moth":
+    WindowEvent = (
+        window_id I32,
+    :
+        Opened,
+        Resized = (
+            width I32,
+            height I32 = 720,
+        ),
+        Closed,
+    )
+
+    opened = WindowEvent::Opened(1)
+    wide = WindowEvent::Resized(1, 1280)
+    tall = WindowEvent::Resized(window_id = 1, height = 1080, width = 1280)
+]
+
+`Opened` has no payload, but it still needs the common `window_id`.
+`Resized` receives `window_id` first, then its width and height.
+`wide` uses the declared height of 720.
+
+### Declaration rules
+
+The colon introduces the one closed variant section. Write a fieldless
+variant as a bare name. Write a payload variant as `Variant = (fields)`,
+with at least one field. The redundant `Variant = ()` form is invalid.
+See @#custom-type-declarations (Custom Type declarations) for the complete
+member grammar and naming rules.
+
+A payload is a field list, not another variant section. To nest alternatives,
+declare an anonymous field in the payload:
+
+[codeblock, $code "moth":
+    Event = (:
+        Changed = (
+            state = (:
+                Ready,
+                Busy,
+            ),
+        ),
+    )
+
+    event = Event::Changed(state = ::Ready)
+]
+
+`state` owns a hidden nominal type. `Changed` remains a variant of
+`Event`, with no type identity of its own. Variants have no independent
+generic parameters or receiver methods.
+
+### Constructor selection
+
+A type without variants uses `Type(...)`. A type with variants always
+selects `Type::Variant`, including when only one variant exists.
+It never accepts `Type(...)`. A type without variants cannot use
+`Type::Variant`.
+
+Constructor parentheses depend on all fields of the selected value:
+
+[table:
+    [th:
+        [: **Selected fields**]
+        [: **Construction**]
+    ]
+    [td:
+        [: No common fields and no payload fields]
+        [: `Type::Variant`]
+    ]
+    [td:
+        [: At least one common or payload field]
+        [: `Type::Variant(...)`]
+    ]
+    [td:
+        [: One or more fields, all defaulted]
+        [: `Type::Variant()` may omit every argument]
+    ]
+]
+
+A genuinely fieldless variant rejects redundant parentheses. A variant with
+fields requires them even when defaults supply every value.
+
+[codeblock, $code "moth":
+    Direction = (:
+        North,
+        South,
+    )
+
+    Status = (
+        retry_count I32 = 0,
+    :
+        Ready,
+        Failed = (message String = "unknown error"),
+    )
+
+    north = Direction::North
+    ready = Status::Ready()
+    failed = Status::Failed()
+]
+
+`Direction::North()` is invalid. So are `Status::Ready` and
+`Status::Failed`, because each selected value has fields.
+
+Common and payload fields use the same argument routing, exact types and
+defaults. An explicitly supplied `none` stays absent. See
+@#construction-and-fields (Construction and fields).
+
+### Qualifiers and context
+
+Keep `Type::Variant` together. Whitespace, line breaks and comments cannot
+split either side of `::`. Contextual `::Variant` follows the same rule.
+
+When an immediate receiver establishes a variant-bearing type, omit its
+qualifier:
+
+[codeblock, $code "moth":
+    direction Direction = ::North
+    status Status = ::Failed(message = "offline")
+]
+
+The receiver selects the exact nominal type. Matching names in another type
+do not make its variants compatible. A transparent type alias preserves the
+type but cannot serve as a variant qualifier.
+
+Declaration-owned anonymous types with variants use contextual construction,
+such as `state = ::Ready` above. They have no synthetic source qualifier.
+An inline anonymous field never chooses a default variant on its own.
+
+### Reading and changing variants
+
+Read common fields with a dot and inspect payload fields through
+@#payload-patterns (pattern captures). A common-field name does not become a
+payload field just because it appears in a variant's constructor arguments.
+
+Changing the selected variant replaces the whole value with another value
+of the same nominal type. Supply or default the common fields again.
+There is no tag setter or implicit carry-over of old common values.
+See @#mutable-receivers (Mutable receivers).
+
+### Constructing a message from later input
+
+Under the separate @../closures/ (closure contract), a callback can supply
+the remaining values when it is invoked:
+
+[codeblock, $code "moth":
+    at_height {
+        height I32, build {value I32 -> WindowEvent} -> WindowEvent
+    :
+        return build(height)
+    }
+
+    resized = at_height(1080, {value:
+        return WindowEvent::Resized(1, 1280, value)
+    })
+]
+
+The declared callback receiver supplies the parameter type. Each invocation
+constructs an ordinary `WindowEvent`. The call
+`WindowEvent::Resized(1, 1280)` instead uses its height default immediately.
+
+### MON variant data
+
+A MON schema supplies the expected Custom Type, common fields and selected
+payload. An authored qualifier must match that schema. Anonymous schemas use
+contextual `::Variant` without inventing a source name.
+The same total-field rule determines parentheses.
+
+MON remains literal data. Its reader applies prepared defaults and evaluates
+no Moth expressions. A document root remains a field record, with variants
+permitted inside its fields. See @../mon/#mon-format (MON format).

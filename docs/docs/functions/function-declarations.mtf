@@ -1,54 +1,81 @@
 A source function forms a named top-level declaration.
 
 [codeblock, $code "moth":
-    greet |name String|:
+    greet {
+        name String
+    :
         io.line([: Hello, [name]])
-    ;
+    }
 
-    double |value I32| -> I32:
+    double {
+        value I32 -> I32
+    :
         return value * 2
-    ;
+    }
 ]
 
 ### Declaration shape
 
 [codeblock, $code "moth":
-    name |parameters|:
+    name {
+        parameters
+    :
         body
-    ;
+    }
 
-    name |parameters| -> ReturnType:
+    name {
+        parameters -> ReturnType
+    :
         body
-    ;
+    }
 
-    name |parameters| -> !:
+    name {
+        parameters -> !
+    :
         body
-    ;
+    }
 ]
 
 - The function name comes first.
-- Parameters are enclosed by `|...|`.
-- `||` declares a function with no parameters.
+- A brace pair encloses the signature head and implementation body.
+- A colon separates the head from the body, including an empty body.
+- An empty parameter list has no entries before the arrow or colon.
 - `->` introduces the return contract: ordinary success and error slots, or
   the whole Never contract `-> !`.
 - Omit the arrow only when the function has no return slots at all.
 - A function with only an error slot still writes `-> Error!`.
 - `-> !` is mutually exclusive with every success, optional and error slot.
 - `Void` is not written as a return type.
-- `:` opens the body and `;` closes it. An inline body closes on the line containing its `:`. A multiline body closes with `;` alone on its own line.
+- Reaching the end of the body follows the declared result contract.
 - Function names use `regular_snake_case`.
 
 Scope placement follows @../language-overview/#blocks-and-statements (Blocks and statements).
 
+Ordinary functions, const functions, generic functions and receiver methods
+use this braced head/body form. Callback receiving signatures, trait
+requirements and annotated foreign signatures use head-only braces without an
+implementation colon. A contextual closure adds a colon and ordinary body to
+its parameter names. See @../closures/#closures-reference (Closures).
+
+Commas separate parameters and ordinary result slots. Each list permits a
+trailing comma before its outer arrow, colon or closer. Head newlines are
+whitespace and do not replace commas. The opening brace stays on the same
+logical line as the name and modifiers. Canonical named-function layout starts
+the signature on the next line and places the colon on its own line. When
+the head is empty, with no parameters and no return contract, keep the colon
+beside the opening brace as `name {:`.
+Short receiving signatures may stay inline. Nested heads own their delimiters,
+so their arrows and colons cannot end an enclosing head. Calls retain
+parentheses. Pipes name contextual captures in loops, patterns and catch handlers.
+
 Functions with required success values must return or otherwise terminate on
-every reachable path. Terminality is validated before HIR lowering.
+every reachable path.
 
 The absence of an error slot does not make private numeric work infallible.
 Private functions infer and propagate implicit numeric failure within the same
 module without postfix `!` at each internal call. Exported callables without
 an error slot must discharge it. See @#returns-and-multiple-values (Returns
-and multiple values) and @../progress (Progress) for the contract and current
-support.
+and multiple values).
 
 Parameters and return slots use exact declared types. Body-local numeric
 inference never changes a signature or public interface.
@@ -62,25 +89,31 @@ A const function declares that every call is executed by the compiler and
 never receives a runtime body.
 
 [codeblock, $code "moth":
-    double #|value I32| -> I32:
+    double #{
+        value I32 -> I32
+    :
         return value * 2
-    ;
+    }
 
     label #= [: result [double(21)]]
 ]
 
-- The `#` between the name and parameter list marks required compile-time
-  evaluation.
+- The independent `#` before the opening brace marks required compile-time
+  evaluation. Canonical formatting uses `name #{...}`. Whitespace between
+  `#` and `{` is allowed on the same logical line.
 - Every argument must be a compile-time constant.
 - Const functions admit immutable ordinary-value parameters and one or more
   ordinary success slots. Zero success slots, mutable parameters, fallible
-  return channels, Never contracts and recursive dependency cycles are rejected.
-  Const receiver methods and generic const declarations are not yet supported.
+  return channels and Never contracts are rejected. Generic const declarations
+  and recursive executable const bodies are rejected.
+- Eligible named Custom Types can declare immutable const methods. See
+  @../custom-types/#receiver-methods (Receiver methods) for declaration and
+  access rules.
 - A const function with several success slots follows the ordinary
   @#returns-and-multiple-values (multi-return rules). Each call runs once at
   its receiving site and delivers every slot in order.
 - A const body may use statement matches with the ordinary
-  @../branching/pattern-matching (pattern contract). The compiler evaluates
+  @../branching/#pattern-matching (pattern contract). The compiler evaluates
   the scrutinee once and tests arms in order. A guard runs only after its
   pattern matches. Unselected arms never execute, but they are still
   type-checked.
@@ -90,17 +123,43 @@ never receives a runtime body.
   `return`, or through `break` or `continue` when it is inside a loop.
 - A call in an ordinary function is folded during compilation. A call that
   cannot be evaluated is a source error rather than a runtime fallback.
-- Invalid const operations, unresolved runtime arguments and nonterminating
-  dependency cycles report the source call site.
+- Invalid const operations and unresolved runtime arguments report the source
+  call site. Dependency cycles report the source uses and declarations that
+  require one another.
 - A const function with no calls is still type-checked and checked for static
   eligibility, but its parameterised body does not execute.
+
+#### Const dependency cycles
+
+The declared callable types, executable body and parameter defaults have
+separate prerequisites. A call with a supplied argument needs the parameter's
+type and the callable body, but not that slot's default value. Completing a
+default may therefore call back into its own function with the argument
+supplied, provided the required type and value dependencies are acyclic.
+@#parameters-and-defaults (Parameters and defaults) defines this case and the
+paired rejection when the argument is omitted.
+
+Direct and mutual recursion between executable const bodies remain invalid.
+Cycles that require the same unfinished type, constant or default value again
+are also invalid. Merely revisiting an enclosing declaration while completing
+a different independent part does not establish such a cycle. Interpreter
+work or memory limits do not permit these rejected forms.
+
+A recursive-body diagnostic points at the exact call that closes the cycle and
+labels the participating callable declarations or calls. It explains the
+recursive chain and guides the author towards an acyclic helper arrangement
+or an admitted loop. Default and type prerequisite cycles instead identify
+the required values or types, following the diagnostic contract in
+@#parameters-and-defaults (Parameters and defaults).
 
 #### References inside const functions
 
 Const functions use Moth's ordinary reference, mutation and explicit-copy rules, but their access checks differ from runtime code. They execute sequentially and can mutate local state. They cannot access external mutable state, perform IO or execute asynchronous work.
 
 [codeblock, $code "moth":
-    calculate #|| -> I32:
+    calculate #{
+        -> I32
+    :
         value ~= 10
         reader = value
         first ~= value
@@ -109,14 +168,14 @@ Const functions use Moth's ordinary reference, mutation and explicit-copy rules,
         ~first = 20
         ~second = second + 1
         return before + second
-    ;
+    }
 ]
 
 This returns `32`. The two mutable aliases are legal during const execution. The first write invalidates `reader`, but the function never uses it again. Returning or otherwise reading `reader` after that write would diagnose the compilation. A fresh immutable reference acquired from a valid source after the write can observe the new value. A mutable alias still requires a mutation-capable source, so a shared parameter cannot be made mutable by declaring an alias.
 
 The same rule applies to overlapping projections. An independent sibling field can retain a valid immutable reference. Reference identity also survives nested const calls and aggregate storage. No live interpreter reference escapes the evaluation into runtime code.
 
-These checks run only along executed paths. An unused const function or an unselected branch may contain a dynamic access failure until a call reaches it. Static typing and eligibility still apply to the whole authored declaration. Access failures are compiler diagnostics, not recoverable Moth errors. See @../memory (Memory) for the reference rules and @../progress (Progress) for implementation status.
+These checks run only along executed paths. An unused const function or an unselected branch may contain a dynamic access failure until a call reaches it. Static typing and eligibility still apply to the whole authored declaration. Access failures are compiler diagnostics, not recoverable Moth errors. See @../memory (Memory) for the reference rules.
 
 When a const result becomes runtime data, the compiler creates new storage
 for that evaluation and preserves sharing within and across its result
@@ -126,11 +185,7 @@ apply to the result, so a write can conflict with a later read through a
 shared child. Use `copy` to make a result independent without losing
 sharing among the copied value's own children.
 
-Ordinary functions remain runtime functions in all build profiles; a call
-with constant arguments is still a runtime call. Optional whole-function
-folding is not part of required const execution. A future post-semantic
-optimisation may be considered after benchmarking against backend optimisers,
-but it cannot change source acceptance, static selection or constraint proof.
+A call to an ordinary runtime function remains a runtime call, even with constant arguments.
 
 ### Never return contract
 
@@ -138,15 +193,19 @@ A callable that never returns control normally declares one whole return
 contract:
 
 [codeblock, $code "moth":
-    fatal |message String| -> !:
+    fatal {
+        message String -> !
+    :
         assert(false, message)
-    ;
+    }
 
-    serve || -> !:
-        loop true:
+    serve {
+        -> !
+    :
+        loop true {
             io.line("ready")
-        ;
-    ;
+        }
+    }
 ]
 
 The bare `!` sits immediately after `->`. It is not a type, a suffix on a type
@@ -154,20 +213,28 @@ or a reserved keyword. It cannot mix with ordinary return slots:
 
 [codeblock, $code "moth":
     -- Invalid: Never mixed with a success slot
-    bad || -> String, !:
-    ;
+    bad {
+        -> String, !
+    :
+    }
 
     -- Invalid: Never mixed with an error slot
-    bad || -> Error!, !:
-    ;
+    bad {
+        -> Error!, !
+    :
+    }
 
     -- Invalid: Never followed by another slot
-    bad || -> !, String:
-    ;
+    bad {
+        -> !, String
+    :
+    }
 
     -- Invalid: Never combined with `!` error syntax
-    bad || -> !!:
-    ;
+    bad {
+        -> !!
+    :
+    }
 ]
 
 Keep `T!` as the final error slot of an ordinary return contract.
@@ -191,40 +258,39 @@ conservatively finite.
 An unannotated user function whose specialised body always diverges is
 rejected. Write `-> !` when never returning is the intended contract, or
 write the ordinary return type the body is expected to produce later. An
-explicitly typed ordinary function may currently diverge without becoming
-Never to its callers. The compiler-owned entry is exempt.
+explicitly typed ordinary function may diverge without becoming Never to its callers. The entry function is exempt.
 
 Implicit built-in failure that would escape a `-> !` body is a closed-boundary
 diagnostic. Handle it locally. A Never call has no error or optional value to
 propagate.
 
 The contract is exact on every callable surface: functions, receiver methods,
-generics, traits, exports and binding-backed signatures. A body that happens
-to diverge does not match `-> !`, and `-> !` does not satisfy an ordinary
+callbacks, generics, traits, exports and binding-backed signatures. A body that
+happens to diverge does not match `-> !`, and `-> !` does not satisfy an ordinary
 return contract. Changing a public callable between ordinary returns and
 Never is a public semantic change.
 
-See @#calls-and-access (Calls and access) for standalone-only placement,
+See @#calls-and-access (Calls and access) for standalone calls and
 @#returns-and-multiple-values (Returns and multiple values) for the
-distinction from no-value completion, and @../progress (Progress) for current
-proof coverage.
+distinction from a return with no values.
 
 ### Generic functions
 
 Declaration-site generic parameters appear after the function name.
 
 [codeblock, $code "moth":
-    identity type A |value A| -> A:
+    identity type A {
+        value A -> A
+    :
         return value
-    ;
+    }
 ]
 
 Generic inference and bounds are documented by @../generics (Generics).
 
 ### Function values
 
-Source functions are named declarations and cannot currently be used as
-ordinary values. General closures, anonymous function values, generic function
-values and higher-order polymorphism are outside scope. A narrower future
-design for references to named, monomorphic, non-capturing functions remains an
-open design question and has no current syntax or implementation commitment.
+A named function declares its own signature. A closure takes its signature
+from a callback parameter or a declared Custom Type field, including a
+field of an anonymous child. See @../closures/#closures-reference (Closures).
+Moth has no generic function values or higher-order polymorphism.

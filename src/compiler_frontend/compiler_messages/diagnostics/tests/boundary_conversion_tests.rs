@@ -43,7 +43,7 @@ use crate::compiler_frontend::compiler_messages::{
     DiagnosticSeverity, InvalidFallibleHandlingReason, PreparedFailure, SourceSpanCapacityResource,
     TypeMismatchContext,
 };
-use crate::compiler_frontend::datatypes::definitions::StructTypeDefinition;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::display::TypeDisplayShape;
 use crate::compiler_frontend::datatypes::display::TypeDisplayView;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -966,8 +966,10 @@ fn append_infrastructure_preserves_every_ordered_cause() {
     }
 }
 
+/// The foreign fork uses the same path-node indices, but padding puts its component IDs
+/// beyond the batch string table. This isolates string pairing from missing path nodes.
 #[test]
-fn capture_with_required_paths_rejects_foreign_domain_table_behind_rendered_path_payload() {
+fn capture_diagnosed_routes_foreign_domain_table_behind_rendered_path_to_infrastructure() {
     let mut batch_table = StringTable::new();
     batch_table.intern("batch");
     batch_table.intern("second");
@@ -986,17 +988,23 @@ fn capture_with_required_paths_rejects_foreign_domain_table_behind_rendered_path
         .try_intern_portable_path("foreign/import", &mut foreign_strings)
         .expect("foreign path fits");
     let foreign_table = Arc::new(foreign_fork.snapshot_table());
-    let error = PreparedDiagnosticBatch::capture_with_required_paths(
+    let failure = PreparedFailure::capture_diagnosed(
         DiagnosticBag::from(draft),
         batch_table,
         None,
-        || Some(foreign_table),
-    )
-    .expect_err("a foreign table behind a rendered path must be rejected");
+        Some(foreign_table),
+    );
+    let PreparedFailure::Infrastructure(errors) = failure else {
+        panic!("a foreign table behind a rendered path must not become a diagnosed batch");
+    };
+    assert!(errors.additional.is_empty(), "expected one pairing failure");
+    let cause = &errors.primary;
+    assert_eq!(cause.kind, InfrastructureFailureKind::Internal);
+    assert_eq!(cause.stage, CompilerStage::DiagnosticReporting);
     assert!(
-        error.message.contains("path node"),
+        cause.message.contains("path node"),
         "pairing should identify the unresolved path node: {}",
-        error.message
+        cause.message
     );
 }
 
@@ -1112,12 +1120,12 @@ fn capture_from_bag_preserves_nominal_type_rendering_without_path_payloads() {
         .try_intern_portable_path("NominalType", &mut string_table)
         .expect("nominal path fits");
     let mut type_environment = TypeEnvironment::new();
-    let (_, nominal_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, nominal_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: nominal_path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let draft = types_borrows_targets::type_mismatch(
         nominal_type,
@@ -1148,9 +1156,9 @@ fn capture_from_bag_preserves_nominal_type_rendering_without_path_payloads() {
     assert_eq!(mismatch.context, TypeMismatchContext::Assignment);
     assert_eq!(
         view.types().shape(mismatch.expected),
-        TypeDisplayShape::Struct {
+        TypeDisplayShape::Custom {
             path: nominal_path,
-            const_record: false
+            has_variants: false
         }
     );
     assert_eq!(
@@ -1209,11 +1217,31 @@ fn preparation_capture_validates_source_identity_without_encoding_or_rebinding()
         .expect("spans from the prepared source validate");
     assert_eq!(draft.primary_span(), Some(primary));
     assert_eq!(draft.label_span(0), Some(related));
-    let error = validate_preparation_draft_spans(&draft, other_source)
-        .expect_err("foreign source span is rejected");
-    assert_eq!(error.kind, InfrastructureFailureKind::Internal);
-    assert_eq!(draft.primary_span(), Some(primary));
-    assert_eq!(draft.label_span(0), Some(related));
+
+    let foreign = exact_span_in_source(other_source, 20, 2, &mut builder);
+    let foreign_primary = token_lexical::unterminated_string_literal(Some(foreign));
+    let foreign_label =
+        token_lexical::unterminated_string_literal(Some(primary)).with_label(Some(foreign), None);
+    for (draft, expected_spans, rejection) in [
+        (
+            foreign_primary,
+            (Some(foreign), None),
+            "a foreign primary span is rejected",
+        ),
+        (
+            foreign_label,
+            (Some(primary), Some(foreign)),
+            "a foreign label on a local primary is rejected",
+        ),
+    ] {
+        let error = validate_preparation_draft_spans(&draft, source).expect_err(rejection);
+        assert_eq!(
+            error.kind,
+            InfrastructureFailureKind::Internal,
+            "{rejection}"
+        );
+        assert_eq!((draft.primary_span(), draft.label_span(0)), expected_spans);
+    }
 }
 
 #[test]

@@ -114,14 +114,10 @@ impl SuccessfulWarningStore {
         identity: StablePackageIdentity,
         source_database: Arc<SourceDatabase>,
     ) {
-        if !self
-            .batches
+        if self
+            .identity_domains
             .iter()
-            .any(|warning| warning.batch.diagnostic_count() != 0)
-            || self
-                .identity_domains
-                .iter()
-                .any(|(retained, _)| *retained == identity)
+            .any(|(retained, _)| *retained == identity)
         {
             return;
         }
@@ -284,8 +280,8 @@ impl BoundaryAccumulator {
         self.successful_warnings
             .commit_boundary(boundary, source_database);
     }
-    /// Retain named source owners referenced by successful warning handles until report freeze.
-    pub(crate) fn retain_successful_warning_identity_domain(
+    /// Retain named source owners until warnings or a later backend diagnostic can be frozen.
+    pub(crate) fn retain_successful_source_identity_domain(
         &mut self,
         identity: &StablePackageIdentity,
         source_database: &Arc<SourceDatabase>,
@@ -298,6 +294,15 @@ impl BoundaryAccumulator {
         self.successful_warnings.batches.clear();
         self.successful_warnings.identity_domains.clear();
         self.successful_warnings.active_source_package = None;
+    }
+
+    /// Backend diagnostics may refer to the same named donor sources as frontend warnings.
+    pub(crate) fn discard_warnings_keep_identity_sources(&mut self) {
+        let identity_sources = std::mem::take(&mut self.successful_warnings.identity_domains);
+        self.discard_successful_warnings();
+        for (identity, sources) in identity_sources {
+            self.append_identity_source(identity, sources);
+        }
     }
 
     /// Freeze committed warnings separately while leaving the mutable identity table available
@@ -349,7 +354,7 @@ impl BoundaryAccumulator {
         }
         for warning in warnings {
             if warning.committed {
-                warning_accumulator.append_prepared_inner(warning.batch, warning.source);
+                warning_accumulator.append_prepared(warning.batch, warning.source);
             }
         }
         for (identity, source_database) in identity_domains {
@@ -385,14 +390,6 @@ impl BoundaryAccumulator {
     }
     /// Append one batch prepared at its owning stage.
     pub(crate) fn append_prepared(
-        &mut self,
-        batch: PreparedDiagnosticBatch,
-        source: Option<(Arc<SourceDatabase>, Option<StablePackageIdentity>)>,
-    ) {
-        self.append_prepared_inner(batch, source);
-    }
-
-    fn append_prepared_inner(
         &mut self,
         batch: PreparedDiagnosticBatch,
         source: Option<(Arc<SourceDatabase>, Option<StablePackageIdentity>)>,

@@ -15,8 +15,8 @@ This companion to [BC-06: Relational production provenance](./production-borrow-
 | Slice 1 | The verified cap-free release build is `a08f2d820e3ed`. Its parent `0e95895fd5` is the user-pushed review base, not the Slice 1 checkpoint. |
 | Toolchain | rustc and cargo 1.99.0, Apple M1 Pro, Node v24.21.0 for rendered output |
 | Sessions complete | 1 (Sections 1-2: evidence and witnesses), 2 (Section 3: fact-lifetime ledger), 3 (Section 4: calls and publication), 4 (Sections 5-7: C4 consumption, design choice and implementation sequence) |
-| Last established result | Slice 2 (B2) is accepted on `014c2fad4`: canonical place and storage (B2a), typed interprocedural summaries and convergence (B2b), authored-order call capture with two-phase whole reservations (B2c), and the crash fix keeping unresolved permission prerequisites under their upper bound. The 3,323 original inputs differ from B1 only by explained diagnostics, the approved W7a acceptance and `runtime_call_disjoint_result_fields`. All B1 and Slice 2 witnesses hold. The release guard matched 18/18 on three consecutive quiet-machine runs, and int64 matches B1. Generated-relay targets are unmet (deferral proposed); w12/16 ordered probes are owner-deferred. |
-| Next task | C5 integrated const verification passed at unchanged limits. Phase 5 immutable const receiver methods are outside BC-06. Mandatory entry validation covers slot, whole-alias and projected-alias mutable roles. The separate ordinary borrow reports remain open. |
+| Last established result | Slice 2 (B2) is accepted on `014c2fad4`: canonical place and storage (B2a), typed interprocedural summaries and convergence (B2b), authored-order call capture with two-phase whole reservations (B2c), and the crash fix keeping unresolved permission prerequisites under their upper bound. The 3,323 original inputs differ from B1 only by explained diagnostics, the approved W7a acceptance and `runtime_call_disjoint_result_fields`. All B1 and Slice 2 witnesses hold. The release guard matched 18/18 on three consecutive quiet-machine runs, and int64 matches B1. Generated-relay targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. |
+| Next task | C5 integrated const verification passed at unchanged limits. Phase 5 uses the accepted runtime checker. Both performance proposals remain uncommissioned. Mandatory entry validation covers slot, whole-alias and projected-alias mutable roles. The separate ordinary borrow reports remain open. |
 | Latest evidence | C4 shared runtime lowering `ae421e9984` rejects both original `runtime_call_{fresh_box_forward,identity_fields}_rejected` pushes at line 15. Ordinary witness verdicts and output are unchanged; the folded half of P3 now preserves sharing and renders `2`. Project/package/short-service parity and provenance landed in `84ef697ca6`. [Call evaluation order](../../docs/functions/calls-and-access.mtf) documents typed overlap and two-phase whole reservations. |
 | Integrated gate | C5 `just validate` passed 4,173/4,173 integration cases, and both archived 20,000-iteration const workloads render `660026` at the default 16 MiB limit. |
 
@@ -1205,11 +1205,10 @@ record makes no projection beyond its measured grid.
 
 **B2 acceptance.** The generated-relay targets are **UNMET**:
 `perf_relay_k8` targets about 20 ms and `n_relay_c` about 10 ms
-(`tmp/bc06-closeout-handover.md`, §§2a and 4.1). Present them separately at
-B2 acceptance with this evidence and a proposed deferral. The owner decides
-there. Neither the targets nor the formal release guard change. The
+(`tmp/bc06-closeout-handover.md`, §§2a and 4.1). The proposed deferral
+remains unapproved. The accepted checker passed the formal release guard. The
 [proposed future milestone](./production-borrow-checker.md#proposed-milestone-generated-relay-performance)
-doesn't commission work during B2.
+remains uncommissioned.
 
 ### Ordered allocation-equality limitation
 
@@ -1279,8 +1278,7 @@ narrowing covers none of the archived multi-holder providers.
 **B2 acceptance.** The w12/16 append, projected-append, map-set and
 mixed-final-read probes are **UNMET**. Their reference band is 10–42 ms,
 against S2 runs that pass the 60 s cap (`tmp/bc06-closeout-handover.md`,
-§4.1). Present them at B2 acceptance next to the generated-relay targets,
-with this evidence and the owner's deferral.
+§4.1). The owner deferred this ordered work at B2 acceptance.
 
 **Future work.** The
 [proposed milestone](./production-borrow-checker.md#proposed-milestone-ordered-allocation-equality-outcomes)
@@ -1629,6 +1627,8 @@ See `tmp/bc06-review/define-local-status.md` for the exact build,
 measurements and audit evidence.
 
 ## 1. Evidence inventory
+
+The source witnesses and diagnostic locations below use the Alpha grammar of the measured revisions. The syntax migration preserves their required access, provenance and output behaviour.
 
 Every comparison below names its binary. "Reproduced" means re-run this session.
 
@@ -2237,7 +2237,7 @@ Recorded from the owner's review of revision `0c5e64c9f`:
 
 Implementation returns to the owner if a required positive can't be preserved soundly, a hard analysis limit becomes necessary or an imported value shows a sharing difference the proposed interface can't represent. The performance guard is unchanged.
 
-The [C4 import witness](./const-functions-evaluation-foundation-and-semantics-plan.md#c4-integrate-required-evaluation-and-close-publication) exposed a difference inside a const consumer. The owner approved graph-local allocation definitions in exported folded values and consumer-owned remapping. Independent materialisations remain fresh. This resolves the import stop and allows Slice 1 to resume in parallel. Shared runtime lowering remains gated on both checker slices passing on their implementing revisions.
+The [C4 import witness](./const-functions-evaluation-foundation-and-semantics-plan.md#c4-integrate-required-evaluation-and-close-publication) exposed a difference inside a const consumer. The owner approved graph-local allocation definitions in exported folded values and consumer-owned remapping. Independent materialisations remain fresh. This resolved the import stop and allowed Slice 1 to resume in parallel. Both checker slices subsequently passed their correctness gates before the C4 runtime cutover.
 
 The approved contract decisions at the top of this document already cover `runtime_detached`, `runtime_retained` and the hashmap fixture.
 

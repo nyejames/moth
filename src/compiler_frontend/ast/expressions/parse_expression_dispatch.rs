@@ -17,9 +17,7 @@ use super::parse_expression::{
     create_expression_until, create_expression_with_trailing_newline_policy,
 };
 use super::parse_expression_identifiers::parse_identifier_or_call;
-use super::parse_expression_input::{
-    ExpressionParseInput, ExpressionParseResources, RouteArgumentContext,
-};
+use super::parse_expression_input::{ExpressionParseInput, ExpressionParseResources};
 use super::parse_expression_literals::{
     LiteralParseState, parse_literal_expression, typed_suffix_follows,
 };
@@ -41,8 +39,9 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_types::CastHandling;
 use crate::compiler_frontend::ast::field_access::{
     ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput, grouped_evaluation_expected,
-    parse_postfix_chain_expression, retain_operand_call_propagation,
-    retain_operand_handling_suffix, retain_pending_operand_member_access,
+    parse_postfix_chain_expression, project_explicit_const_record_field,
+    retain_operand_call_propagation, retain_operand_handling_suffix,
+    retain_pending_operand_member_access,
 };
 use crate::compiler_frontend::ast::file_value_resolution::resolve_file_value;
 use crate::compiler_frontend::ast::numeric_construction::{
@@ -125,7 +124,7 @@ pub(super) struct ExpressionDispatchState<'a> {
     pub(super) group_frames: &'a mut Vec<GroupFrame>,
     pub(super) expression_builder: &'a mut AstExpressionBuilder,
     pub(super) const_values: &'a mut ConstValueStore,
-    pub(super) route_argument_context: Option<RouteArgumentContext>,
+    pub(super) template_head_item: bool,
     /// Semantic context for a final-result type mismatch at this expression boundary.
     pub(super) mismatch_context: TypeMismatchContext,
     /// Whether this parse stops before a second operand instead of reporting a missing operator.
@@ -170,6 +169,7 @@ pub(super) fn stream_is_boundary_leading(expression: &[ExpressionRpnItem]) -> bo
 pub(super) struct ExpressionOperandInput {
     pub(super) operand: OwnedExpr,
     pub(super) wrapper_span: Option<SourceSpan>,
+    pub(super) template_head_item: bool,
 }
 
 /// Reports adjacent operands at the second expression without guessing the missing operator.
@@ -362,28 +362,49 @@ fn push_expression_after_suffixes(
     // handling, reject any expression that resolves to a const-record value in a
     // runtime context. Identifier-level parsing already catches bare names; this
     // catches field chains whose final step is itself a const record.
+    validate_const_record_runtime_value(
+        expression_after_option_propagation,
+        expression_after_option_propagation,
+        context,
+        expression_builder,
+        string_table,
+        path_fork,
+        false,
+    )?;
+
+    expression.push(ExpressionRpnItem::Operand(
+        expression_after_option_propagation.id(),
+    ));
+    Ok(())
+}
+
+fn validate_const_record_runtime_value(
+    value: OwnedExpr,
+    authored: OwnedExpr,
+    context: &ScopeContext,
+    expression_builder: &AstExpressionBuilder,
+    string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
+    copied_const_record: bool,
+) -> Result<(), ExpressionParseError> {
     if !context.kind.is_constant_context()
-        && expression_builder
-            .view_owned(expression_after_option_propagation)?
-            .is_const_record_value()
+        && (copied_const_record
+            || expression_builder
+                .view_owned(value)?
+                .is_const_record_value())
     {
         let record_name = const_record_expression_name(
-            expression_builder.view_owned(expression_after_option_propagation)?,
+            expression_builder.view_owned(authored)?,
             string_table,
             path_fork,
         );
         return Err(names_declarations::const_record_used_as_value(
             record_name,
-            expression_builder
-                .view_owned(expression_after_option_propagation)?
-                .span(),
+            expression_builder.view_owned(authored)?.span(),
         )
         .into());
     }
 
-    expression.push(ExpressionRpnItem::Operand(
-        expression_after_option_propagation.id(),
-    ));
     Ok(())
 }
 
@@ -416,6 +437,7 @@ pub(super) fn push_expression_operand(
         ExpressionOperandInput {
             operand,
             wrapper_span,
+            template_head_item: false,
         },
         path_fork,
     )
@@ -452,6 +474,7 @@ pub(super) fn push_expression_operand_with_span(
             operand_input.wrapper_span,
             PostfixChainAccess::shared(),
             allow_boundary_catch,
+            operand_input.template_head_item,
             context,
             type_interner,
             expression_builder,
@@ -510,6 +533,10 @@ fn const_record_expression_name(
 
         ExpressionOperationView::Reference(path) => path_fork
             .component(path)
+            .unwrap_or_else(|| string_table.intern("record")),
+
+        ExpressionOperationView::Copy(place) => path_fork
+            .component(place.metadata().root)
             .unwrap_or_else(|| string_table.intern("record")),
 
         _ => string_table.intern("record"),
@@ -735,7 +762,7 @@ fn dispatch_non_group_expression_token(
                 state.expression,
                 state.allow_boundary_catch,
                 state.allow_expected_result_evidence,
-                state.route_argument_context,
+                state.template_head_item,
                 string_table,
                 path_fork,
             )?;
@@ -811,7 +838,7 @@ fn dispatch_non_group_expression_token(
                 state.expression,
                 state.allow_boundary_catch,
                 state.allow_expected_result_evidence,
-                state.route_argument_context,
+                state.template_head_item,
                 string_table,
                 path_fork,
             )? {
@@ -821,7 +848,6 @@ fn dispatch_non_group_expression_token(
                 path_syntax,
                 token_stream,
                 context,
-                type_interner,
                 expression_builder,
                 const_values,
                 state.value_mode,
@@ -839,6 +865,7 @@ fn dispatch_non_group_expression_token(
                 state.expression,
                 state.allow_boundary_catch,
                 ExpressionOperandInput {
+                    template_head_item: false,
                     operand,
                     wrapper_span: path_span,
                 },
@@ -889,12 +916,48 @@ fn dispatch_non_group_expression_token(
                 string_table,
                 path_fork,
             )? {
-                ParsedCopyPlace::Ready { place, type_id } => {
+                ParsedCopyPlace::Ready {
+                    place,
+                    type_id,
+                    is_const_record,
+                } => {
                     let copy_expression = expression_builder.copy_with_type_id(
                         place,
                         type_id,
                         copy_span,
                         *state.value_mode,
+                    )?;
+
+                    // Const records have no runtime place; materialise the selected folded field
+                    // as this copy's fresh value while retaining its authored span and mode.
+                    let authored_copy = copy_expression;
+                    let copy_expression = match project_explicit_const_record_field(
+                        copy_expression,
+                        context,
+                        path_fork,
+                        expression_builder,
+                        const_values,
+                    )? {
+                        Some(projected) => {
+                            let mut input = expression_builder
+                                .view_owned(projected)?
+                                .to_completed_input(expression_builder)?;
+                            let authored = expression_builder.view_owned(copy_expression)?;
+                            input.span = authored.span();
+                            input.value_mode = authored.value_mode();
+                            expression_builder.commit_replacement(input)?
+                        }
+                        None => copy_expression,
+                    };
+
+                    validate_const_record_runtime_value(
+                        copy_expression,
+                        authored_copy,
+                        context,
+                        expression_builder,
+                        string_table,
+                        path_fork,
+                        is_const_record,
                     )?;
 
                     state
@@ -1243,6 +1306,7 @@ fn dispatch_parenthesized_record(
         state.expression,
         state.allow_boundary_catch,
         ExpressionOperandInput {
+            template_head_item: false,
             operand: record,
             wrapper_span: group_span,
         },
@@ -1305,6 +1369,7 @@ pub(super) fn close_innermost_group(
             state.expression,
             parent_allow_boundary_catch,
             ExpressionOperandInput {
+                template_head_item: false,
                 operand: value,
                 wrapper_span: Some(frame.opening_span),
             },
@@ -1374,6 +1439,7 @@ pub(super) fn close_innermost_group(
         state.expression,
         parent_allow_boundary_catch,
         ExpressionOperandInput {
+            template_head_item: false,
             operand: value,
             wrapper_span: Some(frame.opening_span),
         },
@@ -1560,15 +1626,13 @@ fn newline_continues_expression(
         next_index = next_index.saturating_add(1);
     }
 
-    if match_arm_boundary
-        && token_index_starts_match_arm_header(token_stream, next_index, None).is_some()
-    {
-        return false;
-    }
-
-    token_stream
-        .token_ref_at(next_index)
-        .is_some_and(|token| token.tag().continues_expression())
+    // A token that cannot continue the expression needs no arm scan. For a leading
+    // operator or call that could continue it, a new match arm still takes precedence.
+    token_stream.token_ref_at(next_index).is_some_and(|token| {
+        token.tag().continues_expression()
+            && !(match_arm_boundary
+                && token_index_starts_match_arm_header(token_stream, next_index))
+    })
 }
 
 fn dispatch_newline(

@@ -1,104 +1,38 @@
-`@core/collections` forms the binding-backed Core package that provides runtime functions for compiler-owned collection methods. Authors do not bind `@core/collections` directly. The compiler lowers collection receiver methods to calls against this package.
+Every collection has the same methods, including text. Use them directly on
+the receiver. You don't import `@core/collections`.
 
-`@core/collections` belongs to the Core origin package family with ExternalBinding backing. See @../../#package-origins-and-backing (Package origins and backing) for origin and backing rules.
+### Collection methods
 
-### Binding-backed behaviour
+- `get(index)` returns one element.
+- `~values.set(index, value)` replaces one element and returns no value.
+- `~values.remove(index)` removes and returns one element.
+- `~values.push(value)` appends one element and returns no value.
+- `length()` returns the number of elements as `I32`. For `String` it counts Unicode scalar values.
 
-The package registers six host functions that implement the compiler-owned collection member operations:
+Indices are zero-based `I32` values. An invalid index fails through `Error!`.
+On a fixed collection, `push` fails through `Error!` only when the collection
+is full. On a growable collection, `push` is infallible and rejects `catch`
+and postfix `!`. Allocation exhaustion traps.
 
-[table:
-    [th:
-        [: Host function]
-        [: Compiler-owned member]
-        [: Receiver access]
-    ]
-
-    [td:
-        [: `__moth_collection_get`]
-        [: `get(index)`]
-        [: shared]
-    ]
-
-    [td:
-        [: `__moth_collection_set`]
-        [: `set(index, value)`]
-        [: mutable]
-    ]
-
-    [td:
-        [: `__moth_collection_push_growable`]
-        [: `push(value)` on a growable `{T}`]
-        [: mutable]
-    ]
-
-    [td:
-        [: `__moth_collection_push_fixed`]
-        [: `push(value)` on a fixed `{N T}`]
-        [: mutable]
-    ]
-
-    [td:
-        [: `__moth_collection_remove`]
-        [: `remove(index)`]
-        [: mutable]
-    ]
-
-    [td:
-        [: `__moth_collection_length`]
-        [: `length()`]
-        [: shared]
-    ]
-]
-
-These host functions use inferred ABI types for the collection element and value parameters. The index parameter is `I32`. The length return is `I32`. Both push helpers return no success value. Source-visible failure still travels through the builtin `Error!` channel: fixed push fails this way only when the collection is full, while growable push has no failure path and allocation exhaustion traps rather than entering `Error!`.
-
-The single source spelling `push(value)` resolves once during typed AST construction: the receiver's collection shape selects the growable or fixed host function, and HIR and the backends consume the resolved operations without re-inspecting the receiver type.
-
-### Source-visible surface
-
-Authors interact with collections through language-level syntax and receiver methods, not through direct dependencies on `@core/collections`. The compiler-owned methods include:
-
-- `get(index)` returns the element at `index` or fails with `Error!`
-- `set(index, value)` replaces the element at `index` or fails with `Error!`
-- `push(value)` appends `value` after the last element. One spelling serves both shapes: on a growable `{T}` it is infallible and returns no value; on a fixed `{N T}` it returns no success value and fails with `Error!` only when the collection is full
-- `remove(index)` removes and returns the element at `index` or fails with `Error!`
-- `length()` returns the logical length as `I32`
-
-`get`, `set`, `remove` and fixed-collection `push` take the fallible path. `length` and growable `push` stay infallible. `set`, both push forms and `remove` require mutable receiver access through `~`. Both push forms return no success value, and growable `push` rejects `catch` and postfix `!`.
+Prefix the receiver with `~` for operations that change the collection.
 
 [codeblock, $code "moth":
-    values ~= {1, 2, 3}
+    values ~= [1, 2, 3]
 
     ~values.push(4)
 
-    first = values.get(0) catch:
+    first = values.get(0) catch {
         then 0
-    ;
+    }
 
-    ~values.set(1, 99) catch:
-    ;
+    ~values.set(1, 99) catch {
+    }
 
     count = values.length()
 ]
 
-### No direct dependency
-
-`@core/collections` carries no source-visible dependency surface. Do not write a dependency clause for it. The package exists to back the compiler-owned methods that receiver syntax invokes.
-
-### Unsupported source forms
-
-- Direct dependencies on `@core/collections` are not part of the author surface.
-- Square-bracket indexing is not supported. Use `get` and `set`.
-- Assignment through `get` was removed.
-- Builtin member arguments are positional-only. Named arguments are not supported.
-
-### Backend behaviour
-
-HTML-JS lowers the host functions to JavaScript runtime helpers, including separate growable and fixed push helpers. HTML-Wasm lacks a Wasm lowering for these functions. See @../../../progress (progress matrix) for current target availability.
-
-### Deferred surfaces
-
-Deferred collection surfaces include HTML-Wasm lowering, map operations as direct host functions, collection equality, collection iteration protocol, sortable collections, deque operations and specialised collection variants. See @../../../progress (progress matrix) for current status.
+Pass arguments by position. Read with `values.get(index)` and write with
+`~values.set(index, value)`. Moth has no bracket indexing or assignment through `get`.
 
 ### Related concepts
 

@@ -1,0 +1,9 @@
+RelayParts = |first {I32}, second {I32}|
+
+assemble_parts #|shared Bool| -> RelayParts:
+    first_part {I32} = {1}
+    if shared:
+        return RelayParts(first_part, first_part)
+    ;
+    return RelayParts(first_part, {1})
+;

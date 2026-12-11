@@ -23,8 +23,8 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, FieldDefinition, FunctionParameterDefinition,
-    FunctionTypeDefinition, StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition, FunctionParameterDefinition,
+    FunctionTypeDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
@@ -171,10 +171,6 @@ fn empty_fields() -> Box<[FieldDefinition]> {
     Box::new([])
 }
 
-fn no_variants() -> Box<[ChoiceVariantDefinition]> {
-    Box::new([])
-}
-
 /// Registers a struct in the environment and returns its `NominalTypeId` and `TypeId`.
 fn register_struct(
     env: &mut TypeEnvironment,
@@ -185,12 +181,12 @@ fn register_struct(
     let path = path_fork
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    env.register_nominal_struct(StructTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
         fields: empty_fields(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     })
 }
 
@@ -206,12 +202,12 @@ fn register_generic_struct(
     let path = path_fork
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    env.register_nominal_struct(StructTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
         fields: empty_fields(),
         generic_parameters: Some(param_list_id),
-        const_record: false,
+        variants: Box::new([]),
     })
 }
 
@@ -224,10 +220,16 @@ fn register_choice(
     let path = path_fork
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    env.register_nominal_choice(ChoiceTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
-        variants: no_variants(),
+        fields: Box::new([]),
+        variants: Box::new([CustomVariantDefinition {
+            name: string_table.intern("Ready"),
+            tag: 0,
+            payload: Box::new([]),
+            span: None,
+        }]),
         generic_parameters: None,
     })
 }

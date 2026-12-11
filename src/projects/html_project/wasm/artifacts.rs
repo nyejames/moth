@@ -12,6 +12,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::projects::html_project::CompiledHtmlModuleArtifacts;
 use crate::projects::html_project::compile_input::HtmlModuleCompileInput;
 use crate::projects::html_project::document_config::HtmlDocumentConfig;
 use crate::projects::html_project::document_shell::{
@@ -28,11 +29,9 @@ use crate::projects::html_project::wasm::js_bootstrap::generate_wasm_bootstrap_j
 use crate::projects::html_project::wasm::request::build_wasm_backend_request;
 use crate::timing_scope;
 use std::fmt::Write as _;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 const SHOW_HTML_WASM_PLAN: bool = false;
-const SHOW_HTML_WASM_JS: bool = false;
 const SHOW_HTML_WASM_EXPORTS: bool = false;
 
 #[derive(Debug, Clone)]
@@ -78,17 +77,6 @@ pub(crate) struct HtmlWasmDebugOutputs {
     pub helper_exports_summary: Option<String>,
     /// Artifact paths/sizes summary for golden-style assertions.
     pub artifact_summary: Option<String>,
-    /// Preview of generated JS bootstrap (plus backend export text when available).
-    pub js_bootstrap_preview: Option<String>,
-}
-
-pub(crate) struct CompiledHtmlWasmModule {
-    /// Final artifact list emitted for this module route.
-    pub output_files: Vec<OutputFile>,
-    /// Route HTML path used by homepage/entry-page tracking.
-    pub html_output_path: PathBuf,
-    /// Optional debug text payloads used by internal debug toggles.
-    pub debug: HtmlWasmDebugOutputs,
 }
 
 /// Compiles a single module through the HTML+Wasm builder path.
@@ -100,7 +88,7 @@ pub(crate) fn compile_html_module_wasm(
     string_table: &StringTable,
     route: &CanonicalPageRoute,
     structural_url_renderer: &StructuralUrlRenderer<'_>,
-) -> Result<CompiledHtmlWasmModule, InfrastructureFailure> {
+) -> Result<CompiledHtmlModuleArtifacts, InfrastructureFailure> {
     // Record the full Wasm build duration on every exit path (success or error).
     timing_scope!(
         timing_guard_backend_wasm_total,
@@ -177,19 +165,16 @@ pub(crate) fn compile_html_module_wasm(
             },
         )?
     };
-    let debug_outputs = build_debug_outputs(
-        &build_plan,
-        &artifacts,
-        wasm_result.debug_outputs.plan_text,
-        wasm_result.debug_outputs.exports_text,
-    );
-    emit_debug_outputs_if_enabled(&debug_outputs);
+    if SHOW_HTML_WASM_PLAN || SHOW_HTML_WASM_EXPORTS {
+        let debug_outputs = build_debug_outputs(&build_plan, &artifacts);
+        emit_debug_outputs_if_enabled(&debug_outputs);
+    }
 
     let js_path = output_plan.js_path.expect("Wasm plan always has a js_path");
     let wasm_path = output_plan
         .wasm_path
         .expect("Wasm plan always has a wasm_path");
-    Ok(CompiledHtmlWasmModule {
+    Ok(CompiledHtmlModuleArtifacts {
         output_files: vec![
             OutputFile::new(
                 output_plan.html_path.clone(),
@@ -199,7 +184,6 @@ pub(crate) fn compile_html_module_wasm(
             OutputFile::new(wasm_path, FileKind::Wasm(artifacts.wasm_bytes)),
         ],
         html_output_path: output_plan.html_path,
-        debug: debug_outputs,
     })
 }
 
@@ -284,8 +268,6 @@ fn render_wasm_html_document(
 fn build_debug_outputs(
     plan: &HtmlWasmBuildPlan,
     artifacts: &HtmlWasmArtifacts,
-    wasm_plan_text: Option<String>,
-    wasm_exports_text: Option<String>,
 ) -> HtmlWasmDebugOutputs {
     // Build deterministic debug text so golden-style comparisons stay stable when enabled.
     let mut debug = HtmlWasmDebugOutputs::default();
@@ -302,9 +284,6 @@ fn build_debug_outputs(
         "start_invocation: {}",
         plan.js_start_invocation
     );
-    if let Some(wasm_plan_text) = wasm_plan_text {
-        let _ = writeln!(plan_summary, "{wasm_plan_text}");
-    }
     debug.plan_summary = Some(plan_summary);
 
     let helper = &plan.export_plan.helper_exports;
@@ -327,16 +306,6 @@ fn build_debug_outputs(
         artifacts.wasm_bytes.len()
     ));
 
-    if let Some(wasm_exports_text) = wasm_exports_text {
-        let mut preview = String::new();
-        let _ = writeln!(preview, "{wasm_exports_text}");
-        let lines = artifacts.bootstrap_js.lines().take(40);
-        for line in lines {
-            let _ = writeln!(preview, "{line}");
-        }
-        debug.js_bootstrap_preview = Some(preview);
-    }
-
     debug
 }
 
@@ -350,9 +319,6 @@ fn emit_debug_outputs_if_enabled(debug: &HtmlWasmDebugOutputs) {
         eprintln!("{text}");
     }
     if SHOW_HTML_WASM_EXPORTS && let Some(text) = &debug.artifact_summary {
-        eprintln!("{text}");
-    }
-    if SHOW_HTML_WASM_JS && let Some(text) = &debug.js_bootstrap_preview {
         eprintln!("{text}");
     }
 }

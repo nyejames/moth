@@ -68,8 +68,7 @@ pub(crate) fn collect_type_parameter_ids_from_type(
 
         Some(
             TypeDefinition::Builtin(_)
-            | TypeDefinition::Struct(_)
-            | TypeDefinition::Choice(_)
+            | TypeDefinition::Custom(_)
             | TypeDefinition::Function(_)
             | TypeDefinition::External(_)
             | TypeDefinition::AnonymousConstRecordMarker,
@@ -217,7 +216,7 @@ fn path_is_visible_type(
         .is_some_and(|declaration| {
             matches!(
                 type_environment.get(declaration.type_id),
-                Some(TypeDefinition::Struct(_) | TypeDefinition::Choice(_))
+                Some(TypeDefinition::Custom(_))
             )
         })
 }

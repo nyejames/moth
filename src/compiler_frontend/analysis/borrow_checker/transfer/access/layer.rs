@@ -39,6 +39,7 @@ use crate::compiler_frontend::hir::expressions::{
     HirExpressionKind, HirVariantCarrier, OPTION_SOME_VARIANT_INDEX, ValueKind,
 };
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
+use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId};
 use crate::compiler_frontend::hir::patterns::HirPattern;
 use crate::compiler_frontend::hir::places::HirPlace;
@@ -229,11 +230,6 @@ fn visit_construction_children<T>(
             variant_index,
             fields,
             ..
-        }
-        | HirExpressionKind::RouteConstruct {
-            variant_index,
-            fields,
-            ..
         } => expressions
             .variant_fields(*fields)
             .iter()
@@ -249,30 +245,28 @@ fn visit_construction_children<T>(
 }
 
 /// Follow values carried by the expression, not operands consumed to compute it.
-pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_retained_locals(
+pub(super) fn visit_retained_places(
     expressions: &HirExpressionStore,
     value: HirValueId,
-    visit: &mut impl FnMut(crate::compiler_frontend::hir::ids::LocalId),
-) {
+    visit: &mut impl FnMut(&HirPlace, HirValueId) -> Result<(), BorrowCheckError>,
+) -> Result<(), BorrowCheckError> {
     let expression = expressions.expression(value);
     match &expression.kind {
         HirExpressionKind::Load(place) if expression.value_kind != ValueKind::Const => {
-            visit(place.root);
+            visit(place, value)
         }
         HirExpressionKind::VariantPayloadGet { source, .. }
         | HirExpressionKind::Cast {
             source,
             policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
-        } => {
-            visit_retained_locals(expressions, *source, visit);
-        }
+        } => visit_retained_places(expressions, *source, visit),
         kind if kind.is_aggregate_construction() => {
             visit_construction_children(expressions, kind, |_, child| {
-                visit_retained_locals(expressions, child, visit);
-                None::<()>
-            });
+                visit_retained_places(expressions, child, visit).err()
+            })
+            .map_or(Ok(()), Err)
         }
-        _ => {}
+        _ => Ok(()),
     }
 }
 
@@ -486,14 +480,24 @@ pub(super) fn capture_copy(
     )
 }
 
-fn stored_place(
+pub(super) fn stored_place(
     values: &LayerValueContext<'_, '_>,
     state: &BorrowState,
     place: &HirPlace,
     scalar: bool,
 ) -> CapturedValue {
-    let Some(mut resolved) = resolve_place(values.view, state, values.context.expressions, place)
-    else {
+    let resolved = if place.projections.is_empty()
+        && values.context.diagnostics.local_origin_kind(place.root)
+            == Some(HirLocalOriginKind::CompilerAggregateOperandPin)
+    {
+        values
+            .view
+            .index_of(place.root)
+            .map(|local| state.resolve_stored_operand(local, values.view.local_mutable))
+    } else {
+        resolve_place(values.view, state, values.context.expressions, place)
+    };
+    let Some(mut resolved) = resolved else {
         return CapturedValue::default();
     };
     state.load_place_content(&mut resolved, values.view.local_mutable, scalar);

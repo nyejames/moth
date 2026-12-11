@@ -1,171 +1,51 @@
-### Accepted automatic cleanup, deferred implementation
+### How long a stored reference lasts
 
-Moth proves access safety and lifetime topology before it chooses physical
-cleanup. Most values need no runtime count. Last-use analysis handles ordinary
-aliases, inferred regions handle bounded stored lifetimes and declared regions
-choose one deliberate bulk lifetime.
+A local alias or a value returned by `get()` borrows an existing value until
+its last potential use. A reference stored in a collection, map or Custom
+Type can outlive the operation that inserted it. This is a *retained edge*.
+Keeping the containing value alive can keep its children alive in turn.
 
-When a runtime-dependent number of stored aliases disappears one at a time, the
-compiler may select internal Retained Edge Counting (REC). REC remains a
-compiler choice. It never changes which source programs pass borrow and lifetime
-validation.
+### Clearing a collection
 
-### Temporary aliases versus stored references
-
-A local alias or a `get()` result borrows an existing value for a bounded period.
-Last-use analysis tracks that access, and REC never counts it.
-
-A value stored in a collection, map, struct field or other aggregate can outlive
-the operation that inserted it. That stored reference forms a retained edge.
-The stored value contributes a retained-edge summary. A scalar can contribute
-zero obligations, a direct heap-backed value can contribute one, and an inline
-aggregate that physically stores several references can contribute several.
-
-Nested values can describe several stored references, but the compiler does not
-count every transitively reachable allocation. It resolves the final stored
-references against the actual allocation families. A separately allocated child
-owns its own outgoing references.
-
-Take a collection of `Holder` values, where each `Holder` refers to a `Blob`:
-
-[codeblock, $code "text":
-    collection -> Holder -> Blob
-]
-
-If `Holder` is its own allocation, the collection holds one stored reference to
-`Holder`, and `Holder` holds its own stored reference to `Blob`. Storing a
-`Holder` does not also create a second obligation from the collection to the
-`Blob`. When `Holder` goes away, it releases its own reference to `Blob`.
-
-If the compiler instead packs `Holder` directly into the collection's storage,
-the `Blob` reference now sits in the collection's own storage, so it does count
-as a stored reference from the collection.
-
-Storage operations add or remove the complete set of stored references
-contributed by the stored value. They don't assume that one element means one
-reference, and they never count the same allocation twice just because it is
-reachable through a chain.
-
-### Last use and stored obligations work together
-
-A separately releasable heap value starts with one cleanup obligation: something
-has to release it. Storing it can hand that obligation over rather than creating
-a new one. Scalars, region-owned values and values the compiler never releases
-individually have no such obligation to begin with.
-
-- A separately releasable heap value starts with one cleanup obligation.
-- If storing it is that value's final use, the compiler can turn that existing
-  obligation into the stored one. Nothing extra needs tracking.
-- If one operation stores two direct references to the same allocation, only one
-  of them can reuse the original obligation.
-- Any additional direct reference is a genuinely new obligation.
-
-So storing a value twice in one operation, such as using it as both a map key
-and a map value, does add work even at a final use. Storing it once at a final
-use does not.
-
-The reverse can happen too. Detachment, such as `remove` taking a stored value back out into an owned result, can hand the stored cleanup obligation to that result instead of creating new work.
-
-Replacing one stored reference with another reference to the same value in one operation is a same-family, atomic change with no net extra tracking. The compiler does not briefly drop the value to nothing and then put it back.
-
-This is why last-use analysis still matters when a count is involved. The count
-is not tracking your aliases. It tracks the stored references that are still
-live in a counted family, plus at most one outstanding owned reference, and
-last-use analysis is what keeps that number as small as it can be.
-
-### When a region is enough
-
-Use a region when a whole retention domain can end at one known frontier:
+A map can release many references at once.
 
 [codeblock, $code "moth":
     blob = load_blob()!
 
-    loop names |name|:
+    loop names |name| {
         ~index.set(name, blob)!
-    ;
+    }
 
     use(index)
     ~index.clear()
 ]
 
-`clear()` kills the collection's complete retention domain. If no other live
-alias or retention domain can keep `blob` alive, the call becomes its final
-cleanup frontier. The collection and its backing storage may continue to live.
-Another map, field, local alias or builder lifecycle can keep the same allocation
-family alive, so `clear()` does not promise immediate reclamation on its own.
+`clear()` removes the map's references to `blob`. If nothing else needs
+`blob`, its lifetime can end even though the map remains usable. Another
+map, a field or a live local alias can still keep the same value alive.
 
-### When REC may be selected
+### Removing entries one at a time
 
-Use a count only when stored edges disappear independently and a single region
-would keep too much storage alive:
+Sometimes each reference ends independently.
 
 [codeblock, $code "moth":
-    loop keys_to_remove |key|:
-        ~index.remove(key) catch:
-        ;
-    ;
+    loop keys_to_remove |key| {
+        ~index.remove(key) catch {
+        }
+    }
 ]
 
-Runtime execution decides which entry disappears and which removal leaves the
-last persistent edge. The compiler may use REC to track those persistent
-obligations. A failed removal leaves the original entry and its obligation in
-place.
+The last reference to a value can disappear on any iteration. Moth can
+track these stored references through Retained Edge Counting. Temporary
+aliases such as the result of `get()` add no stored references. A declared
+region keeps all its members until it exits, so its members need no count.
 
-### What REC doesn't count
+### Failed operations preserve storage
 
-REC never counts:
+A failed fixed-capacity `push` or a failed `set`, `remove` or map insertion
+leaves the original references in place. If you use a value again on the
+failure path, the operation can borrow it. On success, `remove` hands the
+stored value back to the caller under the ordinary lifetime rules.
 
-- local aliases
-- parameters
-- temporary projections
-- `get()` results
-- handing cleanup responsibility to another place moves or reclassifies the one obligation that already exists, so it never adds another.
-- declared-region-owned values
-
-The compiler selects REC only after static cleanup, inferred regions, cleanup
-frontiers, field-sensitive splitting, bounded retention and declared regions have
-failed to give a precise enough answer. Every REC family keeps its statically
-proven fallback region and can reclaim the family earlier than that region
-frontier.
-
-### Declared regions as cleanup domains
-
-A declared region chooses one hard lifetime and one bulk cleanup domain. Last-use
-analysis still checks access inside it, but declared-region-owned allocations remain until region
-exit. Declared-region-owned storage carries no REC counter. A declared region is also Moth's only
-source mechanism for direct reference cycles.
-
-### Fallible operations commit effects on success
-
-Builtin collection and map mutations publish retained-edge effects atomically on
-the successful path. A failed fixed-capacity `push`, or a failed `set`, `remove`
-or map insertion, preserves the original storage topology and cleanup
-obligations. Public summaries describe the two exits separately:
-
-```text
-success:
-    apply the retained-edge effect
-
-error:
-    no retention change
-```
-
-A fallible operation only takes over responsibility for cleaning up a value when
-that hand-over is safe on **every** outcome, success and failure alike. If the
-failure path still uses the value, the operation just borrows it instead. There
-is no special protocol for giving a value back after a failure: a failed
-operation stored nothing, so there is nothing to give back, and the caller's
-original arrangement is untouched.
-
-### Source visibility
-
-You never declare, inspect or configure an REC counter.
-
-Only retention-sensitive commits on values the compiler chose to count can change a count: storing into or removing from a counted family, and cleanup points. Reading, passing, borrowing and ordinary calls never change a count. A call that stores or removes changes it only at that operation's planned commit point.
-
-REC is one possible compiler-selected physical strategy for source code that already passed the same borrow and lifetime checks as every other program. Debug or
-garbage-collected representations may erase cleanup operations, while a capable full-control release backend cannot fall back to tracing garbage
-collection.
-
-For the compiler contract, see
-@../../developer-docs/memory-management/retained-edge-counting (Retained Edge Counting).
+See @#lifetimes-and-result-shapes (Lifetimes and result shapes) and
+@#declared-regions (Declared regions).

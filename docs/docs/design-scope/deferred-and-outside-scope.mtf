@@ -1,205 +1,81 @@
-Moth separates future work and exclusions into three categories.
+### What a receiving type supplies
 
-### Deferred, open and outside scope
+A binding, parameter or field can supply a type to the expression that
+fills it. That lets you omit information already visible in the declaration.
+It also sets a limit on what can be inferred.
 
-The progress matrix tracks implementation of accepted design. It intentionally
-omits open design questions and outside-scope features.
+[codeblock, $code "moth":
+    words [String] = [:[""]]   -- one empty text
+    rows [[I32]] = [:[]]       -- one empty row
+]
 
-### Accepted deferred implementation
+In `rows` the body expects a row and the child supplies one. Replacing
+that child with `["[:]"]` would open a body with no contribution or
+structural purpose. A type annotation cannot give it one.
+See @../templates/ (Templates) for wrappers and slots.
 
-The semantic or architectural contract for a deferred feature fits Moth's
-language design. Implementation may be absent, partial or target-limited. A
-deferred feature may appear in the progress matrix and may have a structured
-deferred-feature diagnostic. A roadmap plan owns sequencing, not semantics.
+### Custom Types and identity
 
-- local runtime anonymous records with recursive composition and hidden nominal identity
-- declared regions (`name:` / `into name`)
-- mandatory lifetime-region and escape validation
-- choice payload field access without pattern matching
-- nested choice payload patterns
-- recursive choice types
-- generic external package functions and types
-- package manager, versions and lockfiles
-- broader standard trait taxonomy
-- future compiler-owned `$async:` blocks
-- first-class filesystem path values, directory values and runtime filesystem access
-- source-file reflection and reading `.moth` source as text
-- constructing a file reference from a runtime `String`
-- an extensionless resource escape syntax
-- managed plain Markdown resource links and images
-- resource transforms and content-addressed output names
+A Custom Type has an ordered list of common fields and at most one
+nonempty set of variants. Each variant belongs to the containing type.
+Methods and type parameters belong to that type too. Read a common field
+directly. Capture a payload field after matching its variant.
 
-### Numeric and generic extensions
+A runtime anonymous constructor needs a receiving type at every level,
+even when its fields are constant. A compile-time declaration can establish
+a hidden nominal identity. A value from that declaration can keep its
+identity at runtime. Two declarations with identical fields still have
+distinct identities.
 
-The @../numbers (Numbers), @../casts (Casts) and @../errors (Errors) references
-own exact numeric semantics, bounded numeric-origin inference and recovery.
-Their @../progress (implementation and target coverage) remains separate from
-accepted language design.
+- A named type can carry anonymous children through a function or a
+  collection. Select an anonymous variant explicitly.
+- An exported anonymous constant preserves its identity. It does not
+  expose an unrelated private type or give the hidden type a source name.
+- A standalone hidden type cannot be named as an alias, conformance
+  target or arbitrary type argument. An isolated anonymous value cannot
+  establish an inferred element type for a collection or map.
+- A callback gets its signature from a parameter or a declared field,
+  including a field in an anonymous child or a variant. A nested callback
+  needs its own finite signature.
 
-Later generic and package work owns explicit compiler-defined closed numeric
-capability bounds for every visibility and forwarding an already concrete
-expected type into an immediately nested generic call. These extensions don't
-add body-inferred capability bounds, operator overloading, unrestricted
-result-only inference or conditional generic error signatures. Their
-arithmetic contracts must account for integer real division and decimal scale
-exceptions from @../numbers/#operators (Operators).
+See @../custom-types/#anonymous-custom-types (Anonymous Custom Types)
+and @../closures/ (Closures).
 
-Type-parametric Core bindings and file-backed JS/WAT packages remain later
-package work. @../packages/core/math (Core Math) owns its current F64 API and
-the boundary with future precisions, generic helpers, constant evaluation and
-Wasm lowerings. Wrapping F64 with casts doesn't provide native F32 Math.
+### Constructor syntax and MON data
 
-This handoff adds no broader collection inference or arbitrary compile-time
-source-function execution. Their existing design-scope boundaries still apply.
-Further Wasm conversion, error, decimal and Math capabilities remain separate
-work. The progress matrix and roadmap track their implementation without
-reopening delivered numeric contracts. An optional LSP advisory for a
-proven-infallible safety catch remains future tooling work, not a default
-compiler warning.
+A Moth constructor can evaluate expressions. A MON constructor contains
+literal data. The schema supplies the type, checks variant selection and
+applies defaults where a field is missing. Supplying `none` and omitting
+a field are different operations. An empty record requires a record type.
+Parentheses alone never introduce a general tuple or unit value.
 
-### MON syntax and format boundaries
+See @../mon/#mon-format (MON format).
 
-@../language-overview/#mon-syntax (MON syntax) owns the accepted parenthesised
-notation. @../constants/#const-records (Const records) and
-@../structs/#anonymous-records (Runtime anonymous records) own the distinct
-compile-time and runtime contracts. Nominal construction stays explicit, and
-anonymous type declarations, structural conversion and tuples are not added.
+### Numeric and generic extensions @#numeric-and-generic-extensions
 
-Moth MON source syntax allows ordinary expressions according to the receiving
-Moth context. MON serialised data is self-contained literal data only, and a MON
-reader never evaluates Moth expressions, including foldable ones.
+A generic call uses its arguments and immediate expected result. A numeric
+literal can carry an unresolved numeric choice through a signature such as
+`A -> A`. A later use in the same body can settle that choice. Moth never
+searches trait implementations or reads a callee's body to choose the type.
 
-The standalone Rust `moth-mon` codec is implemented, with the same API and Rust
-types available through the supported `moth::mon` convenience re-export.
-See @../progress (Progress) for current support. Moth-native `$mon`, automatic
-schema extraction, source/runtime operations and the static project builder
-remain deferred separately. Source `{=}` empty maps, Unicode escapes and
-contextual `::Variant` construction also remain undelivered. Rust availability
-does not make the format Moth-native or give every MON-syntax value a
-serialisation guarantee. Engine and application schemas remain separate from
-the format contract.
+A numeric operation keeps its usual result and failure rules in generic
+code. In particular, real division of integers and operations that change
+decimal scale need their own result rules. A cast around a call to an
+`F64` function still performs the computation at `F64` precision.
 
-Accepted late Moth integration covers compiler-owned `$mon` convenience,
-automatic schemas from ordinary Moth types, checked anonymous-record
-generation, explicit source encode/decode operations and the static `.mon`
-asset builder, consuming the standalone `moth-mon` codec, shared
-`moth-lexical` identifier/reservation and numeric policies, and MON syntax
-notation. Literal traversal and escape decoding remain local to MON. Dynamic schema
-construction and loading, public borrowed views, streaming, binary formats,
-graph identity preservation, automatic migrations, custom serialisation
-traits, field-transformation frameworks and byte-canonical output remain
-outside v1 and are added only for a concrete accepted use case.
+An arithmetic `catch` remains legal when the operation is provably safe.
+Its handler must still type-check. A tool can point out that the handler
+is unreachable without making the catch a compiler warning.
 
-### Open design question
+See @../generics/ (Generics), @../numbers/#operators (Operators)
+and @../errors/ (Errors).
 
-An open design question has no final accepted contract. It may or may not enter
-the language. It isn't a promise and must not appear in the progress matrix. A
-roadmap document or discussion doesn't make it accepted design, and the
-compiler needn't provide a "coming later" diagnostic.
+### What a safety check guarantees @#checked-proof-budget-blocks-proposal
 
-Current open questions include:
+Exclusive access prevents conflicting uses. Lifetime checks also require
+every retained reference to remain valid. Both rules hold on every
+platform. Allocation failure, stack exhaustion and failed assertions
+are fatal. Use `catch` for recoverable failures.
 
-- distinct primitive-backed nominal wrapper or newtype syntax
-- narrow references to named, monomorphic, non-capturing functions
-- @#checked-proof-budget-blocks-proposal (checked proof-budget blocks), whose
-  agreed future source-block spelling is `$checked:` but whose proof-tier
-  semantics, placement and soundness evidence remain open
-- `Dec` and `DecN` range domains
-- lossy binary-float/`Dec` conversion helpers and explicit rounded `Dec` scale changes
-- source-level bitwise integer operations
-- speculative `Byte` buffer and text-encoding APIs
-- grouped `if:` handlers, rewind and richer effects
-- explicit numeric wrapping and other wrap-or-trap controls beyond the accepted
-  `$fast_math` contract, including a possible `$no_wrap`
-- native-trap assertion optimisation
-
-`$checked` concerns a separate borrow-proof budget, not a numeric check mode.
-Its proposed `$checked:` spelling and compiler-owned direction do not make
-research obligations, deterministic limits or normal safety laws implemented
-or fully accepted. The safety rules, source meaning and runtime behaviour must
-remain the same inside and outside any eventual scope. The other open questions
-above reserve no syntax.
-
-Transparent aliases remain transparent regardless of whether a distinct
-primitive-backed nominal wrapper enters the language.
-
-### Directive and structural-selection boundaries
-
-Compiler-known general directives are an accepted direction. Arbitrary user
-macros and builder directives that transform AST remain outside scope.
-Constrained builder capabilities may provide schemas, packages, source
-capabilities and output policies, but cannot add directive names or rewrite
-language semantics.
-
-Ordinary `$config` values and static `if` cannot remove declarations or
-dependencies. Future `$feature` may select source structure before graph and
-declaration publication from bootstrap-known feature data and high-level
-selected-builder identity. Known feature names must be distinguished from
-enabled features so typos cannot silently disable code. Predicate, nesting and
-config-declaration grammar belongs to the future plan.
-
-Physical backend, target, OS and architecture queries remain outside scope.
-Builder identity is not physical target identity. Excluded regions will not
-resolve contained directives against the active surface, but still need
-a sound structural boundary. Directive-controlled template lexing must be
-addressed before arbitrary unknown syntax can be skipped.
-
-Future `$layout` constrains representation while preserving nominal identity.
-C order alone is not a complete ABI contract, and SoA is not automatically a
-scalar layout option. `$export` marks one eligible public-facade item. `$test` is a deferred
-root-purpose direction with runner, command and lifecycle details undefined.
-A separate custom-metadata directive remains open design. The named `project`
-record stays closed.
-
-### Outside scope
-
-An outside-scope mechanism conflicts with the intended language model and needs
-an explicit design-philosophy change before implementation. The exhaustive
-excluded-family inventory below records these mechanisms. They don't appear in
-the progress matrix.
-
-The compiler rejects outside-scope forms with ordinary diagnostics.
-
-Target, OS, architecture and backend conditional source is outside scope rather than deferred.
-Builders own platform mapping.
-
-Outside-scope features aren't "not yet implemented." They're intentionally
-excluded because they would make the language broader, more implicit, more
-solver-heavy or harder to reason about.
-
-See @#excluded-language-families (Excluded language families) for the exact
-list.
-
-Allocation and stack exhaustion stay outside `catch`; resource recovery is
-excluded. Growable `push` stays infallible in source and fatal on allocation
-exhaustion. Assertions remain unrecoverable and checked in release. These
-boundaries do not turn checked numeric failure into a panic.
-
-### How to tell the difference
-
-Ask whether Moth already has an accepted contract for the feature. If it does
-and implementation remains absent, partial or target-limited, the feature is
-deferred. If the mechanism conflicts with the language model, it stays
-outside scope. A proposal with neither an accepted contract nor a conflict with
-that model remains an open design question.
-
-### Diagnostic distinction
-
-A deferred-feature diagnostic tells the author that accepted syntax hasn't
-landed yet. An outside-design-scope diagnostic tells the author that the form
-conflicts with the language model and won't be accepted without an explicit
-design change.
-
-Both produce typed user-facing `DiagnosticDraft` values. The distinction matters because the
-remedy differs: a deferred feature needs implementation progress, while an
-outside-scope form needs a different approach or a language philosophy change.
-
-The progress matrix at @../progress (Progress matrix) reports whether a
-deferred surface is implemented today. This page explains whether the surface
-belongs in the language at all.
-
-### Read next on design scope
-
-- @#design-principles (Design principles)
-- @#checked-proof-budget-blocks-proposal (Future proposal: checked proof-budget blocks)
-- @#excluded-language-families (Excluded language families)
+See @#excluded-language-families (Excluded language families) for the
+limits on user-defined behaviour.

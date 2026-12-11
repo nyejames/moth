@@ -18,7 +18,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Join source-owned availability with demand from final, converged function facts.
 pub(crate) fn collect_external_import_candidates(
-    source_logical_paths: &[String],
+    source_package_ids: impl Iterator<Item = ExternalPackageId>,
     function_facts: &HirModuleLinkFacts,
     registry: &ExternalPackageRegistry,
     resolution_table: &ExternalImportResolutionTable,
@@ -26,11 +26,7 @@ pub(crate) fn collect_external_import_candidates(
 ) -> Result<Vec<ModuleExternalImport>, InfrastructureFailure> {
     let mut package_ids =
         collect_external_import_package_ids(function_facts.direct_external_calls(), registry);
-    package_ids.extend(
-        resolution_table
-            .resolved_imports_for_source_files(source_logical_paths)
-            .map(|resolved| resolved.package_id),
-    );
+    package_ids.extend(source_package_ids);
     package_ids.extend(
         builder_runtime_packages
             .iter()

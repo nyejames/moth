@@ -4,7 +4,11 @@ match_result ~= "unset"
 if value is:
     1 => ~match_result = "one"
     -1 if
-        true => ~match_result = "negative"
+        true =>
+        matched = value
+            is -1
+        ~match_result = if matched then "negative" else "comparison lost"
+    < 0 => ~match_result = "other negative"
     else => ~match_result = "other"
 ;
 

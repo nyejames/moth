@@ -258,7 +258,7 @@ fn auto_invokes_fallible_start_once_and_branches_on_its_carrier_tag() {
             .expect("generated entry caller");
         assert!(caller.contains("typeof globalThis.__moth_record_entry_failure === \"function\""));
         assert!(caller.contains(
-            "globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error), moth_error.__moth_location ?? null);"
+            "globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error));"
         ));
         assert!(!caller.contains(".message"));
         assert!(!caller.contains(".code"));
@@ -277,7 +277,7 @@ fn auto_invokes_fallible_start_once_and_branches_on_its_carrier_tag() {
             if succeeds {
                 "start\n"
             } else {
-                "start\n[0,\"Unknown error\",null]\n"
+                "start\n[0,\"Unknown error\"]\n"
             }
         );
         let stderr = String::from_utf8(runtime.stderr).expect("UTF-8 error output");

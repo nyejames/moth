@@ -521,6 +521,7 @@ fn check_project_with_root_entry_only_publishes_no_interface() {
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &crate::compiler_frontend::build_config::BuildConfigInputSet::new(),
         FrontendCompilationMode::Check,
     );
@@ -571,6 +572,7 @@ fn compile_selected_file(
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &BuildConfigInputSet::new(),
         mode,
     )

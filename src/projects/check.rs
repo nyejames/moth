@@ -12,7 +12,7 @@ use crate::build_system::build::{
 use crate::build_system::create_project_modules::{
     FrontendCompilationMode, compile_project_frontend_with_inputs,
 };
-use crate::build_system::path_validation::check_if_valid_path;
+use crate::build_system::path_validation::{check_if_valid_path, normalize_entry_path};
 use crate::capture_command_duration;
 use crate::command_timing_scope;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
@@ -187,6 +187,7 @@ fn execute_check_messages_with_warning_owner(
         builder_selection.backend.as_ref(),
         valid_path,
         build_config_inputs,
+        None,
     ) {
         Ok(bootstrap) => bootstrap,
         Err(failure) => {
@@ -205,6 +206,7 @@ fn execute_check_messages_with_warning_owner(
         mut frontend_surface,
         validated_directory_output_settings,
         mut project_source_builder,
+        selected_packages,
         build_config_inputs,
     } = bootstrap;
     let mut project_source_files = None;
@@ -217,6 +219,7 @@ fn execute_check_messages_with_warning_owner(
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        selected_packages,
         &build_config_inputs,
         FrontendCompilationMode::Check,
     ) {
@@ -265,10 +268,6 @@ fn execute_check_messages_with_record_limit(
             warning_owner
         },
     )
-}
-
-fn normalize_entry_path(path: &str) -> &str {
-    if path.trim().is_empty() { "." } else { path }
 }
 
 #[cfg(test)]

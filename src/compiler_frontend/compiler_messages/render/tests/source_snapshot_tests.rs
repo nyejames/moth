@@ -212,6 +212,7 @@ fn materialised_diagnostic_renders_owned_requester_and_donor_snapshots_after_ser
             &mut warning_owner,
             &mut source_files,
             &mut project_source_builder,
+            Default::default(),
             &BuildConfigInputSet::new(),
             FrontendCompilationMode::Canonical,
         )
@@ -414,6 +415,40 @@ fn spanless_message_label_renders_without_a_source_position() {
         vec!["info: - previous declaration here"],
         "spanless labels render their message while unresolved spans remain omitted"
     );
+}
+
+#[test]
+fn duplicate_declaration_label_wording_follows_same_source_order() {
+    let temporary_directory = tempfile::tempdir().expect("should create temporary directory");
+    let mut string_table = StringTable::new();
+    let name = string_table.intern("value");
+    let (source_database, source_id) = retained_source_database(
+        temporary_directory.path(),
+        "main.moth",
+        "value value\n",
+        &mut string_table,
+    );
+    let identity = FrozenIdentityContext::from_parts(string_table, source_database);
+    let context = DiagnosticRenderContext::new(identity.strings()).with_frozen_identity(&identity);
+    let earlier = inline_span(source_id, 0, 5);
+    let later = inline_span(source_id, 6, 5);
+
+    for (primary, related, expected_label) in [
+        (earlier, later, "info: 1:7 - conflicting declaration here"),
+        (later, earlier, "info: 1:1 - previous declaration here"),
+    ] {
+        let diagnostic = duplicate_declaration(name, Some(primary))
+            .with_label(Some(related), Some(LabelDraftMessage::PreviousDeclaration));
+        let compact = compact_draft_for_test(diagnostic);
+        let view = compact
+            .first()
+            .expect("the duplicate declaration should remain");
+
+        assert_eq!(
+            format_label_messages_view(view, context),
+            vec![expected_label]
+        );
+    }
 }
 
 #[test]

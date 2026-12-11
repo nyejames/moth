@@ -23,6 +23,7 @@ pub(crate) enum FrontendCounter {
     PathSyntaxRowCount,
     DependencyClauseCount,
     DependencySelectionCount,
+    /// Extensionless clause resolutions, including local source and package routes.
     ResolvedSourcePackageClauseCount,
     ResolvedProviderClauseCount,
     BoundNamespaceClauseCount,

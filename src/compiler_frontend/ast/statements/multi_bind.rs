@@ -59,6 +59,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidAssignmentTargetReason, InvalidControlFlowStatementReason, InvalidMultiBindReason,
     TypeMismatchContext,
 };
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
@@ -349,7 +350,7 @@ fn validate_multi_bind_target_identifiers(
             .into());
         }
 
-        let existing = context.get_value_reference(&target.name, target.name_span)?;
+        let existing = context.get_reference(&target.name);
         if let Some(existing) = existing {
             if target.binding_mode.is_mutable() {
                 return Err(calls_data::invalid_multi_bind(
@@ -710,14 +711,27 @@ fn retain_multi_bind_value(error: ExpressionParseError) -> MultiBindResult<Parse
     if !matches!(deferral.suffix, DeferredExpressionSuffix::None) {
         return Err(unsupported_multi_bind_rhs(rhs_span));
     }
+    if single_operand(&deferral.items)
+        .and_then(retained_terminal_call)
+        .is_some()
+    {
+        return Ok(ParsedMultiBindValue::Retained(
+            DeferredMultiBindValue::Call(Box::new(
+                crate::compiler_frontend::ast::numeric_construction::deferred_numeric_expression(
+                    deferral.items,
+                    deferral.expected,
+                    deferral.value_mode,
+                    rhs_span,
+                    deferral.suffix,
+                ),
+            )),
+        ));
+    }
     let Some(item) = into_single_operand(std::mem::take(&mut deferral.items)) else {
         return Err(unsupported_multi_bind_rhs(rhs_span));
     };
 
     match item {
-        ExpressionRpnItem::PendingNumericCall { call, .. } => Ok(ParsedMultiBindValue::Retained(
-            DeferredMultiBindValue::Call(*call),
-        )),
         ExpressionRpnItem::PendingNumericExpression { expression, .. } => match *expression {
             DeferredExpression::CatchHandler(handler) => {
                 let success_slot_count = retained_catch_slots(&handler)?.len();
@@ -757,7 +771,10 @@ fn retained_multi_bind_slot_facts(
 ) -> MultiBindResult<MultiBindSlotFacts> {
     match value {
         DeferredMultiBindValue::Call(call) => {
-            let rhs_slots = retained_bare_call_slots(call, path_fork)?;
+            let terminal = single_operand(&call.items)
+                .and_then(retained_terminal_call)
+                .ok_or_else(|| unsupported_multi_bind_rhs(call.span))?;
+            let rhs_slots = retained_bare_call_slots(terminal, path_fork)?;
             let producers = (0..rhs_slots.len()).map(|_| Vec::new()).collect();
             Ok(MultiBindSlotFacts {
                 rhs_slots,
@@ -833,7 +850,7 @@ fn retained_multi_bind_span(
     expression_builder: &AstExpressionBuilder,
 ) -> MultiBindResult<Option<SourceSpan>> {
     Ok(match value {
-        DeferredMultiBindValue::Call(call) => retained_call_span(call),
+        DeferredMultiBindValue::Call(call) => call.span,
         DeferredMultiBindValue::Catch { handler, .. } => match &handler.handled {
             StatementExpression::Built(expression) => expression_builder.view(*expression)?.span(),
             StatementExpression::Retained(deferred) => deferred.span,
@@ -897,39 +914,35 @@ fn retained_catch_slots(payload: &DeferredCatchHandler) -> MultiBindResult<Vec<M
     retained_call_slots(terminal)
 }
 
-/// The ordered success slots of a retained call in the bare multi-bind position.
-///
-/// WHAT: reads the retained call's slots for the call kinds the completed classifier accepts:
-///       free source calls, generic source calls and host calls. A receiver method call, struct
-///       constructor, choice constructor or generic nominal constructor reports the completed
-///       path's own `UnsupportedRhs`.
-/// WHY: the retained path must accept exactly what the parse-time path accepts; a bare method call
-///      is not a multi-bind value (only free source calls, host calls and value blocks are), so
-///      its retained form must not become legal by accident of retention.
+/// Mirror the completed RHS check while parameter-dependent numeric arguments are still pending.
+/// Required source methods deliver their slots through the same owner as free const functions.
 fn retained_bare_call_slots(
-    call: &DeferredCall,
+    terminal: RetainedTerminalCall<'_>,
     path_fork: &PathInternerFork,
 ) -> MultiBindResult<Vec<MultiBindSlot>> {
-    // A Never call has no value to destructure, whatever its call kind. Report the same placement
-    // diagnostic a completed Never call uses instead of a call-kind or arity diagnostic.
-    if let Some(diagnostic) = call.never_value_diagnostic(path_fork) {
-        return Err(diagnostic.into());
+    let method = match terminal {
+        RetainedTerminalCall::Call(call) => {
+            if let Some(diagnostic) = call.never_value_diagnostic(path_fork) {
+                return Err(diagnostic.into());
+            }
+            match call {
+                DeferredCall::Receiver(method) => Some(method.as_ref()),
+                DeferredCall::Struct(_)
+                | DeferredCall::Choice(_)
+                | DeferredCall::GenericNominal(_) => {
+                    return Err(unsupported_multi_bind_rhs(call.call_span()));
+                }
+                _ => None,
+            }
+        }
+        RetainedTerminalCall::Method(method) => Some(method),
+    };
+    if let Some(method) = method
+        && method.evaluation != CallableEvaluation::Const
+    {
+        return Err(unsupported_multi_bind_rhs(method.call_span));
     }
-    if matches!(
-        call,
-        DeferredCall::Receiver(_)
-            | DeferredCall::Struct(_)
-            | DeferredCall::Choice(_)
-            | DeferredCall::GenericNominal(_)
-    ) {
-        return Err(calls_data::invalid_multi_bind(
-            InvalidMultiBindReason::UnsupportedRhs,
-            None,
-            call.call_span(),
-        )
-        .into());
-    }
-    retained_call_slots(RetainedTerminalCall::Call(call))
+    retained_call_slots(terminal)
 }
 
 /// The ordered success slots of a retained call, as multi-bind resolution consumes them.
@@ -958,11 +971,6 @@ fn retained_call_slots(call: RetainedTerminalCall<'_>) -> MultiBindResult<Vec<Mu
         .collect())
 }
 
-/// The authored span of a retained call, used by statement-level diagnostics.
-fn retained_call_span(call: &DeferredCall) -> Option<SourceSpan> {
-    call.call_span()
-}
-
 fn resolve_known_slot_types(
     parsed_targets: &[ParsedMultiBindTarget],
     context: &mut ScopeContext,
@@ -987,7 +995,7 @@ fn resolve_known_slot_types(
         }
 
         if let Some(existing) = context
-            .get_value_reference(&target_syntax.name, target_syntax.span)?
+            .get_reference(&target_syntax.name)
             .and_then(|reference| reference.ready_declaration().cloned())
         {
             known.push(Some(existing.type_id));
@@ -1031,8 +1039,7 @@ fn register_generic_slot_receivers(
                     .and_then(|reference| match reference {
                         ScopeDeclarationRef::Local { declaration, .. } => Some(declaration.type_id),
                         ScopeDeclarationRef::Shared(declaration) => Some(declaration.type_id),
-                        ScopeDeclarationRef::PendingNumeric { .. }
-                        | ScopeDeclarationRef::RouteParameter(_) => None,
+                        ScopeDeclarationRef::PendingNumeric { .. } => None,
                     }),
             };
         let Some(receiver) = receiver else {
@@ -1080,6 +1087,7 @@ fn resolve_generic_slot_type(
 fn classify_multi_bind_rhs(expression: ExpressionView<'_>) -> MultiBindResult<()> {
     match expression.operation() {
         ExpressionOperationView::Call(_) => Ok(()),
+        operation if operation.source_const_call().is_some() => Ok(()),
 
         ExpressionOperationView::ValueBlock(_) if expression.success_types().len() >= 2 => Ok(()),
         ExpressionOperationView::ValueBlock(_) => Err(calls_data::invalid_multi_bind(
@@ -1167,9 +1175,7 @@ fn resolve_multi_bind_targets(
         };
         let slot_type = rhs_type.or(explicit_type_id);
 
-        let Some(existing_reference) =
-            context.get_value_reference(&target_syntax.name, target_syntax.span)?
-        else {
+        let Some(existing_reference) = context.get_reference(&target_syntax.name) else {
             if let (Some(explicit_type_id), Some(rhs_type)) = (explicit_type_id, rhs_type)
                 && explicit_type_id != rhs_type
             {

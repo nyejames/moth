@@ -21,24 +21,55 @@ the comment marker for Moth code. `$todo` annotates the next source statement or
 declaration and is not a template comment. `$doc` likewise annotates
 declarations. See @../directives (Directives).
 
-### Naming conventions
+### Required naming
 
-- Variables and functions use `regular_snake_case`.
-- Structs, choices, type aliases and generic parameters use `PascalCase`.
-- Trait names use all-caps identifiers such as `DISPLAY_TEXT`.
-- Names should describe their role rather than their storage or implementation detail.
+The compiler resolves a declaration's category from its structure and context,
+then checks its name. A wrong-case name is a hard diagnostic, not a warning or
+an instruction to reinterpret the declaration.
+
+- Functions, methods, fields, parameters, local bindings and constants use
+  `snake_case`. Top-level and exported constants follow the same rule.
+- Captures, region names and namespaces use `snake_case`.
+- Custom Types, variants, type aliases and generic parameters use `PascalCase`.
+- Traits use `UPPER_CASE`, such as `DISPLAY_TEXT`.
+- Import aliases and public renames follow the resolved symbol's category.
+
+Names should describe their role rather than their storage or implementation
+detail. Source names exposed by foreign bindings follow these rules too.
+The foreign implementation's own identifier keeps its host-language spelling.
 
 [codeblock, $code "moth":
     retry_count = 3
 
-    load_profile |user_id String| -> String:
+    load_profile {
+        user_id String -> String
+    :
         return "profile"
-    ;
+    }
 
-    UserProfile = |
+    UserProfile = (
         display_name String,
-    |
+    )
 ]
+
+Every name must first satisfy the lexical rules below. `snake_case` and
+`UPPER_CASE` permit underscores and lexically valid digits,
+require at least one alphabetic character and require every cased letter to
+have the indicated case. `PascalCase` permits alphanumeric characters without
+underscores and requires the first cased letter to be uppercase. Uncased
+letters do not fail a casing check, and wholly uncased alphabetic names remain
+valid in structurally determined categories. These checks use Unicode
+character properties rather than imposing an ASCII-only identifier policy.
+
+Compile-time evaluation and declaration category are separate. `#` does not
+make a name type-like or permit uppercase value constants. Generic type
+metadata keeps its type-like category even in a grammar that marks it as
+compile-time information.
+
+The parser may use case when ranking repairs for malformed input. It cannot
+use a name's case to select the meaning of otherwise valid code. In a Custom
+Type declaration, the mandatory colon separates fields from variants. A
+wrong-case field before it remains a field with a naming error.
 
 ### Name collisions
 
@@ -56,9 +87,12 @@ case-sensitive, including `this` and `This`. `moth-lexical` owns one shared
 source-word inventory and user-name predicate for Moth and MON, including
 reserved-only names. The predicate strips leading underscores and
 matches reserved words without regard to ASCII case. It applies no Unicode
-normalisation or XID substitution. Naming conventions above describe style, not
-lexical validity: a style mismatch can produce a warning without making an
-otherwise valid identifier invalid.
+normalisation or XID substitution. The channel readiness keyword `select`
+therefore reserves `select`, `Select` and `_SELECT` in both Moth and MON.
+
+Lexical validity and source declaration-category naming are separate checks.
+MON shares the lexical and reserved-name rules only. Its data labels,
+qualifiers and schema names do not acquire source-category casing restrictions.
 
 The shared policy reserves the numeric names `I8`, `I16`, `I32`, `I64`, `U8`,
 `U16`, `U32`, `U64`, `F16`, `F32`, `F64` and `Byte`. It also reserves the Dec
@@ -66,25 +100,20 @@ family: bare `dec` and any ASCII-digit suffix match after leading underscores
 are removed, without regard to case. This includes invalid type spellings such
 as `dec01` and `dec257`. `DecBox` remains an ordinary name.
 
-Type recognition stays stricter: only canonical `Dec` and `Dec0` through
-`Dec256` spellings name Dec types. The removed `Int`, `Uint` and `Float`
-spellings receive no builtin alias or special reservation. `uint` and
-`UintBox` follow ordinary identifier rules.
+Only `Dec` and `Dec0` through `Dec256` name decimal types. A name can
+therefore be reserved without naming a valid type.
 
-Any reservation change alters which MON documents and schemas pass, so it is a
-MON format compatibility change. Such a change updates the shared rule, the
-cross-parser conformance tests and the release-facing documentation together.
-See @../mon/#mon-format (MON format).
+Moth predefines `String` as a transparent alias for `["[Char]"]`.
+A declaration, alias or import cannot shadow that name. The spelling
+is case-sensitive. You can name a value `string` or `_string`.
 
-The former `Number` spellings are not reserved. `Number`, `number`, `Number2`
-and `NumberBox` are ordinary user names again, and `Number`-family spellings no
-longer name builtin types. Without a matching user declaration, `Number` or
-`Number2` in a type position reports an unknown-type diagnostic. There is no
-legacy `Number` type alias.
+MON has no Moth type bindings. It permits `String`, `string` and `_string`
+as labels and qualifiers. `Int`, `Uint`, `Float` and `Number` are ordinary
+user names in both languages. See @../mon/#mon-format (MON format).
 
 ### Configuration names
 
-Source directives use the `$` marker. `$export` marks public declarations and direct-selection re-exports in `@mod.moth` and `@package.moth`. `$config` marks typed build inputs, `$doc` records declaration documentation and `$todo` annotates source statements or declarations. They can share one line or occupy consecutive lines before the same target, but duplicate names are invalid. Project and active-builder settings remain ordinary named records, so `$project`, `$builder` and `$html_builder` are not directives.
+Source directives use the `$` marker. `$export` marks public declarations and direct-selection re-exports in `@mod.moth` and `@package.moth`. `$config` marks typed build inputs, `$doc` records declaration documentation and `$todo` annotates source statements or declarations. They can share one line or occupy consecutive lines before the same target, but duplicate names are invalid. Project and active-builder settings remain ordinary named configuration values, so `$project`, `$builder` and `$html_builder` are not directives.
 
 Directive spellings do not reserve ordinary identifiers. Names such as `export`, `project`, `html_builder` and `entry` are available outside directive syntax.
 The reserved build-only filename `@config.moth` and the dependency root `@project` retain their separate path and package semantics.
@@ -95,11 +124,15 @@ and leading-underscore variants. This also applies to MON names.
 `import` is not a keyword. `Import` is an ordinary valid PascalCase user name:
 
 [codeblock, $code "moth":
-    Import = |
+    Import = (
         source String,
-    |
+    )
 ]
 
 Ordinary dependency clauses do not use an `import` keyword.
 
-`block`, `group` and `region` are not keywords. They follow ordinary identifier policy. In executable statement position, each corresponding `name:` header has the same reserved declared-region shape as any other valid identifier.
+`block`, `group` and `region` are not keywords. They follow ordinary identifier
+policy. `$region scratch` declares a region label on a following eligible
+runtime scope or control. A plain `{ ... }` scope creates no declared region
+by itself. See @#blocks-and-statements (Blocks and statements) and
+@../memory/#declared-regions (Declared regions).

@@ -1,6 +1,5 @@
-This file forms the exhaustive inventory of language mechanisms outside
-Moth's design scope. A listed feature needs an explicit change to the language
-philosophy before implementation.
+These limits keep the meaning of a call, an operator or a type predictable
+when you add a package or change the target.
 
 ### Macros and broad metaprogramming
 
@@ -10,19 +9,20 @@ directives that transform AST are excluded as well. Compiler-known directives
 may provide constrained language structure, templates, metadata and
 configuration, but they cannot become a user-extensible macro system.
 
-### General closures and broad function-value mechanisms
+### General function values and higher-order polymorphism
 
-General closures, anonymous callable values, generic function values and
-higher-order polymorphism are outside scope. These mechanisms add broad
-function-value semantics and solver pressure. Constrained template and builder
-contracts can cover explicit UI integration without general function values.
-Hidden event-handler closures remain outside the language model as well.
+Moth restricts each @../closures/ (closure literal) to a
+declared callback parameter or Custom Type field, including declared anonymous
+children and variant payloads. Complete closure bodies and finite nested
+callback signatures remain part of that constrained model. General function values,
+generic function values, higher-order polymorphism and implicit event-handler
+closures remain outside scope.
 
 ### Dynamic trait values
 
 Dynamic trait values and trait objects require erased wrappers, runtime
 dispatch, dynamic-safety rules, backend-specific runtime support and a second
-meaning for trait names. Use choices for runtime heterogeneity and generic
+meaning for trait names. Use Custom Type variants for runtime heterogeneity and generic
 trait bounds for static reuse.
 
 ### Trait-level programming
@@ -67,22 +67,34 @@ types must use free functions.
 
 ### User-extensible map semantics
 
-User-defined `HASHABLE`, custom map hashers or comparers and user-defined keys
-for builtin maps stay outside the language. Builtin map syntax stays
-scalar-keyed. More sophisticated maps belong in packages as ordinary structs.
+Custom map hashers and comparers stay outside the language. More sophisticated
+maps belong in packages as ordinary Custom Types.
 
 Builtin keys remain limited to `String`, `Bool`, `Char`, fixed-width integers and
 `Byte`. The builtin map surface excludes the binary floats `F16`, `F32` and
-`F64`, `Dec`, structs, choices, collections, maps, traits, functions, external
+`F64`, `Dec`, Custom Types, other collections including `["[N Char]"]`, maps, traits, functions, external
 opaque types and generic parameters as key families. It also excludes hashset
-syntax, map equality, indexing syntax, mutable entry APIs, const maps,
-fixed-capacity maps and specialised map variants.
+syntax, map equality, indexing syntax, mutable entry APIs, fixed-capacity maps
+and specialised map variants.
 
 ### First-class result values
 
 First-class public `Result` values and result pattern matching stay outside the
 language. `Error!`, postfix `!` and `catch` form the error path. Authors can
-define ordinary choices when they want explicit result-like domain values.
+define ordinary Custom Types with variants for explicit result-like domain values.
+
+### Structural aggregate conversion
+
+Custom Types preserve nominal identity. Matching labels and field types do not
+create structural compatibility, shape conversion or record spreading. A fresh
+anonymous literal can construct an already established hidden receiving type,
+but an existing same-shaped value does not convert to it. Every runtime
+anonymous literal needs an established receiving type, including nonempty
+literals, branch values and nested nodes. Foldable initialisers do not create
+an exception. Const literals may establish hidden nominal identities that
+later materialise at runtime. Distinct const origins never unify by shape.
+Neither form introduces a universal unit or tuple type, and ordinary no-value
+function completion remains separate.
 
 ### User-defined cast extensions
 
@@ -95,18 +107,17 @@ evidence stays compiler-owned and explicit.
 
 User-defined failure-conversion traits, error-conversion hooks and generic
 adapter searches stay outside the language. Only canonical `Error` receives
-implicit failure automatically; a custom error needs explicit mapping. Public
+implicit failure automatically. A custom error needs explicit mapping. Public
 bare-failure signatures such as a `fails` marker, a third escaping error
 channel and unchecked modes that bypass numeric checks are also outside scope.
-Portable fast semantics through `$fast_math` are accepted design and keep
+The `$fast_math` directive preserves
 Moth's exact widths, finite-value checks and Dec behaviour.
 
 ### Exceptions and catchable panic systems
 
 Expected failures use `Error!`. Invariants use `assert`. Moth has no public
-exception or catchable panic system. The two lanes stay distinct: `Error!`
-handles recoverable failure and `assert` handles impossible invariant
-violation.
+exception or catchable panic system. Allocation or stack exhaustion is fatal. A growable collection's `push`
+therefore needs no recovery branch for allocation failure.
 
 ### Reflection and type introspection
 
@@ -134,18 +145,18 @@ internally. Source-visible lifetime parameters, temporary-reference syntax,
 explicit move syntax and separate borrowed and owned function signatures remain
 outside scope.
 
-### General lexical blocks and control-flow labels
+### Control-flow labels and anonymous regions
 
-Moth has no dedicated general lexical-block construct. `block` is an ordinary
-identifier, so `block:` has the same declared-region meaning as any valid
-`name:` header. Anonymous `_:` blocks and brace replacements remain outside
-scope. Structured control flow introduces ordinary lexical scopes, while bare
-`identifier:` headers belong exclusively to declared regions.
+Plain lexical scopes use `{ ... }`, including empty `{}`. `$region name`
+gives each directly owned body of an eligible runtime statement a named
+declared region, with explicit `into name` placement. The label names a lifetime. Loop exits ignore it. A plain scope creates no declared region,
+bulk allocation lifetime or task join. Anonymous declared regions and
+`into _` remain outside scope.
 
 Arbitrary statement labels, labelled `break`, labelled `continue` and `goto`
 remain outside scope. Unlabelled loop exits stay structural and target the
-nearest enclosing loop. Future compiler-owned scopes such as `$async:` remain
-distinct because their marker carries language-defined behaviour.
+nearest enclosing loop. Each child task belongs to the invocation that started it.
+Detached tasks, source futures and user-selected schedulers are outside that model.
 
 ### Source-visible RC and dynamic shared ownership
 
@@ -153,9 +164,8 @@ Source-visible RC, retain/release, weak ownership, finalisers and unrestricted
 dynamic shared ownership stay outside the language. Diagnostics, common declared
 regions, `copy` and builder lifecycle roots replace source-level RC.
 
-Retained Edge Counting is a compiler-selected physical representation for
-already-legal topology. It is not source syntax, not a type, and no program can
-name, observe or request a counter. There is no source REC.
+A program cannot name, observe or request a reference counter. Storage
+choices cannot make an invalid lifetime valid.
 
 ### Inferred cyclic regions
 
@@ -185,33 +195,12 @@ source semantics. In particular, the language has no:
 - backend-dependent language legality or observable semantics
 - use of ordinary `$config` or static `if` to recreate these mechanisms
 
-Ordinary `$config` values and static `if` cannot remove declarations or
-dependencies. Future `$feature` is the separate structural direction: it may
-select source structure before graph and declaration publication using
-bootstrap-known feature data and high-level selected-builder identity. Known
-feature names must be distinguished from enabled features so typos cannot
-silently disable code; predicate, nesting and config-declaration grammar
-belongs to the future plan.
-
-Builder identity is not physical target identity. The replacement is builder
-capability surfaces, target-contract validation, external/builder packages and
-backend-owned lowering and artefact policy. Excluded regions will not resolve
-contained directives against the active surface, but they still need a
-sound structural boundary. Directive-controlled template lexing must be
-addressed before arbitrary unknown syntax can be skipped.
-
-### Deferred structural directives
-
-Future `$layout` constrains representation while preserving nominal identity.
-C order alone is not a complete ABI contract, and SoA is not automatically a
-scalar layout option. `$export` marks public declarations and direct-selection re-exports in public
-facades. See @../project-structure/#public-api (Public API).
-
-`$test` is a deferred root-purpose direction. Runner, command and lifecycle
-details are not yet defined. A separate custom-metadata directive remains open
-design. The closed `project` record remains the interim boundary.
+Use a package to request a capability. A builder supplies packages and
+maps them to the platform. It cannot change the meaning of an operator,
+add a directive or relax a safety rule. A public facade uses `$export` to
+publish a declaration or direct selection. See @../project-structure/#public-api (Public API).
 
 ### Read next on excluded language families
 
 - @#design-principles (Design principles)
-- @#deferred-and-outside-scope (Deferred, open and outside scope)
+- @#deferred-and-outside-scope (Where the rules apply)

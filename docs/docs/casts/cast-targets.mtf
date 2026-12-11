@@ -45,6 +45,9 @@ from `U8`; no receiving boundary silently changes one into the other.
 
 ### Text and other builtin conversions
 
+`String` and `["[Char]"]` name the same cast target. Passing a value
+between those spellings requires no cast.
+
 - `String` parses the complete numeric grammar for fixed integers, binary floats, `Byte` and `Dec` targets. These conversions can fail.
 - Every numeric type formats to `String` infallibly using its canonical text. `Byte` composes through `U8`.
 - `String -> Bool` trims surrounding whitespace and accepts only lowercase `true` or `false`. It can fail.
@@ -80,8 +83,8 @@ base ten and writes zero as `0`.
 
 No modulo, wrapping or saturating conversion exists.
 
-Explicit casts retain these checks inside any future fast-math scope. Such a
-scope cannot relax conversion range, exactness or finite-result rules.
+Explicit casts keep the same range, exactness and finite-result checks
+inside a `$fast_math` scope.
 
 ### Optional receiving contexts
 
@@ -90,13 +93,12 @@ The recovery handler also produces `T`; it cannot use `then none`. Optional
 source values never unwrap automatically.
 
 [codeblock, $code "moth":
-    parse_optional |text String| -> I32?:
-        value I32 = cast text catch:
+    parse_optional {
+        text String -> I32?
+    :
+        value I32 = cast text catch {
             return none
-        ;
+        }
         return value
-    ;
+    }
 ]
-
-The Progress matrix owns current compiler and backend support:
-@../progress (Progress).

@@ -13,7 +13,7 @@
 use super::{TypeDisplayCapacityError, TypeDisplayId};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::display::{
-    ChoiceVariantShape, TypeDisplayFunctionReturn, TypeDisplayShape, TypeDisplayView,
+    CustomVariantShape, TypeDisplayFunctionReturn, TypeDisplayShape, TypeDisplayView,
     display_view_type,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, PathTable};
@@ -35,8 +35,7 @@ pub(super) enum DiagnosticTypeTag {
     NoneType,
     Number,
     FixedScalar,
-    Struct,
-    Choice,
+    Custom,
     Collection,
     OrderedMap,
     OptionType,
@@ -55,10 +54,11 @@ pub(super) enum DiagnosticTypeTag {
 /// The data words depend on `tag`:
 /// - `Number`: `data_0` is the `Dec` scale.
 /// - `FixedScalar`: `data_0` is the scalar discriminant.
-/// - `Struct`: `data_0` is the path id. `flags` holds `CONST_RECORD_FLAG` for const records.
+/// - `Custom`: field-only records store the path id in `data_0`. Variant-bearing records set
+///   `CUSTOM_VARIANTS_FLAG` and store a summary index in `data_0`.
 /// - `Function`: `data_0` indexes the callable summary. `flags` holds `NEVER_RETURN_FLAG` for a
 ///   Never return contract.
-/// - `Choice`, `Collection`, `Function`, `GenericInstance`: `data_0` indexes the matching summary.
+/// - `Collection`, `Function`, `GenericInstance`: `data_0` indexes the matching summary.
 /// - `OrderedMap`, `OptionType`: `data_0` and `data_1` are the start and length of an argument range.
 /// - `External`: `data_0` is the raw external type id.
 /// - `GenericParameter`: `data_0` is the name's string id.
@@ -86,8 +86,8 @@ impl DiagnosticTypeRecord {
     }
 }
 
-/// Set in `flags` when a `Struct` record names a const record.
-pub(super) const CONST_RECORD_FLAG: u16 = 1;
+/// Set when a `Custom` record stores a variant summary index rather than an inline path.
+pub(super) const CUSTOM_VARIANTS_FLAG: u16 = 1;
 
 /// Set in `flags` when a `Function` record declares a whole Never return contract.
 pub(super) const NEVER_RETURN_FLAG: u16 = 1;
@@ -133,7 +133,7 @@ pub(super) struct CollectionSummary {
 pub(crate) struct TypeDisplaySnapshot {
     pub(super) records: Vec<DiagnosticTypeRecord>,
     pub(super) type_ids: Vec<TypeDisplayId>,
-    pub(super) variants: Vec<ChoiceVariantShape>,
+    pub(super) variants: Vec<CustomVariantShape>,
     pub(super) choices: Vec<ChoiceSummary>,
     pub(super) callables: Vec<CallableSummary>,
     pub(super) generic_instances: Vec<GenericInstanceSummary>,
@@ -177,7 +177,7 @@ impl TypeDisplaySnapshot {
             variant_capacity_bytes: self
                 .variants
                 .capacity()
-                .saturating_mul(std::mem::size_of::<ChoiceVariantShape>()),
+                .saturating_mul(std::mem::size_of::<CustomVariantShape>()),
             choice_rows: self.choices.len(),
             choice_capacity_bytes: self
                 .choices
@@ -280,7 +280,10 @@ impl TypeDisplaySnapshot {
         paths.extend(
             self.records
                 .iter()
-                .filter(|record| record.tag == DiagnosticTypeTag::Struct)
+                .filter(|record| {
+                    record.tag == DiagnosticTypeTag::Custom
+                        && (record.flags & CUSTOM_VARIANTS_FLAG) == 0
+                })
                 .map(|record| decode_path(record.data_0)),
         );
         paths.extend(self.choices.iter().map(|choice| choice.path));
@@ -326,14 +329,14 @@ impl TypeDisplaySnapshot {
             .expect("type-display ids are issued by the builder that produced this snapshot")
     }
 
-    fn choice(&self, type_id: TypeDisplayId) -> &ChoiceSummary {
+    fn variant_summary(&self, type_id: TypeDisplayId) -> &ChoiceSummary {
         let record = self.record(type_id);
-        let DiagnosticTypeTag::Choice = record.tag else {
+        if record.tag != DiagnosticTypeTag::Custom || (record.flags & CUSTOM_VARIANTS_FLAG) == 0 {
             crate::compiler_bug!(
                 CompilerStage::DiagnosticReporting,
-                "choice summaries are read only for choice records"
+                "variant summaries are read only for variant-bearing custom records"
             )
-        };
+        }
         summary(&self.choices, record.data_0)
     }
 
@@ -394,7 +397,7 @@ impl TypeDisplaySnapshot {
 
         for record in &mut other.records {
             match record.tag {
-                DiagnosticTypeTag::Choice => {
+                DiagnosticTypeTag::Custom if (record.flags & CUSTOM_VARIANTS_FLAG) != 0 => {
                     record.data_0 = offset_index(record.data_0, choices_base)?;
                 }
                 DiagnosticTypeTag::Collection => {
@@ -417,7 +420,7 @@ impl TypeDisplaySnapshot {
                 | DiagnosticTypeTag::NoneType
                 | DiagnosticTypeTag::Number
                 | DiagnosticTypeTag::FixedScalar
-                | DiagnosticTypeTag::Struct
+                | DiagnosticTypeTag::Custom
                 | DiagnosticTypeTag::External
                 | DiagnosticTypeTag::GenericParameter
                 | DiagnosticTypeTag::AnonymousConstRecord
@@ -511,7 +514,8 @@ impl TypeDisplaySnapshot {
             return;
         }
         for record in &mut self.records {
-            if record.tag == DiagnosticTypeTag::Struct {
+            if record.tag == DiagnosticTypeTag::Custom && (record.flags & CUSTOM_VARIANTS_FLAG) == 0
+            {
                 record.data_0 = encode_path(remap.get(decode_path(record.data_0)));
             }
         }
@@ -542,12 +546,13 @@ impl TypeDisplayView for TypeDisplaySnapshot {
             DiagnosticTypeTag::FixedScalar => {
                 TypeDisplayShape::FixedScalar(decode_fixed_scalar(record.data_0))
             }
-            DiagnosticTypeTag::Struct => TypeDisplayShape::Struct {
-                path: decode_path(record.data_0),
-                const_record: (record.flags & CONST_RECORD_FLAG) != 0,
-            },
-            DiagnosticTypeTag::Choice => TypeDisplayShape::Choice {
-                path: self.choice(type_id).path,
+            DiagnosticTypeTag::Custom => TypeDisplayShape::Custom {
+                path: if (record.flags & CUSTOM_VARIANTS_FLAG) != 0 {
+                    self.variant_summary(type_id).path
+                } else {
+                    decode_path(record.data_0)
+                },
+                has_variants: (record.flags & CUSTOM_VARIANTS_FLAG) != 0,
             },
             DiagnosticTypeTag::Collection => TypeDisplayShape::Collection {
                 fixed_capacity: self.collection(type_id).fixed_capacity,
@@ -610,9 +615,15 @@ impl TypeDisplayView for TypeDisplaySnapshot {
             .copied()
     }
 
-    fn choice_variants(&self, type_id: TypeDisplayId) -> impl Iterator<Item = ChoiceVariantShape> {
-        range_slice(&self.variants, self.choice(type_id).variants)
-            .iter()
-            .copied()
+    fn custom_variants(&self, type_id: TypeDisplayId) -> impl Iterator<Item = CustomVariantShape> {
+        let record = self.record(type_id);
+        let variants = if record.tag == DiagnosticTypeTag::Custom
+            && (record.flags & CUSTOM_VARIANTS_FLAG) != 0
+        {
+            range_slice(&self.variants, self.variant_summary(type_id).variants)
+        } else {
+            &[]
+        };
+        variants.iter().copied()
     }
 }

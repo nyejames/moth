@@ -70,8 +70,7 @@ impl PublicSemanticInterface {
             provider_dependencies.providers().collect();
         providers.sort_by(|left, right| left.1.module_origin.cmp(&right.1.module_origin));
         // Collapse repeated references to one completed interface by its exact provider ID.
-        // Two distinct interfaces that claim the same module origin stay separate so the
-        // closure agreement check rejects their disagreement deterministically.
+        // Provider registration already collapses or rejects equal-origin interfaces.
         providers.dedup_by(|left, right| left.0 == right.0);
 
         let mut closure = InterfaceClosure::new(&direct, providers);
@@ -468,9 +467,7 @@ impl ClosureWork {
 
     fn enqueue_function_dependencies(&mut self, function: &PublicFunctionSemantics) {
         for parameter in &function.parameters {
-            for identity in parameter.semantic_type_identities() {
-                self.enqueue_type(identity);
-            }
+            self.enqueue_type(&parameter.type_identity);
             if let Some(default) = &parameter.folded_default {
                 self.enqueue_folded_value(default);
             }
@@ -516,9 +513,7 @@ impl ClosureWork {
 
     fn enqueue_receiver_method_dependencies(&mut self, method: &PublicReceiverMethodSemantics) {
         for parameter in &method.parameters {
-            for identity in parameter.semantic_type_identities() {
-                self.enqueue_type(identity);
-            }
+            self.enqueue_type(&parameter.type_identity);
             if let Some(default) = &parameter.folded_default {
                 self.enqueue_folded_value(default);
             }
@@ -938,7 +933,7 @@ fn collect_concrete_receiver_origins(
     origins: &mut Vec<OriginFunctionId>,
 ) {
     for method in methods {
-        if matches!(method.category, PublicReceiverMethodCategory::ConcreteLocal) {
+        if method.has_concrete_runtime_body() {
             origins.push(method.method_origin.clone());
         }
     }

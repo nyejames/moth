@@ -92,7 +92,7 @@ fn find_same_file_method<'a>(
         .get(&(target.receiver_key.clone(), method_name))?;
 
     for entry in entries {
-        if entry.source_file != *conformance_source_file {
+        if entry.source_file != *conformance_source_file || !entry.evaluation.has_runtime_body() {
             continue;
         }
 
@@ -199,22 +199,6 @@ fn validate_parameters(
                 context.target_name,
                 Some(context.trait_name),
                 InvalidTraitConformanceReason::ParameterModeMismatch {
-                    requirement_name: requirement.name,
-                    parameter_index: index + 1,
-                },
-                context.conformance_span,
-                requirement_and_method_labels(requirement, method.entry),
-            ));
-        }
-
-        let expected_contract = required
-            .contract
-            .with_trait_this_replaced(trait_this_type, method.receiver_type_id);
-        if expected_contract != actual.contract {
-            return Err(invalid_conformance(
-                context.target_name,
-                Some(context.trait_name),
-                InvalidTraitConformanceReason::ParameterContractMismatch {
                     requirement_name: requirement.name,
                     parameter_index: index + 1,
                 },

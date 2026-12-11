@@ -10,69 +10,10 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
-use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::type_coercion::parse_context::{CastTargetContext, ExpectedType};
 use crate::compiler_frontend::value_mode::ValueMode;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RouteArgumentContext {
-    pub(crate) output_type: TypeId,
-    pub(crate) input_type: Option<TypeId>,
-}
-
-impl RouteArgumentContext {
-    pub(crate) fn matches_output_type(
-        self,
-        actual_output_type: TypeId,
-        type_environment: &TypeEnvironment,
-    ) -> bool {
-        self.output_type == actual_output_type
-            || type_environment.contains_generic_parameter(self.output_type)
-            || type_environment.contains_generic_parameter(actual_output_type)
-            || matches!(
-                (
-                    type_environment.get(actual_output_type),
-                    type_environment.get(self.output_type),
-                ),
-                (
-                    Some(TypeDefinition::Choice(actual_choice)),
-                    Some(TypeDefinition::GenericInstance(expected_instance)),
-                ) if actual_choice.generic_parameters.is_some()
-                    && type_environment.nominal_path_by_id(expected_instance.base)
-                        == Some(&actual_choice.path)
-            )
-    }
-
-    pub(crate) fn matches_input_type(
-        self,
-        actual_input_type: Option<TypeId>,
-        type_environment: &TypeEnvironment,
-    ) -> bool {
-        match (self.input_type, actual_input_type) {
-            (None, None) => true,
-            (Some(expected), Some(actual)) => {
-                expected == actual
-                    || type_environment.contains_generic_parameter(expected)
-                    || type_environment.contains_generic_parameter(actual)
-            }
-            (None, Some(_)) | (Some(_), None) => false,
-        }
-    }
-
-    pub(crate) fn matches_contract(
-        self,
-        actual_output_type: TypeId,
-        actual_input_type: Option<TypeId>,
-        type_environment: &TypeEnvironment,
-    ) -> bool {
-        self.matches_output_type(actual_output_type, type_environment)
-            && self.matches_input_type(actual_input_type, type_environment)
-    }
-}
 
 /// Policy that controls how the expression parser handles trailing tokens
 /// such as closing delimiters and recovery boundaries.
@@ -159,7 +100,8 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     ///      evaluator would materialise it at the language default before a later exact receiver
     ///      is known — the early default the bounded inference contract forbids.
     pub(crate) retain_pending_numeric_fragment: bool,
-    pub(crate) route_argument_context: Option<RouteArgumentContext>,
+    /// Only a whole template head expression can consume a stored insert.
+    pub(crate) template_head_item: bool,
     /// The receiving boundary this expression position reports for its own result.
     ///
     /// WHAT: a semantic mismatch context used only when the evaluator compares this expression's
@@ -196,7 +138,7 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
             stop_at_adjacent_operand: false,
             numeric_deferral_owner: false,
             retain_pending_numeric_fragment: false,
-            route_argument_context: None,
+            template_head_item: false,
             mismatch_context: TypeMismatchContext::General,
             string_table: resources.string_table,
             path_fork: resources.path_fork,
@@ -220,14 +162,6 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
     ///      receiver may select its single static type.
     pub(crate) fn with_retained_pending_numeric_fragment(mut self) -> Self {
         self.retain_pending_numeric_fragment = true;
-        self
-    }
-
-    pub(crate) fn with_route_argument_context(
-        mut self,
-        route_argument_context: RouteArgumentContext,
-    ) -> Self {
-        self.route_argument_context = Some(route_argument_context);
         self
     }
 

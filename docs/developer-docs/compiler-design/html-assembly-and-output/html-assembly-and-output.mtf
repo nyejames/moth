@@ -1,10 +1,10 @@
 # Building and writing the final page
 
-Every earlier stage produced records. The HTML builder's job is to turn the right records into one working document and a safe output set without rediscovering source structure or letting each backend spray files into the tree. This is harvest time, not another season of growth from seed.
+The HTML builder assembles the document from compiled records. Backends return assets as data, so the output writer can check names and ownership before it touches any files.
 
-The Alpha builder currently receives grouped `html` settings and direct const root builder slot contributions. The resolved `html` record settings described here are accepted handoff facts; output ownership, fragment order and resource rules remain shared. Entries come from `@entry.moth` presence, not authored activity or a source directive.
+The builder receives resolved `html` settings and direct compile-time builder slot contributions. A directory becomes an entry when it contains `@entry.moth`. A page made entirely of folded text is just as eligible as a page with runtime work.
 
-This is the last primary stop on the chronological route. The fragment at the end is still:
+For the greeting project, the resulting HTML contains the following paragraph.
 
 [codeblock, $code "html":
 <p>Hello, Priya!</p>
@@ -86,7 +86,7 @@ If a fact is missing, an upstream owner failed. The builder should not open `gre
 
 Assembly plans route and document metadata, then builds a shell.
 
-**Compile-time fragments** are bare direct entry [$html:<code>&#91;...&#93;</code>] templates that must fold. They insert at recorded indexes first. An explicit [$html:<code>~&#91;...&#93;</code>] fragment stays runtime even if its content can fold. The builder receives those completed facts and never chooses the phase from the text itself.
+**Compile-time fragments** are bare direct entry [$html:<code>&#91;...&#93;</code>] templates that must fold. They insert at recorded indexes first. A direct entry fragment annotated with preceding-line `$runtime` stays runtime even if its content can fold. The builder receives those completed facts and never chooses the phase from the text itself.
 
 **Runtime path:** invoke the entry once for the activated root and branch on its typed outcome. Its built-in `Error!` channel sits alongside the fragment-collection success slots. Stage that invocation's runtime fragment results and publish them, in source order, only after success. On error, discard unpublished results and never read undefined success slots.
 
@@ -94,7 +94,7 @@ Failure leaves the static HTML in place and does not undo earlier explicit IO, t
 
 Development presentation stays local to the failing invocation. It does not fail the completed compilation, change global build success or affect other entries. The dev view reuses the compiler-error presentation, keeps hot reload, and reports in the browser and the server terminal. Three categories stay distinct: an explicit entry `Error!` outcome, a compiler-identified assertion failure, and an unexpected fault that escaped the owned startup wrapper. Assertion identity is compiler-owned, never message-text matching. The report protocol, including same-origin validation, deduplication and the prohibition on global build-state poisoning, lives in `docs/build-system-design.md` > `Development entry-error reports`. The @../../../docs/progress (Progress matrix) records current support.
 
-Builder slot contributions are separate from body fragments. The compiler validates each direct const root `$in` against the active builder's registered destinations and folds its structural String. The HTML builder interprets the named fragments once: scalar metadata concatenates in source order, explicit empty values stay supplied, and title fallback, prefix/postfix and escaping follow the document contract. Each `stylesheets` contribution must identify one tracked CSS origin; the first origin wins and renders relative to the page. Complete `head` contributions deduplicate after URL rendering and follow built-in head content. JavaScript and HTML-Wasm consume the same slot plan, so metadata, link order and body output match.
+Builder slot contributions are separate from body fragments. The compiler validates each direct const root `$in` against the active builder's registered destinations and folds its structural `String`. The HTML builder interprets the named fragments once: scalar metadata concatenates in source order, explicit empty values stay supplied, and title fallback, prefix/postfix and escaping follow the document contract. Each `stylesheets` contribution must identify one tracked CSS origin; the first origin wins and renders relative to the page. Complete `head` contributions deduplicate after URL rendering and follow built-in head content. JavaScript and HTML-Wasm consume the same slot plan, so metadata, link order and body output match.
 
 The result is a document anatomy: HTML shell, paragraph text, script tags, runtime references and whatever the entry needs to boot.
 
@@ -227,13 +227,6 @@ Backend generation failures belong to the backend article. Assembly failures bel
 **Benefit:** output ownership stays auditable and repeatable.
 
 **Cost:** builders must declare every produced file and ownership transition.
-
-## Roadmap and current status
-
-- **Accepted design:** build-system-owned output writing and manifests, and structural resource anchors the builder lowers once placement and a URL context exist.
-- **Current implementation:** HTML, resource and backend progress rows. Resource linking uses structural Resource/SiteRoot pieces, exact live-origin unions and builder-owned URL contexts.
-- **Queued work:** `html_project_backend_wasm_final_implementation_plan.md` for the mixed backend, and capability-checked runtime title mutation. Builder slots own initial document metadata and entry selection uses `@entry.moth` presence.
-- **Deferred or outside scope:** backend-owned output directories, content-addressed output names and general resource transformation pipelines. Stale artefact cleanup itself is accepted and current, scoped to manifest paths the selected builder and profile own.
 
 ## Exit state
 

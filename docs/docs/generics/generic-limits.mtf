@@ -4,7 +4,7 @@ Unconstrained generic code can move values around but cannot assume type-specifi
 
 - pass values through
 - return them
-- store them in generic structs or choices
+- store them in generic Custom Types
 - forward them to another generic function when immediate evidence solves the call
 - use generic parameters in local annotations
 
@@ -20,26 +20,36 @@ Unconstrained generic code can move values around but cannot assume type-specifi
 A trait bound may enable the unique receiver behaviour provided by its static contract.
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT must:
-        display |This| -> String
-    ;
+    DISPLAY_TEXT = {
+        display {This -> String},
+    }
 
-    render type Item is DISPLAY_TEXT |item Item| -> String:
+    render type Item is DISPLAY_TEXT {
+        item Item -> String
+    :
         return item.display()
-    ;
+    }
 ]
 
-### Current implementation limits
+### Forms Moth rejects
 
 - explicit call-site generic syntax
-- inline generic parameter sugar such as `|value type A|`
+- inline generic parameter sugar such as `value type A`
 - recursive generic types
 - receiver methods on concrete instances
-- generic external package functions and types
-- nested inline `of` applications beyond the accepted single application
+- nested inline `of` applications
 - public `Option`/`Result` constructors
 
-### Outside generic design scope
+### Custom Types
+
+Standalone hidden anonymous values cannot serve as arbitrary generic arguments.
+A named type can contain declaration-owned anonymous children and still serve
+as an ordinary generic argument. Inline children inherit the enclosing type
+parameters. Their defaults must be semantically independent of those parameters.
+See @../custom-types/#anonymous-custom-types (Anonymous custom types) and
+@../custom-types/#construction-and-fields (Construction and fields).
+
+### Other limits
 
 - generic function values
 - higher-order polymorphism
@@ -57,14 +67,8 @@ A trait bound may enable the unique receiver behaviour provided by its static co
 - specialization
 - associated types
 
-Deferred surfaces may land in future Alpha iterations. Outside-scope surfaces require an explicit language-philosophy change before they can be added.
-
-General closures, generic function values and higher-order polymorphism remain
-outside scope. A narrower design for references to named, monomorphic,
-non-capturing functions remains an open question rather than deferred generic
-work.
+A @../closures/ (closure) takes its signature from a declared callback slot.
 
 ### Concepts related to generic limits
 
 - For trait bounds see @../traits/#generic-trait-bounds (Generic trait bounds).
-- For the current implementation status see @../progress (Progress matrix).

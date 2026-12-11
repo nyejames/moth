@@ -1,7 +1,7 @@
 //! Compatibility check tests for `type_coercion::compatibility`.
 
 use crate::compiler_frontend::datatypes::builtin_type_ids;
-use crate::compiler_frontend::datatypes::definitions::StructTypeDefinition;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::BuiltinTypeConstructor;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeConstructor};
@@ -13,15 +13,15 @@ use crate::compiler_frontend::type_coercion::compatibility::{
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 /// One fieldless nominal struct definition whose registration-assigned identity is still unset.
-fn unregistered_struct_definition(path: PathId, const_record: bool) -> StructTypeDefinition {
-    StructTypeDefinition {
-        // `register_nominal_struct` overwrites this placeholder and returns the real identity,
+fn unregistered_struct_definition(path: PathId) -> CustomTypeDefinition {
+    CustomTypeDefinition {
+        // `register_nominal_custom` overwrites this placeholder and returns the real identity,
         // so fixtures must take nominal ids from registration rather than from this literal.
         id: NominalTypeId(0),
         path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record,
+        variants: Box::new([]),
     }
 }
 
@@ -177,7 +177,7 @@ fn fixed_and_growable_collections_are_not_compatible() {
 }
 
 #[test]
-fn struct_type_identity_is_nominal_and_const_record_sensitive_only() {
+fn custom_type_compatibility_uses_the_nominal_path() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut env = TypeEnvironment::new();
@@ -185,14 +185,10 @@ fn struct_type_identity_is_nominal_and_const_record_sensitive_only() {
         .try_intern_portable_path("User", &mut string_table)
         .expect("test path fits");
 
-    let (_, runtime_a) = env.register_nominal_struct(unregistered_struct_definition(path, false));
-    let (_, runtime_b) = env.register_nominal_struct(unregistered_struct_definition(path, false));
-    let (_, const_record) = env.register_nominal_struct(unregistered_struct_definition(path, true));
+    let (_, runtime_a) = env.register_nominal_custom(unregistered_struct_definition(path));
+    let (_, runtime_b) = env.register_nominal_custom(unregistered_struct_definition(path));
 
-    // Same nominal path, same const_record flag => compatible.
     assert!(is_type_compatible(runtime_a, runtime_b, &env));
-    // Const-record vs runtime => incompatible.
-    assert!(!is_type_compatible(runtime_a, const_record, &env));
 }
 
 #[test]
@@ -204,8 +200,7 @@ fn generic_instance_same_arguments_are_compatible() {
         .try_intern_portable_path("Pair", &mut string_table)
         .expect("test path fits");
 
-    let (pair_nominal, _) =
-        env.register_nominal_struct(unregistered_struct_definition(pair_path, false));
+    let (pair_nominal, _) = env.register_nominal_custom(unregistered_struct_definition(pair_path));
 
     let i32_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
     let string = env.builtins().string;
@@ -219,30 +214,6 @@ fn generic_instance_same_arguments_are_compatible() {
 }
 
 #[test]
-fn const_record_generic_instance_is_not_compatible_with_runtime_generic_instance() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut env = TypeEnvironment::new();
-    let pair_path = path_fork
-        .try_intern_portable_path("Pair", &mut string_table)
-        .expect("test path fits");
-
-    let (runtime_nominal, _) =
-        env.register_nominal_struct(unregistered_struct_definition(pair_path, false));
-    let (const_nominal, _) =
-        env.register_nominal_struct(unregistered_struct_definition(pair_path, true));
-
-    let i32_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    let string = env.builtins().string;
-
-    let runtime_instance =
-        env.intern_generic_instance(runtime_nominal, Box::new([i32_type, string]));
-    let const_instance = env.intern_generic_instance(const_nominal, Box::new([i32_type, string]));
-
-    assert!(!is_type_compatible(runtime_instance, const_instance, &env));
-}
-
-#[test]
 fn generic_instance_argument_order_still_matters() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -251,8 +222,7 @@ fn generic_instance_argument_order_still_matters() {
         .try_intern_portable_path("Pair", &mut string_table)
         .expect("test path fits");
 
-    let (pair_nominal, _) =
-        env.register_nominal_struct(unregistered_struct_definition(pair_path, false));
+    let (pair_nominal, _) = env.register_nominal_custom(unregistered_struct_definition(pair_path));
 
     let i32_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
     let string = env.builtins().string;

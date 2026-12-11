@@ -25,6 +25,7 @@ use crate::compiler_frontend::module_compilation::{
     Module, ModuleExternalImport, ResolvedConstFragment,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::projects::html_project::CompiledHtmlModuleArtifacts;
 use crate::projects::html_project::compile_input::HtmlModuleCompileInput;
 use crate::projects::html_project::document_config::HtmlDocumentConfig;
 use crate::projects::html_project::document_shell::{
@@ -38,7 +39,6 @@ use crate::projects::html_project::output_plan::CanonicalPageRoute;
 use crate::projects::html_project::structural_url_renderer::StructuralUrlRenderer;
 use crate::timing_scope;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Fixed release fallback, inserted as text rather than application HTML.
@@ -87,12 +87,6 @@ pub(crate) struct HtmlDocumentRenderInput<'a> {
     pub use_module_script: bool,
 }
 
-/// Artifacts produced by the JS-only HTML compilation path.
-pub(crate) struct CompiledHtmlJsModule {
-    pub output_files: Vec<OutputFile>,
-    pub html_output_path: PathBuf,
-}
-
 /// Complete JS-only compilation input for one entry and its linked module selection.
 pub(crate) struct HtmlJsCompileInput<'a> {
     pub(crate) module: &'a Module,
@@ -131,7 +125,7 @@ pub(crate) struct HtmlJsCompileInput<'a> {
 pub(crate) fn compile_html_module_js(
     input: HtmlJsCompileInput<'_>,
     string_table: &StringTable,
-) -> Result<CompiledHtmlJsModule, InfrastructureFailure> {
+) -> Result<CompiledHtmlModuleArtifacts, InfrastructureFailure> {
     let HtmlJsCompileInput {
         module,
         external_imports,
@@ -304,7 +298,7 @@ pub(crate) fn compile_html_module_js(
     ));
     output_files.extend(glue_output_files);
 
-    Ok(CompiledHtmlJsModule {
+    Ok(CompiledHtmlModuleArtifacts {
         output_files,
         html_output_path: route.logical_html_path.clone(),
     })
@@ -565,7 +559,7 @@ fn append_startup_lifecycle(
         html.push_str(&format!(
             "{indent}  if (typeof globalThis.__moth_record_entry_failure === \"function\") {{\n\
              {indent}    var moth_error = moth_result.value;\n\
-             {indent}    globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error), moth_error.__moth_location ?? null);\n\
+             {indent}    globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error));\n\
              {indent}  }}\n"
         ));
         html.push_str(&format!(

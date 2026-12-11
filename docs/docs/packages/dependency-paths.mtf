@@ -1,6 +1,6 @@
-Dependency paths resolve declaration surfaces, not file bytes. Every source dependency clause resolves from the declaring file's owning module root, not the file's physical directory.
+Dependency paths resolve declaration surfaces, not file bytes. Ordinary source dependency paths resolve from the declaring file's owning module root, not the file's physical directory. Exact package build declarations in `@config.moth` make external packages available for ordinary source to bind.
 
-A dependency path has three distinct roles:
+Outside `@config.moth`, a dependency path has three distinct roles:
 
 - `@module symbol` in expression position is a qualified expression reference. It selects one symbol as an operand.
 - `@module symbol, other` in statement position is an ordinary dependency clause. It binds the selected names for later statements.
@@ -15,6 +15,36 @@ A facade may publish names under a public route. A path can then name that
 route below the facade, such as `@child/forms`. The suffix is a published
 provider path, not a physical directory or child module. See @#public-route-paths
 (Public route paths).
+
+### Exact package build declarations @#exact-package-builds
+
+At the top level of `@config.moth`, declare a direct dependency on an external Moth-source package with `@name::ObVer` and an optional `as` alias:
+
+[codeblock, $code "moth":
+    @cool_package::2026.32.0
+    @renderer::2027.2-debug as graphics
+]
+
+The name must be one package identifier. The qualifier takes one exact @https://nyejames.com/pages/obver (ObVer) build identifier, not a string expression, version range or setting. A zero micro counter normalises away: `2026.32.0` requests `2026.32`. The label belongs to the exact build identity, so `2027.2-debug` and `2027.2` select different builds and neither falls back to the other.
+
+Config declares whole packages only. It doesn't accept unqualified package names, selected symbols, module subpaths or filesystem paths. It also doesn't bind package symbols or evaluate package code. Declare each canonical package name at most once per project or package, even if the versions or aliases differ.
+
+In ordinary source, bind a declared package without the qualifier:
+
+[codeblock, $code "moth":
+    @cool_package
+    @cool_package/forms as forms
+    @graphics
+]
+
+`@cool_package/forms` works only if the package facade publishes `forms`. The config alias replaces the source-visible root, so use `@graphics`, not `@renderer`. The alias changes neither the package/build identity nor its resource output prefix. It applies across the declaring project or package, unlike an ordinary file-local dependency alias.
+
+Ordinary source clauses, qualified expressions and file values don't accept a package build qualifier. External package roots come only from direct declarations in the owning project or package. A package's transitive dependencies stay private to the package that declares them.
+
+Moth requires permission to list the immediate parent of a found entry so Moth
+can verify its stored spelling. Moth checks the requested names only, not
+sibling builds as candidates. See @../project-structure/#project-config
+(Project config) for library settings and how to disable lookup without probes.
 
 ### Qualified expression references
 
@@ -44,14 +74,15 @@ A qualified reference creates an early provider-dependency fact, not a dependenc
 - **Module-root-relative**: dependency clauses resolve from the declaring file's owning module root. Example: inside `internal/deep/renderer.moth`, `@accounts Account` resolves to `accounts.moth`, not `internal/deep/accounts.moth`.
 - **Child module**: reaching a child normal module exposes only its `@mod.moth` facade. Dependency clauses cannot bypass that facade with paths such as `@child/internal`. A public route adds a path below the facade, such as `@child/forms`, and exposes only names published there.
 - **Support package**: scoped `@package.moth` packages are depended on by package name. Consumers never encode ancestor paths. A support-only child remains importable only by eligible consumers through its support surface. Public routes from that support facade appear under the package name, such as `@shared/validation`.
+- **Declared external source package**: `@graphics` binds a directly declared package by its source-visible root. Public routes sit below that root. Neither the installed path nor the version appears in the source dependency path.
 - **Entry-only child module**: an entry-only directory has no importable normal interface. A dependency that requests one receives a missing-surface diagnostic. The entry is never activated.
-- **Core binding-backed package**: `@core/math`, `@core/text` and current peers are registered by the builder.
+- **Core binding-backed package**: `@core/math`, `@core/text` and other Core packages are registered by the builder.
 - **Core source-backed package**: `@core/html` and `@core/css` are compiler-provided Moth source packages and the fixed template prelude providers. Each publishes through a directly contained `@package.moth`. A source package that publishes routes exposes them beneath its registered package path, never as a new package root.
 - **Builder source-backed package**: `@builder/web/site` belongs to the HTML builder and publishes through a directly contained `@package.moth`. A `forms` route on that package is reached as `@builder/web/site/forms`.
 - **Builder binding-backed package**: `@builder/web/canvas` is a builder-owned runtime package with no source facade.
 - **JavaScript file**: project-local annotated JavaScript files require `.js` and a builder external import provider. The `.js` extension is kept.
 
-### Public route paths
+### Public route paths @#public-route-paths
 
 A public route is a provider path below a facade. `@child/forms` names the
 `forms` route published by `child`. It does not resolve `child/forms` as a

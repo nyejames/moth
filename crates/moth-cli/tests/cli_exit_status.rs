@@ -502,10 +502,15 @@ fn unknown_check_and_build_flags_exit_with_failure() {
 }
 
 #[test]
-fn version_exits_successfully() {
-    let output = run_moth(&["--version"]);
+fn version_flags_report_the_pinned_moth_release() {
+    let expected = format!("moth {}\n", moth::RELEASE_VERSION);
+    for flag in ["--version", "-v", "-V"] {
+        let output = run_moth(&[flag]);
 
-    assert!(output.status.success());
+        assert!(output.status.success(), "{flag}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{flag}");
+        assert!(output.stderr.is_empty(), "{flag}");
+    }
 }
 
 #[cfg(unix)]

@@ -2,8 +2,8 @@
 
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-    FunctionParameterDefinition, FunctionTypeDefinition, StructTypeDefinition, TypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition, FunctionParameterDefinition,
+    FunctionTypeDefinition, TypeDefinition,
 };
 use crate::compiler_frontend::datatypes::display::display_type;
 use crate::compiler_frontend::datatypes::environment::{
@@ -335,27 +335,32 @@ fn display_renders_choice_variants() {
     let ready = table.get_or_intern("Ready".to_string());
     let failed = table.get_or_intern("Failed".to_string());
 
-    let (_, type_id) = env.register_nominal_choice(ChoiceTypeDefinition {
+    let reason = test_path(&mut path_builder, &mut table, "reason");
+    let (_, type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
+        generic_parameters: None,
+        fields: Box::new([]),
         variants: vec![
-            ChoiceVariantDefinition {
+            CustomVariantDefinition {
                 name: ready,
                 tag: 0,
-                payload: ChoiceVariantPayloadDefinition::Unit,
+                payload: Box::new([]),
                 span: None,
             },
-            ChoiceVariantDefinition {
+            CustomVariantDefinition {
                 name: failed,
                 tag: 1,
-                payload: ChoiceVariantPayloadDefinition::Record {
-                    fields: Box::new([]),
-                },
+                payload: vec![FieldDefinition {
+                    name: reason,
+                    type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                    span: None,
+                }]
+                .into_boxed_slice(),
                 span: None,
             },
         ]
         .into_boxed_slice(),
-        generic_parameters: None,
     });
 
     assert_eq!(
@@ -378,118 +383,140 @@ fn display_renders_generic_parameter_names() {
 }
 
 #[test]
-fn nominal_struct_registration_allocates_id() {
+fn custom_shapes_have_distinct_identities_and_split_member_lookup() {
     let mut env = TypeEnvironment::new();
     let mut table = StringTable::new();
-    let mut path_builder = PathInternerBuilder::new();
-    let path = test_path(&mut path_builder, &mut table, "Point");
-
-    let struct_def = StructTypeDefinition {
-        id: NominalTypeId(0), // will be overwritten by register_nominal_struct
-        path,
-        fields: Box::new([]),
-        generic_parameters: None,
-        const_record: false,
-    };
-
-    let (nominal_id, type_id) = env.register_nominal_struct(struct_def);
-
-    assert_eq!(
-        env.type_kind(type_id),
-        Some(super::super::queries::TypeKind::Struct)
-    );
-    assert_eq!(
-        env.nominal_path_by_id(nominal_id),
-        Some(&path),
-        "nominal path should be retrievable"
-    );
-    assert_eq!(
-        env.nominal_id_for_path(&path),
-        Some(nominal_id),
-        "reverse lookup by path should work"
-    );
-}
-
-#[test]
-fn nominal_choice_registration_allocates_id() {
-    let mut env = TypeEnvironment::new();
-    let mut table = StringTable::new();
-    let mut path_builder = PathInternerBuilder::new();
-    let path = test_path(&mut path_builder, &mut table, "Status");
-
-    let choice_def = ChoiceTypeDefinition {
-        id: NominalTypeId(0),
-        path,
-        variants: Box::new([]),
-        generic_parameters: None,
-    };
-
-    let (nominal_id, type_id) = env.register_nominal_choice(choice_def);
-
-    assert_eq!(
-        env.type_kind(type_id),
-        Some(super::super::queries::TypeKind::Choice)
-    );
-    assert_eq!(env.nominal_path_by_id(nominal_id), Some(&path));
-}
-
-#[test]
-fn member_definition_queries_return_borrowed_views_and_direct_matches() {
-    let mut env = TypeEnvironment::new();
-    let mut table = StringTable::new();
-
     let mut path_builder = PathInternerBuilder::new();
     let value_name = test_path(&mut path_builder, &mut table, "value");
+    let detail_name = test_path(&mut path_builder, &mut table, "detail");
+    let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    let string_type = env.builtins().string;
+
     let point_path = test_path(&mut path_builder, &mut table, "Point");
-    let (_, point_type_id) = env.register_nominal_struct(StructTypeDefinition {
+    let (point_nominal, point_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: point_path,
+        generic_parameters: None,
         fields: vec![FieldDefinition {
             name: value_name,
-            type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),
+            type_id: int_type,
             span: None,
         }]
         .into_boxed_slice(),
-        generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
 
-    let borrowed_fields: Option<&[FieldDefinition]> = env.fields_for(point_type_id);
-    assert_eq!(borrowed_fields.map(|fields| fields.len()), Some(1));
+    let ready_name = table.intern("Ready");
+    let status_path = test_path(&mut path_builder, &mut table, "Status");
+    let (status_nominal, status_type_id) = env.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: status_path,
+        generic_parameters: None,
+        fields: Box::new([]),
+        variants: vec![CustomVariantDefinition {
+            name: ready_name,
+            tag: 0,
+            payload: Box::new([]),
+            span: None,
+        }]
+        .into_boxed_slice(),
+    });
+
+    let full_name = table.intern("Full");
+    let envelope_path = test_path(&mut path_builder, &mut table, "Envelope");
+    let (envelope_nominal, envelope_type_id) = env.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: envelope_path,
+        generic_parameters: None,
+        fields: vec![FieldDefinition {
+            name: value_name,
+            type_id: int_type,
+            span: None,
+        }]
+        .into_boxed_slice(),
+        variants: vec![CustomVariantDefinition {
+            name: full_name,
+            tag: 0,
+            payload: vec![FieldDefinition {
+                name: detail_name,
+                type_id: string_type,
+                span: None,
+            }]
+            .into_boxed_slice(),
+            span: None,
+        }]
+        .into_boxed_slice(),
+    });
+
+    assert_ne!(point_nominal, status_nominal);
+    assert_ne!(status_nominal, envelope_nominal);
+    assert_ne!(point_nominal, envelope_nominal);
+    assert_ne!(point_type_id, status_type_id);
+    assert_ne!(status_type_id, envelope_type_id);
+    assert_ne!(point_type_id, envelope_type_id);
+    for (path, nominal, type_id) in [
+        (point_path, point_nominal, point_type_id),
+        (status_path, status_nominal, status_type_id),
+        (envelope_path, envelope_nominal, envelope_type_id),
+    ] {
+        assert_eq!(env.nominal_id_for_path(&path), Some(nominal));
+        assert_eq!(env.nominal_path_by_id(nominal), Some(&path));
+        assert_eq!(
+            env.type_kind(type_id),
+            Some(super::super::queries::TypeKind::Custom)
+        );
+    }
+
+    let point_fields = env
+        .fields_for(point_type_id)
+        .expect("field-only type should expose common fields");
+    assert_eq!(point_fields.len(), 1);
+    assert_eq!(point_fields[0].type_id, int_type);
+    assert_eq!(
+        env.variants_for(point_type_id)
+            .map(|variants| variants.len()),
+        Some(0),
+        "field-only variants_for is an empty slice, not None"
+    );
+
+    assert_eq!(
+        env.fields_for(status_type_id).map(|fields| fields.len()),
+        Some(0),
+        "variant-only fields_for is an empty slice, not None"
+    );
+    let status_variants = env
+        .variants_for(status_type_id)
+        .expect("variant-only type should expose variants");
+    assert_eq!(status_variants.len(), 1);
+    assert!(status_variants[0].payload.is_empty());
+    assert_eq!(status_variants[0].name, ready_name);
+
+    let envelope_fields = env
+        .fields_for(envelope_type_id)
+        .expect("mixed type should expose common fields");
+    assert_eq!(envelope_fields.len(), 1);
+    assert_eq!(envelope_fields[0].name, value_name);
+    assert_eq!(envelope_fields[0].type_id, int_type);
+    let envelope_variants = env
+        .variants_for(envelope_type_id)
+        .expect("mixed type should expose variants");
+    assert_eq!(envelope_variants.len(), 1);
+    assert_eq!(envelope_variants[0].name, full_name);
+    assert_eq!(envelope_variants[0].payload.len(), 1);
+    assert_eq!(envelope_variants[0].payload[0].name, detail_name);
+    assert_eq!(envelope_variants[0].payload[0].type_id, string_type);
 
     let path_fork = path_builder.fork_source().fork_for_module();
     let value_id = table.intern("value");
     let value_field = env
         .field_for(point_type_id, value_id, &path_fork)
-        .expect("direct field lookup should find base struct field");
-    assert_eq!(
-        value_field.type_id,
-        builtin_type_ids::fixed_scalar(FixedScalar::I32)
+        .expect("direct field lookup should find the common field");
+    assert_eq!(value_field.type_id, int_type);
+    assert!(
+        env.field_for(envelope_type_id, table.intern("detail"), &path_fork)
+            .is_none(),
+        "payload fields are not common-field lookups"
     );
-
-    let ready_name = table.intern("Ready");
-    let status_path = test_path(&mut path_builder, &mut table, "Status");
-    let (_, status_type_id) = env.register_nominal_choice(ChoiceTypeDefinition {
-        id: NominalTypeId(0),
-        path: status_path,
-        variants: vec![ChoiceVariantDefinition {
-            name: ready_name,
-            tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Unit,
-            span: None,
-        }]
-        .into_boxed_slice(),
-        generic_parameters: None,
-    });
-
-    let borrowed_variants: Option<&[ChoiceVariantDefinition]> = env.variants_for(status_type_id);
-    assert_eq!(borrowed_variants.map(|variants| variants.len()), Some(1));
-
-    let ready_variant = env
-        .variants_for(status_type_id)
-        .and_then(|variants| variants.iter().find(|variant| variant.name == ready_name))
-        .expect("direct variant lookup should find base choice variant");
-    assert_eq!(ready_variant.tag, 0);
 }
 
 #[test]
@@ -510,17 +537,17 @@ fn generic_member_definition_queries_return_substituted_borrowed_views() {
 
     let item_name = test_path(&mut path_builder, &mut table, "item");
     let box_path = test_path(&mut path_builder, &mut table, "Box");
-    let (box_nominal_id, _) = env.register_nominal_struct(StructTypeDefinition {
+    let (box_nominal_id, _) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: box_path,
+        generic_parameters: Some(box_parameter_list),
         fields: vec![FieldDefinition {
             name: item_name,
             type_id: box_parameter_type_id,
             span: None,
         }]
         .into_boxed_slice(),
-        generic_parameters: Some(box_parameter_list),
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let box_of_int = env.intern_generic_instance(
@@ -550,41 +577,38 @@ fn generic_member_definition_queries_return_substituted_borrowed_views() {
         .type_id_for_generic_parameter(state_parameter_id)
         .expect("registered choice parameter should have a TypeId");
 
-    let full_name = table.intern("Full");
     let state_path = test_path(&mut path_builder, &mut table, "State");
-    let (state_nominal_id, _) = env.register_nominal_choice(ChoiceTypeDefinition {
+    let full_name = table.intern("Full");
+    let inner_name = test_path(&mut path_builder, &mut table, "inner");
+    let (state_nominal_id, _) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: state_path,
-        variants: vec![ChoiceVariantDefinition {
+        generic_parameters: Some(state_parameter_list),
+        fields: Box::new([]),
+        variants: vec![CustomVariantDefinition {
             name: full_name,
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Record {
-                fields: vec![FieldDefinition {
-                    name: test_path(&mut path_builder, &mut table, "inner"),
-                    type_id: state_parameter_type_id,
-                    span: None,
-                }]
-                .into_boxed_slice(),
-            },
+            payload: vec![FieldDefinition {
+                name: inner_name,
+                type_id: state_parameter_type_id,
+                span: None,
+            }]
+            .into_boxed_slice(),
             span: None,
         }]
         .into_boxed_slice(),
-        generic_parameters: Some(state_parameter_list),
     });
 
     let state_of_string =
         env.intern_generic_instance(state_nominal_id, Box::new([env.builtins().string]));
-    let borrowed_variants: Option<&[ChoiceVariantDefinition]> = env.variants_for(state_of_string);
+    let borrowed_variants: Option<&[CustomVariantDefinition]> = env.variants_for(state_of_string);
     assert_eq!(borrowed_variants.map(|variants| variants.len()), Some(1));
 
     let full_variant = env
         .variants_for(state_of_string)
         .and_then(|variants| variants.iter().find(|variant| variant.name == full_name))
         .expect("direct variant lookup should find substituted generic variant");
-    let ChoiceVariantPayloadDefinition::Record { fields } = &full_variant.payload else {
-        panic!("generic choice variant should keep record payload fields");
-    };
-    assert_eq!(fields[0].type_id, env.builtins().string);
+    assert_eq!(full_variant.payload[0].type_id, env.builtins().string);
 }
 
 #[test]
@@ -604,30 +628,16 @@ fn receiver_key_queries_use_type_id_semantics() {
 
     let mut path_builder = PathInternerBuilder::new();
     let point_path = test_path(&mut path_builder, &mut table, "Point");
-    let (_, point_type_id) = env.register_nominal_struct(StructTypeDefinition {
+    let (_, point_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: point_path,
-        fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
     assert_eq!(
         env.receiver_key_for_type_id(point_type_id),
-        Some(ReceiverKey::Struct(point_path))
-    );
-
-    let const_config_path = test_path(&mut path_builder, &mut table, "Config");
-    let (_, const_config_type_id) = env.register_nominal_struct(StructTypeDefinition {
-        id: NominalTypeId(0),
-        path: const_config_path,
-        fields: Box::new([]),
-        generic_parameters: None,
-        const_record: true,
-    });
-    assert_eq!(
-        env.receiver_key_for_type_id(const_config_type_id),
-        Some(ReceiverKey::Struct(const_config_path)),
-        "const records still need the receiver key so member lookup can report the const-call diagnostic"
+        Some(ReceiverKey::Custom(point_path))
     );
 
     let external_type = ExternalTypeId(42);
@@ -644,12 +654,12 @@ fn receiver_key_queries_use_type_id_semantics() {
         env.register_generic_parameter_list(box_parameters.into_iter(), &Default::default());
     let box_parameter_list = registered_box_parameters.list_id;
     let box_path = test_path(&mut path_builder, &mut table, "Box");
-    let (box_nominal_id, _) = env.register_nominal_struct(StructTypeDefinition {
+    let (box_nominal_id, _) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: box_path,
-        fields: Box::new([]),
         generic_parameters: Some(box_parameter_list),
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
     let box_of_int = env.intern_generic_instance(
         box_nominal_id,
@@ -657,7 +667,7 @@ fn receiver_key_queries_use_type_id_semantics() {
     );
     assert_eq!(
         env.receiver_key_for_type_id(box_of_int),
-        Some(ReceiverKey::Struct(box_path)),
+        Some(ReceiverKey::Custom(box_path)),
         "generic instances use their constructor key for receiver-method lookup"
     );
 }
@@ -675,36 +685,38 @@ fn updating_choice_variants_preserves_generic_parameter_list() {
         .register_generic_parameter_list(parameter_ids.into_iter(), &Default::default())
         .list_id;
 
-    let (_, choice_type_id) = env.register_nominal_choice(ChoiceTypeDefinition {
+    let (_, shape_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
-        variants: Box::new([]),
         generic_parameters: Some(parameter_list),
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
 
-    env.update_choice_variants(
-        choice_type_id,
-        vec![ChoiceVariantDefinition {
+    env.update_nominal_members(
+        shape_type_id,
+        Box::new([]),
+        vec![CustomVariantDefinition {
             name: table.intern("Empty"),
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Unit,
+            payload: Box::new([]),
             span: None,
         }]
         .into_boxed_slice(),
     );
 
     assert_eq!(
-        env.generic_parameter_list_id_for_type(choice_type_id),
+        env.generic_parameter_list_id_for_type(shape_type_id),
         Some(parameter_list)
     );
 }
 
 #[test]
-fn updating_choice_variants_refreshes_generic_instance_variant_cache() {
+fn updating_nominal_members_refreshes_mixed_generic_instance_views() {
     let mut env = TypeEnvironment::new();
     let mut table = StringTable::new();
     let mut path_builder = PathInternerBuilder::new();
-    let path = test_path(&mut path_builder, &mut table, "State");
+    let path = test_path(&mut path_builder, &mut table, "Envelope");
     let parameter_name = table.intern("T");
 
     let parameter_ids = single_generic_parameter_list(parameter_name);
@@ -716,125 +728,89 @@ fn updating_choice_variants_refreshes_generic_instance_variant_cache() {
         .type_id_for_generic_parameter(parameter_id)
         .expect("registered generic parameter should have a TypeId");
 
-    let (nominal_id, choice_type_id) = env.register_nominal_choice(ChoiceTypeDefinition {
+    let full = table.intern("Full");
+    let (nominal_id, type_id) = env.register_nominal_shell(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
-        variants: Box::new([]),
         generic_parameters: Some(parameter_list),
-    });
-
-    let int_type_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    let instance_type_id = env.intern_generic_instance(nominal_id, Box::new([int_type_id]));
-
-    assert_eq!(
-        env.variants_for(instance_type_id)
-            .map(|variants| variants.len()),
-        Some(0),
-        "the pre-update instance starts with the shell's empty variant list"
-    );
-
-    env.update_choice_variants(
-        choice_type_id,
-        vec![
-            ChoiceVariantDefinition {
-                name: table.intern("Empty"),
-                tag: 0,
-                payload: ChoiceVariantPayloadDefinition::Unit,
-                span: None,
-            },
-            ChoiceVariantDefinition {
-                name: table.intern("Full"),
-                tag: 1,
-                payload: ChoiceVariantPayloadDefinition::Record {
-                    fields: vec![FieldDefinition {
-                        name: test_path(&mut path_builder, &mut table, "value"),
-                        type_id: parameter_type_id,
-                        span: None,
-                    }]
-                    .into_boxed_slice(),
-                },
-                span: None,
-            },
-        ]
-        .into_boxed_slice(),
-    );
-
-    let variants = env
-        .variants_for(instance_type_id)
-        .expect("generic choice instance should expose substituted variants");
-
-    assert_eq!(variants.len(), 2);
-    assert!(matches!(
-        &variants[0].payload,
-        ChoiceVariantPayloadDefinition::Unit
-    ));
-
-    let ChoiceVariantPayloadDefinition::Record { fields } = &variants[1].payload else {
-        panic!("second variant should keep its payload fields");
-    };
-
-    assert_eq!(fields[0].type_id, int_type_id);
-}
-
-#[test]
-fn updating_struct_fields_refreshes_cached_substituted_generic_instance_views() {
-    let mut env = TypeEnvironment::new();
-    let mut table = StringTable::new();
-    let mut path_builder = PathInternerBuilder::new();
-    let path = test_path(&mut path_builder, &mut table, "Box");
-    let parameter_name = table.intern("T");
-
-    let parameter_ids = single_generic_parameter_list(parameter_name);
-    let registered_parameters =
-        env.register_generic_parameter_list(parameter_ids.into_iter(), &Default::default());
-    let parameter_list = registered_parameters.list_id;
-    let parameter_id = registered_parameters.canonical_by_local[&TypeParameterId(0)];
-    let parameter_type_id = env
-        .type_id_for_generic_parameter(parameter_id)
-        .expect("registered generic parameter should have a TypeId");
-
-    let (nominal_id, struct_type_id) = env.register_nominal_struct(StructTypeDefinition {
-        id: NominalTypeId(0),
-        path,
         fields: Box::new([]),
-        generic_parameters: Some(parameter_list),
-        const_record: false,
+        variants: Box::new([CustomVariantDefinition {
+            name: full,
+            tag: 0,
+            payload: Box::new([]),
+            span: None,
+        }]),
     });
 
-    let box_of_parameter = env.intern_generic_instance(nominal_id, Box::new([parameter_type_id]));
+    let instance_of_parameter =
+        env.intern_generic_instance(nominal_id, Box::new([parameter_type_id]));
     let int_type_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
     let mut mapping = FxHashMap::default();
     mapping.insert(parameter_id, int_type_id);
 
-    let box_of_int = env.substitute_type_id(box_of_parameter, &mapping);
+    let instance_of_int = env.substitute_type_id(instance_of_parameter, &mapping);
+    assert!(
+        env.custom_type_for(instance_of_int)
+            .is_some_and(CustomTypeDefinition::has_variants)
+    );
+    assert!(!env.custom_members_published(instance_of_int));
     assert_eq!(
-        env.fields_for(box_of_int).map(|fields| fields.len()),
+        env.fields_for(instance_of_int).map(|fields| fields.len()),
         Some(0),
-        "the pre-update generic instance starts with the shell's empty field list"
+        "the pre-update instance starts with the shell's empty common fields"
+    );
+    assert_eq!(
+        env.variants_for(instance_of_int)
+            .map(|variants| variants.len()),
+        Some(0),
+        "the pre-update instance keeps untyped variant identities out of payload lookups"
     );
 
-    env.update_struct_fields(
-        struct_type_id,
+    let common_name = test_path(&mut path_builder, &mut table, "common");
+    let payload_name = test_path(&mut path_builder, &mut table, "payload");
+    env.update_nominal_members(
+        type_id,
         vec![FieldDefinition {
-            name: test_path(&mut path_builder, &mut table, "value"),
+            name: common_name,
             type_id: parameter_type_id,
             span: None,
         }]
         .into_boxed_slice(),
+        vec![CustomVariantDefinition {
+            name: full,
+            tag: 0,
+            payload: vec![FieldDefinition {
+                name: payload_name,
+                type_id: parameter_type_id,
+                span: None,
+            }]
+            .into_boxed_slice(),
+            span: None,
+        }]
+        .into_boxed_slice(),
     );
-
-    let box_of_int_after_patch = env.substitute_type_id(box_of_parameter, &mapping);
-    assert_eq!(
-        box_of_int_after_patch, box_of_int,
-        "nominal patching should preserve the canonical generic instance TypeId"
-    );
+    assert!(env.custom_members_published(instance_of_int));
 
     let fields = env
-        .fields_for(box_of_int_after_patch)
-        .expect("updated generic struct instance should expose substituted fields");
-
+        .fields_for(instance_of_int)
+        .expect("updated mixed instance should expose the substituted common field");
     assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].name, common_name);
     assert_eq!(fields[0].type_id, int_type_id);
+
+    let variants = env
+        .variants_for(instance_of_int)
+        .expect("updated mixed instance should expose the substituted variant");
+    assert_eq!(variants.len(), 1);
+    assert_eq!(variants[0].payload.len(), 1);
+    assert_eq!(variants[0].payload[0].name, payload_name);
+    assert_eq!(variants[0].payload[0].type_id, int_type_id);
+
+    assert_eq!(
+        env.substitute_type_id(instance_of_parameter, &mapping),
+        instance_of_int,
+        "nominal patching should preserve the canonical generic instance TypeId"
+    );
 }
 
 #[test]
@@ -862,17 +838,18 @@ fn remap_string_ids_updates_definitions_indexes_and_generic_instance_caches() {
         .type_id_for_generic_parameter(box_parameter_id)
         .expect("registered box parameter should have a TypeId");
 
-    let (box_nominal_id, box_type_id) = env.register_nominal_struct(StructTypeDefinition {
+    let value_name = test_path(&mut path_builder, &mut local_table, "value");
+    let (box_nominal_id, box_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: box_path,
+        generic_parameters: Some(box_parameter_list),
         fields: vec![FieldDefinition {
-            name: test_path(&mut path_builder, &mut local_table, "value"),
+            name: value_name,
             type_id: box_parameter_type_id,
             span: Some(source_span),
         }]
         .into_boxed_slice(),
-        generic_parameters: Some(box_parameter_list),
-        const_record: false,
+        variants: Box::new([]),
     });
     let box_of_int = env.intern_generic_instance(
         box_nominal_id,
@@ -890,24 +867,24 @@ fn remap_string_ids_updates_definitions_indexes_and_generic_instance_caches() {
         .type_id_for_generic_parameter(state_parameter_id)
         .expect("registered state parameter should have a TypeId");
 
-    let (state_nominal_id, _state_type_id) = env.register_nominal_choice(ChoiceTypeDefinition {
+    let item_name = test_path(&mut path_builder, &mut local_table, "item");
+    let (state_nominal_id, _state_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: state_path,
-        variants: vec![ChoiceVariantDefinition {
+        generic_parameters: Some(state_parameter_list),
+        fields: Box::new([]),
+        variants: vec![CustomVariantDefinition {
             name: local_table.intern("Full"),
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Record {
-                fields: vec![FieldDefinition {
-                    name: test_path(&mut path_builder, &mut local_table, "item"),
-                    type_id: state_parameter_type_id,
-                    span: Some(source_span),
-                }]
-                .into_boxed_slice(),
-            },
+            payload: vec![FieldDefinition {
+                name: item_name,
+                type_id: state_parameter_type_id,
+                span: Some(source_span),
+            }]
+            .into_boxed_slice(),
             span: Some(source_span),
         }]
         .into_boxed_slice(),
-        generic_parameters: Some(state_parameter_list),
     });
     let state_of_string =
         env.intern_generic_instance(state_nominal_id, Box::new([env.builtins().string]));
@@ -1000,9 +977,7 @@ fn remap_string_ids_updates_definitions_indexes_and_generic_instance_caches() {
         .expect("generic choice substituted variants should survive remapping");
     assert_eq!(merged_table.resolve(variants[0].name), "Full");
 
-    let ChoiceVariantPayloadDefinition::Record { fields } = &variants[0].payload else {
-        panic!("choice payload should remain a record");
-    };
+    let fields = &variants[0].payload;
     assert_eq!(
         path_builder
             .paths()
@@ -1014,58 +989,35 @@ fn remap_string_ids_updates_definitions_indexes_and_generic_instance_caches() {
 }
 
 #[test]
-fn struct_and_choice_share_nominal_id_space() {
+fn custom_type_definition_resolves_registered_nominals_and_rejects_missing_ids() {
     let mut env = TypeEnvironment::new();
     let mut table = StringTable::new();
-
     let mut path_builder = PathInternerBuilder::new();
     let struct_path = test_path(&mut path_builder, &mut table, "Point");
     let choice_path = test_path(&mut path_builder, &mut table, "Status");
 
-    let (struct_nominal, _) = env.register_nominal_struct(StructTypeDefinition {
+    let (struct_nominal, struct_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_path,
-        fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
-    });
-
-    let (choice_nominal, _) = env.register_nominal_choice(ChoiceTypeDefinition {
-        id: NominalTypeId(0),
-        path: choice_path,
+        fields: Box::new([]),
         variants: Box::new([]),
-        generic_parameters: None,
-    });
-
-    assert_ne!(
-        struct_nominal, choice_nominal,
-        "structs and choices should not share NominalTypeId"
-    );
-}
-
-#[test]
-fn by_nominal_queries_reject_wrong_kind_and_missing_ids() {
-    let mut env = TypeEnvironment::new();
-    let mut table = StringTable::new();
-    let mut path_builder = PathInternerBuilder::new();
-    let struct_path = test_path(&mut path_builder, &mut table, "Point");
-    let choice_path = test_path(&mut path_builder, &mut table, "Status");
-
-    let (struct_nominal, struct_type_id) = env.register_nominal_struct(StructTypeDefinition {
-        id: NominalTypeId(0),
-        path: struct_path,
-        fields: Box::new([]),
-        generic_parameters: None,
-        const_record: false,
     });
     let interleaved_collection =
         env.intern_collection(builtin_type_ids::fixed_scalar(FixedScalar::I32), None);
 
-    let (choice_nominal, choice_type_id) = env.register_nominal_choice(ChoiceTypeDefinition {
+    let (choice_nominal, choice_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: choice_path,
-        variants: Box::new([]),
         generic_parameters: None,
+        fields: Box::new([]),
+        variants: vec![CustomVariantDefinition {
+            name: table.intern("Ready"),
+            tag: 0,
+            payload: Box::new([]),
+            span: None,
+        }]
+        .into_boxed_slice(),
     });
 
     assert_eq!(
@@ -1080,23 +1032,29 @@ fn by_nominal_queries_reject_wrong_kind_and_missing_ids() {
         env.get(interleaved_collection),
         Some(TypeDefinition::Constructed(_))
     ));
+    assert!(env.custom_type_for(interleaved_collection).is_none());
     let generated = env.fork_for_generated();
     assert_eq!(
         generated
-            .struct_definition(struct_nominal)
+            .custom_type_definition(struct_nominal)
             .map(|definition| definition.path),
         Some(struct_path)
     );
     assert_eq!(
         generated
-            .choice_definition(choice_nominal)
+            .custom_type_definition(choice_nominal)
             .map(|definition| definition.path),
         Some(choice_path)
     );
-    assert!(env.choice_definition(struct_nominal).is_none());
-    assert!(env.struct_definition(choice_nominal).is_none());
-    assert!(env.struct_definition(NominalTypeId(u32::MAX)).is_none());
-    assert!(env.choice_definition(NominalTypeId(u32::MAX)).is_none());
+    assert!(
+        generated
+            .custom_type_definition(choice_nominal)
+            .is_some_and(CustomTypeDefinition::has_variants)
+    );
+    assert!(
+        env.custom_type_definition(NominalTypeId(u32::MAX))
+            .is_none()
+    );
     assert_eq!(env.type_id_for_nominal_id(NominalTypeId(u32::MAX)), None);
 }
 
@@ -1107,23 +1065,30 @@ fn generated_fork_appends_local_nominals_after_inherited_prefix() {
     let mut path_builder = PathInternerBuilder::new();
     let inherited_path = test_path(&mut path_builder, &mut table, "Inherited");
     let (inherited_nominal, inherited_type_id) =
-        requester.register_nominal_struct(StructTypeDefinition {
+        requester.register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path: inherited_path,
-            fields: Box::new([]),
             generic_parameters: None,
-            const_record: false,
+            fields: Box::new([]),
+            variants: Box::new([]),
         });
 
     let mut generated = requester.fork_for_generated();
     let interleaved_type_id =
         generated.intern_collection(builtin_type_ids::fixed_scalar(FixedScalar::I32), None);
     let local_path = test_path(&mut path_builder, &mut table, "Local");
-    let (local_nominal, local_type_id) = generated.register_nominal_choice(ChoiceTypeDefinition {
+    let (local_nominal, local_type_id) = generated.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: local_path,
-        variants: Box::new([]),
         generic_parameters: None,
+        fields: Box::new([]),
+        variants: vec![CustomVariantDefinition {
+            name: table.intern("Ready"),
+            tag: 0,
+            payload: Box::new([]),
+            span: None,
+        }]
+        .into_boxed_slice(),
     });
 
     assert_eq!(
@@ -1159,27 +1124,27 @@ fn mutually_referring_nominal_shells_patch_the_canonical_payloads() {
     let left_field_name = test_path(&mut path_builder, &mut table, "right");
     let right_field_name = test_path(&mut path_builder, &mut table, "left");
 
-    let (_, left_type_id) = env.register_nominal_struct(StructTypeDefinition {
+    let (_, left_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: left_path,
-        fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
-    let (_, right_type_id) = env.register_nominal_struct(StructTypeDefinition {
+    let (_, right_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: right_path,
+        generic_parameters: None,
         fields: vec![FieldDefinition {
             name: right_field_name,
             type_id: left_type_id,
             span: None,
         }]
         .into_boxed_slice(),
-        generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
 
-    env.update_struct_fields(
+    env.update_nominal_members(
         left_type_id,
         vec![FieldDefinition {
             name: left_field_name,
@@ -1187,6 +1152,7 @@ fn mutually_referring_nominal_shells_patch_the_canonical_payloads() {
             span: None,
         }]
         .into_boxed_slice(),
+        Box::new([]),
     );
 
     assert_eq!(
@@ -1265,12 +1231,12 @@ fn runtime_equality_query_rejects_unsupported_non_choice_types() {
     let struct_path = test_path(&mut path_builder, &mut table, "Point");
     let int_type_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
 
-    let (_, struct_type_id) = env.register_nominal_struct(StructTypeDefinition {
+    let (_, struct_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_path,
-        fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
     let collection_type_id = env.intern_constructed(
         TypeConstructor::Builtin(BuiltinTypeConstructor::Collection {
@@ -1297,17 +1263,18 @@ fn runtime_equality_query_accepts_unit_choices() {
     let mut path_builder = PathInternerBuilder::new();
     let path = test_path(&mut path_builder, &mut table, "Status");
 
-    let (_, choice_type_id) = env.register_nominal_choice(ChoiceTypeDefinition {
+    let (_, choice_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
-        variants: vec![ChoiceVariantDefinition {
+        generic_parameters: None,
+        fields: Box::new([]),
+        variants: vec![CustomVariantDefinition {
             name: table.intern("Ready"),
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Unit,
+            payload: Box::new([]),
             span: None,
         }]
         .into_boxed_slice(),
-        generic_parameters: None,
     });
 
     assert!(env.supports_runtime_equality(choice_type_id));
@@ -1320,25 +1287,24 @@ fn runtime_equality_query_accepts_choice_payloads_when_fields_do() {
     let mut path_builder = PathInternerBuilder::new();
     let path = test_path(&mut path_builder, &mut table, "Response");
     let int_type_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-
-    let (_, choice_type_id) = env.register_nominal_choice(ChoiceTypeDefinition {
+    let value_name = test_path(&mut path_builder, &mut table, "value");
+    let (_, choice_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
-        variants: vec![ChoiceVariantDefinition {
+        generic_parameters: None,
+        fields: Box::new([]),
+        variants: vec![CustomVariantDefinition {
             name: table.intern("Ok"),
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Record {
-                fields: vec![FieldDefinition {
-                    name: test_path(&mut path_builder, &mut table, "value"),
-                    type_id: int_type_id,
-                    span: None,
-                }]
-                .into_boxed_slice(),
-            },
+            payload: vec![FieldDefinition {
+                name: value_name,
+                type_id: int_type_id,
+                span: None,
+            }]
+            .into_boxed_slice(),
             span: None,
         }]
         .into_boxed_slice(),
-        generic_parameters: None,
     });
 
     assert!(env.supports_runtime_equality(choice_type_id));
@@ -1355,24 +1321,24 @@ fn runtime_equality_query_rejects_choice_payloads_when_fields_do_not() {
         return_contract: (CallableReturnShape::from_slots([], None)).into(),
     });
 
-    let (_, choice_type_id) = env.register_nominal_choice(ChoiceTypeDefinition {
+    let callback_name = test_path(&mut path_builder, &mut table, "callback");
+    let (_, choice_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
-        variants: vec![ChoiceVariantDefinition {
+        generic_parameters: None,
+        fields: Box::new([]),
+        variants: vec![CustomVariantDefinition {
             name: table.intern("Ok"),
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Record {
-                fields: vec![FieldDefinition {
-                    name: test_path(&mut path_builder, &mut table, "callback"),
-                    type_id: function_type_id,
-                    span: None,
-                }]
-                .into_boxed_slice(),
-            },
+            payload: vec![FieldDefinition {
+                name: callback_name,
+                type_id: function_type_id,
+                span: None,
+            }]
+            .into_boxed_slice(),
             span: None,
         }]
         .into_boxed_slice(),
-        generic_parameters: None,
     });
 
     assert!(!env.supports_runtime_equality(choice_type_id));
@@ -1385,26 +1351,27 @@ fn runtime_equality_query_rejects_recursive_choice_payloads() {
     let mut path_builder = PathInternerBuilder::new();
     let path = test_path(&mut path_builder, &mut table, "Recursive");
 
-    let (_, choice_type_id) = env.register_nominal_choice(ChoiceTypeDefinition {
+    let (_, choice_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
-        variants: Box::new([]),
         generic_parameters: None,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
 
-    env.update_choice_variants(
+    let next_name = test_path(&mut path_builder, &mut table, "next");
+    env.update_nominal_members(
         choice_type_id,
-        vec![ChoiceVariantDefinition {
+        Box::new([]),
+        vec![CustomVariantDefinition {
             name: table.intern("Next"),
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Record {
-                fields: vec![FieldDefinition {
-                    name: test_path(&mut path_builder, &mut table, "next"),
-                    type_id: choice_type_id,
-                    span: None,
-                }]
-                .into_boxed_slice(),
-            },
+            payload: vec![FieldDefinition {
+                name: next_name,
+                type_id: choice_type_id,
+                span: None,
+            }]
+            .into_boxed_slice(),
             span: None,
         }]
         .into_boxed_slice(),
@@ -1463,21 +1430,23 @@ fn intern_generic_instance_reuses_ids() {
         .type_id_for_generic_parameter(box_parameter_id)
         .expect("registered generic parameter should have a TypeId");
 
-    let (box_nominal, box_type_id) = env.register_nominal_struct(StructTypeDefinition {
+    let value_name = test_path(&mut path_builder, &mut table, "value");
+    let (box_nominal, box_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: box_path,
-        fields: Box::new([]),
         generic_parameters: Some(box_parameter_list),
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
-    env.update_struct_fields(
+    env.update_nominal_members(
         box_type_id,
         vec![FieldDefinition {
-            name: test_path(&mut path_builder, &mut table, "value"),
+            name: value_name,
             type_id: box_parameter_type_id,
             span: None,
         }]
         .into_boxed_slice(),
+        Box::new([]),
     );
 
     let int = builtin_type_ids::fixed_scalar(FixedScalar::I32);
@@ -1535,28 +1504,31 @@ fn intern_generic_instance_distinguishes_different_arguments() {
         )
         .expect("registered generic parameter should have a TypeId");
 
-    let (pair_nominal, pair_type_id) = env.register_nominal_struct(StructTypeDefinition {
+    let first_name = test_path(&mut path_builder, &mut table, "first");
+    let second_name = test_path(&mut path_builder, &mut table, "second");
+    let (pair_nominal, pair_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: pair_path,
-        fields: Box::new([]),
         generic_parameters: Some(pair_parameter_list),
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
-    env.update_struct_fields(
+    env.update_nominal_members(
         pair_type_id,
         vec![
             FieldDefinition {
-                name: test_path(&mut path_builder, &mut table, "first"),
+                name: first_name,
                 type_id: first_parameter_type_id,
                 span: None,
             },
             FieldDefinition {
-                name: test_path(&mut path_builder, &mut table, "second"),
+                name: second_name,
                 type_id: second_parameter_type_id,
                 span: None,
             },
         ]
         .into_boxed_slice(),
+        Box::new([]),
     );
 
     let int = builtin_type_ids::fixed_scalar(FixedScalar::I32);
@@ -1601,21 +1573,23 @@ fn intern_generic_instance_distinguishes_identically_shaped_bases() {
             )
             .expect("registered generic parameter should have a TypeId");
 
-        let (nominal_id, struct_type_id) = env.register_nominal_struct(StructTypeDefinition {
+        let value_name = test_path(&mut path_builder, &mut table, "value");
+        let (nominal_id, struct_type_id) = env.register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path,
-            fields: Box::new([]),
             generic_parameters: Some(registered_parameters.list_id),
-            const_record: false,
+            fields: Box::new([]),
+            variants: Box::new([]),
         });
-        env.update_struct_fields(
+        env.update_nominal_members(
             struct_type_id,
             vec![FieldDefinition {
-                name: test_path(&mut path_builder, &mut table, "value"),
+                name: value_name,
                 type_id: parameter_type_id,
                 span: None,
             }]
             .into_boxed_slice(),
+            Box::new([]),
         );
         nominal_id
     };
@@ -1669,36 +1643,38 @@ fn recursive_generic_instance_members_resolve_to_the_same_instance_id() {
         )
         .expect("registered generic parameter should have a TypeId");
 
-    let (list_nominal, list_type_id) = env.register_nominal_choice(ChoiceTypeDefinition {
+    let (list_nominal, list_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: list_path,
-        variants: Box::new([]),
         generic_parameters: Some(parameter_list),
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
 
     // The canonical member shell refers back to `List of T` itself.
     let list_of_parameter =
         env.intern_generic_instance(list_nominal, Box::new([parameter_type_id]));
-    env.update_choice_variants(
+    let head_name = test_path(&mut path_builder, &mut table, "head");
+    let tail_name = test_path(&mut path_builder, &mut table, "tail");
+    env.update_nominal_members(
         list_type_id,
-        vec![ChoiceVariantDefinition {
+        Box::new([]),
+        vec![CustomVariantDefinition {
             name: table.intern("Cons"),
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Record {
-                fields: vec![
-                    FieldDefinition {
-                        name: test_path(&mut path_builder, &mut table, "head"),
-                        type_id: parameter_type_id,
-                        span: None,
-                    },
-                    FieldDefinition {
-                        name: test_path(&mut path_builder, &mut table, "tail"),
-                        type_id: list_of_parameter,
-                        span: None,
-                    },
-                ]
-                .into_boxed_slice(),
-            },
+            payload: vec![
+                FieldDefinition {
+                    name: head_name,
+                    type_id: parameter_type_id,
+                    span: None,
+                },
+                FieldDefinition {
+                    name: tail_name,
+                    type_id: list_of_parameter,
+                    span: None,
+                },
+            ]
+            .into_boxed_slice(),
             span: None,
         }]
         .into_boxed_slice(),
@@ -1714,9 +1690,7 @@ fn recursive_generic_instance_members_resolve_to_the_same_instance_id() {
         .variants_for(list_of_int)
         .expect("generic choice instance should expose substituted variants");
     assert_eq!(variants.len(), 1);
-    let ChoiceVariantPayloadDefinition::Record { fields } = &variants[0].payload else {
-        panic!("Cons variant should keep its payload fields");
-    };
+    let fields = &variants[0].payload;
     assert_eq!(fields[0].type_id, int);
     assert_eq!(
         fields[1].type_id, list_of_int,
@@ -1726,33 +1700,10 @@ fn recursive_generic_instance_members_resolve_to_the_same_instance_id() {
     let parameter_variants = env
         .variants_for(list_of_parameter)
         .expect("generic choice instance should expose substituted variants");
-    let ChoiceVariantPayloadDefinition::Record { fields } = &parameter_variants[0].payload else {
-        panic!("Cons variant should keep its payload fields");
-    };
+    let fields = &parameter_variants[0].payload;
     assert_eq!(
         fields[1].type_id, list_of_parameter,
         "the parameter instance's own recursive member resolves to itself"
-    );
-}
-
-#[test]
-fn const_record_display_uses_source_visible_terminology() {
-    let mut env = TypeEnvironment::new();
-    let mut table = StringTable::new();
-    let mut path_builder = PathInternerBuilder::new();
-    let path = test_path(&mut path_builder, &mut table, "Config");
-
-    let (_, type_id) = env.register_nominal_struct(StructTypeDefinition {
-        id: NominalTypeId(0),
-        path,
-        fields: Box::new([]),
-        generic_parameters: None,
-        const_record: true,
-    });
-
-    assert_eq!(
-        display_type(type_id, &env, &table, path_builder.paths()),
-        "const record Config"
     );
 }
 
@@ -1763,12 +1714,12 @@ fn generic_instance_display_uses_of_syntax() {
 
     let mut path_builder = PathInternerBuilder::new();
     let box_path = test_path(&mut path_builder, &mut table, "Box");
-    let (box_nominal, _) = env.register_nominal_struct(StructTypeDefinition {
+    let (box_nominal, _) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: box_path,
-        fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
 
     let int = builtin_type_ids::fixed_scalar(FixedScalar::I32);
@@ -2029,21 +1980,23 @@ fn generated_forks_reuse_inherited_generic_instances_and_keep_local_misses_indep
         )
         .expect("registered generic parameter should have a TypeId");
 
-    let (box_nominal, box_type_id) = requester.register_nominal_struct(StructTypeDefinition {
+    let value_name = test_path(&mut path_builder, &mut table, "value");
+    let (box_nominal, box_type_id) = requester.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: box_path,
-        fields: Box::new([]),
         generic_parameters: Some(box_registered_parameters.list_id),
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
-    requester.update_struct_fields(
+    requester.update_nominal_members(
         box_type_id,
         vec![FieldDefinition {
-            name: test_path(&mut path_builder, &mut table, "value"),
+            name: value_name,
             type_id: box_parameter_type_id,
             span: None,
         }]
         .into_boxed_slice(),
+        Box::new([]),
     );
 
     let int = builtin_type_ids::fixed_scalar(FixedScalar::I32);
@@ -2133,44 +2086,45 @@ fn generated_forks_remap_inherited_names_across_sibling_and_nested_layers() {
 
     let mut path_builder = PathInternerBuilder::new();
     let point_path = test_path(&mut path_builder, &mut local_table, "Point");
+    let value_name = test_path(&mut path_builder, &mut local_table, "value");
     let (point_nominal_id, point_type_id) =
-        requester.register_nominal_struct(StructTypeDefinition {
+        requester.register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path: point_path,
+            generic_parameters: None,
             fields: vec![FieldDefinition {
-                name: test_path(&mut path_builder, &mut local_table, "value"),
+                name: value_name,
                 type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),
                 span: Some(source_span),
             }]
             .into_boxed_slice(),
-            generic_parameters: None,
-            const_record: false,
+            variants: Box::new([]),
         });
     let point_alias_path = test_path(&mut path_builder, &mut local_table, "PointAlias");
     requester
         .register_nominal_path_alias(point_alias_path, point_type_id)
         .expect("point alias should target the registered nominal");
 
+    let item_name = test_path(&mut path_builder, &mut local_table, "item");
     let state_path = test_path(&mut path_builder, &mut local_table, "State");
     let (state_nominal_id, state_type_id) =
-        requester.register_nominal_choice(ChoiceTypeDefinition {
+        requester.register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path: state_path,
-            variants: vec![ChoiceVariantDefinition {
+            generic_parameters: None,
+            fields: Box::new([]),
+            variants: vec![CustomVariantDefinition {
                 name: local_table.intern("Ready"),
                 tag: 0,
-                payload: ChoiceVariantPayloadDefinition::Record {
-                    fields: vec![FieldDefinition {
-                        name: test_path(&mut path_builder, &mut local_table, "item"),
-                        type_id: requester.builtins().string,
-                        span: Some(source_span),
-                    }]
-                    .into_boxed_slice(),
-                },
+                payload: vec![FieldDefinition {
+                    name: item_name,
+                    type_id: requester.builtins().string,
+                    span: Some(source_span),
+                }]
+                .into_boxed_slice(),
                 span: Some(source_span),
             }]
             .into_boxed_slice(),
-            generic_parameters: None,
         });
 
     let preparation = requester.fork_for_generated();
@@ -2226,9 +2180,7 @@ fn generated_forks_remap_inherited_names_across_sibling_and_nested_layers() {
             .variants_for(state_type_id)
             .expect("generated fork should resolve inherited choice variants");
         assert_eq!(merged_table.resolve(variants[0].name), "Ready");
-        let ChoiceVariantPayloadDefinition::Record { fields } = &variants[0].payload else {
-            panic!("inherited choice payload should remain a record");
-        };
+        let fields = &variants[0].payload;
         assert_eq!(
             path_builder
                 .paths()
@@ -2257,8 +2209,7 @@ fn anonymous_const_record_marker_is_interned_once_and_is_not_a_struct() {
         Some(crate::compiler_frontend::datatypes::queries::TypeKind::AnonymousConstRecordMarker)
     );
     assert!(env.fields_for(marker).is_none());
-    assert!(env.struct_definition_for(marker).is_none());
-    assert!(!env.is_const_record(marker));
+    assert!(env.custom_type_for(marker).is_none());
     assert_eq!(
         display_type(marker, &env, &table, &empty_path_table()),
         "anonymous const record"

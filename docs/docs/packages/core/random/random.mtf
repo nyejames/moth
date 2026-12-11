@@ -52,21 +52,13 @@ Both functions stay infallible at the Moth level. They do not return through `Er
 
 All parameters use shared access. No function requires mutable access. Both functions return fresh values.
 
-### Backend behaviour
-
-HTML-JS demand-emits a runtime helper for each referenced function. `random_float` returns `Math.random()` as an `F64` and preserves the exclusive upper bound. `random_int` uses a JavaScript runtime helper for the inclusive I32 range and bound swapping.
-
-HTML-Wasm lacks a Wasm lowering for these functions. See @../../../progress (progress matrix) for current target availability.
+On HTML-JS, `random_float` uses `Math.random()`. The upper bound stays exclusive.
 
 ### Unsupported source forms
 
 - Direct symbol-path clauses face rejection. Use direct selections or a namespace clause.
 - Named arguments lack support. Binding-backed calls stay positional-only.
 - The package does not expose receiver methods, opaque types, constants or `Error!` channels.
-
-### Deferred surfaces
-
-Seeded random and non-JS lowerings remain deferred. See @../../../progress (progress matrix) for current status.
 
 ### Related concepts
 

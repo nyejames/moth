@@ -67,10 +67,11 @@ A qualified selection creates no local binding, so it cannot collide merely beca
 
 [codeblock, $code "text":
     -- docs/intro.mtf
-    [p][@home_constants p]
+    [p:][@home_constants p]
 ]
 
-The first `p` comes from the prelude and the second from the helper. Both render.
+The colon applies the prelude paragraph wrapper without supplying content.
+The qualified expression inserts the helper's string.
 
 ### Nested templates
 
@@ -126,7 +127,7 @@ Content helpers such as `codeblock` come from the fixed `@core/html` prelude abo
 
 ### Concepts related to template scope
 
-- For the full template directive list see @../templates/#template-directives (Template directives).
+- For the full template directive list see @../template-directives/ (Template directives).
 - For `$md` formatting see @../templates/#markdown-formatting (Markdown formatting).
 - For the `.mtf` content constant see @#content-dependencies (Content dependencies).
 - For limitations see @#moth-template-files-limits (Moth template limits).

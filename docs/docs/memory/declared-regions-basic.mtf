@@ -2,25 +2,28 @@ Declared regions let you name a bounded lifetime and control where allocations a
 
 ### What declared regions do
 
-`request:` declares a region and opens its body. A declaration becomes owned by
-that region only when it uses `into request`.
+`$region request` gives the following plain scope a named lifetime. A
+declaration becomes owned by that region only when it uses `into request`.
 
 [codeblock, $code "moth":
-    request:
+    $region request
+    {
         parsed ParsedPost into request = parse_post(post)
         html String into request = render_post(parsed)
-    ;
+    }
 ]
 
-The declared region name is written directly before `:`. There is no `group`
-keyword. An ordinary declaration inside the body keeps normal inferred lifetime
-behaviour.
+The directive takes one bare `snake_case` name. An ordinary declaration inside
+the body keeps normal inferred lifetime behaviour.
 
-Every declared-region-owned value stays with the declared region until it exits. Last-use
-analysis still checks access, but it never releases one declared-region-owned allocation early.
-The declared region reclaims its contents together in one bulk cleanup. Declared-region-owned
-storage carries no REC counter because the declared region never releases one child on
-its own.
+The annotation can also target a loop, statement `if` or `select`. Each
+selected body gets its own region. A loop creates a fresh region for each
+entered iteration and closes it before advancing. Headers
+run before region entry, and their values and captures keep ordinary ownership.
+The annotation never places them into a region implicitly.
+
+The region reclaims all its storage together at exit. Last-use analysis
+still checks access inside the region.
 
 A declared region also provides Moth's only source mechanism for direct reference cycles.
 Every member of a cycle must belong to the same declared region. Inferred regions never
@@ -28,13 +31,17 @@ become cyclic.
 
 ### Scope surface
 
-Moth has no dedicated general lexical-block construct. `block` is an ordinary
-identifier, so `block:` declares a region just like any other valid `name:`
-header. Exact `_:` is invalid. Bare names followed by `:` are reserved for
-declared regions, not control-flow labels. Labelled `break` and `continue` are
-not part of the language.
+In executable code, `{ ... }` creates a plain lexical scope. It controls name
+visibility and preserves enclosing control targets without creating a declared
+allocation region or task join. `$region block` instead declares a region
+named `block` on the following eligible runtime statement. The single
+underscore cannot name a region. Unlabelled `break` and `continue` still
+target the nearest loop.
 
-An ordinary statically known `if true:` still creates a lexical branch scope
-and is removed before HIR. It does not create a declared region and does not change declared region
-placement rules.
-
+An explicit `into request` can target the current body region, including an
+annotated branch or loop body. Placement into an ancestor can cross
+straight-line nested scopes, with its binding visible in the destination
+region. A conditional, repeated or callable boundary strictly between the
+declaration and destination body prevents that placement, even when an `if`
+condition is known to be `true`. See @#declared-regions (Declared regions) for
+eligible targets, placement and escape rules.

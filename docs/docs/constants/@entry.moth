@@ -2,8 +2,8 @@
 @constant-bindings-basic content as constant_bindings_basic
 @constant-folding content as constant_folding
 @constant-folding-basic content as constant_folding_basic
-@const-records content as const_records
-@const-records-basic content as const_records_basic
+@constant-custom-values content as constant_custom_values
+@constant-custom-values-basic content as constant_custom_values_basic
 @const-templates content as const_templates
 @const-templates-basic content as const_templates_basic
 @docs_styles navbar,
@@ -12,15 +12,16 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
 [$in title:["Constants and compile-time behaviour"]]
-[$in description:["Compile-time bindings, folding, const records and const templates in Moth."]]
+[$in description:["Compile-time bindings, folding, constant Custom Type values and const templates in Moth."]]
 [$in head:[language_theme_head]]
 
 [navbar]
 [sidebar]
-init_docs_sidebar()!
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Constants and compile-time behaviour
 
@@ -28,7 +29,7 @@ init_docs_sidebar()!
     read-only runtime binding, a Moth constant can depend only on other
     compile-time values and must fold completely.
 
-    The same rule covers scalar values, const records and templates. Direct const
+    The same rule covers scalar values, Custom Type values and templates. Direct const
     fragments can contribute finished content to an HTML page.
 ]
 
@@ -54,11 +55,11 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:const-records]
-        [$in title:Const records]
-        [$in advanced:[const_records]]
+        [$in key:constant-custom-values]
+        [$in title:Constant Custom Type values]
+        [$in advanced:[constant_custom_values]]
 
-        [const_records_basic]
+        [constant_custom_values_basic]
     ]
 ]
 
@@ -74,8 +75,8 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../templates/]
-        [$in previous_title:Templates]
+        [$in previous_path:../template-directives/]
+        [$in previous_title:Template directives]
         [$in next_path:../aliases/]
         [$in next_title:Aliases]
     ]

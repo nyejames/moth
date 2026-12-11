@@ -7,7 +7,7 @@ Origin describes ownership and distribution:
 - **Core**: compiler-owned packages such as `@core/html`, `@core/css`, `@core/io` and `@core/math`.
 - **Builder**: packages selected by a project builder, including `@builder/web/site` and `@builder/web/canvas`.
 - **ProjectLocal**: scoped `@package.moth` support packages, the project-root package facade and annotated project-local JavaScript files.
-- **Dependency**: reserved for future package-system support.
+- **Dependency**: external Moth-source packages selected by exact build from the project's package libraries.
 
 ### Package backing
 
@@ -34,11 +34,12 @@ Backing is semantic, not a file-format choice. Precompiling or emitting a `MothS
     [td: [:`@builder/web/canvas`, `@builder/web/graphics`, `@builder/web/page`] [: Builder] [: ExternalBinding]]
     [td: [: A builder SDK host package such as `@builder/game/platform`] [: Builder] [: HostBinding]]
     [td: [: Scoped `@package.moth` support package] [: ProjectLocal] [: MothSource]]
+    [td: [: An exact external build such as `@renderer::2027.2-debug` in config] [: Dependency] [: MothSource]]
     [td: [: Project-root `@package.moth` facade] [: ProjectLocal] [: MothSource]]
     [td: [: Annotated project-local `.js` file] [: ProjectLocal] [: ExternalBinding]]
 ]
 
-Origin and backing don't change dependency clause syntax or module visibility. Source-backed packages publish their public surface with `$export`. Binding-backed packages expose typed external symbols registered by the builder.
+Ordinary source uses the same dependency clause syntax after a package becomes available. Source-backed packages publish their public surface with `$export`. Binding-backed packages expose typed external symbols registered by the builder.
 
 ### Foreign implementation trust
 
@@ -55,15 +56,15 @@ Unknown user bindings cannot self-declare these guarantees. The compiler
 checks `$safe_math` and `$infallible` through reachable calls, not by excluding
 an entire package because one foreign function is imported. MothSource
 packages remain analysable regardless of where they are distributed. See
-@../directives/constraints (Constraints).
+@../directives/#constraints (Constraints).
 
 ### Package names and source facades
 
-Core and Builder names sit in reserved namespaces. Core registrations live below `@core/`. Builder registrations live below `@builder/` at an explicit path the builder chooses, such as `web/site` or `game`. The exact `@core` and `@builder` roots are not importable package surfaces. ProjectLocal and Dependency packages cannot claim either root. Registration compares names case-insensitively, so case-only variants fail along with equal or ancestor/descendant overlaps for every backing.
+Core and Builder names sit in reserved namespaces. Core registrations live below `@core/`. Builder registrations live below `@builder/` at an explicit path the builder chooses, such as `web/site` or `game`. The exact `@core` and `@builder` roots aren't importable package surfaces. ProjectLocal and Dependency packages can't claim either root or the reserved `@project` root. Registration compares names case-insensitively, so case-only variants fail along with equal or ancestor/descendant overlaps for every backing.
 
 Every registered MothSource package publishes its public surface through a directly contained `@package.moth`. `@mod.moth` alone is insufficient. A co-located `@mod.moth` may still own a separate internal normal-position scope, while the external package interface always comes from `@package.moth`. Ordinary project modules keep their optional root combinations. Binding-backed packages carry no source facade because the builder registers their typed symbols directly.
 
-Copying a package directory into a project does not grant Core or Builder identity. A copied source package becomes an ordinary ProjectLocal support package through its own `@package.moth`. A copied binding package directory registers no symbols and gains no namespace identity.
+Copying a package directory into the ordinary project source tree doesn't grant Core or Builder identity. A copied `@package.moth` follows the ordinary rules for project-local support packages. A copied binding package directory registers no symbols and gains no namespace identity.
 
 ### Prelude is visibility policy
 
@@ -76,8 +77,6 @@ Core semantics. Official browser and native environments provide the canonical
 Core catalogue, including its documented host-capability gates. Custom builders
 may provide a subset or no public Core implementation. Reserved Core identities
 and the `io` prelude keep their meaning even when an operation is unavailable.
-The progress matrix records current implementation gaps separately from this
-design contract.
 
 The mandatory Core source packages `@core/html` and `@core/css` are an exception to
 builder-selected availability. The common builder surface registers both roots
@@ -85,7 +84,7 @@ under every builder, including custom SDK builders, because they supply
 compiler-level template helpers rather than host capabilities. A builder cannot
 replace either root or register a package under its prefix.
 
-The future official package manager classifies managed Moth-source packages as
+The official package manager classifies managed Moth-source packages as
 no-core or Core-dependent over their complete dependency closure. Official
 certified environments may consume both. Custom builders receive no-core
 packages only, even when they use Lappet or implement all Core APIs. Certification
@@ -93,7 +92,7 @@ is a Moth project decision, not inferred from matching signatures.
 
 Compiler-internal helpers and the unused `io` prelude do not make a package
 Core-dependent. No-core still requires support for the language features it
-executes. Managed Builder-dependent and foreign-code packages are deferred.
+executes. The manager excludes packages that depend on Builder APIs or ship foreign code.
 Local and builder-supplied packages retain their normal compiler rules. See
 @../lappet (Lappet) for scope and the package-manager design.
 
@@ -101,11 +100,11 @@ Local and builder-supplied packages retain their normal compiler rules. See
 
 Binding-backed packages expose free functions, constants and opaque types. They don't expose source-style receiver methods. Use a source-backed wrapper type for method-style APIs. External calls are positional-only because named arguments and default parameters are source-function features.
 
-The HTML-Wasm mode has a stricter backend surface. A reachable JS-backed package needs a Wasm lowering before that backend can use it.
+HTML-Wasm requires a Wasm implementation of each reachable JavaScript-backed operation.
 
-### No package manager yet
+### Selecting installed packages
 
-There is no remote fetching, lockfile or version resolution yet. Use `@package.moth` support facades for project-local source-backed packages, builder-provided package dependency clauses for built-in capabilities and annotated `.js` wrappers for direct browser integration.
+The compiler selects only exact builds you declare and already have in a configured package library. It doesn't discover dependencies, pick versions, download packages, update them or write a lockfile. See @#dependency-paths (Dependency paths) and @../project-structure/#project-config (Project config).
 
 ### Concepts related to package origins and backing
 

@@ -45,13 +45,11 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::call_arguments::{
     CallArgumentSyntax, ParsedCallArguments, expected_type_for_resolved_parameter,
-    parse_call_arguments_typed_with_expectations,
     parse_call_arguments_typed_with_numeric_retention, parse_call_arguments_without_expectations,
-    parse_generic_call_arguments_typed,
+    parse_generic_call_arguments_typed, parse_source_receiver_arguments_ready,
 };
 use crate::compiler_frontend::ast::expressions::call_validation::{
-    ExpectedParameterType, expectations_from_receiver_method_signature,
-    generic_template_expectations,
+    ExpectedParameterType, expectations_from_source_parameters, generic_template_expectations,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
@@ -96,6 +94,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidReceiverCallReason, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::CallableReturnShape;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
@@ -2075,8 +2074,9 @@ fn parse_retained_postfix_steps(
                 scope_context,
                 declared_owner_id,
                 member_name,
+                member_span,
                 type_interner.environment(),
-            )
+            )?
             && let Some(template) =
                 scope_context.lookup_generic_function_template(&method_entry.function_path)
         {
@@ -2467,8 +2467,9 @@ fn parse_retained_postfix_steps(
                 scope_context,
                 type_id,
                 member_name,
+                member_span,
                 type_interner.environment(),
-            )
+            )?
         {
             if token_stream.peek_next_tag() != Some(TokenTag::OPEN_PARENTHESIS) {
                 return Err(calls_data::invalid_receiver_call(
@@ -2496,9 +2497,11 @@ fn parse_retained_postfix_steps(
                 member_span,
             )?;
 
-            let initial_expectations = expectations_from_receiver_method_signature(
+            let initial_expectations = expectations_from_source_parameters(
                 &method_entry.signature.parameters[1..],
                 path_fork,
+                method_entry.function_path,
+                scope_context,
             );
             let argument_syntax = CallArgumentSyntax::Supported {
                 callee_name: Some(member_name),
@@ -2508,7 +2511,7 @@ fn parse_retained_postfix_steps(
             let (method_path, signature, generic_request, arguments) = if let Some(template) =
                 generic_template
             {
-                let raw_arguments = parse_call_arguments_typed_with_expectations(
+                let raw_arguments = parse_source_receiver_arguments_ready(
                     token_stream,
                     scope_context,
                     type_interner,
@@ -2516,7 +2519,7 @@ fn parse_retained_postfix_steps(
                     const_values,
                     string_table,
                     &initial_expectations,
-                    argument_syntax,
+                    member_name,
                     path_fork,
                 )?;
                 let instantiation =
@@ -2610,6 +2613,7 @@ fn parse_retained_postfix_steps(
                 DeferredReceiverCall {
                     method_path,
                     method_name: member_name,
+                    evaluation: method_entry.evaluation,
                     callee: DeferredReceiverCallee::Concrete(signature),
                     unchanged_expectations: if generic_template.is_none() {
                         Some(initial_expectations)
@@ -2709,8 +2713,8 @@ fn unknown_member_diagnostic(
 ) -> ExpressionParseError {
     let reason = if type_interner
         .environment()
-        .variants_for(receiver_type_id)
-        .is_some()
+        .custom_type_for(receiver_type_id)
+        .is_some_and(CustomTypeDefinition::has_variants)
         && next_token != Some(TokenTag::OPEN_PARENTHESIS)
     {
         if next_token.is_some_and(TokenTag::is_assignment_operator) {

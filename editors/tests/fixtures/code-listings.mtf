@@ -1,0 +1,34 @@
+[$code "moth":value = [42]]
+[$code "html":<em data-value="[literal]">café&amp;tea</em>]
+[$code "markdown":
+## Guest heading
+
+> - café 🦋 first
+>   continued `inline` end.
+
+```js
+const fenced = `not inline`;
+```
+
+<div data-nested="no guest">HTML block</div>
+]
+[$code "toml":enabled = true
+]
+[$code "json":{"ready":[true,42]}]
+[$code "yaml":answer: 42
+]
+[$code "css":.card { padding: 1rem; }]
+[$code "c":int main(void) { return 42; }]
+[$code "sql":SELECT 42 AS answer;]
+[$code "javascript":const answer = 42;]
+[$code "typescript":let answer: number = 42;]
+[$code "python":def answer():
+    return 42
+]
+[$code "rust":fn answer() { let value = 42; }]
+[$code "bash":printf "café"
+]
+[$code "text":literal [42]]
+[$code:generic [42]]
+[$code "unknown":unrecognised [42]]
+[$code choose_language():computed [42]]

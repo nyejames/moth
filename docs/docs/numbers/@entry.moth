@@ -12,7 +12,8 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
 [$in title:["Numbers"]]
 [$in description:["Numeric types, literals, operators and checked arithmetic in Moth."]]
@@ -20,7 +21,7 @@
 
 [navbar]
 [sidebar]
-init_docs_sidebar()!
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Numbers
 
@@ -29,10 +30,9 @@ init_docs_sidebar()!
     to `F64`. These defaults do not impose arithmetic minimums: equal `I8`,
     `U8` and `F16` operands keep their narrow result type.
 
-    Numeric literals retain their origin while body-local constraints resolve
-    them. Operators check or round at their selected result type, including
-    every `F16` operation. See the Progress matrix for current compiler and
-    backend support: @../progress (Progress).
+    Uses within a body can constrain the type of a numeric literal. Each
+    operation checks or rounds its result at the selected type, including
+    every `F16` operation.
 ]
 
 [section:

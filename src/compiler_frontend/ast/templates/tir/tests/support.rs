@@ -183,7 +183,8 @@ fn child_node_ids(kind: &TemplateIrNodeKind) -> Vec<TemplateIrNodeId> {
         | TemplateIrNodeKind::AggregateOutput
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. }
-        | TemplateIrNodeKind::RetainedNumericIntake(_) => Vec::new(),
+        | TemplateIrNodeKind::RetainedNumericIntake(_)
+        | TemplateIrNodeKind::Provenance(_) => Vec::new(),
     }
 }
 
@@ -593,7 +594,8 @@ where
             | TemplateIrNodeKind::Slot { .. }
             | TemplateIrNodeKind::AggregateOutput
             | TemplateIrNodeKind::RuntimeSlotContributionSource { .. }
-            | TemplateIrNodeKind::RetainedNumericIntake(_) => Ok(Vec::new()),
+            | TemplateIrNodeKind::RetainedNumericIntake(_)
+            | TemplateIrNodeKind::Provenance(_) => Ok(Vec::new()),
         }
     }
 

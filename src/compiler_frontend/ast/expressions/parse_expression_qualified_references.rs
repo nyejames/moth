@@ -13,7 +13,6 @@ use super::parse_expression_identifiers::{
     lower_external_constant_expression, lower_external_function_expression,
     lower_resolved_declaration_expression,
 };
-use super::parse_expression_input::RouteArgumentContext;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
@@ -95,7 +94,7 @@ pub(crate) fn try_parse_qualified_reference_primary(
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
     expected_result_evidence_allowed: bool,
-    route_argument_context: Option<RouteArgumentContext>,
+    template_head_item: bool,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<bool, ExpressionParseError> {
@@ -148,7 +147,7 @@ pub(crate) fn try_parse_qualified_reference_primary(
                 expression,
                 allow_boundary_catch,
                 expected_result_evidence_allowed,
-                route_argument_context,
+                template_head_item,
                 string_table,
                 path_fork,
             )?;

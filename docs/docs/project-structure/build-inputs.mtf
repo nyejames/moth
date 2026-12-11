@@ -1,6 +1,7 @@
-CLI numeric inputs retain their raw spelling until an exact contract selects the destination. `$config` contracts use the same exact numeric input rules. See @../progress (Progress) for implementation status.
-
-Build configuration values are typed primitive values resolved before module AST execution semantics are finalised. They can represent schema-approved settings and similar stable semantic configuration. They do not represent project identity, source-discovery settings, operating-system, architecture, backend or target identity.
+Use `$config` for typed compile-time settings. A numeric command-line
+argument keeps its spelling until the declared type determines its value.
+These settings cannot select project identity, source discovery, operating
+system, architecture, backend or target.
 
 ### `$config` declarations
 
@@ -49,7 +50,13 @@ Build configuration values are typed primitive values resolved before module AST
 
 Ordinary constants still require initializers. Only a marked configuration contract may omit one. Reject inferred `#=` configuration contracts, runtime or mutable bindings, multi-bind targets, parameters, fields, function-local declarations and type-position or value-position directives.
 
-The accepted input types are `String`, `Bool`, `Char`, all fixed-width integers (`I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`), all fixed binary floats (`F16`, `F32`, `F64`) and one optional layer around those types. `Byte` and `Dec` remain excluded. This exact numeric input contract applies to `$config` input declarations.
+An input can be a `String`, `Bool`, `Char`, a fixed-width integer or a
+binary float. Each permits one optional layer. The numeric types are `I8`,
+`I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`, `F16`, `F32` and `F64`.
+
+The built-in spellings `String` and `["[Char]"]` declare the same input.
+Likewise, `String?` and `["[Char]?"]` agree. User-defined aliases, other
+collections, `Byte` and `Dec` are outside the input types.
 
 @../numbers/#numeric-types (Numeric types) and @../numbers/#numeric-literals (Numeric literals) own the exact ranges, direct rounding and source defaults. Build inputs use explicit contracts rather than unconstrained source defaults. Builders and physical build profiles never select numeric semantics.
 
@@ -62,13 +69,13 @@ Only `$config` declarations create explicit-only input contracts.
 - Using `version = release_version` inside `project #= (...)` does not rename the input contract.
 - `@project` publishes only predefined project fields.
 
-Matching declarations within one compilation boundary agree on name, primitive type, optionality, required or default state and normalised default value. Each project or package boundary owns its own namespace.
+Matching declarations within one compilation boundary agree on name, resolved type, optionality, required or default state and normalised default value. Each project or package boundary owns its own namespace.
 
 ### Bootstrap versus source defaults
 
 In `@config.moth`, a fallback may use earlier visible helper values on the allowed single-file compile-time surface. Same-file forward references remain errors.
 
-In source modules, defaults remain self-contained primitive literals or `none`. Names, projections, expressions, templates, calls, casts, collections, records and references to other configuration values remain invalid defaults.
+In source modules, use a scalar literal, quoted text or `none` as the default. Names, projections, computed expressions, templates, calls, casts, bracket constructions, custom values and references to other configuration values remain invalid defaults.
 
 Bootstrap contracts resolve from explicit input, a compatible builder primitive global, the fallback or a required-input diagnostic. Source contracts resolve from a matching bootstrap contract, explicit source-only input, a compatible builder global, the common source fallback or a required-input diagnostic.
 
@@ -116,7 +123,7 @@ Numeric destination examples:
     moth build . --input "separator=':'"
 ]
 
-Anything else, including empty text after `name=`, falls back to `String`. A value beginning with a quote must be a complete valid quoted literal; malformed quoted text is a command-input diagnostic rather than a String fallback. Bare `none` is String text. To force an ambiguous String such as `true` or `42`, use explicit double-quoted Moth String syntax. A Char requires explicit single-quoted syntax and never infers from an unquoted character.
+Anything else, including empty text after `name=`, falls back to `String`. A value beginning with a quote must be a complete valid literal. Malformed quoted text produces a command-input diagnostic. Bare `none` supplies the text `"none"`. Use double quotes to pass `"true"` or `"42"` as text. A `Char` requires single quotes.
 
 Omitting an input lets optional absence resolve to `none` through the contract or default. A raw CLI numeric value materialises directly as the exact contract type, including an optional's inner type, with destination range and finite-result checks. An already typed programmatic input must have the exact contract type. A concrete `T` may satisfy a matching `T?` as a present value. Typed values receive no implicit numeric conversion: a typed `I32` cannot satisfy `I64` or `F64`, even when its value fits. The raw CLI spelling `1` can satisfy either contract because it has not yet acquired a numeric type.
 
@@ -135,12 +142,12 @@ Ordinary `if` is the only conditional source form. There is no `$config if`.
     $config
     analytics #Bool = false
 
-    if analytics:
+    if analytics {
         send_analytics()
-    ;
+    }
 ]
 
-Both branches remain valid Moth source and complete frontend validation, including unknown directives. A known Bool selects the executable branch before HIR. This does not condition imports, declarations, exports or package topology. Future `$feature` is a separate pre-graph structural-selection contract.
+Moth checks both branches, including their directives. A constant `Bool` selects which branch runs. It cannot change imports, declarations, exports or package structure.
 
 ### Platform boundary
 
@@ -148,6 +155,6 @@ Moth source cannot inspect or branch on operating system, architecture, backend,
 
 ### Concepts related to build inputs
 
-- For named `project` and builder records see @#project-config (Project config).
+- For `project` and builder settings see @#project-config (Project config).
 - For builder slots see @#entry-config (Entry metadata and builder slots).
 - For general directive grammar see @../directives (Directives).

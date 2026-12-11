@@ -1,0 +1,196 @@
+## Channels reference @#channel-reference
+
+Ordinary functions can wait for communication or IO without a separate async function type. Each child task belongs to the invocation that starts it. The @#channel-guide (short guide) shows how to connect a sender and a receiver.
+
+### Tasks and suspension
+
+A task is one resumable execution of ordinary Moth functions. Start a child task by prefixing a direct function or receiver-method call with `>>`:
+
+[codeblock, $code "moth":
+    >> worker(writer)
+]
+
+The caller evaluates the receiver and written arguments once in source order, including named arguments. Argument names determine which formal slot receives each captured value. Only after preparation succeeds does the caller establish the child's obligations and make it runnable. A failed argument starts no child. Spawning is a statement, not an expression producing a task handle. The child begins independently when scheduled. Its direct target has zero ordinary success slots. A Never-returning target (`-> !`) is invalid for dispatch. Use channels for results. A child may return builtin `Error!`. Map custom errors in an ordinary wrapper before dispatch.
+
+An ordinary call runs on the current task. It may suspend through another call. When the call returns, the invocation and its children have finished. These rules also apply to the entry function.
+
+Moth runs one task at a time. A task can suspend on a channel operation, a host operation or a wait for its children. Starting a child makes it runnable. It does not guarantee that the child runs immediately.
+
+Scheduling is cooperative. A computation that never suspends can prevent other tasks and host events from progressing. Call `io.task.yield()` to give another ready task or the host a turn. The call produces no value.
+
+### Creating a channel
+
+[codeblock, $code "moth":
+    reader, writer Channel of String = Channel()
+]
+
+The annotation supplies the carried type to the constructor. Its two ordered results refer to one channel, reader first and writer second. `Channel of T` is a contextual construction contract, not a bidirectional value. The initializer is required. Direction is preserved through calls and type checking.
+
+A channel is unbuffered by default. Use the same constructor for bounded buffering:
+
+[codeblock, $code "moth":
+    reader, writer Channel of String = Channel(capacity = 32)
+]
+
+Capacity zero means rendezvous: a send completes when a receiver accepts it. Positive capacity bounds the number of queued messages. A full queue suspends a sender and an empty open queue suspends a receiver. Queued values are received in FIFO order. The capacity is a non-negative compile-time `I32`, following the count type used by collections and maps. Omitting it selects zero. Reject a negative, out-of-range or runtime-dependent capacity. Apply ordinary exact numeric receiving rules. An already typed `U32` needs an explicit valid conversion. Target and resource limits still apply. Allocation or resource exhaustion remains fatal, not a recoverable channel error.
+
+Multiple producers and consumers may use one channel. Every message is delivered to exactly one receiver, not broadcast. Directional endpoint parameters use the compiler-owned heads `ChannelReader of T` and `ChannelWriter of T`. They use exact carried-type identity and the existing generic inference rules. They are capabilities, not ordinary shared mutable queues. They need no `~` for communication. `~` retains its ordinary exclusive-access meaning.
+
+#### Endpoint lifetimes
+
+Passing an endpoint to a function or dispatching a child gives that invocation its own scoped right to use the channel. Releasing one endpoint leaves the others usable.
+
+`writer.close()` releases the writer. `reader.close()` releases the reader. Neither forcibly closes another task's endpoint. A helper that accepts a scoped writer and calls `writer.close()` releases its own writer. Its caller can still use the original writer. Using a released endpoint is an error. Automatic release follows the source scope exit, including an authored plain `{ ... }` scope. The last use of a local does not close it early. Closing the last writer prevents further sends and wakes receivers. Already accepted messages remain available until drained. Closing the last reader prevents further delivery, wakes blocked senders with a recoverable error and releases undeliverable queued values.
+
+Keep endpoints in local bindings or parameters. They cannot escape through return values, aggregates, retained callbacks or channel messages.
+
+### Sending
+
+[codeblock, $code "moth":
+    message >> writer
+]
+
+A send is a statement with one send operator and evaluates its operands once. Chained sends are invalid. A trailing `catch` protects the complete send operation. It waits until the message can be accepted, or delivery fails. Successful acceptance is a single commit, either to the bounded queue or directly to a waiting receiver.
+
+Ordinary allocation graphs must be independently transferable. On success the sender relinquishes the graph and cannot subsequently use it or any alias into it. A scalar has ordinary value semantics. To retain a graph, send an independent `copy` or construct a fresh message instead.
+
+Failure before commitment preserves the sender's responsibility. Sending when no receiver remains is recoverable builtin failure. The ordinary implicit failure and error-boundary rules apply, extended to channel operations:
+
+[codeblock, $code "moth":
+    message >> writer catch |err| {
+        io.line(err.message)
+        save_locally(message)
+    }
+]
+
+A handler for a failed send can use its untransferred named message. A handler for a failed *call* needs a stronger guarantee. A helper can send the message successfully and then fail while joining a child. Its caller's handler cannot reuse that message. A helper can also catch a failed send and return normally. After either call outcome, reuse is legal only if every path reaching it kept the message. Earlier operand effects stand. Failure or cancellation cleans up uncommitted temporary messages.
+
+### Receiving and closure
+
+[codeblock, $code "moth":
+    message = << reader
+]
+
+Receive is a prefix value-producing operation, not a declaration operator. It returns `T?`: present when a message is delivered and `none` when the final sending endpoint has closed and all queued messages have been drained. A receive on an empty open channel waits. Normal closure is absence, not a recoverable error. Repeated receives after closure return `none`. Cancellation is distinct from closure and cannot silently appear as `none`.
+
+The ordinary binding, assignment, option inspection and postfix `?` rules apply. A receive can occur in an ordinary call argument, such as `handle(<< reader)`, or an otherwise eligible runtime template expression. In `message = << reader?`, postfix `?` applies to the received optional value, as in `(<< reader)?`. A standalone receive may discard its result. There is no second receive-binding spelling. Repeated option capture gives a natural way to drain a channel:
+
+[codeblock, $code "moth":
+    loop << reader is |message| {
+        process(message)
+    }
+]
+
+The loop reevaluates the receive on each attempt, binds a fresh present payload and exits on absence. This uses the general statement-level repeated-option loop, not a channel iterator or generator.
+
+A receive uses `none` to mean the channel has drained. To send an optional value, wrap it in a Custom Type. That way a message containing `none` stays distinct from end-of-stream. A channel cannot carry an optional payload directly.
+
+### Selecting a ready operation
+
+Use a `select` statement to choose fairly among ready channel operations.
+The keyword tells you how the cases compete before you read the first offer.
+Ordinary subjectless `if` checks predicates in order and requires a fallback.
+See @../branching/#pattern-matching (Pattern matching).
+
+[codeblock, $code "moth":
+    select {
+        case incoming = << reader if listening:
+            handle(incoming)
+        case pending >> writer:
+            io.line("sent")
+        else:
+            io.line("nothing ready")
+    }
+]
+
+Write `select` on its own. Both `if select` and `if <>` are invalid. A
+`select` statement cannot supply a value.
+
+A readiness block requires at least one `case`. The first case begins on the
+next logical line after the opening brace. Each arm starts a logical line
+with `case` and offers one send or receive followed by a nonempty body. A
+final fallback may have an empty body. A colon ends the operation and its
+optional Boolean guard. The body can start on that line or continue on later
+lines. The next arm at the same depth or the closing brace ends the body.
+Case and fallback headers are canonically indented one level, with statements
+another level. Commas do not separate arms.
+
+A winning receive binds its optional result in that arm's body. Write `case << reader:` to receive and discard it. A trailing `if` guard enables a candidate when its Bool is true. The guard reads existing bindings. The prospective receive binding first exists after its operation wins. A Boolean expression or value pattern alone cannot serve as a readiness arm.
+
+Without `else:`, selection waits for an enabled operation. With `else:`, it takes the fallback immediately if none are ready. If every guard is false and there is no fallback, the task has no channel operation to wake it. Its owner can still cancel it. Deadlock is reported when the whole execution can no longer make progress.
+
+A readiness case requires a complete send or receive offer. An ordinary
+subjectless `if` case such as `case (<< reader) is |message|:` instead executes
+a receive when reached and may wait. It is not a readiness probe. An offer
+cannot silently change an ordinary predicate selection into readiness.
+
+Selection arbitrates fairly among ready arms. A live reader becomes ready with `none` once the last writer releases its endpoint and the buffer drains. Handle or disable that arm in a repeated selection. Using a reader after `reader.close()` is an error. A live writer with no remaining receivers is ready with a failed send.
+
+Selection commits at most one operation. Readiness and commit form one scheduler transaction. Losing receive arms consume nothing and losing send arms transfer nothing. Registration, wake-up, cancellation and removal of losing operations must avoid lost wake-ups and double completion. Operand evaluation and error order remain explicit. For each arm in authored order, evaluate its guard first (if present), then prepare its operands only if enabled. Evaluate each once. Preparation cannot suspend. A preparation failure follows ordinary failure delivery before commitment. Commit only the winner and destroy unused fresh temporaries. Side effects performed in preparation are not undone. A selected failed send follows ordinary failure delivery and does not run its success arm.
+
+### Function-scoped concurrency
+
+[codeblock, $code "moth":
+    produce {
+        writer ChannelWriter of String -> Error!
+    :
+        "Priya" >> writer
+        "Rob" >> writer
+    }
+
+    run {
+        -> Error!
+    :
+        reader, writer Channel of String = Channel()
+        >> produce(writer)
+        writer.close()
+
+        loop << reader is |name| {
+            io.line(name)
+        }
+    }
+
+    run()!
+]
+
+Every function invocation owns the child tasks it starts, including tasks started from nested branches or loops. The owner waits for all children on normal fallthrough or return, including an optional early return. A return value is staged until that join succeeds. No task may outlive the invocation that owns it. There is no detached task, public future, task-handle result or explicit task-group syntax.
+
+Plain lexical scopes and named regions do not introduce another task owner
+or join. They preserve the enclosing invocation's ownership while performing
+their ordinary source-scope releases and region cleanup where applicable.
+
+`$region name` on a readiness selection creates a region only for the winning
+arm or selected fallback. Guards, enabled-operand preparation, waiting and
+commit happen before body-region entry. A received message keeps its ordinary
+ownership rather than becoming region-owned implicitly. A loop annotation
+likewise creates a fresh region per entered iteration. Neither form permits
+children or retained values to extend a declared lifetime. See
+@../memory/#declared-regions (Declared regions).
+
+Logical endpoint release and cleanup are ordered around joining. Release the parent's no-longer-needed endpoint obligations before waiting, while preserving all resources still needed by children, pending returns and valid retained capabilities. In the example the parent closes its own writer before draining the channel. The child retains its own writer. The last sender closes the stream. The owner must not destroy storage a child can still legally observe.
+
+#### Failure and cancellation
+
+A recoverable error escaping the parent requests cancellation of its children and waits for them to finish cleanup before delivering the original error. A child that fails requests cancellation of the other children and causes its owning invocation to fail. A parent that is suspended must be woken so it can unwind to the owning invocation. The first observed recoverable failure is primary. Further failures during shutdown may be retained for diagnostics without replacing it. No success slots are published for a failed invocation.
+
+Child failure becomes an implicit builtin failure of the owning invocation, not a result of the already-completed spawn statement. Use the existing private same-module failure lane and builtin `Error!` boundary rules. An exported callable must expose or recover escaping failure, and a custom error slot requires explicit mapping. Map a child error by catching the owning function's error in an ordinary wrapper, not by catching an already completed spawn statement. A caller can catch failure of the owning invocation through the ordinary call boundary. A catch inside a still-executing child or parent is not a general asynchronous exception handler for a sibling's failure.
+
+`io.task.cancel_children()` requests cooperative cancellation of the current invocation's outstanding children. Normal exit still joins them. Requested cancellation is not itself a new primary error. Cancellation wakes suspended operations, withdraws pending registrations and releases their obligations exactly once. It cannot reverse a committed send or external IO. A cancelled execution unwinds its active scopes and children rather than continuing arbitrary source statements through an ordinary catch. Running code observes cancellation at defined scheduling boundaries. Fatal assertions, semantic traps and host termination keep their existing fault classification rather than becoming recoverable child errors.
+
+### Memory and access
+
+A message carries a scalar or an independently transferable graph. Task arguments must respect the lifetime of every value they refer to, including references held inside other values. Tasks cannot share mutable access.
+
+A successful send passes cleanup responsibility to the channel until another task receives the value or the channel releases it. This does not extend the value's lifetime. Failed and losing sends leave that responsibility with the sender. Data owned by a declared region cannot transfer independently. Construct a fresh value or use an eligible `copy`. See @../memory/#declared-regions (Declared regions).
+
+Suspending a task preserves its live values and access restrictions through resumption, joining and cancellation. Suspension never grants new write access.
+
+### Host IO and constraints
+
+The `io` prelude and host packages provide operations for waiting on timers and host IO. A host can wake a suspended task or send an independent value through a scoped channel. It cannot re-enter a running Moth execution or keep a reference beyond its lifetime. Registrations belong to an invocation or a builder lifecycle. Cancellation and teardown prevent a late event from waking a destroyed instance.
+
+The compiler infers whether a callable may suspend, including transitive calls and its implicit join. Ordinary runtime functions require no annotation. The optional compiler-owned `$no_suspend` constraint requests proof that the annotated function cannot suspend on any reachable path. It does not enable a different execution mode, require callers to annotate themselves or imply that the function is infallible. Unknown foreign effects cannot establish the guarantee. Const functions remain compile-time only and cannot use Channels, task operations or runtime IO.
+
+### Deadlock
+
+A blocked task may still make progress if a timer or external event can wake it. Moth reports a deadlock when no task can run and no internal or registered host event can wake one. The report identifies blocked sends, receives, selections and joins. This check cannot detect every stalled group of tasks while other work remains runnable.

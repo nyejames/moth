@@ -29,7 +29,7 @@ enum BranchTermination {
 impl<'hir> JsEmitter<'hir> {
     pub(crate) fn emit_function(
         &mut self,
-        function: &HirFunction,
+        function: &'hir HirFunction,
         live_blocks: &[BlockId],
     ) -> Result<(), InfrastructureFailure> {
         let function_name = self.function_name(function.id)?.to_owned();
@@ -52,7 +52,7 @@ impl<'hir> JsEmitter<'hir> {
         self.emit_parameter_binding_setup(function)?;
 
         let strategy = self.choose_control_flow_strategy(function)?;
-        self.current_function = Some(function.id);
+        self.current_function = Some(function);
         let emit_body_result = match strategy {
             ControlFlowStrategy::Structured => self.emit_structured_function_body(function),
             ControlFlowStrategy::Dispatcher => {

@@ -1,12 +1,13 @@
 # Moth Formatter Design
 
-> **Future design direction.** This document records accepted design decisions for the official Moth source formatter, including its keyboard-accessibility input alternatives. It defines the intended contract independently of current implementation status.
->
-> This is a design authority, not a roadmap item or an implementation plan. Formatting style, internal structure and command-line details remain open where this document does not settle them.
+Moth keeps one canonical spelling for each construct. The formatter converts
+a small set of keyboard-accessibility alternatives to canonical punctuation
+and lays out code so you can follow nested scopes.
 
-Moth keeps one canonical source spelling for each language construct. The official formatter will make that source easier to write and maintain without introducing alternative syntax into the language. In particular, it will convert a small, reserved set of keyboard-accessibility characters into canonical punctuation.
-
-This document owns formatter policy and the reserved input-alternative mapping. The [language references](developer-docs/language/overview.mtf) continue to own valid source syntax, the [compiler design](compiler-design-overview.md) owns compilation and diagnostics, and the [build-system design](build-system-design.md) owns command orchestration. An implementation plan will resolve the remaining technical details when formatter work begins.
+This document owns formatting policy and the input mapping. The
+[language reference](developer-docs/language/overview.mtf) defines valid source,
+the [compiler design](compiler-design-overview.md) covers diagnostics and the
+[build-system design](build-system-design.md) covers command orchestration.
 
 ## Goals and boundaries
 
@@ -21,7 +22,7 @@ The official formatter should:
 
 Source formatting and template output formatting have different responsibilities. The source formatter edits authored `.moth` and `.mtf` files. Compiler directives such as `$md`, `$raw` and `$code` format or interpret *template output*. They do not control source-code layout or keyboard normalisation.
 
-The formatter does not add compiler syntax, change runtime semantics or require every project to adopt one editor workflow. Initial source-style rules, such as indentation, line wrapping and comment layout, remain separate design work.
+The formatter does not add compiler syntax, change runtime semantics or require every project to adopt one editor workflow. It follows the language's settled layout conventions. Remaining choices such as line wrapping and comment layout stay separate design work.
 
 ## Keyboard-accessibility input alternatives
 
@@ -31,13 +32,13 @@ Moth accepts only its canonical punctuation in compilable source. Keyboard alter
 
 The formatter recognises an alternative in a syntactic position, replaces it with the designated canonical character and writes canonical source. Normal compilation never performs this conversion, including when building or checking a project that has not opted into formatting.
 
-The accepted mapping for formatter V1 is:
+The formatter recognises three alternatives.
 
 - `§` (section sign, U+00A7) becomes `~` for mutability and exclusive access. It helps layouts where the section sign is easier to reach than tilde.
 - `¡` (inverted exclamation mark, U+00A1) becomes `~`. It provides an accessible choice on Spanish layouts where neither tilde nor section sign is convenient.
 - `°` (degree sign, U+00B0) becomes `^` for exponentiation. It helps layouts where caret is a dead key, notably German keyboards.
 
-All three alternatives are confirmed V1 design requirements unless an explicit later decision supersedes them. They are reserved from future Moth syntax to protect their use by official tooling. The mapping is fixed by the language/toolchain design, not inferred from the user's operating system or keyboard layout.
+All three alternatives are reserved for tooling. The mapping is the same on every operating system and keyboard layout.
 
 For example, the formatter converts these invalid input spellings:
 
@@ -92,7 +93,47 @@ For valid Moth source, formatting preserves program semantics. The formatter mus
 
 Formatting must be deterministic and idempotent. After one successful run, another run with the same settings produces no further changes. Input alternatives always produce the same canonical result as typing the canonical character directly.
 
-These requirements constrain future style decisions without choosing a particular line width, indentation scheme, blank-line policy or comment-reflow policy now.
+Braces enclose executable scopes or signatures. Canonical formatting puts a named function's signature on a new line after the opening brace, with a separate implementation colon aligned with the declaration. When the head is empty, with no parameters and no return contract, keep the colon beside the opening brace as `name {:`. The grammar also accepts a nonempty head and colon on the opening line. Short callback signatures may remain inline. Callable, callback and trait heads treat internal newlines as whitespace and use commas between members. A signature-only form has no implementation colon.
+
+Trait declarations keep `=` before the outer brace. Format an empty marker trait as `MARKER = {}`. The declaration binds a static method contract, not a runtime value.
+
+Control headers precede their body braces and use ordinary logical-line continuation. The opening brace stays on the control header's logical line. Plain scopes contain statements directly, including an empty `{}`. A binary conditional keeps line-initial `else:` inside the same brace pair, aligned with `if`. Arm headers in matches, subjectless conditionals and `select` start logical lines, canonically indented one level, with their statements another level. The first case starts the next logical line after the opening brace.
+
+`$region name` follows ordinary source-directive attachment, with its target beginning on a later line. A plain-scope target therefore starts with `{` on its own line. The formatter preserves that attachment and does not move the directive onto its target's line. Keep `..` next to its head operand. Preserve nested child boundaries, slot routing and structural colons such as `[card:]`. Never insert a spread or change an ordinary head item into a body child. Preserve literal braces and semicolons in strings, raw bodies and embedded languages.
+
+These requirements constrain future style decisions without choosing a line width, indentation width, blank-line policy or comment-reflow policy now.
+
+### Nested callable layout
+
+Expand a callback signature that contains another callback parameter so each callable's inputs and results can be read separately. A short leaf signature may stay inline. In an expanded head, put each parameter on its own line and the owning return arrow on a separate line at the same indentation. Indent each nested head one level and align its closing brace with the parameter that introduces it. Keep any retention annotation after that signature's closing brace.
+
+```moth
+with_reader {
+    action {
+        read {-> String},
+        -> String
+    },
+    -> String
+:
+    return action({:
+        return "ready"
+    })
+}
+
+message = with_reader({read:
+    return read()
+})
+```
+
+The three arrows belong to `read`, `action` and `with_reader` respectively. Only the named function and closure bodies have implementation colons. Commas remain explicit when wrapping, since head newlines do not separate members. Apply the same layout to callback parameters, callback fields and trait requirements. Preserve the existing indentation difference between binary branches and match arms.
+
+### Callback API readability
+
+Prefer callbacks that supply one clear operation. Repeatedly passing callbacks into other callbacks is a reason to review the API: explicit stages or a named domain type may make state, results and lifetimes easier to follow. Finite nesting remains useful when it expresses a real call-bounded capability, so nesting depth alone is not a reason for a warning or a new wrapper abstraction.
+
+Move substantial callback work into an ordinary named helper when that clarifies its responsibility. Keep a small contextual closure that calls the helper with explicit arguments where needed. The [closure contract](docs/closures/closures.mtf) still requires an immediate receiving signature. This guidance adds neither standalone closure bindings nor named functions as callback values.
+
+The formatter changes layout, not API structure. It never extracts helpers, invents types or rewrites nested callbacks into another abstraction. Those choices belong to the author.
 
 ### Compiler infrastructure reuse
 
@@ -112,13 +153,11 @@ The precise command flags, configuration scope, editor integration and write/che
 
 The following questions stay open for later formatter design work:
 
-- **Source style:** indentation, line breaks, wrapping, comment placement and the amount of existing layout to preserve.
+- **Source style:** indentation width, wrapping, comment placement and layout preservation beyond the settled head/body and arm conventions.
 - **Partial or malformed input:** the recovery contract for ordinary formatting and safe keyboard normalisation in incomplete files.
 - **Tooling surface:** path selection, check-only operation, configuration, formatter-on-save integration and opt-in pre-build execution.
-- **`|` accessibility:** European layouts can make pipes cumbersome despite their frequent use in Moth parameters, choices and captures. Evaluate whether a reserved input alternative would materially help new programmers.
+- **`|` accessibility:** European layouts can make pipes cumbersome in contextual loop, pattern and catch captures. Evaluate whether a reserved input alternative would materially help new programmers.
 - **Backslash (`\`):** a potential compact-keyboard alternative for `|` or `~`, with `|` worth considering first. Backslash already has a defined role in quoted-string escapes and literal template text. **It is not reserved as an alternative.** Reopen only after checking keyboard coverage and lexical safety.
-- **Other punctuation:** revisit further alternatives only when keyboard evidence and usage frequency justify the extra reservation. The three accepted V1 mappings do not imply a general-purpose user-configurable character substitution system.
+- **Other punctuation:** revisit further alternatives only when keyboard evidence and usage frequency justify the extra reservation. The three mappings are fixed.
 
 Supporting 40% and smaller keyboards through additional syntax alternatives is outside this design's goals. Those keyboards typically require layers for many common programming characters, making a language-specific replacement catalogue an unsuitable solution.
-
-This document records accepted policy. Future implementation plans should turn the settled rules into precise behaviour and tests without silently deciding the deferred questions.

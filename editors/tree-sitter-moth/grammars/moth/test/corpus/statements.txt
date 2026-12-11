@@ -1,0 +1,754 @@
+==================
+Statement blocks may be empty or close after nested inline statements
+==================
+tick || {}
+run || { if ready { update() } } -- } belongs to the comment
+show || {
+    message = [: } case Ready => -- ; [name]]
+    finish() }
+next = true
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block))
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (if_statement header: (if_header condition: (identifier))
+        body: (statement_block (call callee: (identifier) arguments: (arguments))))))
+  (comment)
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (binding name: (identifier)
+        value: (construction body: (template_body (template_text)
+          (construction head: (construction_head (identifier))))))
+      (call callee: (identifier) arguments: (arguments))))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Line-initial bare else belongs to its own brace pair
+==================
+run || {
+    if first { chosen()
+    else
+        if second { alternative()
+        else
+            fallback() }
+        elsewhere()
+    }
+    done()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (if_statement header: (if_header condition: (identifier))
+        body: (statement_block
+          (call callee: (identifier) arguments: (arguments))
+          alternative: (else_clause
+            (if_statement header: (if_header condition: (identifier))
+              body: (statement_block
+                (call callee: (identifier) arguments: (arguments))
+                alternative: (else_clause (call callee: (identifier) arguments: (arguments)))))
+            (call callee: (identifier) arguments: (arguments)))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Sibling calls cannot share a line
+==================
+run || {
+    first() second()
+    healthy()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (call callee: (identifier) arguments: (arguments))
+      (MISSING _statement_break)
+      (call callee: (identifier) arguments: (arguments))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Semicolons are not sibling separators
+==================
+run || {
+    first(); second()
+    healthy()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (ERROR (call callee: (identifier) arguments: (arguments)) (UNEXPECTED ';'))
+      (call callee: (identifier) arguments: (arguments))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+A sibling after a nested closer still needs a line break
+==================
+run || {
+    if ready {} second()
+    healthy()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (if_statement header: (if_header condition: (identifier)) body: (statement_block))
+      (MISSING _statement_break)
+      (call callee: (identifier) arguments: (arguments))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+A block opener cannot start a new header line
+==================
+if ready
+{}
+next = true
+---
+
+(source_file
+  (ERROR (if_header condition: (identifier)))
+  (ERROR (UNEXPECTED '{'))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Same-line else does not open an alternative
+==================
+run || {
+    if ready { first() else second() }
+    healthy()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (if_statement header: (if_header condition: (identifier))
+        body: (statement_block
+          (ERROR (call callee: (identifier) arguments: (arguments)))
+          (call callee: (identifier) arguments: (arguments))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Else cannot follow the closer of a completed conditional
+==================
+run || {
+    if ready { first() }
+    else
+        second()
+    healthy()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (if_statement header: (if_header condition: (identifier))
+        body: (statement_block (call callee: (identifier) arguments: (arguments))))
+      (ERROR)
+      (call callee: (identifier) arguments: (arguments))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Else if on one line is not a branch
+==================
+run || {
+    if ready { first()
+    else if busy { second() }
+    }
+    healthy()
+}
+next = true
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (if_statement header: (if_header condition: (identifier))
+        body: (statement_block
+          (call callee: (identifier) arguments: (arguments))
+          (ERROR)
+          (if_statement header: (if_header condition: (identifier))
+            body: (statement_block (call callee: (identifier) arguments: (arguments))))))
+      (call callee: (identifier) arguments: (arguments))))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A standalone brace pair cannot introduce a scope
+==================
+run || { {} }
+next = true
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block (ERROR (UNEXPECTED '{'))))
+  (ERROR)
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Underscore cannot name a region
+==================
+run || { _ {} }
+next = true
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block (ERROR (UNEXPECTED ' '))))
+  (ERROR)
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Loop headers distinguish ranges, stepped collections, conditions and option captures
+==================
+run || {
+    loop 5 to & 0 by -1 |value, ordinal| { inspect(value, ordinal) }
+    loop to 3 {}
+    loop items by -2 |item, index| { continue }
+    loop count < 3 { break }
+    loop ~scanner.next_token() is |token| { inspect(token) }
+    done()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (loop_statement
+        header: (loop_header start: (number) end: (number) step: (number)
+          bindings: (loop_bindings item: (identifier) index: (identifier)))
+        body: (statement_block
+          (call callee: (identifier) arguments: (arguments (identifier) (identifier)))))
+      (loop_statement header: (loop_header end: (number)) body: (statement_block))
+      (loop_statement
+        header: (loop_header source: (identifier) step: (number)
+          bindings: (loop_bindings item: (identifier) index: (identifier)))
+        body: (statement_block (continue_statement)))
+      (loop_statement
+        header: (loop_header source: (binary_expression left: (identifier)
+          operator: (symbolic_operator) right: (number)))
+        body: (statement_block (break_statement)))
+      (loop_statement
+        header: (loop_header condition: (option_condition
+          value: (call callee: (member receiver: (exclusive_access operand: (identifier)) name: (identifier))
+            arguments: (arguments))
+          name: (identifier)))
+        body: (statement_block (call callee: (identifier) arguments: (arguments (identifier)))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Loop controls do not take target labels
+==================
+loop ready {
+    break outer
+    inspect()
+    continue outer
+    healthy()
+}
+---
+
+(source_file
+  (loop_statement header: (loop_header source: (identifier))
+    body: (statement_block
+      (break_statement)
+      (ERROR (identifier))
+      (call callee: (identifier) arguments: (arguments))
+      (continue_statement)
+      (ERROR (identifier))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Named regions have bodies and binding placement belongs to the declaration
+==================
+run || {
+    scratch {
+        text String into scratch = render()
+        bytes ~[Byte] into scratch = []
+        into_name into scratch = copy text
+    }
+    done()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (region_statement name: (identifier)
+        body: (statement_block
+          (binding name: (identifier) type: (type_annotation (type_name (builtin_type)))
+            region: (identifier) value: (call callee: (identifier) arguments: (arguments)))
+          (binding name: (identifier) type: (type_annotation (collection_type element: (type_name (builtin_type))))
+            region: (identifier) value: (construction))
+          (binding name: (identifier) region: (identifier) value: (copy_expression operand: (identifier)))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Into cannot place a write to an existing target
+==================
+run || {
+    ~item into scratch = fresh()
+    healthy()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (assignment target: (exclusive_access (ERROR (identifier)) operand: (identifier))
+        value: (call callee: (identifier) arguments: (arguments)))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Writes distinguish mutable declaration, direct target and compound member targets
+==================
+count ~= 0
+~count = 1
+~point.x += 2
+~count -= 1
+~count *= 2
+~count /= 2
+~count //= 2
+~count %= 2
+~count ^= 2
+run || { ~point.x = 3 }
+next = true
+---
+
+(source_file
+  (binding name: (identifier) value: (number))
+  (assignment target: (exclusive_access operand: (identifier)) value: (number))
+  (assignment target: (exclusive_access operand: (member receiver: (identifier) name: (identifier)))
+    operator: (assignment_operator) value: (number))
+  (assignment target: (exclusive_access operand: (identifier)) operator: (assignment_operator) value: (number))
+  (assignment target: (exclusive_access operand: (identifier)) operator: (assignment_operator) value: (number))
+  (assignment target: (exclusive_access operand: (identifier)) operator: (assignment_operator) value: (number))
+  (assignment target: (exclusive_access operand: (identifier)) operator: (assignment_operator) value: (number))
+  (assignment target: (exclusive_access operand: (identifier)) operator: (assignment_operator) value: (number))
+  (assignment target: (exclusive_access operand: (identifier)) operator: (assignment_operator) value: (number))
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (assignment target: (exclusive_access operand: (member receiver: (identifier) name: (identifier))) value: (number))))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Compound write requires space on both sides of the operator
+==================
+~count+= 1
+one = true
+~count +=1
+two = true
+---
+
+(source_file
+  (ERROR (exclusive_access operand: (identifier)) (UNEXPECTED '+') (number))
+  (binding name: (identifier) value: (boolean))
+  (ERROR (exclusive_access operand: (identifier)) (UNEXPECTED '+') (number))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Multi-bind targets may declare or update and continue after the comma
+==================
+name, count = pair()
+~point.x,
+    note = next()
+index ~I32, message String = next()
+next_value = true
+---
+
+(source_file
+  (multi_binding target: (binding_target name: (identifier)) target: (binding_target name: (identifier))
+    value: (call callee: (identifier) arguments: (arguments)))
+  (multi_binding target: (exclusive_access operand: (member receiver: (identifier) name: (identifier)))
+    target: (binding_target name: (identifier)) value: (call callee: (identifier) arguments: (arguments)))
+  (multi_binding target: (binding_target name: (identifier) type: (type_annotation (type_name (builtin_type))))
+    target: (binding_target name: (identifier) type: (type_annotation (type_name (builtin_type))))
+    value: (call callee: (identifier) arguments: (arguments)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A trailing multi-bind comma still needs another target
+==================
+name, count, = pair()
+next = true
+---
+
+(source_file
+  (multi_binding target: (binding_target name: (identifier)) target: (binding_target name: (identifier))
+    (ERROR)
+    value: (call callee: (identifier) arguments: (arguments)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A multi-bind target cannot carry a compile-time marker
+==================
+name #String, count = pair()
+next = true
+---
+
+(source_file
+  (binding name: (identifier) type: (type_annotation (type_name (builtin_type)))
+    (ERROR (identifier))
+    value: (call callee: (identifier) arguments: (arguments)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Multi-bind cannot continue before a comma
+==================
+name
+    , count = pair()
+next = true
+---
+
+(source_file
+  (binding name: (identifier)
+    (ERROR (identifier))
+    value: (call callee: (identifier) arguments: (arguments)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Returns distinguish empty, single, ordered multiple and adjacent error forms
+==================
+stop || { return }
+single || -> I32 { return 1 }
+pair || -> String, I32 { return "ok", 1 }
+fail || -> Error! { return! Error("bad") }
+run || {
+    returning()
+    return
+}
+next = true
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block (return_statement)))
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters)
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (statement_block (return_statement value: (number))))
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters)
+      returns: (return_contract success: (type_name (builtin_type)) success: (type_name (builtin_type))))
+    body: (statement_block (return_statement value: (string) value: (number))))
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters)
+      returns: (return_contract error: (error_return_slot type: (type_name (builtin_type)))))
+    body: (statement_block
+      (return_statement value: (call callee: (identifier) arguments: (arguments (string))))))
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block (call callee: (identifier) arguments: (arguments)) (return_statement)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A space between return and bang does not make an error return
+==================
+fail || -> Error! {
+    return ! Error("bad")
+    healthy()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters)
+      returns: (return_contract error: (error_return_slot type: (type_name (builtin_type)))))
+    body: (statement_block
+      (return_statement (ERROR) value: (call callee: (identifier) arguments: (arguments (string))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+An error return takes exactly one value
+==================
+fail || -> Error! {
+    return! Error("bad"), Error("extra")
+    healthy()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters)
+      returns: (return_contract error: (error_return_slot type: (type_name (builtin_type)))))
+    body: (statement_block
+      (return_statement (ERROR (call callee: (identifier) arguments: (arguments (string))))
+        value: (call callee: (identifier) arguments: (arguments (string))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Line-leading is continues the return expression
+==================
+same |left I32, right I32| -> Bool {
+    return left -- continue the comparison
+        is right
+}
+next = true
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters
+      (parameter name: (identifier) type: (type_name (builtin_type)))
+      (parameter name: (identifier) type: (type_name (builtin_type))))
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (statement_block
+      (return_statement value: (binary_expression left: (identifier) (comment) right: (identifier)))))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Line-leading additive operators keep following binding and case arms separate
+==================
+value = 1
+ + 2
+healthy = true
+run || {
+    if value is {
+        case 1: total = 1
+            -- continue the arithmetic
+- 2
+        case 2: done()
+    }
+}
+---
+
+(source_file
+  (binding name: (identifier) value: (binary_expression
+    left: (number) operator: (symbolic_operator) right: (number)))
+  (binding name: (identifier) value: (boolean))
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (match_expression subject: (identifier)
+        arm: (match_arm pattern: (number)
+          body: (match_arm_body
+            (binding name: (identifier) value: (binary_expression
+              left: (number) (comment) operator: (symbolic_operator) right: (number)))))
+        arm: (match_arm pattern: (number)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))))))
+
+==================
+Line-leading plus without an operand does not adopt the next binding
+==================
+value = 1
+ + -- pending
+healthy = true
+---
+
+(source_file
+  (binding name: (identifier) value: (number))
+  (ERROR (UNEXPECTED '+'))
+  (comment)
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Braced and inline catches preserve ordered then values
+==================
+run || {
+    name, score = load_user(id) catch |err| {
+        warn(err.message)
+        then "guest", 0.0
+    } -- after handler
+    other, rank = load_user(id) catch then "guest", 0.0
+    flush() catch { warn() }
+    done()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (multi_binding target: (binding_target name: (identifier)) target: (binding_target name: (identifier))
+        value: (catch_expression protected: (call callee: (identifier) arguments: (arguments (identifier)))
+          binding: (identifier)
+          handler: (catch_body
+            (call callee: (identifier) arguments: (arguments (member receiver: (identifier) name: (identifier))))
+            (then_statement value: (string) value: (float)))))
+      (comment)
+      (multi_binding target: (binding_target name: (identifier)) target: (binding_target name: (identifier))
+        value: (catch_expression protected: (call callee: (identifier) arguments: (arguments (identifier)))
+          fallback: (string) fallback: (float)))
+      (catch_expression protected: (call callee: (identifier) arguments: (arguments))
+        handler: (catch_body (call callee: (identifier) arguments: (arguments))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+A comma in a catch then list needs a following value
+==================
+run || {
+    name = load_user(id) catch { then "guest", }
+    healthy()
+}
+next = true
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (binding name: (identifier)
+        value: (catch_expression protected: (call callee: (identifier) arguments: (arguments (identifier)))
+          handler: (catch_body (then_statement value: (string)) (ERROR))))
+      (call callee: (identifier) arguments: (arguments))))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Else with its own braces is not a region after an if
+==================
+run || {
+    if ready { first() }
+    else { second() }
+}
+next = true
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (if_statement header: (if_header condition: (identifier))
+        body: (statement_block (call callee: (identifier) arguments: (arguments))))
+      (ERROR (UNEXPECTED '{'))
+      (call callee: (identifier) arguments: (arguments))))
+  (ERROR)
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Line-leading is can follow blank and comment-only lines
+==================
+same |enabled Bool| -> Bool {
+    return enabled
+
+    -- compare the returned value
+        is true
+}
+next = true
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters
+      (parameter name: (identifier) type: (type_name (builtin_type))))
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (statement_block
+      (return_statement value: (binary_expression left: (identifier) (comment) right: (boolean)))))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A missing error return value cannot consume the next statement
+==================
+fail || -> Error! {
+    return! -- no value
+    healthy()
+}
+next = true
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters)
+      returns: (return_contract error: (error_return_slot type: (type_name (builtin_type)))))
+    body: (statement_block
+      (ERROR)
+      (comment)
+      (call callee: (identifier) arguments: (arguments))))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Nested ordinary conditional branches can supply catch results
+==================
+run || {
+    name, score = load_user(id) catch |err| {
+        if retry {
+            warn(err.message)
+            if ready {
+                then "retry", 1
+            else
+                then "again", 2
+            }
+        else
+            warn(err.message)
+            then "guest", 0
+        }
+    }
+    healthy()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (multi_binding target: (binding_target name: (identifier)) target: (binding_target name: (identifier))
+        value: (catch_expression protected: (call callee: (identifier) arguments: (arguments (identifier)))
+          binding: (identifier)
+          handler: (catch_body
+            (if_statement header: (if_header condition: (identifier))
+              body: (statement_block
+                (call callee: (identifier)
+                  arguments: (arguments (member receiver: (identifier) name: (identifier))))
+                (if_statement header: (if_header condition: (identifier))
+                  body: (statement_block
+                    (then_statement value: (string) value: (number))
+                    alternative: (else_clause (then_statement value: (string) value: (number)))))
+                alternative: (else_clause
+                  (call callee: (identifier)
+                    arguments: (arguments (member receiver: (identifier) name: (identifier))))
+                  (then_statement value: (string) value: (number))))))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Reserved case reports an error and preserves the following region and raw text
+==================
+case {}
+casework {
+    message = [: } case Ready => -- ; [name]]
+    healthy()
+}
+next = true
+---
+
+(source_file
+  (ERROR (identifier))
+  (region_statement name: (identifier) body: (statement_block))
+  (region_statement name: (identifier)
+    body: (statement_block
+      (binding name: (identifier)
+        value: (construction body: (template_body (template_text)
+          (construction head: (construction_head (identifier))))))
+      (call callee: (identifier) arguments: (arguments))))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Grouped and ungrouped call arithmetic are executable body expressions
+==================
+run || {
+    left() + right()
+    (left() + right())
+    healthy()
+}
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (binary_expression left: (call callee: (identifier) arguments: (arguments))
+        operator: (symbolic_operator) right: (call callee: (identifier) arguments: (arguments)))
+      (grouped_expression value: (binary_expression
+        left: (call callee: (identifier) arguments: (arguments))
+        operator: (symbolic_operator) right: (call callee: (identifier) arguments: (arguments))))
+      (call callee: (identifier) arguments: (arguments)))))
+
+==================
+Malformed curly type syntax recovers at the actual function closer
+==================
+run || {
+    bad {I32} = [1, 2]
+    healthy [I32] = [1, 2]
+}
+outside = true
+---
+
+(source_file
+  (function_definition signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (ERROR (region_statement name: (identifier) body: (statement_block (identifier))))
+      (construction head: (construction_head (number) (number)))
+      (binding name: (identifier)
+        type: (type_annotation (collection_type element: (type_name (builtin_type))))
+        value: (construction head: (construction_head (number) (number))))))
+  (binding name: (identifier) value: (boolean)))

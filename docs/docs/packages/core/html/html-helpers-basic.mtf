@@ -28,7 +28,7 @@ The prelude supplies `@core/html` and `@core/css` constants only. Your own value
 - `canvas` for `<canvas>` elements with `id` and `style` slots
 - `bold`, `italic`, `underline`, `strikethrough` for formatting
 - `codeblock`, `table`, `th`, `td` for code and tables
-- `img` for images with `src`, `alt` and `style` slots
+- `img` for images with position 1 for `src`, the default slot for `alt` and a named `style` slot
 
 The six basic style inserts (`center`, `right`, `left`, `smaller`, `medium`, `larger`) belong to `@core/css`. They are available bare inside `.mtf` files and need an explicit import in `.moth` files, such as `@core/css center`. See @../css/ (@core/css) for the fragments and the slots they fill.
 
@@ -63,5 +63,5 @@ profiles share the same palette.
     set_fill_style(~context, "red")
     fill_rect(~context, 10.0, 10.0, 50.0, 50.0)
 ]
-For the full export surface and deferred additions,
+For the full export surface,
 see @#html-helpers (@core/html advanced).

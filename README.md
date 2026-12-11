@@ -8,179 +8,74 @@
   A language for creating reliable software in elegant codebases
 </em></p>
 
-<p><em>
-  Solve problems with code, not frameworks.
-</em></p>
-
 </div>
 
-> [!WARNING]
-> This project is in early Alpha ⚠️
+Moth is a statically typed language for writing reliable software. Its syntax
+makes the effects of a call visible where you read it. A caller grants mutable
+access with `~` and chooses how to handle a failure at the call site.
 
-> [!IMPORTANT]
-> The language semantics and compiler are still stabilising. The Wasm backend and final memory model are not fully implemented.
+[Read the language guide](https://nyejames.github.io/moth/docs/) or
+[check compiler support](./docs/docs/progress/@entry.moth).
+The [documentation site](./docs/) is itself a Moth project.
 
-<br>
-<br>
+## From collections to a page
 
-<div align="center">
+`String` is Moth's name for `[Char]`, a growable collection of Unicode
+characters. A single pair of brackets around `String` gives you a list
+of strings. Here one template builds that list and another turns it into
+an HTML page.
 
-## What is Moth?
+```moth
+names [String] = ["Priya", "Rob"]
+greetings [String] = [loop names |name|:
+    [:Hello, [name]!]
+]
 
-</div>
+-- In @entry.moth, render the HTML page at startup
+$runtime
+[$md:
+    # Greetings Website
 
-Moth is a small, statically typed and opinionated programming language. 
+    **List of hellos:**
+    [$html, loop greetings |greeting|:
+        <p>[greeting]</p>
+    ]
+]
+```
 
-The goal is to provide everything you need for modern, memory safe apps. Designed from the ground up to work elegantly within one language and build system.
+The first loop builds a list of greetings. The second composes their text
+into a single page. Inside a body, `[greeting]` contributes its characters.
+In an ordinary head, `[greeting]` makes a list with one greeting and
+`[..greeting]` expands it into characters. The same rule applies to other
+collections.
 
-Web development is the current focus. The home-grown HTML project builder creates static web pages using core compiler tooling.
+Top-level fragments are constant by default. `$runtime` lets this fragment
+use the greetings computed at startup. The page keeps the fragments in
+source order.
 
-<p><a href="https://nyejames.github.io/moth/">The documentation site</a> was created using this language and toolchain. Check it out for code examples and to familiarise yourself with the basics.</p>
+## Getting started
 
-</br>
-
-<div align="center">
-
-</br>
-
-## Moth  🤝  Markdown
-
-</div>
-
-Templates are first-class language values in Moth.
-They are the main way you create strings, but are far more powerful than regular string formatters. 
-
-<img src="./docs/assets/code-snippet.png" width="800px"/>
-
-Moth's custom flavor of Markdown can live inside normal templates, so content can capture values, compose styles and fold straight into HTML at compile time.
-
-This makes content-heavy pages quick to build and easy to format. 
-
-No more TypeScript framework lasagne, build-tool linguini or 17 package dependency spaghetti for padding a string.
-
-<br>
-<div align="center">
-
-## Getting Started
-
-</div>
-
-`moth` is the project tool for creating, checking, building and running Moth projects.
-It's the CLI bundled with the compiler and build system.
-
-> [!NOTE]
-> Installation scripts will arrive for Beta, with tagged releases starting soon. For now you'll have to build from source.
-
-### Create a project
+[Build the CLI from source](./CONTRIBUTING.md), then create a site and
+start the development server.
 
 ```bash
 moth new html my-site
 cd my-site
-```
-
-### Run the development server
-
-```bash
+moth check .
 moth dev .
 ```
 
-The dev server hot-reloads the project when files change automatically.
+The server reloads the site when files change. Run `moth build . --release`
+from the project directory to write a release build.
 
-### Release build
+## Explore Moth
 
-```bash
-moth build . --release
-```
+- [Language cheatsheet](./docs/docs/cheatsheet/moth-language-cheatsheet.mtf)
+- [Design principles](./docs/docs/design-scope/design-principles.mtf)
+- [Memory management](https://nyejames.github.io/moth/developer-docs/memory-management/)
+- [Editor support](./editors/README.md)
+- [How the project uses AI](./HUMANS.md)
 
-This compiles the project using the command-selected builder and writes output to the configured release directory.
-
-<br>
-
-<div align="center">
-</div>
-
-<div align="center">
-
-## Goals 
-
-</div>
-
-- First-class string templates powerful enough to act as a small compile-time markup engine. They support built-in Markdown, formatting, slots and runtime fragment insertion.
-
-- Readable and consistent syntax. Unique but quick to learn.
-
-- Fast, modular tooling for short feedback loops and quick development builds (currently needs a lot more optimisation work).
-
-- Built-in hot reloading development server.
-
-- A small static type system plus borrow validation for memory-safe code that's free of data races and iterator invalidation by default.
-
-- **Safe automatic memory management**, with access safety and lifetime topology proven statically rather than delegated to a collector. Full-memory-control backends produce release builds with no tracing garbage collector, using inferred regions, declared regions and selective retained-edge counting where needed. You write no lifetime annotations, reference types or move syntax in your code.
-
-- A backend-neutral frontend. Wasm as the main, platform-agnostic workhorse output target (Wasm backend in development).
-
-- **As few dependencies as possible**. A language project shouldn't need a PhD dissertation for a lockfile.
-
-<br>
-
-See [the design principles doc](./docs/docs/design-scope/design-principles.mtf) for what the language is deliberately *not* doing.
-
-<div align="center">
-
-<br>
-
-## LLM-aware design
-
-</div>
-
-Coding agents are increasingly becoming a part of coding workflows. 
-
-Moth is designed for developers focused on the final design and implementation requirements while agents handle the busy work.
-
-This isn't a language for LLMs only, its a language for human creativity with the churn automated away as much as possible.
-
-> [!NOTE]
-> See [HUMANS.md](./HUMANS.md) for way too much elaboration about this.
-
-<div align="center">
-
-<br>
-  
-## Documentation
-
-</div>
-<strong>
-<li>
-    <ul>
-        <a href="https://nyejames.github.io/moth/docs/">The language</a>
-    </ul>
-</li>
-<br>
-<li>
-    <ul>
-        <a href="https://nyejames.github.io/moth/developer-docs/memory-management/">Memory management design docs</a>
-    </ul>
-</li>
-<br>
-</strong>
-
-<div align="center">
-
-## Tools
-
-</div>
-
-<a href="https://github.com/nyejames/moth-vscode-highlighting">Syntax highlighting for Visual Studio Code</a>
-
-<div align="center">
-<br>
-
-## Development Progress
-
-</div>
-
-Here is the current <a href="https://nyejames.github.io/moth/docs/progress/">progress matrix</a>.
-
-The compiler already has broad frontend, backend and build-system tooling in place.
-
-<br>
+The compiler, official tools and Moth-native packages use
+[ObVer](https://nyejames.com/pages/obver). See [CONTRIBUTING.md](./CONTRIBUTING.md)
+for the release workflow.

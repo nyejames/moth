@@ -1,12 +1,10 @@
-MON means Moth Object Notation. MON syntax gives supplied arguments and record
-values a common notation. Pipes declare fields or parameters. Parentheses supply
-values or group an expression.
+Moth uses parentheses for Custom Type declarations and for supplied values. `Size = (...)` declares fields. `Size(...)` supplies constructor arguments. `(width = 1280)` constructs an anonymous custom value, while `(value)` groups one expression.
 
 [codeblock, $code "moth":
-    Size = |
+    Size = (
         width I32,
         height I32,
-    |
+    )
 
     size = Size(width = 1280, height = 720)
 
@@ -16,21 +14,30 @@ values or group an expression.
     )
 ]
 
-Every anonymous field has a name and a value. Records can nest directly.
+Every supplied anonymous field has a name and a value. Anonymous custom types can nest directly.
 `#=` requires all their values to be known during compilation.
 
-`(value)` groups an expression. `(name = value)` constructs a one-field record.
+`(value)` groups an expression. `(name = value)` constructs a one-field anonymous custom value.
 Commas separate entries, and a final comma is optional. Moth has no tuple values.
 The label and `=` share one logical line. The value may start on the next line.
 
-Named types still need their constructors. An anonymous record with matching
+Every runtime anonymous literal needs an established anonymous receiving type,
+including empty `()` and nested literals. A constant such as `empty #= ()` can
+establish its own type. Ordinary `=` cannot invent one even when all field
+values could fold. See @../custom-types/#anonymous-custom-types (Anonymous custom
+types).
+
+Named types still need their constructors. An anonymous custom value with matching
 fields does not become a `Size`.
 
-Moth MON source syntax allows ordinary expressions according to the receiving
-Moth context. MON serialised data is self-contained literal data only, and a MON
-reader never evaluates Moth expressions, including foldable ones.
+Moth Object Notation (MON) uses the same named entries for literal data.
+Suppose a program reads a MON file using a schema for `Size`. The file can
+contain this record:
 
-@../mon/#mon-format (MON format) owns the serialised literal-data contract.
-This page owns the shared notation only.
+[codeblock, $code "text":
+    (width = 1280, height = 720)
+]
 
-MON syntax alone does not turn a record into serialised text or make every Moth value serialisable.
+The schema identifies the two fields as a `Size`. In Moth source, write
+`Size(...)` to choose that named type. See @../mon/#mon-format (MON format)
+for the data rules.

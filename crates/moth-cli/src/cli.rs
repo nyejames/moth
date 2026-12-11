@@ -5,6 +5,7 @@
 
 use crate::command_status::{CommandStatus, emit_benchmark_status};
 use crate::scaffold::{self, NewHtmlProjectOptions};
+use moth::RELEASE_VERSION;
 #[cfg(feature = "boracle")]
 use moth::projects::boracle::run_boracle;
 use moth::projects::build_command::{BuildCommandReport, run_build_command as run_build_service};
@@ -254,7 +255,7 @@ pub fn start_cli() -> process::ExitCode {
         CommandStatus::Success
     } else if cli_args[0].starts_with("--") || cli_args[0].starts_with('-') {
         if is_standalone_version_request(cli_args) {
-            println!("moth {}", env!("CARGO_PKG_VERSION"));
+            println!("moth {}", RELEASE_VERSION);
             CommandStatus::Success
         } else {
             say!(
@@ -1086,7 +1087,7 @@ fn help_build_flag_entries() -> &'static [&'static str] {
     ]
 }
 fn print_help() {
-    say!(Green Bold "Moth", Reset " is version ", Blue Bold env!("CARGO_PKG_VERSION"));
+    say!(Green Bold "Moth", Reset " is version ", Blue Bold RELEASE_VERSION);
 
     say!(Green Bold "\nCommands:");
     say!("  build [path]      - Builds a project");

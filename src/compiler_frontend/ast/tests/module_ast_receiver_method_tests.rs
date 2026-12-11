@@ -21,7 +21,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::names_de
     InvalidDeclarationCode, InvalidDeclarationView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
-use crate::compiler_frontend::datatypes::definitions::StructTypeDefinition;
+use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
 use crate::compiler_frontend::datatypes::{BuiltinScalarReceiver, ReceiverKey, builtin_type_ids};
@@ -63,6 +64,8 @@ fn empty_receiver_entry(
         receiver,
         source_file,
         receiver_mutable: false,
+        evaluation: CallableEvaluation::Runtime,
+        imported_origin: None,
         value_carried: true,
         signature: FunctionSignature {
             parameters: vec![],
@@ -498,19 +501,19 @@ fn recursive_runtime_struct_cycles_are_rejected() {
         );
     }
     let mut type_environment = TypeEnvironment::new();
-    let (_, struct_a_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, struct_a_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_a,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
-    let (_, struct_b_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, struct_b_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_b,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let mut struct_fields = FxHashMap::default();
@@ -569,12 +572,12 @@ fn non_recursive_runtime_structs_are_allowed() {
     );
 
     let mut type_environment = TypeEnvironment::new();
-    type_environment.register_nominal_struct(StructTypeDefinition {
+    type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_a,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let mut struct_fields = FxHashMap::default();

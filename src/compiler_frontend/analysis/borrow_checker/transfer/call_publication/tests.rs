@@ -851,6 +851,7 @@ probe |rows ~{Holder}| -> I32:\n\
         choices: &module.choices,
         expressions: &module.expressions,
         call_operands: None,
+        retention_ports: None,
         scoped_operand_holders: None,
         type_environment: types,
         type_projection: fixture.type_projection(),

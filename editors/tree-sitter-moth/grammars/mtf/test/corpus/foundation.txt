@@ -1,0 +1,49 @@
+==================
+Implicit body and embedded expressions
+==================
+# Title
+-- text [name]
+[$html:<b>ok</b>]
+---
+
+(template_file
+  (template_text)
+  (construction
+    (construction_head
+      (identifier)))
+  (template_text)
+  (construction
+    (construction_head
+      (formatter_directive))
+    (template_body
+      (template_text))))
+
+==================
+Balanced note is not live code
+==================
+[$note: [name]]
+---
+
+(template_file
+  (construction
+    (construction_head (note_directive))
+    (note_body
+      (note_text)
+      (note_brackets
+        (note_body
+          (note_text))))))
+
+==================
+Construction heads do not admit source recovery handlers
+==================
+Raw [poll() catch { then false }] next [value]
+---
+
+(template_file
+  (template_text)
+  (construction
+    (ERROR (call (identifier) (arguments)) (identifier) (UNEXPECTED '{') (identifier))
+    (construction_head (boolean))
+    (ERROR (UNEXPECTED '}')))
+  (template_text)
+  (construction (construction_head (identifier))))

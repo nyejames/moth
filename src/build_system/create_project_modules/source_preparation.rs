@@ -49,7 +49,7 @@ pub(super) struct PreparedDiscoverySource {
 pub(super) fn prepare_discovery_source(
     file_path: &Path,
     style_directives: &StyleDirectiveRegistry,
-    project_path_resolver: &Option<ProjectPathResolver>,
+    project_path_resolver: &ProjectPathResolver,
     entry_file_path: &Path,
     source_files: &mut SourceDatabase,
     path_fork: &mut PathInternerFork,
@@ -63,7 +63,7 @@ pub(super) fn prepare_discovery_source(
         file_path.to_path_buf(),
         SourceKind::Compiler(SourceFileKind::Moth),
         entry_file_path,
-        project_path_resolver.as_ref(),
+        Some(project_path_resolver),
         string_table,
     )?;
     let source = read_registered_source(file_path, source_id, source_files, path_fork)?;
@@ -113,7 +113,7 @@ pub(super) fn prepare_discovery_source(
             runtime_fragment_offset: 0,
         },
         style_directives,
-        project_path_resolver.as_ref(),
+        project_path_resolver,
         entry_file_path,
         source_files,
         path_fork,
@@ -130,7 +130,7 @@ pub(super) fn prepare_discovery_source(
 pub(super) fn prepare_discovery_template_source(
     file_path: &Path,
     style_directives: &StyleDirectiveRegistry,
-    project_path_resolver: &Option<ProjectPathResolver>,
+    project_path_resolver: &ProjectPathResolver,
     entry_file_path: &Path,
     source_files: &mut SourceDatabase,
     path_fork: &mut PathInternerFork,
@@ -140,7 +140,7 @@ pub(super) fn prepare_discovery_template_source(
         file_path.to_path_buf(),
         SourceKind::Compiler(SourceFileKind::MothTemplate),
         entry_file_path,
-        project_path_resolver.as_ref(),
+        Some(project_path_resolver),
         string_table,
     )?;
     let source = read_registered_source(file_path, source_id, source_files, path_fork)?;
@@ -156,7 +156,7 @@ pub(super) fn prepare_discovery_template_source(
             runtime_fragment_offset: 0,
         },
         style_directives,
-        project_path_resolver.as_ref(),
+        project_path_resolver,
         entry_file_path,
         source_files,
         path_fork,
@@ -172,7 +172,7 @@ pub(super) fn prepare_discovery_template_source(
 fn prepare_discovery_output(
     input: FrontendFilePrepareInput<'_>,
     style_directives: &StyleDirectiveRegistry,
-    project_path_resolver: Option<&ProjectPathResolver>,
+    project_path_resolver: &ProjectPathResolver,
     entry_file_path: &Path,
     source_files: &mut SourceDatabase,
     path_fork: &mut PathInternerFork,
@@ -194,7 +194,7 @@ fn prepare_discovery_output(
             // An ordinary selected file is the synthetic unit's entry root. A selected canonical
             // root keeps its authored facade role, exactly as final module preparation classifies it.
             let role = project_path_resolver
-                .and_then(|resolver| resolver.module_root_role_for_file(entry_file_path))
+                .module_root_role_for_file(entry_file_path)
                 .unwrap_or(ModuleRootRole::Entry);
             let file_role = FileRole::for_standalone_root(role)
                 .expect("bounded module roots never carry a shared helper role");
@@ -209,11 +209,8 @@ fn prepare_discovery_output(
         source_files
             .get(source_id)
             .and_then(|record| record.canonical_os_path.as_deref())
-            .and_then(|path| {
-                let resolver = project_path_resolver?;
-                let role = resolver.module_root_role_for_file(path)?;
-                super::module_preparation::reached_root_file_role(role)
-            })
+            .and_then(|path| project_path_resolver.module_root_role_for_file(path))
+            .and_then(super::module_preparation::reached_root_file_role)
     };
     let reached_root_roles = reached_role.map(|role| [(source_id, role)]);
     let options = HeaderParseOptions {

@@ -1,19 +1,17 @@
-@docs_styles navbar, section, theme_head, sidebar, init_docs_sidebar
+@docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
 @lappet content as lappet_content
 
 [$in title:["Lappet"]]
-[$in description:["Moth's planned native runtime, Rust embedding and package infrastructure."]]
+[$in description:["Run Moth in a native application and expose Rust host functions."]]
 [$in head:[theme_head]]
 
 [navbar]
 [sidebar]
-init_docs_sidebar()!
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Lappet
 
-    Use an official native environment or embed Moth in a Rust application.
-    Lappet provides the shared execution and binding foundation, with all
-    application-facing tooling staying behind the Moth CLI.
+    Use an official native builder or embed Moth in a Rust application.
 ]
 
 [section, lappet_content]

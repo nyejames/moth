@@ -1394,18 +1394,23 @@ pub(super) fn heap_children(
     ty: TypeId,
 ) -> Result<Vec<(FieldKey, TypeId)>, BorrowCheckError> {
     let mut fields = Vec::new();
-    let structure = context.type_environment.fields_for(ty).and_then(|_| {
-        context
-            .structs
-            .iter()
-            .find(|layout| layout.frontend_type_id == ty)
-    });
-    let choice = context.type_environment.variants_for(ty).and_then(|_| {
-        context
-            .choices
-            .iter()
-            .find(|layout| layout.frontend_type_id == ty)
-    });
+    let definition = context.type_environment.custom_type_for(ty);
+    let structure = definition
+        .filter(|definition| !definition.fields.is_empty())
+        .and_then(|_| {
+            context
+                .structs
+                .iter()
+                .find(|layout| layout.frontend_type_id == ty)
+        });
+    let choice = definition
+        .filter(|definition| definition.has_variants())
+        .and_then(|_| {
+            context
+                .choices
+                .iter()
+                .find(|layout| layout.frontend_type_id == ty)
+        });
     // The HIR layout supplies the caller's field identity and lowered child type.
     CallField::for_each_child::<BorrowCheckError>(ty, context.type_environment, |selector, _| {
         let Some((key, child)) =

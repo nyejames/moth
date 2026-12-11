@@ -2,4 +2,4 @@
 mode = "success"
 flags = ["release"]
 warnings = "forbid"
-rendered_output_exact = "2"
+rendered_output_exact = "before=1 after=2"

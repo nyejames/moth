@@ -6,18 +6,19 @@
 **Activation branch:** `main`  
 **Activation HEAD:** `357dbab3190f1d7160488479ac7cf246d569fded` (squash-merged upstream as `03168082de813b9ce060a9cceb1667f8ea8e1fa1`)  
 **Primary companion work:** Retained Edge Counting, whose canonical authority is `docs/developer-docs/memory-management/retained-edge-counting/retained-edge-counting.mtf`  
-**Required final code gate:** `just validate`  
-**Required documentation-only gate:** `moth build docs --release` or `cargo run --quiet -- build docs --release`  
+**Required final code gate:** `just validate-full` on the final integrated tree before merge into main
 
-This plan is the parent roadmap for Moth's final memory-management model. It replaces the old GC-fallback direction with mandatory static lifetime topology and a hard collector-free release guarantee for capable backends. The initial Phase 1 migration reopened for one focused consistency pass after review; a second audit corrected REC effects, public retained-edge teaching, summary ownership and implementation-debt wording; and a final consistency closure encoded the multi-edge REC obligation algebra, direct-edge resolution and target-aware physical planning order across the canonical memory pages.
+**Required documentation-only gate:** `moth check docs --terse` and `moth build docs --release`, following the [validation guide](../../developer-docs/style-guide/validation.mtf) for compiler invocation and checkpoint scope
+
+This plan coordinates implementation of Moth's final memory-management model. It replaces the old GC-fallback direction with mandatory static lifetime topology and a hard collector-free release guarantee for capable backends. The initial Phase 1 migration reopened for one focused consistency pass after review; a second audit corrected REC effects, public retained-edge teaching, summary ownership and implementation-debt wording; and a final consistency closure encoded the multi-edge REC obligation algebra, direct-edge resolution and target-aware physical planning order across the canonical memory pages.
 
 Milestone A is closed after the final multi-edge REC and target-aware physical-planning consistency closure.
 
-The Retained Edge Counting plan owns the detailed REC analysis, ABI, counter and lowering contract. This plan owns the complete source semantics, analysis boundaries, inferred regions, cleanup frontiers, declared regions, field-sensitive allocation splitting, physical memory planning, backend/profile parity, channel prerequisites and repository-wide documentation migration.
+Canonical memory references under `docs/developer-docs/memory-management/` own the semantic contracts. This plan owns implementation work for lifetime analysis, inferred regions, cleanup frontiers, declared regions, field-sensitive allocation splitting, physical memory planning, backend/profile parity, channel prerequisites and documentation migration. The Retained Edge Counting work covers its analysis, ABI, counters and lowering. The main roadmap owns sequencing.
 
-Physical layout and field-sensitive splitting consume validated representation constraints when compiler-owned `$layout` contracts exist. Detailed layout policy stays with its permanent language authority and the later struct-layout TODO plan. This plan does not invent ABI, C layout or SoA options.
+Physical layout and field-sensitive splitting consume validated representation constraints when compiler-owned `$layout` contracts exist. Detailed layout policy stays with its permanent language authority and the later Custom Type layout work. This plan does not invent ABI, C layout or SoA options.
 
-The former `docs/roadmap/plans/grouped-memory-design.md` plan is superseded as the umbrella memory roadmap. Its still-valid declared-region implementation detail is folded into Phases 7 and 8 and into the canonical declared-region pages, and the old plan is deleted. Do not reintroduce a second overlapping implementation authority.
+The former `docs/roadmap/plans/grouped-memory-design.md` plan is superseded as the umbrella memory roadmap. Its still-valid declared-region implementation detail is folded into Phases 7-10 and the canonical declared-region pages, and the old plan is deleted. Phases 7-8 establish source, topology and exit facts, Phase 9 validates physical plans and Phase 10 lowers them. Do not reintroduce a second overlapping implementation authority.
 
 ## Current state
 
@@ -30,11 +31,10 @@ STATUS: documentation slice complete. Milestone A is closed after the final mult
   remains deferred and no phase is active.
 CURRENT_SCOPE: none active. Milestone A (Phases 0 and 1) is closed; Phases 2 through 18 are
   deferred implementation work awaiting explicit activation.
-NEXT_ACTION: Phase 0, the reopened Phase 1 consistency passes and the final memory model
-  consistency closure are complete. Do not begin Phase 2 until the borrow and last-use
-  implementation slice is explicitly activated on the roadmap.
-BLOCKERS: none for the documentation slice; implementation phases require delivered dense HIR,
-  native result channels and explicit roadmap activation in addition to their own semantic prerequisites.
+NEXT_ACTION: complete the pre-Channels final design/compatibility brief before activating
+  production borrow and lifetime foundations. Reconcile the remaining plan phases at that checkpoint.
+BLOCKERS: implementation requires the delivered runtime/const semantic separation, dense HIR,
+  native result channels, the accepted memory compatibility brief and explicit roadmap activation.
 ```
 
 ## Compiler foundation handoff
@@ -57,6 +57,62 @@ HIR indexes. Separate success slots do not prove separate allocations: result-to
 parameter aliases and unknown provenance stay conservative until the owning analysis proves more.
 
 ---
+
+## Pre-Channels design and safety foundation checkpoint
+
+The serial roadmap now splits memory delivery around Channels V1. The
+canonical Channels design is `docs/docs/async/channels.mtf`. These are two
+checkpoints in the same memory implementation ownership, not a second memory
+model. No implementation phase is activated by this documentation change.
+
+### First: final memory design and Channels compatibility brief
+
+- [ ] Refresh the current production and Boracle inventory against the
+  delivered runtime/const semantic separation and dense HIR/result-slot
+  contracts. Research activation remains explicit.
+- [ ] Reconcile the canonical lifetime, access, retained-edge, REC, cleanup,
+  compiler and build references with function-owned tasks, endpoint leases,
+  successful-send and failed-send/losing-select paths, suspension-live
+  values, cancel/join edges, host registration lifecycles and task/queue
+  ownership. Establish one legal topology without lateral promotion or
+  arbitrary cross-task sharing. Confirm how ordinary wrappers propagate
+  mandatory send transfer effects and how dispatch arguments are proven.
+- [ ] Consolidate the two remaining memory work items as required by the
+  roadmap and record the precise early/late split. Reuse the production
+  borrow/Boracle tracker for Stage 6 status. The brief must name delivered
+  capabilities rather than create another temporary semantic owner.
+- [ ] Freeze the minimum pre-Channels proof and validated JS memory-plan
+  handoff, including logical release and cleanup obligations independent
+  of host GC. Specify the portable physical-memory requirements that
+  Channels will publish and later memory/Wasm work consumes.
+- [ ] Review the brief before implementing the foundations. Do not invent
+  or weaken memory semantics merely to make the Channels runtime executable.
+
+### Second: deliver memory safety foundations
+
+- [ ] Deliver Phases 2 through 5 below (or their reconciled equivalent),
+  using production borrow and last-use analysis, complete local and
+  published provenance/retention summaries, local allocation-family facts,
+  mandatory local/link topology validation and real lifecycle roots.
+  Include any mandatory parts of later phases needed for safe cleanup and
+  the conservative GC-native `ValidatedMemoryPlan` handoff.
+- [ ] Validate all supported runtime source under the same legality rules
+  in every profile. Required const execution retains its separate bounded
+  dynamic access contract. Do not build a temporary Channels-specific
+  checker or treat GC as proof. A missing mandatory fact blocks activation.
+- [ ] Run production/Boracle differential, operational and integration
+  evidence and the appropriate architecture/correctness/validation gates.
+  Approve the delivered foundation before starting Channels implementation.
+
+### After Channels
+
+Review the delivered scheduler, host ingress, endpoint release and
+continuation/queue storage and cleanup facts. Consume them in the remaining
+phases, including collector-free verification. Do not redo the early
+analysis or treat Channels compatibility as a deferred documentation-only
+exercise. Physical memory strategies, REC, region reclamation, full-control
+lowering and precision work remain after Channels. Full Wasm execution
+consumes both completed contracts.
 
 ## 1. Final model summary
 
@@ -88,7 +144,7 @@ These decisions are final for this plan.
 1. There is no source-visible or project-visible no-GC mode.
 2. Backends declare whether they support collector-free release lowering.
 3. A capable full-control release backend must not silently fall back to a tracing or reachability collector.
-4. A missing physical memory strategy after successful topology validation is `CompilerError`.
+4. A missing physical memory strategy after successful topology validation is `InfrastructureFailure`. Invalid or unproven source topology is a source diagnostic, not a physical planning failure.
 5. Debug and development profiles may deliberately use GC for simpler lowering, faster compilation and instrumentation.
 6. GC-native backends may use their host collector.
 7. Debug, GC-native and collector-free paths preserve identical observable Moth behavior.
@@ -202,6 +258,18 @@ The tags belong to an allocation-family handle. A projection must retain or reco
 
 ### 2.9 Declared regions and cycles
 
+`$region name` labels each directly owned body of a standalone runtime plain
+scope, loop, statement conditional/match or `select` statement.
+Each body has a distinct static declared-region identity, entered only when
+selected and activated afresh on each loop iteration. Headers run before
+entry and explicit `into name` supplies membership. Plain `{ ... }` scopes
+control lexical visibility and preserve enclosing control targets without a
+declared lifetime owner, bulk cleanup or task join. Inferred storage can
+outlive a local binding when ordinary proof permits it. Both forms retain
+source-scope endpoint release.
+The [declared-region reference](../../developer-docs/memory-management/declared-regions/declared-regions.mtf)
+owns placement and lifetime semantics.
+
 1. A declared region is one hard semantic lifetime and one bulk cleanup domain.
 2. Direct source-created reference cycles are legal only inside one declared region.
 3. Inferred-region analysis never invents a cyclic region.
@@ -288,7 +356,7 @@ Keeping builtin destructive operations narrow is an intentional language-design 
 1. Field-sensitive allocation-family splitting is required final architecture.
 2. It may land after the first collector-free release implementation.
 3. Mandatory source legality never depends on splitting. The unsplit topology must already be valid.
-4. Splitting is a physical refinement, so it runs after build-owned target partition and target-contract validation, once a candidate physical variant exists, and before final memory-strategy selection for that variant.
+4. Splitting is a physical refinement, so it runs after build-owned target partition and compiler-owned target-contract validation, once a candidate physical variant exists, and before final memory-strategy selection for that variant.
 5. A split rebuilds the affected direct family-edge graph and revalidates the affected outlives, SCC and family-base invariants.
 6. A refinement that cannot be proven falls back to the unsplit legal family and conservative retention. It never produces a source diagnostic.
 7. It may separate a small long-lived field from a large short-lived parent family.
@@ -316,10 +384,10 @@ Keeping builtin destructive operations narrow is an intentional language-design 
 
 ### 2.14 Channels and future async
 
-1. Channels remain deferred until the memory model is implemented and hardened.
+1. Channels require final memory design closure and the delivered production memory safety foundations, not completion of physical memory management. See the pre-Channels checkpoint above and the canonical Channels reference (`docs/docs/async/channels.mtf`).
 2. Channel send is a mandatory affine cleanup-responsibility transfer boundary for ordinary heap graphs.
 3. A successful send moves responsibility to the channel or receiver lifecycle.
-4. A failed send preserves or returns responsibility to the sender.
+4. A failed or unselected send preserves or returns responsibility to the sender. Successful send forbids later use of the transferred graph; failure-only recovery remains legal. Ordinary scalar value semantics remain unchanged.
 5. Queued values belong to a statically bounded channel or task lifecycle.
 6. Arbitrary shared Moth reference graphs do not cross task boundaries.
 7. Declared-region-owned values do not cross independently and require an independent copy or fresh message.
@@ -335,7 +403,7 @@ Keeping builtin destructive operations narrow is an intentional language-design 
 4. REC does not create a foreign retain and release protocol.
 5. Observable external resources use explicit close or teardown operations.
 6. Object cleanup timing is not source-observable.
-7. This permits debug GC and release static cleanup to preserve identical behavior.
+7. This permits debug GC and release static cleanup to preserve identical behavior. Channels add observable logical endpoint release and scoped host/task cleanup, which are explicit semantic events independent of physical object destruction.
 
 ---
 
@@ -412,6 +480,12 @@ AST owns:
 - obvious freshness and placement diagnostics
 - no lifetime or REC type identity
 
+`into name` records explicit source membership and destination-scope visibility.
+It does not choose an allocator, arena layout or physical strategy. Lifetime
+analysis validates that destination and its retained edges before the planner
+chooses its representation. A later physical choice cannot add source region
+membership or change the declaration's visibility.
+
 ### HIR
 
 HIR owns:
@@ -458,23 +532,31 @@ A new backend-neutral analysis owner after borrow validation owns:
 
 ### Project and link topology
 
-Build and link planning owns:
+Compiler-owned link lifetime analysis owns:
 
 - instantiating summaries over reachable calls
-- builder lifecycle roots
 - complete topology validation
 - cross-module and cross-package outlives relationships
 - final source diagnostics for unprovable topology
 - one validated topology for target planning
 
+Build orchestration supplies the reachable compiled artefacts and supported
+builder lifecycle roots, invokes that compiler service and stores its validated
+result. It does not solve lifetime constraints, mutate HIR or install semantic
+summaries. Follow the compiler authority's `Lifetime-region and escape
+validation` section and the build authority's `Link planning and lifetime
+topology` section.
+
 ### Memory-strategy planning
 
-The compiler-owned memory planner is invoked once per candidate physical variant, after build-owned target partition and target-contract validation. It consumes validated topology, the backend-neutral memory requirements, the selected target, the build profile and backend memory capability metadata, and owns:
+The compiler-owned memory planner is invoked once per candidate physical variant, after build-owned target partition and compiler-owned target-contract validation. It consumes validated topology, the backend-neutral memory requirements, the selected target, the build profile and backend memory capability metadata, and owns:
 
+- stack and inline placement
 - `Affine`
 - `InferredRegion`
 - `DeclaredRegion`
 - `Rec`
+- permitted `HostGC` representation
 - hidden destination plans
 - allocation-family layout requirements
 - cleanup plans
@@ -487,14 +569,14 @@ Strategy planning runs only after topology is valid **and** after target partiti
 
 ### Backends
 
-Backends own:
+Backends realise the validated plan through:
 
-- concrete handle representation
+- the planned handle encoding
 - allocation and region runtime
 - affine `drop_if_owned`
 - inferred-region and declared-region release
 - REC operations from the companion plan
-- stack or arena placement
+- the planned stack or arena placement
 - collector-free artifact verification
 
 Backends do not reconsider legality and do not select a memory strategy. They realise the `ValidatedMemoryPlan` for the variant they are lowering.
@@ -826,14 +908,14 @@ This phase creates the backend-neutral constraint system that follows borrow val
 - [ ] Keep projections attached to their base family.
 - [ ] Record persistent retained-edge creation and destruction.
 - [ ] Distinguish temporary aliases from persistent retained edges.
-- [ ] Record retention domains for structs, choices, collections, maps and supported retained captures or builder-owned state.
+- [ ] Record retention domains for Custom Type common fields and active payloads, collections, maps and supported retained captures or builder-owned state.
 - [ ] Produce local escape and outlives constraints.
 - [ ] Produce local SCC and cycle facts.
 - [ ] Produce cleanup-frontier candidates without deciding final intervals.
 - [ ] Produce exported summaries.
 - [ ] Use immutable side tables keyed by HIR identity.
 - [ ] Keep user-facing local topology diagnostics structured.
-- [ ] Treat malformed HIR or inconsistent summaries as `CompilerError`.
+- [ ] Return typed `InfrastructureFailure` for malformed HIR or inconsistent summaries unless a proven guard makes the state impossible. Reserve `compiler_bug!` for that proven invariant. Follow the failure-lane contract in `docs/compiler-data-layout-design.md`.
 
 ### Audit and validation
 
@@ -851,9 +933,12 @@ This phase creates the backend-neutral constraint system that follows borrow val
 ### Summary and reasoning
 
 Local modules cannot prove cross-module calls, builder lifecycles or package roots alone.
+Keep this analysis in the compiler owner. Build and project code supply its
+inputs and publish its validated result through the existing link boundary.
 
 ### Tasks
 
+- [ ] Expose the link-level lifetime analysis through a compiler-owned service that consumes compiled facts and supported lifecycle roots. Do not orchestrate its semantic passes inside build code.
 - [ ] Instantiate local summaries over the exact reachable call graph.
 - [ ] Add builder page, mount, request, render and frame lifecycle roots as explicit inputs.
 - [ ] Assign one semantic lifetime owner to every reachable allocation family.
@@ -870,7 +955,7 @@ Local modules cannot prove cross-module calls, builder lifecycles or package roo
   3. use `copy`
   4. shorten the retained edge
   5. repair external metadata
-- [ ] Store the validated topology in project or link planning.
+- [ ] Return the validated topology for project or link planning to store without reconstructing or modifying it.
 - [ ] Make topology validation mandatory for `check`, debug and release.
 
 ### Audit and validation
@@ -879,6 +964,7 @@ Local modules cannot prove cross-module calls, builder lifecycles or package roo
 - [ ] GC paths do not bypass the solver.
 - [ ] No arbitrary page or process owner is invented.
 - [ ] Cross-package summaries use stable identities.
+- [ ] Build orchestration only supplies inputs, invokes the compiler service and stores the validated output. No build-owned solver or semantic mutation remains.
 - [ ] Diagnostics identify both retention source and failed lifetime relationship.
 - [ ] Run `just validate`.
 
@@ -931,58 +1017,78 @@ A safe topology can still retain too much memory. This phase creates precise com
 
 Declared regions are the explicit source escape hatch for deliberate shared lifetimes and cycles.
 
+Consume the syntax coordinator's Phase 4F binder, attachment and retained-body
+handoff. Its acceptance corpus owns exact grammar, invalid operands, direct
+target selection and source-role rejection. The
+[directive reference](../../docs/directives/directives.mtf) and
+[declared-region reference](../../developer-docs/memory-management/declared-regions/declared-regions.mtf)
+own those contracts. This phase supplies memory semantics when the production
+borrow, provenance and topology prerequisites are ready.
+
 ### Tasks
 
-- [ ] Replace the current deferred `identifier:` diagnostic with real declared-region body parsing.
-- [ ] Keep exact `_:` rejected and validate declared-region name collisions against visible names and active declared regions.
+- [ ] Consume the validated `$region name` attachment and existing directly owned body scopes delivered through the source-directive and AST body owners. Replace the deferred-feature diagnostic only when this semantic capability is ready. Reuse the delivered `SourceDirectiveKind`, `SourceModifierOperand`, `SourceDirectiveOperand` and `parse_statement_source_directive_run` extensions, without another parser, brace-head recogniser, inherited constraint flag or synthetic wrapper scope. The coordinator removes the old identifier-colon declared-region classifier during cutover.
+- [ ] Give each directly owned body a distinct static declared-region identity. Enter only the selected body after its condition, source, subject, pattern/guard or offer preparation and selection/commit work. Create a fresh dynamic activation on each entered loop iteration, with no activation when no body is entered. Nested bodies acquire no region implicitly.
+- [ ] Check each label in its body's binding environment, including header captures. Permit the same spelling in separate alternatives or siblings where it is no longer visible. Reject visible-name and active-region collisions. Header values and captures keep their ordinary ownership and backing lifetimes, and cannot use the new label before body entry.
 - [ ] Implement declaration-site `into region_name` placement.
-- [ ] Enforce current and ancestor placement only.
-- [ ] Enforce destination-scope visibility and collision rules.
-- [ ] Reject conditional or repeatable ancestor declarations under the accepted V1 rule.
-- [ ] Require fresh result roots, independent graphs or legal same declared region transfer.
+- [ ] Permit placement into the current body region, including a selected branch or loop iteration. Permit ancestor placement through straight-line nested declared regions and plain scopes. Reject it when a conditional, repeated or callable boundary lies strictly between the declaration and destination body, including a closure or statically true conditional. Keep destination-scope visibility, collision and definite-initialisation checks. Ordinary declarations remain local and gain no region membership implicitly.
+- [ ] Require a fresh result root with legal retained edges or an independent graph for declaration-site placement. Preserve the separate same-region reassignment rules without transferring individual cleanup responsibility.
 - [ ] Keep declared-region identity outside `TypeId`, signatures and generics.
-- [ ] Add HIR declared-region identity, placement and exit metadata.
-- [ ] Record every fallthrough, return, error, break and recovery exit.
-- [ ] Reject declared regions in constants, config, fields, signatures and exports.
-- [ ] Warn when no direct or straight-line nested placement targets a declared region.
-- [ ] Allow ancestor placement only through straight-line nested declared regions, never through conditional or repeatable syntax.
+- [ ] Carry declared identity, placement, activation and exit facts through the existing AST/HIR body and metadata owners. Record fallthrough, `continue`, `break`, `return`, `return!`, recovery, recoverable failure and cancellation exits. A loop activation ends before its next step or header evaluation.
+- [ ] Preserve the coordinator's direct-target and runtime-only restrictions, including rejection in const bodies even when statically unselected. Functions, closures, catches, value-producing controls, individual arms and templates are not direct targets. An annotated plain scope inside an eligible runtime body preserves its existing control targets. Facades reject top-level runtime work while ordinary runtime functions declared there remain valid hosts for such scopes.
+- [ ] Emit one unused-region warning at the directive only when none of its bodies contains a valid authored placement targeting it, including permitted straight-line nested placement. Invalid placements do not count, and a storage-free alternative produces no separate warning. Use authored placement facts without a reachability pass.
+- [ ] Preserve invocation-owned child tasks across plain scopes and regions. Neither form joins children. Apply ordinary endpoint release and region cleanup. A child that could retain storage beyond the region exit fails lifetime proof rather than widening the region or adding a join. Fatal traps retain the existing instance-invalidation contract without a source-unwinding guarantee.
 - [ ] Keep source-created cycles invalid until all members are placed into one declared region.
 
-HIR declared-region metadata has this conceptual shape. Declared-region identity must not enter `TypeId`.
-
-```rust
-pub struct HirDeclaredRegion {
-    pub id: DeclaredRegionId,
-    pub name: StringId,
-    pub owner_region: RegionId,
-    pub parent_region: Option<DeclaredRegionId>,
-    pub source_location: SourceLocation,
-}
-
-pub struct HirPlacement {
-    pub region: DeclaredRegionId,
-    pub source_location: SourceLocation,
-}
-```
+Keep lexical scope identity, static declared-region identity and dynamic
+activation distinct. Existing lexical capture scopes may include guard work,
+but declared activation starts only after successful selection. Extend the
+existing body metadata with the owning lexical scope, declared parent, binder
+and placement source sites and explicit activation/exit facts as needed.
+There is no new IR family, source type or second scope tree. Memory analysis
+consumes these facts rather than reconstructing regions from source or CFG
+shape.
 
 Conditional production uses one declaration in the destination scope whose initializer is a
 value-producing `if`, match or `catch`. Loop production mutates a destination-owned aggregate
 rather than repeatedly declaring an ancestor-owned name.
 
+```moth
+$region request
+{
+    {
+        label String into request = [: retained in request]
+    }
+    io.line(label)
+}
+```
+
+The plain scope is transparent to the explicit placement. It adds neither a
+declared region nor a task join.
+
 ### Declared-region and topology diagnostic coverage
 
 Lifetime and declared-region diagnostics are part of the memory model. They must distinguish topology proven
 invalid, topology not proven legal by conservative analysis, invalid declared-region syntax or placement,
-non-copyable graph contents, unsupported external boundary profiles, and missing or inconsistent
-compiler-owned metadata. User-facing failures use stable codes and structured reason payloads.
-Internal impossible or inconsistent metadata uses `CompilerError`.
+non-copyable graph contents, unsupported external boundary profiles and missing or inconsistent
+compiler-owned metadata. User-authored failures use typed `DiagnosticDraft` values,
+stable codes and structured reason payloads through the `Diagnosed` lane.
+Missing or inconsistent compiler-owned metadata uses typed `InfrastructureFailure`.
+Only proven-impossible compiler states use `compiler_bug!`.
 
-- [ ] invalid declared region name or position
+- [ ] Consume the coordinator's binder, attachment and source-role acceptance corpus without duplicating its grammar tests.
+- [ ] distinct identities for alternatives, fresh loop activations and no activation on zero iterations or unselected bodies
+- [ ] header/guard/offer work before region entry, with ordinary subject and capture backing lifetimes preserved
+- [ ] body-local collision checks including captures, permitted alternative label reuse and rejected visible nested collisions
 - [ ] non-fresh placement
 - [ ] alias result placement
 - [ ] return or projection escape
 - [ ] store escape
 - [ ] nested escape
+- [ ] straight-line plain-scope placement with destination visibility
+- [ ] current-body placement accepted in annotated branches and loop bodies, paired with conditional, repeated and closure-crossing ancestor placement rejection
+- [ ] inner annotated plain scopes preserve `then`, return and loop targets where direct attachment is excluded
+- [ ] exactly one warning for an annotation with no valid authored placement, none when any body has one, including a statically unselected body and a permitted nested placement
 - [ ] cross-region cycle
 - [ ] live alias at exit
 - [ ] captured or builder-owned value escaping its declared region
@@ -1002,19 +1108,24 @@ There is no backend-specific escape from semantic lifetime diagnostics.
 ### Audit and validation
 
 - [ ] AST owns syntax and obvious placement diagnostics.
+- [ ] Explicit `into` membership and destination visibility are fixed before physical planning. A different target or profile may change representation but cannot change either source fact.
 - [ ] HIR owns structure, not final topology.
 - [ ] No source lifetime parameter is introduced.
 - [ ] No hidden widening of declared regions exists.
 - [ ] Every listed declared-region diagnostic has coverage and a stable code.
+- [ ] Acceptance uses observable output, typed diagnostics and owned metadata assertions. Distinguish lexical capture scope from region activation rather than asserting incidental IDs or lowering order.
 - [ ] Run `just validate`.
 
 ---
 
-## Phase 8: Implement declared-region topology and bulk backend cleanup
+## Phase 8: Complete declared-region topology and cleanup requirements
 
 ### Summary and reasoning
 
-The declared region implementation must realize the hard count-free contract without reusing ordinary individual ownership rules.
+Complete the hard count-free lifetime contract and its exit obligations before
+physical planning. Phase 9 turns these requirements into a validated physical
+plan and Phase 10 lowers it. This phase does not add a second cleanup planner
+or lower directly from HIR and borrow facts.
 
 ### Tasks
 
@@ -1025,10 +1136,9 @@ The declared region implementation must realize the hard count-free contract wit
 - [ ] Reject every declared region escape.
 - [ ] Mark declared-region-owned families as count-free and individually non-releasable.
 - [ ] Ignore early-drop optimization for declared-region-owned storage.
-- [ ] Generate one bulk cleanup plan per declared-region exit.
-- [ ] Lower declared regions to no-op physical grouping on JS while preserving legality.
-- [ ] Add full-control arena, segmented arena or grouped-allocation lowering.
-- [ ] Preserve explicit cleanup for outgoing edges to externally owned REC families as defined by the companion plan.
+- [ ] Publish one bulk-cleanup requirement for every declared-region exit through the shared backend-neutral memory requirements.
+- [ ] Prove every entered activation has exactly one close on fallthrough, `continue`, `break`, return, recovery, recoverable failure and cancellation. Require loop-body cleanup before advancing or evaluating the next header. Keep header and capture storage alive for every legal retained edge until the body region exits.
+- [ ] Publish outgoing retained-edge obligations that must end before bulk reclamation. The planner selects concrete REC transitions when the external target's physical representation is known.
 - [ ] Ensure declared-region-owned values cannot cross channels independently.
 
 ### Audit and validation
@@ -1037,6 +1147,7 @@ The declared region implementation must realize the hard count-free contract wit
 - [ ] Implicit cycles remain diagnostics.
 - [ ] No declared-region-owned allocation carries individual cleanup responsibility.
 - [ ] Declared-region exit covers every CFG exit.
+- [ ] Exit and lifetime evidence covers selected and unselected alternatives, zero and repeated loop iterations and every normal, early, error and cancellation exit. Require outgoing obligations to end before bulk reclamation, without adding task joins or promising fatal-trap unwinding. Runtime cleanup evidence follows in Phase 10.
 - [ ] Run `just validate`.
 
 ---
@@ -1062,11 +1173,12 @@ Only then does target/profile memory planning run, producing one `ValidatedMemor
 
 - [ ] Define backend-neutral memory requirements as the last target-independent handoff, carrying no selected physical strategy.
 - [ ] Define a final memory plan keyed by allocation family and reachable function, scoped to one target/profile physical variant.
-- [ ] Add `Affine`, `InferredRegion`, `DeclaredRegion` and `Rec` strategy categories.
+- [ ] Represent every accepted physical outcome: stack or inline placement, `Affine`, `InferredRegion`, `DeclaredRegion`, `Rec` and permitted `HostGC`. Reuse any conservative planner delivered by the pre-Channels foundation rather than creating a second owner.
 - [ ] Run planning only after complete topology validation, target partition and target-contract validation.
 - [ ] Consume the selected target, build profile and backend memory capability metadata.
 - [ ] Carry hidden destination plans.
 - [ ] Carry cleanup and destruction plans.
+- [ ] Turn declared-region exit requirements into complete physical bulk-cleanup plans, including outgoing obligation release before reclamation. Validate the plans before any backend consumes them.
 - [ ] Carry allocation-family layout requirements.
 - [ ] Carry representation state for retention-sensitive operations.
 - [ ] Define affine owned and borrowed runtime semantics.
@@ -1089,7 +1201,7 @@ Only then does target/profile memory planning run, producing one `ValidatedMemor
 
 ---
 
-## Phase 10: Implement affine and inferred-region full-control lowering
+## Phase 10: Implement affine and region lowering
 
 ### Summary and reasoning
 
@@ -1099,7 +1211,8 @@ This phase establishes collector-free correctness before REC and field splitting
 
 - [ ] Add full-control allocation helpers for affine heap values.
 - [ ] Add inferred-region allocation and bulk release.
-- [ ] Add region exit plans for normal, return, error and loop exits.
+- [ ] Realise declared-region plans through the selected arena, segmented arena or grouped-allocation representation. GC-native lowering may erase physical grouping while preserving the same lifetime verdicts and logical cleanup events.
+- [ ] Lower the validated region-exit plans for normal, return, error and loop exits.
 - [ ] Lower final-use transfer through the Affine Ownership ABI.
 - [ ] Lower `drop_if_owned` from the final memory plan.
 - [ ] Add hidden destination allocation for fresh result roots.
@@ -1116,6 +1229,7 @@ This phase establishes collector-free correctness before REC and field splitting
 - [ ] Conservative cases fall back to a statically bounded inferred region.
 - [ ] No missing optional transfer causes a source diagnostic.
 - [ ] Backend lowering does not reconstruct source meaning.
+- [ ] Execute declared-region cleanup controls for selected branches, zero and repeated loop iterations and normal, early, recoverable-error and cancellation exits. Verify outgoing obligations release before bulk reclamation. Repeat with counted external targets when REC lands in Phase 12.
 - [ ] Run `just validate`.
 
 ---
@@ -1224,9 +1338,8 @@ automatic observation, subscriptions, event delivery or a replacement scheduler.
 
 - [ ] Define builder-owned lifecycle root metadata.
 - [ ] Instantiate the page, mount, request, frame or render-generation roots required by supported builder operations. Do not invent a root solely to legalise an otherwise invalid escape.
-- [ ] Attach retained state and captures to their actual lifecycle owners. A Route capture follows ordinary provenance, access and outlives rules. A Wire binding identity adds no observer or storage lifetime.
+- [ ] Attach retained state to its actual lifecycle owner. For a supported callback field, trace retained shared captures through its declared destination. Check replacement and owner teardown against any live borrow of an invocation result. A plain callback only borrows its environment for the receiving call. See [Closures V1](../../docs/closures/closures.mtf).
 - [ ] End each supported lifecycle region at its explicit teardown or final cleanup frontier.
-- [ ] Keep future Wiring observation and event lifecycles deferred until their own accepted contract exists. Do not migrate V1 subscription facts into a renamed runtime mechanism.
 - [ ] Preserve outgoing REC obligations at lifecycle teardown.
 - [ ] Keep builder lifecycles unable to change source legality.
 - [ ] Integrate the final topology with HTML JavaScript and Wasm partitioning.
@@ -1234,39 +1347,31 @@ automatic observation, subscriptions, event delivery or a replacement scheduler.
 ### Audit and validation
 
 - [ ] No retained state is freed while a supported capture or builder lifecycle can still access it.
-- [ ] No hidden closure-like retention graph is introduced.
+- [ ] Callback environment references are visible to the existing topology and cleanup checks.
 - [ ] JavaScript GC and collector-free Wasm accept the same source.
 - [ ] Run `just validate`.
 
 ---
 
-## Phase 15: Harden the deferred channel design against the final memory model
+## Phase 15: Integrate delivered Channels with physical memory management
 
-### Summary and reasoning
+This work consumes the already delivered Channels semantic/runtime contract.
+The pre-Channels checkpoint owns prior design closure and semantic proof.
 
-Channel semantics must be constrained before any async implementation starts.
-
-### Tasks
-
-- [ ] Update `docs/docs/async/@entry.moth` to make send a mandatory affine transfer.
-- [ ] Define the successful-send responsibility commit point.
-- [ ] Define failed-send responsibility preservation.
-- [ ] Define queue and receiver lifecycle ownership.
-- [ ] Forbid arbitrary shared Moth reference graphs across tasks.
-- [ ] Forbid independent transfer of declared-region-owned values.
-- [ ] Require `copy` or fresh message construction when the sender retains its graph.
-- [ ] Preserve non-atomic REC by forbidding cross-task shared REC families.
-- [ ] Define cancellation and channel destruction as deterministic cleanup obligations before implementation.
-- [ ] Keep syntax, scheduling and buffering details deferred.
-- [ ] Mark channels blocked on the memory-model implementation in the roadmap and progress matrix.
-
-### Audit and validation
-
-- [ ] The channel design introduces no exception to lifetime topology.
-- [ ] Send responsibility never duplicates.
-- [ ] No task can outlive its structured lifecycle root.
-- [ ] This phase remains documentation-only unless a separate channel implementation plan is approved.
-- [ ] Run the documentation-only release-build gate.
+- [ ] Revalidate every task-frame, pending operation, queue, transferred
+  message and host-registration family against the canonical topology.
+- [ ] Consume validated suspension-live storage, semantic commit and logical
+  release events. Plan concrete cleanup/count obligations on all normal,
+  error, cancelled and selected/losing paths. Preserve the parent join
+  frontier and the independently observable logical endpoint release.
+- [ ] Verify collector-free physical strategies cover async storage without
+  changing source legality, closure timing, error or cancellation semantics.
+  REC stays non-atomic and is not the endpoint lease counter.
+- [ ] Retain actual JS behavior as a parity reference for the later Wasm
+  backend and include Channels in the memory validation/benchmark matrix.
+- [ ] Update canonical memory/compiler/build contracts for approved physical
+  findings, without reopening accepted source semantics by implementation.
+- [ ] Run the affected validation and independent memory/async review.
 
 ---
 
@@ -1289,7 +1394,7 @@ Verification operates on each complete target/profile `ValidatedMemoryPlan` and 
 - [ ] Verify every projection can recover its family base.
 - [ ] Verify all builder lifecycle roots have teardown plans.
 - [ ] Verify no tracing collector import, runtime object or fallback helper remains in capable release output.
-- [ ] Treat missing strategy or verification data as `CompilerError`.
+- [ ] Return typed `InfrastructureFailure` for missing strategy or verification data. Reserve `compiler_bug!` for separately proven impossible states. Verify that missing physical strategy cannot become a source diagnostic or collector fallback.
 - [ ] Keep debug and GC-native lowering available.
 - [ ] Add cross-profile and cross-backend acceptance parity tests.
 - [ ] Add artifact inspection fixtures for the no-tracing guarantee.
@@ -1318,7 +1423,7 @@ Phase 1 records accepted design. This phase records what actually landed and rem
 - [ ] Remove GC-fallback migration-debt notes only when the corresponding paths are deleted.
 - [ ] Update current Wasm and JavaScript target coverage.
 - [ ] Update collection operation support.
-- [ ] Update channel prerequisites without claiming channel implementation.
+- [ ] Record actual Channels integration and physical-memory support without claiming unimplemented Wasm parity.
 - [ ] Update README and cheatsheet status wording.
 - [ ] Update roadmap activation and completion state.
 - [ ] Rebuild `docs/release/**` through the normal docs build.
@@ -1406,7 +1511,7 @@ Representative workloads must include:
 
 - [ ] Run `cargo fmt` when Rust changed.
 - [ ] Run targeted tests during iteration.
-- [ ] Run `just validate` for the completed code-bearing implementation.
+- [ ] Run `just validate` at integration boundaries and `just validate-full` on the final integrated tree before merge into main.
 - [ ] Run full non-recording benchmark checks when gathering performance evidence.
 - [ ] Do not commit benchmark history unless intentionally updating it.
 - [ ] Run the documentation release build.
@@ -1436,7 +1541,7 @@ The final progress matrix should make these distinctions explicit.
 | Builder lifecycle regions | Deferred | page, mount, request and render roots implemented |
 | Collector-free release verification | Deferred | capable backend proves no tracing runtime remains |
 | Debug or GC-native representation | Supported where target supports it | same source legality and behavior as collector-free paths |
-| Channels | Deferred | final memory prerequisites and separate implementation plan accepted |
+| Channels | Deferred | memory safety foundations, delivered Channels V1 and subsequent physical memory/Wasm parity as separately tracked |
 
 Do not collapse these rows into one generic "memory management" status.
 
@@ -1459,11 +1564,11 @@ Do not collapse these rows into one generic "memory management" status.
 | `docs/build-system-design.md` | lifecycle instantiation, strategy plans and capability verification |
 | `docs/docs/collections/**` | trusted builtin effects and collection `clear()` |
 | `docs/docs/design-scope/**` | remove GC baseline and preserve exclusions |
-| `docs/docs/async/@entry.moth` | mandatory send transfer and memory prerequisites |
+| `docs/docs/async/channels.mtf` | mandatory send transfer, task ownership and memory prerequisites |
 | `docs/docs/cheatsheet/moth-language-cheatsheet.mtf` | concise user-facing final model only |
 | `docs/docs/progress/@entry.moth` | separate accepted-design and implementation rows |
 | `docs/roadmap/roadmap.md` | parent and companion plan sequencing, no superseded collector-first wording |
-| `docs/roadmap/plans/grouped-memory-design.md` | superseded and deleted; its declared region implementation detail now lives in Phases 7 and 8, and every live link points at this plan |
+| `docs/roadmap/plans/grouped-memory-design.md` | superseded and deleted; its declared-region source and exit facts live in Phases 7-8, physical plans and lowering in Phases 9-10, and every live link points at this plan |
 | historical memory cleanup plan | confirm the file is absent and record that no historical annotation is required |
 | `README.md` | collector-free capable release goal |
 | `AGENTS.md` | update memory route and invariant wording where needed |
@@ -1505,7 +1610,6 @@ Accepted but implementation-deferred:
 - expression-site placement
 - declared-region-local graph construction and publication
 - direct source construction of reference cycles inside one declared region
-- lifecycle integration for future Wiring observation, after its separate accepted contract
 
 Final-use interior projection detachment from an allocation family is not accepted
 design. Before it could become accepted architecture, a separate design must define partially moved

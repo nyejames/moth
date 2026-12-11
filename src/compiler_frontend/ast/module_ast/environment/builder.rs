@@ -42,10 +42,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, PreparedFailure, PublicGenericOwnerKind,
 };
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-    StructTypeDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::{
     RegisteredGenericParameterList, TypeEnvironment,
 };
@@ -156,6 +153,7 @@ struct ResolvedPublicSurfaceOutputs {
 /// The lanes contain only stable IDs. Header indexes are one lookup table keyed by those IDs, so
 /// pass order stays explicit without retaining a second set of header vectors.
 pub(crate) struct DeclarationPassLanes {
+    pub(super) const_method_prerequisites: Option<Rc<FxHashMap<PathId, Vec<PathId>>>>,
     header_index_by_id: Vec<Option<usize>>,
     pub(crate) ordered: Vec<DeclarationId>,
     pub(crate) aliases: Vec<DeclarationId>,
@@ -173,6 +171,7 @@ impl DeclarationPassLanes {
         ordered_declarations: &[OrderedSemanticDeclaration],
     ) -> Result<Self, InfrastructureFailure> {
         let mut lanes = Self {
+            const_method_prerequisites: None,
             header_index_by_id: vec![None; ordered_declarations.len()],
             ordered: Vec::new(),
             aliases: Vec::new(),
@@ -392,6 +391,8 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     ///      `resolved_function_signatures_by_path` is complete. These rows give those scopes the
     ///      canonical callable typing without exposing an incomplete module lookup table.
     pub(crate) early_const_function_signatures: EarlyConstFunctionSignatures,
+    /// Only const signature shapes whose parameter or return types await this local declaration.
+    pub(super) const_shapes_waiting_for_type_dependency: FxHashMap<PathId, Vec<DeclarationId>>,
     /// Fully parsed const bodies retained for compiler execution, in Stage 3 order.
     pub(crate) prepared_const_function_bodies: Vec<AstNode>,
     /// Retained canonical source view of every prepared const function body.
@@ -471,7 +472,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             const_body_receiver_catalog: None,
             receiver_methods_scanned: false,
             deferred_receiver_methods: Vec::new(),
-            early_const_function_signatures: Rc::new(RefCell::new(FxHashMap::default())),
+            early_const_function_signatures: Default::default(),
+            const_shapes_waiting_for_type_dependency: FxHashMap::default(),
             prepared_const_function_bodies: Vec::new(),
             const_function_body_tokens: FxHashMap::default(),
             prepared_const_function_paths: FxHashSet::default(),
@@ -499,7 +501,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     pub(crate) fn build(
         mut self,
         sorted_headers: &[Header],
-        input: AstEnvironmentInput,
+        input: AstEnvironmentInput<'_>,
         string_table: &mut StringTable,
     ) -> Result<AstModuleEnvironment, PreparedFailure> {
         macro_rules! prepare {
@@ -509,6 +511,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             }};
         }
         let AstEnvironmentInput {
+            declaring_const_methods,
             mut module_symbols,
             binding_environment,
             source_token_owners,
@@ -535,10 +538,15 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         self.module_symbols = module_symbols;
         self.binding_environment = binding_environment;
         self.warnings = std::mem::take(&mut self.binding_environment.warnings);
-        let declaration_lanes = prepare!(DeclarationPassLanes::from_stage3_order(
+        let mut declaration_lanes = prepare!(DeclarationPassLanes::from_stage3_order(
             sorted_headers,
             &ordered_semantic_declarations
         ))?;
+        declaration_lanes.const_method_prerequisites = self
+            .module_symbols
+            .const_method_ordering_dependencies
+            .take()
+            .map(Rc::new);
         let declaration_table = prepare!(TopLevelDeclarationTable::from_stage3_order(
             ordered_semantic_declarations,
             compiler_owned_declarations,
@@ -568,6 +576,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         prepare!(self.project_imported_constant_declarations(string_table))?;
         prepare!(self.project_imported_function_declarations(string_table))?;
         prepare!(self.project_imported_receiver_method_declarations(string_table))?;
+        if let Some((declaring, methods)) = declaring_const_methods {
+            prepare!(self.materialise_declaring_const_methods(declaring, methods, string_table))?;
+        }
 
         // -------------------------------------
         //  Register local nominal identities
@@ -582,6 +593,16 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // resolved aliases -> nominal members may use aliases
         // ```
         prepare!(self.register_nominal_identities(&declaration_lanes, sorted_headers,))?;
+
+        // A signature or member default can be the consumer's first required call, including
+        // when its only receiver methods are carried by an imported nominal value.
+        if self.has_const_functions
+            && !self
+                .projected_imported_receiver_methods_by_local_path
+                .is_empty()
+        {
+            prepare!(self.const_body_receiver_catalog(sorted_headers, string_table))?;
+        }
 
         // ----------------------
         //  Resolve type aliases
@@ -1089,10 +1110,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         .with_generic_declarations(Rc::clone(&self.generic_declarations_by_path))
         .with_resolved_struct_fields_by_path(Rc::clone(&self.resolved_struct_fields_by_path))
         .with_const_function_executables(Rc::clone(&self.const_function_executables))
+        .with_early_const_function_signatures(Rc::clone(&self.early_const_function_signatures))
         .with_has_const_functions(self.has_const_functions)
         .with_nominal_type_ids_by_path(Rc::clone(&self.nominal_type_ids_by_path))
         .with_source_file_scope(source_file_scope)
         .with_declaring_file_id(header.tokens.source());
+        if let Some(cached) = &self.const_body_receiver_catalog {
+            context = context.with_receiver_methods(Rc::clone(&cached.catalog));
+        }
         if let Some(services) = &self.context.file_value_resolution {
             context = context.with_file_value_resolution(Rc::clone(services));
         }
@@ -1165,14 +1190,15 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let field_definitions = field_definitions_from_declarations(&fields);
             Rc::make_mut(&mut self.resolved_struct_fields_by_path).insert(*path, fields);
 
-            let struct_def = StructTypeDefinition {
-                id: NominalTypeId(0),
-                path: *path,
-                fields: field_definitions,
-                generic_parameters: None,
-                const_record: false,
-            };
-            let (_, struct_type_id) = self.type_environment.register_nominal_struct(struct_def);
+            let (_, struct_type_id) =
+                self.type_environment
+                    .register_nominal_custom(CustomTypeDefinition {
+                        id: NominalTypeId(0),
+                        path: *path,
+                        generic_parameters: None,
+                        fields: field_definitions,
+                        variants: Box::new([]),
+                    });
             self.type_environment.register_canonical_identity(
                 CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error),
                 struct_type_id,

@@ -143,6 +143,7 @@ pub(super) fn returning(
     slots: &[TypeId],
 ) -> ConstFunctionExecutable {
     ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: slots.to_vec(),
         instructions,
@@ -571,7 +572,6 @@ fn const_copy_releases_scratch_and_preserves_dag_storage() {
         .storage
         .allocate(branch_shape, [first, second].into_iter(), &mut budget)
         .expect("branch allocation");
-    let descendant_bytes = budget.retained_memory_bytes();
     let descendant_values = budget.retained_values;
     let mut occurrence = branch;
     occurrence.shape = occurrence_shape;
@@ -580,7 +580,6 @@ fn const_copy_releases_scratch_and_preserves_dag_storage() {
         .allocate(root_shape, [branch, occurrence].into_iter(), &mut budget)
         .expect("root allocation");
     root.permission = Permission::ReadOnly;
-    let graph_bytes = budget.retained_memory_bytes();
     let graph_values = budget.retained_values;
 
     let mut builder = AstExpressionBuilder::new().expect("builder");
@@ -606,9 +605,10 @@ fn const_copy_releases_scratch_and_preserves_dag_storage() {
     let copy = interpreter
         .copy_live_value(root)
         .expect("copy fits exactly");
-    assert_eq!(interpreter.budget.retained_memory_bytes(), 2 * graph_bytes);
+    let backing = interpreter.state.storage.backing_bytes();
+    assert_eq!(interpreter.budget.retained_memory_bytes(), backing);
     assert_eq!(interpreter.budget.retained_values, MAX_RETAINED_VALUES);
-    assert_eq!(meter.borrow().retained_memory_bytes, 2 * graph_bytes);
+    assert_eq!(meter.borrow().retained_memory_bytes, backing);
     assert_eq!(meter.borrow().retained_values, MAX_RETAINED_VALUES);
     assert_ne!(copy.allocation, root.allocation);
     assert_eq!(copy.permission, Permission::Writable);
@@ -625,12 +625,24 @@ fn const_copy_releases_scratch_and_preserves_dag_storage() {
     // After copying the three descendants, the root needs the fourth memo entry.
     // Both table backings and the root's pending children must fit during growth.
     let memo_bytes = |buckets: usize| {
-        (buckets * std::mem::size_of::<(AllocationId, LiveValue)>()).next_multiple_of(16)
+        (buckets * std::mem::size_of::<(AllocationId, (LiveValue, usize))>()).next_multiple_of(16)
             + buckets
             + 16
     };
-    let retained_bytes = 2 * graph_bytes + descendant_bytes;
-    let retained_values = 2 * graph_values + descendant_values;
+    // Grow the outer allocation vector before measuring the three descendants. Both
+    // their control copy and the refused copy now use spare entries in that vector.
+    interpreter
+        .state
+        .storage
+        .allocate(inner_shape, std::iter::empty(), interpreter.budget)
+        .expect("prepare spare outer arena backing");
+    let before_branch = interpreter.state.storage.backing_bytes();
+    interpreter
+        .copy_live_value(branch)
+        .expect("control subtree copy");
+    let after_branch = interpreter.state.storage.backing_bytes();
+    let retained_bytes = after_branch + (after_branch - before_branch);
+    let retained_values = interpreter.budget.retained_values + descendant_values;
     let limit =
         retained_bytes + 2 * std::mem::size_of::<LiveValue>() + memo_bytes(4) + memo_bytes(8) - 1;
     meter.borrow_mut().limits.max_attempt_memory_bytes = limit;
@@ -718,6 +730,95 @@ fn const_freeze_groups_slots_and_keeps_distinct_allocations_distinct() {
     );
     assert_eq!(constants.shared_allocation(roots[3]), Some(roots[0]));
     assert!(constants.owned_payload(roots[3]).is_none());
+}
+
+#[test]
+fn copy_and_freeze_check_depth_through_memoised_children() {
+    use super::budget::MAX_PROJECTION_DEPTH;
+    use super::storage::Permission;
+
+    let span = inline_span(12, 4);
+    for deepest_leaf in [MAX_PROJECTION_DEPTH, MAX_PROJECTION_DEPTH + 1] {
+        let mut constants = ConstValueStore::default();
+        let leaf = constants
+            .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)
+            .expect("scalar leaf");
+        let shape = constants
+            .insert_resolved(
+                builtin_type_ids::BOOL,
+                ConstValuePayload::Collection(vec![]),
+                None,
+            )
+            .expect("collection shape");
+        let mut budget = ExecutionBudget::new(constants.execution_meter());
+        budget.span = Some(span);
+        let mut state = ExecutionState::default();
+        let mut child = LiveValue::leaf(leaf, Permission::ReadOnly);
+        let mut branches = Vec::new();
+        // Each branch contains its predecessor. The root visits them from shortest
+        // to longest, so every longer branch reaches a cached subtree one edge deeper.
+        for _ in 1..deepest_leaf {
+            child = state
+                .storage
+                .allocate(shape, [child].into_iter(), &mut budget)
+                .unwrap();
+            branches.push(child);
+        }
+        let root = state
+            .storage
+            .allocate(shape, branches.into_iter(), &mut budget)
+            .unwrap();
+        let mut builder = AstExpressionBuilder::new().expect("builder");
+        let mut strings = StringTable::new();
+        let scope = empty_module_scope();
+        let paths = PathInternerFork::empty();
+        let types = TypeEnvironment::default();
+        let executables = FxHashMap::default();
+        let mut services = ConstExecutionServices {
+            builder: &mut builder,
+            constants: &mut constants,
+            executables: &executables,
+            scope: &scope,
+            string_table: &mut strings,
+            types: &types,
+            path_fork: &paths,
+        };
+        let mut interpreter = services.interpreter(&mut budget, &mut state);
+        let copy = interpreter.copy_live_value(root);
+        let before = interpreter.constants.value_count();
+        let before_bytes = interpreter.budget.retained_memory_bytes();
+        let before_slots = interpreter.budget.retained_values;
+        let frozen = interpreter.freeze_live_values(&[root], None);
+        if deepest_leaf == MAX_PROJECTION_DEPTH {
+            assert_ne!(
+                copy.expect("copy at the depth limit").allocation,
+                root.allocation
+            );
+            assert_eq!(frozen.expect("freeze at the depth limit").len(), 1);
+        } else {
+            let refused_at_limit = |error| {
+                matches!(
+                    error,
+                    Some(ConstantFoldError::Budget(exhaustion))
+                        if exhaustion.unit == ConstBudgetUnit::ProjectionLevels
+                            && exhaustion.limit == MAX_PROJECTION_DEPTH as u64
+                            && exhaustion.span == Some(span)
+                )
+            };
+            assert_eq!(
+                (refused_at_limit(copy.err()), refused_at_limit(frozen.err())),
+                (true, true),
+                "copy and freeze must check the scalar leaf reached through the memo"
+            );
+            assert_eq!(
+                interpreter.constants.value_count(),
+                before,
+                "failed freeze published rows"
+            );
+            assert_eq!(interpreter.budget.retained_memory_bytes(), before_bytes);
+            assert_eq!(interpreter.budget.retained_values, before_slots);
+        }
+    }
 }
 
 #[test]
@@ -1309,7 +1410,7 @@ fn call_depth_refusal_keeps_each_mixed_donor_owner() {
     let mut strings = StringTable::new();
     let mut constants = ConstValueStore::default();
     let mut builder = AstExpressionBuilder::new().expect("builder");
-    let i32_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    let slots = [builtin_type_ids::BOOL];
     let root_to_a_span = SourceSpan::new(
         SourceId::COMPILATION_ROOT,
         LocalSpan::exact_inline(10, 18).expect("root call span"),
@@ -1322,73 +1423,54 @@ fn call_depth_refusal_keeps_each_mixed_donor_owner() {
         SourceId::COMPILATION_ROOT,
         LocalSpan::exact_inline(210, 218).expect("package B call span"),
     );
-    let a_path = PathId::try_from_index(10).expect("package A path");
-    let b_path = PathId::try_from_index(11).expect("package B path");
-    let call_a_from_root = builder
-        .function_call_with_evaluation_and_typed_arguments(
-            a_path,
-            CallableEvaluation::Const,
-            vec![],
-            vec![i32_type],
-            Some(root_to_a_span),
-        )
-        .expect("project call into package A")
-        .id();
-    let call_b_from_a = builder
-        .function_call_with_evaluation_and_typed_arguments(
-            b_path,
-            CallableEvaluation::Const,
-            vec![],
-            vec![i32_type],
-            Some(a_to_b_span),
-        )
-        .expect("package A call into package B")
-        .id();
-    let call_a_from_b = builder
-        .function_call_with_evaluation_and_typed_arguments(
-            a_path,
-            CallableEvaluation::Const,
-            vec![],
-            vec![i32_type],
-            Some(b_to_a_span),
-        )
-        .expect("package B call into package A")
-        .id();
     let a_donor = FrozenIdentityHandle::new();
     let b_donor = FrozenIdentityHandle::new();
-    let root_caller = ConstFunctionExecutable {
-        parameters: Vec::new(),
-        return_slots: vec![i32_type],
-        instructions: Rc::from(vec![ConstInstruction {
-            kind: ConstInstructionKind::Return(vec![call_a_from_root]),
-            span: None,
-        }]),
-        handler_bodies: Rc::new(FxHashMap::default()),
-        donor_identity: None,
-    };
-    let a_executable = ConstFunctionExecutable {
-        parameters: Vec::new(),
-        return_slots: vec![i32_type],
-        instructions: Rc::from(vec![ConstInstruction {
-            kind: ConstInstructionKind::Return(vec![call_b_from_a]),
-            span: None,
-        }]),
-        handler_bodies: Rc::new(FxHashMap::default()),
-        donor_identity: Some(a_donor.clone()),
-    };
-    let b_executable = ConstFunctionExecutable {
-        parameters: Vec::new(),
-        return_slots: vec![i32_type],
-        instructions: Rc::from(vec![ConstInstruction {
-            kind: ConstInstructionKind::Return(vec![call_a_from_b]),
-            span: None,
-        }]),
-        handler_bodies: Rc::new(FxHashMap::default()),
-        donor_identity: Some(b_donor.clone()),
-    };
+    let path = |index| PathId::try_from_index(index + 10).expect("callee path");
     let mut executables = FxHashMap::default();
-    executables.insert(a_path, a_executable);
-    executables.insert(b_path, b_executable);
+    let result = builder
+        .bool(&mut constants, true, None, ValueMode::ImmutableOwned)
+        .expect("last body's result");
+    let mut body = returning(
+        Rc::from([ConstInstruction {
+            kind: ConstInstructionKind::Return(vec![result.id()]),
+            span: None,
+        }]),
+        &slots,
+    );
+    // Distinct functions in alternating donors form a finite chain one call past the limit.
+    // A repeated function would be a declaration cycle, which has its own source diagnostic.
+    for depth in (0..=MAX_CALL_DEPTH).rev() {
+        body.donor_identity = Some(if depth % 2 == 0 {
+            a_donor.clone()
+        } else {
+            b_donor.clone()
+        });
+        executables.insert(path(depth), body);
+        let span = match depth {
+            0 => root_to_a_span,
+            depth if depth % 2 == 1 => a_to_b_span,
+            _ => b_to_a_span,
+        };
+        let call = builder
+            .function_call_with_evaluation_and_typed_arguments(
+                path(depth),
+                CallableEvaluation::Const,
+                vec![],
+                slots.to_vec(),
+                Some(span),
+            )
+            .expect("call to the next distinct body")
+            .id();
+        body = returning(
+            Rc::from([ConstInstruction {
+                kind: ConstInstructionKind::Return(vec![call]),
+                span: None,
+            }]),
+            &slots,
+        );
+        body.callees.push(path(depth));
+    }
+    let root_caller = body;
 
     let scope = empty_module_scope();
     let paths = PathInternerFork::empty();
@@ -1488,6 +1570,7 @@ fn budget_refusal_after_nested_provider_call_keeps_the_callers_span_and_donor() 
     let caller_donor = FrozenIdentityHandle::new();
     let callee_donor = FrozenIdentityHandle::new();
     let caller = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![
@@ -1505,6 +1588,7 @@ fn budget_refusal_after_nested_provider_call_keeps_the_callers_span_and_donor() 
         donor_identity: Some(caller_donor.clone()),
     };
     let callee = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![ConstInstruction {
@@ -1594,6 +1678,7 @@ fn budget_refusal_on_provider_entry_uses_the_provider_span_and_donor() {
     let caller_donor = FrozenIdentityHandle::new();
     let provider_donor = FrozenIdentityHandle::new();
     let caller = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![
@@ -1610,6 +1695,7 @@ fn budget_refusal_on_provider_entry_uses_the_provider_span_and_donor() {
         donor_identity: Some(caller_donor),
     };
     let provider = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![ConstInstruction {
@@ -1700,6 +1786,7 @@ fn failed_rewrite_restores_the_handler_it_replaced() {
     }]);
     let callee = PathId::try_from_index(4).expect("callee path");
     let executable = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::clone(&instructions),
@@ -1884,6 +1971,7 @@ fn nested_scalar_calls_preserve_values_and_provenance_across_iterations() {
     };
     let callee = PathId::try_from_index(4).expect("callee path");
     let callee_executable = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![
@@ -1986,6 +2074,7 @@ fn nested_scalar_calls_preserve_values_and_provenance_across_iterations() {
         span: None,
     }]);
     let caller = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![

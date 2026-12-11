@@ -28,6 +28,11 @@ observable semantics for their topics.
 - `docs/docs/language-overview/strings-and-characters.mtf`
 - `docs/docs/language-overview/mon-syntax.mtf`
 
+Blocks and statements owns enclosing-pair roles, callable head/body separators,
+external control headers and ordinary scopes.
+Comments and naming owns hard source-category naming after structural
+classification, including `snake_case` for every ordinary value constant.
+
 ### Values and bindings
 
 - `docs/docs/bindings/bindings.mtf`
@@ -64,6 +69,10 @@ observable semantics for their topics.
 - `docs/docs/branching/pattern-matching.mtf`
 - `docs/docs/branching/patterns-and-exhaustiveness.mtf`
 
+These references own binary conditionals, subject matching and ordered
+subjectless predicates. Channels owns fair readiness arbitration in the
+standalone `select` statement. Its cases require channel offers.
+
 ### Loops
 
 - `docs/docs/loops/conditional-loops.mtf`
@@ -71,20 +80,21 @@ observable semantics for their topics.
 - `docs/docs/loops/range-loops.mtf`
 - `docs/docs/loops/loop-control.mtf`
 
-### Structs
+### Custom Types
 
-- `docs/docs/structs/struct-declarations.mtf`
-- `docs/docs/structs/construction-and-fields.mtf`
-- `docs/docs/structs/anonymous-records.mtf`
-- `docs/docs/structs/receiver-methods.mtf`
-- `docs/docs/structs/mutable-receivers.mtf`
+- `docs/docs/custom-types/custom-type-declarations.mtf`
+- `docs/docs/custom-types/construction-and-fields.mtf`
+- `docs/docs/custom-types/anonymous-custom-types.mtf`
+- `docs/docs/custom-types/variants.mtf`
+- `docs/docs/custom-types/payload-patterns.mtf`
+- `docs/docs/custom-types/equality.mtf`
+- `docs/docs/custom-types/receiver-methods.mtf`
+- `docs/docs/custom-types/mutable-receivers.mtf`
 
-### Choices
-
-- `docs/docs/choices/choice-declarations.mtf`
-- `docs/docs/choices/variant-construction.mtf`
-- `docs/docs/choices/payload-patterns.mtf`
-- `docs/docs/choices/choice-equality.mtf`
+These references own one nominal compound type family. Common fields, optional
+variants and declared anonymous children share construction and value semantics.
+Branching owns general matching and guards. Constants owns evaluation time and
+materialisation.
 
 ### Errors, options and assertions
 
@@ -106,11 +116,17 @@ observable semantics for their topics.
 ### Templates
 
 - `docs/docs/templates/template-basics.mtf`
-- `docs/docs/templates/template-directives.mtf`
 - `docs/docs/templates/template-slots.mtf`
 - `docs/docs/templates/child-wrappers.mtf`
 - `docs/docs/templates/template-control-flow.mtf`
 - `docs/docs/templates/markdown-formatting.mtf`
+
+### Template directives
+
+- `docs/docs/template-directives/template-directives.mtf`
+- `docs/docs/template-directives/slots.mtf`
+- `docs/docs/template-directives/child-wrapping.mtf`
+- `docs/docs/template-directives/formatters.mtf`
 
 ### Directives
 
@@ -119,25 +135,25 @@ observable semantics for their topics.
 
 Contributor routing for compiler and build handoffs lives in
 `docs/docs/directives/overview.mtf`. That file is not a public page import.
-Template-specific directive meanings and comma-separated head items stay in
-`docs/docs/templates/template-directives.mtf`. `docs/docs/directives/directives.mtf`
-owns independent same-line source annotation stacking, unique directive names
-and `$doc`/`$todo` declaration or statement attachment.
+The Template directives references above own template head syntax and the
+individual directives. `docs/docs/directives/directives.mtf` owns independent same-line source annotation stacking, unique directive names,
+`$doc`/`$todo` declaration or statement attachment and the bare label on `$region name`.
+The directive applies to a standalone runtime scope, loop, statement conditional,
+statement match or `select`.
 `docs/docs/directives/constraints.mtf` owns `$fast_math`, `$safe_math` and
 `$infallible` placement, meanings, proof policy, trusted external evidence and
 the trap boundary. `docs/developer-docs/numeric-backend-contract/` owns the
 ordinary and fast numeric operation contract consumed by backends. Exact named
-`project` and active-builder record fields plus the `$config` input contract stay in the
+`project` and active-builder configuration fields plus the `$config` input contract stay in the
 project-structure references. Root file roles are fixed at `@mod.moth`,
 `@package.moth` and `@entry.moth`. A source annotation never selects an entry.
-Capability-checked runtime title mutation remains deferred.
+`$runtime` attaches to one direct entry body fragment. Capability-checked title mutation belongs to the `@core/io` contract.
 
 ### Constants and compile-time behaviour
 
-
 - `docs/docs/constants/constant-bindings.mtf`
 - `docs/docs/constants/constant-folding.mtf`
-- `docs/docs/constants/const-records.mtf`
+- `docs/docs/constants/constant-custom-values.mtf`
 - `docs/docs/constants/const-templates.mtf`
 
 ### Resources and file values
@@ -169,14 +185,19 @@ Capability-checked runtime title mutation remains deferred.
 - `docs/docs/traits/core-cast-traits.mtf`
 - `docs/docs/traits/trait-design-scope.mtf`
 
-### Wiring
+### Constrained closures
 
-- `docs/docs/wiring/wiring.mtf`
+- `docs/docs/closures/closures.mtf`
 
-This reference owns head-directed `of`, named-binding wires, contextual
-constructor routes, capability restrictions and the channel-construction
-boundary. Ordinary type, call, choice and memory contracts still apply outside
-its explicit parameter-context rules.
+This reference owns contextual closure literals and nested callback receiving
+heads, including parameters and common, payload and anonymous child fields.
+It defines invocation defaults, full ordinary bodies, capture access, borrowed
+results and retention. The function references supply the shared return contract
+and body rules, with independent callable control targets and numeric inference.
+
+### Channels
+
+`docs/docs/async/channels.mtf` owns the Channels contract for invocation-owned tasks, typed endpoints, guarded readiness selection, failure, cancellation, host IO and lifetimes. The short guide at `docs/docs/async/@entry.moth` introduces the syntax.
 
 ### Project structure
 
@@ -215,10 +236,6 @@ its explicit parameter-context rules.
 - `docs/docs/markdown/rendering-contract.mtf`
 - `docs/docs/markdown/choosing-a-content-format.mtf`
 
-The public Wiring route pairs Basic teaching with the canonical unsuffixed
-reference at `docs/docs/wiring/wiring.mtf`. The reference owns Wire and Route
-semantics; the progress matrix owns their target support.
-
 ## Public documentation
 
 `docs/docs/**` contains website pages, teaching references, examples and
@@ -226,8 +243,7 @@ topic navigation.
 
 ## Design scope
 
-The public Design Scope route forms the sole authority for accepted, open and
-excluded language boundaries:
+The public Design Scope route explains the principles and limits of the language.
 
 - `docs/docs/design-scope/design-principles.mtf`
 - `docs/docs/design-scope/deferred-and-outside-scope.mtf`
@@ -280,23 +296,18 @@ Builder packages have paired Advanced and Basic pages:
 `docs/compiler-design-overview.md` defines the compiler stages, semantic owners and cross-stage handoff for the language surface.
 
 For MON work, read `language-overview/mon-syntax.mtf`, `functions/calls-and-access.mtf`,
-`constants/const-records.mtf` and `structs/anonymous-records.mtf` under `docs/docs/`
+`constants/constant-custom-values.mtf` and `custom-types/anonymous-custom-types.mtf` under `docs/docs/`
 together with the durable literal-data format authority `docs/docs/mon/mon-format.mtf`
-(and teaching `mon-format-basic.mtf`). The shared notation does not merge call-slot validation, folded records
-and hidden runtime nominal types into one semantic representation. Moth MON source
-syntax allows ordinary expressions according to the receiving context; MON serialised
+(and teaching `mon-format-basic.mtf`). Call routing, source type completion and literal-data validation keep distinct owners. Compile-time and runtime Custom Type values share nominal identity and completed field contracts. Moth MON source
+syntax allows ordinary expressions according to the receiving context. MON serialised
 data is self-contained literal data only, and a MON reader never evaluates Moth
-expressions, including foldable ones. The literal-data format and implemented
-Rust API/ownership contract are available at `moth_mon`, also deliberately
-re-exported as `moth::mon` from `src/lib.rs` with the same API and Rust types.
-The standalone owner is `crates/moth-mon/`. The service is executable from
-another Rust crate and returns owned values, but compiled Moth programs have no
-runtime codec support. Its exact public operations and types are documented in
-the standalone crate. `crates/moth-lexical/` owns shared identifier, reserved-word
+expressions, including foldable ones. The standalone Rust codec in `crates/moth-mon/` returns owned values. Its public API is available through `moth_mon` and the identical `moth::mon` re-export.
+`crates/moth-lexical/` owns shared identifier, reserved-word
 and numeric-text facts without compiler tokens, type lookup or arithmetic.
+Moth type lookup supplies the predefined `String` alias for `["[Char]"]`.
+The shared lexer leaves the name available to MON. Compiler source-category
+case rules do not constrain MON field names.
 Source call-argument and declaration parsers remain compiler-local. The real-source
 suite at `src/compiler_tests/mon_syntax_parity/` checks the common notation under
 equivalent exact receiving types.
-The codec does not imply Moth-native `$mon`, automatic schema extraction or a
-static project builder. Source `{=}`, Unicode escapes beyond the existing five
-and contextual `::Variant` construction remain named undelivered parity gaps.
+MON uses brackets for sequences and maps. The prepared schema supplies common and payload defaults. Text fields, defaults and keys use quoted text for `String`, regardless of how a Moth program constructed the value.

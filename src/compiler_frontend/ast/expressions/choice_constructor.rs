@@ -8,7 +8,6 @@
 //!      unit variants use value syntax while payload variants use constructor-call syntax.
 
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use std::borrow::Cow;
@@ -22,7 +21,6 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::call_argument::CallArgument;
 use crate::compiler_frontend::ast::expressions::call_arguments::{
     CallArgumentSyntax, ParsedCallArguments, parse_call_arguments_typed_with_numeric_retention,
-    parse_route_capture_arguments,
 };
 use crate::compiler_frontend::ast::expressions::call_validation::{
     CallArgumentResolutionContext, CallDiagnosticContext, CallDiagnosticName, ParameterExpectation,
@@ -33,9 +31,7 @@ use crate::compiler_frontend::ast::expressions::constructor_views::{
     ConstructorField, ParsedConstructorExpression,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::expression::{
-    ChoiceConstructInput, RouteConstructInput,
-};
+use crate::compiler_frontend::ast::expressions::expression::ChoiceConstructInput;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ConstructorField as CompletedConstructorField, ExpressionOperationView,
@@ -49,7 +45,6 @@ use crate::compiler_frontend::ast::expressions::generic_nominal_inference::{
 use crate::compiler_frontend::ast::expressions::generic_nominal_retention::{
     DeferredGenericNominalCall, GenericNominalConstructor,
 };
-use crate::compiler_frontend::ast::expressions::parse_expression_input::RouteArgumentContext;
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::{
     GenericNominalShapeInput, link_generic_nominal_result_shape,
 };
@@ -62,12 +57,9 @@ use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
     reserved_trait_keyword_error, reserved_trait_keyword_or_dispatch_mismatch_for_tag,
 };
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, DiagnosticToken, InvalidCallShapeReason,
-    InvalidChoiceVariantReason,
+    CompileTimeEvaluationErrorReason, DiagnosticToken, InvalidChoiceVariantReason,
 };
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::{CustomVariantDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::declaration_syntax::choice::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
@@ -99,7 +91,6 @@ pub(super) fn parse_choice_construct(
     const_values: &mut ConstValueStore,
     path_fork: &mut PathInternerFork,
     string_table: &mut StringTable,
-    route_argument_context: Option<RouteArgumentContext>,
 ) -> Result<ParsedConstructorExpression, ExpressionParseError> {
     let type_id = choice_declaration.type_id;
 
@@ -228,66 +219,11 @@ pub(super) fn parse_choice_construct(
     let mut constructor_span = variant_span;
     let has_parens = token_stream.peek_next_tag() == Some(TokenTag::OPEN_PARENTHESIS);
     let mut parsed_payload_arguments = None;
-    if let Some(route_context) = route_argument_context {
-        let generic_constructor_seed = if generic_declaration_kind.is_some() {
-            let route_input_evidence = match (&variant.payload, route_context.input_type) {
-                (ChoiceVariantPayloadDefinition::Record { fields }, Some(input_type))
-                    if !type_interner
-                        .environment()
-                        .contains_generic_parameter(input_type) =>
-                {
-                    fields.last().map(|field| (field.type_id, input_type))
-                }
-                _ => None,
-            };
-            let route_seed_context = context.new_child_expression(vec![route_context.output_type]);
-            Some(seed_generic_nominal_constructor(
-                GenericNominalConstructorContext {
-                    nominal_path: &nominal_path,
-                    diagnostic_name: choice_diagnostic_name,
-                    template: GenericNominalTemplate::ChoiceVariants(
-                        variant_definitions.as_deref().unwrap_or(&[]),
-                    ),
-                    span: constructor_span,
-                    route_input_evidence,
-                },
-                &route_seed_context,
-                type_interner.environment(),
-                string_table,
-            )?)
-        } else {
-            None
-        };
-        drop(variant_definitions.take());
-        return parse_route_choice_construct(
-            token_stream,
-            choice_declaration,
-            nominal_path,
-            &variant,
-            variant_index,
-            route_context,
-            variant_name,
-            variant_span,
-            has_parens,
-            generic_constructor_seed,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            path_fork,
-            string_table,
-        );
-    }
     let mut parsed_payload_expectations = None;
     let mut generic_constructor_seed = None;
     // Unit variants and payloads without parentheses still need contextual bindings before
     // generic inference. Seed here so the variant-table borrow ends before inference mutates types.
-    if generic_declaration_kind.is_some()
-        && !(matches!(
-            &variant.payload,
-            ChoiceVariantPayloadDefinition::Record { .. }
-        ) && has_parens)
-    {
+    if generic_declaration_kind.is_some() && (variant.payload.is_empty() || !has_parens) {
         generic_constructor_seed = Some(seed_generic_nominal_constructor(
             GenericNominalConstructorContext {
                 nominal_path: &nominal_path,
@@ -296,7 +232,6 @@ pub(super) fn parse_choice_construct(
                     variant_definitions.as_deref().unwrap_or(&[]),
                 ),
                 span: constructor_span,
-                route_input_evidence: None,
             },
             context,
             type_interner.environment(),
@@ -311,9 +246,8 @@ pub(super) fn parse_choice_construct(
     // Contextual substitutions make bound generic payload fields immediate literal receivers.
     // Unbound parameter fields keep the parser's inference expectation, so their numeric origins
     // stay pending until the instance is known.
-    if let ChoiceVariantPayloadDefinition::Record { fields } = &variant.payload
-        && has_parens
-    {
+    if !variant.payload.is_empty() && has_parens {
+        let fields = variant.payload.as_ref();
         token_stream.advance(); // past variant name to '('
         constructor_span = Some(token_stream.current_span());
 
@@ -330,7 +264,6 @@ pub(super) fn parse_choice_construct(
                         variant_definitions.as_deref().unwrap_or(&[]),
                     ),
                     span: constructor_span,
-                    route_input_evidence: None,
                 },
                 context,
                 type_interner.environment(),
@@ -371,15 +304,12 @@ pub(super) fn parse_choice_construct(
                     let completion = GenericChoiceCompletion {
                         nominal_path: &nominal_path,
                         diagnostic_name: choice_diagnostic_name,
-                        // The seed holds expected-result evidence; inference needs only this payload.
-                        template_fields: fields,
                         payload_field_views: &payload_field_views,
                         variant_index,
                         variant_name,
                         constructor_span,
                         variant_span,
                         enforce_constant_context: context.kind.allows_const_record_coercion(),
-                        route_future_input: None,
                         seed,
                         arguments,
                     };
@@ -423,14 +353,13 @@ pub(super) fn parse_choice_construct(
                             result_shape,
                             call_span: constructor_span,
                             constructor: GenericNominalConstructor::Choice {
-                                variant,
+                                variant_name,
                                 payload_field_views,
                                 variant_index,
                                 variant_span,
                                 enforce_constant_context: context
                                     .kind
                                     .allows_const_record_coercion(),
-                                route_future_input: None,
                             },
                         }
                         .into_pending_operand()
@@ -446,8 +375,6 @@ pub(super) fn parse_choice_construct(
                             call_span: constructor_span,
                             variant_span,
                             enforce_constant_context: context.kind.allows_const_record_coercion(),
-                            is_route: false,
-                            future_input: false,
                         }))),
                         span: constructor_span,
                     },
@@ -463,11 +390,12 @@ pub(super) fn parse_choice_construct(
     // A generic payload resolved its instance at argument parse, so only unit and malformed record
     // syntax reaches here with a seed. That syntax has no raw arguments to infer from.
     let choice_type_id = if let Some(seed) = generic_constructor_seed {
-        let constructor_fields = match &variant.payload {
-            ChoiceVariantPayloadDefinition::Record { fields } => {
-                Some(ConstructorField::from_choice_payload_fields(fields))
-            }
-            ChoiceVariantPayloadDefinition::Unit => None,
+        let constructor_fields = if variant.payload.is_empty() {
+            None
+        } else {
+            Some(ConstructorField::from_choice_payload_fields(
+                variant.payload.as_ref(),
+            ))
         };
         let inference = infer_generic_nominal_constructor(
             GenericNominalConstructorInput {
@@ -477,7 +405,6 @@ pub(super) fn parse_choice_construct(
                     diagnostic_name: choice_diagnostic_name,
                     template: GenericNominalTemplate::ChoiceVariants(&[]),
                     span: constructor_span,
-                    route_input_evidence: None,
                 },
                 constructor_fields: constructor_fields.as_deref(),
                 raw_args: None,
@@ -496,49 +423,15 @@ pub(super) fn parse_choice_construct(
     // ----------------------------------------
     //  Build unit or record choice expression
     // ----------------------------------------
-    match &variant.payload {
-        ChoiceVariantPayloadDefinition::Unit => {
-            token_stream.advance();
+    if variant.payload.is_empty() {
+        token_stream.advance();
 
-            if has_parens {
-                token_stream.advance(); // past '('
+        if has_parens {
+            token_stream.advance(); // past '('
 
-                if token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS {
-                    return Err(choices_control_flow::invalid_choice_variant(
-                        InvalidChoiceVariantReason::UnitVariantWithParentheses,
-                        path_fork.component(choice_declaration.id),
-                        Some(variant_name),
-                        vec![],
-                        Some(token_stream.current_span()),
-                    )
-                    .into());
-                }
-
+            if token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS {
                 return Err(choices_control_flow::invalid_choice_variant(
-                    InvalidChoiceVariantReason::UnitVariantAsConstructor,
-                    path_fork.component(choice_declaration.id),
-                    Some(variant_name),
-                    vec![],
-                    variant_span,
-                )
-                .into());
-            }
-
-            let choice_expr = expression_builder.choice_construct(ChoiceConstructInput {
-                tag: variant_index,
-                fields: vec![],
-                type_id: choice_type_id,
-                span: variant_span,
-                value_mode: ValueMode::ImmutableOwned,
-            })?;
-            Ok(ParsedConstructorExpression::Value(choice_expr))
-        }
-
-        ChoiceVariantPayloadDefinition::Record { fields } => {
-            if !has_parens {
-                token_stream.advance();
-                return Err(choices_control_flow::invalid_choice_variant(
-                    InvalidChoiceVariantReason::PayloadVariantMissingArguments,
+                    InvalidChoiceVariantReason::UnitVariantWithParentheses,
                     path_fork.component(choice_declaration.id),
                     Some(variant_name),
                     vec![],
@@ -547,394 +440,76 @@ pub(super) fn parse_choice_construct(
                 .into());
             }
 
-            // This should always be Some because record variants with parentheses
-            // are pre-parsed above. A missing value indicates an internal invariant.
-            let Some(raw_args) = parsed_payload_arguments.take() else {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Payload choice constructor reached validation without parsed arguments.",
-                )
-                .into());
-            };
-            let Some(expectations) = parsed_payload_expectations.take() else {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Payload choice constructor reached validation without parsed expectations.",
-                )
-                .into());
-            };
-            let choice_expr = finish_choice_payload_construct(
-                ChoicePayloadConstructInput {
-                    diagnostic_name: CallDiagnosticName::ChoiceVariant {
-                        choice_name: path_fork.component(nominal_path),
-                        variant_name,
-                    },
-                    expectations: &expectations,
-                    variant_index,
-                    choice_type_id,
-                    fields,
-                    constructor_span,
-                    variant_span,
-                    enforce_constant_context: context.kind.allows_const_record_coercion(),
-                    route_future_input: None,
+            return Err(choices_control_flow::invalid_choice_variant(
+                InvalidChoiceVariantReason::UnitVariantAsConstructor,
+                path_fork.component(choice_declaration.id),
+                Some(variant_name),
+                vec![],
+                variant_span,
+            )
+            .into());
+        }
+
+        let choice_expr = expression_builder.choice_construct(ChoiceConstructInput {
+            tag: variant_index,
+            fields: vec![],
+            type_id: choice_type_id,
+            span: variant_span,
+            value_mode: ValueMode::ImmutableOwned,
+        })?;
+        Ok(ParsedConstructorExpression::Value(choice_expr))
+    } else {
+        if !has_parens {
+            token_stream.advance();
+            return Err(choices_control_flow::invalid_choice_variant(
+                InvalidChoiceVariantReason::PayloadVariantMissingArguments,
+                path_fork.component(choice_declaration.id),
+                Some(variant_name),
+                vec![],
+                Some(token_stream.current_span()),
+            )
+            .into());
+        }
+
+        // Record variants with parentheses are parsed above before validation.
+        let Some(raw_args) = parsed_payload_arguments.take() else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Payload choice constructor reached validation without parsed arguments.",
+            )
+            .into());
+        };
+        let Some(expectations) = parsed_payload_expectations.take() else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Payload choice constructor reached validation without parsed expectations.",
+            )
+            .into());
+        };
+        let choice_expr = finish_choice_payload_construct(
+            ChoicePayloadConstructInput {
+                diagnostic_name: CallDiagnosticName::ChoiceVariant {
+                    choice_name: path_fork.component(nominal_path),
+                    variant_name,
                 },
-                raw_args,
-                context,
-                type_interner,
-                expression_builder,
-                const_values,
-                path_fork,
-                string_table,
-            )?;
+                expectations: &expectations,
+                variant_index,
+                choice_type_id,
+                field_names: variant.payload.iter().map(|field| field.name),
+                constructor_span,
+                variant_span,
+                enforce_constant_context: context.kind.allows_const_record_coercion(),
+            },
+            raw_args,
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            path_fork,
+            string_table,
+        )?;
 
-            Ok(ParsedConstructorExpression::Value(choice_expr))
-        }
-    }
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "route construction keeps its contract and constructor owners explicit while reusing the ordinary payload validator"
-)]
-fn parse_route_choice_construct(
-    token_stream: &mut AstCursor,
-    choice_declaration: &Declaration,
-    nominal_path: PathId,
-    variant: &ChoiceVariantDefinition,
-    variant_index: usize,
-    route_context: RouteArgumentContext,
-    variant_name: StringId,
-    variant_span: Option<SourceSpan>,
-    has_parens: bool,
-    generic_constructor_seed: Option<GenericNominalConstructorSeed>,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    path_fork: &mut PathInternerFork,
-    string_table: &mut StringTable,
-) -> Result<ParsedConstructorExpression, ExpressionParseError> {
-    // Generic templates are provisional while this constructor seeds their instance; the
-    // substituted call signature owns the final exact contract check.
-    if !route_context.matches_output_type(choice_declaration.type_id, type_interner.environment()) {
-        return Err(calls_data::invalid_call_shape(
-            InvalidCallShapeReason::RouteArgumentNotDirect,
-            None,
-            variant_span,
-        )
-        .into());
-    }
-
-    let diagnostic_name = CallDiagnosticName::ChoiceVariant {
-        choice_name: path_fork.component(nominal_path),
-        variant_name,
-    };
-
-    match &variant.payload {
-        ChoiceVariantPayloadDefinition::Unit => {
-            token_stream.advance();
-            if has_parens {
-                token_stream.advance();
-                let reason = if token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS {
-                    InvalidChoiceVariantReason::UnitVariantWithParentheses
-                } else {
-                    InvalidChoiceVariantReason::UnitVariantAsConstructor
-                };
-                return Err(choices_control_flow::invalid_choice_variant(
-                    reason,
-                    path_fork.component(choice_declaration.id),
-                    Some(variant_name),
-                    vec![],
-                    variant_span,
-                )
-                .into());
-            }
-            if route_context.input_type.is_some() {
-                return Err(calls_data::invalid_call_shape(
-                    InvalidCallShapeReason::RouteInputFieldMismatch,
-                    None,
-                    variant_span,
-                )
-                .into());
-            }
-            let choice_type_id = if let Some(seed) = generic_constructor_seed {
-                infer_generic_nominal_constructor(
-                    GenericNominalConstructorInput {
-                        context: GenericNominalConstructorContext {
-                            nominal_path: &nominal_path,
-                            diagnostic_name,
-                            template: GenericNominalTemplate::ChoiceVariants(&[]),
-                            span: variant_span,
-                            route_input_evidence: None,
-                        },
-                        constructor_fields: None,
-                        raw_args: None,
-                        expression_builder,
-                    },
-                    seed,
-                    context,
-                    type_interner,
-                    string_table,
-                )?
-                .instance_type_id
-            } else {
-                choice_declaration.type_id
-            };
-            let expression = expression_builder.route_construct(RouteConstructInput {
-                tag: variant_index,
-                fields: Vec::<CompletedConstructorField<OwnedExpr>>::new(),
-                type_id: choice_type_id,
-                span: variant_span,
-                value_mode: ValueMode::ImmutableOwned,
-                future_input: false,
-            })?;
-            Ok(ParsedConstructorExpression::Value(expression))
-        }
-        ChoiceVariantPayloadDefinition::Record { fields } => {
-            let field_views = ConstructorField::from_choice_payload_fields(fields);
-            let mut field_expectations =
-                expectations_from_constructor_fields(&field_views, path_fork);
-            if let Some(seed) = &generic_constructor_seed {
-                seed.bind_parse_expectations(
-                    &mut field_expectations,
-                    type_interner.environment_mut_for_derived_types(),
-                );
-            }
-
-            let future_input = route_context.input_type.is_some();
-            let capture_count = if route_context.input_type.is_some() {
-                let Some(trailing_field) = fields.last() else {
-                    return Err(calls_data::invalid_call_shape(
-                        InvalidCallShapeReason::RouteInputFieldMismatch,
-                        None,
-                        variant_span,
-                    )
-                    .into());
-                };
-                let trailing_field_type = if let Some(seed) = &generic_constructor_seed {
-                    type_interner
-                        .environment_mut_for_derived_types()
-                        .substitute_type_id(
-                            trailing_field.type_id,
-                            seed.bindings().replacement_map(),
-                        )
-                } else {
-                    trailing_field.type_id
-                };
-                if !route_context
-                    .matches_input_type(Some(trailing_field_type), type_interner.environment())
-                {
-                    return Err(calls_data::invalid_call_shape(
-                        InvalidCallShapeReason::RouteInputFieldMismatch,
-                        None,
-                        variant_span,
-                    )
-                    .into());
-                }
-                fields.len() - 1
-            } else {
-                fields.len()
-            };
-
-            if future_input && capture_count == 0 && has_parens {
-                return Err(calls_data::invalid_call_shape(
-                    InvalidCallShapeReason::RouteArgumentNotDirect,
-                    None,
-                    variant_span,
-                )
-                .into());
-            }
-            if !has_parens {
-                token_stream.advance();
-                if future_input && capture_count == 0 {
-                    let expression = if let Some(seed) = generic_constructor_seed {
-                        complete_generic_choice_instance(
-                            GenericChoiceCompletion {
-                                nominal_path: &nominal_path,
-                                diagnostic_name,
-                                template_fields: &fields[..capture_count],
-                                payload_field_views: &field_views[..capture_count],
-                                variant_index,
-                                variant_name,
-                                constructor_span: variant_span,
-                                variant_span,
-                                enforce_constant_context: context
-                                    .kind
-                                    .allows_const_record_coercion(),
-                                route_future_input: Some(future_input),
-                                seed,
-                                arguments: Vec::new(),
-                            },
-                            context,
-                            type_interner,
-                            expression_builder,
-                            const_values,
-                            path_fork,
-                            string_table,
-                        )?
-                    } else {
-                        expression_builder.route_construct(RouteConstructInput {
-                            tag: variant_index,
-                            fields: Vec::<CompletedConstructorField<OwnedExpr>>::new(),
-                            type_id: choice_declaration.type_id,
-                            span: variant_span,
-                            value_mode: ValueMode::MutableOwned,
-                            future_input: true,
-                        })?
-                    };
-                    return Ok(ParsedConstructorExpression::Value(expression));
-                }
-                return Err(choices_control_flow::invalid_choice_variant(
-                    InvalidChoiceVariantReason::PayloadVariantMissingArguments,
-                    path_fork.component(choice_declaration.id),
-                    Some(variant_name),
-                    vec![],
-                    variant_span,
-                )
-                .into());
-            }
-
-            token_stream.advance();
-            let constructor_span = Some(token_stream.current_span());
-            let expectations = &field_expectations[..capture_count];
-            let parsed_arguments = if future_input {
-                parse_route_capture_arguments(
-                    token_stream,
-                    context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    string_table,
-                    expectations,
-                    diagnostic_name,
-                    path_fork,
-                )?
-            } else {
-                parse_call_arguments_typed_with_numeric_retention(
-                    token_stream,
-                    context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    string_table,
-                    expectations,
-                    CallArgumentSyntax::Constructor {
-                        callee_name: diagnostic_name,
-                    },
-                    path_fork,
-                )?
-            };
-
-            match parsed_arguments {
-                ParsedCallArguments::Ready(arguments) => {
-                    let expression = if let Some(seed) = generic_constructor_seed {
-                        complete_generic_choice_instance(
-                            GenericChoiceCompletion {
-                                nominal_path: &nominal_path,
-                                diagnostic_name,
-                                template_fields: &fields[..capture_count],
-                                payload_field_views: &field_views[..capture_count],
-                                variant_index,
-                                variant_name,
-                                constructor_span,
-                                variant_span,
-                                enforce_constant_context: context
-                                    .kind
-                                    .allows_const_record_coercion(),
-                                route_future_input: Some(future_input),
-                                seed,
-                                arguments,
-                            },
-                            context,
-                            type_interner,
-                            expression_builder,
-                            const_values,
-                            path_fork,
-                            string_table,
-                        )?
-                    } else {
-                        finish_choice_payload_construct(
-                            ChoicePayloadConstructInput {
-                                diagnostic_name,
-                                expectations,
-                                variant_index,
-                                choice_type_id: choice_declaration.type_id,
-                                fields: &fields[..capture_count],
-                                constructor_span,
-                                variant_span,
-                                enforce_constant_context: context
-                                    .kind
-                                    .allows_const_record_coercion(),
-                                route_future_input: Some(future_input),
-                            },
-                            arguments,
-                            context,
-                            type_interner,
-                            expression_builder,
-                            const_values,
-                            path_fork,
-                            string_table,
-                        )?
-                    };
-                    Ok(ParsedConstructorExpression::Value(expression))
-                }
-                ParsedCallArguments::Retained(arguments) => {
-                    let operand = if let Some(seed) = generic_constructor_seed {
-                        let result_shape =
-                            link_generic_nominal_result_shape(GenericNominalShapeInput {
-                                nominal_path: &nominal_path,
-                                diagnostic_name,
-                                declared_fields: &field_views,
-                                arguments: &arguments,
-                                seeded_bindings: seed.bindings(),
-                                context,
-                                type_interner,
-                                expression_builder,
-                                string_table,
-                                call_span: constructor_span,
-                            })?;
-                        DeferredGenericNominalCall {
-                            nominal_path,
-                            diagnostic_name,
-                            seed,
-                            arguments,
-                            result_shape,
-                            call_span: constructor_span,
-                            constructor: GenericNominalConstructor::Choice {
-                                variant: variant.clone(),
-                                payload_field_views: field_views,
-                                variant_index,
-                                variant_span,
-                                enforce_constant_context: context
-                                    .kind
-                                    .allows_const_record_coercion(),
-                                route_future_input: Some(future_input),
-                            },
-                        }
-                        .into_pending_operand()
-                    } else {
-                        let call = DeferredCall::Choice(Box::new(DeferredChoiceCall {
-                            nominal_path,
-                            choice_type_id: choice_declaration.type_id,
-                            variant_index,
-                            variant_name,
-                            expectations: expectations.to_vec(),
-                            arguments,
-                            call_span: constructor_span,
-                            variant_span,
-                            enforce_constant_context: context.kind.allows_const_record_coercion(),
-                            is_route: true,
-                            future_input,
-                        }));
-                        ExpressionRpnItem::PendingNumericCall {
-                            call: Box::new(call),
-                            span: constructor_span,
-                        }
-                    };
-                    Ok(ParsedConstructorExpression::RetainedOperand(operand))
-                }
-            }
-        }
+        Ok(ParsedConstructorExpression::Value(choice_expr))
     }
 }
 
@@ -949,11 +524,10 @@ fn resolve_choice_variant_definitions<'a>(
     type_id: TypeId,
     context: &ScopeContext,
     type_interner: &'a AstTypeInterner<'_>,
-) -> Cow<'a, [ChoiceVariantDefinition]> {
-    if let Some(definitions) = type_interner
-        .environment()
-        .variants_for(type_id)
-        .filter(|definitions| !definitions.is_empty())
+) -> Cow<'a, [CustomVariantDefinition]> {
+    let environment = type_interner.environment();
+    if environment.custom_members_published(type_id)
+        && let Some(definitions) = environment.variants_for(type_id)
     {
         return Cow::Borrowed(definitions);
     }
@@ -967,16 +541,15 @@ fn resolve_choice_variant_definitions<'a>(
 }
 
 /// Resolved payload-constructor facts shared by the direct and retained completion paths.
-struct ChoicePayloadConstructInput<'a> {
+struct ChoicePayloadConstructInput<'a, FieldNames> {
     diagnostic_name: CallDiagnosticName<'static>,
     expectations: &'a [ParameterExpectation],
     variant_index: usize,
     choice_type_id: TypeId,
-    fields: &'a [FieldDefinition],
+    field_names: FieldNames,
     constructor_span: Option<SourceSpan>,
     variant_span: Option<SourceSpan>,
     enforce_constant_context: bool,
-    route_future_input: Option<bool>,
 }
 
 /// Validate one record payload constructor's arguments and build the canonical choice value.
@@ -990,7 +563,7 @@ struct ChoicePayloadConstructInput<'a> {
     reason = "choice payload finishing keeps the input, owned arguments, scope, type interner, expression builder, const store, path fork, and string table as separate inputs"
 )]
 fn finish_choice_payload_construct(
-    input: ChoicePayloadConstructInput<'_>,
+    input: ChoicePayloadConstructInput<'_, impl ExactSizeIterator<Item = PathId>>,
     raw_args: Vec<CallArgument<OwnedExpr>>,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
@@ -1004,11 +577,10 @@ fn finish_choice_payload_construct(
         expectations,
         variant_index,
         choice_type_id,
-        fields,
+        field_names,
         constructor_span,
         variant_span,
         enforce_constant_context,
-        route_future_input,
     } = input;
     let type_check_context = type_interner.type_check_context();
     let resolved_args = resolve_call_arguments(
@@ -1026,9 +598,9 @@ fn finish_choice_payload_construct(
         },
     )?;
 
-    let mut choice_fields = Vec::with_capacity(fields.len());
+    let mut choice_fields = Vec::with_capacity(field_names.len());
 
-    for (slot, (field, arg)) in fields.iter().zip(resolved_args).enumerate() {
+    for (slot, (field_name, arg)) in field_names.zip(resolved_args).enumerate() {
         let mut value = arg.value;
 
         if enforce_constant_context {
@@ -1039,9 +611,7 @@ fn finish_choice_payload_construct(
                     if let ExpressionOperationView::Reference(path) = view.operation() {
                         path_fork
                             .component(path)
-                            .map(|name| context.get_value_reference(&name, view.span()))
-                            .transpose()?
-                            .flatten()
+                            .and_then(|name| context.get_reference(&name))
                             .and_then(|reference| {
                                 reference.ready_declaration().map(|declaration| {
                                     context.is_unresolved_constant_placeholder(declaration)
@@ -1069,12 +639,12 @@ fn finish_choice_payload_construct(
             };
 
             if !value_is_compile_time_constant {
-                let field_name = path_fork
-                    .component(field.name)
+                let field_label = path_fork
+                    .component(field_name)
                     .unwrap_or_else(|| string_table.intern("<field>"));
                 return Err(choices_control_flow::compile_time_evaluation_error(
                     CompileTimeEvaluationErrorReason::NonCompileTimeFieldInConstantContext,
-                    Some(field_name),
+                    Some(field_label),
                     field_span,
                 )
                 .into());
@@ -1098,7 +668,7 @@ fn finish_choice_payload_construct(
         }
 
         choice_fields.push(CompletedConstructorField {
-            name: field.name,
+            name: field_name,
             authored_ordinal: arg.authored_ordinal,
             slot: u32::try_from(slot).map_err(|_| {
                 InfrastructureFailure::internal(
@@ -1118,24 +688,13 @@ fn finish_choice_payload_construct(
         ValueMode::MutableOwned
     };
 
-    if let Some(future_input) = route_future_input {
-        Ok(expression_builder.route_construct(RouteConstructInput {
-            tag: variant_index,
-            fields: choice_fields,
-            type_id: choice_type_id,
-            span: variant_span,
-            value_mode,
-            future_input,
-        })?)
-    } else {
-        Ok(expression_builder.choice_construct(ChoiceConstructInput {
-            tag: variant_index,
-            fields: choice_fields,
-            type_id: choice_type_id,
-            span: variant_span,
-            value_mode,
-        })?)
-    }
+    Ok(expression_builder.choice_construct(ChoiceConstructInput {
+        tag: variant_index,
+        fields: choice_fields,
+        type_id: choice_type_id,
+        span: variant_span,
+        value_mode,
+    })?)
 }
 
 /// One concrete choice payload constructor retained until its numeric-dependent arguments resolve.
@@ -1158,8 +717,6 @@ pub(crate) struct DeferredChoiceCall {
     pub(crate) call_span: Option<SourceSpan>,
     pub(crate) variant_span: Option<SourceSpan>,
     pub(crate) enforce_constant_context: bool,
-    pub(crate) is_route: bool,
-    pub(crate) future_input: bool,
 }
 
 /// Resume one retained concrete choice payload constructor after its arguments resolve.
@@ -1187,8 +744,6 @@ pub(crate) fn complete_deferred_choice_call<
         call_span,
         variant_span,
         enforce_constant_context,
-        is_route,
-        future_input,
     } = deferred;
 
     // Arguments complete before the session services are borrowed: both take the session mutably.
@@ -1218,23 +773,21 @@ pub(crate) fn complete_deferred_choice_call<
         .into());
     };
     drop(variant_definitions);
-    let ChoiceVariantPayloadDefinition::Record { fields } = &selected_variant.payload else {
+    if selected_variant.payload.is_empty() {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             "a retained choice constructor's selected variant was not a payload variant",
         )
         .into());
-    };
-    let capture_field_count = expectations.len();
-    let payload_field_count = capture_field_count + usize::from(future_input);
-    if fields.len() != payload_field_count {
+    }
+    let fields = selected_variant.payload.as_ref();
+    if fields.len() != expectations.len() {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             "a retained choice constructor's payload field count changed before completion",
         )
         .into());
     }
-    let captured_fields = &fields[..capture_field_count];
 
     finish_choice_payload_construct(
         ChoicePayloadConstructInput {
@@ -1245,11 +798,10 @@ pub(crate) fn complete_deferred_choice_call<
             expectations: &expectations,
             variant_index,
             choice_type_id,
-            fields: captured_fields,
+            field_names: fields.iter().map(|field| field.name),
             constructor_span: call_span,
             variant_span,
             enforce_constant_context,
-            route_future_input: is_route.then_some(future_input),
         },
         completed_arguments,
         context,
@@ -1263,21 +815,19 @@ pub(crate) fn complete_deferred_choice_call<
 
 /// Facts shared by immediate and retained generic choice-payload completion.
 ///
-/// WHAT: the selected payload's declared fields and constructor views, its variant identity, the
-///       contextual seed, and the owned argument list.
+/// WHAT: the selected payload's constructor views and variant identity, the contextual seed,
+///       and the owned argument list.
 /// WHY: retaining these views across numeric completion avoids rebuilding the call's field
 ///       projection after the parser already used it for routing and inference.
 pub(crate) struct GenericChoiceCompletion<'a> {
     pub(crate) nominal_path: &'a PathId,
     pub(crate) diagnostic_name: CallDiagnosticName<'static>,
-    pub(crate) template_fields: &'a [FieldDefinition],
     pub(crate) payload_field_views: &'a [ConstructorField],
     pub(crate) variant_index: usize,
     pub(crate) variant_name: StringId,
     pub(crate) constructor_span: Option<SourceSpan>,
     pub(crate) variant_span: Option<SourceSpan>,
     pub(crate) enforce_constant_context: bool,
-    pub(crate) route_future_input: Option<bool>,
     pub(crate) seed: GenericNominalConstructorSeed,
     pub(crate) arguments: Vec<CallArgument<OwnedExpr>>,
 }
@@ -1298,14 +848,12 @@ pub(crate) fn complete_generic_choice_instance(
     let GenericChoiceCompletion {
         nominal_path,
         diagnostic_name,
-        template_fields,
         payload_field_views,
         variant_index,
         variant_name,
         constructor_span,
         variant_span,
         enforce_constant_context,
-        route_future_input,
         seed,
         arguments,
     } = completion;
@@ -1318,7 +866,6 @@ pub(crate) fn complete_generic_choice_instance(
                 // Expected-result evidence is already captured in the seed.
                 template: GenericNominalTemplate::ChoiceVariants(&[]),
                 span: constructor_span,
-                route_input_evidence: None,
             },
             constructor_fields: Some(payload_field_views),
             raw_args: Some(&arguments),
@@ -1345,11 +892,10 @@ pub(crate) fn complete_generic_choice_instance(
             expectations: &resolved_expectations,
             variant_index,
             choice_type_id: inference.instance_type_id,
-            fields: template_fields,
+            field_names: payload_field_views.iter().map(|field| field.name),
             constructor_span,
             variant_span,
             enforce_constant_context,
-            route_future_input,
         },
         arguments,
         context,
@@ -1361,39 +907,32 @@ pub(crate) fn complete_generic_choice_instance(
     )
 }
 
-/// Convert AST-owned choice variant shells to `ChoiceVariantDefinition` for early constructor
+/// Convert AST-owned choice variant shells to `CustomVariantDefinition` for early constructor
 /// validation.
 ///
 /// WHAT: bridges unresolved `ChoiceVariant` shells (carrying `Declaration` payloads) to the
-/// `ChoiceVariantDefinition` shape that call validation and generic inference expect.
+/// `CustomVariantDefinition` shape that call validation and generic inference expect.
 /// WHY: choice constructor parsing must work before final canonical variants are written to
 /// `TypeEnvironment`. The shell declarations already carry the semantic `TypeId`s produced by
 /// AST resolution, so this fallback does not re-run diagnostic type conversion or add
 /// `TypeEnvironment` placeholders.
-fn choice_variant_shells_to_definitions(shells: &[ChoiceVariant]) -> Vec<ChoiceVariantDefinition> {
+fn choice_variant_shells_to_definitions(shells: &[ChoiceVariant]) -> Vec<CustomVariantDefinition> {
     shells
         .iter()
         .enumerate()
-        .map(|(tag, variant)| ChoiceVariantDefinition {
+        .map(|(tag, variant)| CustomVariantDefinition {
             name: variant.id,
             tag,
             payload: match &variant.payload {
-                ChoiceVariantPayload::Unit => ChoiceVariantPayloadDefinition::Unit,
-
-                ChoiceVariantPayload::Record { fields } => {
-                    let field_defs: Vec<FieldDefinition> = fields
-                        .iter()
-                        .map(|field| FieldDefinition {
-                            name: field.id,
-                            type_id: field.type_id,
-                            span: field.binding_span,
-                        })
-                        .collect();
-
-                    ChoiceVariantPayloadDefinition::Record {
-                        fields: field_defs.into_boxed_slice(),
-                    }
-                }
+                ChoiceVariantPayload::Unit => Box::new([]),
+                ChoiceVariantPayload::Record { fields } => fields
+                    .iter()
+                    .map(|field| FieldDefinition {
+                        name: field.id,
+                        type_id: field.type_id,
+                        span: field.binding_span,
+                    })
+                    .collect(),
             },
             span: variant.span,
         })

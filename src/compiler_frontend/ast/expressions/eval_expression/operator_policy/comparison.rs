@@ -11,7 +11,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::IncompatibleChoiceComparisonReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets;
-use crate::compiler_frontend::datatypes::definitions::ChoiceVariantPayloadDefinition;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
@@ -107,8 +107,12 @@ pub(super) fn resolve_comparison_operator_type(
                 _ => invalid_comparison_types(lhs, rhs, op, span),
             };
         }
-        // Choice types support structural equality when every payload field supports it.
-        if type_environment.variants_for(lhs).is_some() {
+        // Variant-bearing custom types support structural equality when every payload field
+        // supports it.
+        if type_environment
+            .custom_type_for(lhs)
+            .is_some_and(CustomTypeDefinition::has_variants)
+        {
             return match op {
                 Operator::Equality | Operator::NotEqual => {
                     validate_choice_equality_support(lhs, rhs, span, type_environment, path_fork)?;
@@ -125,9 +129,13 @@ pub(super) fn resolve_comparison_operator_type(
     //  Mixed-type comparisons
     // ------------------------
 
-    // Two choice values of different nominal types are never comparable.
-    let lhs_is_choice = type_environment.variants_for(lhs).is_some();
-    let rhs_is_choice = type_environment.variants_for(rhs).is_some();
+    // Two variant-bearing values of different nominal types are never comparable.
+    let lhs_is_choice = type_environment
+        .custom_type_for(lhs)
+        .is_some_and(CustomTypeDefinition::has_variants);
+    let rhs_is_choice = type_environment
+        .custom_type_for(rhs)
+        .is_some_and(CustomTypeDefinition::has_variants);
 
     if lhs_is_choice && rhs_is_choice {
         return Err(types_borrows_targets::incompatible_choice_comparison(
@@ -170,28 +178,26 @@ fn validate_choice_equality_support(
     };
 
     for variant in variants {
-        if let ChoiceVariantPayloadDefinition::Record { fields } = &variant.payload {
-            for field in fields {
-                if !type_environment.supports_runtime_equality(field.type_id) {
-                    let Some(field_name_id) = path_fork.component(field.name) else {
-                        return Err(InfrastructureFailure::internal(
-                            CompilerStage::AstConstruction,
-                            "Field definition has empty path in choice payload equality check",
-                        )
-                        .into());
-                    };
-
-                    return Err(types_borrows_targets::incompatible_choice_comparison(
-                        IncompatibleChoiceComparisonReason::PayloadEqualityNotSupported {
-                            field_name: field_name_id,
-                            field_type: field.type_id,
-                        },
-                        lhs_type_id,
-                        rhs_type_id,
-                        span,
+        for field in variant.payload.iter() {
+            if !type_environment.supports_runtime_equality(field.type_id) {
+                let Some(field_name_id) = path_fork.component(field.name) else {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Field definition has empty path in choice payload equality check",
                     )
                     .into());
-                }
+                };
+
+                return Err(types_borrows_targets::incompatible_choice_comparison(
+                    IncompatibleChoiceComparisonReason::PayloadEqualityNotSupported {
+                        field_name: field_name_id,
+                        field_type: field.type_id,
+                    },
+                    lhs_type_id,
+                    rhs_type_id,
+                    span,
+                )
+                .into());
             }
         }
     }

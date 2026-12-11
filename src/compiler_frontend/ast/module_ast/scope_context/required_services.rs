@@ -62,6 +62,20 @@ impl ScopeContext {
         const_values.value_for_path(path)
     }
 
+    /// A prepared body already resolved this path in its declaring file. Execution may use a
+    /// different caller scope, while the declaration and its explicit constant binding still
+    /// belong to the current module's stores.
+    pub(crate) fn prepared_module_constant_value(
+        &self,
+        path: &PathId,
+        const_values: &ConstValueStore,
+    ) -> Option<ConstValueId> {
+        let declaration = self.shared.top_level_declarations.get_by_path(path)?;
+        self.is_explicit_compile_time_constant(declaration)
+            .then(|| const_values.value_for_path(path))
+            .flatten()
+    }
+
     /// Apply ordinary visibility and authored `#` provenance before reading folded content.
     pub(crate) fn explicit_constant_value(
         &self,
@@ -82,9 +96,7 @@ impl ScopeContext {
             ScopeDeclarationRef::Shared(declaration) => {
                 declaration.id == *path && self.is_explicit_compile_time_constant(declaration)
             }
-            ScopeDeclarationRef::PendingNumeric { .. } | ScopeDeclarationRef::RouteParameter(_) => {
-                false
-            }
+            ScopeDeclarationRef::PendingNumeric { .. } => false,
         };
         is_explicit
             .then(|| const_values.value_for_path(path))

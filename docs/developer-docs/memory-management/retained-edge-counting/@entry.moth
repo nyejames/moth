@@ -1,5 +1,5 @@
 @retained-edge-counting content as reference_content
-@docs_styles navbar, section, theme_head, sidebar, init_docs_sidebar
+@docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
 
 [$in title:["Retained Edge Counting"]]
 [$in description:["The narrow counted strategy for runtime-many persistent retained edges."]]
@@ -7,12 +7,12 @@
 
 [navbar]
 [sidebar]
-init_docs_sidebar()!
+listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     **REC is a physical representation, not source semantics.** Moth has no source-visible reference counting, and no program can name, observe or request a counter.
 
-    REC covers one narrow case: an allocation family whose persistent retained-edge count is only known at runtime, whose edges disappear independently, and cannot be reclaimed precisely enough through affine last-use analysis, inferred cleanup-frontier regions, field-sensitive splitting or declared regions. Accepted design with implementation deferred.
+    REC handles allocation families whose persistent retained edges disappear independently and whose count is known only at runtime. It applies only when affine last-use analysis, inferred cleanup-frontier regions, field-sensitive splitting and declared regions cannot reclaim the family precisely enough.
 ]
 
 [section, reference_content]

@@ -1,53 +1,100 @@
 A full match checks one value against a sequence of patterns.
 
 [codeblock, $code "moth":
-    if score is:
-        < 0 => io.line("invalid")
-        0 => io.line("zero")
-        >= 90 => io.line("excellent")
-        else => io.line("other")
-    ;
+    if score {
+        case < 0:
+            io.line("invalid")
+        case 0:
+            io.line("zero")
+        case >= 90:
+            io.line("excellent")
+        else:
+            io.line("other")
+    }
 ]
 
 ### Match shape
 
-- The header is `if value is:`.
-- An arm is `<pattern> => <body>`.
-- A guarded arm is `<pattern> if condition => <body>`.
-- The guard must resolve to `Bool`.
-- Arm headers begin at the start of a logical line.
-- An intermediate arm ends at the next line-initial arm.
-- The terminal arm may close on the line that contains its `=>`.
-- One final semicolon closes the complete match, either on the terminal arm's line or alone after it.
-- Intermediate arms do not use semicolons. A `;` at the end of an intermediate arm reports the match-arm delimiter diagnostic.
+- Write `if subject {` and begin the first `case` on the next logical line. The first significant body token `case` selects full matching before any Bool requirement is applied to the subject. A binary conditional instead begins with ordinary statements after the opening brace.
+- The match evaluates its subject once and checks arms in source order.
+- A full match has at least one pattern arm. Each pattern arm begins a logical line with the reserved keyword `case`. An optional `if` guard follows the pattern and must evaluate to Bool.
+- A colon ends each arm header. Each case has a body, which starts on that line or continues on later lines. A final statement `else:` may be empty.
+- The next arm at the same match depth or the closing brace ends the body. Captures belong to that arm's guard and body.
+- The first matching arm with a true or omitted guard runs. A selected arm never falls through to its neighbour.
+- Case and fallback headers are canonically indented one level inside the match, with their statements one further level. Indentation is not grammar. Commas never separate arms.
 
-Match placement follows @../language-overview/#blocks-and-statements (Blocks and statements).
+A new `case` starts an arm even if its colon is missing. The diagnostic belongs at that arm header. A line beginning with `is` can instead continue a comparison in the preceding statement. A colon inside a nested template belongs to the template. See @../language-overview/#blocks-and-statements (Blocks and statements).
+
+### Captures and guards
+
+Each arm tests its pattern before establishing read-only capture views. Its
+guard then runs. A successful guard activates any requested mutable captures
+for the body. A false guard discards that arm's views and continues to the next
+arm. Without a guard, the successful pattern activates the requested access
+before the body runs.
+
+[codeblock, $code "moth":
+    if connection {
+        case Connected |~session_id| if should_refresh(~connection.retries):
+            ~session_id = 42
+        case Connected:
+            io.line("already current")
+        case Disconnected:
+            io.line("offline")
+    }
+]
+
+Here `retries` is an uncaptured common field and `should_refresh` takes an
+ordinary mutable parameter. A guard can mutate independent storage or fields
+when ordinary access analysis proves disjointness. It cannot mutate a captured
+field, replace the matched subject or invalidate the selected projections.
+Different field names alone do not prove that referenced child allocations are
+disjoint. A tag test does not take a blanket whole-object loan.
+
+Side effects of a false guard persist and later arms observe the committed
+state. A failing guard follows the ordinary error or control-flow contract.
+Failure does not mean `false`.
+
+Required const execution uses the same resolved fields and selected tag. Its
+generational access checks validate the selected projections after the guard
+on either result edge. An invalidating write cannot silently retarget a
+capture, even when the guard returns false. Runtime static exclusivity does
+not replace this executed const check.
+
+These phases also govern single-pattern statement and value predicates,
+option captures, repeated predicate loops and conditional template heads.
+Each host keeps its expression, constness, rendering and effect restrictions.
+Full multiarm matches remain ordinary code. See @#patterns-and-exhaustiveness
+(Patterns and exhaustiveness) for capture syntax and coverage.
 
 ### Default arm
 
-`else =>` is the only catch-all arm.
+`else:` handles any remaining values without another pattern.
 
 [codeblock, $code "moth":
-    if value is:
-        0 => io.line("zero")
-        else =>
-    ;
+    if value {
+        case 0:
+            io.line("zero")
+        else:
+    }
 ]
 
-In a statement match, bodyless `else =>` explicitly ignores every remaining
+In a statement match, bodyless `else:` explicitly ignores every remaining
 case.
 
-`_ =>` is not wildcard syntax. `else => _` is also invalid.
+`case _:` is not wildcard syntax. `else: _` is also invalid.
 
 ### Value-producing match
 
 A match can produce values with `then` at a closed receiving site.
 
 [codeblock, $code "moth":
-    label = if status is:
-        Ready => then "ready"
-        Waiting => then "waiting"
-    ;
+    label = if status {
+        case Ready:
+            then "ready"
+        case Waiting:
+            then "waiting"
+    }
 ]
 
 Every selected value-producing arm must produce the receiver's required values
@@ -60,25 +107,66 @@ At least one selected path must produce values.
 
 ### Single-predicate value match
 
-A closed receiver can also use one option-present capture or one choice-variant
-predicate. The inline and block forms are equivalent one-arm matches with a
-required `else`. They are not full `if value is:` matches and do not use `=>`
-arms.
+A closed receiver can also use one option-present, variant or common-field
+predicate. Each requires a fallback, including an irrefutable common-field
+pattern. The inline form keeps bare `else` and both results on one line. The
+block form uses `else:` inside the same brace pair.
 
 [codeblock, $code "moth":
     label = if maybe_name is |name| then name else "guest"
 
-    block_label = if maybe_name is |name|:
+    block_label = if maybe_name is |name| {
         then name
-    else
+    else:
         then "guest"
-    ;
+    }
 
     score = if status is Ready then 1 else 0
 
-    block_score = if status is Ready:
+    block_score = if status is Ready {
         then 1
-    else
+    else:
         then 0
-    ;
+    }
 ]
+
+### Subjectless ordered predicates
+
+An `if` without a subject selects among independent conditions:
+
+[codeblock, $code "moth":
+    action = if {
+        case health <= 0:
+            then "retreat"
+
+        case enemy_visible:
+            then "attack"
+
+        else:
+            then "wait"
+    }
+]
+
+Every subjectless decision requires at least one `case`. This form requires
+a final `else:` even when a condition is statically true. A statement fallback
+may be empty. Value-producing forms keep the closed
+receiving sites and completeness rules in @#value-producing-if
+(Value-producing if).
+
+Arms run in authored order until one succeeds. A condition must be Bool or an
+ordinary single-pattern predicate such as `response is Complete |body|`.
+Each reached predicate evaluates its subject once for that arm. Later arms
+do not evaluate after a winner. Captures are local to their arm and follow
+the same read-only guard views, delayed mutable activation and false-guard
+effect rules described above. Ordinary failures propagate rather than
+counting as false conditions.
+
+The standalone `select { ... }` statement chooses fairly among ready send or
+receive offers. It commits at most one operation and allows an immediate
+fallback. An ordinary subjectless `if` cannot contain channel offers. See
+@../async (Channels and readiness).
+
+A receive inside an ordinary condition, such as
+`case (<< reader) is |message|:`, is an ordinary potentially waiting receive.
+It does not become a readiness offer because the expression mentions a
+channel. Subjectless `if { statements }` without any case is invalid.

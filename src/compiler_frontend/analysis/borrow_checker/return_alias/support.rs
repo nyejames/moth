@@ -430,7 +430,8 @@ impl SparseFunction {
     ) -> Result<typed::TypedCallAllocationFacts, BorrowCheckError> {
         let mut may_retain = BTreeSet::new();
         let mut trace = LinearTrace::default();
-        let context = checker.transfer_context(function.id);
+        let mut context = checker.transfer_context(function.id);
+        context.retention_ports = Some((&self.ports, &function.params));
         let has_mutable_formals = checker.public_call_summaries[&function.id]
             .parameters
             .iter()
@@ -921,7 +922,8 @@ impl SparseFunction {
         stream: &OrderedStream,
         permissions: &mut BTreeSet<typed::PermissionRequirement>,
     ) -> Result<(), BorrowCheckError> {
-        let context = checker.transfer_context(function.id);
+        let mut context = checker.transfer_context(function.id);
+        context.retention_ports = Some((&self.ports, &function.params));
         let incompatible = || {
             context.diagnostics.internal_error(
                 "Certified store stream did not execute as a closed ordered support",

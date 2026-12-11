@@ -11,7 +11,9 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
-use super::{FieldMemberResolution, receiver_value_expression, resolve_field_member};
+use super::{
+    FieldMemberResolution, StoredInsertUse, receiver_value_expression, resolve_field_member,
+};
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
@@ -28,7 +30,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_da
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, InvalidFieldAccessReason};
-use crate::compiler_frontend::datatypes::definitions::{FieldDefinition, StructTypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
@@ -80,8 +82,8 @@ fn receiver_authored_field_uses_foreign_effective_tir() {
         .try_intern_child(card_path, field_name)
         .expect("test path fits");
     let mut type_environment = TypeEnvironment::new();
-    let (_, card_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
-        // `register_nominal_struct` overwrites this placeholder and returns the real identity,
+    let (_, card_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
+        // `register_nominal_custom` overwrites this placeholder and returns the real identity,
         // so the fixture takes the canonical `TypeId` from registration.
         id: NominalTypeId(0),
         path: card_path,
@@ -92,7 +94,7 @@ fn receiver_authored_field_uses_foreign_effective_tir() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: true,
+        variants: Box::new([]),
     });
     let field_value = expression_builder
         .template(template, ValueMode::ImmutableOwned)
@@ -133,6 +135,7 @@ fn receiver_authored_field_uses_foreign_effective_tir() {
         expression_builder: &mut expression_builder,
         const_values: &const_values,
         member_span: None,
+        insert_use: StoredInsertUse::Ordinary,
     })
     .expect("effective TIR classification should succeed")
     .expect("receiver-authored const field should resolve")
@@ -208,8 +211,8 @@ fn resolved_default_field_uses_foreign_effective_tir() {
     let field_path = path_fork
         .try_intern_child(struct_path, field_name)
         .expect("test path fits");
-    let (_, struct_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
-        // `register_nominal_struct` overwrites this placeholder and returns the real identity.
+    let (_, struct_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
+        // `register_nominal_custom` overwrites this placeholder and returns the real identity.
         id: NominalTypeId(0),
         path: struct_path,
         fields: vec![FieldDefinition {
@@ -219,7 +222,7 @@ fn resolved_default_field_uses_foreign_effective_tir() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: true,
+        variants: Box::new([]),
     });
     let resolved_fields = FxHashMap::from_iter([(
         struct_path,
@@ -272,6 +275,7 @@ fn resolved_default_field_uses_foreign_effective_tir() {
         expression_builder: &mut expression_builder,
         const_values: &const_values,
         member_span: None,
+        insert_use: StoredInsertUse::Ordinary,
     })
     .expect("effective TIR classification should succeed")
     .expect("resolved const default should resolve")
@@ -307,7 +311,7 @@ fn resolved_field_default_uses_constant_content_without_reexpansion() {
         .try_intern_child(record_path, field_name)
         .expect("field path fits");
     let bool_type = environment.builtins().bool;
-    let (_, record_type) = environment.register_nominal_struct(StructTypeDefinition {
+    let (_, record_type) = environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: record_path,
         fields: vec![FieldDefinition {
@@ -317,7 +321,7 @@ fn resolved_field_default_uses_constant_content_without_reexpansion() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: true,
+        variants: Box::new([]),
     });
     let default = const_values
         .insert_resolved(bool_type, ConstValuePayload::Bool(true), None)
@@ -359,6 +363,7 @@ fn resolved_field_default_uses_constant_content_without_reexpansion() {
         expression_builder: &mut expression_builder,
         const_values: &const_values,
         member_span: None,
+        insert_use: StoredInsertUse::Ordinary,
     })
     .expect("field resolution succeeds")
     .expect("field exists");

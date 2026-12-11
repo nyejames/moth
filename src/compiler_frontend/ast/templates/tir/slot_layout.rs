@@ -109,10 +109,6 @@ impl TirSlotSchema {
             .or_else(|| self.has_default_slot.then_some(SlotKey::Default))
     }
 
-    pub(crate) fn ordered_positional_slots(&self) -> Vec<usize> {
-        self.positional_slots.iter().copied().collect()
-    }
-
     pub(crate) fn ordered_named_slots(&self, string_table: &StringTable) -> Vec<StringId> {
         let mut names = self.named_slots.iter().copied().collect::<Vec<_>>();
 
@@ -133,7 +129,7 @@ impl TirSlotSchema {
             keys.push(SlotKey::Default);
         }
 
-        for index in self.ordered_positional_slots() {
+        for &index in &self.positional_slots {
             keys.push(SlotKey::Positional(index));
         }
 
@@ -530,7 +526,7 @@ fn collect_from_node(
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => Ok(()),
         // A retained position is a leaf for slot layout: it holds no placeholders yet and keeps
         // its authored document position until completion installs its value.
-        TemplateIrNodeKind::RetainedNumericIntake(_) => Ok(()),
+        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => Ok(()),
     };
 
     visiting_nodes.remove(&node_id);

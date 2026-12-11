@@ -15,8 +15,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::compiler_errors::{InfrastructureFailure, InfrastructureFailureKind};
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-    StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
@@ -345,7 +344,7 @@ fn validator_accepts_field_projection_owned_by_current_nominal_type() {
     let struct_path = super::symbol("Owner", &mut path_fork, &mut string_table);
     let field_path = super::symbol("value", &mut path_fork, &mut string_table);
     let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    let (_, owner_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, owner_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_path,
         fields: vec![FieldDefinition {
@@ -355,7 +354,7 @@ fn validator_accepts_field_projection_owned_by_current_nominal_type() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let field = FieldId(9000);
     add_validation_hir_struct(&mut module, StructId(9000), owner_type, [(field, int_type)]);
@@ -386,7 +385,7 @@ fn validator_rejects_field_projection_owned_by_another_nominal_type() {
     let owner_field_path = super::symbol("value", &mut path_fork, &mut string_table);
     let foreign_field_path = super::symbol("value", &mut path_fork, &mut string_table);
     let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    let (_, owner_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, owner_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: owner_path,
         fields: vec![FieldDefinition {
@@ -396,9 +395,9 @@ fn validator_rejects_field_projection_owned_by_another_nominal_type() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
-    let (_, foreign_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, foreign_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: foreign_path,
         fields: vec![FieldDefinition {
@@ -408,7 +407,7 @@ fn validator_rejects_field_projection_owned_by_another_nominal_type() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let owner_field = FieldId(9000);
     let foreign_field = FieldId(9001);
@@ -462,7 +461,7 @@ fn validator_rejects_field_projection_owned_by_another_generic_instance() {
         type_environment.intern_generic_parameter(GenericParameterId(0), parameter_name);
     let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
     let string_type = type_environment.builtins().string;
-    let (nominal_id, _) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (nominal_id, _) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_path,
         fields: vec![
@@ -479,7 +478,7 @@ fn validator_rejects_field_projection_owned_by_another_generic_instance() {
         ]
         .into_boxed_slice(),
         generic_parameters: Some(generic_parameters),
-        const_record: false,
+        variants: Box::new([]),
     });
     let int_instance = type_environment.intern_generic_instance(nominal_id, Box::new([int_type]));
     let string_instance =
@@ -542,7 +541,7 @@ fn validator_resolves_field_and_index_projections_from_each_reached_type() {
     let inner_path = super::symbol("Inner", &mut path_fork, &mut string_table);
     let inner_field_path = super::symbol("value", &mut path_fork, &mut string_table);
     let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    let (_, inner_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, inner_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: inner_path,
         fields: vec![FieldDefinition {
@@ -552,12 +551,12 @@ fn validator_resolves_field_and_index_projections_from_each_reached_type() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let item_collection_type = type_environment.intern_collection(inner_type, None);
     let outer_path = super::symbol("Outer", &mut path_fork, &mut string_table);
     let items_field_path = super::symbol("items", &mut path_fork, &mut string_table);
-    let (_, outer_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, outer_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: outer_path,
         fields: vec![FieldDefinition {
@@ -567,7 +566,7 @@ fn validator_resolves_field_and_index_projections_from_each_reached_type() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let items_field = FieldId(9000);
     let value_field = FieldId(9001);
@@ -621,7 +620,7 @@ fn validator_rejects_foreign_field_after_index_projection() {
     let element_field_path = super::symbol("value", &mut path_fork, &mut string_table);
     let foreign_field_path = super::symbol("value", &mut path_fork, &mut string_table);
     let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    let (_, element_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, element_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: element_path,
         fields: vec![FieldDefinition {
@@ -631,9 +630,9 @@ fn validator_rejects_foreign_field_after_index_projection() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
-    let (_, foreign_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, foreign_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: foreign_path,
         fields: vec![FieldDefinition {
@@ -643,12 +642,12 @@ fn validator_rejects_foreign_field_after_index_projection() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let collection_type = type_environment.intern_collection(element_type, None);
     let outer_path = super::symbol("Outer", &mut path_fork, &mut string_table);
     let items_field_path = super::symbol("items", &mut path_fork, &mut string_table);
-    let (_, outer_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, outer_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: outer_path,
         fields: vec![FieldDefinition {
@@ -658,7 +657,7 @@ fn validator_rejects_foreign_field_after_index_projection() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let items_field = FieldId(9000);
     let element_field = FieldId(9001);
@@ -1005,12 +1004,12 @@ pub(super) fn builtin_error_type_id(type_environment: &mut TypeEnvironment) -> T
         return error_type_id;
     }
 
-    let (_, error_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, error_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Vec::new().into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     type_environment
         .register_canonical_identity(error_identity, error_type_id)
@@ -2122,52 +2121,6 @@ fn validator_rejects_string_append_with_non_string_accumulator() {
         error
             .message
             .contains("StringAppend must produce a String from a String accumulator")
-    );
-}
-
-#[test]
-fn validator_rejects_plain_numeric_unary_op() {
-    let (string_table, mut module, type_environment) = minimal_lowered_hir_module();
-    let span = None;
-    let entry_block_index = start_entry_block_index(&module);
-    let entry_region = module.blocks[entry_block_index].region;
-    let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-
-    let operand = int_expression(1, int_type, entry_region, &span, &mut module);
-
-    let expression = append_hir_expression(
-        &mut module,
-        HirExpressionKind::UnaryOp {
-            op: HirUnaryOp::Neg,
-            operand,
-        },
-        int_type,
-        entry_region,
-        ValueKind::RValue,
-    );
-    module.side_table.map_value(span, expression);
-
-    let statement = HirStatement {
-        id: HirNodeId(9000),
-        kind: HirStatementKind::Expr(expression),
-        span,
-    };
-    module.side_table.map_statement(span, &statement);
-    module.blocks[entry_block_index].statements.push(statement);
-
-    let error = validate_module_for_tests(
-        &module,
-        &string_table,
-        &type_environment,
-        &ExternalPackageRegistry::new(),
-    )
-    .expect_err("validator should reject plain numeric UnaryOp");
-
-    assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
-    assert!(
-        error
-            .message
-            .contains("Plain HirUnaryOp::Neg must be lowered through HirStatementKind::NumericOp")
     );
 }
 
@@ -3514,6 +3467,33 @@ fn validator_rejects_fixed_match_relational_type_different_from_scrutinee() {
 }
 
 #[test]
+fn validator_rejects_option_value_pattern_on_non_option_scrutinee() {
+    let (string_table, mut module, type_environment) = minimal_lowered_hir_module();
+    let u8_type = fixed_type(FixedScalar::U8);
+    inject_fixed_scalar_match_pattern(
+        &mut module,
+        u8_type,
+        u8_type,
+        FixedScalarValue::unsigned(FixedScalar::U8, 2).expect("2 fits in U8"),
+        |value| HirPattern::OptionValue { value },
+    );
+
+    let error = validate_module_for_tests(
+        &module,
+        &string_table,
+        &type_environment,
+        &ExternalPackageRegistry::new(),
+    )
+    .expect_err("an option value pattern requires an option scrutinee");
+    assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
+    assert!(
+        error
+            .message
+            .contains("option pattern requires an optional scrutinee")
+    );
+}
+
+#[test]
 fn validator_rejects_option_labelled_fixed_scalar_match_pattern() {
     let (string_table, mut module, mut type_environment) = minimal_lowered_hir_module();
     let u8_type = fixed_type(FixedScalar::U8);
@@ -3701,12 +3681,12 @@ fn validator_rejects_generic_nominal_instance_containing_generic_parameter() {
     let error = validation_error_for_injected_local_type(|string_table, type_environment| {
         let generic_type_id = generic_parameter_type_id(string_table, type_environment);
         let box_path = PathId::ROOT;
-        let (nominal_id, _) = type_environment.register_nominal_struct(StructTypeDefinition {
+        let (nominal_id, _) = type_environment.register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path: box_path,
             fields: Box::new([]),
             generic_parameters: None,
-            const_record: false,
+            variants: Box::new([]),
         });
 
         type_environment.intern_generic_instance(nominal_id, Box::new([generic_type_id]))
@@ -3903,7 +3883,6 @@ fn validator_rejects_choice_payload_type_containing_generic_parameter() {
     let field_name = string_table.intern("value");
 
     module.choices.push(HirChoice {
-        id: ChoiceId(9000),
         frontend_type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),
         variants: vec![HirChoiceVariant {
             name: string_table.intern("Some"),
@@ -4921,18 +4900,19 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
             // registered empty and its members are filled once every TypeId they name exists.
             let tree_path = super::symbol("Tree", &mut path_fork, &mut string_table);
             let holder_path = super::symbol("Holder", &mut path_fork, &mut string_table);
-            let (_, tree_type) = type_environment.register_nominal_choice(ChoiceTypeDefinition {
+            let (_, tree_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
                 id: NominalTypeId(0),
                 path: tree_path,
+                fields: Box::new([]),
                 variants: Box::new([]),
                 generic_parameters: None,
             });
-            let (_, holder_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+            let (_, holder_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
                 id: NominalTypeId(0),
                 path: holder_path,
                 fields: Box::new([]),
                 generic_parameters: None,
-                const_record: false,
+                variants: Box::new([]),
             });
 
             let bool_type = builtin_type_ids::BOOL;
@@ -4949,7 +4929,7 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
             let value_path = super::symbol("value", &mut path_fork, &mut string_table);
             let holder_field_path = super::symbol("holder", &mut path_fork, &mut string_table);
             let entries_path = super::symbol("entries", &mut path_fork, &mut string_table);
-            type_environment.update_struct_fields(
+            type_environment.update_nominal_members(
                 holder_type,
                 vec![FieldDefinition {
                     name: items_path,
@@ -4957,47 +4937,43 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                     span: None,
                 }]
                 .into_boxed_slice(),
+                Box::new([]),
             );
-            type_environment.update_choice_variants(
+            type_environment.update_nominal_members(
                 tree_type,
+                Box::new([]),
                 vec![
-                    ChoiceVariantDefinition {
+                    CustomVariantDefinition {
                         name: string_table.intern("Leaf"),
                         tag: LEAF_VARIANT,
-                        payload: ChoiceVariantPayloadDefinition::Record {
-                            fields: vec![FieldDefinition {
-                                name: value_path,
-                                type_id: bool_type,
-                                span: None,
-                            }]
-                            .into_boxed_slice(),
-                        },
+                        payload: vec![FieldDefinition {
+                            name: value_path,
+                            type_id: bool_type,
+                            span: None,
+                        }]
+                        .into_boxed_slice(),
                         span: None,
                     },
-                    ChoiceVariantDefinition {
+                    CustomVariantDefinition {
                         name: string_table.intern("Holder"),
                         tag: HOLDER_VARIANT,
-                        payload: ChoiceVariantPayloadDefinition::Record {
-                            fields: vec![FieldDefinition {
-                                name: holder_field_path,
-                                type_id: holder_type,
-                                span: None,
-                            }]
-                            .into_boxed_slice(),
-                        },
+                        payload: vec![FieldDefinition {
+                            name: holder_field_path,
+                            type_id: holder_type,
+                            span: None,
+                        }]
+                        .into_boxed_slice(),
                         span: None,
                     },
-                    ChoiceVariantDefinition {
+                    CustomVariantDefinition {
                         name: string_table.intern("Dict"),
                         tag: DICT_VARIANT,
-                        payload: ChoiceVariantPayloadDefinition::Record {
-                            fields: vec![FieldDefinition {
-                                name: entries_path,
-                                type_id: map_type,
-                                span: None,
-                            }]
-                            .into_boxed_slice(),
-                        },
+                        payload: vec![FieldDefinition {
+                            name: entries_path,
+                            type_id: map_type,
+                            span: None,
+                        }]
+                        .into_boxed_slice(),
                         span: None,
                     },
                 ]
@@ -5014,7 +4990,6 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                 [(items_field, collection_type)],
             );
             module.choices.push(HirChoice {
-                id: tree_choice,
                 frontend_type_id: tree_type,
                 variants: vec![
                     HirChoiceVariant {
@@ -5866,10 +5841,11 @@ fn hir_variant_construct_choice_wrong_field_type_rejected() {
 }
 
 #[test]
-fn hir_route_construct_with_input_missing_leading_capture_rejected() {
+fn hir_choice_construct_missing_payload_fields_rejected() {
     let mut path_fork = super::PathInternerFork::empty();
     let mut string_table = StringTable::new();
     let rename_name = string_table.intern("Rename");
+    let id_name = string_table.intern("id");
     let record_field = |name: &str,
                         type_id: TypeId,
                         path_fork: &mut super::PathInternerFork,
@@ -5943,19 +5919,32 @@ fn hir_route_construct_with_input_missing_leading_capture_rejected() {
     let region = module.blocks[entry_block_index].region;
     let choice_type = module.choices[0].frontend_type_id;
 
-    // One future input supplies only the trailing `value`, so `id` must be captured.
     let span = None;
+    let value_id = append_hir_expression(
+        &mut module,
+        HirExpressionKind::StringLiteral("item-1".to_owned()),
+        builtin_type_ids::STRING,
+        region,
+        ValueKind::Const,
+    );
     let fields = module
         .expressions
-        .append_variant_fields(&[], span)
-        .expect("empty capture range should fit the expression store");
+        .append_variant_fields(
+            &[HirVariantField {
+                name: Some(id_name),
+                value: value_id,
+            }],
+            span,
+        )
+        .expect("leading id field should fit the expression store");
     let expr_id = append_hir_expression(
         &mut module,
-        HirExpressionKind::RouteConstruct {
-            choice_id: ChoiceId(0),
+        HirExpressionKind::VariantConstruct {
+            carrier: HirVariantCarrier::Choice {
+                choice_id: ChoiceId(0),
+            },
             variant_index: 0,
             fields,
-            future_input: true,
         },
         choice_type,
         region,
@@ -5968,6 +5957,7 @@ fn hir_route_construct_with_input_missing_leading_capture_rejected() {
     };
     module.side_table.map_statement(span, &statement);
     module.side_table.map_value(span, expr_id);
+    module.side_table.map_value(span, value_id);
     module.blocks[entry_block_index].statements.push(statement);
 
     let error = validate_module_for_tests(
@@ -5976,11 +5966,13 @@ fn hir_route_construct_with_input_missing_leading_capture_rejected() {
         &type_environment,
         &ExternalPackageRegistry::new(),
     )
-    .expect_err("validator should reject a one-input route missing a leading capture");
+    .expect_err("validator should reject a choice constructor missing its trailing field");
     assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
     assert!(
-        error.message.contains("captures must fill"),
-        "expected the capture-count error, got: {}",
+        error
+            .message
+            .contains("VariantConstruct field count 1 does not match choice variant field count 2"),
+        "expected the payload field-count error, got: {}",
         error.message
     );
 }

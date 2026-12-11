@@ -1,6 +1,6 @@
 @core/html span
 @core/css center
-@docs_styles navbar, title, section, styled_table, header, data, codeblock, theme_head, sidebar, init_docs_sidebar
+@docs_styles navbar, title, section, styled_table, header, data, codeblock, theme_head, sidebar, sync_navigation, sidebar_id
 
 [$in title:["Packages and Builders Progress Matrix"]]
 [$in description:["Current implementation status, coverage and accepted follow-ups for Moth packages and project builders."]]
@@ -13,7 +13,7 @@ green #= [$css "inline": background-color: rgb(109, 232, 138); color: black;]
 
 [navbar]
 [sidebar]
-init_docs_sidebar()!
+listed = sync_navigation(sidebar_id)!
 [title, center: PACKAGES AND BUILDERS PROGRESS]
 
 [section, $md:
@@ -21,7 +21,7 @@ init_docs_sidebar()!
     It also records the important accepted gaps and next extensions for partial package surfaces so
     later work does not need to rediscover them from implementation details.
 
-    The exact-numeric migration is delivered. Package signatures and constants use exact numeric types, Core Math uses F64 and ordinary numeric defaults use I32/F64. These changes add no HTML-Wasm package capabilities. The rows below distinguish delivered support from accepted extensions.
+    The exact-numeric migration is delivered. Package signatures and constants use exact numeric types, Core Math uses F64 and ordinary numeric defaults use I32/F64. These changes add no HTML-Wasm package capabilities. Delivered text signatures and generated constants still use Alpha `String`. They move to [$html:<code>String</code>] at the coordinated syntax cutover.
 
     The @../ (compiler progress matrix) tracks the core language, compiler, memory work and backend
     implementation. Backend implementation progress belongs there even when a project builder consumes
@@ -124,9 +124,9 @@ init_docs_sidebar()!
         [data:
             [: Source-backed package roots]
             [: Partial]
-            [: Targeted AST-backed config loading, known-key and shape enforcement, self-contained config dependency rejection, generic package-root discovery, registered [$html:<code>@package.moth</code>] facade enforcement, collision detection and public-surface enforcement coverage.]
+            [: Config validation, exact stable and labelled build selection, disabled lookup, independent package graphs and config, facade and overlap diagnostics, resource and JavaScript outputs, and package-library watch exclusion.]
             [: Frontend / HTML]
-            [: Source-backed packages and regular modules share module-root and visibility rules. Every registered source root requires a directly contained [$html:<code>@package.moth</code>] facade, so [$html:<code>@mod.moth</code>] alone is insufficient. A damaged compiler-shipped set is an infrastructure failure, while a malformed third-party package reports a structure diagnostic naming [$html:<code>@package.moth</code>]. [$html:<code>@config.moth</code>] is compiled as one self-contained source before package discovery and rejects every dependency clause before path resolution.]
+            [: Source-backed packages and regular modules share module-root and visibility rules. An SDK-registered source package inside a directory project compiles once under its registered prefix, including when its physical path matches the prefix. Distinct folders at that prefix still collide. Every registered source root requires a directly contained [$html:<code>@package.moth</code>] facade, so [$html:<code>@mod.moth</code>] alone is insufficient. A damaged compiler-shipped set is an infrastructure failure, while a malformed third-party package reports a structure diagnostic naming [$html:<code>@package.moth</code>]. Directory-project config accepts exact external package declarations without importing their symbols. Lookup defaults to the project's [$html:<code>packages</code>] directory; an explicit empty library collection disables lookup. Each selected build has its own config and private dependencies.]
         ]
 
         [data:
@@ -150,7 +150,15 @@ init_docs_sidebar()!
             [: Partial]
             [: Targeted definition registration, rejection, project build driver, build profile, typed builder configuration settings, validated artefact publication, entryless package build, external-crate compile coverage, typed unsupported-capability reporting and whole-workflow acceptance coverage.]
             [: Frontend / Rust]
-            [$md: [$html:<code>moth::builder::BuilderDefinition</code>] registers Builder-origin source packages, native host packages described with [$html:<code>moth::host::HostFunction</code>] and optional [$html:<code>.md</code>] source kinds through the existing registries; [$html:<code>markdown()</code>] accepts plain Markdown. [$html:<code>.mtf</code>] templates are compiler-supported under every builder, so a custom builder needs no source-kind or prelude registration; the mandatory Core [$html:<code>@core/html</code>] and [$html:<code>@core/css</code>] roots are already registered. [$html:<code>finish</code>] rejects invalid builder identities, duplicate or overlapping package paths, reserved [$html:<code>@project</code>], [$html:<code>@core</code>] and [$html:<code>@builder</code>] paths, source or binding packages outside their origin's namespace root, relative, missing or non-directory [$html:<code>from_dir</code>] roots and host signatures outside the V1 profile. [$html:<code>moth::builder::build_project</code>] compiles a project through the shared build orchestration and calls the builder's [$html:<code>build</code>] step with an immutable compiled project, so source diagnostics never reach [$html:<code>build</code>]. A project with only a project-root [$html:<code>@package.moth</code>] facade and no [$html:<code>@entry.moth</code>] compiles and reaches [$html:<code>build</code>], where [$html:<code>require_package</code>] succeeds. [$html:<code>moth::builder::BuildProfile</code>] selects the development or release profile for one request, and the builder reads the selected profile through [$html:<code>BuildContext::profile</code>]. The draft's [$html:<code>.config</code>] helper declares the builder's one project configuration section with string and bool fields, required fields and declared defaults, and [$html:<code>finish</code>] registers it with the automatic [$html:<code>dev_output</code>] and [$html:<code>release_output</code>] roots. The builder reads the project's authored values or its declared defaults through [$html:<code>CompiledProject::settings</code>]. A project-authored unknown field, wrong value type, missing required field or omitted required section is a compilation error that never reaches [$html:<code>build</code>]. A missing facade is a builder error, and [$html:<code>ProjectPackage</code>] has no public methods yet. [$html:<code>BuildArtifacts::add</code>] validates a portable relative destination and records bytes without writing, rejecting absolute paths, [$html:<code>..</code>] traversal, empty paths, the reserved manifest path, case-folded duplicate identities and file/descendant conflicts as builder errors. [$html:<code>BuiltProject::write_outputs</code>] publishes the recorded artefacts through the compiler's central output writer, selecting the builder section's development or release output root and updating the manifest, so repeated builds clean removed artefacts. Destination and ownership failures are detected before any output mutation, and stale cleanup runs only after every artefact was emitted. Compiler warnings finalise once at the terminal operation: a successful [$html:<code>write_outputs</code>] returns them on [$html:<code>WrittenOutputs::warnings</code>], and [$html:<code>into_warnings</code>] finalises without writing; a failed publication discards staged warnings and still freezes the output diagnostic against the retained source database. The SDK builds project directories only: a single source file root is a builder error before source compilation, because an SDK build publishes through the project's builder output root and reads its project configuration. [$html:<code>BuildContext::compile_wasm</code>] takes the project's package handle and returns the opaque [$html:<code>WasmModule</code>], which converts into the bytes [$html:<code>BuildArtifacts::add</code>] records. It reports [$html:<code>ErrorKind::UnsupportedCapability</code>] naming native Wasm compilation of a project package, because the accepted native host ABI lowering does not exist yet, so it never mints a placeholder module and a builder can still publish a different artefact. The [$html:<code>moth-builder-fixture</code>] workspace crate depends only on [$html:<code>moth</code>] and runs the whole workflow from outside the compiler: it registers a source package, manual [$html:<code>moth::host</code>] descriptors and a configuration section, compiles the facade-only project fixture, publishes one artefact and observes the capability failure. Native host adapters and the Lappet runtime remain incomplete. Host-binding macros are accepted future conveniences, not current APIs.]
+            [$md: `BuilderDefinition` registers source packages, manual `moth::host` descriptors, optional Markdown support and one typed configuration section. Every builder gets `.mtf`, `@core/html` and `@core/css`. `build_project` accepts project directories, including facade-only packages, and passes a validated project, settings and profile to the builder. The external `moth-builder-fixture` covers registration, compilation, portable artefact publication and the unsupported native path. `BuildContext::compile_wasm` returns `UnsupportedCapability` until native host ABI lowering exists. Other artefacts can still be written. Native adapters and host-binding macros remain deferred.]
+        ]
+
+        [data:
+            [: Lappet native runtime]
+            [: Partial]
+            [: Authored Wasm fixtures exercise standalone execution and explicit host registrations.]
+            [: Native / Rust]
+            [$md: The opt-in `runtime` feature runs core Wasm through Wasmtime. Moth host ABI support, Core host adapters and package installation are separate work. See @../../lappet/ (Lappet).]
         ]
 
         [data:
@@ -360,8 +368,8 @@ init_docs_sidebar()!
         [data:
             [: Package manager]
             [: Deferred]
-            [: No package manager, remote registries, lockfiles or dependency resolver.]
-            [: Project dependency declarations, resolver/catalog handoff and package-manager foundations are owned by their later roadmap work. This matrix records status only and does not design that system.]
+            [: The compiler resolves declared exact local source builds and supplies the catalogue to Stage 0.]
+            [: Managed acquisition, registries, version solving and lockfiles remain deferred. The local compiler resolver does not download packages.]
         ]
 
         [data:
@@ -396,15 +404,15 @@ init_docs_sidebar()!
         [data:
             [: Dev entry-error reporting]
             [: Supported]
-            [: Dev-server and generated-bootstrap tests cover returned Errors including code 0, assertion and unexpected startup-fault categories, hostile text, stale, duplicate, malformed, oversized and cross-origin reports, origin prefixes, unavailable transport and isolated pages. Socket and browser-client tests cover a page catching up after a missed publication broadcast, reconnection to the same generation without reloading and registration interleaved with publication. A release case proves output has no dev reporting dependency.]
-            [: In [$html:<code>moth dev</code>], a returned entry Error covers its page with a runtime view that keeps hot reload, logs to the console and reports once to the server terminal. A successful build stays successful for every page. Assertion failures are identified structurally and other faults escaping the generated startup wrapper are reported as unexpected startup faults. Later callbacks and unrelated scripts are not intercepted. A page that missed a publication reloads when its event stream connects or reconnects.]
+            [: Dev-server and generated-bootstrap tests cover returned Errors including code 0, assertion and unexpected startup-fault categories, hostile text, stale, duplicate, malformed, oversized and cross-origin reports, origin prefixes, unavailable transport and isolated pages. Socket and browser-client tests cover a page catching up after a missed publication broadcast, reconnection to the same generation without reloading and registration interleaved with publication. A socket test checks that the prefixed event stream sends no cross-origin read grant. Static HTML tests verify that served assets retain reload and only published entries receive report hooks. A release case proves output has no dev reporting dependency.]
+            [: In [$html:<code>moth dev</code>], a returned entry Error covers its page with a runtime view that keeps hot reload, logs to the console and reports once to the server terminal. A successful build stays successful for every page. Assertion failures are identified structurally and other faults escaping the generated startup wrapper are reported as unexpected startup faults. Later callbacks and unrelated scripts are not intercepted. A page that missed a publication reloads when its event stream connects or reconnects. The event stream grants browser read access only to same-origin pages.]
         ]
 
         [data:
             [: Browser-capability [$html:<code>io.set_title</code>]]
             [: Deferred]
             [: None]
-            [: Queued Core IO call: one String-content input, no value result, HTML-JS host capability, pre-lowering rejection on unsupported reachable targets. Not a silent no-op. Current IO helpers are unchanged.]
+            [: Queued Core IO call with one [$html:<code>String</code>] input, no value result, HTML-JS host capability, pre-lowering rejection on unsupported reachable targets. Not a silent no-op. Current IO helpers are unchanged.]
         ]
 
         [data:

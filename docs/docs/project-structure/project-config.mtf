@@ -1,10 +1,12 @@
-Project and builder settings are ordinary top-level compile-time constants in an optional `@config.moth` at the selected build root. The `project` and selected builder records hold settings. `$config` separately marks typed external inputs those constants can use.
+Project and builder settings are ordinary top-level compile-time constants in an optional `@config.moth` at the selected build root. The `project` and selected builder values hold settings. `$config` separately marks typed external inputs those constants can use.
 
-`@config.moth` is one self-contained compile-time source at the selected project root. It has no source dependencies, package resolution or authored file-value paths. A nested `@config.moth` is inert to an enclosing build.
+`@config.moth` evaluates compile-time constants without importing source or package symbols. Its only dependency clauses declare exact external package builds for the build system to resolve after config evaluation. It doesn't accept authored file-value paths. A nested `@config.moth` stays inert to the enclosing build, but a selected dependency build uses its own root config.
 
 `@config.moth` is a reserved compiler filename, not a module root. It has no normal or support facade, entry, export surface or importable namespace. Selecting it for single-file compilation is rejected. Case variants such as `@Config.moth` are invalid. An ordinary helper named `config.moth` keeps ordinary source rules, so a dependency path such as `@config` resolves that helper and never the build-only file. When `@config.moth` is a symlink to another file in the project, such as `actual_config.moth`, that target is the config source, not an ordinary module or helper. File-value references that resolve to it are rejected as reserved (`MOTH-RULE-0063`).
 
-### Named project and builder records
+These settings are anonymous custom values evaluated at compile time. Configuration schemas validate their recognised fields without creating a separate source type family.
+
+### Named project and builder settings
 
 [codeblock, $code "moth":
     project #= (
@@ -15,11 +17,11 @@ Project and builder settings are ordinary top-level compile-time constants in an
     html #= ()
 ]
 
-The `project` record is optional. An omitted name uses the selected directory name, and an omitted version means the project is unversioned. The active builder section follows its existing required/optional presence rule; HTML permits an omitted `html` record and applies its defaults. The selected directory is the source root.
+The `project` value is optional. An omitted name uses the selected directory name, and an omitted version means the project is unversioned. The active builder section follows its existing required/optional presence rule; HTML permits an omitted `html` value and applies its defaults. The selected directory is the source root.
 
 Use an earlier `$config` input to provide a configurable value. A field is not itself an input declaration.
 
-### Project record
+### Project settings
 
 The optional `project #= (...)` constant accepts these named fields:
 
@@ -46,6 +48,13 @@ The optional `project #= (...)` constant accepts these named fields:
     ]
 
     [td:
+        [: `package_libraries`]
+        [: `["[String]"]`]
+        [: One library, `packages/`]
+        [: No]
+    ]
+
+    [td:
         [: `author`]
         [: `String?`]
         [: `none`]
@@ -62,7 +71,7 @@ The optional `project #= (...)` constant accepts these named fields:
     [td:
         [: `template_const_loop_iteration_limit`]
         [: `I32`]
-        [: The existing compiler-owned default]
+        [: The compiler default]
         [: No]
     ]
 
@@ -95,11 +104,50 @@ The optional `project #= (...)` constant accepts these named fields:
     ]
 ]
 
-The record's recognised settings schema is closed. Arbitrary fields, misspelled standard fields and `metadata = ...` are rejected. `@project` publishes `name`, `version`, `author`, `license` and an explicitly configured `template_const_loop_iteration_limit`. It does not publish the const-execution controls or the diagnostic limits; those are compiler controls.
+The `project` value accepts only predefined fields. The compiler rejects misspellings, arbitrary fields and `metadata = ...`. `@project` publishes `name`, `version`, `author`, `license` and an explicitly configured `template_const_loop_iteration_limit`. It doesn't publish package libraries, const-execution controls or diagnostic limits.
 
-`name`, `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb`,
-`max_errors_per_module` and `max_errors_per_project` remain fixed-only, including through helper
-constants. An omitted `name` defaults to the selected directory name and is validated as a Moth project identifier; it is never silently rewritten. Omitted `version` means unversioned.
+`name`, `package_libraries`, `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb`,
+`max_errors_per_module` and `max_errors_per_project` can't depend on `$config` inputs, even through helpers.
+An omitted `name` defaults to the selected directory name, which must already be a valid Moth project identifier. For an ordinary application, `version` remains an optional, configurable `String` and doesn't have to use ObVer.
+
+### Package libraries @#package-libraries
+
+Declare each direct external dependency in `@config.moth` with `@name::ObVer` and an optional `as` alias. The qualifier takes a typed exact build identifier, not a string expression, setting or version range. By default, Moth looks in `packages/` under the selected project root. An unused default directory can be absent.
+
+[codeblock, $code "moth":
+    @renderer::2027.2.0-debug as graphics
+
+    libraries #[String] = ["vendor", "private/dependencies"]
+    project #= (
+        name = "game",
+        package_libraries = libraries,
+    )
+]
+
+The request `2027.2.0-debug` normalises to `2027.2-debug`. Moth looks for `renderer/2027.2-debug/` under `vendor/` and `private/dependencies`, not under `packages/`. Each selected build directory needs a directly contained `@package.moth` and its own `@config.moth` with fixed `project.name = "renderer"` and `project.version = "2027.2-debug"` fields. The directory and metadata both use the canonical ObVer spelling without a zero micro counter. The label remains part of the identity, so the request doesn't match `2027.2`. Moth reports a missing build at the declaration and rejects an exact build present in two libraries rather than preferring the first.
+
+An explicit collection replaces the default. Each library must stay within the project root, even after resolving symlinks. Absolute paths, `..`, the project root itself and overlaps with another library or an owned output location aren't allowed. The ordinary project source index excludes library subtrees. Their files don't become ordinary source imports or file values.
+
+Moth requires permission to list the immediate parent of each found entry whose
+stored spelling Moth checks. This includes package and build directory names
+and required root filenames, even on case-insensitive filesystems. Search-only
+access isn't enough. Moth verifies the requested names without discovering
+sibling packages or versions.
+
+Use a typed empty collection to disable external package lookup.
+
+[codeblock, $code "moth":
+    no_libraries #[String] = []
+    project #= (package_libraries = no_libraries)
+]
+
+With no libraries, Moth reports an error at each exact dependency declaration without probing candidate paths or falling back to the default. Moth has no global dependency library and doesn't discover, download or choose builds for you.
+
+Every selected build compiles separately with its own private config, `@project` data, sources and public facade. The consuming project's `$config` inputs don't supply values for a dependency's inputs. Dependencies can declare their own direct dependencies, but they use the same libraries as the invoking project and can't set `package_libraries` themselves. Only their public facade is available to the consumer, not their private config or their transitive package roots.
+A selected package config still follows the active builder's rules for required
+settings. Its builder settings don't replace the consuming project's settings.
+
+See @../packages/#dependency-paths (Dependency paths) for source imports and aliases.
 
 ### Diagnostic limits @#diagnostic-limits
 
@@ -109,9 +157,9 @@ constants. An omitted `name` defaults to the selected directory name and is vali
 
 A present value must be an `I32` from 1 to 2147483647. Zero, negative values and other types are rejected. Omitting a setting uses its default. An explicit `none` disables that one count and leaves the other unchanged. Warnings, notes and related labels never count. Neither setting disables the compiler's fixed recovery-work guard or changes program meaning.
 
-### HTML builder settings record
+### HTML builder settings
 
-An HTML directory project may use the named `html #= (...)` compile-time record. The command selects the builder first; this record never selects a backend or platform. Omitting the record applies its schema defaults.
+An HTML directory project may use the named `html #= (...)` compile-time value. The command selects the builder first; this value never selects a backend or platform. Omitting the value applies its schema defaults.
 
 The recognised setting names and defaults are:
 
@@ -209,9 +257,9 @@ The recognised setting names and defaults are:
 
 `origin` takes decoded path text such as `"/café docs"`. Moth encodes it as `/caf%C3%A9%20docs` in generated URLs and dev-server redirects. A literal `%20` in the setting becomes `%2520` in a URL. The dev server redirects a request for the bare prefix to its trailing-slash root and keeps the query, so relative links resolve inside the origin. Use `/` for the site root. Other prefixes must start with `/` and cannot contain empty or dot segments, a query, a fragment, a backslash or control characters.
 
-`page_url_style` accepts `trailing_slash`, `no_trailing_slash` or `ignore`. `html_favicon` accepts a compile-time String containing an untracked URL, not necessarily a string literal. Tracked file resources belong in a direct root builder slot because `@config.moth` rejects authored file-value paths.
+`page_url_style` accepts `trailing_slash`, `no_trailing_slash` or `ignore`. `html_favicon` accepts a compile-time string containing an untracked URL, not necessarily a string literal. Tracked file resources belong in a direct root builder slot because `@config.moth` rejects authored file-value paths.
 
-Names other than the selected builder's recognised settings section remain ordinary config constants; they do not implicitly configure another builder. The active settings record is checked against the selected builder's existing schema. Synthetic single-file operations without authored `@config.moth` keep their explicit synthetic path and do not invent source settings.
+Names other than the selected builder's recognised settings section remain ordinary config constants; they do not implicitly configure another builder. The active settings value is checked against the selected builder's existing schema. Synthetic single-file operations without authored `@config.moth` keep their explicit synthetic path and do not invent source settings.
 
 ### Example with typed inputs
 
@@ -232,9 +280,9 @@ A project can use typed external inputs alongside its top-level settings constan
     html #= ()
 ]
 
-The `project` record may omit `name` or `version`. HTML settings are also optional and use the builder defaults.
+The `project` value may omit `name` or `version`. HTML settings are also optional and use the builder defaults.
 
-The diagnostic limits use fixed-only `I32?` values. Use a typed constant for `none` because the record does not infer a type for an absent value. See Diagnostic limits above for bounds, defaults and scheduling rules.
+The diagnostic limits use fixed-only `I32?` values. Use a typed constant for `none` because the value does not infer a type for an absent value. See Diagnostic limits above for bounds, defaults and scheduling rules.
 
 ### Concepts related to project config
 

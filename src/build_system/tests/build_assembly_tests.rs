@@ -90,16 +90,13 @@ fn assert_project_context_diagnostic(
     error: ProjectAssemblyError,
     expected_reason: ProjectContextEscapeReason,
 ) {
-    let mut string_table = StringTable::new();
-    let failure = {
-        let diagnostic_strings = DiagnosticStringBuilder::new(&mut string_table);
-        error.into_prepared_failure(&diagnostic_strings)
-    };
+    let string_table = StringTable::new();
+    let (failure, source) = error.into_prepared_failure(&string_table);
     let PreparedFailure::Diagnosed(batch) = failure else {
         panic!("project-context assembly failure should retain its prepared diagnostic batch");
     };
     let mut accumulator = BoundaryAccumulator::with_root_string_table(string_table);
-    accumulator.append_prepared(batch, None);
+    accumulator.append_prepared(batch, source.map(|source| (source, None)));
     let reports = accumulator
         .finish(InstallMode::Frozen)
         .expect("synthetic assembly diagnostic should freeze");
@@ -1133,6 +1130,7 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
             generic_parameters: Vec::new(),
             fields: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                evaluation: CallableEvaluation::Runtime,
                 method_origin: render_origin.clone(),
                 category: PublicReceiverMethodCategory::ConcreteLocal,
                 parameters: Vec::new(),

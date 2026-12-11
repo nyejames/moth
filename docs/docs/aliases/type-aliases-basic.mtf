@@ -1,4 +1,11 @@
-A type alias gives an existing type a clearer name. It does not create a new type.
+An alias gives an existing type another name. You've already used one
+if you've written `String`. Moth supplies that name for `["[Char]"]`.
+You can give a collection of strings a name of your own.
+
+[codeblock, $code "moth":
+    Names as [String]
+    names Names = ["Priya", "Rob"]
+]
 
 ### When to use a type alias
 
@@ -7,7 +14,7 @@ Use a type alias when a type annotation would be repetitive or when a name carri
 [codeblock, $code "moth":
     UserId as I32
     HtmlFragment as String
-    RouteParts as {String}
+    RouteParts as [String]
 ]
 
 ### Aliases are transparent
@@ -26,26 +33,17 @@ An alias is another spelling of the same type.
 `UserId as I32` makes annotations clearer, but it does not stop an ordinary
 `I32` from being used as `UserId`.
 
-### Alias versus struct
+### Alias versus Custom Type
 
-A struct creates a brand new type with its own fields and constructor. An alias does not.
+A Custom Type declaration creates a new nominal type with its own fields and
+constructors. An alias preserves an existing identity.
 
 [codeblock, $code "moth":
     UserId as I32
 
-    User = |
+    User = (
         id I32,
-    |
+    )
 ]
 
 `UserId` is `I32`. `User` is a separate type.
-
-### One collection alias
-
-An alias can name a collection type.
-
-[codeblock, $code "moth":
-    Names as {String}
-
-    names Names = {"Priya", "Rob"}
-]

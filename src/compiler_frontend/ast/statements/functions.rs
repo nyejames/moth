@@ -47,7 +47,6 @@ use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnContractSyntax, FunctionSignatureSyntax, ReturnChannelSyntax, ReturnSlotSyntax,
     SignatureMemberSyntax,
 };
-use crate::compiler_frontend::declaration_syntax::type_syntax::ParsedParameterContractSyntax;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -87,63 +86,6 @@ pub(crate) struct UnresolvedFunctionParameter {
     pub(crate) value_mode: ValueMode,
     pub(crate) default: Option<ConstValueId>,
     pub(crate) binding_span: Option<SourceSpan>,
-    pub(crate) contract_syntax: ParsedParameterContractSyntax,
-}
-
-/// Semantic parameter contract kept separate from the parameter's ordinary value type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ParameterContract {
-    Value,
-    Wire,
-    Route { input: Option<TypeId> },
-}
-
-impl ParameterContract {
-    /// Type id that this contract contributes beyond the parameter's ordinary value type.
-    ///
-    /// WHAT: returns the resolved `Route` input type, or `None` for every other contract.
-    /// WHY: one traversal owner keeps every semantic walk over parameter types from re-deriving
-    ///      the same projection and silently skipping the Route input.
-    pub fn extra_type_id(&self) -> Option<TypeId> {
-        match self {
-            ParameterContract::Route { input } => *input,
-            ParameterContract::Value | ParameterContract::Wire => None,
-        }
-    }
-
-    /// Every type id this contract binds, given the parameter's ordinary value type.
-    ///
-    /// WHAT: yields the ordinary value type first, then any contract-owned type.
-    /// WHY: callers that collect, validate or project parameter types must see the Route input
-    ///      too; this is the single traversal owner for that decision.
-    pub fn semantic_type_ids(&self, value_type_id: TypeId) -> impl Iterator<Item = TypeId> {
-        std::iter::once(value_type_id).chain(self.extra_type_id())
-    }
-
-    /// This contract with the trait self type replaced by a receiver's concrete type.
-    ///
-    /// WHAT: substitutes the self type inside a `Route` input with the same equality rule the
-    ///       parameter's own type uses.
-    /// WHY: a requirement's contracts must be compared and instantiated exactly like its
-    ///      parameter types, so both substitutions live on one owner.
-    pub fn with_trait_this_replaced(
-        self,
-        trait_this_type: TypeId,
-        receiver_type_id: TypeId,
-    ) -> ParameterContract {
-        match self {
-            ParameterContract::Route { input } => ParameterContract::Route {
-                input: input.map(|input| {
-                    if input == trait_this_type {
-                        receiver_type_id
-                    } else {
-                        input
-                    }
-                }),
-            },
-            ParameterContract::Value | ParameterContract::Wire => self,
-        }
-    }
 }
 
 /// Canonical callable parameter contract. Defaults retain content, not executable roots.
@@ -154,7 +96,6 @@ pub struct FunctionParameter {
     pub value_mode: ValueMode,
     pub default: Option<ConstValueId>,
     pub binding_span: Option<SourceSpan>,
-    pub contract: ParameterContract,
 }
 
 /// Short-lived return contract shell that owns parsed annotations until type resolution finishes.
@@ -183,24 +124,12 @@ pub struct FunctionSignature {
 }
 
 impl FunctionParameter {
-    /// Every canonical type id this parameter's contract touches.
-    ///
-    /// WHAT: yields the parameter's ordinary value type and its contract-owned type (the `Route`
-    ///       input) in a stable order.
-    /// WHY: generic-usage checks, import origin collection, exported-surface validation and the
-    ///      private sidecar closure all reason about "the types in this signature". Routing every
-    ///      one of them through this owner stops a new contract type from being silently ignored
-    ///      by each walker separately.
-    pub(crate) fn semantic_type_ids(&self) -> impl Iterator<Item = TypeId> + '_ {
-        self.contract.semantic_type_ids(self.type_id)
-    }
-
     /// Body-scope binding row for this parameter.
     ///
     /// WHAT: rebuilds the `Declaration` that a function or entry body frame stores for the parameter.
     /// WHY: the callable contract keeps the folded default as a `ConstValueId`; body frames use the
     ///      same `DeclarationValue::Default` / `Absent` shape that `signature_member_to_declaration`
-    ///      produces, so scope lookups classify parameters as they did before the contract split.
+    ///      produces.
     pub(crate) fn to_local_declaration(&self) -> Declaration {
         Declaration {
             id: self.id,
@@ -236,6 +165,9 @@ pub(crate) enum SignatureDefaultMode {
     /// shells, whose defaults can name module constants that are not published yet; the strict
     /// struct pass folds them.
     KeepAuthored,
+    /// Publish only a const callable's parameter types. Its retained default range is parsed
+    /// once in declaration order, with the other local callable contracts available.
+    DeferParameterDefaults,
     /// Parse and fold the default now to `DeclarationValue::Default`.
     FoldNow,
 }
@@ -256,6 +188,7 @@ pub(crate) fn function_signature_from_syntax_with_unresolved_types(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     fallback_policy: SignatureTypeFallbackPolicy,
+    default_mode: SignatureDefaultMode,
     path_fork: &mut PathInternerFork,
 ) -> SignatureResult<UnresolvedFunctionSignature> {
     let mut parameters = Vec::with_capacity(syntax.parameters.len());
@@ -269,7 +202,7 @@ pub(crate) fn function_signature_from_syntax_with_unresolved_types(
             const_values,
             string_table,
             fallback_policy,
-            SignatureDefaultMode::FoldNow,
+            default_mode,
             path_fork,
             TypeMismatchContext::Declaration,
         )?;
@@ -280,7 +213,6 @@ pub(crate) fn function_signature_from_syntax_with_unresolved_types(
             value_mode: declaration.value_mode,
             default: declaration.value.default(),
             binding_span: declaration.binding_span,
-            contract_syntax: parameter.contract.clone(),
         });
     }
 
@@ -429,35 +361,23 @@ pub(crate) fn signature_member_to_declaration(
     };
 
     let member_span = member.span;
-    let value = if member.default_range.is_none() {
+    let value = if member.default_range.is_none()
+        || default_mode == SignatureDefaultMode::DeferParameterDefaults
+    {
         DeclarationValue::Absent
     } else {
-        let parsed = parse_signature_default_expression(
+        let default = parse_signature_default_expression(
             member,
             source_owner,
             type_id,
+            destination_resolved.then_some(mismatch_context),
             expression_context,
             type_interner,
             expression_builder,
             const_values,
             string_table,
             path_fork,
-        )
-        .map_err(|error| signature_member_error_with_span(error, member))?;
-        let default = if destination_resolved {
-            // Defaults receive the declared boundary; the declaration retains its
-            // annotation independently of the resulting coercion expression.
-            normalise_resolved_signature_default(
-                parsed,
-                type_id,
-                expression_builder,
-                type_interner,
-                member,
-                mismatch_context,
-            )?
-        } else {
-            parsed
-        };
+        )?;
         if default_mode == SignatureDefaultMode::KeepAuthored {
             DeclarationValue::Initializer(default.id())
         } else {
@@ -512,7 +432,7 @@ fn normalise_resolved_signature_default(
 }
 
 /// Complete compile-time defaults before a callable or constructor contract retains them.
-fn fold_signature_default(
+pub(crate) fn fold_signature_default(
     expression: OwnedExpr,
     scope: &ScopeContext,
     type_interner: &AstTypeInterner<'_>,
@@ -593,14 +513,6 @@ fn fold_signature_default(
                 | ExpressionOperationView::Choice { .. }
                 | ExpressionOperationView::Range { .. }
                 | ExpressionOperationView::Coerce { .. } => {}
-                ExpressionOperationView::RouteConstruct { .. } => {
-                    return Err(choices_control_flow::compile_time_evaluation_error(
-                        CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
-                        None,
-                        expression.span(),
-                    )
-                    .into());
-                }
                 _ => {
                     return Err(choices_control_flow::compile_time_evaluation_error(
                         CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
@@ -645,7 +557,7 @@ fn fold_signature_default(
 /// identity is still available through the active scope.
 ///
 /// Source-authored spans are retained directly; nested consumers can refine the exact range.
-fn signature_member_error_with_span(
+pub(crate) fn signature_member_error_with_span(
     error: ExpressionParseError,
     member: &SignatureMemberSyntax,
 ) -> ExpressionParseError {
@@ -820,10 +732,11 @@ fn resolve_signature_type_fallback(
     clippy::too_many_arguments,
     reason = "default parsing keeps the member, owner, type, scope and mutable state as separate inputs"
 )]
-fn parse_signature_default_expression(
+pub(crate) fn parse_signature_default_expression(
     member: &SignatureMemberSyntax,
     source_owner: &AstCursor,
     type_id: TypeId,
+    receiving_boundary: Option<TypeMismatchContext>,
     expression_context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
@@ -877,7 +790,20 @@ fn parse_signature_default_expression(
             allow_expected_result_evidence: true,
         },
     );
-    create_expression_with_trailing_newline_policy(input)
+    let parsed = create_expression_with_trailing_newline_policy(input)
+        .map_err(|error| signature_member_error_with_span(error, member))?;
+    if let Some(context) = receiving_boundary {
+        normalise_resolved_signature_default(
+            parsed,
+            type_id,
+            expression_builder,
+            type_interner,
+            member,
+            context,
+        )
+    } else {
+        Ok(parsed)
+    }
 }
 
 #[cfg(test)]

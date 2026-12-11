@@ -38,6 +38,8 @@ A lexer might emit a sequence in this spirit:
 
 Notice what the lexer does **not** record: that `@greeting` names a dependency, or that `greet` is a function. It emits a path handle and a symbol handle. Header processing decides what those mean later.
 
+A brace in code can open a callable head or executable scope. A colon separates a callable head from its implementation. Control headers precede their body braces, while plain scopes contain statements directly. A nested callable's colon stays inside that callable, even within a bracket head. A brace in raw template text stays text. The lexer records these lexical boundaries before the checker knows which value a bracket will construct.
+
 Identifiers, delimiters, operators and literals each become discrete pieces. The parser will arrange them. The type checker will judge them.
 
 Marking boundaries is the headline job, though not the only one. The lexer also classifies each piece, tracks locations, tracks string and template delimiter context, scans numeric text and raises its own spacing and directive diagnostics. What it leaves alone is meaning.
@@ -58,9 +60,12 @@ Not every file starts in the same lexical mode.
 - **Moth template `.mtf`** starts in an implicit template body while preserving original source locations.
 - Plain **`.md`** is never tokenized as Moth at all. Preparation handles it and it claims no tokenizer entry mode.
 
-Those three are the whole list. `.bst` is not a compiler source kind, and a Moth-native build-script system stays deferred.
+The compiler recognises these three source kinds. A builder cannot install another source language.
 
-Those paths converge. Moth template preparation synthesises an ordinary private `content #String` declaration whose initializer is a Markdown template over the body tokens. Markdown preparation reaches the same shape by a blunter route: it renders the raw Markdown to HTML first, then hands that HTML over as a synthetic string literal. Later stages see ordinary declarations, not a forever-special document dialect in HIR.
+Both paths produce one private `content #String` declaration. A Moth template
+uses a Markdown template over the body tokens as its initialiser. Plain
+Markdown first renders to HTML and supplies that HTML as a string literal.
+Both use ordinary declaration checking and lowering.
 
 The greeting project uses `.moth` files. Document kinds still matter because the same compiler owners serve docs sites and content dependencies without a second semantic pipeline.
 
@@ -102,7 +107,7 @@ The greeting project uses `.moth` files. Document kinds still matter because the
             [$in href: ../declarations-dependencies-and-ordering/]
             [$in eyebrow: Converged]
             [$in title: One ordinary declaration]
-            Document kinds arrive as a private `content #String` constant. From here nothing downstream can tell them apart.
+            Both document kinds supply a private `content #String` constant.
         ]
     ]
 
@@ -127,7 +132,7 @@ Some mistakes die at the first cut:
 - symbolic spacing rules for operators, assignments and mutable declarations
 - numeric text that fails shared lexical grammar
 
-`moth-lexical::numeric` owns shared numeric grammar, normalisation, separators and exponents. Its identifier and source-word modules also own the shared shape and reservation law. The compiler tokenizer maps neutral word identities to its own token tags and diagnostics. Lexical numeric failure is not yet a semantic `Dec` versus `Byte` debate. Semantic numeric types arrive later. Keep those layers separate when you read diagnostics.
+`moth-lexical::numeric` owns shared numeric grammar, normalisation, separators and exponents. Its identifier and source-word modules also own the shared shape and reservation law. The compiler tokenizer maps neutral word identities to its own token tags and diagnostics. A malformed number fails here. Deciding whether a valid number fits `Dec` or `Byte` belongs to type checking.
 
 ## Boundary of ownership
 
@@ -160,13 +165,6 @@ Defer semantic errors to their owning stages. A good lexer stays humble.
 **Benefit:** one semantic owner for ordinary declarations and runtime lowering. Document content becomes data the rest of the compiler already understands.
 
 **Cost:** source-kind adapters must preserve locations and keep boundaries crisp.
-
-## Roadmap and current status
-
-- **Accepted design:** located tokens and retained source preparation.
-- **Current implementation:** progress rows for source-kind coverage. The numeric surface includes `Dec`, `DecN` and `Byte`. `moth-lexical` owns lexical facts shared with MON, AST owns semantic typing and HIR owns numeric domains and failure.
-- **Delivered:** directive recognition is frontend-owned. `$name` tokenizes in every mode, so a directive name is resolved before its context is checked, while lexical modes and diagnostic ownership stay unchanged.
-- **Deferred or outside scope:** tokenization does not infer target support or type identity.
 
 ## Exit state
 

@@ -48,7 +48,7 @@ fn lower_relational_pattern_op(op: RelationalPatternOp) -> HirRelationalPatternO
 #[derive(Clone, Copy)]
 enum CfgMatchGuardRoute {
     CurrentBlock,
-    GraphDefinitions,
+    PureDefinitions,
 }
 
 struct CfgMatchGuardLowering<'a> {
@@ -361,8 +361,8 @@ impl<'a> HirBuilder<'a> {
         let guard = expressions.view(guard)?;
         let route = if self.expression_needs_current_block_lowering(guard) {
             CfgMatchGuardRoute::CurrentBlock
-        } else if self.match_guard_needs_graph_definitions(guard)? {
-            CfgMatchGuardRoute::GraphDefinitions
+        } else if self.match_guard_needs_pure_definitions(guard)? {
+            CfgMatchGuardRoute::PureDefinitions
         } else {
             return Ok(None);
         };
@@ -501,7 +501,7 @@ impl<'a> HirBuilder<'a> {
     ///
     /// WHAT: expands the match into a sequence of tiny pattern-dispatch `Match` terminators. A
     /// pattern hit for a CFG guard enters its guard block, then branches to the arm body or the
-    /// next dispatch block. Graph-only guards buffer and check their definitions before emission.
+    /// next dispatch block. Pure guard preludes buffer and check definitions before emission.
     /// WHY: fallible guard expressions such as `value if check()! =>` contain error edges.
     /// Those edges cannot be hidden inside the pure guard expression stored on a `Match`
     /// terminator, and evaluating the guard before pattern dispatch would run side effects for
@@ -789,8 +789,8 @@ impl<'a> HirBuilder<'a> {
                 CfgMatchGuardRoute::CurrentBlock => {
                     builder.lower_match_guard_value_to_current_block(guard)?
                 }
-                CfgMatchGuardRoute::GraphDefinitions => {
-                    builder.lower_graph_match_guard_value_to_current_block(guard)?
+                CfgMatchGuardRoute::PureDefinitions => {
+                    builder.lower_pure_match_guard_value_to_current_block(guard)?
                 }
             };
             let guard_tail_block = builder.current_block_id_or_error()?;
@@ -1055,11 +1055,11 @@ impl<'a> HirBuilder<'a> {
         Ok(lowered_guard.value)
     }
 
-    fn lower_graph_match_guard_value_to_current_block(
+    fn lower_pure_match_guard_value_to_current_block(
         &mut self,
         guard: ExpressionView<'_>,
     ) -> Result<HirValueId, HirConstructionFailure> {
-        let lowered = self.lower_graph_match_guard_non_emitting(guard)?;
+        let lowered = self.lower_pure_match_guard_non_emitting(guard)?;
         self.assert_match_guard_bool(lowered.value);
         for definition in lowered.prelude {
             self.emit_statement_to_current_block(definition)?;
@@ -1114,7 +1114,9 @@ impl<'a> HirBuilder<'a> {
         parent: crate::compiler_frontend::hir::ids::RegionId,
     ) -> crate::compiler_frontend::hir::ids::RegionId {
         let region_id = self.allocate_region_id();
-        self.push_region(HirRegion::lexical(region_id, Some(parent)));
+        self.module
+            .regions
+            .push(HirRegion::lexical(region_id, Some(parent)));
         region_id
     }
 
@@ -1177,8 +1179,12 @@ impl<'a> HirBuilder<'a> {
         self.block_index_by_id.remove(&block_id);
         self.discard_block_call_operand_sites(block_id);
         for position in index..self.module.blocks.len() {
-            let remaining_id = self.module.blocks[position].id;
-            self.block_index_by_id.insert(remaining_id, position);
+            let remaining = &self.module.blocks[position];
+            self.block_index_by_id.insert(remaining.id, position);
+            for (local_index, local) in remaining.locals.iter().enumerate() {
+                self.local_index_by_id
+                    .insert(local.id, (position, local_index));
+            }
         }
         Ok(true)
     }

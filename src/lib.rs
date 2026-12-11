@@ -5,6 +5,10 @@
 
 pub(crate) mod timing;
 
+/// The pinned ObVer version of the Moth distribution, independent of Cargo's crate version.
+/// Source builds report this same release target, whether or not it has been published.
+pub const RELEASE_VERSION: &str = include_str!("../VERSION").trim_ascii_end();
+
 /// Features the running binary was built with, in declaration order.
 ///
 /// WHAT: the enabled Cargo features of this compiled `moth` library, as names.

@@ -1,4 +1,4 @@
-@docs_styles navbar, section, theme_head, sidebar, init_docs_sidebar
+@docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
 
 [$in title:["Documentation"]]
 [$in description:["Moth language, project and compiler documentation."]]
@@ -6,15 +6,15 @@
 
 [navbar]
 [sidebar]
-init_docs_sidebar()!
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Documentation
 
-    Welcome to Moth. Start with the project tool, learn the core language in order and drop into the focused pages when you need a precise rule.
+    Start with @./language-overview (Language basics) for a short program
+    or use the @./cheatsheet (cheatsheet) to look up a form.
 
-    The @./progress (compiler progress matrix) tracks current language, compiler and backend coverage.
-    The @./progress/packages-and-builders (packages and builders progress matrix) tracks first-party
-    packages and project-builder capabilities.
+    For tool support, see @./progress (Language and compiler progress)
+    and @./progress/packages-and-builders (Packages and builders).
 
     ## Start here
 
@@ -26,16 +26,16 @@ init_docs_sidebar()!
     6. @./functions (Functions)
     7. @./branching (Branching)
     8. @./loops (Loops)
-    9. @./structs (Structs)
-    10. @./choices (Choices)
-    11. @./errors (Errors, options and assertions)
-    12. @./collections (Collections and maps)
-    13. @./templates (Templates)
+    9. @./custom-types (Custom Types)
+    10. @./errors (Errors, options and assertions)
+    11. @./collections (Collections and maps)
+    12. @./templates (Templates)
+    13. @./template-directives (Template directives)
     14. @./constants (Constants and compile-time behaviour)
     15. @./aliases (Aliases)
     16. @./generics (Generics)
     17. @./traits (Traits)
-    18. @./wiring (Wiring)
+    18. @./closures (Closures)
     19. @./memory (Memory and lifetimes)
 
     ## Projects and content
@@ -56,7 +56,7 @@ init_docs_sidebar()!
 
     ## Quick reference
 
-    - @./cheatsheet (Language cheatsheet): the whole language surface on one page
+    - @./cheatsheet (Language cheatsheet): examples and reserved names
 
     ## Compiler internals
 
@@ -67,8 +67,8 @@ init_docs_sidebar()!
     - @../developer-docs/memory-management (Memory management)
     - @../developer-docs/style-guide (Development standards)
 
-    ## Future design drafts
+    ## Tasks and native runtime
 
-    - @./async (Async)
+    - @./async (Channels and tasks)
     - @./lappet (Lappet native runtime and package infrastructure)
 ]

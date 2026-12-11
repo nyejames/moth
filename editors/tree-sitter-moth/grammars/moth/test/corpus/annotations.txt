@@ -1,0 +1,427 @@
+==================
+Annotations: stacked directives attach to one target
+==================
+$export @forms/validation $doc [$md: outer [: child]] $todo ("Later") -- trailing
+ -- note between
+$fast_math $safe_math
+$infallible
+parse_text |source String| -> String {
+    $doc[: Local]
+    label String = source
+    $todo [: Before returning]
+    return label
+}
+---
+
+(source_file
+  (annotated_declaration
+    (export_directive operand: (export_route))
+    (documentation
+      operand: (construction
+        head: (construction_head formatter: (formatter_directive))
+        body: (template_body (template_text)
+          (construction body: (template_body (template_text))))))
+    (todo_directive operand: (grouped_expression value: (string)))
+    (comment)
+    (comment)
+    (fast_math_directive)
+    (safe_math_directive)
+    (infallible_directive)
+    target: (function_definition
+      signature: (function_signature
+        name: (identifier)
+        parameters: (parameters
+          (parameter name: (identifier) type: (type_name (builtin_type))))
+        returns: (return_contract success: (type_name (builtin_type))))
+      body: (statement_block
+        (annotated_statement
+          (documentation operand: (construction body: (template_body (template_text))))
+          target: (binding name: (identifier) type: (type_annotation (type_name (builtin_type)))
+            value: (identifier)))
+        (annotated_statement
+          (todo_directive operand: (construction body: (template_body (template_text))))
+          target: (return_statement value: (identifier)))))))
+
+==================
+Annotations: a balanced value may continue inside its delimiters
+==================
+$todo ("first" +
+  "second")
+work = true
+---
+
+(source_file
+  (annotated_declaration
+    (todo_directive
+      operand: (grouped_expression value: (binary_expression
+        left: (string) operator: (symbolic_operator) right: (string))))
+    target: (binding name: (identifier) value: (boolean))))
+
+==================
+Annotations: typed configuration binding with or without a default
+==================
+$doc "Required" $config $todo [: Later]
+label #String?
+
+$config
+count #I32 = 3
+---
+
+(source_file
+  (annotated_declaration
+    (documentation operand: (string))
+    (configuration_directive)
+    (todo_directive operand: (construction body: (template_body (template_text))))
+    target: (binding name: (identifier)
+      type: (type_annotation (optional_type type: (type_name (builtin_type))))))
+  (annotated_declaration
+    (configuration_directive)
+    target: (binding name: (identifier)
+      type: (type_annotation (type_name (builtin_type))) value: (number))))
+
+==================
+Annotations: known configuration marker is not an unknown local directive
+==================
+$config
+inferred #= 2
+healthy = true
+run || {
+    $config
+    local_value #I32 = 2
+    $configurable
+    next = true
+    $confi
+    also = true
+    $configλ
+    last = true
+}
+---
+
+(source_file
+  (annotated_declaration (invalid_source_annotations (configuration_directive)))
+  (binding name: (identifier) value: (number))
+  (binding name: (identifier) value: (boolean))
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (annotated_statement (invalid_source_annotations (configuration_directive)))
+      (binding name: (identifier)
+        type: (type_annotation (type_name (builtin_type))) value: (number))
+      (annotated_statement
+        (unknown_source_directive)
+        target: (binding name: (identifier) value: (boolean)))
+      (annotated_statement
+        (unknown_source_directive)
+        target: (binding name: (identifier) value: (boolean)))
+      (annotated_statement
+        (unknown_source_directive)
+        target: (binding name: (identifier) value: (boolean))))))
+
+==================
+Annotations: ordinary constants cannot omit the initializer
+==================
+unmarked #I32
+---
+
+(source_file
+  (ERROR (identifier) (type_annotation (type_name (builtin_type)))))
+
+==================
+Annotations: missing, attached and extra operands recover locally
+==================
+$doc
+healthy = true
+$todo("Description")
+after_attached = true
+$doc "First" "Extra"
+after_extra = true
+$config 10
+after_config = true
+---
+
+(source_file
+  (annotated_declaration (invalid_source_annotations (documentation)))
+  (binding name: (identifier) value: (boolean))
+  (ERROR (grouped_expression value: (string)))
+  (binding name: (identifier) value: (boolean))
+  (annotated_declaration
+    (documentation (ERROR (string)) operand: (string))
+    target: (binding name: (identifier) value: (boolean)))
+  (ERROR (configuration_directive) (number))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Annotations: reject same-line targets and stop at blank lines, scope and EOF
+==================
+$safe_math same_line = true
+healthy = true
+$fast_math$safe_math
+adjacent = true
+$safe_math, $infallible
+comma = true
+$doc "No target"
+
+after_blank = true
+run || {
+    $todo "No scope crossing"
+}
+after_scope = true
+$fast_math
+---
+
+(source_file
+  (ERROR (safe_math_directive))
+  (binding name: (identifier) value: (boolean))
+  (binding name: (identifier) value: (boolean))
+  (ERROR (fast_math_directive))
+  (annotated_declaration (safe_math_directive)
+    target: (binding name: (identifier) value: (boolean)))
+  (ERROR (safe_math_directive))
+  (annotated_declaration (infallible_directive)
+    target: (binding name: (identifier) value: (boolean)))
+  (annotated_declaration (invalid_source_annotations (documentation operand: (string))))
+  (binding name: (identifier) value: (boolean))
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (annotated_statement (invalid_source_annotations (todo_directive operand: (string))))))
+  (binding name: (identifier) value: (boolean))
+  (annotated_declaration (invalid_source_annotations (fast_math_directive))))
+
+==================
+Annotations: comment-only lines attach but a blank line breaks the run
+==================
+$fast_math
+  -- note
+$todo "Check"
+work = 1
+$doc "No target"
+  -- before blank
+ 
+  -- after blank
+healthy = true
+---
+
+(source_file
+  (annotated_declaration
+    (fast_math_directive)
+    (comment)
+    (todo_directive operand: (string))
+    target: (binding name: (identifier) value: (number)))
+  (annotated_declaration (invalid_source_annotations (documentation operand: (string))))
+  (comment)
+  (comment)
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Annotations: a blank before a comment cannot grant the config exemption
+==================
+$config
+
+-- note
+required #String
+---
+
+(source_file
+  (annotated_declaration (invalid_source_annotations (configuration_directive)))
+  (comment)
+  (ERROR (identifier) (type_annotation (type_name (builtin_type)))))
+
+==================
+Annotations: config cannot skip an intervening ordinary binding
+==================
+$config
+normal = 1
+required #String
+---
+
+(source_file
+  (annotated_declaration (invalid_source_annotations (configuration_directive)))
+  (binding name: (identifier) value: (number))
+  (ERROR (identifier) (type_annotation (type_name (builtin_type)))))
+
+==================
+Annotations: malformed config targets cannot exempt a later initializer
+==================
+$config
+normal #_
+required #String
+$config
+bad🦋name #I32?
+next_required #String
+$config
+créée #String?
+---
+
+(source_file
+  (annotated_declaration (invalid_source_annotations (configuration_directive)))
+  (ERROR (identifier))
+  (ERROR (identifier) (type_annotation (type_name (builtin_type))))
+  (annotated_declaration
+    (configuration_directive)
+    (invalid_source_annotations
+      (invalid_configuration_name)
+      type: (type_annotation (optional_type type: (type_name (builtin_type))))))
+  (ERROR (identifier) (type_annotation (type_name (builtin_type))))
+  (annotated_declaration
+    (configuration_directive)
+    target: (binding name: (identifier)
+      type: (type_annotation (optional_type type: (type_name (builtin_type)))))))
+
+==================
+Annotations: unfinished symbolic operands retain the directive at EOF
+==================
+$todo 1 +
+---
+
+(source_file
+  (annotated_declaration
+    (invalid_source_annotations (todo_directive operand: (number) (symbolic_operator)))))
+
+==================
+Annotations: an unfinished operand cannot bridge a blank line
+==================
+$config $todo "one" + not not
+
+"two"
+after = true
+required #String
+---
+
+(source_file
+  (annotated_declaration
+    (configuration_directive)
+    (invalid_source_annotations (todo_directive operand: (string) (symbolic_operator))))
+  (ERROR (string))
+  (binding name: (identifier) value: (boolean))
+  (ERROR (identifier) (type_annotation (type_name (builtin_type)))))
+
+==================
+Annotations: dangling annotations do not consume else or case boundaries
+==================
+run || {
+  if ready {
+    $todo true and not not
+  else
+    work()
+  }
+  if ready is {
+    case A: break
+    $todo true and not not
+    case B: break
+  }
+  $todo "legitimate"
+  casework()
+  $todo "legitimate"
+  elsewhere()
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (if_statement
+        header: (if_header condition: (identifier))
+        body: (statement_block
+          (annotated_statement (invalid_source_annotations (todo_directive operand: (boolean))))
+          alternative: (else_clause (call callee: (identifier) arguments: (arguments)))))
+      (match_expression
+        subject: (identifier)
+        arm: (match_arm
+          pattern: (variant_pattern variant: (identifier))
+          body: (match_arm_body
+            (break_statement)
+            (annotated_statement (invalid_source_annotations (todo_directive operand: (boolean))))))
+        arm: (match_arm
+          pattern: (variant_pattern variant: (identifier))
+          body: (match_arm_body (break_statement))))
+      (annotated_statement (todo_directive operand: (string))
+        target: (call callee: (identifier) arguments: (arguments)))
+      (annotated_statement (todo_directive operand: (string))
+        target: (call callee: (identifier) arguments: (arguments))))))
+
+==================
+Annotations: unfinished member, variant and provider prefixes do not consume the next call
+==================
+$todo ~item.
+notify()
+$todo ~
+notify()
+$todo one::
+notify()
+$todo @thing/
+notify()
+$todo @thing\
+notify()
+$todo one::Ready
+notify()
+$todo ~item.notify()
+notify()
+$todo @thing notify()
+notify()
+target = 1
+---
+
+(source_file
+  (annotated_declaration
+    (invalid_source_annotations
+      (todo_directive receiver: (exclusive_access operand: (identifier)))))
+  (call callee: (identifier) arguments: (arguments))
+  (annotated_declaration (invalid_source_annotations (todo_directive)))
+  (call callee: (identifier) arguments: (arguments))
+  (annotated_declaration (invalid_source_annotations (todo_directive type: (identifier))))
+  (call callee: (identifier) arguments: (arguments))
+  (annotated_declaration (invalid_source_annotations (todo_directive)))
+  (call callee: (identifier) arguments: (arguments))
+  (annotated_declaration (invalid_source_annotations (todo_directive)))
+  (call callee: (identifier) arguments: (arguments))
+  (annotated_declaration
+    (todo_directive operand: (choice_expression type: (identifier) variant: (identifier)))
+    target: (call callee: (identifier) arguments: (arguments)))
+  (annotated_declaration
+    (todo_directive operand: (call
+      callee: (member receiver: (exclusive_access operand: (identifier)) name: (identifier))
+      arguments: (arguments)))
+    target: (call callee: (identifier) arguments: (arguments)))
+  (annotated_declaration
+    (todo_directive operand: (call callee: (qualified_reference provider: (provider_path) name: (identifier))
+      arguments: (arguments)))
+    target: (call callee: (identifier) arguments: (arguments)))
+  (binding name: (identifier) value: (number)))
+
+==================
+Annotations: export routes are one bare extensionless suffix or absent
+==================
+$export @
+empty = true
+$export @/
+root = true
+$export @./child
+dot = true
+$export @../child
+parent = true
+$export @forms.moth
+extension = true
+$export @forms @second
+extra = true
+$export
+valid #= true
+---
+
+(source_file
+  (ERROR (UNEXPECTED '\n'))
+  (binding name: (identifier) value: (boolean))
+  (ERROR (UNEXPECTED '/'))
+  (binding name: (identifier) value: (boolean))
+  (ERROR (UNEXPECTED '/') (identifier))
+  (binding name: (identifier) value: (boolean))
+  (ERROR (UNEXPECTED '/') (identifier))
+  (binding name: (identifier) value: (boolean))
+  (ERROR (export_directive operand: (export_route)) (identifier))
+  (binding name: (identifier) value: (boolean))
+  (ERROR (export_directive operand: (export_route)) (export_route))
+  (binding name: (identifier) value: (boolean))
+  (annotated_declaration
+    (export_directive)
+    target: (binding name: (identifier) value: (boolean))))

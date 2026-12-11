@@ -5,15 +5,10 @@ Use `assert` for a condition that must already be true.
     assert(index < items.length(), "index must be in bounds")
 ]
 
-The message is optional. When you add one it is an ordinary `String?` value,
-including a local string, runtime template snapshot or infallible string-producing call.
-It is still fully checked and normalized when the condition is the literal
-`true`. The message is normalized through the ordinary AST template path before
-it is discarded after final AST type/TIR validation, so its temporary AST-local
-TIR is removed with the message and no TIR reference, runtime handoff, generated
-function or other runtime fact survives. Active messages are evaluated only on
-the failure edge. The Progress matrix owns current compiler and backend
-support: @../progress (Progress).
+The optional message has type `String?`. It can be a local string,
+a template or an infallible call that returns text. Moth checks the message
+even when the condition is always true. It evaluates the message only when
+the condition is false.
 
 Message construction must not escape through `!`, `?`, `return`, `break` or
 `continue`, or through escaping implicit or typed failure. Handle fallible work

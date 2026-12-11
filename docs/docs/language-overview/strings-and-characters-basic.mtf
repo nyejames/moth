@@ -1,52 +1,53 @@
-Use double quotes for normal text:
+Use `String` for text and `Char` for one character. A string is a
+collection of characters. These two values are equal.
 
 [codeblock, $code "moth":
-    greeting = "Hello"
+    greeting String = "Hi"
+    letters [Char] = ['H', 'i']
+    same = greeting is letters    -- true
 ]
 
-Expression-position backtick strings aren't implemented. Use an ordinary string
-with escapes when the text contains backslashes:
+`String` is a built-in alias for `["[Char]"]`. Both names mean the same
+type. Use double quotes for a string and single quotes for a character.
+
+Write each literal backslash as a pair of backslashes inside double quotes.
 
 [codeblock, $code "moth":
     windows_path = "C:\\docs\\site"
 ]
 
-Use single quotes for one Unicode scalar value:
+Each `Char` holds one Unicode scalar value. Some symbols you see on
+screen use more than one scalar, so they need a string.
 
-[codeblock, $code "moth":
-    seedling = '🦋'
-]
-
-`Char` follows scalar values rather than UTF-16 code units. A user-perceived
-character made from more than one scalar value needs a `String`.
-
-Use a template when text needs values or a larger structure:
+Insert an expression in a template body to include its value in the text.
 
 [codeblock, $code "moth":
     name = "Priya"
-
-    greeting = [:
-        Hello, [name]
-    ]
+    welcome = [:Hello, [name]!]   -- "Hello, Priya!"
 ]
 
 ### Joining strings
 
-Use templates to join strings together. Put the parts inside square brackets:
+Each item in a collection adds one element. To join two strings, spread
+each one with `..` so it contributes its characters.
 
 [codeblock, $code "moth":
     first = "Hello, "
     second = "world"
-    message = [first, second]
+    parts [String] = [first, second]     -- two strings
+    message String = [..first, ..second] -- "Hello, world"
+    greeting = [:[first][second]!]       -- "Hello, world!"
 ]
 
-Don't use `+` to join strings. `+` is for numbers only. Use templates to
-concatenate strings.
+In a text body, insert each string directly. The body already collects
+its characters. The `+` operator only adds numbers.
 
-### Read-only strings
+### Editing text
 
-A quoted string like `"Hello"` is read-only content. You can reassign a
-mutable binding to point at a different string, but you can't change the
-string itself.
+Use a mutable binding to add characters or replace the whole string.
 
-Square brackets belong to templates. Collections use curly braces instead.
+[codeblock, $code "moth":
+    message ~= "Hello"
+    ~message.push('!')
+    ~message = "Goodbye"
+]

@@ -1375,7 +1375,7 @@ impl Completion<'_, '_> {
             }
         }
         let value = match deferred_value {
-            DeferredMultiBindValue::Call(call) => self.finish_deferred_call(call)?.into_value()?,
+            DeferredMultiBindValue::Call(call) => self.complete_deferred_expression(*call)?,
             DeferredMultiBindValue::Catch {
                 handler,
                 success_slot_count,
@@ -2747,7 +2747,7 @@ impl Completion<'_, '_> {
         )?;
         if evaluation == CallableEvaluation::Const {
             validate_const_call_arguments(
-                &args,
+                args.iter().map(|argument| argument.value),
                 &function_path,
                 call_span,
                 self.context,

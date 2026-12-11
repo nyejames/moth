@@ -58,7 +58,7 @@ impl<'a> HirBuilder<'a> {
             call,
             &call_span,
         )?;
-        self.flush_pending_call_prelude(&mut lowered.prelude)?;
+        self.flush_expression_prelude(&mut lowered.prelude)?;
 
         let args = self
             .module

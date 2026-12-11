@@ -22,6 +22,7 @@ Before activation, require:
 - One final compiler-owned `$export` directive syntax for ordinary module and support-package surfaces, including validated re-exports and exported type/effect/lifetime contracts.
 - Stable module root, support-package, canonical identity, collision and private/public binding rules.
 - Stable compiler module service, canonical/test tooling source lanes, callable validation roots and backend-neutral link facts.
+- The coordinated braced callable grammar, external control headers, plain `{ ... }` scopes and hard category naming. Test entry selection consumes ordinary retained signatures without adding a test-specific parser.
 - A supported execution host and target contract for the first `moth test` slice. Other builders/targets may report unsupported capability rather than silently changing the code under test.
 - The current `assert` intrinsic and recoverable `Error!` contracts, retained source spans and structured runtime assertion identity.
 - Separation from the compiler repository's existing plural `moth tests` integration-fixture command. That internal harness is not the new user-authored test runner.
@@ -59,6 +60,19 @@ Every recognised `tests/` is one test semantic/visibility unit, including when i
 Test files must be selected only by test-specific tooling. Their ordinary declarations, helper types, constants, imports and generated functions are test-only, including without a `$test` annotation. No top-level executable work, implicit `start`, pages or runtime fragments in a test root. Neither helper discovery nor compilation runs a test.
 
 Test functions are explicitly annotated with `$test`; helper functions without the modifier run only when called. Do not require runnable test functions to be `$export`ed. `$test` is a declaration modifier on eligible functions only and is illegal in production files or unsupported declaration contexts.
+
+The planned annotation uses the ordinary named-function form:
+
+```moth
+$test
+checks_truth {:
+    assert(true)
+}
+```
+
+This illustrates attachment and body syntax. The exact permitted test-entry
+result and parameter contracts remain the design gate below. Helpers and
+callbacks retain ordinary callable, return and scope rules.
 
 The previously queued idea of `$test` as a purpose directive selecting normal-root top-level runtime work is superseded. Test entry activation belongs to selected annotated functions, not an implicit normal-root lifecycle.
 
@@ -106,7 +120,7 @@ Any test source importing another test source or support root must remain within
 
 Stage 0 recognises reserved test roots, records their canonical ownership and builds test-only source/provider selections when test tooling requests them. Ordinary `build` and `dev` ignore test-only executable declarations and dependencies. `check` and editor tooling may validate test sources in a separately classified test context, but cannot publish their facts into ordinary production artefacts.
 
-The builder selects the test environment and permitted host capabilities. The compiler retains sole ownership of directive placement, test declaration signatures, binding, typing, HIR, borrowing, lifetime legality, source locations and test entry metadata. The build system selects test roots, dependency order, test entries, physical targets and execution/reporting. The runner must not reconstruct the test inventory from generated JavaScript/Wasm or parse source itself.
+The builder selects the test environment and permitted host capabilities. The compiler retains sole ownership of directive placement, test declaration signatures, binding, typing, HIR, borrowing, lifetime legality, source locations and test entry metadata. Discovery consumes the ordinary retained braced signature and declaration identity. It does not scan braces or infer entries from plain scopes or contextual closures. The build system selects test roots, dependency order, test entries, physical targets and execution/reporting. The runner must not reconstruct the test inventory from generated JavaScript/Wasm or parse source itself.
 
 Compile reusable code and interfaces once per applicable compilation boundary, then select annotated functions as callable test roots. Preserve compiler-generated stable test identity from project/module/source/function facts rather than runtime discovery order. Where targeted test views require additional compilation, share canonical production artefacts instead of mutating or recompiling their published state.
 

@@ -1,39 +1,62 @@
-Patterns can match exact values, ranges, choice variants or option shapes.
+Patterns can match exact values, ranges, Custom Type variants or option shapes.
 
 [codeblock, $code "moth":
-    if status is:
-        Ready => io.line("ready")
-        Waiting => io.line("waiting")
-    ;
+    if status {
+        case Ready:
+            io.line("ready")
+        case Waiting:
+            io.line("waiting")
+    }
 ]
 
-A choice match does not need `else =>` when every variant is covered.
+A variant match can omit `else:` when unguarded arms cover every variant.
+A guarded arm covers only the values for which its guard succeeds. Later
+unguarded arms can still complete coverage.
 
 Payload variants expose their fields through captures:
 
 [codeblock, $code "moth":
-    if response is:
-        Success => io.line("done")
-        Err(message) => io.line(message)
-    ;
+    if response {
+        case Success:
+            io.line("done")
+        case Err |message|:
+            io.line(message)
+    }
 ]
 
-The capture name must match the field name.
+The capture names a declared common or payload field. Choose only the fields
+you need, in any order. A bare variant pattern tests its tag without capturing
+fields.
 
 Use `as` when the local name should be different:
 
 [codeblock, $code "moth":
-    Err(message as error_text) => io.line(error_text)
+    case Err |message as error_text|:
+        io.line(error_text)
 ]
+
+An unqualified field pattern reads common fields without selecting a variant:
+
+[codeblock, $code "moth":
+    if position is |x, y| {
+        io.line([: [x], [y]])
+    }
+]
+
+Captures use shared access by default. `|~field|` requests a writable alias to
+an existing mutable field. Captures stay read-only while a guard runs. The
+requested mutable access becomes available in the selected body.
 
 Options have two complete shapes: absent and present.
 
 [codeblock, $code "moth":
-    if maybe_name is:
-        none => io.line("missing")
-        |name| => io.line(name)
-    ;
+    if maybe_name {
+        case none:
+            io.line("missing")
+        case |name|:
+            io.line(name)
+    }
 ]
 
-Most other value matches need `else =>` because the compiler cannot list every
-possible `I32`, `String` or other scalar value.
+Use `else:` for a match on a number or string. A list of literals cannot
+prove coverage for these types.

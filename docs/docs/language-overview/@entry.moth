@@ -11,28 +11,94 @@
 
 @docs_styles navbar,
     section,
+    codeblock,
     language_theme_head,
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
 [$in title:["Language basics"]]
-[$in description:["Blocks, comments, naming, core values, strings and MON syntax in Moth."]]
+[$in description:["Blocks, comments, naming, core values, strings and constructor syntax in Moth."]]
 [$in head:[language_theme_head]]
 
 [navbar]
 [sidebar]
-init_docs_sidebar()!
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Language basics
 
-    Moth uses a compact set of syntax rules across the whole language. Colons
-    open blocks, semicolons close them and square brackets build strings rather
-    than index collections.
+    Moth aims to make code easy to reason about locally. You can often answer a question by reading a declaration and the expression that uses it. Start with a window size. What does it store, and what does the caller need to supply?
 
-    These choices keep declarations, supplied values and blocks visually distinct.
-    Start here before moving to bindings, control flow and user-defined types.
+    ## Declare fields and supply arguments
+
+    [codeblock, $code "moth":
+        Size = ( width I32, height I32 = 720 )
+
+        screen = Size(1280)
+        wide = Size(height = 900, width = 1440)
+    ]
+
+    `Size` declares a Custom Type. Parentheses after `=` enclose its field declarations. At a use site, parentheses after `Size` supply constructor arguments. In the first call, `1280` fills the first field and the declared default supplies the height. The second call names both fields, so you can read which dimension each number sets without counting positions.
+
+    The outer `=` binds a name to the completed value. Inside `Size(...)`, the label in a named argument identifies a field. For example, `height = 900` supplies a value to the constructor without creating a variable called `height` in the caller.
+
+    ## Pass a value to a function
+
+    [codeblock, $code "moth":
+        describe {
+            size Size -> String
+        :
+            return [:[size.width] x [size.height]]
+        }
+
+        caption = describe(screen)
+    ]
+
+    The braced head after a function name declares its parameters and return type. Here `size` names the argument inside `describe`. The fields `width` and `height` belong to the value itself. The colon starts the body. The template inserts the two dimensions into text, so `caption` holds `"1280 x 720"`.
+
+    ## Keep the parts or join them
+
+    [codeblock, $code "moth":
+        first = "Moth"
+        second = " Guide"
+        parts = [first, second]
+        title = [..first, ..second]
+        sizes [String = Size] = ["screen" = screen]
+    ]
+
+    `String` is a built-in alias for `["[Char]"]`, a collection of
+    characters. Each ordinary head item adds one element, so `parts` is
+    a `["[String]"]` containing two strings. Spread each string with `..`
+    to add its characters. That gives `title` the type `String` and the
+    value `"Moth Guide"`. The keyed entry in `sizes` maps one string to a
+    `Size`.
+
+    ## Follow a name through a block
+
+    [codeblock, $code "moth":
+        State = (: Waiting, Ready = ( size Size ) )
+
+        label {
+            state State -> String
+        :
+            return if state {
+                case Waiting:
+                    then "waiting"
+                case Ready |size|:
+                    then describe(size)
+            }
+        }
+
+        message = label(State::Ready(screen))
+    ]
+
+    `State` declares two variants after a mandatory colon. Only `Ready` has a payload field. At the call site, `::` selects that variant and parentheses supply its field. In a pattern, `Ready |size|` selects the stored field by name for that arm.
+
+    The match subject precedes the braces. Both arms belong to the same match block, but only the `Ready` arm can use its capture. `then` supplies the chosen arm's result and `return` sends it back to the caller. Braces also enclose callable signatures and trait requirements, so their role follows the surrounding construct.
+
+    Pipes give a local name to a value supplied by a loop, pattern or `catch`. A closure uses the same braced head and body as a function. In `{item: return item.title}` the callback signature supplies the type of `item`. See the @../cheatsheet (cheatsheet) for more examples.
 ]
 
 [section:
@@ -78,7 +144,7 @@ init_docs_sidebar()!
 [section:
     [doc_level:
         [$in key:mon-syntax]
-        [$in title:MON syntax]
+        [$in title:Constructor syntax and MON]
         [$in advanced:[mon_syntax]]
 
         [mon_syntax_basic]

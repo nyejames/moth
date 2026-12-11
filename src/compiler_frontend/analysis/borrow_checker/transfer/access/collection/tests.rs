@@ -76,6 +76,7 @@ fn check_typed_lookup(copied: bool) {
         choices: &module.choices,
         expressions: &module.expressions,
         call_operands: None,
+        retention_ports: None,
         scoped_operand_holders: None,
         type_environment: &types,
         typed_call_cache: Default::default(),

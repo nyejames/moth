@@ -52,7 +52,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
@@ -93,10 +93,6 @@ fn alias_origin(name: &str) -> OriginTypeId {
     )
 }
 
-fn empty_variant_box() -> Box<[ChoiceVariantDefinition]> {
-    Box::new([])
-}
-
 fn register_choice(
     env: &mut TypeEnvironment,
     string_table: &mut StringTable,
@@ -106,10 +102,16 @@ fn register_choice(
     let path = path_fork
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    env.register_nominal_choice(ChoiceTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
-        variants: empty_variant_box(),
+        fields: Box::new([]),
+        variants: Box::new([CustomVariantDefinition {
+            name: string_table.intern("Ready"),
+            tag: 0,
+            payload: Box::new([]),
+            span: None,
+        }]),
         generic_parameters: None,
     })
 }
@@ -497,7 +499,7 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
 }
 
 #[test]
-fn builder_attaches_receiver_methods_to_struct_record() {
+fn builder_attaches_const_receiver_without_a_runtime_origin() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut env = TypeEnvironment::new();
@@ -514,14 +516,25 @@ fn builder_attaches_receiver_methods_to_struct_record() {
     let receiver_path = path("Counter", &mut string_table, &mut path_fork);
     let method_fn_path = path("render", &mut string_table, &mut path_fork);
     let signature = FunctionSignature {
-        parameters: vec![],
-        return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),
+        parameters: vec![FunctionParameter {
+            id: path("this", &mut string_table, &mut path_fork),
+            type_id: struct_type_id,
+            value_mode: ValueMode::ImmutableOwned,
+            default: None,
+            binding_span: None,
+        }],
+        return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
+            [struct_type_id],
+            None,
+        )),
     };
-    let entry = receiver_entry(
+    let mut entry = receiver_entry(
         method_fn_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         signature,
     );
+
+    entry.evaluation = CallableEvaluation::Const;
 
     let root = struct_root(
         "Counter",
@@ -532,7 +545,7 @@ fn builder_attaches_receiver_methods_to_struct_record() {
     );
     let root_table = ResolvedPublicTypeRootTable {
         roots: vec![root],
-        receiver_methods: vec![entry.clone()],
+        receiver_methods: vec![entry],
         trait_source_facts: FxHashMap::default(),
     };
 
@@ -558,9 +571,6 @@ fn builder_attaches_receiver_methods_to_struct_record() {
     let export_seed =
         DirectExportSeed::new(module_origin(), vec![binding], nominal_origins.clone());
 
-    let mut catalog = ReceiverMethodCatalog::default();
-    catalog.by_function_path.insert(method_fn_path, entry);
-
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
         trait_roots: vec![],
@@ -569,7 +579,7 @@ fn builder_attaches_receiver_methods_to_struct_record() {
     };
 
     let registry = ExternalPackageRegistry::new();
-    let draft = PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {
+    let built = PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {
         path_fork: &path_fork,
         export_seed,
         public_interface_projection_input: projection_input,
@@ -583,8 +593,9 @@ fn builder_attaches_receiver_methods_to_struct_record() {
         module_resources: None,
     })
     .build()
-    .expect("draft with receiver method builds")
-    .draft;
+    .expect("draft with receiver method builds");
+    assert!(built.function_origin_seeds.is_empty());
+    let draft = built.draft;
 
     assert_eq!(draft.declarations.len(), 1);
     let record = &draft.declarations[0];
@@ -595,6 +606,10 @@ fn builder_attaches_receiver_methods_to_struct_record() {
     if let PublicDeclarationSemantics::Struct(semantics) = &record.semantics {
         assert_eq!(semantics.receiver_methods.len(), 1);
         assert_eq!(semantics.receiver_methods[0].method_origin, method_origin);
+        assert_eq!(
+            semantics.receiver_methods[0].evaluation,
+            CallableEvaluation::Const
+        );
     }
 }
 
@@ -623,7 +638,7 @@ fn projects_never_function_and_receiver_method_contracts() {
     let method_fn_path = path("halt", &mut string_table, &mut path_fork);
     let entry = receiver_entry(
         method_fn_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         never_signature(),
     );
     let struct_root = struct_root(
@@ -797,7 +812,6 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
         value_mode: ValueMode::MutableReference,
         default: None,
         binding_span: None,
-        contract: crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
     };
     let method_signature = FunctionSignature {
         parameters: vec![receiver],
@@ -805,7 +819,7 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
     };
     let mut entry = receiver_entry(
         method_fn_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         method_signature.clone(),
     );
     entry.receiver_mutable = true;
@@ -1109,19 +1123,21 @@ fn free_function_retains_folded_parameter_defaults_in_authored_order() {
         field_declaration_no_default("subject", string_id, &mut string_table, &mut path_fork),
     ];
 
-    let signature = FunctionSignature { parameters: parameters
-        .into_iter()
-        .map(|declaration| {
-            crate::compiler_frontend::ast::statements::functions::FunctionParameter {
-                id: declaration.id,
-                type_id: declaration.type_id,
-                value_mode: declaration.value_mode,
-                default: declaration.value.default(),
-                binding_span: declaration.binding_span,
-                contract: crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
-            }
-        })
-        .collect(), return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),  };
+    let signature = FunctionSignature {
+        parameters: parameters
+            .into_iter()
+            .map(|declaration| {
+                crate::compiler_frontend::ast::statements::functions::FunctionParameter {
+                    id: declaration.id,
+                    type_id: declaration.type_id,
+                    value_mode: declaration.value_mode,
+                    default: declaration.value.default(),
+                    binding_span: declaration.binding_span,
+                }
+            })
+            .collect(),
+        return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),
+    };
 
     let root = function_root("render", signature, &mut string_table, &mut path_fork);
     let root_table = ResolvedPublicTypeRootTable {
@@ -1340,23 +1356,22 @@ fn choice_payload_fields_remain_default_free() {
     let mut env = TypeEnvironment::new();
     let int_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
 
-    let variant = ChoiceVariantDefinition {
+    let variant = CustomVariantDefinition {
         name: string_table.intern("Some"),
         tag: 0,
-        payload: ChoiceVariantPayloadDefinition::Record {
-            fields: Box::new([FieldDefinition {
-                name: path("value", &mut string_table, &mut path_fork),
-                type_id: int_id,
-                span: None,
-            }]),
-        },
+        payload: Box::new([FieldDefinition {
+            name: path("value", &mut string_table, &mut path_fork),
+            type_id: int_id,
+            span: None,
+        }]),
         span: None,
     };
 
     let choice_path = path("Option", &mut string_table, &mut path_fork);
-    env.register_nominal_choice(ChoiceTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: choice_path,
+        fields: Box::new([]),
         variants: Box::new([variant]),
         generic_parameters: None,
     });
@@ -1469,8 +1484,6 @@ fn receiver_method_retains_folded_parameter_defaults() {
                 value_mode: ValueMode::ImmutableOwned,
                 default: None,
                 binding_span: None,
-                contract:
-                    crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
             },
             FunctionParameter {
                 id: path("label", &mut string_table, &mut path_fork),
@@ -1478,8 +1491,6 @@ fn receiver_method_retains_folded_parameter_defaults() {
                 value_mode: ValueMode::ImmutableOwned,
                 default: Some(fallback_default),
                 binding_span: None,
-                contract:
-                    crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
             },
         ],
         return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),
@@ -1487,7 +1498,7 @@ fn receiver_method_retains_folded_parameter_defaults() {
 
     let entry = receiver_entry(
         method_fn_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         signature,
     );
 

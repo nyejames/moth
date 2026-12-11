@@ -1,38 +1,36 @@
-MON means Moth Object Notation. **MON syntax** names Moth's shared parenthesised
-argument and value-construction notation. **The MON format** is the separate
-serialised-data profile with its own supported values and serialisation rules.
-Using MON syntax does not make a value serialisable or turn a call into a data document.
+Moth uses constructor syntax for named Custom Types, their variants and anonymous custom values. Moth Object Notation (MON) shares the literal forms. A MON reader uses a schema to decode one serialised data document.
 
 This reference owns the shared notation and the distinction between grouping,
 supplied arguments and anonymous construction. Calls, constructors, directives
-and const or runtime records retain their own semantic contracts.
+and Custom Types retain their own semantic contracts.
 
 ### Declarations and supplied values
 
-Pipes enclose declared parameters and typed nominal fields. Parentheses supply
-values or group an expression.
+A Custom Type declaration encloses its members in parentheses after `=`.
+Callable signatures use braced heads. In value position, parentheses supply
+arguments, construct an anonymous custom value or group one expression.
+Pipes name contextual captures in patterns, loops and catch handlers.
 
 [codeblock, $code "moth":
-    Size = |
+    Size = (
         width I32,
         height I32,
-    |
+    )
 
     size = Size(width = 1280, height = 720)
 ]
 
 A nominal value uses its named constructor. Matching field names do not make
-an anonymous record a `Size`. MON syntax adds no implicit nominal construction,
+an anonymous custom value a `Size`. Constructor syntax adds no implicit nominal construction,
 structural typing, argument spreading or tuple values.
 
-Declaration lists remain flat. A legal default expression may contain nested
-value construction without introducing a nested type declaration. Defaults
-still need the type and compile-time evidence their receiving declaration requires.
+A field default may contain nested value construction. The field keeps its
+declared type, and the default must be a compile-time value.
 
-### Grouping and records
+### Grouping and anonymous custom values
 
 A single unnamed expression in parentheses is grouping. A named initializer
-selects anonymous record construction, including a record with one field.
+selects anonymous custom value construction, even with just one field.
 
 [codeblock, $code "moth":
     total #= (1 + 2)
@@ -43,9 +41,11 @@ selects anonymous record construction, including a record with one field.
 
 A comma separates entries. It does not create a tuple or infer a field name.
 `(value,)`, `(first, second)` and `(,)` are invalid value constructions.
-Expression-position `()` is an empty const record when the receiving context
-requires a compile-time value. Empty runtime records are outside the initial
-runtime surface. Neither case introduces a unit type.
+At runtime, every anonymous literal requires an established anonymous
+receiving type, including nonempty literals and nested children. Const literals
+can instead establish their own hidden nominal identity. These are ordinary
+Custom Type values, with no universal unit type. See
+@../custom-types/#anonymous-custom-types (Anonymous Custom Types).
 
 `(calculate(x = 1, y = 2))` groups a call. Names and commas inside that inner
 call do not classify the outer parentheses. Grouping preserves ordinary
@@ -55,9 +55,11 @@ precedence, place access, postfix operations and immediate cast-target rules.
 
 Every anonymous entry has a unique identifier and an explicit
 `label = expression` entry. It requires at least one horizontal whitespace
-character before `=` and whitespace immediately after it. Its type is inferred
-from the expression. Entries have no type annotation, declaration qualifier,
-default, omitted value or field-level mutable declaration. There are no
+character before `=` and whitespace immediately after it. A known anonymous
+receiving type supplies the field type. Only a const context may infer a new
+anonymous type from the supplied fields. An unreceived runtime literal is
+rejected even when every field could fold. Entries have no type annotation,
+declaration qualifier, default, omitted value or field-level mutable declaration. There are no
 positional anonymous fields or implicit name shorthands.
 
 Use commas between entries. One trailing comma is allowed. Blank lines and
@@ -70,7 +72,7 @@ named-entry boundary applies to MON, including implicit and explicit roots,
 nested records and qualified payloads. Newlines do not replace commas or join
 an incomplete label to a later assignment.
 
-Map entry `=` also requires whitespace on both sides. MON's `{=}` empty-map
+Map entry `=` also requires whitespace on both sides. MON's `["[=]"]` empty-map
 spelling is the exception because it is not a non-empty map entry.
 
 A field label does not bind a local name. Every initializer resolves names in
@@ -84,24 +86,25 @@ the surrounding scope. Earlier fields are not bare names visible to later fields
     )
 ]
 
-The two `title` labels belong to different records and do not conflict. Duplicate
-labels within the same record are invalid.
+The two `title` labels belong to different anonymous values and do not conflict.
+Duplicate labels within the same value are invalid.
 
 Each initializer supplies one value. Multiple return slots cannot become a tuple
-field or expand into several entries. A field label supplies no expected type
-for an otherwise untyped `none`, empty container or `cast`. Use an earlier typed
-value when its type cannot be inferred. The existing expression rules decide
-which empty literals can infer their own type.
+field or expand into several entries. When a const literal has no known
+anonymous receiver, a field label supplies no expected type for an otherwise
+untyped `none`, empty collection or `cast`. Use an earlier typed value when its
+type cannot be inferred. With a known receiver, its declared field type supplies the
+ordinary receiving context and permits its own defaults.
 
 ### Recursive construction
 
 Anonymous values nest directly. Named nominal children still use their constructors.
 
 [codeblock, $code "moth":
-    Size = |
+    Size = (
         width I32,
         height I32,
-    |
+    )
 
     settings #= (
         window = (
@@ -114,34 +117,31 @@ Anonymous values nest directly. Named nominal children still use their construct
 ]
 
 `#=` requires the complete value to fold, including every nested field. It does
-not grant new compile-time execution capabilities. A runtime receiving context
-selects the separate runtime-record contract even when all fields look constant.
+not grant new compile-time execution capabilities. Compile-time and runtime evaluation share the same Custom Type contract. A fresh literal under a known hidden receiver constructs that identity. Independently declared or existing equal-shaped values do not convert.
 
-@../constants/#const-records (Const records) owns folded fields and runtime-use
-restrictions. @../structs/#anonymous-records (Runtime anonymous records) owns
-hidden nominal identity, local composition and escape restrictions.
+@../constants/#constant-custom-values (Constant Custom Type values) owns evaluation, materialisation and exported constants. @../custom-types/#anonymous-custom-types (Anonymous custom types) owns hidden identity, contextual construction and interface boundaries.
 
 ### Context determines argument policy
 
-Calls, constructors and directives share MON list syntax without sharing every
-permitted argument or value category.
+Calls and constructors share argument-list notation while keeping their own
+permitted argument and value categories.
 
 - User calls and named constructors keep positional-then-named signature routing.
 - Host calls and builtin members keep their positional-only contracts.
-- Anonymous records require named entries and establish their own fields.
-- Directive arguments require compile-time values and their registered categories.
+- Anonymous custom values require named entries. A known hidden receiver supplies fields and defaults. Only a const literal site may establish its own type without that receiver. Runtime literals require one regardless of whether their values could fold.
 
-A known signature supplies parameter names, types and defaults. An anonymous
-record has no callee signature or omitted default slots. Shared syntax changes
+A known signature supplies parameter names, types and defaults. An anonymous literal under a known hidden receiver uses that declaration's fields and defaults. An unconstrained literal has no callee signature or omitted default slots. Shared syntax changes
 neither evaluation order nor the ordinary access, coercion and error rules.
 
 `consume(x = 1)` supplies the argument named `x`. `consume((x = 1))` supplies one
-record expression, whose legality still depends on record and parameter rules.
-There is no automatic record-to-argument expansion.
+anonymous custom value, whose legality still depends on the receiving parameter
+contract. Fields never expand into separate arguments.
 
-Ordinary `f()` is a zero-argument call. The accepted directive contract uses
-bare `$name` when no arguments are supplied and rejects `$name()`. Template
-labels, indices and helper wrappers retain their specialised meanings.
+Ordinary `f()` is a zero-argument call. Directives have their own operand forms,
+with compile-time values and registered categories where required. All
+parenthesised directive calls are rejected, including `$name()` and
+`$name(value)`. See @../directives/ (Directives). Template labels, indices and
+helper wrappers retain their specialised meanings.
 
 ### Shared construction parity
 
@@ -154,7 +154,7 @@ from `moth-lexical`. The real-source conformance suite at
 `src/compiler_tests/mon_syntax_parity/` checks each expected outcome before
 comparing typed values.
 
-Nominal constructor names and choice variant names take a payload only when
+Nominal constructor names and variant names take a payload only when
 `(` follows on the same logical line with only horizontal whitespace between.
 LF, CR or a line comment between the head and `(` means there is no payload;
 the following input fails through ordinary parsing. Source and MON share this
@@ -165,8 +165,12 @@ Common invalid forms must fail in both parsers for the expected reason.
 Intentional data/source differences include:
 - MON frames one root record, including implicit and empty roots. Source
   receivers also accept expression fragments.
-- A MON schema supplies field and nominal shape. Source infers anonymous
-  records and requires explicit nominal constructors.
+- A MON schema supplies field and nominal shape. Source const contexts may infer a new anonymous identity. Runtime source uses an established hidden receiver, while named types require explicit nominal constructors.
+- MON accepts empty records at every depth and validates them against its
+  receiving schema. Every source runtime anonymous literal requires an
+  established anonymous receiver, including empty and nested nodes.
+- MON shares lexical identifier validity and reserved names, while source
+  declarations additionally enforce their category's casing.
 - MON contains literal values only. Expressions, bindings, imports, mutable
   access and declarations remain source syntax.
 - MON preserves raw quoted text and uses its own bounded escapes. Source quoted
@@ -176,28 +180,14 @@ Intentional data/source differences include:
 
 This contract does not make an arbitrary MON document pasteable anywhere in
 Moth. Document framing, supplied schema information and legal source receiving
-contexts still matter. An anonymous source record does not implicitly construct
-a nominal struct just because a MON schema can receive that record as struct
-data.
+contexts still matter. An anonymous source value does not implicitly construct
+a named Custom Type just because a MON schema accepts corresponding record data.
 
 ### MON format boundary
 
-Moth MON source syntax allows ordinary expressions according to the receiving
-Moth context. MON serialised data is self-contained literal data only. A MON
+Constructor arguments and anonymous field entries in Moth source can contain expressions. MON serialised data is self-contained literal data only. A MON
 reader never evaluates Moth expressions, including foldable ones.
 
-@../mon/#mon-format (MON format) owns the serialised literal-data contract:
-one root record, literal-only values, strict numeric conversion, qualifiers,
-defaults and bounded first errors. This reference owns the shared notation and
-the distinction between grouping, supplied arguments and anonymous
-construction.
-
-The standalone `moth_mon` codec serves independent Rust callers. Compiler
-clients can use the same API and Rust types through the convenience re-export
-`moth::mon`. The engine or application supplies its own data schema.
-
-Full compile-time Moth authoring expressions and the self-contained serialised
-representation are distinct surfaces.
-
-Templates remain ordinary strings. MON syntax adds no automatic record printing,
-implicit live bindings, stored Wire capabilities or executable Route values.
+See @../mon/#mon-format (MON format) for literal data, numeric conversion,
+qualifiers and defaults. Formatting a value as text and serialising it
+as MON are separate operations.

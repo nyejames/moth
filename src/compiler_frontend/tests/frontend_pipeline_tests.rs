@@ -14,8 +14,10 @@
 //! to `public_interface/tests/`, `module_compilation/generated/tests/` and the build-system suites
 //! that run the real `HirFunctionOriginLookup`.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
-use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
+use crate::compiler_frontend::analysis::borrow_checker::{
+    BorrowCheckReport, summarize_call_allocations_with_projection,
+};
 use crate::compiler_frontend::ast::Ast;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::const_values::ConstValuePayload;
@@ -87,7 +89,9 @@ use crate::compiler_frontend::paths::file_references::ResolvedFileReferenceTable
 use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
-use crate::compiler_frontend::semantic_identity::ModuleRootRole;
+use crate::compiler_frontend::semantic_identity::{
+    ModuleRootRole, OriginTypeCategory, OriginTypeId,
+};
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, LocalSpan, SourceDatabase, SourceSpan,
 };
@@ -95,8 +99,10 @@ use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageR
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tests::hir_fixture_support::ImportedCallFixture;
 use crate::compiler_frontend::tests::parse_support::{
-    ast_first_error_type_display, tokenize_source_for_test,
+    SingleFileInterface, ast_first_error_type_display, freeze_ast_diagnostic_failure,
+    parse_single_file_with_interface, tokenize_source_for_test,
 };
 use crate::compiler_frontend::tokenizer::tokens::TokenizerEntryMode;
 use crate::compiler_frontend::{AstBuildRequest, CompilerFrontend};
@@ -516,7 +522,7 @@ impl FrontendProject {
         bind_module_headers(
             prepared_syntax,
             self.frontend.external_package_registry.as_ref(),
-            &ExternalImportResolutionTable::default(),
+            ExternalImportSourceResolutions::default(),
             &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
             self.frontend.project_path_resolver.as_ref(),
             self.frontend.source_files.as_ref(),
@@ -767,6 +773,95 @@ fn assert_report_describes_module(hir: &HirModule, report: &BorrowCheckReport) {
             "statement fact {fact_id:?} does not belong to the checked module"
         );
     }
+}
+
+#[test]
+fn uncalled_import_projects_provider_request_without_making_it_visible() {
+    let fixture = ImportedCallFixture::new(
+        r#"
+$export
+Request :: Query,;
+
+$export
+accept |request Request| -> String:
+    return "accepted"
+;
+"#,
+    );
+    let donor = &fixture.donor;
+    let function = *donor.hir.function_ids_by_origin.values().next().unwrap();
+    let report = summarize_call_allocations_with_projection(
+        &donor.hir,
+        &donor.hir.type_environment,
+        &donor.packages,
+        &donor.paths,
+        &donor.strings,
+        &donor.type_projection(),
+    )
+    .expect("the donor's authored call summary should converge");
+    let provider = fixture.publish_donor(
+        function,
+        report.analysis.public_call_summaries[&function].clone(),
+        report.metadata.ordered_descriptor(function),
+    );
+
+    let relay =
+        parse_single_file_with_interface("@donor accept\n", SingleFileInterface::Relay(&provider))
+            .expect("selecting only the uncalled accept should build");
+    let context = relay
+        .build
+        .materialisation_context
+        .as_ref()
+        .unwrap()
+        .context();
+    let (&path, _) = context
+        .binding_environment
+        .imported_functions_by_local_path
+        .iter()
+        .find(|(path, _)| {
+            relay
+                .paths
+                .component(**path)
+                .map(|name| relay.strings.resolve(name))
+                == Some("accept")
+        })
+        .expect("accept should have a local imported binding");
+    let [request] = context.resolved_function_signatures_by_path[&path]
+        .signature
+        .parameters
+        .as_slice()
+    else {
+        panic!("accept must still have its Request parameter");
+    };
+    let identity = CanonicalTypeIdentity::SourceNominal(OriginTypeId::new(
+        provider.module_origin.clone(),
+        "Request".to_owned(),
+        OriginTypeCategory::Choice,
+    ));
+    assert_eq!(
+        context
+            .type_environment
+            .canonical_identity_for_type_id(request.type_id),
+        Some(&identity),
+    );
+    assert_eq!(
+        context
+            .type_environment
+            .type_id_for_canonical_identity(&identity),
+        Some(request.type_id),
+    );
+
+    let failure = parse_single_file_with_interface(
+        "@donor accept\nhidden |request Request| -> String:\n    return \"hidden\"\n;\n",
+        SingleFileInterface::Relay(&provider),
+    )
+    .err()
+    .expect("the signature dependency must not make Request visible to source");
+    assert_ast_diagnostic(
+        &freeze_ast_diagnostic_failure(failure),
+        "MOTH-RULE-0035",
+        None,
+    );
 }
 
 #[test]

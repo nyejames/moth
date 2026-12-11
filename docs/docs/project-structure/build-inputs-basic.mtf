@@ -1,6 +1,6 @@
 Build configuration values let a project or source module receive typed primitive values before its modules are compiled.
 
-CLI numeric spelling stays raw until the exact contract selects its type. `$config` inputs use these exact numeric rules. See @../progress (Progress) for implementation status.
+CLI numeric spelling stays raw until the exact contract selects its type. `$config` inputs use these exact numeric rules.
 
 ### `$config` declarations
 
@@ -8,14 +8,14 @@ CLI numeric spelling stays raw until the exact contract selects its type. `$conf
     $config
     analytics #Bool = false
 
-    if analytics:
+    if analytics {
         send_analytics()
-    ;
+    }
 ]
 
 The name is the input name, the type is the contract and `=` is the fallback. A required non-optional input may omit the initializer and then reports a missing-input diagnostic when no value is supplied. An optional input with no initializer or with `= none` resolves to absence. Ordinary constants still need one.
 
-Only `$config` declarations create explicit-only contracts. A `project` record field named `version` does not supply a source input named `version`.
+Only `$config` declarations create explicit-only contracts. A `project` field named `version` does not supply a source input named `version`.
 
 ### Command examples
 

@@ -92,6 +92,33 @@ Value origins and preliminary provenance identify where a value came from and wh
 
 These are analysis lattice states. They are not Moth source types and do not directly prescribe one backend runtime representation.
 
+## Custom Type capture places
+
+HIR supplies resolved common-field and selected-payload projections for named
+and anonymous Custom Types. A capture aliases those places. It is not a
+detached payload result or an implicit copy. A computed subject has one shared
+temporary per attempt, which creates no authored mutation authority.
+
+Guarded selection arrives as explicit phases and edges. Readonly capture
+views and selection-validity facts protect the selected tag and projections
+through guard execution. Requested mutable access begins only on success.
+The false edge retires that attempt's views before the next arm. The checker
+permits proven disjoint sibling access without treating every selection as
+a whole-object loan. Shared child provenance still defeats a false disjointness
+claim based only on different field names.
+
+An overlapping whole-value replacement conflicts with a capture while that
+capture or a permitted derived reference may still be used. The ordinary
+last-potential-use proof can allow replacement afterwards. Fresh bindings on
+each repeated predicate-loop attempt prevent stale capture state from a
+previous iteration, while a retained derived loan keeps its normal lifetime.
+Every fallthrough, `continue`, `break` and failed-predicate edge keeps those
+ordinary liveness rules.
+
+The @../access-and-aliasing (Access and aliasing) reference owns observable
+guard and replacement behaviour. Const execution implements it with dynamic
+generational checks and publishes no runtime borrow facts.
+
 ## Access roots and aliases
 
 Every analysed place resolves to one or more storage roots. A solver may conservatively use a base root for fields or indexes. Alias bindings can carry root sets and merged control flow can union them. Shared and mutable conflicts are checked against overlapping storage when a solver uses this approximation.
@@ -120,7 +147,7 @@ baseline keeps that capability conservative until canonical semantics adopt the 
 
 ## The last-use contract
 
-These points are locked accepted design and are independent of the solver used to derive them.
+Every solver must preserve these requirements.
 
 1. Last-use analysis produces path-sensitive future-use and last-use classifications for the stable downstream handoff and is central to memory precision.
 2. Alias activity is path-sensitive and non-lexical for shared aliases and exclusive aliases with reachable holder uses; the reference baseline remains conservative for an issued but never-used exclusive capability while elision is experimental.
@@ -203,13 +230,11 @@ An optional transfer candidate is valid only with the relevant path-sensitive pr
 
 Inferred transfer is optional. When safe transfer isn't proven on every relevant path, the operation remains a borrow. Failure to prove an ownership optimisation must not make an otherwise valid source program invalid.
 
-Transfer proof failure isn't a source diagnostic. Path-dependent optional transfer always backs off to borrowing in the accepted design.
-
 ## No ordinary mandatory-consuming operation
 
-Current source syntax has no mandatory-consuming ordinary-value operation. There is no move keyword, consuming parameter spelling or owned signature variant.
+Ordinary function calls have no move keyword, consuming parameter spelling or owned signature variant.
 
-A user-facing use-after-consumption diagnostic is reserved for a future accepted mandatory-consuming surface. It isn't valid for ordinary optional transfer.
+An optional transfer can never cause a use-after-consumption diagnostic. A successful channel send commits a mandatory transfer. A failed send or losing `select` arm preserves the graph, including when a wrapper sends a parameter.
 
 Internal inconsistent-analysis or impossible metadata uses `InfrastructureFailure`.
 
@@ -254,26 +279,27 @@ The read-only side-table handoff carries every fact listed under `Stable downstr
 
 These facts are read-only outputs keyed by HIR identity. They don't become a second semantic IR and must not mutate HIR. A solver may use additional internal state or tooling statistics, but consumers depend on the semantic facts rather than that storage.
 
-### Current scaffolding debt
+The memory planner owns final transfer, discharge, destruction and bulk reclamation. An advisory drop candidate alone cannot authorise `discharge_if_owned`.
 
-The alpha side table may emit advisory `DropIfOwned` drop candidates. `DropIfOwned` names the current Wasm scaffolding instruction and its migration debt only. These candidates aren't stable handoff facts, lifetime topology, exact release permission or final cleanup decisions.
+## Callback captures and results
 
-The permanent conceptual conditional operation is `discharge_if_owned`. The memory planner owns final transfer, discharge, destroy and bulk-reclaim plans.
+A Custom Type pattern may borrow a declared callable slot from common or
+selected payload storage, including inside a declaration-owned anonymous type.
+Invocation and forwarding retain that slot's callback signature and retention
+contract. A mutable capture can replace an eligible callable slot only after
+guard success and ordinary conflict checking. It gains no independent function
+value, additional capture authority or suspension permission.
 
-## Binding capabilities and captured values
+Closure formation establishes the accesses needed for its lexical captures. Check resolved
+places for overlap with other captures and arguments. A shared capture permits reads. An
+exclusive capture requires ordinary marked access and a call-bounded callback. Since a
+callback can run more than once, each invocation must leave its captures usable again.
 
-Wire and Route parameter contracts use ordinary access and lifetime rules. Reading a Wire reads the
-binding's current value, while forwarding it preserves binding identity. That identity grants no
-mutation authority, creates no subscription and extends no lifetime. A static compiler expression
-ID is not the runtime binding instance.
-
-Route captures evaluate when the route forms. Their reads, effects and aliases participate in the
-ordinary access facts. Lifetime analysis owns any retained-edge and outlives constraints. Borrow
-validation does not turn a capture into an implicit copy or an independent allocation.
-
-Automatic observation, subscriptions and event delivery are not part of this handoff. Any future
-observation or event lifecycle needs a separate accepted contract. Builder-owned lifecycle roots
-remain distinct inputs to lifetime topology.
+A result of an opaque invocation can borrow from any invocation argument or capture, including
+references reachable through either. This applies even when the callback takes zero arguments.
+Borrow validation tracks those possible sources and any outstanding result loans across
+replacement of a stored handler. Lifetime validation uses those facts to check escaping results
+and the declared destination of each retained callback.
 
 ## Handoff to lifetime validation
 
@@ -311,10 +337,6 @@ Borrow validation may be conservative. Stronger field-, projection-, region- or 
 Boracle is a permanent reference solver and experiment facility. It may improve precision and test alternative algorithms without changing the stable handoff or source semantics. The memory model doesn't depend on Boracle running during normal compilation, and a production solver need not reuse Boracle's storage or algorithm.
 
 Missing optional transfer proof falls back to borrowing. Missing mandatory topology proof remains a topology diagnostic rather than a physical-strategy fallback.
-
-## Live implementation status
-
-The source, verified implementation inventory, known alpha precision limits, performance evidence and ongoing work are maintained in `docs/roadmap/plans/production-borrow-checker.md`. The stable contract above governs any replacement algorithm. This reference does not duplicate the changing implementation description.
 
 ## Diagnostics
 
@@ -364,3 +386,15 @@ The source, verified implementation inventory, known alpha precision limits, per
 - @../retained-edge-counting (Retained Edge Counting): why temporary aliases are never counted
 - @https://github.com/nyejames/moth/blob/main/docs/compiler-design-overview.md (Compiler HIR generation): validated HIR input
 - @https://github.com/nyejames/moth/blob/main/docs/compiler-design-overview.md (Compiler borrow validation): module ownership and exported call effects
+
+## Channels integration
+
+The source contract at `docs/docs/async/channels.mtf` requires
+outcome-sensitive mandatory transfer at successful send, preservation on
+failure and losing selection arms, validated task arguments, suspension-live
+loans and explicit logical endpoint releases. These obligations appear in the
+shared borrow facts and Boracle input. Lifetime topology retains its separate
+owner. Suspension alone permits a loan to remain live. Conflicting access by
+another reachable task is illegal. No channel-specific checker, runtime GC proof or optional transfer
+heuristic can establish this mandatory legality. Required const bodies keep
+their separate interpreter access contract.

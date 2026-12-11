@@ -137,7 +137,7 @@ Holder = |
 
     assert!(
         ast.type_environment
-            .choice_definition_for(priority_type_id)
+            .custom_type_for(priority_type_id)
             .is_some(),
         "Priority should be registered as a choice"
     );

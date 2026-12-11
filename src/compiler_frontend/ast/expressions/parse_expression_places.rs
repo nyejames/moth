@@ -17,11 +17,11 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::field_access::{
-    ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput,
+    ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput, StoredInsertUse,
     parse_field_access_expression_with_receiver_access, parse_postfix_chain_expression,
     reference_expression_from_declaration, retain_pending_operand_member_access,
 };
-use crate::compiler_frontend::ast::module_ast::scope_context::ValueDeclarationRef;
+use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
 use crate::compiler_frontend::ast::numeric_construction::NumericBindingId;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -51,7 +51,11 @@ use crate::compiler_frontend::value_mode::ValueMode;
 ///      default value that the language has not selected.
 pub(super) enum ParsedCopyPlace {
     /// A ready place payload with its concrete type.
-    Ready { place: PlaceId, type_id: TypeId },
+    Ready {
+        place: PlaceId,
+        type_id: TypeId,
+        is_const_record: bool,
+    },
     /// A pending numeric binding reference whose copy completes at the body root.
     PendingNumeric {
         binding: NumericBindingId,
@@ -309,11 +313,11 @@ pub(super) fn parse_copy_place_expression(
                 let reference_expression = reference_expression_from_declaration(
                     place_declaration,
                     context,
-                    type_interner,
                     expression_builder,
                     const_values,
                     string_table,
                     reference_span,
+                    StoredInsertUse::Ordinary,
                 )?;
                 token_stream.advance();
 
@@ -327,6 +331,7 @@ pub(super) fn parse_copy_place_expression(
                         PostfixChainAccess::shared(),
                         // A `copy` operand is a place: an authored boundary catch never attaches to
                         // a retained receiver call here.
+                        false,
                         false,
                         context,
                         type_interner,
@@ -356,6 +361,7 @@ pub(super) fn parse_copy_place_expression(
                 let copied_view = expression_builder.view_owned(copied_expression)?;
                 let type_id = copied_view.require_single(ValueReceiverContext::ReceiverBase)?;
                 let copied_span = copied_view.span();
+                let is_const_record = copied_view.is_const_record_value();
                 let Some(place) =
                     place_expression_from_expression(expression_builder, copied_expression)?
                 else {
@@ -366,7 +372,11 @@ pub(super) fn parse_copy_place_expression(
                     .into());
                 };
 
-                Ok(ParsedCopyPlace::Ready { place, type_id })
+                Ok(ParsedCopyPlace::Ready {
+                    place,
+                    type_id,
+                    is_const_record,
+                })
             }
         }
 
@@ -414,7 +424,7 @@ fn resolve_place_root<'a>(
     token_stream: &mut AstCursor,
     context: &'a ScopeContext,
     string_table: &mut StringTable,
-) -> Result<ValueDeclarationRef<'a>, ExpressionParseError> {
+) -> Result<ScopeDeclarationRef<'a>, ExpressionParseError> {
     let span = token_stream.current_span();
     let declaration = match token_stream.current_tag() {
         TokenTag::THIS => context.resolve_this_reference(string_table.intern("this"), span)?,

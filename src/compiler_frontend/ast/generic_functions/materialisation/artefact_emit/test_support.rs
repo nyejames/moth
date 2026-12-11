@@ -77,6 +77,7 @@ impl ModuleMaterialisationContext {
                 visibility: StableFileVisibility::default(),
                 declarations: Box::new([]),
                 local_declarations: Box::new([]),
+                const_receiver_rows: Box::new([]),
                 callables: Box::new([]),
                 nominals: Box::new([]),
                 nominal_blueprints: FxHashMap::default(),
@@ -89,7 +90,7 @@ impl ModuleMaterialisationContext {
             ordered_call_descriptors: FxHashMap::default(),
             semantic_closure: StableSemanticClosure::default(),
             artefacts,
-            const_functions: Box::new([]),
+            const_functions: Arc::from([]),
             module_origin: None,
             frozen_identity_handle,
             path_table: None,
@@ -110,6 +111,7 @@ impl ModuleMaterialisationContext {
             .map(|origin| ConstFunctionArtefact {
                 origin,
                 function_path: PathId::ROOT,
+                has_receiver: false,
                 body: empty_body_for_test(&frozen_identity_handle),
                 signature: StableFunctionSignature {
                     parameters: Box::new([]),
@@ -119,15 +121,13 @@ impl ModuleMaterialisationContext {
                     }),
                 },
                 visibility: StableFileVisibility::default(),
-                declarations: Box::new([]),
                 constants: Box::new([]),
                 aliases: Box::new([]),
-                closure: Box::new([]),
-                callables: Box::new([]),
+                callees: Box::new([]),
                 nominals: Box::new([]),
                 nominal_blueprints: FxHashMap::default(),
             })
-            .collect::<Box<[_]>>();
+            .collect();
         context
     }
 

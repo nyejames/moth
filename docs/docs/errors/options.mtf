@@ -27,29 +27,32 @@ Inline inspection:
 Block inspection:
 
 [codeblock, $code "moth":
-    display_name = if maybe_name is |name|:
+    display_name = if maybe_name is |name| {
         then name
-    else
+    else:
         then "guest"
-    ;
+    }
 ]
 
 Statement inspection:
 
 [codeblock, $code "moth":
-    if maybe_name is none:
+    if maybe_name is none {
         io.line("missing")
-    ;
+    }
 ]
 
 Full option match:
 
 [codeblock, $code "moth":
-    label = if maybe_name is:
-        "Priya" => then "Hi Priya"
-        |name| => then name
-        none => then "guest"
-    ;
+    label = if maybe_name {
+        case "Priya":
+            then "Hi Priya"
+        case |name|:
+            then name
+        case none:
+            then "guest"
+    }
 ]
 
 Option patterns support:
@@ -57,23 +60,41 @@ Option patterns support:
 - `none`
 - compatible literal present-value patterns
 - compatible relational present-value patterns
-- `|name|` to capture any present value
+- `|name|` to capture any present value through shared access
+- `|~name|` to request mutable access to the contained value
 - guards
-- `else =>`
+- `else:`
 
-An option match can be exhaustive without `else =>` when it has both an
+An option match can be exhaustive without `else:` when it has both an
 unguarded `none` arm and an unguarded present-value capture.
 
 Direct fallback syntax such as `maybe_name else then "guest"` is invalid.
+
+The subject's known option type makes a pipe capture bind the whole contained
+value. For a Custom Type subject, the same pipes instead select declared
+common fields. Option captures do not recursively destructure the inner value.
+
+[codeblock, $code "moth":
+    if maybe_position is |~position| {
+        ~position.x += 10
+    }
+]
+
+The mutable form requires an eligible authored mutable place and retains the
+incoming permissions of referenced children. Captures stay read-only during
+a guard, then requested mutable access activates for the successful body.
+@../branching/#pattern-matching (Pattern matching) owns the shared execution
+and validity rules. @../loops/#conditional-loops (Conditional loops) uses the
+same capture resolver once per attempted iteration.
 
 ### Absence inspection
 
 Statement `if` can test for absence:
 
 [codeblock, $code "moth":
-    if maybe_name is none:
+    if maybe_name is none {
         io.line("missing")
-    ;
+    }
 ]
 
 ### Equality and ordering
@@ -96,13 +117,16 @@ Ordering operators such as `<` on optional values are not supported.
 ### Postfix propagation
 
 Postfix `?` unwraps a present value or returns `none` from the enclosing
-function.
+callable invocation. A closure propagates absence from its own invocation,
+not from the function that formed it.
 
 [codeblock, $code "moth":
-    get_display_name |id String| -> String?:
+    get_display_name {
+        id String -> String?
+    :
         user = find_user(id)?
         return user.name
-    ;
+    }
 ]
 
 The exact contract is:
@@ -119,4 +143,7 @@ Options are compiler-owned value shapes. Source code does not construct public
 
 ### MON data boundary
 
-Source optional rules above are unchanged. MON literal data documents the same explicit `none` by reference: optionality permits `none`, but only an explicit field default permits omission, so a missing optional field without a default is an error. Missing fields, explicit `none` and empty values stay distinct; defaults are prevalidated data applied only at the exact missing field, a supplied `none` is never replaced, and nested records are never deep-merged. That contract is Rust-only serialised-data documentation. See @../mon/#mon-format (MON format).
+An optional field permits `none`. Only a field with a default can be
+omitted. MON applies the default to a missing field and preserves an
+explicit `none` or empty value. Nested records follow the same rule
+field by field, without merging records. See @../mon/#mon-format (MON format).

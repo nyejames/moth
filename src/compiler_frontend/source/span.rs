@@ -6,11 +6,9 @@
 //!       scanning source or guessing ends. Inline packing covers the common case; rare long or
 //!       late ranges pay for one table entry.
 //!
-//! Producers append to one source's builder and resolve their own local spans through its bare
-//! resolver. Consumers use the record and database operations after the builder is installed into
-//! a frozen [`super::SourceRecord`]. A global [`SourceSpan`] operation accepts only a resolver
-//! qualified for the span's own source and rejects every other pairing as a compiler bug. This
-//! module does not convert bytes to lines or columns.
+//! Producers append to one source's builder and resolve their own local spans through its
+//! resolver. [`SourceSpan::byte_range`] resolves global spans through the owning database.
+//! Line and column conversion belongs to `line_index`.
 //!
 
 use super::span_encoding::{
@@ -44,14 +42,14 @@ pub struct LocalSpan(NonZeroU32);
 
 /// Exact byte range in one identified source.
 ///
-/// The source identity is what makes resolution checkable: a global span may only resolve through
-/// a resolver qualified for [`SourceSpan::source`], and every `*_with` operation rejects another
-/// pairing instead of silently reading a wrong table row.
+/// [`Self::byte_range`] resolves the compilation root's exact empty range directly. For other
+/// spans it looks up the loaded record by source identity. Tests can check resolver ownership
+/// with a source-qualified resolver.
 ///
 /// The derived order is encoded identity order: source first, then the packed local word, not
 /// byte-offset order across sources. It stays start-major for the inline spans the tokenizer
 /// mints, and exists so a canonical evidence ledger can sort spans without a source resolver.
-/// Read byte offsets through a resolver instead.
+/// Use [`Self::byte_range`] to compare byte offsets.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SourceSpan {
@@ -83,9 +81,9 @@ pub struct ExtendedSpanTable {
 
 /// Borrowed view of extended entries used to resolve spans without freezing a live builder.
 ///
-/// A resolver is either bare, for the source-local [`LocalSpan`] work of the source that owns the
-/// entries, or qualified through [`Self::for_source`], required by every global [`SourceSpan`]
-/// operation.
+/// Producers resolve [`LocalSpan`] values through their own builder's resolver. Database-backed
+/// resolution retains the source identity for error reporting. Tests can qualify a resolver
+/// explicitly to check that a global span rejects another source's entries.
 #[derive(Clone, Copy, Debug)]
 pub struct ExtendedSpanResolver<'a> {
     /// A live builder and a frozen table both present their entries here. Absent means the
@@ -276,18 +274,16 @@ impl<'a> SpanResolutionSources<'a> {
 
     /// Whether the authored range covering `start..=end` contains `inner`.
     ///
-    /// Tries the donor domain first, then the live build database, then inline resolution. A
-    /// miss in every owner means the evidence cannot be proven inactive and is therefore kept.
+    /// A supplied frozen declaring domain owns the spans. The same numeric source ID can name an
+    /// unrelated source in the live build database.
     pub(crate) fn span_within(
         &self,
         inner: SourceSpan,
         start: SourceSpan,
         end: SourceSpan,
     ) -> bool {
-        if let Some(frozen) = self.frozen
-            && span_within(inner, start, end, frozen)
-        {
-            return true;
+        if let Some(frozen) = self.frozen {
+            return span_within(inner, start, end, frozen);
         }
         if let Some(live) = self.live
             && span_within(inner, start, end, live)
@@ -419,7 +415,6 @@ impl LocalSpan {
     }
 }
 
-/// Global spans cross a source boundary and validate resolver identity before reading local bytes.
 impl SourceSpan {
     pub fn new(source: SourceId, local: LocalSpan) -> Self {
         Self { source, local }
@@ -433,15 +428,13 @@ impl SourceSpan {
         self.local
     }
 
-    /// Resolve through a resolver qualified for this span's own source.
+    /// Test exact resolution through a resolver qualified for this span's own source.
     ///
     /// # Panics
     /// Panics when the resolver claims a different source or claims none: a global span may
     /// never resolve through another source's extended table, because that reads a row of
     /// foreign source bytes.
-    // Test-only API retained for source/tests/span_tests.rs and frontend test modules; production
-    // consumers use `byte_range`.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn resolve_with(self, resolver: ExtendedSpanResolver<'_>) -> ResolvedByteRange {
         self.reject_foreign_resolver(resolver);
         self.local.resolve_with(resolver)
@@ -567,6 +560,7 @@ impl SourceSpan {
     /// WHY: the span's local indexes were encoded against its own source's table; a foreign or
     /// unqualified resolver would return a row of different source bytes. This is a compiler
     /// invariant failure, not a recoverable condition.
+    #[cfg(test)]
     fn reject_foreign_resolver(self, resolver: ExtendedSpanResolver<'_>) {
         match resolver.source_identity {
             Some(identity) if identity == self.source => {}
@@ -602,11 +596,7 @@ impl ExtendedSpanBuilder {
         }
     }
 
-    /// The resolver qualified for `source`, required by global [`SourceSpan`] operations.
-    ///
-    /// WHY: a builder belongs to one source while it produces spans; qualifying at the builder
-    /// names that source once instead of at every operation. Producers resolve their own local
-    /// spans, so the qualified form identifies the producer's source at every source-boundary check.
+    /// Qualify a live builder's resolver for global span tests.
     #[cfg(test)]
     pub fn resolver_for(&self, source: SourceId) -> ExtendedSpanResolver<'_> {
         self.resolver().for_source(source)
@@ -690,11 +680,11 @@ impl<'a> ExtendedSpanResolver<'a> {
         }
     }
 
-    /// Qualify this resolver as belonging to `source`.
+    /// Claim `source` for a resolver used in a global span test.
     ///
-    /// WHY: a global [`SourceSpan`] names its source, so the resolver that serves it must claim
-    /// the same one. Qualification turns the wrong-source pairing into a deterministic compiler
-    /// invariant failure at the operation instead of a silent wrong-row read.
+    /// Tests use this claim to verify that a span rejects a foreign resolver before reading
+    /// its entries.
+    #[cfg(test)]
     pub fn for_source(self, source: SourceId) -> Self {
         Self {
             source_identity: Some(source),

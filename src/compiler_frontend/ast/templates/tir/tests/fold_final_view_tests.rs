@@ -509,7 +509,10 @@ fn const_template_projection_preserves_structured_slot_order() -> Result<(), Tem
         pattern.pieces,
         vec![
             FoldedConstTemplatePiece::Text("before".to_owned()),
-            FoldedConstTemplatePiece::Slot(occurrence_id),
+            FoldedConstTemplatePiece::Slot {
+                occurrence: occurrence_id,
+                selected_default: false
+            },
             FoldedConstTemplatePiece::Text("after".to_owned()),
         ]
     );
@@ -577,8 +580,14 @@ fn const_template_projection_retains_per_occurrence_defaults() -> Result<(), Tem
     assert_eq!(
         pattern.pieces,
         vec![
-            FoldedConstTemplatePiece::Slot(first_occurrence),
-            FoldedConstTemplatePiece::Slot(second_occurrence),
+            FoldedConstTemplatePiece::Slot {
+                occurrence: first_occurrence,
+                selected_default: true
+            },
+            FoldedConstTemplatePiece::Slot {
+                occurrence: second_occurrence,
+                selected_default: true
+            },
         ],
         "the public projection must retain both occurrences and their defaults"
     );
@@ -752,7 +761,10 @@ fn occurrence_default_preserves_structural_pieces_in_projection() -> Result<(), 
 
     assert_eq!(
         pattern.pieces,
-        vec![FoldedConstTemplatePiece::Slot(occurrence)],
+        vec![FoldedConstTemplatePiece::Slot {
+            occurrence,
+            selected_default: true
+        }],
         "structural defaults stay owned by their occurrence in the projection"
     );
     assert_eq!(
@@ -833,7 +845,10 @@ fn const_template_projection_preserves_nested_child_slot_order() -> Result<(), T
         )?,
         vec![
             FoldedConstTemplatePiece::Text("before".to_owned()),
-            FoldedConstTemplatePiece::Slot(child_occurrence),
+            FoldedConstTemplatePiece::Slot {
+                occurrence: child_occurrence,
+                selected_default: false
+            },
             FoldedConstTemplatePiece::Text("after".to_owned()),
         ]
     );
@@ -887,7 +902,10 @@ fn const_template_projection_preserves_selected_conditional_slot() -> Result<(),
             &mut expressions,
             &mut const_values
         )?,
-        vec![FoldedConstTemplatePiece::Slot(selected_occurrence)]
+        vec![FoldedConstTemplatePiece::Slot {
+            occurrence: selected_occurrence,
+            selected_default: false
+        }]
     );
     Ok(())
 }
@@ -941,8 +959,14 @@ fn const_template_projection_repeats_slots_in_const_loops() -> Result<(), Templa
             &mut const_values
         )?,
         vec![
-            FoldedConstTemplatePiece::Slot(occurrence),
-            FoldedConstTemplatePiece::Slot(occurrence),
+            FoldedConstTemplatePiece::Slot {
+                occurrence,
+                selected_default: false
+            },
+            FoldedConstTemplatePiece::Slot {
+                occurrence,
+                selected_default: false
+            },
         ]
     );
 
@@ -1017,7 +1041,10 @@ fn const_template_projection_preserves_slot_in_child_wrapper() -> Result<(), Tem
             &mut const_values
         )?,
         vec![
-            FoldedConstTemplatePiece::Slot(wrapper_occurrence),
+            FoldedConstTemplatePiece::Slot {
+                occurrence: wrapper_occurrence,
+                selected_default: false
+            },
             FoldedConstTemplatePiece::Text("child".to_owned()),
         ]
     );
@@ -1098,8 +1125,14 @@ fn const_template_projection_preserves_loop_aggregate_content() -> Result<(), Te
         )?,
         vec![
             FoldedConstTemplatePiece::Text("<".to_owned()),
-            FoldedConstTemplatePiece::Slot(body_occurrence),
-            FoldedConstTemplatePiece::Slot(body_occurrence),
+            FoldedConstTemplatePiece::Slot {
+                occurrence: body_occurrence,
+                selected_default: false
+            },
+            FoldedConstTemplatePiece::Slot {
+                occurrence: body_occurrence,
+                selected_default: false
+            },
             FoldedConstTemplatePiece::Text(">".to_owned()),
         ]
     );
@@ -1838,9 +1871,7 @@ fn range_cursor_rounds_float16_step_accumulation() {
 #[test]
 fn range_cursor_rejects_non_progressing_float32_range() {
     // 16777217 is not representable at F32 precision, so a step of 1.0 rounds back to
-    // 16777216. The source-level bounds diagnostic may occur during construction or
-    // cursor advancement, so consume up to the normal template iteration limit without
-    // pinning its timing.
+    // 16777216.
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
     let range = RangeLoopSpec {
@@ -1903,38 +1934,28 @@ fn range_cursor_rejects_non_progressing_float16_range() {
     );
 }
 
-/// Advances one range cursor to its non-progressing source diagnostic.
-///
-/// WHAT: accepts either construction or advancement failure because both carry the
-///       same step-level reason.
-/// WHY: the range owns its endpoint and no-progress rules, so the test must not pin
-///      which stage detects the stall.
+/// A stalled template range must fail before its body can use the first counter,
+/// whether construction or the first advance detects the stall.
 fn expect_non_progressing_range(
     expressions: &AstExpressionBuilder,
     constants: &ConstValueStore,
     range: RangeLoopSpec,
     context: &str,
 ) -> TemplateError {
-    let mut cursor = match ConstRangeCursor::new(
+    match ConstRangeCursor::new(
         &range,
         expressions,
         constants,
         crate::compiler_frontend::module_compilation::DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
         None,
         None,
-    ) {
-        Err(error) => return error,
-        Ok(cursor) => cursor,
-    };
-    for _ in 0..crate::compiler_frontend::module_compilation::DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS
+    )
+    .and_then(|mut cursor| cursor.next_counter())
     {
-        match cursor.next_counter() {
-            Err(error) => return error,
-            Ok(Some(_)) => {}
-            Ok(None) => panic!("{context} must not exhaust the range normally"),
-        }
+        Err(error) => error,
+        Ok(Some(_)) => panic!("{context} must fail before yielding a template counter"),
+        Ok(None) => panic!("{context} must not exhaust the range normally"),
     }
-    panic!("{context} must fail within the template iteration limit")
 }
 
 fn assert_range_step_diagnostic(

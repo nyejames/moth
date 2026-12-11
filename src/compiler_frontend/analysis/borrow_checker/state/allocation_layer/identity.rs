@@ -445,6 +445,19 @@ impl BorrowState {
         }
     }
 
+    /// Symbolic call-entry identities can outlive the local that originally named them.
+    pub(in super::super::super) fn retained_entry_source(&self, id: AllocId) -> Option<u32> {
+        if id == AllocId::EMPTY {
+            return None;
+        }
+        match self.layer.table.borrow().base(id) {
+            AllocBase::EntryScalar(port)
+            | AllocBase::EntryAllocation(port)
+            | AllocBase::EntryView(port) => Some(port),
+            _ => None,
+        }
+    }
+
     pub(in super::super::super) fn call_view_id(
         &self,
         order: OrderKey,

@@ -4,7 +4,7 @@
 
 Every selected module compiles into an immutable module artefact. Only a module with `@entry.moth` owns dormant root runtime, direct page fragments and an implicit `start`. An API facade may declare functions and constants but rejects top-level runtime statements, direct fragments and builder slots.
 
-The entry still has its built-in `Error!` contract. Checked numeric failure propagates to that contract, and compatible top-level postfix `!` is legal. Custom typed errors still need explicit recovery. A generated terminal handler closes the entry boundary, so an unhandled built-in failure does not become an implicit panic. See @../progress (Progress) for compiler support.
+The entry still has its built-in `Error!` contract. Checked numeric failure propagates to that contract, and compatible top-level postfix `!` is legal. Custom typed errors still need explicit recovery. At the entry boundary the host reports an unhandled built-in failure without an implicit panic.
 
 ### Entry eligibility and activation
 
@@ -16,15 +16,15 @@ Only a direct top-level const `$in` on the entry reaches the builder. A nested o
 
 ### Documentation and comments
 
-`$doc value` attaches a compile-time String to a following declaration as
+`$doc value` attaches a compile-time string to a following declaration as
 documentation metadata. `$todo value` annotates a following declaration or
 executable statement and is validated without generating runtime work. Both are
 source directives, not template fragments. `$note` is the sole template comment
 directive and is valid only as a child of a template body. A
 [$html:<code>&#91;$note: ...&#93;</code>] child discards its balanced body and
 contributes no output or runtime slot, unlike an ordinary template that emits
-an empty String. Source-root [$html:<code>&#91;$note: ...&#93;</code>] and runtime
-[$html:<code>~&#91;$note: ...&#93;</code>] fragments are rejected.
+an empty string. A source-root note is rejected, including one annotated with
+`$runtime`.
 
 Assigned or returned template values remain ordinary values, not direct output.
 Their containing runtime code follows normal entry placement rules. See
@@ -36,28 +36,59 @@ The entry file's top-level runtime code becomes a dormant compiler-owned entry. 
 
 ### Page fragments
 
-Two forms of direct top-level template in `@entry.moth` become page fragments:
+The HTML body receives `String`. To emit completed text at the top level, spread its characters.
 
-- A bare direct [$html:<code>&#91;...&#93;</code>] is a const-required fragment. It must fold and is emitted as static HTML; runtime-dependent content is an error, not a fallback.
-- An explicitly marked direct [$html:<code>~&#91;...&#93;</code>] is a runtime body fragment. It reserves a runtime slot even when its content happens to fold. The entry evaluates it on activation, then publishes it only on success.
+[codeblock, $code "moth":
+    page #= [:<h1>Moth</h1>]
+    [..page]
+]
 
-[$html:<code>~ &#91;...&#93;</code>] may include horizontal space after `~`, but no newline may separate
-its marker from [$html:<code>&#91;</code>]. The old direct [$html:<code>#&#91;...&#93;</code>] syntax is removed. These fragment
-rules apply only to direct top-level entry templates, not ordinary expression
-or nested templates. Runtime named `$in` destinations are unsupported.
+In ordinary code, `["[page]"]` builds a `["[String]"]` containing one
+string. Inside a text body the same spelling inserts the characters of
+`page` directly.
+
+Two forms of direct top-level template in `@entry.moth` become page fragments.
+
+- A bare direct [$html:<code>&#91;...&#93;</code>] is a const-required fragment. It must fold and is emitted as static HTML. Runtime-dependent content is an error, not a fallback.
+- A direct fragment annotated with `$runtime` is a runtime body fragment. It reserves a runtime slot even when its content happens to fold. The entry evaluates it on activation, then publishes it only on success.
+
+[codeblock, $code "moth":
+    [:Static introduction]
+
+    $runtime
+    [:Welcome, [current_user()]]
+
+    [:Static footer]
+]
+
+`$runtime` takes no operand and follows ordinary source-directive attachment.
+Its target starts on a later line. A comment-only line may intervene, but a
+blank physical line breaks attachment. The directive affects exactly one
+following direct top-level fragment in `@entry.moth`. It neither changes the
+file's default nor annotates ordinary assigned, returned or nested templates.
+Those values retain their enclosing const or runtime context.
+
+Runtime fragments use only the default body lane. A direct named `$in` is
+const-required and cannot carry `$runtime`. See @../directives (Directives) for attachment,
+stacking and diagnostics.
 
 Each direct fragment ends its physical line. A comment may follow it, but any
 other code on that line, including a second fragment, a binding or a call, is
 rejected with guidance to move that code to the next line. Fragments on
 separate lines still join in source order.
 
-The builder preserves source order between static and runtime fragments. Static fragments remain in the document even when startup fails. Runtime fragments use generated slots, and the entry boundary fills those slots only after successful startup. Failure publishes none of that invocation's runtime fragments. This is not rewind: other side effects do not roll back.
+The builder keeps static and runtime fragments in source order. It publishes
+the runtime fragments together after successful startup. If startup fails,
+the static fragments remain and none of that invocation's runtime fragments
+appear. Other side effects still take effect.
 
-The generated terminal handler presents a generic safe release notice, not the application's `Error` message as HTML. Development presentation, including the three startup categories and invocation-local reporting, is owned by `docs/build-system-design.md` > `Development entry-error reports` and summarised at @../../developer-docs/compiler-design/html-assembly-and-output/#document-shell-and-fragments (HTML assembly).
+Release builds show a generic notice to avoid rendering the application's
+`Error` message as HTML. For development reports see
+@../../developer-docs/compiler-design/html-assembly-and-output/#document-shell-and-fragments (HTML assembly).
 
 ### Metadata-only and empty pages
 
-An entry with only direct const builder slot contributions still produces a complete document. A page containing only resource-bearing metadata also emits the resources it uses without non-empty executable HIR, an artificial fragment or generated runtime code.
+An entry with only direct const builder slot contributions still produces a complete document. A page containing only resource-bearing metadata also emits the resources it uses without a body fragment or runtime code.
 
 An empty `@entry.moth` produces the builder's ordinary default document for its route. The route exists because the entry file exists.
 

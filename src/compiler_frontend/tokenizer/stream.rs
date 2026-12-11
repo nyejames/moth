@@ -3,7 +3,7 @@
 use crate::builder_surface::SourceFileKind;
 use crate::compiler_frontend::numeric_text::store::NumericLiteralStore;
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
-use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
+use crate::compiler_frontend::paths::path_syntax::{PathBuildQualifierSyntax, PathSyntaxTable};
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan, SpanCapacityError,
 };
@@ -16,13 +16,12 @@ use super::schema::{TokenShape, TokenTag, numeric_kind_flags};
 use super::storage::{SourceTokensBuilder, TokenEmitError};
 /// Entry policy for one tokenizer invocation.
 ///
-/// `TokenizeMode` remains the current lexical state while tokenization is
-/// running. This type only decides which lexical state the stream starts in and
-/// how the initial frame should behave when the source is a synthetic template
-/// body such as Moth template.
+/// `TokenizeMode` remains the current lexical state. The entry policy also
+/// determines whether source paths may carry config build qualifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenizerEntryMode {
     SourceFile,
+    ProjectConfig,
     TemplateBody {
         initial_close_policy: InitialTemplateClosePolicy,
     },
@@ -31,7 +30,7 @@ pub enum TokenizerEntryMode {
 impl TokenizerEntryMode {
     fn initial_tokenize_mode(self) -> TokenizeMode {
         match self {
-            Self::SourceFile => TokenizeMode::Normal,
+            Self::SourceFile | Self::ProjectConfig => TokenizeMode::Normal,
             Self::TemplateBody { .. } => TokenizeMode::TemplateBody,
         }
     }
@@ -101,6 +100,7 @@ pub struct TokenStream<'a> {
     /// start of that character is the only correct byte start.
     pub last_char_start: u32,
     pub mode: TokenizeMode,
+    pub(crate) allows_path_build_qualifiers: bool,
     // Nested template heads can appear while parsing another template head/body, and parent/child
     // templates can have different style directives.
     pub template_mode_stack: Vec<TemplateModeFrame>,
@@ -170,7 +170,9 @@ impl<'a> TokenStream<'a> {
     ) -> Self {
         let mode = entry_mode.initial_tokenize_mode();
         let initial_close_policy = match entry_mode {
-            TokenizerEntryMode::SourceFile => InitialTemplateClosePolicy::Allow,
+            TokenizerEntryMode::SourceFile | TokenizerEntryMode::ProjectConfig => {
+                InitialTemplateClosePolicy::Allow
+            }
             TokenizerEntryMode::TemplateBody {
                 initial_close_policy,
             } => initial_close_policy,
@@ -183,6 +185,7 @@ impl<'a> TokenStream<'a> {
             start_byte_offset: 0,
             last_char_start: 0,
             mode,
+            allows_path_build_qualifiers: entry_mode == TokenizerEntryMode::ProjectConfig,
             template_mode_stack: vec![TemplateModeFrame::initial(mode, initial_close_policy)],
             path_syntax: PathSyntaxTable::with_source(file_id),
             numeric_literals: NumericLiteralStore::with_source(file_id),
@@ -357,7 +360,11 @@ impl<'a> TokenStream<'a> {
         self.emit_payload(TokenTag::BOOL_LITERAL, 0, u32::from(value))
     }
 
-    pub(crate) fn emit_path(&mut self, root: PathId) -> Result<TokenTag, TokenEmitError> {
+    pub(crate) fn emit_path(
+        &mut self,
+        root: PathId,
+        qualifier: Option<PathBuildQualifierSyntax>,
+    ) -> Result<TokenTag, TokenEmitError> {
         let span = self.current_local_span().map_err(TokenEmitError::Span)?;
         // The token endpoint must be checked before the path row can mutate its dense store.
         self.source_tokens_builder
@@ -367,6 +374,9 @@ impl<'a> TokenStream<'a> {
             .path_syntax
             .try_push_for_source(root, self.file_id, span)
             .map_err(TokenEmitError::Path)?;
+        if let Some(qualifier) = qualifier {
+            self.path_syntax.record_build_qualifier(path_id, qualifier);
+        }
         self.source_tokens_builder
             .push_payload(TokenTag::PATH, 0, path_id.raw(), span)
             .map_err(TokenEmitError::Build)?;

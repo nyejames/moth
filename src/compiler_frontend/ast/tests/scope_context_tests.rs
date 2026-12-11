@@ -7,7 +7,7 @@
 use super::environment::TopLevelDeclarationTable;
 use super::scope_context::{
     ContextKind, EarlyConstFunctionSignatures, EnclosingCallableContract, EnclosingCallableOwner,
-    ScopeContext, ValueDeclarationRef,
+    ScopeContext, ScopeDeclarationRef,
 };
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
 use crate::compiler_frontend::ast::statements::value_production::{
@@ -112,8 +112,7 @@ fn add_var_keeps_the_installed_visibility_gate_unchanged() {
         "the context gate must remain the file-level set"
     );
     let reference = context
-        .get_value_reference(&variable_name, None)
-        .expect("ordinary local lookup must be valid")
+        .get_reference(&variable_name)
         .expect("a body-local declaration must resolve through its frame");
     assert_eq!(
         reference
@@ -175,8 +174,7 @@ fn add_compile_time_var_keeps_the_installed_visibility_gate_unchanged() {
         "add_compile_time_var must not write a body-local declaration into the visibility gate"
     );
     let reference = context
-        .get_value_reference(&constant_name, None)
-        .expect("compile-time local lookup must be valid")
+        .get_reference(&constant_name)
         .expect("compile-time local must resolve after insertion");
     assert!(
         context.is_explicit_compile_time_constant(
@@ -193,7 +191,7 @@ fn add_compile_time_var_keeps_the_installed_visibility_gate_unchanged() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn new_template_parsing_context_preserves_constant_kind() {
+fn new_template_parsing_context_preserves_constant_semantics() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let scope = empty_scope(&mut path_fork, &mut string_table);
@@ -210,9 +208,10 @@ fn new_template_parsing_context_preserves_constant_kind() {
     let template_context = context.new_template_parsing_context();
     assert_eq!(
         template_context.kind,
-        ContextKind::Constant,
-        "constant contexts must stay constant when creating a template child"
+        ContextKind::ConstTemplate,
+        "a constant template child has its own template parsing policy"
     );
+    assert!(template_context.kind.is_constant_context());
 }
 
 #[test]
@@ -260,7 +259,6 @@ fn child_contexts_preserve_callable_identity_independently_of_scope_kind() {
             success_types: vec![string_type_id],
             authored_success_slot_count: 1,
             error_type: Some(string_type_id),
-            parameter_contracts: Vec::new(),
         });
         context.enclosing_callable = Some(Rc::clone(&contract));
         context.expected_result_type_ids = vec![builtin_type_ids::BOOL];
@@ -589,8 +587,7 @@ fn same_frame_duplicate_lookup_returns_latest_declaration() {
     );
 
     let resolved = context
-        .get_value_reference(&name, None)
-        .expect("ordinary value lookup must be valid")
+        .get_reference(&name)
         .expect("same-frame name must resolve");
     assert_eq!(
         resolved
@@ -1025,13 +1022,12 @@ fn pending_numeric_binding_is_visible_without_a_ready_declaration() {
     let binding = insert_pending_binding(&context, name, &mut path_fork);
 
     let reference = context
-        .get_value_reference(&name, None)
-        .expect("ordinary pending lookup must be valid")
+        .get_reference(&name)
         .expect("a pending numeric binding must stay visible to lookup, never read as unknown");
     assert!(
         matches!(
             &reference,
-            ValueDeclarationRef::PendingNumeric {
+            ScopeDeclarationRef::PendingNumeric {
                 binding: found,
                 ..
             } if *found == binding
@@ -1089,8 +1085,7 @@ fn pending_numeric_binding_upgrades_in_place_and_keeps_its_name() {
     assert!(upgraded, "the pending slot must upgrade in place");
 
     let reference = context
-        .get_value_reference(&name, None)
-        .expect("ordinary value lookup must be valid")
+        .get_reference(&name)
         .expect("the upgraded name must keep resolving");
     assert_eq!(
         reference
@@ -1181,8 +1176,6 @@ fn early_const_signature_lookup_reads_the_live_shared_map() {
         CallableEvaluation, CallableReturnShape, FunctionReturnContract,
     };
     use crate::compiler_frontend::value_mode::ValueMode;
-    use rustc_hash::FxHashMap;
-    use std::cell::RefCell;
 
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -1191,7 +1184,7 @@ fn early_const_signature_lookup_reads_the_live_shared_map() {
         .try_intern_portable_path("callable", &mut string_table)
         .expect("test callable path should intern");
 
-    let signatures: EarlyConstFunctionSignatures = Rc::new(RefCell::new(FxHashMap::default()));
+    let signatures = EarlyConstFunctionSignatures::default();
     let context = ScopeContext::new_for_tests(
         ContextKind::Function,
         scope,
@@ -1217,7 +1210,7 @@ fn early_const_signature_lookup_reads_the_live_shared_map() {
     assert!(context.source_callable_contract(&declaration).is_none());
     let children: Vec<ScopeContext> = (0..128).map(|_| context.clone()).collect();
 
-    signatures.borrow_mut().insert(
+    signatures.borrow_mut().signatures.insert(
         callable_path,
         ResolvedFunctionSignature {
             receiver: None,

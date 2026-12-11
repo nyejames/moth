@@ -1,6 +1,6 @@
 `@core/html` provides compile-time HTML markup helpers as a universal Core package with MothSource backing. It publishes through a directly contained `@package.moth`, and the compiler reads ordinary Moth source from `packages/core/html/@package.moth`. See @../../#package-origins-and-backing (Package origins and backing) for origin and backing rules.
 
-`@core/html` ships as a skeleton. Its exports cover common HTML tags, formatting helpers and table components. Basic style inserts belong to `@core/css`, while browser drawing stays in the builder-specific `@builder/web/canvas` package.
+The package exports common HTML tags, formatting helpers and table components. Basic style inserts belong to `@core/css`, while browser drawing stays in the builder-specific `@builder/web/canvas` package.
 
 ### The fixed template prelude
 
@@ -27,7 +27,18 @@ A qualified selection introduces no local binding, so it never collides with a p
 
 ### Exported constants
 
-All helpers are compile-time `#String` constants that produce HTML strings. They fold at compile time and produce no runtime code.
+The package declares its HTML helpers at compile time. A wrapper such as `h1` keeps its slots open until you apply it. An application whose inputs are known can fold to a string. A runtime fill can produce that string when the page runs.
+
+[codeblock, $code "moth":
+    @core/html h1, bold
+    @core/css center, larger
+
+    simple = [h1, center, larger:Build status]
+    heading_style #= [$in style, $css "inline": text-align: center; font-size: larger;]
+    heading = [h1, heading_style:[bold:Build status]]
+]
+
+The outer bracket applies one heading wrapper. In `simple`, the two style inserts supply its style slot in order. In `heading`, a reusable named insert supplies the same style. The inner bracket wraps the text in bold. Put a receiving element in its own bracket when another wrapper needs to contain it. See @../../../patterns/components/ (HTML components) for reusable style inserts and runtime fills.
 
 #### HTML tags
 
@@ -59,7 +70,7 @@ All helpers are compile-time `#String` constants that produce HTML strings. They
 
     [td:
         [: `img`]
-        [: `<img>` with `src`, `alt` and `style` slots]
+        [: `<img>` with position 1 for `src`, the default slot for `alt` and a named `style` slot]
     ]
 
     [td:
@@ -166,9 +177,11 @@ Supported aliases:
 
 [codeblock, $code "moth":
 [codeblock, $code "moth":
-    render |name String| -> String:
-        return ["Hello, ", name]
-    ;
+    render {
+        name String -> String
+    :
+        return [:Hello, [name]]
+    }
 ]
 ]
 
@@ -196,21 +209,11 @@ The `canvas` markup helper remains in `@core/html`. Drawing functions and opaque
     fill_rect(~context, 10.0, 10.0, 50.0, 50.0)
 ]
 
-### Backend behaviour
-
-The compile-time constants need no runtime assets. They fold into HTML strings during compilation.
-
-Calls to `@builder/web/canvas` emit JavaScript runtime assets when reachable. See @../../builder/canvas/ (@builder/web/canvas) for the runtime asset contract.
-
 ### Unsupported source forms
 
 - Direct symbol-path clauses such as `@core/html/p` face rejection. Use direct selections or a namespace clause.
 - `@core/html` exposes no runtime canvas types. `Canvas2d` comes from `@builder/web/canvas`.
 - Only compile-time constants are visible inside `.mtf` files. Functions and types require an explicit dependency clause in `.moth` files.
-
-### Deferred surfaces
-
-`@core/html` ships as a skeleton. Future expansions include richer semantic tag coverage and standard slots. Higher-level layouts, components and additional style systems belong in separate packages. See @../../../progress (progress matrix) for current status.
 
 ### Related concepts
 

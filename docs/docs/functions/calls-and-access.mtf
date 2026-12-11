@@ -19,35 +19,42 @@ Function calls use positional arguments, named arguments or both.
 
 Named arguments can skip earlier defaults.
 
-User functions, struct constructors, choice payload constructors and
-source-authored receiver methods share this routing policy.
+User functions, declared callbacks, Custom Type constructors and source-authored
+receiver methods share this routing policy. A forwarded callback uses the
+receiving slot's parameter names and defaults.
 
 ### Evaluation order
 
 Moth evaluates each argument once in the order you write it, then routes the
 results to their parameters. Named arguments don't change that order. A `copy`
 reads its source at its written position and gives the call an independent
-value. A plain shared place argument keeps its access until the call uses it.
+value. A shared place argument is read at its written position and keeps its
+access until the call uses it.
 
 In this example, `replace` can replace `holder` after `copy holder.items` has
 finished. Without `copy`, `inspect` still needs the child when `replace` tries
 to change the parent, so Moth rejects the call.
 
 [codeblock, $code "moth":
-    Holder = |items {I32}|
+    Holder = (items [I32])
 
-    replace |holder ~Holder| -> I32:
-        ~holder = Holder({8, 9})
+    replace {
+        holder ~Holder -> I32
+    :
+        ~holder = Holder([8, 9])
         return holder.items.length()
-    ;
+    }
 
-    inspect |next_length I32, old {I32}| -> I32:
+    inspect {
+        next_length I32, old [I32] -> I32
+    :
         return old.length() + next_length
-    ;
+    }
 
-    holder ~= Holder({1})
+    holder ~= Holder([1])
     total = inspect(old = copy holder.items, next_length = replace(~holder))
-    ~[:[total]]
+    $runtime
+    [:[total]]
 ]
 
 In a runtime call, a whole mutable argument such as `~holder` uses two-phase
@@ -88,15 +95,26 @@ Exported signatures stay closed and must discharge failure or declare a
 compatible error slot. See @#returns-and-multiple-values (Returns and multiple
 values) for the contract.
 
+### Calls and tasks
+
+Calling `worker(writer)` runs the function on the current task. The call can
+suspend even through another function. Writing `>> worker(writer)` starts a
+child task instead. The parent invocation joins its children before returning.
+On failure it cancels and joins them. A child error reaches the parent as
+an implicit built-in failure. See @../async (Channels). These operations
+require runtime execution.
+
 ### Never calls
 
 A call whose declared contract is `-> !` is valid only as a standalone
 statement:
 
 [codeblock, $code "moth":
-    fatal |message String| -> !:
+    fatal {
+        message String -> !
+    :
         assert(false, message)
-    ;
+    }
 
     fatal("unreachable")
 ]
@@ -111,9 +129,9 @@ It is invalid in every value-consuming position:
     value String = fatal("x")
     return fatal("x")
     consume(fatal("x"))
-    if fatal("x"):
+    if fatal("x") {
         io.line("unreachable")
-    ;
+    }
 ]
 
 The same restriction applies inside arguments, operators, constructors,
@@ -129,30 +147,38 @@ value slot. See @../branching/#value-producing-if (Value-producing if).
 
 Never calls use the ordinary argument grammar.
 
-### Shared MON syntax
+### Constructor syntax and calls
 
-@../language-overview/#mon-syntax (MON syntax) names the shared parenthesised
-argument and value-construction notation. The accepted record and directive
-integrations use one argument parser with context-specific policies.
+@../language-overview/#mon-syntax (Constructor syntax) describes the shared parenthesised
+argument and value-construction notation. Calls and Custom Types share
+argument routing with context-specific policies.
 
-Calls route supplied values into a declared signature. Anonymous records require
-named fields and have no callee signature or omitted defaults. Sharing syntax
-does not enable record spreading, structural conversion or new runtime uses of
-const records.
+Calls route supplied values into a declared signature. A selected Custom Type
+variant receives common fields first, followed by its payload fields. Anonymous
+value literals use named entries. An established anonymous receiver supplies
+their exact field types and defaults. A const literal without a receiver
+supplies every field's value. Runtime anonymous literals require an established
+receiver at every node. See @../custom-types/#construction-and-fields
+(Construction and fields).
 
-Directives use the same ordinary call parser, parameter-slot router and default
-validation as functions. Ordinary `f()` remains valid. A directive's entry syntax
-rejects an authored empty `()`, even when every parameter has a default.
-Directive values retain their compile-time and specialised category rules.
+Sharing notation adds no structural conversion, field spreading or tuple
+values. Named field-only types use their named constructor. A type with variants
+requires a selected variant, even when it has only one.
+
+Directives retain their separate source operand syntax and compile-time
+category rules. They do not use parenthesised argument lists. See
+@../directives (Directives).
 
 ### Shared parameters
 
 A shared parameter receives an ordinary argument without `~`.
 
 [codeblock, $code "moth":
-    show |value String|:
+    show {
+        value String
+    :
         io.line(value)
-    ;
+    }
 
     show("hello")
 ]
@@ -164,9 +190,11 @@ Passing `~value` to a shared parameter is invalid.
 An existing mutable place needs explicit `~` at the call site.
 
 [codeblock, $code "moth":
-    increment |value ~I32|:
+    increment {
+        value ~I32
+    :
         ~value += 1
-    ;
+    }
 
     count ~= 1
     increment(~count)
@@ -186,7 +214,7 @@ A fresh rvalue can satisfy a mutable parameter without source `~`:
 
 Literals, templates, constructor calls, computed values and legal `copy`
 expressions are fresh. Writing `~` on them is invalid because `~` is place-only
-access syntax. See @../progress (Progress) for target support.
+access syntax.
 
 Binding mutability and call-site access are separate. See
 @../bindings/#mutable-bindings (Mutable bindings).

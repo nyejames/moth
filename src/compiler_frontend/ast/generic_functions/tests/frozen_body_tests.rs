@@ -18,7 +18,7 @@ use super::frozen_file_references::StableResolvedFileReferenceOutcome;
 use super::frozen_syntax::{SharedDonorIdentity, StableBodyCaptureFacts, StableBodySyntax};
 use super::preparation_freeze::{ModuleMaterialisationCapture, ModuleMaterialisationPreparation};
 use super::stable_types::GeneratedFoldedValueMaterialiser;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::ast::AstBuildResult;
 use crate::compiler_frontend::ast::Stage0ResolutionFacts;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
@@ -34,7 +34,8 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
 };
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalTypeIdentity,
+    CanonicalBuiltinType, CanonicalTraitIdentity, CanonicalTypeIdentity,
+    ModulePrivateNominalIdentity, ModulePrivateTraitIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
@@ -91,12 +92,14 @@ use crate::compiler_frontend::symbols::path_interner::{
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tests::parse_support::{
-    parse_single_file_ast_build_result, tokenize_source_for_test,
+    parse_single_file_ast_build_result, parse_single_file_ast_build_result_with_path,
+    tokenize_source_for_test,
 };
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TestSourceTokensBuilder, TokenIndex, TokenRange, TokenTag, TokenViewError,
     TokenizerEntryMode,
 };
+use crate::compiler_frontend::traits::definitions::TraitVisibility;
 use crate::compiler_frontend::{AstBuildRequest, CompilerFrontend};
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use moth_lexical::numeric::grammar::{NumericExponentSign, NumericLiteralKind, NumericLiteralSign};
@@ -3505,7 +3508,7 @@ fn const_closure_rebase_records_requester_remap_ledger_totals() {
         provider_path_table,
         provider_source_strings,
     );
-    context.const_functions[0].function_path = provider_function_path;
+    Arc::make_mut(&mut context.const_functions)[0].function_path = provider_function_path;
 
     let mut requester_fork = PathInternerFork::empty();
     let mut requester_strings = StringTable::new();
@@ -3644,21 +3647,30 @@ fn materialised_body_declaration_cursor_translates_colliding_symbol_payloads() {
 
 /// Exercise the same captured declaring inputs across independently reconstructed sidecars.
 pub(super) fn prepare_closure_fixture(
+    build_result: AstBuildResult,
+    path_fork: &PathInternerFork,
+) -> ModuleMaterialisationPreparation {
+    let fixture = generated_identity("fixture");
+    prepare_closure_fixture_for_origin(
+        build_result,
+        path_fork,
+        fixture.declaration().module_origin(),
+    )
+}
+
+fn prepare_closure_fixture_for_origin(
     mut build_result: AstBuildResult,
     path_fork: &PathInternerFork,
+    origin: &StableModuleOriginIdentity,
 ) -> ModuleMaterialisationPreparation {
     let mut builder = build_result
         .materialisation_context
         .take()
         .expect("the module retains its declaring capture");
-    let origin = generated_identity("fixture")
-        .declaration()
-        .module_origin()
-        .clone();
     builder
         .install_concrete_executable_contracts(
             &build_result.ast.const_values,
-            &origin,
+            origin,
             &FxHashMap::default(),
             &FxHashMap::default(),
             &ModuleResourceTable::new(),
@@ -3723,6 +3735,147 @@ pub(super) fn materialise_closure_request(
             None,
         )
         .expect("the stable declaring closure should reconstruct a sidecar")
+}
+
+#[test]
+fn generated_private_trait_requirement_retains_provider_request() {
+    let provider_origin = StableModuleOriginIdentity::from_portable_path(
+        StablePackageIdentity::project_local("frozen-tests"),
+        "provider".to_owned(),
+        ModuleRootRole::Normal,
+    );
+    let (provider_build, provider_paths, provider_strings) =
+        parse_single_file_ast_build_result_with_path(
+            r#"
+Request :: Query,;
+
+HANDLER must:
+    handle |This, request Request| -> String
+;
+
+keep type T |value T| -> T:
+    return value
+;
+
+$export
+show type T |value T| -> T:
+    return keep(value)
+;
+"#,
+            "provider/@mod.moth",
+        )
+        .expect("the provider should build from source");
+    let public_surface = &provider_build.public_interface_projection_input;
+    let [show] = public_surface.root_table.roots.as_slice() else {
+        panic!("show must be the only public declaration");
+    };
+    assert_eq!(
+        provider_paths
+            .component(show.path)
+            .map(|name| provider_strings.resolve(name)),
+        Some("show"),
+    );
+    assert!(
+        public_surface.trait_roots.is_empty(),
+        "HANDLER must not be published"
+    );
+    let mut provider =
+        prepare_closure_fixture_for_origin(provider_build, &provider_paths, &provider_origin);
+    let identity = closure_request(&provider, "show");
+    let (requester_build, mut paths, mut strings) =
+        parse_single_file_ast_build_result("Request = |other Bool|\n")
+            .expect("the independent requester should build");
+    let requester = prepare_closure_fixture(requester_build, &paths);
+
+    provider.stable_context = Arc::new(
+        provider
+            .stable_context
+            .rebased_for_requester_with(
+                &provider_paths.snapshot_table(),
+                &provider_strings,
+                &mut paths,
+                &mut strings,
+            )
+            .expect("the provider should retain its declaring paths in the requester"),
+    );
+    // The nested keep call makes the sidecar retain its installed environment for later requests.
+    let generated =
+        materialise_closure_request(&provider, &requester, &identity, &mut strings, &mut paths);
+    let context = generated
+        .build_result
+        .materialisation_context
+        .as_ref()
+        .expect("the nested request retains the sidecar environment")
+        .context();
+    let trait_identity = CanonicalTraitIdentity::ModulePrivate(ModulePrivateTraitIdentity::new(
+        provider_origin.clone(),
+        "provider/@mod.moth/HANDLER".to_owned(),
+    ));
+    let trait_id = context
+        .trait_environment
+        .id_for_canonical_identity(&trait_identity)
+        .expect("the generated environment must install the provider-private HANDLER");
+    let handler = context
+        .trait_environment
+        .get(trait_id)
+        .expect("HANDLER must be resolved");
+    assert_eq!(
+        handler.visibility,
+        TraitVisibility::Source { exported: false }
+    );
+    assert_eq!(
+        paths.render_portable(handler.source_file, &strings, &mut Vec::new()),
+        "provider/@mod.moth",
+    );
+    let requirement = handler
+        .requirements
+        .iter()
+        .find(|requirement| strings.resolve(requirement.name) == "handle")
+        .expect("HANDLER must retain its authored method");
+    let [request] = requirement.parameters.as_slice() else {
+        panic!("HANDLER.handle must retain its non-receiver parameter");
+    };
+    let request_identity =
+        CanonicalTypeIdentity::ModulePrivateNominal(ModulePrivateNominalIdentity::new(
+            provider_origin,
+            "provider/@mod.moth/Request".to_owned(),
+            OriginTypeCategory::Choice,
+        ));
+    assert_eq!(
+        context
+            .type_environment
+            .canonical_identity_for_type_id(request.type_id),
+        Some(&request_identity),
+    );
+
+    let visibility = context
+        .binding_environment
+        .file_visibility_by_source
+        .get(&handler.source_file)
+        .expect("the generated source must retain a visibility row");
+    assert!(
+        visibility
+            .visible_source_names
+            .keys()
+            .chain(visibility.visible_type_alias_names.keys())
+            .all(|&name| strings.resolve(name) != "Request"),
+        "the signature dependency must not make Request visible by name",
+    );
+    let provider_request_paths: Vec<_> = context
+        .nominal_type_ids_by_path
+        .iter()
+        .filter_map(|(&path, &type_id)| (type_id == request.type_id).then_some(path))
+        .collect();
+    assert!(
+        !provider_request_paths.is_empty(),
+        "the generated environment must install the provider's exact Request declaration",
+    );
+    assert!(
+        provider_request_paths
+            .iter()
+            .all(|path| !visibility.visible_declaration_paths.contains(path)),
+        "the signature dependency must not make Request visible through declaration fallback",
+    );
 }
 
 #[test]
@@ -4130,7 +4283,7 @@ fn parse_closure_files(files: &[(&str, &str)]) -> (AstBuildResult, PathInternerF
     let bound = bind_module_headers(
         syntax,
         &registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &Default::default(),
         Some(&resolver),
         &sources,

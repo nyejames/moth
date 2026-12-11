@@ -1,0 +1,9 @@
+count_visits #|stride I32| -> I32:
+    visits ~= 0
+    loop 4 to 4 by stride:
+        ~visits += 1
+    ;
+    return visits
+;
+
+result #I32 = count_visits(0)

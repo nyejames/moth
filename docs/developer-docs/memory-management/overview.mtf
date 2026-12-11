@@ -1,6 +1,6 @@
 # Memory management overview
 
-This directory is the single source of truth for accepted Moth program memory semantics.
+This directory defines Moth program memory semantics.
 
 Companion authorities:
 
@@ -15,9 +15,11 @@ Companion authorities:
 
 The source language stays small: existing values use shared access by default, copies are explicit and runtime moves are inferred by the compiler. Runtime mutation requires explicit exclusive access. Const execution retains mutation permissions but permits overlapping mutable aliases under dynamic generational access validation.
 
-These pages record the accepted memory model and target backend architecture. They include design decisions that are not yet implemented, particularly around lifetime-topology validation, retained-edge liveness, declared regions, Retained Edge Counting and collector-free backend lowering.
-
-They are not an implementation-status report. Use `docs/docs/progress/@entry.moth` for general support, and `docs/roadmap/plans/production-borrow-checker.md` for the verified current borrow-checker inventory and its work queue.
+Named and anonymous Custom Types share these rules across common fields and
+selected payloads. Pattern captures alias storage, guarded captures begin as
+readonly views and whole-value replacement respects live projections.
+@./access-and-aliasing (Access and aliasing) owns the complete contract,
+including const selection witnesses and independent frozen-value materialisation.
 
 ## The model in one paragraph
 
@@ -25,7 +27,13 @@ Moth is reference-semantic. Existing values use shared, read-only access by defa
 
 Garbage collection is a permitted physical representation of a topology that has already been proven legal. It is not the semantic correctness baseline. GC cannot legalise an invalid or unproven topology, and a release build on a backend that advertises full memory control must not fall back to a tracing collector.
 
-**Region** is Moth's general semantic lifetime-owner concept. An **inferred region** is chosen by the compiler. A **declared region** is a hard source-declared `name:` region whose membership is explicit through `into name`. A declared region is not necessarily a physical arena.
+**Region** is Moth's general semantic lifetime-owner concept. An **inferred region** is chosen by the compiler. A **declared region** is a hard lifetime introduced by `$region name`, with explicit membership through `into name`. The directive labels each directly owned body of a standalone runtime scope, loop, statement conditional, statement match or `select`. A selected body gets its own region and each loop iteration starts a fresh activation. A declared region is not necessarily a physical arena.
+
+A plain statement scope `{ ... }` controls binding visibility and preserves
+enclosing control-flow targets. It creates no declared region or task join.
+Its inferred storage may outlive a local binding when ordinary proof permits
+it. Straight-line plain scopes are transparent to ancestor placement under
+the declared-region rules, while source-scope endpoint release still applies.
 
 ## Mandatory proof and physical strategy
 
@@ -202,6 +210,21 @@ For every accepted allocation family `A`:
 
 A full-control backend can therefore reclaim every remaining allocation in `R` without tracing runtime reachability. The proof guarantees correctness. Memory quality depends on interval precision, cleanup frontiers, affine transfer, obligation reclassification, REC selection, field splitting and physical region planning.
 
+## Structured task and channel memory boundary
+
+@../../docs/async (Channels) defines the task and channel contract.
+Task invocation, channel queue, pending-operation and approved host registration
+lifecycles participate in the ordinary single-owner topology. Successful send
+commits mandatory affine transfer of an independent graph. Failed or losing
+operations preserve responsibility. Logical endpoint release and cancellation
+cleanup are observable lifecycle events, separate from physical reclamation.
+Suspension does not weaken access, provenance, outlives or declared-region
+rules. Non-atomic REC remains task-local under the cooperative model.
+
+The ordinary borrow, provenance, retention and topology checks cover channels.
+Every physical plan, including a conservative GC-native plan for HTML-JS,
+consumes the same validated continuation and cleanup requirements.
+
 ## Goals and tradeoffs
 
 - Unconditional memory safety under all backends and build profiles.
@@ -300,7 +323,7 @@ Local module compilation produces local lifetime constraints and exported summar
     ]
 
     [td:
-        [: `name:` / `into name`, destination scope, hard declared-region exits, nested declared regions]
+        [: `$region name` / `into name`, body activation, destination scope, hard declared-region exits, nested declared regions]
         [:
             - `docs/developer-docs/memory-management/declared-regions/overview.mtf`
             - `docs/developer-docs/memory-management/lifetime-regions-and-escape-validation/overview.mtf`

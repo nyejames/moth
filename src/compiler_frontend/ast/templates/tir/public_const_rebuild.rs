@@ -148,6 +148,12 @@ impl Rebuild<'_> {
     ) -> Result<TemplateIrNodeId, ExpressionParseError> {
         match piece {
             PublicConstTemplatePiece::Text(value) => self.text(value),
+            PublicConstTemplatePiece::Provenance(provenance) => {
+                Ok(self.store.push_node(TemplateIrNode::new(
+                    TemplateIrNodeKind::Provenance(provenance.clone()),
+                    self.span,
+                )))
+            }
             PublicConstTemplatePiece::Slot(slot) => {
                 let placeholder = self.slot(slot)?;
                 Ok(self.store.push_node(TemplateIrNode::new(

@@ -7,39 +7,61 @@
 //! roots, public surfaces or sibling collisions. Canonical project-local packages are structural
 //! support roots owned by `SourceTreeIndex`; this module does not interpret legacy config folders.
 
+use crate::build_system::package_selection::{
+    PackageRootBindings, SelectedSourcePackage, SelectedSourcePackages,
+};
 use crate::builder_surface::definition::damaged_package_set_report;
 use crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry;
+use crate::builder_surface::package_metadata::PackageSetMembership;
 use crate::builder_surface::{
     PackageOrigin, ProvidedSourceRoot, SourceFileKindRegistry, SourcePackageRegistry,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
-use crate::compiler_frontend::compiler_messages::{InvalidConfigReason, PreparedFailure};
+use crate::compiler_frontend::compiler_messages::{
+    CompilerStage, InvalidConfigReason, PreparedFailure,
+};
 use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
+use crate::compiler_frontend::source::SourceDatabaseBuilder;
 use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageRoots;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::projects::settings::Config;
 
 use super::project_structure_diagnostics::capture_structure_diagnostic;
-use super::source_tree_index::SourceTreeIndex;
+use super::source_tree_index::{ProjectConfigSource, SourceTreeIndex};
 
-use std::fs;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::{fmt, fs};
 
 /// One source-package boundary index paired with its package prefix, in deterministic order.
 ///
 /// WHAT: owned by [`SourcePackageBoundaryIndexes`] and iterated in package-prefix order so the
 /// Stage 0 package-boundary owner preserves one canonical package order at every surface.
-#[derive(Debug)]
 pub(crate) struct SourcePackageBoundaryIndex {
     package_prefix: String,
     index: SourceTreeIndex,
+    bindings: Option<PackageRootBindings>,
+    config_owner: Option<(Config, SourceDatabaseBuilder)>,
+}
+
+impl fmt::Debug for SourcePackageBoundaryIndex {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SourcePackageBoundaryIndex")
+            .field("package_prefix", &self.package_prefix)
+            .field("index", &self.index)
+            .field("bindings", &self.bindings)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The Stage 0 owner of one independent [`SourceTreeIndex`] per selected source-package boundary.
 ///
 /// WHAT: stores one boundary index per registered source-backed package in deterministic
-/// package-prefix order. Each index owns its own stable package identity, dense `SourceId`s,
-/// `ModuleId`s and ownership tables; raw IDs never cross boundaries.
+/// package-prefix order. Each index holds a stable package identity, module and source
+/// descriptors, and ownership tables addressed by local `ModuleId` and `SourceRecordIndex`.
+/// The boundary's `SourceDatabase` assigns `SourceId`s when it registers those source rows.
 /// WHY: the build-system authority requires Core, Builder and dependency source packages to
 /// compile as separate graphs with their own source indexes. This owner is the single Stage 0
 /// home for those indexes, and the resolver's narrow package-root view is derived from it
@@ -47,6 +69,7 @@ pub(crate) struct SourcePackageBoundaryIndex {
 #[derive(Debug, Default)]
 pub(crate) struct SourcePackageBoundaryIndexes {
     indexes: Vec<SourcePackageBoundaryIndex>,
+    project_bindings: PackageRootBindings,
 }
 
 impl SourcePackageBoundaryIndexes {
@@ -67,10 +90,99 @@ impl SourcePackageBoundaryIndexes {
     ///      routing deliberately walks every boundary instead: it must test route suffixes and
     ///      private-path rejection against the full registration set, not one known prefix.
     pub(crate) fn get(&self, package_prefix: &str) -> Option<&SourceTreeIndex> {
+        Some(&self.indexes[self.position(package_prefix)?].index)
+    }
+
+    fn position(&self, package_prefix: &str) -> Option<usize> {
         self.indexes
             .binary_search_by(|entry| entry.package_prefix.as_str().cmp(package_prefix))
             .ok()
-            .map(|index| &self.indexes[index].index)
+    }
+
+    pub(super) fn shared_prefixes(&self) -> impl Iterator<Item = &str> {
+        self.indexes
+            .iter()
+            .filter(|entry| entry.bindings.is_none())
+            .map(|entry| entry.package_prefix.as_str())
+    }
+
+    pub(super) fn is_exact_package(&self, boundary_key: &str) -> bool {
+        self.position(boundary_key)
+            .is_some_and(|index| self.indexes[index].bindings.is_some())
+    }
+
+    pub(super) fn package_bindings(&self, consumer: Option<&str>) -> Option<&PackageRootBindings> {
+        match consumer {
+            None => Some(&self.project_bindings),
+            Some(key) => self.indexes[self.position(key)?].bindings.as_ref(),
+        }
+    }
+
+    pub(super) fn take_package_config(
+        &mut self,
+        boundary_key: &str,
+    ) -> Option<(Config, SourceDatabaseBuilder)> {
+        let index = self.position(boundary_key)?;
+        self.indexes[index].config_owner.take()
+    }
+
+    pub(super) fn attach_selected_packages(
+        &mut self,
+        catalogue: SelectedSourcePackages,
+        source_file_kinds: &SourceFileKindRegistry,
+        external_import_providers: &ExternalImportProviderRegistry,
+        strings: &mut StringTable,
+    ) -> Result<(), PreparedFailure> {
+        self.project_bindings = catalogue.project_bindings;
+        if catalogue.packages.is_empty() {
+            return Ok(());
+        }
+        // These indexes are admitted once, in canonical order rather than library search order.
+        for (package_prefix, package) in catalogue.packages {
+            let SelectedSourcePackage {
+                identity,
+                root,
+                config,
+                sources,
+                bindings,
+            } = package;
+            let config_source = sources
+                .config_source_id()
+                .map(|source_id| ProjectConfigSource {
+                    source_id,
+                    source_files: sources.sources().as_ref(),
+                });
+            let index = SourceTreeIndex::discover_package(
+                root,
+                identity,
+                &package_prefix,
+                PackageSetMembership::Ordinary,
+                config_source,
+                source_file_kinds,
+                external_import_providers,
+                strings,
+            )?;
+            self.indexes.push(SourcePackageBoundaryIndex {
+                package_prefix,
+                index,
+                bindings: Some(bindings),
+                config_owner: Some((config, sources)),
+            });
+        }
+        self.indexes
+            .sort_unstable_by(|left, right| left.package_prefix.cmp(&right.package_prefix));
+        if self
+            .indexes
+            .windows(2)
+            .any(|pair| pair[0].package_prefix == pair[1].package_prefix)
+        {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::ProjectBuildAssembly,
+                "selected exact package key overlaps a shared registration",
+            )
+            .into());
+        }
+        Ok(())
     }
 
     /// Derive the resolver's narrow package-root view from indexed facts.
@@ -82,15 +194,16 @@ impl SourcePackageBoundaryIndexes {
     /// diagnostics during index construction, so every successful index contributes one validated
     /// support facade. A paired package's normal root never becomes the external surface.
     pub(crate) fn prepared_source_package_roots(&self) -> PreparedSourcePackageRoots {
-        let mut entries = Vec::with_capacity(self.indexes.len());
+        let mut entries = Vec::new();
 
-        for (package_prefix, index) in self.iter() {
+        for entry in self.indexes.iter().filter(|entry| entry.bindings.is_none()) {
+            let (package_prefix, index) = (&entry.package_prefix, &entry.index);
             let root = index.entry_root().to_path_buf();
             let root_file = index
                 .package_public_root_file()
                 .expect("a successful package boundary index has a support facade root")
                 .to_path_buf();
-            entries.push((package_prefix.to_owned(), root, root_file));
+            entries.push((package_prefix.clone(), root, root_file));
         }
 
         PreparedSourcePackageRoots::from_entries(entries)
@@ -130,18 +243,31 @@ pub(crate) fn reject_project_package_prefix_collision(
     Ok(())
 }
 
+pub(in crate::build_system) fn canonical_registered_source_root(
+    root: &ProvidedSourceRoot,
+    membership: PackageSetMembership,
+) -> Result<PathBuf, InfrastructureFailure> {
+    let ProvidedSourceRoot::Filesystem(path) = root;
+    fs::canonicalize(path).map_err(|error| {
+        let mut reason = format!("Failed to canonicalize source-backed package root: {error}");
+        if let Some(report) = damaged_package_set_report(membership) {
+            reason.push_str(". ");
+            reason.push_str(&report);
+        }
+        InfrastructureFailure::filesystem(CompilerStage::ProjectBuildAssembly, path, reason)
+    })
+}
+
 /// Build one source-package boundary index per registered source-backed package.
 ///
-/// WHAT: canonicalizes each registered filesystem root, traverses it as an independent
-/// `SourceTreeIndex` with its own stable package identity, and stores the indexes in
-/// deterministic package-prefix order. The traversal owns direct root discovery and sibling
-/// `.moth` file/folder collisions for each package tree, so no separate package-root or
-/// package-tree collision scan remains.
+/// WHAT: uses canonical roots prepared for exact-package selection if present, otherwise prepares
+/// them here, then traverses each root once in deterministic package-prefix order.
 /// WHY: Stage 0 owns filesystem preparation. Each package boundary owns a separate index so
 /// raw `SourceId`/`ModuleId` values never cross boundaries, and the resolver view is derived
 /// from indexed facts rather than rediscovered.
 pub(crate) fn build_source_package_boundary_indexes(
     source_packages: &SourcePackageRegistry,
+    mut prepared_roots: Option<BTreeMap<String, PathBuf>>,
     source_file_kinds: &SourceFileKindRegistry,
     external_import_providers: &ExternalImportProviderRegistry,
     string_table: &mut StringTable,
@@ -149,21 +275,17 @@ pub(crate) fn build_source_package_boundary_indexes(
     let mut indexes = Vec::new();
 
     for package in source_packages.iter() {
-        let ProvidedSourceRoot::Filesystem(path) = &package.root;
-        // Canonicalize each registered filesystem root before traversal so the package index
-        // never proceeds against a path whose canonicalization failed.
-        let canonical_root = fs::canonicalize(path).map_err(|error| {
-            let mut reason = format!("Failed to canonicalize source-backed package root: {error}");
-            if let Some(report) = damaged_package_set_report(package.package_set_membership) {
-                reason.push_str(". ");
-                reason.push_str(&report);
+        let canonical_root = match &mut prepared_roots {
+            Some(roots) => roots.remove(&package.package_prefix).unwrap_or_else(|| {
+                crate::compiler_bug!(
+                    CompilerStage::ProjectBuildAssembly,
+                    "exact-package selection must prepare every registered source root"
+                )
+            }),
+            None => {
+                canonical_registered_source_root(&package.root, package.package_set_membership)?
             }
-            InfrastructureFailure::filesystem(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                path,
-                reason,
-            )
-        })?;
+        };
 
         let package_identity =
             StablePackageIdentity::source_package(package.metadata.origin, &package.package_prefix);
@@ -173,6 +295,7 @@ pub(crate) fn build_source_package_boundary_indexes(
             package_identity,
             &package.package_prefix,
             package.package_set_membership,
+            None,
             source_file_kinds,
             external_import_providers,
             string_table,
@@ -181,10 +304,15 @@ pub(crate) fn build_source_package_boundary_indexes(
         indexes.push(SourcePackageBoundaryIndex {
             package_prefix: package.package_prefix.clone(),
             index,
+            bindings: None,
+            config_owner: None,
         });
     }
 
     // `source_packages.iter()` already yields package-prefix order from the registry's `BTreeMap`,
     // so the owner preserves one canonical package order without an explicit re-sort.
-    Ok(SourcePackageBoundaryIndexes { indexes })
+    Ok(SourcePackageBoundaryIndexes {
+        indexes,
+        project_bindings: PackageRootBindings::new(),
+    })
 }

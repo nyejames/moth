@@ -1,0 +1,2 @@
+project #= (name = "test_project", const_work_limit = 100, const_memory_limit_mb = 1)
+html #= ()

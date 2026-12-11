@@ -29,8 +29,8 @@ use crate::compiler_frontend::ast::statements::diagnostics::{
 };
 use crate::compiler_frontend::ast::statements::loops::create_loop;
 use crate::compiler_frontend::ast::statements::match_arm_boundaries::{
-    current_token_starts_colon_separated_arm_header, current_token_starts_match_arm_header,
-    same_line_match_arm_anchor,
+    current_token_starts_colon_separated_arm_header, same_line_match_arm_anchor,
+    token_index_starts_match_arm_header,
 };
 use crate::compiler_frontend::ast::statements::multi_bind::{
     MultiBindStatement, parse_multi_bind_statement,
@@ -138,10 +138,11 @@ fn parse_statement_template(
     path_fork: &mut PathInternerFork,
 ) -> StatementDispatchResult<Template> {
     let template_span = Some(token_stream.current_span());
+    let template_context = context.new_template_parsing_context();
     let template = Template::new_with_type_interner(
         token_stream,
         context.scope,
-        context,
+        &template_context,
         type_interner,
         expression_builder,
         const_values,
@@ -499,7 +500,7 @@ pub(crate) fn parse_function_body_statements(
                 },
                 |cursor| {
                     in_match_arm
-                        && (current_token_starts_match_arm_header(cursor).is_some()
+                        && (token_index_starts_match_arm_header(cursor, cursor.position())
                             || current_token_starts_colon_separated_arm_header(cursor))
                 },
             )?;
@@ -555,8 +556,7 @@ pub(crate) fn parse_function_body_statements(
         // Match-arm bodies end when the next line-initial arm header or `else` is reached.
         // Same-line accidental second arms are rejected here before statement dispatch.
         if context.kind == ContextKind::MatchArm {
-            if let Some(candidate) = current_token_starts_match_arm_header(token_stream) {
-                debug_assert_eq!(candidate.start_index, token_stream.position());
+            if token_index_starts_match_arm_header(token_stream, token_stream.position()) {
                 break;
             }
 
@@ -711,6 +711,7 @@ pub(crate) fn parse_function_body_statements(
                 create_branch(
                     token_stream,
                     context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?,
+                    &context.kind,
                     type_interner,
                     expression_builder,
                     const_values,
@@ -812,7 +813,9 @@ pub(crate) fn parse_function_body_statements(
                             InvalidFallibleHandlingReason::ThenCrossesBlockedConstruct
                         }
                         ContextKind::Loop => InvalidFallibleHandlingReason::ThenInsideLoopBody,
-                        ContextKind::CatchHandler | ContextKind::Template => {
+                        ContextKind::CatchHandler
+                        | ContextKind::Template
+                        | ContextKind::ConstTemplate => {
                             InvalidFallibleHandlingReason::ThenCrossesBlockedConstruct
                         }
                         _ => InvalidFallibleHandlingReason::ThenWithNoActiveValueTarget,
@@ -910,7 +913,7 @@ pub(crate) fn parse_function_body_statements(
                     )));
                 }
 
-                ContextKind::Template => {
+                ContextKind::Template | ContextKind::ConstTemplate => {
                     return Err(statement_dispatch_error(unexpected_scope_close(
                         UnexpectedScopeCloseContext::Template,
                         token_stream,

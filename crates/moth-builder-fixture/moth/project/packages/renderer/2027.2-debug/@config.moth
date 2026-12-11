@@ -1,0 +1,8 @@
+project #= (
+    name = "renderer",
+    version = "2027.2-debug",
+)
+
+game #= (
+    title = "package only",
+)

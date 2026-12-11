@@ -39,7 +39,7 @@ use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicFoldedValue};
-use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
+use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::compiler_bug::CompilerBugReport;
@@ -74,10 +74,10 @@ use crate::compiler_frontend::semantic_identity::{
     ModulePrivateExecutableIdentity, ModuleRootRole, StableModuleOriginIdentity,
     StablePackageIdentity,
 };
+use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathInternerBuilder, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::projects::settings::Config;
-use crate::projects::settings::ProjectMetadataField;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -576,36 +576,6 @@ fn combined_publication_rejects_module_after_valid_generated_preflight_without_m
 }
 
 #[test]
-fn project_metadata_fingerprint_tracks_name_type_and_value_structure() {
-    let int_type =
-        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(FixedScalar::I32));
-    let bool_type = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool);
-    let one = PublicFoldedValue::FixedScalar(
-        FixedScalarValue::signed(FixedScalar::I32, 1).expect("a test value fits I32"),
-    );
-    let two = PublicFoldedValue::FixedScalar(
-        FixedScalarValue::signed(FixedScalar::I32, 2).expect("a test value fits I32"),
-    );
-
-    assert_eq!(
-        super::config_boundary::project_metadata_fingerprint("count", &int_type, &one),
-        super::config_boundary::project_metadata_fingerprint("count", &int_type, &one)
-    );
-    assert_ne!(
-        super::config_boundary::project_metadata_fingerprint("count", &int_type, &one),
-        super::config_boundary::project_metadata_fingerprint("other", &int_type, &one)
-    );
-    assert_ne!(
-        super::config_boundary::project_metadata_fingerprint("count", &int_type, &one),
-        super::config_boundary::project_metadata_fingerprint("count", &bool_type, &one)
-    );
-    assert_ne!(
-        super::config_boundary::project_metadata_fingerprint("count", &int_type, &one),
-        super::config_boundary::project_metadata_fingerprint("count", &int_type, &two)
-    );
-}
-
-#[test]
 fn effective_project_fields_exclude_internal_unschematized_defaults() {
     let _temp = tempfile::tempdir().expect("should create project dir");
     let mut config = Config::new(_temp.path().to_path_buf());
@@ -614,12 +584,6 @@ fn effective_project_fields_exclude_internal_unschematized_defaults() {
     // metadata, fixed contract facts or `@project` members.
     config.max_errors_per_module = NonZeroU32::new(9);
     config.max_errors_per_project = None;
-    config.extra_project_fields.push(ProjectMetadataField {
-        name: "DisplayName".to_owned(),
-        type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
-        value: PublicFoldedValue::String(OwnedFoldedString::Text("Docs".to_owned())),
-        span: None,
-    });
     let string_table = StringTable::new();
 
     let fields = super::config_boundary::effective_project_fields(&config, &string_table)
@@ -629,8 +593,13 @@ fn effective_project_fields_exclude_internal_unschematized_defaults() {
         .map(|field| field.name.as_str())
         .collect::<Vec<_>>();
 
-    assert_eq!(names, vec!["name", "version", "DisplayName"]);
-    let globals = super::config_boundary::build_project_globals_interface(&config, &fields)
+    assert_eq!(names, ["name", "version", "author", "license"]);
+    for field in &fields[1..] {
+        assert_eq!(field.value, PublicFoldedValue::OptionNone);
+        assert!(field.span.is_none());
+    }
+
+    let globals = super::config_boundary::build_project_globals_interface(&config, None, &fields)
         .expect("the project-global provider should build")
         .expect("a loaded config should publish project globals");
     let public_names = globals
@@ -652,16 +621,12 @@ fn effective_project_fields_exclude_internal_unschematized_defaults() {
 }
 
 #[test]
-fn effective_project_fields_classify_fixed_and_metadata_kinds() {
+fn effective_project_fields_preserve_required_and_optional_string_types() {
     let _temp = tempfile::tempdir().expect("should create project dir");
     let mut config = Config::new(_temp.path().to_path_buf());
     config.project_name = "docs".to_owned();
-    config.extra_project_fields.push(ProjectMetadataField {
-        name: "complex".to_owned(),
-        type_identity: CanonicalTypeIdentity::AnonymousConstRecord,
-        value: PublicFoldedValue::Record(Vec::new()),
-        span: None,
-    });
+    config.author = Some("Docs".to_owned());
+    config.license = Some("MIT".to_owned());
     let string_table = StringTable::new();
 
     let fields = super::config_boundary::effective_project_fields(&config, &string_table)
@@ -672,7 +637,7 @@ fn effective_project_fields_classify_fixed_and_metadata_kinds() {
             .iter()
             .map(|field| field.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["name", "version", "complex"]
+        vec!["name", "version", "author", "license"]
     );
     assert!(matches!(
         &fields[0].kind,
@@ -682,33 +647,37 @@ fn effective_project_fields_classify_fixed_and_metadata_kinds() {
             ..
         }
     ));
-    assert!(matches!(
-        &fields[1].kind,
-        super::config_boundary::EffectiveProjectFieldKind::FixedPrimitive {
-            value_type: BuildInputType::Optional(PrimitiveBuildInputType::String),
-            required: false,
-            ..
-        }
-    ));
-    assert!(matches!(
-        &fields[2].kind,
-        super::config_boundary::EffectiveProjectFieldKind::Metadata
-    ));
+    for field in &fields[1..] {
+        assert!(matches!(
+            &field.kind,
+            super::config_boundary::EffectiveProjectFieldKind::FixedPrimitive {
+                value_type: BuildInputType::Optional(PrimitiveBuildInputType::String),
+                required: false,
+                ..
+            }
+        ));
+    }
 
     assert!(super::config_boundary::input_contract_facts(&fields).is_empty());
 }
 
 #[test]
-fn effective_project_fields_keep_private_input_and_receiving_field_distinct() {
+fn effective_project_fields_share_optional_types_values_and_fingerprints() {
     let _temp = tempfile::tempdir().expect("should create project dir");
     let mut config = Config::new(_temp.path().to_path_buf());
     config.project_name = "docs".to_owned();
+    config.version = Some("2.0".to_owned());
 
     let mut string_table = StringTable::new();
+    let literal_fields = super::config_boundary::effective_project_fields(&config, &string_table)
+        .expect("the literal project snapshot should build");
+
     let input_name = BuildInputName::new("release_version").expect("valid input name");
     let input_field_name = string_table.intern(input_name.as_str());
     let input_contract = BuildInputType::Primitive(PrimitiveBuildInputType::String);
     let input_value = Some(PrimitiveBuildValue::String("2.0".to_owned()));
+    let input_fingerprint =
+        build_config_fingerprint(input_name.as_str(), input_contract, input_value.as_ref());
     config
         .config_resolution_records
         .push(ConfigResolutionRecord {
@@ -717,53 +686,79 @@ fn effective_project_fields_keep_private_input_and_receiving_field_distinct() {
             contract: input_contract,
             required: false,
             default: input_value.clone(),
-            value: input_value.clone(),
+            value: input_value,
             origin: BuildConfigValueOrigin::DeclarationDefault,
-            fingerprint: build_config_fingerprint(
-                input_name.as_str(),
-                input_contract,
-                input_value.as_ref(),
-            ),
+            fingerprint: input_fingerprint,
             marker_span: None,
             value_location: None,
         });
-    let receiving_field_name = string_table.intern("version");
-    config
-        .project_field_config_dependencies
-        .push(FoldedConfigProjectFieldDependency {
-            field_name: receiving_field_name,
-            input_names: vec![input_name.clone()],
-            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
-            value: PublicFoldedValue::String(OwnedFoldedString::Text("2.0".to_owned())),
-            span: None,
-        });
+    let input_backed_version_span = SourceSpan::new(
+        SourceId::COMPILATION_ROOT,
+        LocalSpan::exact(24, 3, &mut ExtendedSpanBuilder::default())
+            .expect("the test span should fit inline"),
+    );
+    for (name, span) in [
+        ("version", Some(input_backed_version_span)),
+        ("author", None),
+    ] {
+        config
+            .project_field_config_dependencies
+            .push(FoldedConfigProjectFieldDependency {
+                field_name: string_table.intern(name),
+                input_names: vec![input_name.clone()],
+                span,
+            });
+    }
 
     let fields = super::config_boundary::effective_project_fields(&config, &string_table)
-        .expect("the effective project snapshot should build");
+        .expect("the input-backed project snapshot should build");
     assert_eq!(
         fields
             .iter()
             .map(|field| field.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["version", "name", "release_version"]
+        ["name", "version", "author", "license", "release_version"]
     );
+    let version = &fields[1];
+    let author = &fields[2];
+    let private_input = &fields[4];
+    let optional_string = CanonicalTypeIdentity::Option(Box::new(CanonicalTypeIdentity::Builtin(
+        CanonicalBuiltinType::String,
+    )));
+    assert_eq!(version.type_identity, optional_string);
+    assert_eq!(
+        version.value,
+        PublicFoldedValue::OptionSome(Box::new(PublicFoldedValue::String(
+            OwnedFoldedString::Text("2.0".to_owned()),
+        )))
+    );
+    assert_eq!(version.span, Some(input_backed_version_span));
+    assert_eq!(author.type_identity, optional_string);
+    assert_eq!(author.value, PublicFoldedValue::OptionNone);
+    assert!(author.span.is_none());
+    assert_eq!(version.fingerprint, literal_fields[1].fingerprint);
+    assert_eq!(author.fingerprint, literal_fields[2].fingerprint);
+    for field in [version, author] {
+        assert!(matches!(
+            &field.kind,
+            super::config_boundary::EffectiveProjectFieldKind::InputDependent { input_names }
+                if input_names.as_slice() == std::slice::from_ref(&input_name)
+        ));
+    }
     assert!(matches!(
-        &fields[0].kind,
-        super::config_boundary::EffectiveProjectFieldKind::InputDependent { input_names }
-            if input_names == &vec![input_name.clone()]
-    ));
-    assert!(matches!(
-        &fields[2].kind,
+        &private_input.kind,
         super::config_boundary::EffectiveProjectFieldKind::InputContract { .. }
     ));
+    assert_eq!(private_input.fingerprint, input_fingerprint);
+    assert_ne!(private_input.fingerprint, version.fingerprint);
 
     let direct_names = super::config_boundary::input_contract_facts(&fields)
         .into_iter()
         .map(|fact| fact.name().as_str().to_owned())
         .collect::<Vec<_>>();
-    assert_eq!(direct_names, vec!["release_version"]);
+    assert_eq!(direct_names, ["release_version"]);
 
-    let globals = super::config_boundary::build_project_globals_interface(&config, &fields)
+    let globals = super::config_boundary::build_project_globals_interface(&config, None, &fields)
         .expect("the project-global provider should build")
         .expect("a loaded config should publish project globals");
     let public_names = globals
@@ -772,8 +767,20 @@ fn effective_project_fields_keep_private_input_and_receiving_field_distinct() {
         .iter()
         .map(|binding| binding.public_name())
         .collect::<Vec<_>>();
-    assert!(public_names.contains(&"version"));
-    assert!(!public_names.contains(&"release_version"));
+    assert_eq!(public_names, ["author", "license", "name", "version"]);
+
+    config.version = None;
+    let fields_with_missing_version =
+        super::config_boundary::effective_project_fields(&config, &string_table)
+            .expect("the updated project snapshot should build");
+    assert_eq!(
+        fields_with_missing_version[1].value,
+        PublicFoldedValue::OptionNone
+    );
+    assert_ne!(
+        fields_with_missing_version[1].fingerprint,
+        version.fingerprint
+    );
 }
 
 /// Build one minimal semantic result whose path fork carries one module-local path node, so
@@ -1437,6 +1444,7 @@ fn canonical_tail_retains_donor_only_package_identity() {
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &BuildConfigInputSet::new(),
         FrontendCompilationMode::Canonical,
     )

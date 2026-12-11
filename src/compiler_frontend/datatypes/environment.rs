@@ -29,10 +29,9 @@ use std::sync::Arc;
 
 use super::callable_returns::FunctionReturnContract;
 use super::definitions::{
-    BuiltinTypeDefinition, ChoiceTypeDefinition, ChoiceVariantDefinition,
-    ChoiceVariantPayloadDefinition, ConstructedTypeDefinition, ExternalTypeDefinition,
-    FieldDefinition, FunctionParameterDefinition, FunctionTypeDefinition,
-    GenericInstanceDefinition, GenericParameterDefinition, StructTypeDefinition, TypeDefinition,
+    BuiltinTypeDefinition, ConstructedTypeDefinition, CustomTypeDefinition,
+    CustomVariantDefinition, ExternalTypeDefinition, FieldDefinition, FunctionParameterDefinition,
+    FunctionTypeDefinition, GenericInstanceDefinition, GenericParameterDefinition, TypeDefinition,
 };
 use super::generic_bindings::{BindingConflict, GenericTypeBindings};
 use super::generic_identity_bridge::{
@@ -84,6 +83,25 @@ pub struct BuiltinTypes {
 //  Type Environment
 // -----------------------------------------------------------
 
+/// Substituted common fields and variant payloads for one generic instance.
+///
+/// Both slices are always stored. A field-only instance has an empty variant slice and a
+/// variant-only instance has an empty common-field slice. The cache keeps canonical instance
+/// `TypeId`s stable when a nominal shell is completed.
+#[derive(Debug, Clone)]
+struct GenericInstanceMembers {
+    fields: Box<[FieldDefinition]>,
+    variants: Box<[CustomVariantDefinition]>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct NominalRegistration {
+    type_id: TypeId,
+    // An unresolved shell is not a completed empty type. A choice can own variant
+    // identities before consumers may interpret empty payloads as bare variants.
+    members_published: bool,
+}
+
 /// Owns resolved frontend semantic type identity.
 #[derive(Debug, Clone)]
 pub struct TypeEnvironment {
@@ -107,9 +125,9 @@ pub struct TypeEnvironment {
     canonical_identities: FxHashMap<TypeId, CanonicalTypeIdentity>,
 
     // Nominal definition storage.
-    // `NominalTypeId.0 - inherited_nominal_count()` indexes into `nominal_type_ids`.
-    // The pointed-to `TypeId` owns the single canonical struct/choice payload in `types`.
-    nominal_type_ids: Vec<TypeId>,
+    // `NominalTypeId.0 - inherited_nominal_count()` indexes the local registrations.
+    // The pointed-to `TypeId` owns the single canonical custom payload in `types`.
+    nominal_registrations: Vec<NominalRegistration>,
 
     // Generic parameter list storage (indexed by GenericParameterListId.0).
     generic_parameter_lists: Vec<GenericParameterList>,
@@ -139,13 +157,12 @@ pub struct TypeEnvironment {
     // this marker is never writable or spellable in source.
     anonymous_const_record: TypeId,
 
-    // Cached substituted fields/variants for generic instances.
+    // Cached substituted members for generic instances.
     // WHAT: eagerly computed when a generic instance is interned so that
     //       fields_for/variants_for can return substituted views without &mut self.
     // WHY: many AST call sites hold &TypeEnvironment; lazy substitution with
     //      interning would require &mut self or interior mutability.
-    generic_instance_fields: FxHashMap<TypeId, Vec<FieldDefinition>>,
-    generic_instance_variants: FxHashMap<TypeId, Vec<ChoiceVariantDefinition>>,
+    generic_instance_members: FxHashMap<TypeId, GenericInstanceMembers>,
 
     // Reuses recursive generic substitutions within one module-local environment.
     // WHAT: maps a source TypeId plus a deterministic parameter mapping to the
@@ -277,7 +294,7 @@ impl TypeEnvironment {
             generic_instance_ids: FxHashMap::default(),
             canonical_type_ids: FxHashMap::default(),
             canonical_identities: FxHashMap::default(),
-            nominal_type_ids: Vec::new(),
+            nominal_registrations: Vec::new(),
             generic_parameter_lists: Vec::new(),
             generic_parameter_ids: FxHashMap::default(),
             trait_bounds_by_generic_parameter_id: FxHashMap::default(),
@@ -292,8 +309,7 @@ impl TypeEnvironment {
                 none: TypeId(0),
             },
             anonymous_const_record: TypeId(0),
-            generic_instance_fields: FxHashMap::default(),
-            generic_instance_variants: FxHashMap::default(),
+            generic_instance_members: FxHashMap::default(),
             substitution_cache: FxHashMap::default(),
         };
 
@@ -363,7 +379,7 @@ impl TypeEnvironment {
             generic_instance_ids: FxHashMap::default(),
             canonical_type_ids: FxHashMap::default(),
             canonical_identities: FxHashMap::default(),
-            nominal_type_ids: Vec::new(),
+            nominal_registrations: Vec::new(),
             generic_parameter_lists: Vec::new(),
             generic_parameter_ids: FxHashMap::default(),
             trait_bounds_by_generic_parameter_id: FxHashMap::default(),
@@ -372,8 +388,7 @@ impl TypeEnvironment {
             next_generic_parameter_list_id: self.next_generic_parameter_list_id,
             builtins: self.builtins,
             anonymous_const_record: self.anonymous_const_record,
-            generic_instance_fields: FxHashMap::default(),
-            generic_instance_variants: FxHashMap::default(),
+            generic_instance_members: FxHashMap::default(),
             substitution_cache: FxHashMap::default(),
         }
     }
@@ -391,7 +406,7 @@ impl TypeEnvironment {
     }
 
     fn nominal_count(&self) -> usize {
-        self.inherited_nominal_count() + self.nominal_type_ids.len()
+        self.inherited_nominal_count() + self.nominal_registrations.len()
     }
 
     fn inherited_generic_parameter_list_count(&self) -> usize {
@@ -446,12 +461,8 @@ impl TypeEnvironment {
             }
         }
 
-        for fields in self.generic_instance_fields.values_mut() {
-            Self::remap_fields(fields, remap);
-        }
-
-        for variants in self.generic_instance_variants.values_mut() {
-            Self::remap_variants(variants, remap);
+        for members in self.generic_instance_members.values_mut() {
+            Self::remap_variants(&mut members.variants, remap);
         }
     }
 
@@ -634,22 +645,17 @@ impl TypeEnvironment {
 
     /// Returns the generic parameter list ID associated with a type, if any.
     ///
-    /// WHAT: resolves struct, choice, and generic instance types to their parameter list.
+    /// WHAT: resolves custom and generic instance types to their parameter list.
     /// WHY: generic substitution needs to know which parameters the instance arguments replace.
     pub fn generic_parameter_list_id_for_type(
         &self,
         type_id: TypeId,
     ) -> Option<GenericParameterListId> {
         match self.get(type_id)? {
-            TypeDefinition::Struct(def) => def.generic_parameters,
-            TypeDefinition::Choice(def) => def.generic_parameters,
+            TypeDefinition::Custom(definition) => definition.generic_parameters,
             TypeDefinition::GenericInstance(instance) => self
-                .struct_definition(instance.base)
-                .and_then(|definition| definition.generic_parameters)
-                .or_else(|| {
-                    self.choice_definition(instance.base)
-                        .and_then(|definition| definition.generic_parameters)
-                }),
+                .custom_type_definition(instance.base)
+                .and_then(|definition| definition.generic_parameters),
             _ => None,
         }
     }
@@ -758,8 +764,7 @@ impl TypeEnvironment {
             },
 
             TypeDefinition::Builtin(..)
-            | TypeDefinition::Struct(..)
-            | TypeDefinition::Choice(..)
+            | TypeDefinition::Custom(..)
             | TypeDefinition::External(..)
             | TypeDefinition::GenericParameter(..)
             | TypeDefinition::AnonymousConstRecordMarker => crate::compiler_bug!(
@@ -838,82 +843,64 @@ impl TypeEnvironment {
         self.intern_generic_instance(base, substituted_arguments)
     }
 
-    /// Eagerly computes and caches substituted fields/variants for a generic instance.
+    /// Eagerly computes and caches substituted members for a generic instance.
     ///
-    /// WHAT: called automatically when a generic instance is interned. Pre-computes
-    ///       the field and variant definitions with concrete types so that later
-    ///       queries can use &self only.
-    fn populate_generic_instance_substitutions(
+    /// WHAT: called automatically when a generic instance is interned. Substitutes common fields
+    ///       and every payload field so later queries can use `&self` only.
+    fn populate_generic_instance_members(
         &mut self,
         instance_type_id: TypeId,
         base: NominalTypeId,
         arguments: &[TypeId],
     ) {
-        let struct_def = self.struct_definition(base).cloned();
-        if let Some(struct_def) = struct_def {
-            if let Some(param_list_id) = struct_def.generic_parameters
-                && let Some(mapping) = self.build_parameter_mapping(param_list_id, arguments)
-            {
-                let mut substituted_fields = Vec::with_capacity(struct_def.fields.len());
-                for field in struct_def.fields.iter() {
-                    substituted_fields.push(FieldDefinition {
-                        name: field.name,
-                        type_id: self.substitute_type_id(field.type_id, &mapping),
-                        span: field.span,
-                    });
-                }
-                self.generic_instance_fields
-                    .insert(instance_type_id, substituted_fields);
-            }
+        let Some(definition) = self.custom_type_definition(base) else {
+            return;
+        };
+        let Some(parameter_list_id) = definition.generic_parameters else {
+            return;
+        };
+        let Some(mapping) = self.build_parameter_mapping(parameter_list_id, arguments) else {
+            return;
+        };
+        if !self.nominal_members_published(base) {
+            self.generic_instance_members.insert(
+                instance_type_id,
+                GenericInstanceMembers {
+                    fields: Box::new([]),
+                    variants: Box::new([]),
+                },
+            );
             return;
         }
 
-        let choice_def = self.choice_definition(base).cloned();
-        if let Some(choice_def) = choice_def
-            && let Some(param_list_id) = choice_def.generic_parameters
-            && let Some(mapping) = self.build_parameter_mapping(param_list_id, arguments)
-        {
-            let mut substituted_variants = Vec::with_capacity(choice_def.variants.len());
-            for variant in choice_def.variants.iter() {
-                let substituted_payload = match &variant.payload {
-                    ChoiceVariantPayloadDefinition::Unit => ChoiceVariantPayloadDefinition::Unit,
-                    ChoiceVariantPayloadDefinition::Record { fields } => {
-                        let mut substituted_record_fields = Vec::with_capacity(fields.len());
-                        for field in fields.iter() {
-                            substituted_record_fields.push(FieldDefinition {
-                                name: field.name,
-                                type_id: self.substitute_type_id(field.type_id, &mapping),
-                                span: field.span,
-                            });
-                        }
-                        ChoiceVariantPayloadDefinition::Record {
-                            fields: substituted_record_fields.into_boxed_slice(),
-                        }
-                    }
-                };
-                substituted_variants.push(ChoiceVariantDefinition {
-                    name: variant.name,
-                    tag: variant.tag,
-                    payload: substituted_payload,
-                    span: variant.span,
-                });
-            }
-            self.generic_instance_variants
-                .insert(instance_type_id, substituted_variants);
+        // Substitution can intern types and grow the definition table. Copy the owned member
+        // slices once, then substitute in place in the same storage the cache will hold.
+        let mut fields = definition.fields.clone();
+        let mut variants = definition.variants.clone();
+        for field in &mut fields {
+            field.type_id = self.substitute_type_id(field.type_id, &mapping);
         }
+        for variant in &mut variants {
+            for field in &mut variant.payload {
+                field.type_id = self.substitute_type_id(field.type_id, &mapping);
+            }
+        }
+        self.generic_instance_members.insert(
+            instance_type_id,
+            GenericInstanceMembers { fields, variants },
+        );
     }
 
-    /// Refreshes cached substituted definitions for every instance of one nominal type.
+    /// Refreshes cached substituted members for every instance of one nominal type.
     ///
-    /// WHAT: recomputes generic instance field/variant views after a nominal shell is patched
-    /// with resolved fields or variants.
+    /// WHAT: recomputes the one member cache after a nominal shell is completed.
     /// WHY: instances may be interned while headers still carry unresolved shell data, and the
-    /// cached substituted view must track the final canonical definition.
+    /// cached substituted view must track the final canonical definition without re-interning
+    /// the instance `TypeId`.
     fn refresh_generic_instance_substitutions_for_nominal(&mut self, base: NominalTypeId) {
-        // Nominal patching can change the substituted field/variant views that
-        // generic instances expose. The substituted TypeId usually stays the
-        // same, but clearing keeps the cache contract tied to current nominal
-        // definitions instead of relying on callers to reason about refresh order.
+        // Nominal completion can change the substituted member views that generic instances
+        // expose. The substituted TypeId usually stays the same, but clearing keeps the cache
+        // contract tied to current nominal definitions.
         self.substitution_cache.clear();
 
         let instances: Vec<(TypeId, Box<[TypeId]>)> = self
@@ -924,9 +911,8 @@ impl TypeEnvironment {
             .collect();
 
         for (instance_type_id, arguments) in instances {
-            self.generic_instance_fields.remove(&instance_type_id);
-            self.generic_instance_variants.remove(&instance_type_id);
-            self.populate_generic_instance_substitutions(instance_type_id, base, &arguments);
+            self.generic_instance_members.remove(&instance_type_id);
+            self.populate_generic_instance_members(instance_type_id, base, &arguments);
         }
     }
 
@@ -1051,9 +1037,8 @@ impl TypeEnvironment {
             }));
         self.generic_instance_ids.insert(key.clone(), id);
 
-        // Eagerly compute substituted fields/variants so that later queries
-        // can use &self only.
-        self.populate_generic_instance_substitutions(id, base, &key.arguments);
+        // Eagerly compute substituted members so that later queries can use &self only.
+        self.populate_generic_instance_members(id, base, &key.arguments);
 
         id
     }
@@ -1112,37 +1097,59 @@ impl TypeEnvironment {
     //  Nominal Registration
     // --------------------------------------------------------
 
-    /// Registers a struct definition and returns both its allocated `NominalTypeId`
-    /// and its canonical `TypeId`.
-    pub fn register_nominal_struct(
+    /// Registers a complete custom type, including a genuinely empty type.
+    pub fn register_nominal_custom(
         &mut self,
-        mut definition: StructTypeDefinition,
+        definition: CustomTypeDefinition,
+    ) -> (NominalTypeId, TypeId) {
+        self.register_custom(definition, true)
+    }
+
+    /// Registers identity and variant names before payloads are available.
+    pub(crate) fn register_nominal_shell(
+        &mut self,
+        definition: CustomTypeDefinition,
+    ) -> (NominalTypeId, TypeId) {
+        self.register_custom(definition, false)
+    }
+
+    fn register_custom(
+        &mut self,
+        mut definition: CustomTypeDefinition,
+        members_published: bool,
     ) -> (NominalTypeId, TypeId) {
         let nominal_id = NominalTypeId(self.nominal_count() as u32);
         definition.id = nominal_id;
         let canonical_path = definition.path;
-        let type_id = self.insert_definition(TypeDefinition::Struct(definition));
-        self.nominal_type_ids.push(type_id);
+        let type_id = self.insert_definition(TypeDefinition::Custom(definition));
+        self.nominal_registrations.push(NominalRegistration {
+            type_id,
+            members_published,
+        });
         self.nominal_by_path.insert(canonical_path, nominal_id);
         (nominal_id, type_id)
     }
 
-    /// Updates the fields of an already-registered struct definition.
+    /// Replaces the common fields and closed variants of an already-registered custom type.
     ///
-    /// WHAT: replaces the field list for a struct registered with only its identity and generic
-    /// metadata.
-    /// WHY: early nominal registration must make recursive and generic names visible
-    /// before AST field shells are fully resolved; this method writes the final
-    /// canonical member definitions in-place once semantic `TypeId`s are known.
-    pub fn update_struct_fields(&mut self, type_id: TypeId, fields: Box<[FieldDefinition]>) {
+    /// WHAT: writes the final member slices for a type registered with only its identity and
+    /// generic metadata, then refreshes substituted instance views.
+    /// WHY: early registration must make recursive and generic names visible before member shells
+    /// resolve. An inherited generated fork cannot patch the immutable prefix.
+    pub fn update_nominal_members(
+        &mut self,
+        type_id: TypeId,
+        fields: Box<[FieldDefinition]>,
+        variants: Box<[CustomVariantDefinition]>,
+    ) {
         let nominal_id = match self.get(type_id) {
-            Some(TypeDefinition::Struct(def)) => def.id,
+            Some(TypeDefinition::Custom(definition)) => definition.id,
             _ => return,
         };
         if (nominal_id.0 as usize) < self.inherited_nominal_count() {
             debug_assert!(
                 false,
-                "generated type-environment forks cannot patch inherited struct fields"
+                "generated type-environment forks cannot patch inherited nominal members"
             );
             return;
         }
@@ -1150,64 +1157,16 @@ impl TypeEnvironment {
             Some(expected_type_id) if expected_type_id == type_id => expected_type_id,
             _ => return,
         };
-        let Some(TypeDefinition::Struct(cached)) = self.get_mut_local(expected_type_id) else {
+        let Some(TypeDefinition::Custom(cached)) = self.get_mut_local(expected_type_id) else {
             return;
         };
         if cached.id != nominal_id {
             return;
         }
         cached.fields = fields;
-        self.refresh_generic_instance_substitutions_for_nominal(nominal_id);
-    }
-
-    /// Registers a choice definition and returns both its allocated `NominalTypeId`
-    /// and its canonical `TypeId`.
-    pub fn register_nominal_choice(
-        &mut self,
-        mut definition: ChoiceTypeDefinition,
-    ) -> (NominalTypeId, TypeId) {
-        let nominal_id = NominalTypeId(self.nominal_count() as u32);
-        definition.id = nominal_id;
-        let canonical_path = definition.path;
-        let type_id = self.insert_definition(TypeDefinition::Choice(definition));
-        self.nominal_type_ids.push(type_id);
-        self.nominal_by_path.insert(canonical_path, nominal_id);
-        (nominal_id, type_id)
-    }
-
-    /// Updates the variants of an already-registered choice definition.
-    ///
-    /// WHAT: replaces the variant list for a choice registered during the identity pass.
-    /// WHY: preserving the original choice definition keeps nominal identity and generic
-    /// metadata stable while AST-owned variant shells resolve into final semantic payload
-    /// definitions.
-    pub fn update_choice_variants(
-        &mut self,
-        type_id: TypeId,
-        variants: Box<[ChoiceVariantDefinition]>,
-    ) {
-        let nominal_id = match self.get(type_id) {
-            Some(TypeDefinition::Choice(def)) => def.id,
-            _ => return,
-        };
-        if (nominal_id.0 as usize) < self.inherited_nominal_count() {
-            debug_assert!(
-                false,
-                "generated type-environment forks cannot patch inherited choice variants"
-            );
-            return;
-        }
-        let expected_type_id = match self.type_id_for_nominal_id(nominal_id) {
-            Some(expected_type_id) if expected_type_id == type_id => expected_type_id,
-            _ => return,
-        };
-        let Some(TypeDefinition::Choice(cached)) = self.get_mut_local(expected_type_id) else {
-            return;
-        };
-        if cached.id != nominal_id {
-            return;
-        }
         cached.variants = variants;
+        let local_index = nominal_id.0 as usize - self.inherited_nominal_count();
+        self.nominal_registrations[local_index].members_published = true;
         self.refresh_generic_instance_substitutions_for_nominal(nominal_id);
     }
 
@@ -1238,8 +1197,7 @@ impl TypeEnvironment {
     pub fn type_kind(&self, id: TypeId) -> Option<TypeKind> {
         self.get(id).map(|definition| match definition {
             TypeDefinition::Builtin(..) => TypeKind::Builtin,
-            TypeDefinition::Struct(..) => TypeKind::Struct,
-            TypeDefinition::Choice(..) => TypeKind::Choice,
+            TypeDefinition::Custom(..) => TypeKind::Custom,
             TypeDefinition::Constructed(..) => TypeKind::Constructed,
             TypeDefinition::Function(..) => TypeKind::Function,
             TypeDefinition::External(..) => TypeKind::External,
@@ -1251,17 +1209,8 @@ impl TypeEnvironment {
 
     /// Returns the nominal path registered for a `NominalTypeId`, if any.
     pub fn nominal_path_by_id(&self, id: NominalTypeId) -> Option<&PathId> {
-        let index = id.0 as usize;
-        let inherited_count = self.inherited_nominal_count();
-        if index < inherited_count {
-            return self.base.as_ref()?.nominal_path_by_id(id);
-        }
-        let type_id = self.nominal_type_ids.get(index - inherited_count)?;
-        match self.get(*type_id)? {
-            TypeDefinition::Struct(definition) => Some(&definition.path),
-            TypeDefinition::Choice(definition) => Some(&definition.path),
-            _ => None,
-        }
+        self.custom_type_definition(id)
+            .map(|definition| &definition.path)
     }
 
     /// Returns the `NominalTypeId` for a path, if registered.
@@ -1297,12 +1246,11 @@ impl TypeEnvironment {
         type_id: TypeId,
     ) -> Result<(), InfrastructureFailure> {
         let nominal_id = match self.get(type_id) {
-            Some(TypeDefinition::Struct(definition)) => definition.id,
-            Some(TypeDefinition::Choice(definition)) => definition.id,
+            Some(TypeDefinition::Custom(definition)) => definition.id,
             _ => {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
-                    "Nominal path alias target is not a registered struct or choice",
+                    "Nominal path alias target is not a registered custom type",
                 ));
             }
         };
@@ -1322,12 +1270,31 @@ impl TypeEnvironment {
 
     /// Returns the `TypeId` for a nominal, if registered.
     pub fn type_id_for_nominal_id(&self, id: NominalTypeId) -> Option<TypeId> {
+        self.nominal_registration(id)
+            .map(|registration| registration.type_id)
+    }
+
+    /// Whether strict completion has published this Custom Type's members.
+    ///
+    /// Shells already carry variant identities, so shape queries work early. Field and payload
+    /// views stay unpublished until completion, because an unresolved shell is not a completed type.
+    pub(crate) fn custom_members_published(&self, id: TypeId) -> bool {
+        self.custom_type_for(id)
+            .is_some_and(|definition| self.nominal_members_published(definition.id))
+    }
+
+    fn nominal_members_published(&self, id: NominalTypeId) -> bool {
+        self.nominal_registration(id)
+            .is_some_and(|registration| registration.members_published)
+    }
+
+    fn nominal_registration(&self, id: NominalTypeId) -> Option<&NominalRegistration> {
         let index = id.0 as usize;
         let inherited_count = self.inherited_nominal_count();
         if index < inherited_count {
-            return self.base.as_ref()?.type_id_for_nominal_id(id);
+            return self.base.as_ref()?.nominal_registration(id);
         }
-        self.nominal_type_ids.get(index - inherited_count).copied()
+        self.nominal_registrations.get(index - inherited_count)
     }
 
     /// Registers one exact stable identity for a consumer-local type handle.
@@ -1419,30 +1386,11 @@ impl TypeEnvironment {
         )
     }
 
-    /// Returns the struct definition for a nominal ID, if it is a struct.
-    pub fn struct_definition(&self, id: NominalTypeId) -> Option<&StructTypeDefinition> {
-        let index = id.0 as usize;
-        let inherited_count = self.inherited_nominal_count();
-        if index < inherited_count {
-            return self.base.as_ref()?.struct_definition(id);
-        }
-        let type_id = self.nominal_type_ids.get(index - inherited_count)?;
-        match self.get(*type_id)? {
-            TypeDefinition::Struct(definition) => Some(definition),
-            _ => None,
-        }
-    }
-
-    /// Returns the choice definition for a nominal ID, if it is a choice.
-    pub fn choice_definition(&self, id: NominalTypeId) -> Option<&ChoiceTypeDefinition> {
-        let index = id.0 as usize;
-        let inherited_count = self.inherited_nominal_count();
-        if index < inherited_count {
-            return self.base.as_ref()?.choice_definition(id);
-        }
-        let type_id = self.nominal_type_ids.get(index - inherited_count)?;
-        match self.get(*type_id)? {
-            TypeDefinition::Choice(definition) => Some(definition),
+    /// Returns the custom definition for a nominal ID, if one is registered.
+    pub fn custom_type_definition(&self, id: NominalTypeId) -> Option<&CustomTypeDefinition> {
+        let type_id = self.type_id_for_nominal_id(id)?;
+        match self.get(type_id)? {
+            TypeDefinition::Custom(definition) => Some(definition),
             _ => None,
         }
     }
@@ -1696,11 +1644,20 @@ impl TypeEnvironment {
                     | BuiltinTypeKey::String
             ),
 
-            Some(TypeDefinition::Choice(..)) | Some(TypeDefinition::GenericInstance(..)) => {
-                self.choice_payloads_support_runtime_equality(id, visited_choices)
+            Some(TypeDefinition::Custom(definition)) if definition.has_variants() => {
+                self.payloads_support_runtime_equality(id, visited_choices)
             }
 
-            Some(TypeDefinition::Struct(..))
+            Some(TypeDefinition::GenericInstance(_))
+                if self
+                    .custom_type_for(id)
+                    .is_some_and(CustomTypeDefinition::has_variants) =>
+            {
+                self.payloads_support_runtime_equality(id, visited_choices)
+            }
+
+            Some(TypeDefinition::Custom(_))
+            | Some(TypeDefinition::GenericInstance(_))
             | Some(TypeDefinition::Function(..))
             | Some(TypeDefinition::External(..))
             | Some(TypeDefinition::GenericParameter(..))
@@ -1710,7 +1667,7 @@ impl TypeEnvironment {
         }
     }
 
-    fn choice_payloads_support_runtime_equality(
+    fn payloads_support_runtime_equality(
         &self,
         id: TypeId,
         visited_choices: &mut FxHashSet<TypeId>,
@@ -1723,13 +1680,8 @@ impl TypeEnvironment {
             visited_choices.remove(&id);
             return false;
         };
-
         for variant in variants {
-            let ChoiceVariantPayloadDefinition::Record { fields } = &variant.payload else {
-                continue;
-            };
-
-            for field in fields {
+            for field in variant.payload.iter() {
                 if !self.supports_runtime_equality_with_visited(field.type_id, visited_choices) {
                     visited_choices.remove(&id);
                     return false;
@@ -1772,45 +1724,42 @@ impl TypeEnvironment {
     //  Nominal Definition Queries
     // --------------------------------------------------------
 
-    /// Returns the struct definition for a `TypeId`, if it points to a struct.
-    pub fn struct_definition_for(&self, id: TypeId) -> Option<&StructTypeDefinition> {
-        match self.get(id)? {
-            TypeDefinition::Struct(def) => Some(def),
-            _ => None,
-        }
-    }
-
-    /// Returns the choice definition for a `TypeId`, if it points to a choice.
-    pub fn choice_definition_for(&self, id: TypeId) -> Option<&ChoiceTypeDefinition> {
-        match self.get(id)? {
-            TypeDefinition::Choice(def) => Some(def),
-            _ => None,
-        }
-    }
-
-    /// Returns the borrowed fields of a struct or generic instance type, if any.
+    /// Returns the canonical custom definition for a `TypeId`.
     ///
-    /// WHAT: for base structs returns the canonical fields; for generic instances
-    ///       returns the eagerly-substituted fields cached at interning time.
-    /// WHY: AST and HIR hot paths should read semantic field facts without
-    ///      cloning declaration-sized payloads on every member lookup.
+    /// A generic instance resolves to its base definition so shape queries see whether the closed
+    /// variant set is present. Substituted member types stay on `fields_for` and `variants_for`.
+    pub fn custom_type_for(&self, id: TypeId) -> Option<&CustomTypeDefinition> {
+        match self.get(id)? {
+            TypeDefinition::Custom(definition) => Some(definition),
+            TypeDefinition::GenericInstance(instance) => self.custom_type_definition(instance.base),
+            _ => None,
+        }
+    }
+
+    /// Returns the borrowed common fields of a custom type or generic instance.
+    ///
+    /// Variant-only types return an empty slice. Non-custom types return `None`.
     pub fn fields_for(&self, id: TypeId) -> Option<&[FieldDefinition]> {
         increment_frontend_counter(FrontendCounter::TypeEnvironmentFieldsForQueries);
 
-        // Generic instances carry pre-substituted field views keyed by their canonical TypeId.
-        if let Some(cached) = self.generic_instance_fields.get(&id).or_else(|| {
-            self.base
-                .as_ref()
-                .and_then(|base| base.generic_instance_fields_for(id))
-        }) {
-            add_frontend_counter(FrontendCounter::TypeEnvironmentFieldsReturned, cached.len());
-            return Some(cached.as_slice());
+        if let Some(cached) = self.generic_instance_members_for(id) {
+            add_frontend_counter(
+                FrontendCounter::TypeEnvironmentFieldsReturned,
+                cached.fields.len(),
+            );
+            return Some(&cached.fields);
         }
 
-        // Fallback to base struct definition.
-        let fields = self
-            .struct_definition_for(id)
-            .map(|def| def.fields.as_ref());
+        let fields = match self.get(id) {
+            Some(TypeDefinition::Custom(definition)) => {
+                Some(if self.nominal_members_published(definition.id) {
+                    definition.fields.as_ref()
+                } else {
+                    &[]
+                })
+            }
+            _ => None,
+        };
 
         if let Some(fields) = fields {
             add_frontend_counter(FrontendCounter::TypeEnvironmentFieldsReturned, fields.len());
@@ -1835,32 +1784,30 @@ impl TypeEnvironment {
             .find(|field| path_fork.component(field.name) == Some(field_name))
     }
 
-    /// Returns the borrowed variants of a choice or generic instance type, if any.
+    /// Returns the borrowed variants of a custom type or generic instance.
     ///
-    /// WHAT: for base choices returns the canonical variants; for generic instances
-    ///       returns the eagerly-substituted variants cached at interning time.
-    /// WHY: choice matching, equality, and HIR lowering inspect variants often;
-    ///      semantic lookup should borrow the canonical environment payload.
-    pub fn variants_for(&self, id: TypeId) -> Option<&[ChoiceVariantDefinition]> {
+    /// Field-only types return an empty slice. Non-custom types return `None`.
+    pub fn variants_for(&self, id: TypeId) -> Option<&[CustomVariantDefinition]> {
         increment_frontend_counter(FrontendCounter::TypeEnvironmentVariantsForQueries);
 
-        // Generic instances carry pre-substituted variant views keyed by their canonical TypeId.
-        if let Some(cached) = self.generic_instance_variants.get(&id).or_else(|| {
-            self.base
-                .as_ref()
-                .and_then(|base| base.generic_instance_variants_for(id))
-        }) {
+        if let Some(cached) = self.generic_instance_members_for(id) {
             add_frontend_counter(
                 FrontendCounter::TypeEnvironmentVariantsReturned,
-                cached.len(),
+                cached.variants.len(),
             );
-            return Some(cached.as_slice());
+            return Some(&cached.variants);
         }
 
-        // Fallback to base choice definition.
-        let variants = self
-            .choice_definition_for(id)
-            .map(|def| def.variants.as_ref());
+        let variants = match self.get(id) {
+            Some(TypeDefinition::Custom(definition)) => {
+                Some(if self.nominal_members_published(definition.id) {
+                    definition.variants.as_ref()
+                } else {
+                    &[]
+                })
+            }
+            _ => None,
+        };
 
         if let Some(variants) = variants {
             add_frontend_counter(
@@ -1872,23 +1819,11 @@ impl TypeEnvironment {
         variants
     }
 
-    /// Returns true if the type is a const record struct.
-    pub fn is_const_record(&self, id: TypeId) -> bool {
-        matches!(
-            self.get(id),
-            Some(TypeDefinition::Struct(def)) if def.const_record
-        )
-    }
-
-    /// Returns the nominal path for a type, if it has one.
-    ///
-    /// WHAT: extracts the user-declared path for struct, choice, and generic instance types.
-    /// WHY: receiver key derivation and diagnostics need the nominal identity.
+    /// Returns the nominal path for a custom type or generic instance, if it has one.
     pub fn nominal_path(&self, id: TypeId) -> Option<&PathId> {
         match self.get(id)? {
-            TypeDefinition::Struct(def) => Some(&def.path),
-            TypeDefinition::Choice(def) => Some(&def.path),
-            TypeDefinition::GenericInstance(def) => self.nominal_path_by_id(def.base),
+            TypeDefinition::Custom(definition) => Some(&definition.path),
+            TypeDefinition::GenericInstance(definition) => self.nominal_path_by_id(definition.base),
             _ => None,
         }
     }
@@ -1916,23 +1851,11 @@ impl TypeEnvironment {
                 | BuiltinTypeKey::None => None,
             },
 
-            TypeDefinition::Struct(definition) => Some(ReceiverKey::Struct(definition.path)),
-
-            TypeDefinition::Choice(definition) => Some(ReceiverKey::Choice(definition.path)),
+            TypeDefinition::Custom(definition) => Some(ReceiverKey::Custom(definition.path)),
 
             TypeDefinition::GenericInstance(instance) => {
-                let base_type_id = self.type_id_for_nominal_id(instance.base)?;
-                match self.get(base_type_id)? {
-                    TypeDefinition::Struct(base_definition) => {
-                        Some(ReceiverKey::Struct(base_definition.path))
-                    }
-
-                    TypeDefinition::Choice(base_definition) => {
-                        Some(ReceiverKey::Choice(base_definition.path))
-                    }
-
-                    _ => None,
-                }
+                let base = self.custom_type_definition(instance.base)?;
+                Some(ReceiverKey::Custom(base.path))
             }
 
             TypeDefinition::External(definition) => Some(ReceiverKey::External(definition.type_id)),
@@ -1968,8 +1891,7 @@ impl TypeEnvironment {
                 )),
                 BuiltinTypeKey::None => None,
             },
-            TypeDefinition::Struct(def) => Some(TypeIdentityKey::Nominal(def.path)),
-            TypeDefinition::Choice(def) => Some(TypeIdentityKey::Nominal(def.path)),
+            TypeDefinition::Custom(definition) => Some(TypeIdentityKey::Nominal(definition.path)),
             TypeDefinition::Constructed(constructed) => match constructed.constructor {
                 TypeConstructor::Builtin(BuiltinTypeConstructor::Collection { fixed_capacity }) => {
                     let element_id = constructed.arguments.first()?;
@@ -2268,19 +2190,11 @@ impl TypeEnvironment {
         })
     }
 
-    fn generic_instance_fields_for(&self, id: TypeId) -> Option<&Vec<FieldDefinition>> {
-        self.generic_instance_fields.get(&id).or_else(|| {
+    fn generic_instance_members_for(&self, id: TypeId) -> Option<&GenericInstanceMembers> {
+        self.generic_instance_members.get(&id).or_else(|| {
             self.base
                 .as_ref()
-                .and_then(|base| base.generic_instance_fields_for(id))
-        })
-    }
-
-    fn generic_instance_variants_for(&self, id: TypeId) -> Option<&Vec<ChoiceVariantDefinition>> {
-        self.generic_instance_variants.get(&id).or_else(|| {
-            self.base
-                .as_ref()
-                .and_then(|base| base.generic_instance_variants_for(id))
+                .and_then(|base| base.generic_instance_members_for(id))
         })
     }
 
@@ -2292,11 +2206,8 @@ impl TypeEnvironment {
 
     fn remap_type_definition(definition: &mut TypeDefinition, remap: &StringIdRemap) {
         match definition {
-            TypeDefinition::Struct(definition) => {
-                Self::remap_struct_definition(definition, remap);
-            }
-            TypeDefinition::Choice(definition) => {
-                Self::remap_choice_definition(definition, remap);
+            TypeDefinition::Custom(definition) => {
+                Self::remap_variants(definition.variants.as_mut(), remap);
             }
             TypeDefinition::Function(definition) => {
                 for parameter in &mut definition.parameters {
@@ -2317,25 +2228,9 @@ impl TypeEnvironment {
         }
     }
 
-    fn remap_struct_definition(definition: &mut StructTypeDefinition, remap: &StringIdRemap) {
-        Self::remap_fields(definition.fields.as_mut(), remap);
-    }
-
-    fn remap_choice_definition(definition: &mut ChoiceTypeDefinition, remap: &StringIdRemap) {
-        Self::remap_variants(definition.variants.as_mut(), remap);
-    }
-    fn remap_fields(_fields: &mut [FieldDefinition], _remap: &StringIdRemap) {}
-
-    fn remap_variants(variants: &mut [ChoiceVariantDefinition], remap: &StringIdRemap) {
+    fn remap_variants(variants: &mut [CustomVariantDefinition], remap: &StringIdRemap) {
         for variant in variants {
             variant.name = remap.get(variant.name);
-
-            match &mut variant.payload {
-                ChoiceVariantPayloadDefinition::Unit => {}
-                ChoiceVariantPayloadDefinition::Record { fields } => {
-                    Self::remap_fields(fields.as_mut(), remap);
-                }
-            }
         }
     }
 
@@ -2348,23 +2243,15 @@ impl TypeEnvironment {
             Arc::make_mut(base).remap_path_ids(remap);
         }
         for definition in &mut self.types {
-            match definition {
-                TypeDefinition::Struct(definition) => {
-                    definition.path = remap.get(definition.path);
-                    Self::remap_path_fields(definition.fields.as_mut(), remap);
-                }
-                TypeDefinition::Choice(definition) => {
-                    definition.path = remap.get(definition.path);
-                    Self::remap_variant_path_fields(definition.variants.as_mut(), remap);
-                }
-                _ => {}
+            if let TypeDefinition::Custom(definition) = definition {
+                definition.path = remap.get(definition.path);
+                Self::remap_path_fields(definition.fields.as_mut(), remap);
+                Self::remap_variant_path_fields(definition.variants.as_mut(), remap);
             }
         }
-        for fields in self.generic_instance_fields.values_mut() {
-            Self::remap_path_fields(fields.as_mut_slice(), remap);
-        }
-        for variants in self.generic_instance_variants.values_mut() {
-            Self::remap_variant_path_fields(variants.as_mut_slice(), remap);
+        for members in self.generic_instance_members.values_mut() {
+            Self::remap_path_fields(&mut members.fields, remap);
+            Self::remap_variant_path_fields(&mut members.variants, remap);
         }
         let previous = std::mem::take(&mut self.nominal_by_path);
         self.nominal_by_path = previous
@@ -2379,11 +2266,9 @@ impl TypeEnvironment {
         }
     }
 
-    fn remap_variant_path_fields(variants: &mut [ChoiceVariantDefinition], remap: &PathIdRemap) {
+    fn remap_variant_path_fields(variants: &mut [CustomVariantDefinition], remap: &PathIdRemap) {
         for variant in variants {
-            if let ChoiceVariantPayloadDefinition::Record { fields } = &mut variant.payload {
-                Self::remap_path_fields(fields.as_mut(), remap);
-            }
+            Self::remap_path_fields(variant.payload.as_mut(), remap);
         }
     }
 }

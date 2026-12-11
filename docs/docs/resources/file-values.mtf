@@ -40,10 +40,8 @@ document's output context. It introduces no page-URL value or new file kind;
 `.moth` remains without a file value.
 
 The HTML builder accepts this value for `favicon`, while `stylesheets` requires
-exactly one tracked CSS resource. Other scalar slots accept ordinary String
-content. The old `page_*` names are ordinary constants with no implicit
-metadata effect.
-
+exactly one tracked CSS resource. Other scalar slots accept ordinary string
+content. Names such as `page_title` have no implicit metadata effect.
 
 ### Content files reuse their `content` constant
 
@@ -65,7 +63,7 @@ Whichever form is used, plain Markdown links and images inside a `.md` file stay
     source = @helpers.moth
 ]
 
-That is rejected. Preparation records the spelling as `SourceKindNoFileValue`, a structural diagnostic fact with no physical target. Stage 0 does not resolve or validate a `.moth` target, add semantic-source membership or create a physical-source or watch record. No filesystem target resolution occurs. AST always issues `MothFileHasNoValue`, whether or not a matching `.moth` file exists.
+This expression fails before file lookup, even if `helpers.moth` exists.
 
 A `.moth` file exposes declarations, and declarations are consumed through dependency clauses:
 
@@ -82,22 +80,26 @@ A resource file value is a normal `String`, so ordinary string rules apply.
 [codeblock, $code "moth":
     logo = @assets/logo.svg
 
-    logo_for |name String| -> String:
-        if name is "main":
+    logo_for {
+        name String -> String
+    :
+        if name is "main" {
             return @assets/main.svg
-        else
+        else:
             return @assets/fallback.svg
-        ;
-    ;
+        }
+    }
 
-    logos {String} = { @assets/main.svg, @assets/fallback.svg }
+    logos [String] = [ @assets/main.svg, @assets/fallback.svg ]
 ]
 
 It may be mutable, a parameter, a return, an optional, a collection element, a map value, an exported constant or a runtime value. Nothing is rejected merely because a string names a resource.
 
-### The URL is not decided yet
+### Links follow the output page
 
-Internally a resource file value is not the text `"./assets/logo.svg"`. It carries a resource anchor, and the string stays structural until a builder knows which artefact will contain the text.
+A resource path identifies an asset. Its final URL depends on where the
+page is written. Two pages can use the same image and need different
+relative links.
 
 [codeblock, $code "moth":
     image #= [$html:
@@ -105,7 +107,19 @@ Internally a resource file value is not the text `"./assets/logo.svg"`. It carri
     ]
 ]
 
-`image` is a fully folded compile-time constant even though its final characters are unknown. Composition, storage, export and template insertion all work on it.
+`image` is a fully folded constant even though its final characters are
+unknown. Composition, export and spread preserve each resource anchor.
+
+[codeblock, $code "moth":
+    icons #[String] = [@assets/main.svg, @assets/fallback.svg]
+    logo #String = @assets/main.svg
+    link #String = [..logo, .."?size=2"]
+]
+
+`icons.length()` is 2. It counts strings, so neither URL needs to be
+known. `link.length()` counts characters. It needs the rendered URL, so
+a required compile-time call fails while placement is unresolved. Writing
+`["[Char]"]` instead of `String` preserves the same resource and length rules.
 
 The consequences are:
 
@@ -113,7 +127,8 @@ The consequences are:
 - a compile-time operation that needs the final characters is rejected while placement is unresolved
 - runtime text operations happen only after the containing artefact has resolved each anchor
 
-There is no second source-visible string type. A resource-bearing string is a `String`.
+Only the compiler can supply deferred characters. Other collection elements
+cannot introduce their own deferred producers.
 
 ### URLs are rendered by the builder
 
@@ -173,17 +188,21 @@ Rendered Markdown and HTML are never scanned to discover files.
 
 ### Direct Moth-template compilation
 
-The direct `.mtf` compiler service has no route and no containing output artefact, so it cannot render final resource URLs.
+Compiling a `.mtf` file alone gives it no route or output file to resolve
+resource URLs against. You can extract plain text only when all characters
+are known. Otherwise build the project to resolve the links.
 
-It returns structural folded content with its resource facts. Extracting plain text succeeds only when the folded content contains no unresolved anchors; otherwise the request reports unsupported content rather than guessing a path. A project builder consumes the structural result and applies its normal resource link plan.
+### Static branches
 
-### Static branch specialisation
+Moth validates file paths in both branches of an `if`. When its condition
+is constant, only the selected branch contributes resources to the output.
+A runtime condition can select either branch. See @#file-paths (File paths).
 
-Both branches of an ordinary `if` complete normal validation, and a physical-target-bearing path in a branch removed by known-`Bool` specialisation is still resolved and validated. A `SourceKindNoFileValue` occurrence still reaches AST for its unconditional diagnostic but is never resolved as a physical target. That inactive branch contributes no output. A runtime branch retains ordinary reachability, so any reachable physical-target-bearing path contributes its uses. See @#file-paths (File paths) for why being a build input is separate from reaching an output.
+### MON data
 
-### MON data boundary
-
-MON carries resource identifiers as ordinary strings. Resolve any compiler structural resource pieces to their final characters before encoding; an unresolved value fails conversion to concrete MON data. There is no public Resource value at the Rust boundary, and the codec performs no path discovery, URL generation, filesystem checks or resource loading. No string scan reconstructs dependencies. That contract is Rust-only serialised-data documentation. See @../mon/#mon-format (MON format).
+MON stores resource identifiers as ordinary strings. Resolve resource links
+before encoding. Unresolved text fails conversion and decoding a string
+doesn't discover a build dependency. See @../mon/#mon-format (MON format).
 
 ### Concepts related to file values
 

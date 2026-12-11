@@ -11,9 +11,12 @@ use crate::compiler_frontend::ast::const_eval::{
 use crate::compiler_frontend::ast::const_values::const_execution::{
     TirCollectionCapture, TirLiveItem,
 };
+use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstAttemptCounters, ConstExecutionMeter, ConstStringValue, ConstValuePayload, ConstValueStore,
 };
+use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
 };
@@ -32,8 +35,10 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::invalid_template_structure;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
@@ -53,6 +58,25 @@ pub(crate) struct TirSiteInputs<'a> {
     pub(crate) string_table: &'a mut StringTable,
     pub(crate) source_scope: Option<&'a ScopeContext>,
     pub(crate) bindings: &'a [TemplateFoldBinding],
+}
+
+/// A selected header site owns its required-call attempt. A function body's sites share
+/// the executing frame's access witnesses, bindings and budget.
+pub(crate) enum TirCallExecution<'a> {
+    Initializer {
+        types: &'a TypeEnvironment,
+        paths: &'a PathInternerFork,
+    },
+    Body(&'a mut dyn RequiredCallSiteRewriter),
+}
+
+impl TirCallExecution<'_> {
+    pub(super) fn body_rewriter(&mut self) -> Option<&mut dyn RequiredCallSiteRewriter> {
+        match self {
+            Self::Body(rewriter) => Some(&mut **rewriter),
+            Self::Initializer { .. } => None,
+        }
+    }
 }
 
 pub(crate) trait RequiredCallSiteRewriter {
@@ -176,7 +200,7 @@ pub(crate) struct TirFoldContext<'a> {
     pub(crate) prepared_wrapper_slot_routing:
         FxHashMap<TemplateWrapperReference, WrapperSlotRouting>,
     /// Optional executor callback for selected required-call expression sites.
-    pub(crate) required_call_rewriter: Option<&'a mut dyn RequiredCallSiteRewriter>,
+    pub(crate) required_call_rewriter: Option<TirCallExecution<'a>>,
 }
 
 /// Structural no-output is distinct from an emitted empty string for parent wrappers.
@@ -273,7 +297,11 @@ pub(crate) fn resolve_fold_bindings_in_expression(
     mut expression: ExprId,
     fold_context: &mut TirFoldContext<'_>,
 ) -> Result<BindingFoldResult, TemplateError> {
-    if let Some(rewriter) = fold_context.required_call_rewriter.as_deref_mut() {
+    if let Some(rewriter) = fold_context
+        .required_call_rewriter
+        .as_mut()
+        .and_then(TirCallExecution::body_rewriter)
+    {
         expression = rewriter.rewrite_site(
             expression,
             TirSiteInputs {
@@ -303,7 +331,7 @@ pub(crate) fn resolve_fold_bindings_in_expression(
         });
     }
     let bindings = &fold_context.bindings;
-    let resolved = if bindings.is_empty() {
+    let mut resolved = if bindings.is_empty() {
         BindingFoldResult {
             expression,
             refusal: None,
@@ -327,6 +355,30 @@ pub(crate) fn resolve_fold_bindings_in_expression(
             },
         )?
     };
+    if let Some(TirCallExecution::Initializer { types, paths }) =
+        &fold_context.required_call_rewriter
+        && let Some(scope) = fold_context.source_scope
+        && !matches!(
+            fold_context
+                .expression_builder
+                .view(resolved.expression)?
+                .operation(),
+            ExpressionOperationView::Template(_)
+        )
+        && has_deferred_required_call(resolved.expression, fold_context.expression_builder, scope)?
+    {
+        resolved.expression = complete_required_const_calls(
+            scope,
+            fold_context.expression_builder.own(resolved.expression),
+            types,
+            fold_context.expression_builder,
+            fold_context.const_values,
+            fold_context.string_table,
+            paths,
+        )
+        .map_err(ExpressionParseError::from)?
+        .id();
+    }
     // Rendering a coerced template enters that nested value's own exact context.
     let view = fold_context.expression_builder.view(resolved.expression)?;
     if resolved.expression == expression
@@ -354,7 +406,11 @@ pub(crate) fn selected_option_capture_payload_with_provenance(
         )
         .into());
     };
-    if let Some(rewriter) = fold_context.required_call_rewriter.as_deref_mut() {
+    if let Some(rewriter) = fold_context
+        .required_call_rewriter
+        .as_mut()
+        .and_then(TirCallExecution::body_rewriter)
+    {
         let source_provenance =
             expression_provenance(fold_context.expression_builder.view(scrutinee)?);
         let (payload, provenance) = rewriter.capture_option(

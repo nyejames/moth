@@ -82,6 +82,8 @@ pub(crate) struct GenericTemplateArtefact {
     pub(super) visibility: StableFileVisibility,
     pub(super) declarations: Box<[StableDeclarationBinding]>,
     pub(super) local_declarations: Box<[PathId]>,
+    /// Template-local call paths paired with dense const rows in the same declaring context.
+    pub(super) const_receiver_rows: Box<[(PathId, usize)]>,
     pub(super) callables: Box<[StableCallableBinding]>,
     pub(super) nominals: Box<[StableNominalBinding]>,
     pub(super) nominal_blueprints:
@@ -101,15 +103,15 @@ pub(crate) struct ConstFunctionArtefact {
     pub(crate) origin: Option<OriginFunctionId>,
     /// Provider-local declaration path, rebased to the consumer domain on materialisation.
     pub(crate) function_path: PathId,
+    /// Whether parameter zero supplies the nominal receiver when this signature is materialised.
+    pub(super) has_receiver: bool,
     pub(super) body: StableBodySyntax,
     pub(super) signature: StableFunctionSignature,
     pub(super) visibility: StableFileVisibility,
-    pub(super) declarations: Box<[StableDeclarationBinding]>,
     pub(super) constants: Box<[StableLocalConstant]>,
     pub(super) aliases: Box<[StableLocalAlias]>,
-    /// Provider-local const function bodies this body can call.
-    pub(super) closure: Box<[PathId]>,
-    pub(super) callables: Box<[StableCallableBinding]>,
+    /// Direct resolved calls, with a stable origin when the callee belongs to another provider.
+    pub(super) callees: Box<[(PathId, Option<OriginFunctionId>)]>,
     pub(super) nominals: Box<[StableNominalBinding]>,
     pub(super) nominal_blueprints:
         FxHashMap<CanonicalTypeIdentity, NominalMaterialisationBlueprint>,
@@ -120,20 +122,14 @@ impl ConstFunctionArtefact {
         self.function_path = remap.get(self.function_path);
         self.body.remap_path_ids(remap);
         self.visibility.remap_path_ids(remap);
-        for declaration in &mut self.declarations {
-            declaration.remap_path_ids(remap);
-        }
         for constant in &mut self.constants {
             constant.local_path = remap.get(constant.local_path);
         }
         for alias in &mut self.aliases {
             alias.local_path = remap.get(alias.local_path);
         }
-        for path in &mut self.closure {
+        for (path, _) in &mut self.callees {
             *path = remap.get(*path);
-        }
-        for callable in &mut self.callables {
-            callable.remap_path_ids(remap);
         }
         for nominal in &mut self.nominals {
             nominal.remap_path_ids(remap);
@@ -165,6 +161,9 @@ impl GenericTemplateArtefact {
         self.visibility.remap_path_ids(remap);
         for declaration in &mut self.declarations {
             declaration.remap_path_ids(remap);
+        }
+        for (path, _) in &mut self.const_receiver_rows {
+            *path = remap.get(*path);
         }
         for path in &mut self.local_declarations {
             *path = remap.get(*path);
@@ -223,48 +222,12 @@ pub(super) struct StableReturns {
 }
 
 #[derive(Clone)]
-pub(super) enum StableParameterContract {
-    Value,
-    Wire,
-    Route {
-        input: Option<MaterialisationTypeBlueprint>,
-    },
-}
-
-#[derive(Clone)]
 pub(super) struct StableFunctionParameter {
     pub(super) name: String,
     pub(super) value_mode: ValueMode,
     pub(super) folded_default: Option<PublicFoldedValue>,
     pub(super) parameter_type: MaterialisationTypeBlueprint,
-    pub(super) contract: StableParameterContract,
     pub(super) span: Option<SourceSpan>,
-}
-
-impl StableParameterContract {
-    /// Blueprint this contract contributes beyond the parameter's own type.
-    ///
-    /// WHAT: returns the blueprint for a `Route` input, or `None` for every other contract.
-    /// WHY: one owner keeps the sidecar's nominal closure from skipping the Route input.
-    pub(super) fn input_blueprint(&self) -> Option<&MaterialisationTypeBlueprint> {
-        match self {
-            StableParameterContract::Route { input } => input.as_ref(),
-            StableParameterContract::Value | StableParameterContract::Wire => None,
-        }
-    }
-}
-
-impl StableFunctionParameter {
-    /// Every blueprint this parameter's contract touches.
-    ///
-    /// WHAT: yields the parameter's own blueprint, then any contract-owned blueprint.
-    /// WHY: the sidecar nominal closure must retain a blueprint for every type the accepted
-    ///      signature names, including a Route input.
-    pub(super) fn semantic_type_blueprints(
-        &self,
-    ) -> impl Iterator<Item = &MaterialisationTypeBlueprint> {
-        std::iter::once(&self.parameter_type).chain(self.contract.input_blueprint())
-    }
 }
 
 #[derive(Clone)]
@@ -313,15 +276,13 @@ pub(crate) enum StableFunctionTarget {
 
 #[derive(Clone)]
 pub(super) enum StableReceiverKey {
-    Struct(PathId),
-    Choice(PathId),
+    Custom(PathId),
 }
 
 impl StableReceiverKey {
     pub(super) fn remap_path_ids(&mut self, remap: &PathIdRemap) {
-        match self {
-            Self::Struct(path) | Self::Choice(path) => *path = remap.get(*path),
-        }
+        let Self::Custom(path) = self;
+        *path = remap.get(*path);
     }
 
     pub(super) fn capture(
@@ -329,8 +290,7 @@ impl StableReceiverKey {
         _string_table: &StringTable,
     ) -> Result<Self, InfrastructureFailure> {
         match receiver {
-            ReceiverKey::Struct(path) => Ok(Self::Struct(*path)),
-            ReceiverKey::Choice(path) => Ok(Self::Choice(*path)),
+            ReceiverKey::Custom(path) => Ok(Self::Custom(*path)),
             ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_) => {
                 Err(InfrastructureFailure::internal(
                     CompilerStage::GenericMaterialisation,
@@ -341,10 +301,8 @@ impl StableReceiverKey {
     }
 
     pub(super) fn materialise(&self, _string_table: &mut StringTable) -> ReceiverKey {
-        match self {
-            Self::Struct(path) => ReceiverKey::Struct(*path),
-            Self::Choice(path) => ReceiverKey::Choice(*path),
-        }
+        let Self::Custom(path) = self;
+        ReceiverKey::Custom(*path)
     }
 }
 pub(super) trait MaterialisationNominalSource {

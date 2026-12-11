@@ -868,7 +868,6 @@ impl<'a> FunctionProblemBuilder<'a> {
             | HirExpressionKind::Collection(_)
             | HirExpressionKind::Range { .. }
             | HirExpressionKind::VariantConstruct { .. }
-            | HirExpressionKind::RouteConstruct { .. }
             | HirExpressionKind::MapLiteral(_) => ExpressionPlan::Aggregate,
             HirExpressionKind::Number(_)
             | HirExpressionKind::FixedScalar(_)
@@ -900,8 +899,7 @@ impl<'a> FunctionProblemBuilder<'a> {
             }
             HirExpressionKind::Range { start, end } => [*start, *end].get(index).copied(),
             HirExpressionKind::VariantPayloadGet { source, .. } => (index == 0).then_some(*source),
-            HirExpressionKind::VariantConstruct { fields, .. }
-            | HirExpressionKind::RouteConstruct { fields, .. } => expressions
+            HirExpressionKind::VariantConstruct { fields, .. } => expressions
                 .variant_fields(*fields)
                 .get(index)
                 .map(|field| field.value),
@@ -946,8 +944,7 @@ impl<'a> FunctionProblemBuilder<'a> {
                     .get(index)
                     .copied()
             }
-            HirExpressionKind::VariantConstruct { fields, .. }
-            | HirExpressionKind::RouteConstruct { fields, .. } => (index
+            HirExpressionKind::VariantConstruct { fields, .. } => (index
                 < expressions.variant_fields(*fields).len())
             .then_some(ProjectionElem::FixedIndex(index as u32)),
             HirExpressionKind::MapLiteral(entries) => (index
@@ -2428,7 +2425,9 @@ impl<'a> FunctionProblemBuilder<'a> {
             .and_then(|local| self.module.side_table.local_origin_kind(local))
         {
             Some(HirLocalOriginKind::CompilerFreshMutableArg) => AccessKind::Exclusive,
-            Some(HirLocalOriginKind::CompilerTemp) => AccessKind::Shared,
+            Some(
+                HirLocalOriginKind::CompilerTemp | HirLocalOriginKind::CompilerAggregateOperandPin,
+            ) => AccessKind::Shared,
             Some(HirLocalOriginKind::User) | None => {
                 if binding.mutable {
                     AccessKind::Exclusive

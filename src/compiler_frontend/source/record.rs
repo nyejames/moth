@@ -44,6 +44,8 @@ pub(super) struct LoadedSourceIndex(u32);
 
 impl LoadedSourceIndex {
     pub(super) fn from_index(index: usize) -> Self {
+        // Each slot contributes at most one loaded record. Registration reports capacity
+        // exhaustion before the slot count can exceed the compact source identity domain.
         Self(
             u32::try_from(index)
                 .expect("source database cannot contain more than u32::MAX loaded records"),
@@ -64,6 +66,8 @@ pub(super) struct LoadFailureIndex(u32);
 
 impl LoadFailureIndex {
     pub(super) fn from_index(index: usize) -> Self {
+        // Each slot contributes at most one load failure. The same registration bound that
+        // limits the loaded array also limits the failure array.
         Self(
             u32::try_from(index)
                 .expect("source database cannot contain more than u32::MAX load failures"),
@@ -79,7 +83,7 @@ impl LoadFailureIndex {
 ///
 /// WHAT: keeps pending, failed, and non-UTF-8 candidates out of the loaded array, while a loaded
 ///       slot points at exactly one [`SourceRecord`].
-/// WHY: a read failure is rare and 192 bytes wide, so it lives in a cold database-owned failure
+/// WHY: read failures are rare, so their wider payloads live in a cold database-owned failure
 ///      store while the dense registration row keeps only which candidate failed.
 #[derive(Debug)]
 pub(super) enum SourceLoadStatus {

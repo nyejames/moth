@@ -253,16 +253,36 @@ pub(crate) enum ExpressionOperationView<'a> {
         tag: u32,
         fields: FieldListView<'a>,
     },
-    RouteConstruct {
-        tag: u32,
-        fields: FieldListView<'a>,
-        future_input: bool,
-    },
     ValueBlock(&'a ValueBlock),
     RuntimeTemplate(&'a OwnedRuntimeTemplateHandoff),
     RuntimeSlotApplication(&'a OwnedRuntimeSlotApplicationHandoff),
     Template(&'a Template),
 }
+/// The callee and operands of a required source call. A method keeps its distinct receiver edge.
+pub(crate) struct SourceConstCall<'a> {
+    pub(crate) path: PathId,
+    pub(crate) receiver: Option<ExpressionView<'a>>,
+    pub(crate) arguments: ArgumentListView<'a>,
+}
+
+impl<'a> ExpressionOperationView<'a> {
+    pub(crate) fn source_const_call(&self) -> Option<SourceConstCall<'a>> {
+        let (receiver, call) = match self {
+            Self::Call(call) => (None, call),
+            Self::MethodCall { receiver, call } => (Some(*receiver), call),
+            _ => return None,
+        };
+        let ResolvedCallableTarget::Function(path) = call.metadata().target else {
+            return None;
+        };
+        (call.metadata().evaluation == CallableEvaluation::Const).then(|| SourceConstCall {
+            path,
+            receiver,
+            arguments: call.arguments(),
+        })
+    }
+}
+
 impl ExpressionStore {
     fn arguments_view(&self, range: ArgumentRange) -> ArgumentListView<'_> {
         ArgumentListView {
@@ -434,15 +454,6 @@ impl ExpressionStore {
             ExpressionOp::Choice { tag, fields } => V::Choice {
                 tag,
                 fields: o.fields_view(fields),
-            },
-            ExpressionOp::RouteConstruct {
-                tag,
-                fields,
-                future_input,
-            } => V::RouteConstruct {
-                tag,
-                fields: o.fields_view(fields),
-                future_input,
             },
             ExpressionOp::ValueBlock(id) => V::ValueBlock(&o.value_blocks[id.index()]),
             ExpressionOp::RuntimeTemplate(id) => {

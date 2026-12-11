@@ -371,7 +371,7 @@ pub(super) fn transfer_statement_write(
                     && destination.address.may_coverage() == Coverage::Partial);
         }
         if let Some(acquisition) = &plan.acquisition
-            && acquisition.writable
+            && acquisition.exclusive
         {
             record_cell_permission(input, &acquisition.resolved, ty)?;
         }
@@ -382,7 +382,7 @@ pub(super) fn transfer_statement_write(
             && !matches!(&input.context.expressions.expression(value).kind,
                 HirExpressionKind::Load(source) if *source == place)
         {
-            record_executed_retention(input, value);
+            record_executed_retention(input, value)?;
         }
     }
 

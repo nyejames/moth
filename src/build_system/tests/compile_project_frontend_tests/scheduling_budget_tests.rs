@@ -79,7 +79,7 @@ fn run_directory_lane_with_surface(
     };
     let mut string_table = StringTable::new();
     let mut source_builder = Some(SourceDatabaseBuilder::new(SourceDatabase::empty()));
-    let validated_output_settings = load_project_config(
+    let loaded = load_project_config(
         &mut config,
         &services,
         &mut source_builder,
@@ -92,13 +92,14 @@ fn run_directory_lane_with_surface(
         let (strings, mut warning_sink) = warning_owner.compiler_parts_mut();
         super::super::compilation::compile_directory_frontend_in_premerge_lane(
             &config,
-            validated_output_settings.as_ref(),
+            loaded.outputs.as_ref(),
             &style_directives,
             frontend_surface,
             strings,
             &mut warning_sink,
             &mut project_source_files,
             &mut source_builder,
+            Default::default(),
             &build_config_inputs,
             mode,
         )

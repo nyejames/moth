@@ -22,6 +22,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          # Release progression is checked against the complete tag inventory.
+          fetch-depth: 0
 
       # rust-toolchain.toml owns the exact Rust release; installing the active toolchain consumes
       # that pin without advancing it.
@@ -56,6 +59,10 @@ jobs:
         uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           just-version: '1.56.0'
+
+      - name: Validate pinned release identity
+        shell: bash
+        run: cargo run --quiet --locked -p xtask -- release-check --tag "$GITHUB_REF_NAME"
 
       - name: Run validation
         timeout-minutes: 30
@@ -135,13 +142,12 @@ jobs:
             archive: tar.gz
             binary: moth
 
-          # Build Intel macOS from Apple Silicon to avoid macos-13 runner queue stalls.
-          - os: macos-14
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             archive: tar.gz
             binary: moth
 
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             archive: tar.gz
             binary: moth
@@ -175,6 +181,10 @@ jobs:
         run: |
           set -euxo pipefail
           uname -a
+          case "${{ matrix.target }}" in
+            x86_64-apple-darwin) [[ "$(uname -m)" == "x86_64" ]] ;;
+            aarch64-apple-darwin) [[ "$(uname -m)" == "arm64" ]] ;;
+          esac
           rustc -Vv
           cargo -V
           rustup target list --installed
@@ -203,10 +213,19 @@ jobs:
             chmod +x "package/${ARCHIVE_NAME}/${BIN_NAME}"
           fi
 
-          cp README.md "package/${ARCHIVE_NAME}/"
+          cp README.md VERSION "package/${ARCHIVE_NAME}/"
           cp LICENSE "package/${ARCHIVE_NAME}/" 2>/dev/null || true
           # Compiler-shipped package files (@core/html, @core/css, @builder/web/site and @builder/web/* assets) live beside the binary.
           cp -R packages "package/${ARCHIVE_NAME}/packages"
+
+      - name: Create tar.gz package
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          set -euxo pipefail
+
+          ARCHIVE_NAME="${BIN_NAME}-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          tar -czf "${ARCHIVE_NAME}.tar.gz" -C package "${ARCHIVE_NAME}"
 
       # Hide the checkout's packages so the packaged binary must read its own `packages/`.
       - name: Smoke test packaged layout
@@ -214,19 +233,24 @@ jobs:
         run: |
           set -euxo pipefail
 
-          HOST_ARCH="$(uname -m)"
           TARGET="${{ matrix.target }}"
           ARCHIVE_NAME="${BIN_NAME}-${GITHUB_REF_NAME}-${TARGET}"
 
-          if [[ "$TARGET" == "x86_64-apple-darwin" && "$HOST_ARCH" == "arm64" ]]; then
-            echo "Skipping x86_64 macOS smoke test on arm64 host"
-            exit 0
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            tar -xzf "${ARCHIVE_NAME}.tar.gz" -C "$RUNNER_TEMP"
+            MOTH="$RUNNER_TEMP/${ARCHIVE_NAME}/${{ matrix.binary }}"
+          else
+            MOTH="$PWD/package/${ARCHIVE_NAME}/${{ matrix.binary }}"
           fi
 
-          MOTH="$PWD/package/${ARCHIVE_NAME}/${{ matrix.binary }}"
-          "$MOTH" --version
-
           mv packages "$RUNNER_TEMP/checkout-packages"
+          trap 'mv "$RUNNER_TEMP/checkout-packages" packages' EXIT
+          actual_version="$("$MOTH" --version)"
+          expected_version="moth ${GITHUB_REF_NAME#v}"
+          if [[ "${actual_version%$'\r'}" != "$expected_version" ]]; then
+            echo "Expected '$expected_version', got '$actual_version'" >&2
+            exit 1
+          fi
           SITE="$RUNNER_TEMP/smoke-site"
           mkdir -p "$SITE"
           printf 'project #= (\n    name = "smoke",\n)\nhtml #= ()\n' > "$SITE/@config.moth"
@@ -259,15 +283,7 @@ jobs:
           grep -q "text-align: right;" "$SITE/_dev/index.html"
           test -s "$SITE/_dev/_moth/js/canvas.js"
           mv "$RUNNER_TEMP/checkout-packages" packages
-
-      - name: Create tar.gz package
-        if: matrix.archive == 'tar.gz'
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          ARCHIVE_NAME="${BIN_NAME}-${GITHUB_REF_NAME}-${{ matrix.target }}"
-          tar -czf "${ARCHIVE_NAME}.tar.gz" -C package "${ARCHIVE_NAME}"
+          trap - EXIT
 
       - name: Create zip package
         if: matrix.archive == 'zip'

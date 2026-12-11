@@ -9,10 +9,10 @@
 
 use super::model::{
     PublicCallableReturnContract, PublicDeclarationSemantics, PublicEvidenceRecord,
-    PublicFunctionCategory, PublicGenericParameterSurface, PublicParameterContract,
-    PublicParameterTypeSlot, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
-    PublicSemanticInterface, PublicTraitParameterContract, PublicTraitReceiverAccess,
-    PublicTraitRequirementSurface, PublicTraitReturnContract, TraitSurfaceTypeIdentity,
+    PublicFunctionCategory, PublicGenericParameterSurface, PublicParameterTypeSlot,
+    PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicSemanticInterface,
+    PublicTraitReceiverAccess, PublicTraitRequirementSurface, PublicTraitReturnContract,
+    TraitSurfaceTypeIdentity,
 };
 use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastTarget,
@@ -589,10 +589,12 @@ fn validate_evidence_method_shape(
             evidence_identity, requirement.name, method.method_origin
         )));
     };
-    if !receiver_type_matches_evidence_target(
-        &receiver.type_identity,
-        evidence_identity.target_type_identity(),
-    ) {
+    if !method.evaluation.has_runtime_body()
+        || !receiver_type_matches_evidence_target(
+            &receiver.type_identity,
+            evidence_identity.target_type_identity(),
+        )
+    {
         return Err(evidence_shape_error(evidence_identity, requirement, method));
     }
 
@@ -620,11 +622,6 @@ fn validate_evidence_method_shape(
             PublicCallParameterAccess::Mutable => required.value_mode.is_mutable(),
         };
         if !access_matches
-            || !trait_parameter_contract_matches(
-                &required.contract,
-                &receiver.type_identity,
-                &actual.contract,
-            )
             || !trait_surface_type_matches(
                 &required.type_identity,
                 &receiver.type_identity,
@@ -705,29 +702,6 @@ fn trait_surface_type_matches(
         TraitSurfaceTypeIdentity::Concrete(required) => actual == required.as_ref(),
     }
 }
-fn trait_parameter_contract_matches(
-    required: &PublicTraitParameterContract,
-    receiver: &CanonicalTypeIdentity,
-    actual: &PublicParameterContract,
-) -> bool {
-    match (required, actual) {
-        (PublicTraitParameterContract::Value, PublicParameterContract::Value)
-        | (PublicTraitParameterContract::Wire, PublicParameterContract::Wire) => true,
-        (
-            PublicTraitParameterContract::Route { input: required },
-            PublicParameterContract::Route { input: actual },
-        ) => match (required, actual) {
-            (None, None) => true,
-            (Some(TraitSurfaceTypeIdentity::SelfType), Some(actual)) => actual == receiver,
-            (Some(TraitSurfaceTypeIdentity::Concrete(required)), Some(actual)) => {
-                required.as_ref() == actual
-            }
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
 fn evidence_shape_error(
     evidence_identity: &CanonicalEvidenceIdentity,
     requirement: &PublicTraitRequirementSurface,
@@ -834,9 +808,10 @@ fn collect_expected_callable_summaries<'a>(
                     "declaration category was validated before callable collection"
                 );
             };
-            collect_expected_receiver_summaries(
+            validate_receiver_methods_and_collect_summaries(
                 receiver_origin,
                 &structure.receiver_methods,
+                !structure.generic_parameters.is_empty(),
                 expected,
             )?;
         }
@@ -847,9 +822,10 @@ fn collect_expected_callable_summaries<'a>(
                     "declaration category was validated before callable collection"
                 );
             };
-            collect_expected_receiver_summaries(
+            validate_receiver_methods_and_collect_summaries(
                 receiver_origin,
                 &choice.receiver_methods,
+                !choice.generic_parameters.is_empty(),
                 expected,
             )?;
         }
@@ -860,19 +836,31 @@ fn collect_expected_callable_summaries<'a>(
     Ok(())
 }
 
-fn collect_expected_receiver_summaries<'a>(
+fn validate_receiver_methods_and_collect_summaries<'a>(
     receiver_origin: &OriginTypeId,
     methods: &'a [PublicReceiverMethodSemantics],
+    generic_receiver: bool,
     expected: &mut FxHashMap<&'a OriginFunctionId, CallSignature<'a>>,
 ) -> Result<(), InfrastructureFailure> {
+    let mut origins = FxHashSet::default();
     for method in methods {
-        if method.method_origin.receiver() != Some(receiver_origin) {
+        if methods.len() > 1 && !origins.insert(&method.method_origin) {
+            return Err(publication_error(format!(
+                "duplicate receiver method origin {:?}",
+                method.method_origin
+            )));
+        }
+        if method.method_origin.receiver() != Some(receiver_origin)
+            || method.method_origin.module_origin() != receiver_origin.module_origin()
+        {
             return Err(publication_error(format!(
                 "receiver method {:?} is attached to incompatible receiver {:?}",
                 method.method_origin, receiver_origin
             )));
         }
-        if matches!(method.category, PublicReceiverMethodCategory::ConcreteLocal) {
+        if !method.evaluation.has_runtime_body() {
+            validate_const_receiver_contract(receiver_origin, method, generic_receiver)?;
+        } else if method.has_concrete_runtime_body() {
             insert_expected_summary(
                 &method.method_origin,
                 CallSignature {
@@ -882,6 +870,50 @@ fn collect_expected_receiver_summaries<'a>(
                 expected,
             )?;
         }
+    }
+    Ok(())
+}
+
+fn validate_const_receiver_contract(
+    receiver_origin: &OriginTypeId,
+    method: &PublicReceiverMethodSemantics,
+    generic_receiver: bool,
+) -> Result<(), InfrastructureFailure> {
+    if generic_receiver
+        || matches!(
+            method.category,
+            PublicReceiverMethodCategory::GenericTemplate(_)
+        )
+    {
+        return Err(publication_error(format!(
+            "generic const receiver method {:?}",
+            method.method_origin
+        )));
+    }
+    if !matches!(method.parameters.first().map(|parameter| &parameter.type_identity),
+        Some(CanonicalTypeIdentity::SourceNominal(origin)) if origin == receiver_origin)
+    {
+        return Err(publication_error(format!(
+            "const method {:?} requires its nominal receiver parameter at slot zero",
+            method.method_origin
+        )));
+    }
+    if !method
+        .parameters
+        .iter()
+        .all(|parameter| parameter.access == PublicCallParameterAccess::Shared)
+    {
+        return Err(publication_error(format!(
+            "const method {:?} requires shared value parameters",
+            method.method_origin
+        )));
+    }
+    if !matches!(&method.return_contract, PublicCallableReturnContract::Returns { success, error: None } if !success.is_empty())
+    {
+        return Err(publication_error(format!(
+            "const method {:?} requires one or more success results and no error channel",
+            method.method_origin
+        )));
     }
     Ok(())
 }
@@ -1532,9 +1564,7 @@ fn visit_callable_type_identities(
     visitor: &mut impl FnMut(&CanonicalTypeIdentity),
 ) {
     for parameter in parameters {
-        for identity in parameter.semantic_type_identities() {
-            identity.visit(visitor);
-        }
+        parameter.type_identity.visit(visitor);
         if let Some(default) = &parameter.folded_default {
             default.visit_type_identities(visitor);
         }

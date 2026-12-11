@@ -8,9 +8,7 @@
 
 use super::{choice_definition, empty_path_table, struct_definition, test_path};
 use crate::compiler_frontend::compiler_messages::diagnostic_types::type_display_snapshot_builder::TypeDisplaySnapshotBuilder;
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::{CustomVariantDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::symbols::path_interner::PathInternerBuilder;
@@ -60,14 +58,15 @@ fn builder_terminates_on_recursive_struct_field_types() {
     let node_path = test_path(&mut paths, &mut strings, "Node");
     let next_path = test_path(&mut paths, &mut strings, "next");
     let mut environment = TypeEnvironment::new();
-    let (_, node) = environment.register_nominal_struct(struct_definition(node_path, false));
-    environment.update_struct_fields(
+    let (_, node) = environment.register_nominal_custom(struct_definition(node_path));
+    environment.update_nominal_members(
         node,
         Box::new([FieldDefinition {
             name: next_path,
             type_id: node,
             span: None,
         }]),
+        Box::new([]),
     );
     let table = paths.freeze();
     let mut builder = TypeDisplaySnapshotBuilder::new(Some(&environment));
@@ -86,19 +85,18 @@ fn builder_terminates_on_recursive_choice_payload_types() {
     let ready = strings.intern("Ready");
     let mut environment = TypeEnvironment::new();
     let (_, status) =
-        environment.register_nominal_choice(choice_definition(status_path, Box::new([])));
-    environment.update_choice_variants(
+        environment.register_nominal_custom(choice_definition(status_path, Box::new([])));
+    environment.update_nominal_members(
         status,
-        Box::new([ChoiceVariantDefinition {
+        Box::new([]),
+        Box::new([CustomVariantDefinition {
             name: ready,
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Record {
-                fields: Box::new([FieldDefinition {
-                    name: field_path,
-                    type_id: status,
-                    span: None,
-                }]),
-            },
+            payload: Box::new([FieldDefinition {
+                name: field_path,
+                type_id: status,
+                span: None,
+            }]),
             span: None,
         }]),
     );

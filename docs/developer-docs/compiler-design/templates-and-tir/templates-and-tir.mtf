@@ -3,6 +3,7 @@
 Look at the page fragment again:
 
 [codeblock, $code "moth":
+$runtime
 [$html:
     <p>[greet(visitor)]</p>
 ]
@@ -10,20 +11,32 @@ Look at the page fragment again:
 
 A template retains wrappers, slots, child values, conditionals, loops and output order. Its structure lets the checker validate composition and the runtime render selected content lazily.
 
-Moth gives templates a first-class home and a temporary **Template IR (TIR)** that lives only while AST work runs.
+The AST keeps template structure in a temporary **Template IR (TIR)**.
 
 ## Template structure
 
 The fragment wants a paragraph wrapper, an interpolation of a string-producing call and a stable place in the page's fragment order.
 
-If the compiler treated the body as blind concatenation, it could still emit characters on a happy path. It would struggle to:
+The compiler uses the structure to
 
 - type-check slot contents
-- fold pure pieces while keeping dynamic pieces honest
+- fold constant pieces while preserving runtime effects
 - preserve source locations for diagnostics
-- hand a neutral runtime plan to HIR without smuggling parser state
+- pass runtime operations to HIR without retaining parser state
 
-Structure earns its keep.
+An ordinary collection or map literal uses typed construction. Each ordinary
+head item contributes one element unless `..` spreads it one level. A colon
+adds a body without changing that rule. In the paragraph above, the body
+receives `String`, so the single child `["[greet(visitor)]"]` contributes
+the characters of the greeting. To emit that text as a direct entry fragment
+on its own, use `["[..greet(visitor)]"]`.
+
+An open wrapper requires a colon to apply it. Route each argument intact to
+its immediate slot, then compose it as a body child under the slot type. A
+direct spread on the argument is invalid. Repeated uses share the routed
+source. A supplied empty value suppresses the fallback. Structural controls
+inherit the receiving context and remain one direct child even when they
+emit several elements.
 
 ## TIR phases
 
@@ -95,22 +108,22 @@ Folding requires `Composed` or later. AST-to-HIR handoff requires `Finalized`.
 
 ## Folded and runtime paths
 
-Classification happens in one place. `prepare_tir_view` validates structurally reachable TIR and classifies the whole value as foldable, runtime or helper. In `ConstRequired` mode, validation includes retained conditional and loop bodies even when a selector is statically false. AST finalisation then consumes exactly that preparation rather than deciding again:
+`prepare_tir_view` validates structurally reachable TIR and classifies the view as foldable, runtime or helper. In `ConstRequired` mode, validation includes retained conditional and loop bodies even when a selector is statically false. AST finalisation uses that classification once.
 
-- fully constant templates **fold into strings**
+- fully constant constructions fold into typed values
 - runtime conditional and loop bodies stay available for lazy lowering
 - runtime slot plans prepare sources and sites
 - helper-only artefacts drop away
-- top-level entry fragments emit **folded metadata** with insertion indexes and body or builder-slot destinations
+- compile-time entry fragments produce **folded metadata** with insertion indexes and body or builder-slot destinations
 - runtime templates become **neutral owned handoff payloads**
 
-Compile-time fragments never live in HIR. HIR receives ordinary string and control-flow work for runtime pieces only. The TIR store drops before the completed AST leaves the stage. It is temporary scaffolding, not permanent structure. No TIR id tours a public interface or backend.
+HIR receives ordinary typed collection and control-flow operations for runtime work. Folded entry fragments stay in metadata. The AST releases its TIR store after finalisation, so no TIR identity crosses a public interface or reaches a backend.
 
-For the greeting project, a fully static visitor and prefix can collapse toward the familiar fragment. If `visitor` were dynamic input, the structure would still check at compile time while runtime handoff carried the moving parts.
+For the greeting project, the ordinary `greet` call stays runtime even with a fixed visitor and prefix. The explicit runtime fragment preserves that timing. Its template structure is checked before HIR, which receives the call and the ordinary work needed to produce the final text.
 
 ## Source-kind adapters
 
-Moth template `.mtf` and Markdown `.md` files do not invent forever-parallel compilers. They adapt into ordinary synthetic `content #String` declarations.
+Moth gives each template (`.mtf`) and Markdown file (`.md`) a synthetic `content #String` declaration. The two formats then use the same type and constant rules.
 
 - `.mtf` builds a private constant whose initializer is a structurally built `$md` template over the original body tokens
 - `.md` reaches the same shape after preparation renders the raw Markdown to HTML, and that rendered HTML becomes the synthetic string-literal initializer
@@ -145,13 +158,6 @@ TIR ownership must stay distinct from AST finalisation and HIR validation. Post-
 **Benefit:** template structure gains semantic checks without a second backend language.
 
 **Cost:** TIR needs strict lifetime and handoff rules. It is not a public interface for users or backends.
-
-## Roadmap and current status
-
-- **Accepted design:** TIR remains AST-local and hands off folded strings or neutral runtime data.
-- **Current implementation:** template support is tracked in the progress matrix; templates carry no Wire or Route capability.
-- **Queued work:** `post-tir-template-parser-optimization-plan.md` for performance discussion, labelled queued or deferred as appropriate.
-- **Deferred or outside scope:** a general macro system or public TIR.
 
 ## Exit state
 

@@ -3,28 +3,32 @@ Hash maps form insertion-ordered key/value groups.
 ### Types and literals
 
 [codeblock, $code "moth":
-    scores ~= {"Priya" = 10, "Rob" = 12}
-    empty_scores ~{String = I32} = {=}
+    scores ~= ["Priya" = 10, "Rob" = 12]
+    empty_scores ~[String = I32] = [=]
 ]
 
-- A map type is `{Key = Value}`.
-- A map literal contains `key = value` entries.
-- Any top-level `=` entry makes a non-empty brace literal a map literal.
-- Every entry must then be a key/value pair.
-- Collection items and map entries cannot be mixed.
-- An empty map literal is written `{=}`; `{}` remains an empty collection at a map-typed receiving site.
-- A bare identifier in key position is a variable reference, not string shorthand.
-- Map values follow the same runtime-storable rules as collection elements.
+A map type declares a key and value type, as in `["[String = I32]"]`.
+A direct `key = value` entry establishes the map kind. An equals sign inside
+a call, custom value or nested construction belongs to that inner expression.
+Every map head entry must supply a key and value. Evaluate each key, then its
+value, in written order. A bare key name reads the corresponding binding.
+
+An empty map uses `["[=]"]` with a known key and value type. Maps accept
+keyed entries only. Sequence entries, map splices and template bodies are
+invalid. Map values follow the runtime storage rules for collection elements.
 
 ### Map MON data boundary
 
-Source and MON data share the empty-container forms: `{}` is a collection and `{=}` is a map, regardless of receiving type or schema. A bare identifier in a source key position is a variable reference, not string shorthand. MON map keys use the same scalar families, including fixed-width integers and `Byte`, follow the schema's declared key type, preserve insertion order and reject bare names and duplicate keys. See @../mon/#mon-format (MON format) for the MON data contract.
+In MON, `["[]"]` always denotes a collection and `["[=]"]`
+denotes a map. MON map keys are literals and must match the schema. The codec
+preserves insertion order and rejects duplicate keys.
+See @../mon/#mon-format (MON format).
 
 ### Key contract
 
-Builtin map keys are limited to the scalar key families:
+Builtin maps accept the following key types.
 
-- `String`
+- `String` for text
 - `Bool`
 - `Char`
 - the fixed-width integers `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32` and `U64`
@@ -34,9 +38,8 @@ Invalid key families include:
 
 - the binary floats `F16`, `F32` and `F64`
 - `Dec`, `Dec0` and `Dec1` through `Dec256`
-- structs
-- choices
-- collections
+- Custom Types
+- all other collections, including fixed-capacity character collections
 - maps
 - traits
 - functions
@@ -44,23 +47,34 @@ Invalid key families include:
 - generic parameters
 
 A map declares one key type and every entry uses it. A contextual key literal
-materialises in that declared type, so a `{U8 = I32}` map accepts `{5 = 1}` and
-a `{U32 = I32}` map accepts whole-number keys in its exact unsigned width.
+materialises in that declared type, so a `["[U8 = I32]"]` map accepts `["[5 = 1]"]` and
+a `["[U32 = I32]"]` map accepts whole-number keys in its exact unsigned width.
 A typed key never crosses a nominal or width boundary, so an `I32` key is not a
 `U32` key and an `I64` key is not a `U64` key, even when two of those types
 share a physical width.
 
 Equality, hashing and MON duplicate detection all follow the declared key
-contract, so keys of different declared types never collide. `U64` keys keep
+contract. A matching hash alone never establishes equality. `U64` keys keep
 typed identity, equality, duplicate detection and hashing across their full
 range, including values above `I64` maximum.
 
 The builtin map surface does not expose user-defined `HASHABLE`, custom
 hashers or custom comparers.
 
-Every `String` key uses content equality and content hashing. Quoted and
-template-produced strings follow the same key rule because construction origin
-does not create a second string category.
+Text keys compare and hash by character content. `String` and `["[Char]"]`
+are the same key type. A quoted literal, a list of characters and a text
+template can all identify the same entry.
+
+[codeblock, $code "moth":
+    scores [String = I32] = ["Hi" = 10]
+    letters [Char] = ['H', 'i']
+    label = [:Hi]
+
+    by_letters = scores.contains(letters)   -- true
+    by_label = scores.contains(label)       -- true
+]
+
+A single `Char` and a one-character text have different key types.
 
 Fixed-width integer key comparison is exact over each family's complete range,
 including `I64` and `U64`. `Byte` keys order as unsigned octets without
@@ -76,10 +90,12 @@ Check duplicate literal keys after materialising them at the selected exact key
 type.
 
 [codeblock, $code "moth":
-    accept_scores |scores {U64 = U64}|:
-    ;
+    accept_scores {
+        scores [U64 = U64]
+    :
+    }
 
-    scores = {1 = 2, 3 = 4}
+    scores = [1 = 2, 3 = 4]
     accept_scores(scores)
 ]
 
@@ -94,6 +110,37 @@ Insertion order follows these rules:
 3. Replacement keeps the existing stored key.
 4. Removing a key removes its entry from the order.
 5. Re-inserting that key appends a new entry.
+
+### Keeping a key stable
+
+Inserting a key retains shared access to its content. As long as the map can
+still read that key, runtime code cannot mutate it through the original
+binding or an alias. Otherwise a lookup could search for the key using a
+different hash from the one used at insertion.
+
+[codeblock, $code "moth":
+    key ~= "Priya"
+    scores = [key = 10]
+
+    ~key.push('!')                 -- error, scores still uses key
+    found = scores.contains("Priya")
+]
+
+Use `copy` when you want to edit the original independently.
+
+[codeblock, $code "moth":
+    key ~= "Priya"
+    stored_key = copy key
+    scores = [stored_key = 10]
+
+    ~key.push('!')
+    found = scores.contains("Priya")  -- true
+]
+
+A lookup borrows its argument only for the call. Replacing an existing
+entry keeps its original key. If a successful `set` might insert a new
+entry, the borrow checker accounts for possible retention of the incoming
+key. A failed insertion retains nothing. The normal last-use rules apply.
 
 ### Operations
 
@@ -136,18 +183,18 @@ Insertion order follows these rules:
 - cannot be assigned
 
 [codeblock, $code "moth":
-    score = scores.get("Priya") catch:
+    score = scores.get("Priya") catch {
         then 0
-    ;
+    }
 
     found = scores.contains("Priya")
 
-    ~scores.set("Emmy", 7) catch:
-    ;
+    ~scores.set("Emmy", 7) catch {
+    }
 
-    removed = ~scores.remove("Rob") catch:
+    removed = ~scores.remove("Rob") catch {
         then 0
-    ;
+    }
 
     count = scores.length
     ~scores.clear()
@@ -158,96 +205,34 @@ Insertion order follows these rules:
 A live shared value returned by `get` prevents mutation of the same map until
 that shared access is no longer used.
 
-### Retained-edge effects of maps
+### What a map keeps alive
 
-Builtin maps are part of Moth's trusted dynamic-storage substrate. The compiler
-knows the retained-edge summary contributed by every stored key and value. A
-scalar can contribute zero obligations, a direct heap-backed value can
-contribute one, and an inline aggregate that physically stores several handles
-can contribute several direct obligations.
+Each entry retains both its key and its value. A lookup borrows its search
+key. Replacing a value keeps the original stored key. A failed operation
+leaves every entry unchanged and retains neither a new key nor a new value.
 
-A summary may also describe nested retention, so the compiler knows what a
-stored value structurally contains. That is a description, not a count.
-Obligations are the **direct** edges between final allocation families: a
-separately allocated child owns its own outgoing edges, and an allocation
-reachable only through such a child is never counted again by the map. If layout
-refinement instead packs a child inline into the map's storage, its handles
-become direct map edges and do count.
-
-The table describes each operation's successful path. Maps retain both stored
-keys and stored values. Replacing an existing key keeps the stored key and
-changes only the stored value. The lookup key remains a temporary borrowed
-alias unless the operation inserts it as a new stored key.
-
-| Operation | Retained-edge effect |
-|---|---|
-| `get` or `contains` | creates a temporary lookup alias and adds no persistent obligation |
-| new-key `set` | adds the stored key's obligations and the new value's obligations |
-| existing-key `set` | keeps the existing stored key, removes the old value's obligations and adds the new value's obligations. The incoming lookup key is not retained |
-| `remove` | removes the stored key's and stored value's obligations. The value becomes a detached stored result, but the stored key does not |
-| `clear` | removes all stored key and value obligations |
-| map destruction | removes all stored key and value obligations and destroys the backing-storage domain |
-
-A stored scalar contributes no direct obligation, a directly heap-backed value
-contributes one, and an inline aggregate contributes one per physically stored
-handle. Nested retention remains a description rather than an additional count,
-so the summary covers aggregates without new map vocabulary.
-
-### Committed and failed map operations
-
-A builtin map mutation commits its retained-edge effects atomically on the
-successful path. A failed operation preserves the original entry structure and
-all cleanup obligations. A failed lookup or `remove` destroys no obligation. A
-failed insertion retains neither the incoming key nor the incoming value. A
-failed replacement leaves the stored key and old value obligations intact.
-Count changes happen after the operation reaches its semantic commit point.
-
-Public summaries preserve the exit-specific effects:
-
-```text
-success:
-    remove old value obligations when present
-    add new key and value obligations when inserting
-
-error:
-    no retention change
-```
-
-Consider a map whose key and value point to the same allocation family:
+A key and value can refer to the same text.
 
 [codeblock, $code "moth":
-    text = [: large value]
-    values ~{String = String} = {=}
+    text = [:large value]
+    values ~[String = String] = [=]
 
     ~values.set(text, text)! -- final use of text
     removed = ~values.remove("large value")!
 ]
 
-The new-key insertion creates two direct persistent obligations to the same
-allocation family, one from the stored key and one from the stored value.
-Because this was the final use of `text`, its existing cleanup obligation can be
-reused for exactly one of those two stored references. The second is a genuinely
-new obligation.
+Inserting `text` stores two references. Removing the entry releases its
+key and returns its value. The binding `removed` can still read the text.
 
-Existing-key replacement keeps the stored key, so an equal-content lookup key
-does not add another obligation. The lookup string passed to `remove` is a
-temporary borrowed alias, not an obligation to the stored family.
+Calling `clear` releases every entry while the map stays usable. Other
+live references can keep the former keys and values alive. Storage in a
+declared region lasts until that region exits. See @../memory/#declared-regions
+(Declared regions) and @../memory/#automatic-cleanup-and-retained-edges
+(Automatic cleanup and retained edges).
 
-Removal drops the stored key obligation and reclassifies the stored value
-obligation into the result when affine responsibility can move there. One
-removed reference can become the result's obligation; the other simply
-disappears.
+### Compile-time map values
 
-`clear` kills the map's complete retention domain. If no other live alias or
-retention domain can retain a target allocation family, the call becomes that
-family's final cleanup frontier. The map itself may continue to live. Declared-region-owned
-allocation storage still remains until declared-region exit.
-
-Future map APIs must preserve narrow, analysable destruction effects. The full
-contract is explained for users in
-@../memory/automatic-cleanup-and-retained-edges (Automatic cleanup and retained
-edges). Compiler implementation details live in
-@../../developer-docs/memory-management/retained-edge-counting (Retained Edge Counting).
+A map in a constant or field default keeps its exact key and value types. Const functions follow the restrictions in @../functions/#function-declarations (Function declarations).
 
 ### Outside the builtin map surface
 
@@ -255,18 +240,13 @@ edges). Compiler implementation details live in
 - map equality
 - indexing syntax
 - mutable entry APIs
-- const maps
 - fixed-capacity maps
 - specialised map variants
 - user-defined key types
 
-More sophisticated maps belong in ordinary package structs.
+More sophisticated maps belong in ordinary package Custom Types.
 
 ### Inline nesting limit
 
 Map types nested more than two levels deep inline are rejected by the parser.
 Use a named type alias for deeper nesting.
-
-The current builtin map runtime path is HTML-JS. Targets without map lowering
-reject reachable map use before backend lowering. Use the progress matrix for
-current target coverage.

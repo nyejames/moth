@@ -1,0 +1,3 @@
+Wire = |label String|
+
+Wire = |number I32|
