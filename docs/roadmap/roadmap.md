@@ -60,7 +60,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Memory safety foundations](./plans/final-memory-management-redesign-and-implementation-plan.md#pre-channels-design-and-safety-foundation-checkpoint) - Deliver production borrow/last-use, provenance, retention and mandatory local/link lifetime topology proof plus the conservative validated JS memory handoff. Review and validate before Channels activation. Boracle research informs this work; no alternate channel checker.
 
-- [Channels V1](./plans/channels-v1-implementation-plan.md) - Deliver structured function-owned tasks, inferred suspension, typed channels, bounded buffering, selection, cancellation, error propagation, host-integrated HTML-JS and a validated portable Wasm handoff. Consume delivered Custom Type message construction, repeated statement predicates, contextual case grammar and memory safety foundations. Consume the parsed `select` statement for fair atomic offers with an optional nonblocking fallback. Ordered subjectless `if` keeps its required fallback. The Channels runtime owns stream-draining, suspension, exhaustion and invocation joins. Plain scopes add no task join. No full-control collector-free or full Wasm implementation prerequisite.
+- [Channels V1](./plans/channels-v1-implementation-plan.md) - [Reconsider child dispatch syntax before activation](./plans/channels-v1-implementation-plan.md#before-activation). Deliver structured function-owned tasks, inferred suspension, typed channels, bounded buffering, selection, cancellation, error propagation, host-integrated HTML-JS and a validated portable Wasm handoff. Consume delivered Custom Type message construction, repeated statement predicates, contextual case grammar and memory safety foundations. Consume the parsed `select` statement for fair atomic offers with an optional nonblocking fallback. Ordered subjectless `if` keeps its required fallback. The Channels runtime owns stream-draining, suspension, exhaustion and invocation joins. Plain scopes add no task join. No full-control collector-free or full Wasm implementation prerequisite.
 
 - [Memory management implementation](../developer-docs/memory-management) - Review the delivered Channels runtime and its lifetime/cleanup facts, then complete physical memory planning, declared-region and REC lowering, precision and collector-free verification before full Wasm backend implementation. Reuse the completed memory safety foundations. Declared regions consume the syntax coordinator's `$region name` attachment and retained body structure. Memory phases 7-8 own placement, per-body lifetime metadata and exit requirements. Phases 9-10 validate physical plans and deliver runtime activation and cleanup, while plain scopes retain their ordinary lexical meaning.
 
@@ -76,6 +76,8 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [contextual constants - design draft](./plans/html-builder-contextual-constants-draft.md) - look at reopening this later.
 contextual constants are useful for things like components that want to use builder compile time info at the point of their actual use (e.g canonical page url).
+
+- [Value-producing scopes](./plans/value-producing-scopes-draft.md) - **Design review only.** Revisit `result = { ... then value }` at closed receiving sites after the preceding work. Check the proposal against the delivered grammar and value flow before turning it into an implementation plan.
 
 ## Adding and maintaining plans
 
@@ -103,7 +105,12 @@ This is a bunch of notes for work that will likely be picked up in the future, b
 
 ## Immutable collection results from statement loops
 
-Typed bracket loops collect ordered output. Full statement loops can build a collection with ordinary mutation and early exits. An immutable collection result from a full statement loop remains an unaccepted design question. Reopen it only with a concrete case that needs statement-level control flow and cannot be expressed clearly by either form.
+Revisit `results [Reading] = loop samples |sample| { ... then reading }` only
+if real code remains awkward with both typed bracket loops and a local
+accumulator inside a value-producing scope. In this sketch, `then` appends
+one element and ends the iteration. Fallthrough and `continue` skip it.
+`break` finishes with the accumulated collection. This proposal stays
+separate from ordinary loops, which block an outer `then`.
 
 ## Never return proof follow-ups
 
@@ -318,9 +325,8 @@ until their contracts are settled.
   representation such as `[Byte]` would need its own grammar. Only the
   compiler can defer character contributions.
 - Revisit default selection for an inline anonymous variant only with a
-  concrete use case. Primitive-backed nominal wrappers and references to
-  monomorphic, non-capturing named functions are independent questions.
-  Transparent aliases preserve identity.
+  concrete use case. References to monomorphic, non-capturing named
+  functions are a separate question.
 - Decimal ranges, rounded scale changes, lossy binary-float conversions,
   bitwise operations, explicit wrapping controls and byte-buffer encoding
   APIs each need precise behaviour. Grouped handlers, rewind, richer
@@ -391,3 +397,25 @@ benefit beyond the optimisations provided by Wasm/backend tools, and justify the
 retained compiler machinery and profile costs. It may consume a derived executable
 representation instead of mutating validated semantic HIR. Required const-function
 execution, deterministic pure eager folding and TIR remain separate Stage 4 features.
+
+## Primitive-backed nominal types
+
+Explore giving a scalar a distinct domain identity. A function taking an
+`ActorId` should reject a `TeamId` or a raw `U32`, even if all three use the
+same representation. Compare these candidate declarations with the existing
+[transparent alias](../docs/aliases/type-aliases.mtf).
+
+```moth
+Index as U32       -- existing alias, interchangeable with U32
+ActorId = U32      -- proposed distinct type
+TeamId = U32       -- proposed distinct type
+```
+
+Before choosing syntax, compare real callers with `ActorId = (value U32)`.
+Establish what the shorter form buys over a one-field Custom Type. Decide
+which primitives qualify, how to construct and extract a value explicitly
+and whether literals, equality, ordering, arithmetic, methods, traits or map
+keys need special rules. Check structural declaration classification before
+casing, identity across modules and generic instances, constant evaluation
+and representation at foreign boundaries. A shared storage width alone
+grants no conversions or ABI guarantees. No implementation is scheduled.
