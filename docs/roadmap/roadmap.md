@@ -378,6 +378,12 @@ implementation rows. `$pure`, `$no_io` and `$no_wrap` are not implemented,
 accepted directive syntax or permissions granted to source. Preserve the
 restriction-oriented name **constraints**.
 
+Revisit [verified constraints with Moth predicates](../verified-constraints-proposal.md)
+in late beta. Explore a single path-based directive that points to an
+ordinary Moth function in `proofs/`. The compiler would check prerequisites
+such as purity and infallibility automatically. Try the idea in verification
+tests before deciding whether to add it to the language.
+
 ## Optional post-semantic ordinary-function folding (low priority)
 
 Release-only AST ordinary-call speculation has been removed. Optional whole-function
