@@ -74,6 +74,7 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
 
 - Found: reconciliation of the parked Phase 5 notes. Reproduced at `c148b60e4` with `moth check --terse`.
 - Observed: with `capacity #I32 = 2`, a const `calculate` whose body declares `xs Items = {1, 2}`, then `result #I32 = calculate()` and finally `Items as {capacity I32}`, the body line reports `MOTH-RULE-0035` "Unknown type name 'Items'". Declaring the alias first renders `2`, and a later `Items as {I32}` checks cleanly because constant-free aliases publish before const bodies run. `Holder::Full(2)` in a const body called by an earlier constant reports `MOTH-RULE-0029` "Unknown variant" when the choice `Holder` is declared later and checks cleanly when it comes first.
+- Masked by a signature: when the body also calls a const receiver method whose parameter is typed `items Items`, the same `xs Items` line checks cleanly. Spelling that parameter `{2 I32}` restores `MOTH-RULE-0035` at the line, so acceptance currently depends on whether a prepared signature names the alias.
 - Where: a const body's alias use adds no Stage 3 edge (the `SourceTypeAlias` arm in `src/compiler_frontend/headers/constant_dependencies.rs`).
 - Open question: `declarations-dependencies-and-ordering.mtf` says function-body references create no ordering edges, while `constant-folding.mtf` gives same-file constants source order. Whether these forward uses are legal is undecided. Post-syntax preparation Task 1 classifies body-related prerequisites but does not settle source legality.
 
