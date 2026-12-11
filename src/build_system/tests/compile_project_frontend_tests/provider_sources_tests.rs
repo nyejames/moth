@@ -494,7 +494,7 @@ fn reexported_js_final_calls_retain_provider_runtime_candidate() {
     .expect("should write facade");
     fs::write(
         dir.join("components/background-animation.js"),
-        "/** @moth.sig animate_canvas |canvas_id String| -> */\nexport function animate_canvas(canvas_id) {}\n/** @moth.sig observed || -> String */\nexport function observed() { return \"canvas:1\"; }\n",
+        "/** @moth.sig animate_canvas {canvas_id String} */\nexport function animate_canvas(canvas_id) {}\n/** @moth.sig observed {-> String} */\nexport function observed() { return \"canvas:1\"; }\n",
     )
     .expect("should write provider");
 
@@ -680,7 +680,7 @@ fn entry_runtime_metadata_ignores_unreachable_external_calls() {
     .expect("should write helper source");
     fs::write(
         dir.join("drawing.js"),
-        "import { mothOk } from \"@moth/runtime\";\n/**\n * @moth.sig get_number || -> I32, Error!\n */\nexport function getNumber() { return mothOk(7); }\n",
+        "import { mothOk } from \"@moth/runtime\";\n/**\n * @moth.sig get_number {-> I32, Error!}\n */\nexport function getNumber() { return mothOk(7); }\n",
     )
     .expect("should write js");
 
@@ -1278,7 +1278,7 @@ fn package_local_provider_asset_carries_boundary_membership() {
         let js_path = package_root.join("drawing.js");
         fs::write(
             &js_path,
-            "/**\n * @moth.sig draw || -> I32\n */\nexport function draw() { return 1; }\n",
+            "/**\n * @moth.sig draw {-> I32}\n */\nexport function draw() { return 1; }\n",
         )
         .expect("should write package-local JS");
 
@@ -1364,7 +1364,7 @@ fn external_import_candidates_stay_with_their_project_or_registered_package() {
     for path in [&project_asset, &package_asset] {
         fs::write(
             path,
-            "/**\n * @moth.sig draw || -> I32\n */\nexport function draw() { return 1; }\n",
+            "/**\n * @moth.sig draw {-> I32}\n */\nexport function draw() { return 1; }\n",
         )
         .expect("should write annotated JavaScript");
     }
@@ -1430,7 +1430,7 @@ fn html_js_provider_namespace_binding_resolves() {
     .expect("should write page");
     fs::write(
         dir.join("drawing.js"),
-        "/**\n * @moth.sig draw || -> I32\n */\nexport function draw() { return 1; }\n",
+        "/**\n * @moth.sig draw {-> I32}\n */\nexport function draw() { return 1; }\n",
     )
     .expect("should write js");
 
@@ -1481,12 +1481,12 @@ fn directory_module_external_import_candidates_are_scoped_to_owned_sources() {
     .expect("should write second module");
     fs::write(
         src.join("first/drawing.js"),
-        "/**\n * @moth.sig draw || -> I32\n */\nexport function draw() { return 1; }\n",
+        "/**\n * @moth.sig draw {-> I32}\n */\nexport function draw() { return 1; }\n",
     )
     .expect("should write first JS provider");
     fs::write(
         src.join("second/drawing.js"),
-        "/**\n * @moth.sig draw || -> I32\n */\nexport function draw() { return 2; }\n",
+        "/**\n * @moth.sig draw {-> I32}\n */\nexport function draw() { return 2; }\n",
     )
     .expect("should write second JS provider");
 
@@ -1606,12 +1606,12 @@ fn directory_module_external_import_candidates_are_scoped_to_owned_sources_when_
     .expect("should write a-b module");
     fs::write(
         src.join("a/drawing.js"),
-        "/**\n * @moth.sig draw || -> I32\n */\nexport function draw() { return 1; }\n",
+        "/**\n * @moth.sig draw {-> I32}\n */\nexport function draw() { return 1; }\n",
     )
     .expect("should write a JS provider");
     fs::write(
         src.join("a-b/drawing.js"),
-        "/**\n * @moth.sig draw || -> I32\n */\nexport function draw() { return 2; }\n",
+        "/**\n * @moth.sig draw {-> I32}\n */\nexport function draw() { return 2; }\n",
     )
     .expect("should write a-b JS provider");
 
@@ -1722,7 +1722,7 @@ fn html_js_provider_direct_selection_resolves() {
     .expect("should write page");
     fs::write(
         dir.join("drawing.js"),
-        "/**\n * @moth.sig draw || -> I32\n */\nexport function draw() { return 1; }\n",
+        "/**\n * @moth.sig draw {-> I32}\n */\nexport function draw() { return 1; }\n",
     )
     .expect("should write js");
 
@@ -1765,7 +1765,7 @@ fn html_js_provider_direct_alias_for_function_and_opaque_type_resolves() {
     .expect("should write page");
     fs::write(
         dir.join("drawing.js"),
-        "/**\n * @moth.opaque Widget\n */\n/**\n * @moth.sig draw || -> I32\n */\nexport function draw() { return 1; }\n",
+        "/**\n * @moth.opaque Widget\n */\n/**\n * @moth.sig draw {-> I32}\n */\nexport function draw() { return 1; }\n",
     )
     .expect("should write js");
 
@@ -1808,7 +1808,7 @@ fn html_js_provider_receiver_method_in_project_local_js_rejected() {
     .expect("should write page");
     fs::write(
         dir.join("drawing.js"),
-        "/**\n * @moth.opaque Canvas\n */\n/**\n * @moth.sig make_canvas || -> Canvas\n */\nexport function makeCanvas() {\n    return {};\n}\n/**\n * @moth.sig fill_rect |this ~Canvas, x F64, y F64, width F64, height F64|\n */\nexport function fillRect(ctx, x, y, width, height) {}\n",
+        "/**\n * @moth.opaque Canvas\n */\n/**\n * @moth.sig make_canvas {-> Canvas}\n */\nexport function makeCanvas() {\n    return {};\n}\n/**\n * @moth.sig fill_rect {this ~Canvas, x F64, y F64, width F64, height F64}\n */\nexport function fillRect(ctx, x, y, width, height) {}\n",
     )
     .expect("should write js with receiver-style signature");
 
@@ -1858,7 +1858,7 @@ fn html_js_provider_missing_export_keyword_points_into_the_js_source() {
         "@drawing.js add\nvalue = add(1, 2)\n",
     )
     .expect("should write page");
-    let js_source = "/** @moth.sig add |a I32, b I32| -> I32 */\nfunction addImpl(a, b) {\n    return a + b;\n}\n";
+    let js_source = "/** @moth.sig add {a I32, b I32 -> I32} */\nfunction addImpl(a, b) {\n    return a + b;\n}\n";
     fs::write(dir.join("drawing.js"), js_source).expect("should write js");
 
     let mut config = Config::new(dir.clone());
@@ -1964,7 +1964,7 @@ fn html_js_provider_repeated_imports_reuse_cache() {
     .expect("should write helper source");
     fs::write(
         dir.join("drawing.js"),
-        "/**\n * @moth.sig draw || -> I32\n */\nexport function draw() { return 1; }\n",
+        "/**\n * @moth.sig draw {-> I32}\n */\nexport function draw() { return 1; }\n",
     )
     .expect("should write js");
 
@@ -2011,7 +2011,7 @@ fn html_js_provider_fallible_function_with_error_return_compiles() {
     .expect("should write page");
     fs::write(
         dir.join("drawing.js"),
-        "import { mothOk } from \"@moth/runtime\";\n/**\n * @moth.opaque Canvas\n */\n/**\n * @moth.sig get_canvas |id String| -> Canvas, Error!\n */\nexport function getCanvas(id) {\n    return mothOk({});\n}\n",
+        "import { mothOk } from \"@moth/runtime\";\n/**\n * @moth.opaque Canvas\n */\n/**\n * @moth.sig get_canvas {id [Char] -> Canvas, Error!}\n */\nexport function getCanvas(id) {\n    return mothOk({});\n}\n",
     )
     .expect("should write js");
 
@@ -2033,5 +2033,28 @@ fn html_js_provider_fallible_function_with_error_return_compiles() {
             .successful_module_views()
             .any(|module| module_contains_external_module_export(module, "getCanvas")),
         "HIR should contain JS export metadata for fallible JS function"
+    );
+
+    fs::write(
+        dir.join("@entry.moth"),
+        "@drawing.js Canvas, get_canvas\nrun || -> Canvas, Error!:\n    return get_canvas(true)!\n;\n",
+    )
+    .expect("should write page with mismatched argument");
+    let result = compile_project_frontend(
+        &mut Config::new(dir),
+        None,
+        &style_directives,
+        &mut builder_surface_with_html_js_provider(),
+        &mut fresh_warning_owner(),
+    );
+    let (report, view) = diagnosed_reports(&result)
+        .iter_severity(DiagnosticSeverity::Error)
+        .find(|(_, view)| view.descriptor().code == "MOTH-TYPE-0001")
+        .expect("the JS text parameter rejects a Bool argument");
+    let rendered =
+        terse::format_terse_diagnostic_view(view, DiagnosticRenderContext::for_report(report));
+    assert!(
+        rendered.contains("expected String, found Bool"),
+        "the mismatch should display the canonical String type, got: {rendered}"
     );
 }

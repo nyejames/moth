@@ -5,28 +5,28 @@ import { mothOk, mothErr } from "@moth/runtime";
  */
 
 /**
- * @moth.sig create_metric |name String, value I32| -> MetricHandle
+ * @moth.sig create_metric {name String, value I32 -> MetricHandle}
  */
 export function createMetric(name, value) {
     return { name, value };
 }
 
 /**
- * @moth.sig metric_label |metric MetricHandle| -> String
+ * @moth.sig metric_label {metric MetricHandle -> String}
  */
 export function metricLabel(metric) {
     return `${metric.name}:${metric.value}`;
 }
 
 /**
- * @moth.sig set_metric_value |metric ~MetricHandle, value I32|
+ * @moth.sig set_metric_value {metric ~MetricHandle, value I32}
  */
 export function setMetricValue(metric, value) {
     metric.value = value;
 }
 
 /**
- * @moth.sig load_metric_label |id String| -> String, Error!
+ * @moth.sig load_metric_label {id String -> String, Error!}
  */
 export function loadMetricLabel(id) {
     if (id === "") {

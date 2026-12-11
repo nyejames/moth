@@ -3917,17 +3917,17 @@ fn final_generated_failure_lanes_keep_external_candidates_without_validation_onl
         assert(ready(), active_message(\"active assertion\"))\n\
         assert(true, message(\"checked\"))\n\
         result = execute(\"active\", 2) catch then 0\n~[:[result]]\n";
-    const LIVE: &str = "/** @moth.sig touch || -> */\n\
+    const LIVE: &str = "/** @moth.sig touch {} */\n\
         export function touch() {}\n\
-        /** @moth.sig ready || -> Bool */\n\
+        /** @moth.sig ready {-> Bool} */\n\
         export function ready() { return true; }\n\
-        /** @moth.sig read || -> I32, Error! */\n\
+        /** @moth.sig read {-> I32, Error!} */\n\
         export function read() { return { ok: true, value: 3 }; }\n";
-    const DORMANT: &str = "/** @moth.sig dormant || -> String */\n\
+    const DORMANT: &str = "/** @moth.sig dormant {-> String} */\n\
         export function dormant() { return \"unused\"; }\n";
-    const RECOVERY: &str = "/** @moth.sig recover || -> I32 */\n\
+    const RECOVERY: &str = "/** @moth.sig recover {-> I32} */\n\
         export function recover() { return 0; }\n";
-    const ACTIVE_MESSAGE: &str = "/** @moth.sig assertion_message || -> String */\n\
+    const ACTIVE_MESSAGE: &str = "/** @moth.sig assertion_message {-> String} */\n\
         export function assertion_message() { return \"active assertion provider\"; }\n";
 
     for single_file in [false, true] {

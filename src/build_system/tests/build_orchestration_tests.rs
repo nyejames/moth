@@ -1735,7 +1735,7 @@ fn assert_max_size_exact_package_outputs(name: String) {
     )
     .expect("package facade");
     let stylesheet = b"main { color: red; }\n";
-    let script = b"/** @moth.sig shade |value I32| -> I32 */\nexport function shade(value) { return value + 3; }\n";
+    let script = b"/** @moth.sig shade {value I32 -> I32} */\nexport function shade(value) { return value + 3; }\n";
     fs::write(installation.join(&stylesheet_name), stylesheet).expect("package stylesheet");
     fs::write(installation.join(&script_name), script).expect("package JavaScript");
 

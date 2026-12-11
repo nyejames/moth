@@ -1,5 +1,5 @@
 /**
- * @moth.sig unsafe_float || -> F64
+ * @moth.sig unsafe_float {-> F64}
  */
 export function unsafeFloat() {
     return Infinity;
@@ -10,7 +10,7 @@ export function unsafeFloat() {
  * non-finite delivery. Under the binary64 destination every finite payload stays finite, so the
  * shared binary-float boundary guard accepts them unchanged and rejects only real non-finite values.
  *
- * @moth.sig float_payload |selector U32| -> F64
+ * @moth.sig float_payload {selector U32 -> F64}
  */
 export function floatPayload(selector) {
     if (selector === 1) {
@@ -37,7 +37,7 @@ export function floatPayload(selector) {
     return -0;
 }
 
-/** @moth.sig fallible_payload |selector U32| -> F64, Error! */
+/** @moth.sig fallible_payload {selector U32 -> F64, Error!} */
 export function falliblePayload(selector) {
     if (selector === 9) {
         return { ok: false, error: { message: "Priya's host failure", code: 73 } };

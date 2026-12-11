@@ -173,7 +173,7 @@ impl Default for ParsedReturnClause {
     }
 }
 
-/// The parsed body of a `@moth.sig` annotation.
+/// The parsed head of a `@moth.sig` annotation.
 ///
 /// WHAT: represents the Moth-facing parameter list and return clause after
 ///       light-weight signature parsing.

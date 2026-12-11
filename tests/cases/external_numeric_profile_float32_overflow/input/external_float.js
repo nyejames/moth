@@ -1,5 +1,5 @@
 /**
- * @moth.sig overflow_float || -> F32
+ * @moth.sig overflow_float {-> F32}
  */
 export function overflowFloat() {
     return 3.5e38;
@@ -12,7 +12,7 @@ let rawFloatCallCount = 0;
  * subnormal and non-finite delivery. The shared binary-float boundary guard rounds the value at
  * its resolved exact precision and must reject a non-finite result before source observes it.
  *
- * @moth.sig raw_float |selector U32| -> F32
+ * @moth.sig raw_float {selector U32 -> F32}
  */
 export function rawFloat(selector) {
     rawFloatCallCount += 1;
@@ -45,7 +45,7 @@ export function rawFloat(selector) {
 }
 
 /**
- * @moth.sig raw_float_calls || -> U32
+ * @moth.sig raw_float_calls {-> U32}
  */
 export function rawFloatCalls() {
     return rawFloatCallCount;
@@ -59,7 +59,7 @@ let successReads = 0;
  * success lane must reject with code `304`. The success payload is exposed through a counting
  * getter so the generated wrapper has to read the foreign result exactly once per successful call.
  *
- * @moth.sig fallible_float |selector U32| -> F32, Error!
+ * @moth.sig fallible_float {selector U32 -> F32, Error!}
  */
 export function fallibleFloat(selector) {
     if (selector === 9) {
@@ -75,7 +75,7 @@ export function fallibleFloat(selector) {
 }
 
 /**
- * @moth.sig fallible_float_reads || -> U32
+ * @moth.sig fallible_float_reads {-> U32}
  */
 export function fallibleFloatReads() {
     return successReads;

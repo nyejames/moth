@@ -1,15 +1,7 @@
 //! Extracts Moth annotations from JSDoc-style `/** ... */` comment blocks.
 //!
-//! WHAT: scans raw JS source text, locates `/** ... */` comment blocks and extracts
-//!       lines that begin with `@moth.`.
-//! WHY: `@moth.opaque`, `@moth.sig` and `@moth.const` annotations live inside these blocks.
-//!      Keeping extraction separate from signature parsing makes each module easier
-//!      to test and reason about.
-//!
-//! Limitations:
-//! - Regular `/* ... */` blocks are ignored.
-//! - Inline `/** ... */` on a single line is supported.
-//! - `//` comments are ignored even if they contain `@moth.`.
+//! Uses the shared JS scanner to distinguish comments from literals. This
+//! extractor only splits annotation lines; the signature parser owns the head grammar.
 
 use super::export_scanner::ExportScanner;
 use super::parsed_js_module::{JsDiagnosticKind, JsParserDiagnostic, JsSourceSpan};
@@ -18,8 +10,8 @@ use moth_lexical::identifier::is_identifier;
 
 /// A single `@moth.*` annotation extracted from a comment block.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExtractedAnnotation {
-    pub kind: AnnotationKind,
+pub struct ExtractedAnnotation<'a> {
+    pub kind: AnnotationKind<'a>,
     /// The whole doc-comment block, which bounds where the declaration may start.
     pub block_span: JsSourceSpan,
     /// The authored `@moth.*` text, which diagnostics point at.
@@ -28,13 +20,13 @@ pub struct ExtractedAnnotation {
 
 /// Classification of extracted annotations.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AnnotationKind {
+pub enum AnnotationKind<'a> {
     /// `@moth.opaque TypeName`
     Opaque { type_name: String },
-    /// `@moth.sig moth_name signature_body`
+    /// `@moth.sig moth_name {parameters -> results}`
     Sig {
         moth_name: String,
-        signature_text: String,
+        signature_text: &'a str,
     },
     /// `@moth.const moth_name U32`
     Const {
@@ -44,24 +36,23 @@ pub enum AnnotationKind {
 }
 
 /// Result of scanning a JS file for comment blocks.
-pub struct CommentExtractionResult {
-    pub annotations: Vec<ExtractedAnnotation>,
+pub struct CommentExtractionResult<'a> {
+    pub annotations: Vec<ExtractedAnnotation<'a>>,
     pub diagnostics: Vec<JsParserDiagnostic>,
 }
 
 /// Scans source text for `/** ... */` blocks and extracts `@moth.*` annotations.
-pub fn extract_annotations(
-    source: &str,
-    registry: &RuntimeModuleRegistry,
-) -> CommentExtractionResult {
-    let mut scanner = CommentScanner::new(source, registry);
-    scanner.scan()
+pub fn extract_annotations<'a>(
+    source: &'a str,
+    registry: &'a RuntimeModuleRegistry,
+) -> CommentExtractionResult<'a> {
+    CommentScanner::new(source, registry).scan()
 }
 
 struct CommentScanner<'a> {
     source: &'a str,
     cursor: ExportScanner<'a>,
-    annotations: Vec<ExtractedAnnotation>,
+    annotations: Vec<ExtractedAnnotation<'a>>,
     diagnostics: Vec<JsParserDiagnostic>,
 }
 
@@ -75,7 +66,7 @@ impl<'a> CommentScanner<'a> {
         }
     }
 
-    fn scan(&mut self) -> CommentExtractionResult {
+    fn scan(mut self) -> CommentExtractionResult<'a> {
         while !self.cursor.is_at_end() {
             if self.cursor.peek_str("/**") {
                 self.read_doc_comment_block();
@@ -91,8 +82,8 @@ impl<'a> CommentScanner<'a> {
         }
 
         CommentExtractionResult {
-            annotations: std::mem::take(&mut self.annotations),
-            diagnostics: std::mem::take(&mut self.diagnostics),
+            annotations: self.annotations,
+            diagnostics: self.diagnostics,
         }
     }
 
@@ -123,7 +114,7 @@ impl<'a> CommentScanner<'a> {
 
     fn parse_block_content(
         &mut self,
-        content: &str,
+        content: &'a str,
         content_start: usize,
         block_span: JsSourceSpan,
     ) {
@@ -161,7 +152,7 @@ impl<'a> CommentScanner<'a> {
 
     fn parse_annotation_line(
         &mut self,
-        line: &str,
+        line: &'a str,
         block_span: JsSourceSpan,
         directive_span: JsSourceSpan,
     ) {
@@ -190,14 +181,14 @@ impl<'a> CommentScanner<'a> {
                 }
             }
             "@moth.sig" => {
-                // The rest of the line after `@moth.sig` is the Moth name + signature body
-                let remainder = line["@moth.sig".len()..].trim_start();
-                if let Some((moth_name, signature_text)) = Self::split_sig_name_and_body(remainder)
+                let remainder = line[directive.len()..].trim_start();
+                if let Some((moth_name, signature_text)) =
+                    Self::split_signature_name_and_head(remainder)
                 {
                     self.annotations.push(ExtractedAnnotation {
                         kind: AnnotationKind::Sig {
                             moth_name: moth_name.to_string(),
-                            signature_text: signature_text.to_string(),
+                            signature_text,
                         },
                         block_span,
                         directive_span,
@@ -205,7 +196,7 @@ impl<'a> CommentScanner<'a> {
                 } else {
                     self.diagnostics.push(JsParserDiagnostic {
                         message:
-                            "`@moth.sig` must be followed by a Moth name and a signature body."
+                            "`@moth.sig` must be followed by a Moth name and a signature head."
                                 .to_string(),
                         span: directive_span,
                         kind: JsDiagnosticKind::UnsupportedTypeSyntax,
@@ -256,29 +247,15 @@ impl<'a> CommentScanner<'a> {
         }
     }
 
-    /// Splits a `@moth.sig` remainder into `(moth_name, signature_body)`.
-    ///
-    /// The Moth name is the first identifier token. Everything after it
-    /// (starting with `|`) is the signature body.
-    fn split_sig_name_and_body(remainder: &str) -> Option<(&str, &str)> {
-        let trimmed = remainder.trim_start();
-        let mut end_of_name = 0;
-
-        for (index, ch) in trimmed.char_indices() {
-            if ch.is_alphanumeric() || ch == '_' {
-                end_of_name = index + ch.len_utf8();
-            } else {
-                break;
-            }
-        }
-
+    fn split_signature_name_and_head(remainder: &str) -> Option<(&str, &str)> {
+        let end_of_name = remainder
+            .find(|ch: char| !ch.is_alphanumeric() && ch != '_')
+            .unwrap_or(remainder.len());
         if end_of_name == 0 {
             return None;
         }
 
-        let name = &trimmed[..end_of_name];
-        let body = trimmed[end_of_name..].trim_start();
-
-        Some((name, body))
+        let (name, head) = remainder.split_at(end_of_name);
+        Some((name, head.trim_start()))
     }
 }

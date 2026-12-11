@@ -169,7 +169,7 @@ fn free_function_signature_parsed() {
     let source = r#"
 /**
  * @moth.opaque Canvas
- * @moth.sig get_canvas |id String| -> Canvas, Error!
+ * @moth.sig get_canvas {id String -> Canvas, Error!}
  */
 export function getCanvas(id) {
     return mothOk(document.getElementById(id));
@@ -195,7 +195,7 @@ export function getCanvas(id) {
 fn free_function_no_return() {
     let source = r#"
 /**
- * @moth.sig log_message |msg String|
+ * @moth.sig log_message {msg String}
  */
 export function logMessage(msg) {
     console.log(msg);
@@ -214,7 +214,7 @@ export function logMessage(msg) {
 fn free_function_error_only_return() {
     let source = r#"
 /**
- * @moth.sig do_fallible || -> Error!
+ * @moth.sig do_fallible {-> Error!}
  */
 export function doFallible() {
     return mothOk();
@@ -232,7 +232,7 @@ export function doFallible() {
 fn never_return_signature_parses_as_a_whole_contract() {
     let source = r#"
 /**
- * @moth.sig exit_now || -> !
+ * @moth.sig exit_now {-> !}
  */
 export function exitNow() {
     throw new Error("terminated");
@@ -247,9 +247,9 @@ export function exitNow() {
 
 #[test]
 fn never_return_signature_rejects_mixed_contract_forms() {
-    for tail in [", I32", ", Error!", " Error!", " !", "?"] {
+    for tail in [",", ", I32", ", Error!", " Error!", " !", "?"] {
         let source = format!(
-            "/** @moth.sig exit_now || -> !{tail} */\nexport function exitNow() {{ throw new Error(\"terminated\"); }}"
+            "/** @moth.sig exit_now {{-> !{tail}}} */\nexport function exitNow() {{ throw new Error(\"terminated\"); }}"
         );
         let parsed = parse(&source);
         assert_diagnostic_kinds(&parsed, &[JsDiagnosticKind::MixedNeverReturnContract]);
@@ -265,7 +265,7 @@ fn never_return_signature_rejects_mixed_contract_forms() {
 fn never_contract_after_success_returns_reports_mixed_contract() {
     let source = r#"
 /**
- * @moth.sig exit_now || -> I32, !
+ * @moth.sig exit_now {-> I32, !}
  */
 export function exitNow() {
     throw new Error("terminated");
@@ -288,7 +288,7 @@ export function exitNow() {
 fn const_arrow_export_parsed() {
     let source = r#"
 /**
- * @moth.sig add |a I32, b I32| -> I32
+ * @moth.sig add {a I32, b I32 -> I32}
  */
 export const add = (a, b) => {
     return a + b;
@@ -305,7 +305,7 @@ export const add = (a, b) => {
 fn uint_signature_parsed_with_existing_restrictions() {
     let source = r#"
 /**
- * @moth.sig identity_uint |value U32| -> U32
+ * @moth.sig identity_uint {value U32 -> U32}
  */
 export function identityUint(value) {
     return value;
@@ -325,7 +325,7 @@ fn delivered_fixed_scalar_signatures_parse_parameters_and_both_result_lanes() {
     for scalar in ["I32", "I64", "U32", "U64", "F32", "F64"] {
         for error_slot in ["", ", Error!"] {
             let source = format!(
-                "/** @moth.sig identity |value {scalar}| -> {scalar}{error_slot} */\nexport function identity(value) {{ return value; }}"
+                "/** @moth.sig identity {{value {scalar} -> {scalar}{error_slot}}} */\nexport function identity(value) {{ return value; }}"
             );
             let parsed = parse(&source);
             assert_no_diagnostics(&parsed);
@@ -344,7 +344,7 @@ fn other_and_retired_numeric_annotations_remain_outside_the_signature_subset() {
         "I8", "I16", "U8", "U16", "F16", "Byte", "Int", "Uint", "Float",
     ] {
         let source = format!(
-            "/** @moth.sig identity |value {scalar}| -> {scalar} */\nexport function identity(value) {{ return value; }}"
+            "/** @moth.sig identity {{value {scalar} -> {scalar}}} */\nexport function identity(value) {{ return value; }}"
         );
         let parsed = parse(&source);
         assert_diagnostic_kinds(
@@ -358,27 +358,201 @@ fn other_and_retired_numeric_annotations_remain_outside_the_signature_subset() {
 }
 
 #[test]
-fn fixed_scalar_annotations_do_not_admit_dotted_or_collection_types() {
-    for signature in [
-        "|value F32.extra| -> F32",
-        "|| -> F32.extra",
-        "|value {U32}| -> U32",
+fn malformed_signature_heads_report_the_owning_boundary() {
+    for (head, js_parameters, message, retained_result) in [
+        (
+            "{value F32.extra -> F32}",
+            "value",
+            "Parameters in a signature must be separated by commas.",
+            Some("F32"),
+        ),
+        (
+            "{-> F32.extra}",
+            "",
+            "Unexpected syntax in the signature result list.",
+            Some("F32"),
+        ),
+        (
+            "{value [I32} ], b F64}",
+            "value",
+            "Expected `]` to close the type annotation.",
+            None,
+        ),
+        (
+            "{-> [I32} ]",
+            "",
+            "Expected `]` to close the type annotation.",
+            None,
+        ),
+        (
+            "{value [[I32} ]], b F64}",
+            "value",
+            "Expected `]` to close the type annotation.",
+            None,
+        ),
+        (
+            "{a {b I32], c I32} -> I32}",
+            "a",
+            "Callback types are not supported in Moth JS module signatures.",
+            Some("I32"),
+        ),
+        (
+            "{value [{x I32], count I32 -> I32}",
+            "value, count",
+            "Expected `}` to close the type annotation.",
+            Some("I32"),
+        ),
+        (
+            "{} trailing",
+            "",
+            "Unsupported trailing syntax in Moth JS module signature.",
+            None,
+        ),
+        (
+            "{value I32",
+            "value",
+            "Expected `}` to close the signature head.",
+            None,
+        ),
+        (
+            "{-> I32",
+            "",
+            "Expected `}` to close the signature head.",
+            Some("I32"),
+        ),
+        (
+            "{-> Error!,",
+            "",
+            "Expected `}` to close the signature head.",
+            None,
+        ),
+        ("{->", "", "Expected `}` to close the signature head.", None),
+        ("{->}", "", "Expected a return type after `->`.", None),
+        (
+            "{-> Error!, I32}",
+            "",
+            "`Error!` must be the final return slot.",
+            None,
+        ),
     ] {
         let source = format!(
-            "/** @moth.sig identity {signature} */\nexport function identity{} {{ return 0; }}",
-            if signature.starts_with("||") {
-                "()"
-            } else {
-                "(value)"
-            }
+            "/** @moth.sig identity {head} */\nexport function identity({js_parameters}) {{ return 0; }}"
         );
         let parsed = parse(&source);
-        assert!(
-            parsed
-                .diagnostics
-                .iter()
-                .any(|diagnostic| { diagnostic.kind == JsDiagnosticKind::UnsupportedTypeSyntax })
+        assert_diagnostic_kinds(&parsed, &[JsDiagnosticKind::UnsupportedTypeSyntax]);
+        let diagnostic = &parsed.diagnostics[0];
+        assert_eq!(diagnostic.message, message, "{head}");
+        assert_eq!(
+            diagnostic.span,
+            JsSourceSpan::at(source.find("@moth.sig").unwrap()),
+            "{head}"
         );
+        if let Some(expected) = retained_result {
+            let (results, _) = ordinary_returns(&parsed.free_functions[0].signature);
+            assert_eq!(
+                results.first().map(|slot| slot.type_name.as_str()),
+                Some(expected),
+                "{head}"
+            );
+        }
+    }
+}
+
+#[test]
+fn signature_head_accepts_trailing_commas_at_ordinary_list_boundaries() {
+    for (head, result, has_error) in [
+        ("{value I32,}", None, false),
+        ("{value I32, -> I32,}", Some("I32"), false),
+        ("{value I32, -> I32, Error!,}", Some("I32"), true),
+    ] {
+        let source = format!(
+            "/** @moth.sig identity {head} */ export function identity(value) {{ return value; }}"
+        );
+        let parsed = parse(&source);
+        assert_no_diagnostics(&parsed);
+        let signature = &parsed.free_functions[0].signature;
+        assert_eq!(signature.parameters[0].type_name, "I32");
+        let (returns, actual_has_error) = ordinary_returns(signature);
+        assert_eq!(returns.first().map(|slot| slot.type_name.as_str()), result);
+        assert_eq!(actual_has_error, has_error);
+    }
+}
+
+#[test]
+fn signature_requires_an_opening_brace() {
+    for head in ["|value I32| -> I32", "value I32 -> I32", ""] {
+        let source = format!("/** @moth.sig noop {head} */ export function noop() {{}}");
+        let parsed = parse(&source);
+        assert_diagnostic_kinds(&parsed, &[JsDiagnosticKind::UnsupportedTypeSyntax]);
+        let diagnostic = &parsed.diagnostics[0];
+        assert_eq!(diagnostic.message, "Signature head must open with `{`.");
+        assert_eq!(
+            diagnostic.span,
+            JsSourceSpan::at(source.find("@moth.sig").unwrap())
+        );
+    }
+}
+
+#[test]
+fn compound_types_do_not_change_outer_signature_boundaries() {
+    let collection = "Collection types are not supported in Moth JS module signatures yet.";
+    for (type_name, diagnostic) in [
+        ("[Char]", None),
+        (
+            "[Char]?",
+            Some("Option types are not supported in Moth JS module signatures yet."),
+        ),
+        ("[U32]", Some(collection)),
+        ("[String]", Some(collection)),
+        ("[ Char ]", Some(collection)),
+        ("[4 Char]", Some(collection)),
+        ("[[Char]]", Some(collection)),
+        ("[I32 = [Char]]", Some(collection)),
+        (
+            "{callback {x I32 -> I32}, y I32 -> I32}",
+            Some("Callback types are not supported in Moth JS module signatures."),
+        ),
+    ] {
+        for (parameter_type, result_type) in [(type_name, "I32"), ("I32", type_name)] {
+            let source = format!(
+                "/** @moth.sig process {{value {parameter_type}, count I32 -> {result_type}}} */ export function process(value, count) {{ return count; }}"
+            );
+            let parsed = parse(&source);
+            let signature = &parsed.free_functions[0].signature;
+            let (results, _) = ordinary_returns(signature);
+            assert_eq!(results.len(), 1, "{source}");
+            let following_parameter = &signature.parameters[1];
+            assert_eq!(following_parameter.name, "count", "{source}");
+            assert_eq!(following_parameter.type_name, "I32", "{source}");
+            match diagnostic {
+                Some(message) => {
+                    assert_diagnostic_kinds(&parsed, &[JsDiagnosticKind::UnsupportedTypeSyntax]);
+                    assert_eq!(parsed.diagnostics[0].message, message, "{source}");
+                    if result_type == "I32" {
+                        assert_eq!(results[0].type_name, "I32", "{source}");
+                    }
+                }
+                None => {
+                    assert_no_diagnostics(&parsed);
+                    assert_eq!(
+                        signature.parameters[0].type_name,
+                        if parameter_type == "[Char]" {
+                            "String"
+                        } else {
+                            "I32"
+                        }
+                    );
+                    assert_eq!(
+                        results[0].type_name,
+                        if result_type == "[Char]" {
+                            "String"
+                        } else {
+                            "I32"
+                        }
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -386,7 +560,7 @@ fn fixed_scalar_annotations_do_not_admit_dotted_or_collection_types() {
 fn signature_annotation_cannot_bind_literal_constant() {
     let source = r#"
 /**
- * @moth.sig answer || -> I32
+ * @moth.sig answer {-> I32}
  */
 export const answer = 42;
 "#;
@@ -406,7 +580,7 @@ fn receiver_method_signature_parsed() {
  */
 
 /**
- * @moth.sig fill_rect |this ~Canvas2d, x F64, y F64, width F64, height F64|
+ * @moth.sig fill_rect {this ~Canvas2d, x F64, y F64, width F64, height F64}
  */
 export function fillRect(ctx, x, y, width, height) {
     ctx.fillRect(x, y, width, height);
@@ -429,7 +603,7 @@ export function fillRect(ctx, x, y, width, height) {
 fn receiver_method_immutable_receiver() {
     let source = r#"
 /**
- * @moth.sig describe |this String| -> String
+ * @moth.sig describe {this String -> String}
  */
 export const describe = (self) => {
     return self;
@@ -446,7 +620,7 @@ fn regular_mutable_parameter_marker_is_parsed() {
     let source = r#"
 /**
  * @moth.opaque Buffer
- * @moth.sig write |buffer ~Buffer, text String|
+ * @moth.sig write {buffer ~Buffer, text String}
  */
 export function write(buffer, text) {
     buffer.value = text;
@@ -471,7 +645,7 @@ fn receiver_parameter_must_be_first() {
     let source = r#"
 /**
  * @moth.opaque Canvas2d
- * @moth.sig bad |x F64, this ~Canvas2d|
+ * @moth.sig bad {x F64, this ~Canvas2d}
  */
 export function bad(x, ctx) {}
 "#;
@@ -488,7 +662,7 @@ fn duplicate_receiver_parameter_rejected() {
     let source = r#"
 /**
  * @moth.opaque Canvas2d
- * @moth.sig bad |this ~Canvas2d, this Canvas2d|
+ * @moth.sig bad {this ~Canvas2d, this Canvas2d}
  */
 export function bad(ctx, other) {}
 "#;
@@ -509,7 +683,7 @@ fn receiver_parameter_after_recovered_invalid_parameter_is_rejected() {
     let source = r#"
 /**
  * @moth.opaque Canvas2d
- * @moth.sig bad |...values, this Canvas2d|
+ * @moth.sig bad {...values, this Canvas2d}
  */
 export function bad(values, ctx) {}
 "#;
@@ -528,7 +702,7 @@ export function bad(values, ctx) {}
 fn receiver_parameter_missing_type_annotation_still_reported() {
     let source = r#"
 /**
- * @moth.sig bad |this|
+ * @moth.sig bad {this}
  */
 export function bad(ctx) {}
 "#;
@@ -546,7 +720,7 @@ fn arity_mismatch_reported() {
     let source = r#"
 /**
  * @moth.opaque Canvas
- * @moth.sig get_canvas |id String, extra String| -> Canvas, Error!
+ * @moth.sig get_canvas {id String, extra String -> Canvas, Error!}
  */
 export function getCanvas(id) {
     return mothOk(id);
@@ -562,7 +736,7 @@ fn receiver_this_counts_in_arity() {
     let source = r#"
 /**
  * @moth.opaque Canvas2d
- * @moth.sig fill_rect |this ~Canvas2d, x F64|
+ * @moth.sig fill_rect {this ~Canvas2d, x F64}
  */
 export function fillRect(ctx, x, y) {
     ctx.fillRect(x, y);
@@ -581,7 +755,7 @@ export function fillRect(ctx, x, y) {
 fn orphaned_sig_annotation_reported() {
     let source = r#"
 /**
- * @moth.sig orphaned |id String| -> String
+ * @moth.sig orphaned {id String -> String}
  */
 // no export here
 "#;
@@ -604,8 +778,8 @@ fn orphaned_sig_annotation_reported() {
 #[test]
 fn annotation_without_a_supported_declaration_is_orphaned() {
     for source in [
-        "/** @moth.sig add |a I32, b I32| -> I32 */\nlet value = 1;",
-        "/** @moth.sig add |a I32, b I32| -> I32 */\n// only a comment follows",
+        "/** @moth.sig add {a I32, b I32 -> I32} */\nlet value = 1;",
+        "/** @moth.sig add {a I32, b I32 -> I32} */\n// only a comment follows",
     ] {
         let parsed = parse(source);
         assert_diagnostic_kinds(
@@ -622,7 +796,7 @@ fn annotation_without_a_supported_declaration_is_orphaned() {
 #[test]
 fn unexported_function_annotation_reports_missing_export_keyword() {
     let source =
-        "/** @moth.sig add |a I32, b I32| -> I32 */\nfunction add(a, b) {\n    return a + b;\n}\n";
+        "/** @moth.sig add {a I32, b I32 -> I32} */\nfunction add(a, b) {\n    return a + b;\n}\n";
     let parsed = parse(source);
     assert_diagnostic_kinds(
         &parsed,
@@ -644,7 +818,7 @@ fn unexported_function_annotation_reports_missing_export_keyword() {
 
 #[test]
 fn unexported_block_arrow_annotation_reports_missing_export_keyword() {
-    let source = "/** @moth.sig add |a I32, b I32| -> I32 */\nconst add = (a, b) => {\n    return a + b;\n};\n";
+    let source = "/** @moth.sig add {a I32, b I32 -> I32} */\nconst add = (a, b) => {\n    return a + b;\n};\n";
     let parsed = parse(source);
     assert_diagnostic_kinds(
         &parsed,
@@ -679,9 +853,9 @@ fn unexported_literal_constant_annotation_reports_missing_export_keyword() {
 
 #[test]
 fn missing_export_declaration_does_not_drift_to_a_later_annotated_export() {
-    let source = "/** @moth.sig add |a I32, b I32| -> I32 */\n\
+    let source = "/** @moth.sig add {a I32, b I32 -> I32} */\n\
                   function add(a, b) {\n    return a + b;\n}\n\
-                  /** @moth.sig subtract |a I32, b I32| -> I32 */\n\
+                  /** @moth.sig subtract {a I32, b I32 -> I32} */\n\
                   export function subtract(a, b) {\n    return a - b;\n}\n";
     let parsed = parse(source);
     assert_diagnostic_kinds(
@@ -699,7 +873,7 @@ fn missing_export_declaration_does_not_drift_to_a_later_annotated_export() {
 
 #[test]
 fn private_helper_between_annotation_and_export_prevents_distant_binding() {
-    let source = "/** @moth.sig add |a I32, b I32| -> I32 */\n\
+    let source = "/** @moth.sig add {a I32, b I32 -> I32} */\n\
                   function helper(a, b) {\n    return a + b;\n}\n\
                   export function add(a, b) {\n    return helper(a, b);\n}\n";
     let parsed = parse(source);
@@ -723,7 +897,7 @@ fn private_helper_between_annotation_and_export_prevents_distant_binding() {
 fn annotation_directive_mismatch_does_not_advise_export() {
     for source in [
         "/** @moth.const mode U32 */\nfunction mode() { return 4; }",
-        "/** @moth.sig mode || -> U32 */\nconst MODE = 4;",
+        "/** @moth.sig mode {-> U32} */\nconst MODE = 4;",
         "/** @moth.const mode U32 */\nconst mode = () => { return 4; };",
     ] {
         let parsed = parse(source);
@@ -741,7 +915,7 @@ fn annotation_directive_mismatch_does_not_advise_export() {
 
 #[test]
 fn block_arrow_opening_brace_on_the_next_line_is_a_binding_site() {
-    let source = "/** @moth.sig add |a I32, b I32| -> I32 */\nconst add = (a, b) =>\n{\n    return a + b;\n};";
+    let source = "/** @moth.sig add {a I32, b I32 -> I32} */\nconst add = (a, b) =>\n{\n    return a + b;\n};";
     let parsed = parse(source);
     assert_diagnostic_kinds(
         &parsed,
@@ -757,7 +931,7 @@ fn block_arrow_opening_brace_on_the_next_line_is_a_binding_site() {
 
 #[test]
 fn crlf_source_lines_are_counted_once() {
-    let source = "/** @moth.sig add |a I32, b I32| -> I32 */\r\nfunction add(a, b) {\r\n    return a + b;\r\n}\r\n";
+    let source = "/** @moth.sig add {a I32, b I32 -> I32} */\r\nfunction add(a, b) {\r\n    return a + b;\r\n}\r\n";
     let parsed = parse(source);
     assert_diagnostic_kinds(
         &parsed,
@@ -786,17 +960,17 @@ fn commonjs_exports_inside_private_helpers_are_rejected() {
 fn annotation_before_an_unsupported_const_initialiser_reports_orphaned() {
     for (source, directive, moth_name) in [
         (
-            "/** @moth.sig inc |a I32| -> I32 */\nconst inc = (a) => a + 1;",
+            "/** @moth.sig inc {a I32 -> I32} */\nconst inc = (a) => a + 1;",
             ExternalJsAnnotationDirective::Sig,
             "inc",
         ),
         (
-            "/** @moth.sig dec |a I32| -> I32 */\nconst dec = a => { return a - 1; };",
+            "/** @moth.sig dec {a I32 -> I32} */\nconst dec = a => { return a - 1; };",
             ExternalJsAnnotationDirective::Sig,
             "dec",
         ),
         (
-            "/** @moth.sig f || -> I32 */\nconst f = function () { return 1; };",
+            "/** @moth.sig f {-> I32} */\nconst f = function () { return 1; };",
             ExternalJsAnnotationDirective::Sig,
             "f",
         ),
@@ -822,7 +996,7 @@ fn annotation_before_an_unsupported_const_initialiser_reports_orphaned() {
 #[test]
 fn commonjs_without_semicolon_does_not_consume_the_helper_close() {
     let source = "function install() {\n    module.exports = ok\n}\n\
-                  /** @moth.sig ok || -> I32 */\nexport function ok() { return 1; }";
+                  /** @moth.sig ok {-> I32} */\nexport function ok() { return 1; }";
     let parsed = parse(source);
     assert_diagnostic_kinds(&parsed, &[JsDiagnosticKind::CommonJsExport]);
     assert_free_functions(&parsed, &["ok"]);
@@ -831,7 +1005,7 @@ fn commonjs_without_semicolon_does_not_consume_the_helper_close() {
 #[test]
 fn require_in_helper_return_does_not_consume_the_helper_close() {
     let source = "function helper() { return foo(require(\"fs\")); }\n\
-                  /** @moth.sig ok || -> I32 */\nexport function ok() { return 1; }";
+                  /** @moth.sig ok {-> I32} */\nexport function ok() { return 1; }";
     let parsed = parse(source);
     assert_diagnostic_kinds(&parsed, &[JsDiagnosticKind::CommonJsRequire]);
     assert_free_functions(&parsed, &["ok"]);
@@ -840,7 +1014,7 @@ fn require_in_helper_return_does_not_consume_the_helper_close() {
 #[test]
 fn require_in_unexported_const_initializer_does_not_consume_the_export() {
     let source = "const other = (a = require(\"fs\")) + 1;\n\
-                  /** @moth.sig ok || -> I32 */\nexport function ok() { return 1; }";
+                  /** @moth.sig ok {-> I32} */\nexport function ok() { return 1; }";
     let parsed = parse(source);
     assert_diagnostic_kinds(&parsed, &[JsDiagnosticKind::CommonJsRequire]);
     assert_free_functions(&parsed, &["ok"]);
@@ -849,7 +1023,7 @@ fn require_in_unexported_const_initializer_does_not_consume_the_export() {
 #[test]
 fn dynamic_import_in_default_parameter_is_reported() {
     let source = "const load = (a = import(\"fs\")) => { return a; };\n\
-                  /** @moth.sig ok || -> I32 */\nexport function ok() { return 1; }";
+                  /** @moth.sig ok {-> I32} */\nexport function ok() { return 1; }";
     let parsed = parse(source);
     assert_diagnostic_kinds(&parsed, &[JsDiagnosticKind::DynamicImport]);
     assert_free_functions(&parsed, &["ok"]);
@@ -859,8 +1033,8 @@ fn dynamic_import_in_default_parameter_is_reported() {
 fn regex_brackets_do_not_hide_a_same_line_export() {
     for pattern in [r"/\(/", "/[(]/"] {
         let source = format!(
-            "/** @moth.sig a |s String| -> String */ export function a(s) {{ return s.split({pattern}).join(\"\"); }} \
-             /** @moth.sig b || -> I32 */ export function b() {{ return 1; }}"
+            "/** @moth.sig a {{s String -> String}} */ export function a(s) {{ return s.split({pattern}).join(\"\"); }} \
+             /** @moth.sig b {{-> I32}} */ export function b() {{ return 1; }}"
         );
         let parsed = parse(&source);
         assert_no_diagnostics(&parsed);
@@ -871,7 +1045,7 @@ fn regex_brackets_do_not_hide_a_same_line_export() {
 #[test]
 fn bare_cr_source_lines_are_counted() {
     let source =
-        "/** @moth.sig add |a I32, b I32| -> I32 */\rfunction add(a, b) {\r    return a + b;\r}\r";
+        "/** @moth.sig add {a I32, b I32 -> I32} */\rfunction add(a, b) {\r    return a + b;\r}\r";
     let parsed = parse(source);
     assert_diagnostic_kinds(
         &parsed,
@@ -887,7 +1061,7 @@ fn bare_cr_source_lines_are_counted() {
 
 #[test]
 fn declarations_inside_function_bodies_are_not_binding_sites() {
-    let source = "/** @moth.sig add || -> I32 */\nexport function add() {\n    const inner = 1;\n    return inner;\n}\n";
+    let source = "/** @moth.sig add {-> I32} */\nexport function add() {\n    const inner = 1;\n    return inner;\n}\n";
     let parsed = parse(source);
     assert_no_diagnostics(&parsed);
     assert_free_functions(&parsed, &["add"]);
@@ -895,7 +1069,7 @@ fn declarations_inside_function_bodies_are_not_binding_sites() {
 
 #[test]
 fn same_line_declaration_after_a_function_body_is_a_binding_site() {
-    let source = "function first() { return 1; } /** @moth.sig second || -> I32 */ function second() { return 2; }";
+    let source = "function first() { return 1; } /** @moth.sig second {-> I32} */ function second() { return 2; }";
     let parsed = parse(source);
     assert_diagnostic_kinds(
         &parsed,
@@ -912,7 +1086,7 @@ fn same_line_declaration_after_a_function_body_is_a_binding_site() {
 #[test]
 fn private_helper_regex_braces_do_not_hide_the_next_declaration() {
     let source =
-        "const pattern = /{/;\n/** @moth.sig add || -> I32 */\nfunction add() { return 1; }\n";
+        "const pattern = /{/;\n/** @moth.sig add {-> I32} */\nfunction add() { return 1; }\n";
     let parsed = parse(source);
     assert_diagnostic_kinds(
         &parsed,
@@ -930,7 +1104,7 @@ fn private_helper_regex_braces_do_not_hide_the_next_declaration() {
 fn unknown_external_type_reported() {
     let source = r#"
 /**
- * @moth.sig get_canvas |id String| -> Canvas, Error!
+ * @moth.sig get_canvas {id String -> Canvas, Error!}
  */
 export function getCanvas(id) {
     return mothOk(id);
@@ -944,7 +1118,7 @@ export function getCanvas(id) {
 fn unknown_receiver_type_reported() {
     let source = r#"
 /**
- * @moth.sig fill_rect |this ~Canvas2d, x F64|
+ * @moth.sig fill_rect {this ~Canvas2d, x F64}
  */
 export function fillRect(ctx, x) {
     ctx.fillRect(x, x);
@@ -963,12 +1137,12 @@ export function fillRect(ctx, x) {
 fn duplicate_moth_name_reported() {
     let source = r#"
 /**
- * @moth.sig get_canvas |id String| -> String
+ * @moth.sig get_canvas {id String -> String}
  */
 export function getCanvas1(id) { return id; }
 
 /**
- * @moth.sig get_canvas |name String| -> String
+ * @moth.sig get_canvas {name String -> String}
  */
 export function getCanvas2(name) { return name; }
 "#;
@@ -980,12 +1154,12 @@ export function getCanvas2(name) { return name; }
 fn duplicate_js_export_name_reported() {
     let source = r#"
 /**
- * @moth.sig first |id String| -> String
+ * @moth.sig first {id String -> String}
  */
 export function getCanvas(id) { return id; }
 
 /**
- * @moth.sig second |name String| -> String
+ * @moth.sig second {name String -> String}
  */
 export function getCanvas(name) { return name; }
 "#;
@@ -1024,7 +1198,7 @@ export function helper(x) {
 fn unannotated_and_annotated_exports_mixed() {
     let source = r#"
 /**
- * @moth.sig public_fn |x I32| -> I32
+ * @moth.sig public_fn {x I32 -> I32}
  */
 export function publicFn(x) { return x; }
 
@@ -1320,7 +1494,7 @@ fn registered_runtime_import_accepted() {
 import { mothOk, mothErr } from "@moth/runtime";
 
 /**
- * @moth.sig do_thing || -> Error!
+ * @moth.sig do_thing {-> Error!}
  */
 export function doThing() {
     return mothOk();
@@ -1364,7 +1538,7 @@ fn runtime_named_import_is_recorded() {
 import { mothOk, mothErr } from "@moth/runtime";
 
 /**
- * @moth.sig do_thing || -> I32, Error!
+ * @moth.sig do_thing {-> I32, Error!}
  */
 export function doThing() {
     return mothOk(7);
@@ -1407,7 +1581,7 @@ import {
 } from "@moth/runtime";
 
 /**
- * @moth.sig do_thing || -> I32, Error!
+ * @moth.sig do_thing {-> I32, Error!}
  */
 export function doThing() {
     return mothOk(7);
@@ -1437,7 +1611,7 @@ fn non_fallible_function_with_runtime_import_records_import() {
 import { mothOk } from "@moth/runtime";
 
 /**
- * @moth.sig get_number || -> I32
+ * @moth.sig get_number {-> I32}
  */
 export function getNumber() {
     return mothOk(7).value;
@@ -1497,7 +1671,7 @@ import { mothOk } from "@moth/runtime";
 import { mothErr } from "@moth/runtime";
 
 /**
- * @moth.sig do_thing || -> I32, Error!
+ * @moth.sig do_thing {-> I32, Error!}
  */
 export function doThing() {
     return mothOk(7);
@@ -1520,7 +1694,7 @@ import { mothOk } from "@moth/runtime";
 import { mothOk } from "@moth/runtime";
 
 /**
- * @moth.sig do_thing || -> I32, Error!
+ * @moth.sig do_thing {-> I32, Error!}
  */
 export function doThing() {
     return mothOk(7);
@@ -1539,7 +1713,7 @@ fn explicit_registry_injected_into_parser() {
 import { mothOk } from "@moth/runtime";
 
 /**
- * @moth.sig do_thing || -> Error!
+ * @moth.sig do_thing {-> Error!}
  */
 export function doThing() {
     return mothOk();
@@ -1579,7 +1753,7 @@ export function blockCommented() {}
 fn export_body_with_brace_in_string_does_not_break_scanning() {
     let source = r#"
 /**
- * @moth.sig tricky || -> String
+ * @moth.sig tricky {-> String}
  */
 export function tricky() {
     const text = "} export function fake() {}";
@@ -1587,7 +1761,7 @@ export function tricky() {
 }
 
 /**
- * @moth.sig next || -> I32
+ * @moth.sig next {-> I32}
  */
 export function next() {
     return 1;
@@ -1602,7 +1776,7 @@ export function next() {
 fn export_body_with_import_in_string_does_not_emit_import_diagnostic() {
     let source = r#"
 /**
- * @moth.sig tricky || -> String
+ * @moth.sig tricky {-> String}
  */
 export function tricky() {
     const text = "import { foo } from './bar.js';";
@@ -1662,7 +1836,7 @@ fn template_literal_at_top_level_before_export() {
 const hint = `}; export function fake() {}`;
 
 /**
- * @moth.sig real || -> I32
+ * @moth.sig real {-> I32}
  */
 export function real() {
     return 1;
@@ -1682,7 +1856,7 @@ import {
 } from "@moth/runtime";
 
 /**
- * @moth.sig do_thing || -> I32, Error!
+ * @moth.sig do_thing {-> I32, Error!}
  */
 export function doThing() {
     return mothOk(7);
@@ -1697,7 +1871,7 @@ export function doThing() {
 fn export_body_comments_containing_export_are_ignored() {
     let source = r#"
 /**
- * @moth.sig tricky || -> I32
+ * @moth.sig tricky {-> I32}
  */
 export function tricky() {
     // export function fake() {}
@@ -1714,7 +1888,7 @@ export function tricky() {
 fn template_literal_with_braces_does_not_break_scanning() {
     let source = r#"
 /**
- * @moth.sig tricky || -> String
+ * @moth.sig tricky {-> String}
  */
 export function tricky() {
     const text = `value ${"{ }"}`;
@@ -1730,7 +1904,7 @@ export function tricky() {
 fn arrow_block_body_with_brace_in_string_handled() {
     let source = r#"
 /**
- * @moth.sig tricky || -> String
+ * @moth.sig tricky {-> String}
  */
 export const tricky = () => {
     const text = "}";
@@ -1746,7 +1920,7 @@ export const tricky = () => {
 fn expression_bodied_arrow_export_rejected() {
     let source = r#"
 /**
- * @moth.sig add |a I32, b I32| -> I32
+ * @moth.sig add {a I32, b I32 -> I32}
  */
 export const add = (a, b) => a + b;
 "#;
@@ -1772,7 +1946,7 @@ export const add = (a, b) => a + b;
 fn rest_parameter_rejected() {
     let source = r#"
 /**
- * @moth.sig sum |...values| -> I32
+ * @moth.sig sum {...values -> I32}
  */
 export function sum(...values) {
     return values.reduce((a, b) => a + b, 0);
@@ -1792,7 +1966,7 @@ export function sum(...values) {
 fn default_parameter_rejected() {
     let source = r#"
 /**
- * @moth.sig greet |name String| -> String
+ * @moth.sig greet {name String -> String}
  */
 export function greet(name = "world") {
     return name;
@@ -1806,7 +1980,7 @@ export function greet(name = "world") {
 fn destructuring_parameter_rejected() {
     let source = r#"
 /**
- * @moth.sig unpack |point| -> I32
+ * @moth.sig unpack {point -> I32}
  */
 export function unpack({ x }) {
     return x;
@@ -1828,24 +2002,10 @@ export function unpack({ x }) {
 // ------------------------
 
 #[test]
-fn collection_type_in_signature_rejected() {
-    let source = r#"
-/**
- * @moth.sig process |items {String}| -> String
- */
-export function process(items) {
-    return items[0];
-}
-"#;
-    let parsed = parse(source);
-    assert_diagnostic_kinds(&parsed, &[JsDiagnosticKind::UnsupportedTypeSyntax]);
-}
-
-#[test]
 fn option_type_in_signature_rejected() {
     let source = r#"
 /**
- * @moth.sig maybe |name String?| -> String
+ * @moth.sig maybe {name String? -> String}
  */
 export function maybe(name) {
     return name || "";
@@ -1859,7 +2019,7 @@ export function maybe(name) {
 fn generic_external_function_signature_rejected() {
     let source = r#"
 /**
- * @moth.sig identity type A |value A| -> A
+ * @moth.sig identity type A {value A -> A}
  */
 export function identity(value) {
     return value;
@@ -1885,7 +2045,7 @@ fn generic_external_opaque_type_rejected() {
 fn void_return_rejected() {
     let source = r#"
 /**
- * @moth.sig noop || -> Void
+ * @moth.sig noop {-> Void}
  */
 export function noop() {}
 "#;
@@ -1897,7 +2057,7 @@ export function noop() {}
 fn multi_success_return_rejected() {
     let source = r#"
 /**
- * @moth.sig pair || -> I32, String
+ * @moth.sig pair {-> I32, String}
  */
 export function pair() {
     return [1, "a"];
@@ -1915,7 +2075,7 @@ export function pair() {
 fn snake_case_moth_name_maps_to_camel_case_js() {
     let source = r#"
 /**
- * @moth.sig get_canvas_context |id String| -> String
+ * @moth.sig get_canvas_context {id String -> String}
  */
 export function getCanvasContext(id) {
     return id;
@@ -1939,7 +2099,7 @@ function privateHelper(x) {
 }
 
 /**
- * @moth.sig double |x I32| -> I32
+ * @moth.sig double {x I32 -> I32}
  */
 export function double(x) {
     return privateHelper(x);
@@ -1965,7 +2125,7 @@ import { mothOk, mothErr } from "@moth/runtime";
  */
 
 /**
- * @moth.sig get_canvas |id String| -> Canvas, Error!
+ * @moth.sig get_canvas {id String -> Canvas, Error!}
  */
 export function getCanvas(id) {
     const canvas = document.getElementById(id);
@@ -1976,7 +2136,7 @@ export function getCanvas(id) {
 }
 
 /**
- * @moth.sig fill_rect |this ~Canvas2d, x F64, y F64, width F64, height F64|
+ * @moth.sig fill_rect {this ~Canvas2d, x F64, y F64, width F64, height F64}
  */
 export function fillRect(ctx, x, y, width, height) {
     ctx.fillRect(x, y, width, height);
@@ -2218,10 +2378,10 @@ fn constant_exports_reject_duplicate_moth_and_js_names_across_symbol_kinds() {
     for source in [
         "/** @moth.const same U32 */ export const FIRST = 1;\n\
          /** @moth.const same U32 */ export const SECOND = 2;",
-        "/** @moth.sig same || -> U32 */ export function first() { return 1; }\n\
+        "/** @moth.sig same {-> U32} */ export function first() { return 1; }\n\
          /** @moth.const same U32 */ export const SECOND = 2;",
         "/** @moth.const same U32 */ export const FIRST = 1;\n\
-         /** @moth.sig same || -> U32 */ export function second() { return 2; }",
+         /** @moth.sig same {-> U32} */ export function second() { return 2; }",
         "/** @moth.opaque same */\n\
          /** @moth.const same U32 */ export const FIRST = 1;",
     ] {
@@ -2231,10 +2391,10 @@ fn constant_exports_reject_duplicate_moth_and_js_names_across_symbol_kinds() {
     for source in [
         "/** @moth.const first U32 */ export const SAME = 1;\n\
          /** @moth.const second U32 */ export const SAME = 2;",
-        "/** @moth.sig first || -> U32 */ export function SAME() { return 1; }\n\
+        "/** @moth.sig first {-> U32} */ export function SAME() { return 1; }\n\
          /** @moth.const second U32 */ export const SAME = 2;",
         "/** @moth.const first U32 */ export const SAME = 1;\n\
-         /** @moth.sig second || -> U32 */ export function SAME() { return 2; }",
+         /** @moth.sig second {-> U32} */ export function SAME() { return 2; }",
     ] {
         let parsed = parse(source);
         assert_diagnostic_kinds(&parsed, &[JsDiagnosticKind::DuplicateJsExportName]);
@@ -2269,7 +2429,7 @@ fn constant_statement_boundaries_preserve_following_declarations() {
         let source = format!(
             "/** @moth.const first U32 */\n{first}\n\
              /** @moth.const second U32 */\nexport const SECOND = 5;\n\
-             /** @moth.sig callable || -> U32 */\nexport function callable() {{ return 6; }}"
+             /** @moth.sig callable {{-> U32}} */\nexport function callable() {{ return 6; }}"
         );
         let parsed = parse(&source);
         assert_no_diagnostics(&parsed);
@@ -2419,7 +2579,7 @@ fn constant_annotation_does_not_skip_an_intervening_source_item() {
 #[test]
 fn duplicate_binding_annotations_cannot_move_to_the_next_export() {
     for annotations in [
-        "/**\n * @moth.const first U32\n * @moth.sig callable || -> U32\n */",
+        "/**\n * @moth.const first U32\n * @moth.sig callable {-> U32}\n */",
         "/** @moth.const first U32 */\n/** @moth.const second U32 */",
     ] {
         let parsed = parse(&format!(

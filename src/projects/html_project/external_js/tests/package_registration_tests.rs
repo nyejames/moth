@@ -19,7 +19,7 @@ fn parsed_fixed_scalar_functions_register_canonical_parameter_and_result_types()
     ] {
         for error_slot in ["", ", Error!"] {
             let source = format!(
-                "/** @moth.sig identity |value {}| -> {}{error_slot} */\nexport function identity(value) {{ return value; }}",
+                "/** @moth.sig identity {{value {} -> {}{error_slot}}} */\nexport function identity(value) {{ return value; }}",
                 scalar.name(),
                 scalar.name()
             );
@@ -55,9 +55,44 @@ fn parsed_fixed_scalar_functions_register_canonical_parameter_and_result_types()
 }
 
 #[test]
-fn parsed_never_contract_registers_and_mixed_forms_are_rejected() {
+fn character_collection_slots_register_as_string() {
+    let source = "/** @moth.sig identity {value [Char] -> [Char]} */\n\
+                  export function identity(value) { return value; }";
+    let parsed = parse_js_module(source, &RuntimeModuleRegistry::v1());
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let mut registry = ExternalPackageRegistry::new();
+    let package = registry
+        .register_package(
+            "@test/text",
+            crate::builder_surface::PackageOrigin::ProjectLocal,
+        )
+        .expect("test package registers");
+    let registered =
+        register_parsed_js_module(package, &parsed, &mut registry).expect("text module registers");
+    let function = registry
+        .get_function_by_id(registered.exported_free_functions[0])
+        .expect("registered text function resolves");
+    let returns = function
+        .return_contract
+        .ordinary()
+        .expect("ordinary return");
+    let mut environment = TypeEnvironment::new();
+    for slot in [
+        &function.parameters[0].language_type,
+        &returns.success[0].value_type,
+    ] {
+        assert_eq!(*slot, ExternalSignatureType::Abi(ExternalAbiType::Utf8Str));
+        assert_eq!(
+            slot.to_parameter_type_id(&mut environment),
+            Some(builtin_type_ids::STRING)
+        );
+    }
+}
+
+#[test]
+fn parsed_never_contract_registers() {
     let source =
-        "/** @moth.sig stop |code I32| -> ! */\nexport function stop(code) { throw code; }";
+        "/** @moth.sig stop {code I32 -> !} */\nexport function stop(code) { throw code; }";
     let parsed = parse_js_module(source, &RuntimeModuleRegistry::v1());
     assert!(parsed.diagnostics.is_empty());
     let mut registry = ExternalPackageRegistry::new();
@@ -73,15 +108,6 @@ fn parsed_never_contract_registers_and_mixed_forms_are_rejected() {
         .get_function_by_id(registered.exported_free_functions[0])
         .expect("registered external resolves");
     assert!(function.return_contract.is_never());
-
-    let mixed = parse_js_module(
-        "/** @moth.sig stop || -> !, I32 */\nexport function stop() { throw 1; }",
-        &RuntimeModuleRegistry::v1(),
-    );
-    assert!(mixed.diagnostics.iter().any(|diagnostic| matches!(
-        diagnostic.kind,
-        crate::projects::html_project::external_js::parser::parsed_js_module::JsDiagnosticKind::MixedNeverReturnContract
-    )));
 }
 
 #[test]

@@ -123,7 +123,7 @@ fn provider_cache_reuses_results_within_each_logical_boundary() {
     let provider_file = root.join("draw.js");
     fs::write(
         &provider_file,
-        "/** @moth.sig draw || -> I32 */\nexport function draw() { return 7; }\n",
+        "/** @moth.sig draw {-> I32} */\nexport function draw() { return 7; }\n",
     )
     .unwrap();
 
