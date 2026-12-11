@@ -8121,6 +8121,13 @@ contract = "language.templates.supplied_wrapper_selection"
 role = "primary"
 
 [[case]]
+id = "template_head_call_argument_colon_rejected"
+path = "template_head_call_argument_colon_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.templates.head_call_argument_colon_rejected"
+role = "primary"
+
+[[case]]
 id = "template_unclosed_head_rejected"
 path = "template_unclosed_head_rejected"
 tags = ["integration","templates","diagnostics"]

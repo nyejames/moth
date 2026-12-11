@@ -986,7 +986,7 @@ fn get_token_tag(
 
         if current_char == '[' {
             // Nested templates begin with '[' and switch to TemplateHead mode.
-            stream.push_template_mode(TokenizeMode::TemplateHead);
+            stream.push_template_head();
             return emit_static(stream, TokenTag::TEMPLATE_HEAD);
         }
 
@@ -1015,8 +1015,7 @@ fn get_token_tag(
                 return emit_double_colon(stream, qualifier_attached, variant_attached);
             }
 
-            if stream.mode == TokenizeMode::TemplateHead {
-                stream.set_current_template_mode(TokenizeMode::TemplateBody);
+            if stream.try_start_template_body() {
                 return emit_static(stream, TokenTag::START_TEMPLATE_BODY);
             }
 
@@ -1063,6 +1062,7 @@ fn get_token_tag(
         // -----------------
 
         if current_char == '(' {
+            stream.track_template_head_group(current_char);
             let attached = !context.has_leading_whitespace(whitespace_before_current);
             let source = stream.file_id;
             return stream
@@ -1071,6 +1071,7 @@ fn get_token_tag(
         }
 
         if current_char == ')' {
+            stream.track_template_head_group(current_char);
             return emit_static(stream, TokenTag::CLOSE_PARENTHESIS);
         }
 
@@ -1133,10 +1134,12 @@ fn get_token_tag(
         }
 
         if current_char == '{' {
+            stream.track_template_head_group(current_char);
             return emit_static(stream, TokenTag::OPEN_CURLY);
         }
 
         if current_char == '}' {
+            stream.track_template_head_group(current_char);
             return emit_static(stream, TokenTag::CLOSE_CURLY);
         }
 
@@ -1647,7 +1650,7 @@ fn tokenize_style_directive(
     };
 
     if let Some(body_mode) = spec.body_mode {
-        stream.mark_current_template_body_mode(body_mode);
+        stream.set_pending_template_body_mode(body_mode);
     }
     emit_style_directive(stream, directive, attached)
 }

@@ -792,6 +792,34 @@ fn moth_highlighter_marks_delimiters() {
 }
 
 #[test]
+fn moth_highlighter_enters_body_only_at_the_brackets_own_colon() {
+    let highlighted = highlight_code_html(
+        "[f(Status::Ready, {: return [:false]}):true -- text]",
+        CodeLanguage::Moth,
+    );
+    for fragment in [
+        "<span class='moth-code-operator'>::</span>",
+        "<span class='moth-code-keyword'>return</span>",
+        ">:</span>false<span",
+        ">:</span>true -- text<span",
+    ] {
+        assert!(
+            highlighted.contains(fragment),
+            "missing {fragment:?} in {highlighted}"
+        );
+    }
+
+    // The mismatched `}` must leave the outer `(` open, and the child `]`
+    // must discard the inner `(` without affecting that outer group.
+    let highlighted = highlight_code_html("[f(}:false, [g(]):true]", CodeLanguage::Moth);
+    assert!(
+        highlighted.contains("<span class='moth-code-literal'>false</span>"),
+        "{highlighted}"
+    );
+    assert!(highlighted.contains(">:</span>true<span"), "{highlighted}");
+}
+
+#[test]
 fn non_moth_profiles_share_literal_role() {
     let javascript = highlight_code_html("const x = true", CodeLanguage::JavaScript);
     assert!(javascript.contains("<span class='moth-code-literal'>true</span>"));

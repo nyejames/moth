@@ -6,6 +6,11 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### An unclosed group inside a nested bracket head labels the outer opener
+
+- Found: syntax Phase 4 bracket-head colon ownership audit (V0), confirmed by probe and reproduced on the base without any nested colon. In `[f([g(1], 2):outer]` the end-of-file unclosed-delimiter diagnostic labels the outer `(` after `f` rather than the inner `(` after `g`.
+- Investigate the opener selection in the open-construct scan in `src/compiler_frontend/utilities/token_scan.rs` when a nested bracket closes over an unmatched group.
+
 ### Map progress row misidentifies the float-key rejection
 
 - Found: Syntax Phase 2 Documentation audit. `docs/docs/progress/@entry.moth` describes the float-key fixtures as target rejections. `moth check tests/cases/hashmap_unsupported_f64_key_rejected/input/@entry.moth --terse` instead reports the frontend `MOTH-SYNTAX-0016-MAP` at `1:5`, before target validation.

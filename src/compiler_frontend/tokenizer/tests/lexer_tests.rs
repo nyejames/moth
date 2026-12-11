@@ -1668,6 +1668,100 @@ fn tokenizes_qualified_choice_inside_nested_template_head_before_body_delimiter(
 }
 
 #[test]
+fn bracket_heads_own_body_colons_independently_of_enclosing_groups() {
+    let (lexed, strings) = tokenize_source("[f([:inner]):outer]");
+    let tokens: Vec<_> = token_refs(&lexed.tokens).skip(1).collect();
+    assert_eq!(
+        tokens.iter().map(|token| token.tag()).collect::<Vec<_>>(),
+        [
+            TokenTag::TEMPLATE_HEAD,
+            TokenTag::SYMBOL,
+            TokenTag::OPEN_PARENTHESIS,
+            TokenTag::TEMPLATE_HEAD,
+            TokenTag::START_TEMPLATE_BODY,
+            TokenTag::STRING_SLICE_LITERAL,
+            TokenTag::TEMPLATE_CLOSE,
+            TokenTag::CLOSE_PARENTHESIS,
+            TokenTag::START_TEMPLATE_BODY,
+            TokenTag::STRING_SLICE_LITERAL,
+            TokenTag::TEMPLATE_CLOSE,
+            TokenTag::EOF,
+        ],
+    );
+    assert_eq!(token_byte_range(tokens[4]), (4, 5));
+    assert!(token_string_is(tokens[5], &strings, "inner"));
+    assert_eq!(token_byte_range(tokens[8]), (12, 13));
+    assert!(token_string_is(tokens[9], &strings, "outer"));
+}
+
+#[test]
+fn bracket_head_groups_keep_single_colons_as_code() {
+    for (source, expected) in [
+        (
+            "[f(Status::Ready)]",
+            &[(TokenTag::DOUBLE_COLON, (9, 11))][..],
+        ),
+        (
+            "[f(arg: value), {head: value}:outer]",
+            &[
+                (TokenTag::COLON, (6, 7)),
+                (TokenTag::COLON, (21, 22)),
+                (TokenTag::START_TEMPLATE_BODY, (29, 30)),
+            ],
+        ),
+        (
+            "[f({value):first}:second]",
+            &[(TokenTag::COLON, (10, 11)), (TokenTag::COLON, (17, 18))],
+        ),
+    ] {
+        let (lexed, _) = tokenize_source(source);
+        let colons: Vec<_> = token_refs(&lexed.tokens)
+            .filter(|token| {
+                matches!(
+                    token.tag(),
+                    TokenTag::COLON | TokenTag::DOUBLE_COLON | TokenTag::START_TEMPLATE_BODY
+                )
+            })
+            .map(|token| (token.tag(), token_byte_range(token)))
+            .collect();
+        assert_eq!(colons, expected, "{source}");
+    }
+}
+
+#[test]
+fn nested_directive_cannot_change_the_owning_brackets_body_mode() {
+    let (lexed, strings) = tokenize_source("[f($note: arg), {$code: arg}:outer[:inner]]");
+    let tokens = &lexed.tokens;
+    let colons: Vec<_> = token_refs(tokens)
+        .filter(|token| token.tag() == TokenTag::COLON)
+        .map(token_byte_range)
+        .collect();
+    assert_eq!(colons, [(8, 9), (22, 23)]);
+    let body_literals: Vec<_> = token_refs(tokens)
+        .filter(|token| token.tag() == TokenTag::STRING_SLICE_LITERAL)
+        .map(|token| strings.resolve(token.string_id().expect("body text handle")))
+        .collect();
+    assert_eq!(body_literals, ["outer", "inner"]);
+}
+
+#[test]
+fn unclosed_group_before_a_bracket_close_keeps_its_authored_tokens() {
+    let (lexed, strings) = tokenize_source("[f([g(1: arg], 2):outer]");
+    let tokens = &lexed.tokens;
+    let opener = token_at(tokens, 6);
+    assert_eq!(opener.tag(), TokenTag::OPEN_PARENTHESIS);
+    assert_eq!(token_byte_range(opener), (5, 6));
+    let colon = token_at(tokens, 8);
+    assert_eq!(colon.tag(), TokenTag::COLON);
+    assert_eq!(token_byte_range(colon), (7, 8));
+    let closer = token_at(tokens, 10);
+    assert_eq!(closer.tag(), TokenTag::TEMPLATE_CLOSE);
+    assert_eq!(token_byte_range(closer), (12, 13));
+    assert_eq!(token_at(tokens, 14).tag(), TokenTag::START_TEMPLATE_BODY);
+    assert!(token_string_is(token_at(tokens, 15), &strings, "outer"));
+}
+
+#[test]
 fn rejects_legacy_reset_style_directive_name() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -2026,15 +2120,14 @@ fn css_template_body_keeps_selector_brackets_as_literal_text() {
     );
     assert_eq!(template_closes, 1);
 
-    let body_literal = token_refs(tokens)
-        .find_map(|token| {
-            (token.tag() == TokenTag::STRING_SLICE_LITERAL)
-                .then(|| string_table.resolve(token.string_id().expect("literal string handle")))
-        })
-        .filter(|value| value.contains("[data-kind=\"cta\"]"))
-        .expect("expected css template body text to include selector brackets");
-
-    assert!(body_literal.contains(".button"));
+    let body_literals: Vec<_> = token_refs(tokens)
+        .filter(|token| token.tag() == TokenTag::STRING_SLICE_LITERAL)
+        .map(|token| string_table.resolve(token.string_id().expect("literal string handle")))
+        .collect();
+    assert_eq!(
+        body_literals,
+        ["\n.button[data-kind=\"cta\"] { color: red; }\n"]
+    );
 }
 
 #[test]
@@ -2053,6 +2146,16 @@ fn balanced_child_mode_does_not_escape_its_template_frame() {
                 .string_id()
                 .is_some_and(|id| strings.resolve(id).contains("after"))
     }));
+}
+
+#[test]
+fn balanced_child_directive_owns_its_body_inside_an_enclosing_group() {
+    let (lexed, strings) = tokenize_source("[f([$code \"text\": [literal]]):outer]");
+    let bodies: Vec<_> = token_refs(&lexed.tokens)
+        .filter(|token| token.tag() == TokenTag::STRING_SLICE_LITERAL)
+        .map(|token| strings.resolve(token.string_id().expect("body text handle")))
+        .collect();
+    assert_eq!(bodies, ["text", " [literal]", "outer"]);
 }
 
 #[test]
