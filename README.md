@@ -10,42 +10,35 @@
 
 </div>
 
-Moth is a statically typed, general-purpose programming language designed for WebAssembly and the browser.
-
-
 ---
 
+Moth is a statically typed, general-purpose programming language designed for WebAssembly and the browser.
 
-Moth keeps the convenience of high-level programming while making your software predictable. Its designed around:
+Moth is all about:
 
 - *Local reasoning*
-- *Explicit behaviour*
-- *Minimal keywords*
+- *Memory Safety*
+- *Explicit and predictable behaviour*
 - *Powerful language features from simple, consistent rules*
 
 
-
----
-
+Data is shared by default, mutation and copying are explicit and the compiler handles lifetimes automatically.
 
 
-Data is shared by default, mutation and copying are explicit. The compiler handles how long values need to live.
-
-
-> [!IMPORTANT]
-> This project is in early Alpha.
+<div align="center">
 
 [Docs](https://nyejames.github.io/moth/docs/) |
 [Quick-reference cheatsheet](./docs/docs/cheatsheet/moth-language-cheatsheet.mtf) |
-[Getting started](#getting-started).
+[Getting started](#getting-started)
 
-
+</div>
 
 ## Status
 
 Moth can build HTML and JavaScript for the browser. The documentation site itself is built with Moth. 
 
 > [!IMPORTANT]
+> This project is in early Alpha.
 > Wasm integration in the browser and through Lappet (Moth's native Wasm environment), the full memory model, closures and channels are still in development. 
 
 > [!WARNING]
@@ -57,14 +50,14 @@ Moth can build HTML and JavaScript for the browser. The documentation site itsel
 
 Moth uses reference semantics by default. Assigning a value to another binding or passing it to a function shares the existing data. 
 
-Moth *never* implicitly clones an existing value.
+Moth *never* implicitly clones existing values.
 
 A tilde `~` always means mutability. It marks mutable bindings and exclusive access to existing values.
 
 > [!NOTE]
 > Use the `copy` keyword to create independent data. 
 
-```lua
+```haskell
 append_scores {
     scores ~[I32], extra [I32]
 :
@@ -84,9 +77,15 @@ append_scores(~trial, extra)
 
 Just by looking at the call, you know `append_scores` may change `trial`, while it only has read access to `extra`.
 
+<div align="center">
+
+[Values and Bindings]([./docs/docs/cheatsheet/moth-language-cheatsheet.mtf](https://nyejames.github.io/moth/docs/bindings/)) |
+[Language Basics]([https://nyejames.github.io/moth/docs/](https://nyejames.github.io/moth/docs/language-overview/))
+
+</div>
 
 
-### Automatic memory management
+## Automatic memory management
 
 Moth has no explicit reference types, move operators or lifetime annotations. Its memory model combines borrow checking, last-use analysis and inferred lifetime regions for safe and deterministic memory management.
 
@@ -97,9 +96,11 @@ The goal is automatic memory management without a tracing garbage collector in W
 > [!NOTE]
 > JavaScript output uses its existing garbage collector while following the same language-level memory rules.
 
-[Memory and lifetimes](https://nyejames.github.io/moth/docs/memory/) | [Memory Mangaement Technical Design Docs](https://nyejames.github.io/moth/developer-docs/memory-management/)
+<div align="center">
 
+[Memory and lifetimes](https://nyejames.github.io/moth/docs/memory/) | [Memory Mangaement Design Docs](https://nyejames.github.io/moth/developer-docs/memory-management/)
 
+</div>
 
 ## From collections to a page
 
@@ -111,7 +112,7 @@ an HTML page.
 
 Square brackets build collections, and a colon opens a body that can compose values into a collection using powerful template semantics. Text follows the same rules.
 
-```lua
+```haskell
 -- In @entry.moth
 names #= ["Priya", "Rob"]
 greetings #[String] = [loop names |name|:
@@ -129,16 +130,15 @@ greetings #[String] = [loop names |name|:
 
 The first loop builds a list of greetings. The second inserts their text into HTML inside a Markdown document. `#` marks compile-time constants, so Moth can build this entire page at compile time. 
 
-> [!NOTE]
-> Use `$runtime` on a page fragment when it needs to read values computed at startup.
-
 Templates aren't specific to HTML. They support loops, conditional content, reusable wrappers and named slots as part of ordinary typed collection construction.
 
 Libraries can build their own declarative component APIs using these same rules, without extending the language or introducing another templating system.
 
-Moth also supports dedicated `.mtf` content ([Moth Template Files](https://nyejames.github.io/moth/docs/moth-templates/)) for writing Markdown with embedded templates.
+<div align="center">
+  
+[Templates](https://nyejames.github.io/moth/docs/templates/) | [Markdown](https://nyejames.github.io/moth/docs/markdown/) | [Websites with Moth](https://nyejames.github.io/moth/docs/patterns/websites/) | [Moth Template Files](https://nyejames.github.io/moth/docs/moth-templates/)
 
-
+</div>
 
 ## A small set of rules
 
@@ -162,9 +162,15 @@ Much of Moth's expressiveness comes from reusing a small set of language forms:
 
 Moth intentionally leaves out arbitrary macros, operator overloading and dynamic trait objects to keep the rules for reading and understanding code consistent across all Moth codebases.
 
-[Design Principles](https://nyejames.github.io/moth/docs/design-scope/)
 
+<div align="center">
 
+[Design Principles](https://nyejames.github.io/moth/docs/design-scope/) |
+[Custom Types](https://nyejames.github.io/moth/docs/custom-types/) |
+[Constants](https://nyejames.github.io/moth/docs/constants/) |
+[Paths](https://nyejames.github.io/moth/docs/resources/)
+
+</div>
 
 ## Getting started
 
@@ -223,9 +229,13 @@ Moth's HTML builder will generate pages, link resources and assemble browser cod
 
 The compiler itself is a Rust library with a builder SDK for creating specialised development environments around Moth.
 
+<div align="center">
+
 [Compiler Design](./docs/compiler-design-overview.md) |
 [Build System Design](./docs/build-system-design.md) | 
 [Developer Docs](https://nyejames.github.io/moth/developer-docs/)
+
+</div>
 
 
 
