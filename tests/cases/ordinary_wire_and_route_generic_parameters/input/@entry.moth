@@ -1,10 +1,10 @@
-select_label type Wire |sample Wire, label String| -> String:
+select_label type Wire {sample Wire, label String  -> String:
     return label
-;
+}
 
-pass type Route |value Route| -> Route:
+pass type Route {value Route  -> Route:
     return value
-;
+}
 
 ready = select_label(pass(true), "ready")
 queued = select_label(pass("message"), "queued")

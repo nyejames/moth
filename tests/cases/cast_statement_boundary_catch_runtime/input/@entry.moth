@@ -1,9 +1,9 @@
 octet U8 = 7
 value ~U64 = 0
 ~value = cast octet
-parse_int |text String| -> I32, Error!:
+parse_int {text String  -> I32, Error!:
     return cast text
-;
+}
 maybe String = "not an integer"
 recovered = parse_int(maybe) catch then 0
 assert(value is 7)

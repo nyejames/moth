@@ -110,13 +110,13 @@ fn shared_value_fact_merge_is_conservative_and_deterministic() {
 
 #[test]
 fn shared_expression_row_merges_branch_roots_in_either_successor_order() {
-    let source = r#"wrapper |left String, right String, flag Bool|:
+    let source = r#"wrapper {left String, right String, flag Bool :
     chosen = if flag:
         then left
     else
         then right
     ;
-;"#;
+}"#;
 
     for reverse_successor_visit in [false, true] {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
@@ -837,7 +837,7 @@ fn clear_refill_kills_only_definitely_erased_lookup_members() {
     let fixture = |clear: &str, refill: &str| {
         format!(
             r#"
-probe |flag Bool| -> I32, Error!:
+probe {{flag Bool  -> I32, Error!:
     src ~[String = I32] = {{"k" = 7}}
     score = src.get("k")!
     dst ~[String = I32] = {{"k" = score}}
@@ -845,7 +845,7 @@ probe |flag Bool| -> I32, Error!:
     ~src.clear()
     {refill}
     return dst.get("k")!
-;
+}}
 ~[:[probe(true)!],[probe(false)!]]
 "#
         )
@@ -925,10 +925,10 @@ fn same_call_projected_arguments_reserve_cells_not_holder_names() {
     let fixture = |parameter, first, second| {
         format!(
             "Pair = |left I32, right I32|\n\
-             combine |first {parameter}, second ~I32| -> I32:\n\
+             combine {{first {parameter}, second ~I32  -> I32:\n\
                  ~second = 7\n\
                  return first + second\n\
-             ;\n\
+             }}\n\
              pair ~= Pair(1, 2)\n\
              result = combine({first}, {second})\n\
              ~[:[result]]\n"
@@ -954,19 +954,14 @@ fn same_call_lazy_sibling_overlap_matches_staged_and_immediate_reservations() {
     for tag in ["marker()", "0"] {
         for (parameter, setup, entry, rejects) in [
             (
-                "|pair ~Pair|",
+                "pair ~Pair",
                 "",
                 "leaf ~= Leaf(1)\npair ~= Pair(leaf, leaf)\nprobe(~pair)",
                 true,
             ),
+            ("", "    pair ~= Pair(Leaf(1), Leaf(2))\n", "probe()", true),
             (
-                "||",
-                "    pair ~= Pair(Leaf(1), Leaf(2))\n",
-                "probe()",
-                true,
-            ),
-            (
-                "||",
+                "",
                 "    left ~= Leaf(1)\n    right ~= Leaf(2)\n    pair ~= Pair(left, right)\n",
                 "probe()",
                 false,
@@ -976,18 +971,18 @@ fn same_call_lazy_sibling_overlap_matches_staged_and_immediate_reservations() {
                 r#"Leaf = |value I32|
 Pair = |left Leaf, right Leaf|
 
-marker || -> I32:
+marker {{  -> I32:
     return 0
-;
+}}
 
-set_both |left ~I32, right ~I32, tag I32|:
+set_both {{left ~I32, right ~I32, tag I32 :
     ~left = 7
     ~right = 9
-;
+}}
 
-probe {parameter}:
+probe {{{parameter}:
 {setup}    set_both(~pair.left.value, ~pair.right.value, {tag})
-;
+}}
 
 {entry}
 "#
@@ -1007,12 +1002,12 @@ probe {parameter}:
 fn only_a_must_derived_child_can_use_a_live_parent_loan() {
     let source = |body| {
         format!(
-            "probe || -> I32:\n\
+            "probe {{  -> I32:\n\
                  data ~= 1\n\
                  parent ~= data\n\
                  child ~= parent\n\
                  {body}\n\
-             ;\n\
+             }}\n\
              ~[:[probe()]]\n"
         )
     };
@@ -1026,7 +1021,7 @@ fn only_a_must_derived_child_can_use_a_live_parent_loan() {
     );
 
     let joined = check_place_access_source(
-        "probe |flag Bool| -> I32:\n\
+        "probe {flag Bool  -> I32:\n\
              first ~= 1\n\
              second ~= 2\n\
              parent ~= first\n\
@@ -1038,7 +1033,7 @@ fn only_a_must_derived_child_can_use_a_live_parent_loan() {
              ;\n\
              ~child = 4\n\
              return parent\n\
-         ;\n\
+         }\n\
          ~[:[probe(true)]]\n",
     )
     .expect_err("derivation on only one incoming path does not authorise the joined child");
@@ -1073,7 +1068,7 @@ fn mutable_alias_reachable_write_keeps_loan_active() {
         "observed = writer\nsnapshot = copy data\nif flag:\n~writer = 2\n;\n",
         "loop flag:\n~writer = 2\nsnapshot = copy data\n;\n",
     ] {
-        let source = format!("probe |flag Bool|:\ndata ~= 1\nwriter ~= data\n{body};\n");
+        let source = format!("probe {{flag Bool :\ndata ~= 1\nwriter ~= data\n{body}}}\n");
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
         let external_package_registry = default_external_package_registry(&mut string_table);
         let hir = lower_hir(
@@ -1090,9 +1085,9 @@ fn mutable_alias_reachable_write_keeps_loan_active() {
 
 #[test]
 fn slot_self_update_preserves_value_backed_role_and_provenance() {
-    let source = r#"identity |input String| -> String:
+    let source = r#"identity {input String  -> String:
 return input
-;
+}
 source ~= "source"
 target ~= identity(source)
 ~target = target
@@ -1165,7 +1160,7 @@ observed = copy target
 
 #[test]
 fn fresh_update_preserves_possible_alias_write_through_after_join() {
-    let source = "probe |flag Bool|:\n\
+    let source = "probe {flag Bool :\n\
 source ~= \"source\"\n\
 target ~= \"old\"\n\
 if flag:\n\
@@ -1175,7 +1170,7 @@ else\n\
 ;\n\
 ~target = \"replacement\"\n\
 sentinel = 0\n\
-;";
+}";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(
@@ -1239,10 +1234,10 @@ sentinel = 0\n\
 
 #[test]
 fn dedicated_alias_call_update_preserves_mixed_destination_roots() {
-    let source = "identity |input String| -> String:\n\
+    let source = "identity {input String  -> String:\n\
 return input\n\
-;\n\
-probe |flag Bool|:\n\
+}\n\
+probe {flag Bool :\n\
 argument ~= \"argument\"\n\
 source ~= \"source\"\n\
 target ~= \"old\"\n\
@@ -1253,7 +1248,7 @@ else\n\
 ;\n\
 unused = identity(argument)\n\
 sentinel = 0\n\
-;";
+}";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
     let (mut hir, type_environment) = lower_ast(
@@ -1373,9 +1368,9 @@ sentinel = 0\n\
 
 #[test]
 fn loop_local_alias_next_declaration_does_not_prolong_previous_loan() {
-    let source = "probe |flag Bool|:\n\
+    let source = "probe {flag Bool :\n\
                   data ~= 1\nloop flag:\nwriter ~= data\n\
-                  observed = copy writer\nsnapshot = copy data\n;\n;\n";
+                  observed = copy writer\nsnapshot = copy data\n;\n}\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(
@@ -2113,9 +2108,9 @@ fn variant_direct_load_keeps_optional_transfer_not_attempted() {
 
 #[test]
 fn retained_alias_result_borrows_named_final_use_argument() {
-    let source = r#"alias |input String| -> String:
+    let source = r#"alias {input String  -> String:
 return input
-;
+}
 value ~= "hello"
 result = alias(value)
 sentinel = 0
@@ -2208,8 +2203,8 @@ fn retained_result_and_transfer_calls_share_one_actual_row_in_either_statement_o
             "inspect(value)\nretained = retain(value)\n"
         };
         let source = format!(
-            "retain |input String| -> String:\nreturn input\n;\n\
-             inspect |input String|:\n;\n\
+            "retain {{input String  -> String:\nreturn input\n}}\n\
+             inspect {{input String :\n}}\n\
              value ~= \"hello\"\n{calls}sentinel = 0\n"
         );
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
@@ -2287,8 +2282,8 @@ fn sibling_root_and_transfer_calls_share_one_actual_row_in_both_argument_positio
                 "inspect(value)\npair(value, value)\n"
             };
             let source = format!(
-                "pair |first String, second String|:\n;\n\
-                 inspect |input String|:\n;\n\
+                "pair {{first String, second String :\n}}\n\
+                 inspect {{input String :\n}}\n\
                  value ~= \"hello\"\n{calls}sentinel = 0\n"
             );
             let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
@@ -2363,12 +2358,12 @@ fn sibling_root_and_transfer_calls_share_one_actual_row_in_both_argument_positio
 
 #[test]
 fn retained_result_and_transfer_observations_merge_across_final_cfg_contexts() {
-    let source = r#"retain |input String| -> String:
+    let source = r#"retain {input String  -> String:
 return input
-;
-inspect |input String|:
-;
-caller |flag Bool|:
+}
+inspect {input String :
+}
+caller {flag Bool :
 value ~= "hello"
 if flag:
     retained = retain(value)
@@ -2376,7 +2371,7 @@ else
     inspect(value)
 ;
 sentinel = 0
-;"#;
+}"#;
 
     for reverse_successor_visit in [false, true] {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
@@ -2418,9 +2413,9 @@ sentinel = 0
 
 #[test]
 fn actual_cfg_rows_preserve_all_transfer_and_ignore_absent_contexts() {
-    let both_branches_transfer = r#"inspect |input String|:
-;
-caller |flag Bool|:
+    let both_branches_transfer = r#"inspect {input String :
+}
+caller {flag Bool :
 value ~= "hello"
 if flag:
     inspect(value)
@@ -2428,7 +2423,7 @@ else
     inspect(value)
 ;
 sentinel = 0
-;"#;
+}"#;
     for reverse_successor_visit in [false, true] {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(both_branches_transfer);
         let registry = default_external_package_registry(&mut string_table);
@@ -2459,9 +2454,9 @@ sentinel = 0
         );
     }
 
-    let one_branch_transfer = r#"inspect |input String|:
-;
-caller |flag Bool|:
+    let one_branch_transfer = r#"inspect {input String :
+}
+caller {flag Bool :
 value ~= "hello"
 if flag:
     inspect(value)
@@ -2469,7 +2464,7 @@ else
     unused ~= "unused"
 ;
 sentinel = 0
-;"#;
+}"#;
     for reverse_successor_visit in [false, true] {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(one_branch_transfer);
         let registry = default_external_package_registry(&mut string_table);
@@ -2500,9 +2495,9 @@ sentinel = 0
 
 #[test]
 fn actual_cfg_transfer_and_ordinary_definition_merge_conservatively() {
-    let source = r#"inspect |input String|:
-;
-caller |flag Bool|:
+    let source = r#"inspect {input String :
+}
+caller {flag Bool :
 value ~= "hello"
 if flag:
     inspect(value)
@@ -2510,7 +2505,7 @@ else
     ordinary = value
 ;
 sentinel = 0
-;"#;
+}"#;
 
     for reverse_successor_visit in [false, true] {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
@@ -2722,20 +2717,20 @@ fn transparent_fallible_success_projection_preserves_retained_alias_root() {
 score I32,
 |
 
-identity |value User| -> User:
+identity {value User  -> User:
 return value
-;
+}
 
-load_user |available Bool| -> User, Error!:
+load_user {available Bool  -> User, Error!:
 if available:
 return User(1)
 ;
 return! Error("missing user")
-;
+}
 
-compute |available Bool| -> User, Error!:
+compute {available Bool  -> User, Error!:
 return identity(load_user(available)!)
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
@@ -3406,14 +3401,14 @@ fn catch_failed_argument_releases_earlier_shared_and_mutable_call_borrows() {
     for parameter in ["String", "~String"] {
         let access = if parameter == "~String" { "~" } else { "" };
         let source = format!(
-            "identity |input {parameter}| -> String:\nreturn input\n;\n\
-             combine |text String, count I32| -> String:\nreturn text\n;\n\
-             probe |trigger I32| -> String:\n\
+            "identity {{input {parameter}  -> String:\nreturn input\n}}\n\
+             combine {{text String, count I32  -> String:\nreturn text\n}}\n\
+             probe {{trigger I32  -> String:\n\
              data ~= \"before\"\n\
              return combine(identity({access}data), trigger + 2147483647) catch:\n\
                  ~data = \"handler\"\n\
                  then data\n\
-             ;\n;\n"
+             ;\n}}\n"
         );
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
         let registry = default_external_package_registry(&mut string_table);
@@ -3477,10 +3472,10 @@ fn catch_failed_argument_keeps_optional_transfer_consistent_with_handler_use() {
         ("\"fallback\"", OptionalTransferStatus::Transfer),
     ] {
         let source = format!(
-            "produce |input String| -> String:\nreturn \"fresh\"\n;\n\
-             combine |text String, count I32| -> String:\nreturn text\n;\n\
-             probe |data ~String, trigger I32| -> String:\n\
-             return combine(produce(data), trigger + 2147483647) catch then {handler_value}\n;\n"
+            "produce {{input String  -> String:\nreturn \"fresh\"\n}}\n\
+             combine {{text String, count I32  -> String:\nreturn text\n}}\n\
+             probe {{data ~String, trigger I32  -> String:\n\
+             return combine(produce(data), trigger + 2147483647) catch then {handler_value}\n}}\n"
         );
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
         let registry = default_external_package_registry(&mut string_table);
@@ -3542,14 +3537,14 @@ fn catch_failed_argument_keeps_optional_transfer_consistent_with_handler_use() {
 
 #[test]
 fn catch_handler_numeric_failure_returns_outward_without_success_local() {
-    let source = "identity |input String| -> String:\nreturn input\n;\n\
-                  combine |text String, count I32| -> String:\nreturn text\n;\n\
-                  probe |input String, trigger I32| -> String, Error!:\n\
+    let source = "identity {input String  -> String:\nreturn input\n}\n\
+                  combine {text String, count I32  -> String:\nreturn text\n}\n\
+                  probe {input String, trigger I32  -> String, Error!:\n\
                   return combine(identity(input), trigger + 2147483647) catch:\n\
                       handler_local = \"handler\"\n\
                       count = trigger + 2147483647\n\
                       then handler_local\n\
-                  ;\n;\n";
+                  ;\n}\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(ast, &mut string_table, &mut path_fork, &registry);
@@ -3605,10 +3600,10 @@ fn catch_handler_numeric_failure_returns_outward_without_success_local() {
 
 #[test]
 fn catch_handler_cannot_load_never_initialised_success_call_result() {
-    let source = "identity |input String| -> String:\nreturn input\n;\n\
-                  combine |text String, count I32| -> String:\nreturn text\n;\n\
-                  probe |input String, trigger I32| -> String:\n\
-                  return combine(identity(input), trigger + 2147483647) catch then \"fallback\"\n;\n";
+    let source = "identity {input String  -> String:\nreturn input\n}\n\
+                  combine {text String, count I32  -> String:\nreturn text\n}\n\
+                  probe {input String, trigger I32  -> String:\n\
+                  return combine(identity(input), trigger + 2147483647) catch then \"fallback\"\n}\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let mut hir = lower_hir(ast, &mut string_table, &mut path_fork, &registry);
@@ -3825,19 +3820,19 @@ fn cold_and_stabilized_facts_match_with_an_abandoning_exit() {
 
     let fixture = PreparedHirFixture::new(
         r#"
-observe |target ~I32, number I32| -> I32:
+observe {target ~I32, number I32  -> I32:
     return target + number
-;
-later |number I32| -> I32, Error!:
+}
+later {number I32  -> I32, Error!:
     if number is 0:
         return! Error("later")
     ;
     return number
-;
-probe |slot ~I32, number I32| -> I32:
+}
+probe {slot ~I32, number I32  -> I32:
     result = observe(~slot, later(number)) catch then 0
     return result
-;
+}
 "#,
     );
     let module = &fixture.hir;
@@ -3922,22 +3917,22 @@ fn recovering_handler_preserves_an_enclosing_call_reservation() {
         // regions. Move the outer operand start ahead of it to model recovery inside an operand.
         let mut fixture = PreparedHirFixture::new(
             r#"
-observe |target ~I32, number I32| -> I32:
+observe {target ~I32, number I32  -> I32:
     return target + number
-;
-later |number I32| -> I32, Error!:
+}
+later {number I32  -> I32, Error!:
     if number is 0:
         return! Error("later")
     ;
     return number
-;
-probe |slot ~I32, number I32| -> I32:
+}
+probe {slot ~I32, number I32  -> I32:
     value = later(number) catch:
         ~slot = 3
         then 0
     ;
     return observe(~slot, value)
-;
+}
 "#,
         );
         let module = &mut fixture.hir;
@@ -4177,14 +4172,14 @@ fn root_and_projected_alias_entries_reject_the_read_after_retarget() {
 #[test]
 fn forwarded_alias_entry_rejects_the_caller_read() {
     assert_alias_read_conflict(
-        "set |dest ~[I32], source ~[I32]|:\n    \
-         ~dest = source\n;\n\
-         f |dest ~[I32]|:\n    \
+        "set {dest ~[I32], source ~[I32] :\n    \
+         ~dest = source\n}\n\
+         f {dest ~[I32] :\n    \
          root ~= {1}\n    \
          source ~= root\n    \
          set(~dest, ~source)\n    \
          first = dest.length()\n    \
-         second = source.length()\n;\n\
+         second = source.length()\n}\n\
          f({0})\n",
         "dest.length()",
     );

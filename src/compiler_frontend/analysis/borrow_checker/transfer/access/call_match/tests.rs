@@ -410,7 +410,7 @@ fn executed_matcher_permission_waits_for_the_complete_incoming_prerequisite() {
         guard::{Guard, Predicate, ProjectionCongruence},
     };
 
-    let fixture = PreparedHirFixture::new("probe |out ~I32|:\n    return\n;");
+    let fixture = PreparedHirFixture::new("probe {out ~I32 :\n    return\n}");
     let module = &fixture.hir;
     let projection = fixture.type_projection();
     let checker = BorrowChecker::new(
@@ -540,7 +540,7 @@ fn entry_permission_prefix_rejection_preserves_admission_order() {
     };
 
     let fixture =
-        PreparedHirFixture::new("probe |priya ~I32, rob ~I32, emmy ~I32|:\n    return\n;");
+        PreparedHirFixture::new("probe {priya ~I32, rob ~I32, emmy ~I32 :\n    return\n}");
     let module = &fixture.hir;
     let projection = fixture.type_projection();
     let checker = BorrowChecker::new(
@@ -1159,7 +1159,7 @@ fn absorbed_permission_guard_does_not_restrict_a_writable_heap_copy() {
     use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 
     let fixture = PreparedHirFixture::new(
-        "Pair = |flags [Bool]|\nprobe |item ~Pair| -> Pair:\n    return copy item\n;",
+        "Pair = |flags [Bool]|\nprobe {item ~Pair  -> Pair:\n    return copy item\n}",
     );
     let module = &fixture.hir;
     let projection = fixture.type_projection();

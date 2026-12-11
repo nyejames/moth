@@ -1,10 +1,10 @@
 Cell = |n I32|
 Leaf = |c Cell|
 Pair = |left Leaf, right Leaf|
-f |p ~Pair, v Cell|:
+f {p ~Pair, v Cell :
     ~p.left.c = v
     ~p.right.c.n = 5
-;
+}
 frozen = Cell(1)
 x ~= Leaf(Cell(0))
 pr ~= Pair(x, x)

@@ -1,6 +1,6 @@
-square #|value I32| -> I32:
+square #{value I32  -> I32:
     return value * value
-;
+}
 
 runtime_value = 4
 result = square(runtime_value)

@@ -260,9 +260,9 @@ fn generic_parameter_and_bound_spans_retain_exact_ranges_after_remapping_and_reb
 ;\n\
 {named_trait_name} must:\n\
 ;\n\
-render_value type {parameter_name} is {display_trait_name} and {named_trait_name} |value {parameter_name}| -> String:\n\
+render_value type {parameter_name} is {display_trait_name} and {named_trait_name} {{value {parameter_name}  -> String:\n\
     return \"ok\"\n\
-;\n\
+}}\n\
 Envelope type {parameter_name} is {display_trait_name} and {named_trait_name} = |\n\
     value {parameter_name},\n\
 |\n\

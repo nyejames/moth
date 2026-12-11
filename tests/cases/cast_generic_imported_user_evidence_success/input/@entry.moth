@@ -3,14 +3,14 @@
 @receiver Ticket, show_ticket
 @witness CUSTOM_DISPLAY as PRINTABLE, WitnessLabel, WitnessBox, make_label
 
-render type Item is CASTABLE_TO_STRING |item Item| -> String:
+render type Item is CASTABLE_TO_STRING {item Item  -> String:
     text String = cast item
     return text
-;
+}
 
-show_label type Item is PRINTABLE |item Item| -> String:
+show_label type Item is PRINTABLE {item Item  -> String:
     return item.display()
-;
+}
 
 boxed WitnessBox of WitnessLabel = WitnessBox(make_label("provider"))
 message String = show_box(boxed)

@@ -7,11 +7,11 @@ Person = |
     scores [String = I32],
 |
 
-get_score |p Person, key String| -> I32:
+get_score {p Person, key String  -> I32:
     return p.scores.get(key) catch:
         then 0
     ;
-;
+}
 
 scores ~Scores = {"Priya" = 10}
 p ~= Person("Grace", scores)

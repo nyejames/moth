@@ -2,12 +2,12 @@
 -- passed by `~` to a callee that may mutate that allocation. The callee would push into
 -- storage the immutable `original` binding still owns.
 
-identity |value [I32]| -> [I32]:
+identity {value [I32]  -> [I32]:
     return value
-;
-add_one |items ~[I32]|:
+}
+add_one {items ~[I32] :
     ~items.push(4)
-;
+}
 original [I32] = {1, 2, 3}
 outer [[I32]] = {original}
 slot ~[I32] = {0}

@@ -2,13 +2,13 @@ Box = |
     value I32,
 |
 
-scaled |this Box, factor I32| -> I32:
+scaled {this Box, factor I32  -> I32:
     return this.value + factor + 2147483647
-;
+}
 
-double |value I32| -> I32:
+double {value I32  -> I32:
     return value + 2147483647
-;
+}
 
 box Box = Box(6)
 method_code ~U32 = 0

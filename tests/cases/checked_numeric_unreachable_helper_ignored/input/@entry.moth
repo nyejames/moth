@@ -1,6 +1,6 @@
-unused_overflow |value I32| -> I32:
+unused_overflow {value I32  -> I32:
     x = 2147483647
     return x + value
-;
+}
 
 ~[: wasm unreachable checked numeric ignored]

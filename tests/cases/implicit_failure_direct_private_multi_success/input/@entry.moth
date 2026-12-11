@@ -1,6 +1,6 @@
-pair |left I32, right I32| -> I32, String:
+pair {left I32, right I32  -> I32, String:
     return left * right, "ok"
-;
+}
 
 multi_info ~= ""
 number, label = pair(50000, 50000) catch |multi_err|:

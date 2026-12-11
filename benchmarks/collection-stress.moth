@@ -20,7 +20,7 @@ Record = |
 |
 
 -- Basic collection operations
-basic_mutations ||:
+basic_mutations { :
     io.line("Basic collection mutations")
     
     -- Create empty collection
@@ -50,10 +50,10 @@ basic_mutations ||:
     ;
     
     io.line([: After mutations: [numbers.length()] items])
-;
+}
 
 -- Get with fallback patterns
-get_with_fallback ||:
+get_with_fallback { :
     io.line("Get with fallback patterns")
     
     items ~= {10, 20, 30, 40, 50}
@@ -80,10 +80,10 @@ get_with_fallback ||:
     ;
     
     io.line([: Invalid: out_of_bounds=[out_of_bounds], negative=[negative]])
-;
+}
 
 -- Nested loops over collections
-nested_collection_loops ||:
+nested_collection_loops { :
     io.line("Nested collection loops")
     
     outer ~[I32] = {}
@@ -105,10 +105,10 @@ nested_collection_loops ||:
     ;
     
     io.line([: Generated [result.length()] combinations])
-;
+}
 
 -- Index binding in loops
-index_binding ||:
+index_binding { :
     io.line("Index binding in loops")
     
     items ~= {"alpha", "beta", "gamma", "delta", "epsilon"}
@@ -122,10 +122,10 @@ index_binding ||:
     ;
     
     io.line([: Items: [output]])
-;
+}
 
 -- Range loops - ascending
-ascending_ranges ||:
+ascending_ranges { :
     io.line("Ascending range loops")
     
     result_1 ~= ""
@@ -145,10 +145,10 @@ ascending_ranges ||:
         ~result_3 = [: [result_3][i] ]
     ;
     io.line([: 10 to 20 by 2: [result_3]])
-;
+}
 
 -- Range loops - descending
-descending_ranges ||:
+descending_ranges { :
     io.line("Descending range loops")
     
     result_1 ~= ""
@@ -168,10 +168,10 @@ descending_ranges ||:
         ~result_3 = [: [result_3][i] ]
     ;
     io.line([: 50 to 10 by -5: [result_3]])
-;
+}
 
 -- F64 ranges
-float_ranges ||:
+float_ranges { :
     io.line("F64 range loops")
     
     result ~= ""
@@ -179,10 +179,10 @@ float_ranges ||:
         ~result = [: [result][f] ]
     ;
     io.line([: 0.0 to 1.0 by 0.25: [result]])
-;
+}
 
 -- Mixed collection and range nesting
-mixed_nesting ||:
+mixed_nesting { :
     io.line("Mixed collection and range nesting")
     
     matrix ~[[I32]] = {}
@@ -205,10 +205,10 @@ mixed_nesting ||:
     ;
     
     io.line([: Matrix sum: [sum]])
-;
+}
 
 -- Collection of structs
-struct_collection ||:
+struct_collection { :
     io.line("Collection of structs")
     
     items ~[Item] = {}
@@ -241,10 +241,10 @@ struct_collection ||:
     ;
     
     io.line([: Total id: [total_id], Count: [items.length()]])
-;
+}
 
 -- Deep nesting (3+ levels)
-deep_nesting ||:
+deep_nesting { :
     io.line("Deep nesting (3+ levels)")
     
     outer ~[I32] = {}
@@ -272,10 +272,10 @@ deep_nesting ||:
     ;
     
     io.line([: Deep nesting combinations: [combinations]])
-;
+}
 
 -- Collection as accumulator
-accumulator_pattern ||:
+accumulator_pattern { :
     io.line("Collection as accumulator")
     
     result ~[String] = {}
@@ -311,10 +311,10 @@ accumulator_pattern ||:
     ;
     
     io.line([: After removal: [result.length()] items])
-;
+}
 
 -- Conditional collection building
-conditional_building ||:
+conditional_building { :
     io.line("Conditional collection building")
     
     positives ~[I32] = {}
@@ -330,10 +330,10 @@ conditional_building ||:
     ;
     
     io.line([: Positives: [positives.length()], Negatives: [negatives.length()]])
-;
+}
 
 -- Search patterns
-search_patterns ||:
+search_patterns { :
     io.line("Search patterns")
     
     haystack ~= {15, 23, 8, 42, 16, 4, 99, 31, 7, 55}
@@ -349,10 +349,10 @@ search_patterns ||:
     ;
     
     io.line([: Found: [found]])
-;
+}
 
 -- Collection transformation
-transformation ||:
+transformation { :
     io.line("Collection transformation")
     
     source ~= {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
@@ -375,10 +375,10 @@ transformation ||:
     ;
     
     io.line([: Sum doubled: [sum_doubled], Sum squared: [sum_squared]])
-;
+}
 
 -- Record collection operations
-record_collection ||:
+record_collection { :
     io.line("Record collection operations")
     
     records ~[Record] = {}
@@ -400,10 +400,10 @@ record_collection ||:
     ;
     
     io.line([: Total count: [total_count], Total score: [total_score]])
-;
+}
 
 -- Complex collection workflow
-complex_workflow ||:
+complex_workflow { :
     io.line("Complex collection workflow")
     
     -- Stage 1: Build initial collection
@@ -433,10 +433,10 @@ complex_workflow ||:
     ;
     
     io.line([: Pipeline result: [stage3.length()] items])
-;
+}
 
 -- Stress test entry
-run_collection_stress ||:
+run_collection_stress { :
     io.line("Collection stress test starting")
     
     basic_mutations()
@@ -457,6 +457,6 @@ run_collection_stress ||:
     complex_workflow()
     
     io.line("Collection stress test complete")
-;
+}
 
 run_collection_stress()

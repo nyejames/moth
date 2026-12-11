@@ -1,14 +1,14 @@
 Leaf = |item I32|
 Holder = |inner Leaf|
 
-replace |holder ~Holder| -> I32:
+replace {holder ~Holder  -> I32:
     ~holder = Holder(Leaf(9))
     return 0
-;
+}
 
-observe |target ~Holder, second ~Holder| -> I32:
+observe {target ~Holder, second ~Holder  -> I32:
     return target.inner.item + second.inner.item
-;
+}
 
 holder ~= Holder(Leaf(2))
 result = observe(~holder, ~holder)

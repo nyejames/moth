@@ -3,13 +3,13 @@
 -- equal, while a runtime-selected negative step descends and the I32 minimum
 -- step exits after one value without overflowing.
 
-walk |start I32, end I32, step I32| -> I32, Error!:
+walk {start I32, end I32, step I32  -> I32, Error!:
     seen ~= 0
     loop start to end by step |value|:
         ~seen = seen + 1
     ;
     return seen
-;
+}
 
 descending = walk(10, 0, -3) catch then -1
 positive_wrong_direction = walk(10, 0, 3) catch then -1

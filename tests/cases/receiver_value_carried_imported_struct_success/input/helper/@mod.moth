@@ -4,10 +4,10 @@ Helper = |
 |
 
 $export
-make_helper |label String| -> Helper:
+make_helper {label String  -> Helper:
     return Helper(label)
-;
+}
 
-text |this Helper| -> String:
+text {this Helper  -> String:
     return this.label
-;
+}

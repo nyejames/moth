@@ -1,6 +1,6 @@
-identity |value String| -> String:
+identity {value String  -> String:
     return value
-;
+}
 
 card #= [:title=[$slot title = "Title fallback"]|pos=[$slot 1 = "Positional fallback"]|body=[$slot = "Body fallback"]]
 box #= [:title=[$slot title = "Title fallback"]|body=[$slot = "Body fallback"]]

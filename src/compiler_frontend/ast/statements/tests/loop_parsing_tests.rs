@@ -41,7 +41,7 @@ use std::sync::Arc;
 
 #[test]
 fn rejects_non_single_loop_sources_and_range_operands() {
-    let producers = "pair || -> I32, I32:\nreturn 1, 2\n;\nempty ||:\nreturn\n;\n";
+    let producers = "pair {  -> I32, I32:\nreturn 1, 2\n}\nempty { :\nreturn\n}\n";
     for (header, receiver, produced_count) in [
         ("pair()", ValueReceiverContext::General, 2),
         ("empty()", ValueReceiverContext::General, 0),
@@ -134,7 +134,7 @@ fn loop_fixture_source(loop_body_source: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n");
 
-    format!("loop_test ||:\n{indented_body}\n;\n\nloop_test()\n")
+    format!("loop_test {{ :\n{indented_body}\n}}\n\nloop_test()\n")
 }
 
 fn parse_loop_fixture(loop_body_source: &str) -> (Ast, PathInternerFork, StringTable) {
@@ -703,10 +703,10 @@ fn deferred_float_range_step_literal_takes_the_pinned_counter_precision() {
     // The completed F32 bounds then supply the retained literal step's destination, so it
     // materialises at F32 instead of defaulting to F64.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "pin_f32 |value F32| -> F32:\n    return value\n;\n\n\
-         loop_test ||:\n    lo = 0.0\n    hi = 1.0\n\
+        "pin_f32 {value F32  -> F32:\n    return value\n}\n\n\
+         loop_test { :\n    lo = 0.0\n    hi = 1.0\n\
          loop lo to hi by 0.1 |value|:\n    io.line([: [value]])\n;\n\
-         lo_pin F32 = pin_f32(lo)\n    hi_pin F32 = pin_f32(hi)\n;\n\nloop_test()\n",
+         lo_pin F32 = pin_f32(lo)\n    hi_pin F32 = pin_f32(hi)\n}\n\nloop_test()\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "loop_test");
     let NodeKind::RangeLoop {
@@ -762,10 +762,10 @@ fn template_range_loop_infers_float_step_at_counter_precision() {
     // step, single literal or literal expression, must then materialise at F32 precision.
     for authored_step in ["0.1", "0.1 + 0.1"] {
         let (ast, path_fork, string_table) = parse_single_file_ast(&format!(
-            "pin_f32 |value F32| -> F32:\n    return value\n;\n\n\
-             loop_test ||:\n    lo = 0.0\n    hi = 1.0\n\
+            "pin_f32 {{value F32  -> F32:\n    return value\n}}\n\n\
+             loop_test {{ :\n    lo = 0.0\n    hi = 1.0\n\
              text String = [loop lo to hi by {authored_step}:\n    [1]\n]\n\
-             lo_pin F32 = pin_f32(lo)\n    hi_pin F32 = pin_f32(hi)\n    io.line([: [text]])\n;\n\nloop_test()\n",
+             lo_pin F32 = pin_f32(lo)\n    hi_pin F32 = pin_f32(hi)\n    io.line([: [text]])\n}}\n\nloop_test()\n",
         ));
         let body = function_body_by_name(&ast, &path_fork, &string_table, "loop_test");
         let initializer = body
@@ -1329,9 +1329,9 @@ loop count < 2 by 2:
 ;",
         ),
         (
-            "ready type A |value A| -> Bool:
+            "ready type A {value A  -> Bool:
     return true
-;
+}
 ",
             "count ~= 0
 loop ready(count) by 2:
@@ -1339,9 +1339,9 @@ loop ready(count) by 2:
 ;",
         ),
         (
-            "ready type A |value A| -> Bool:
+            "ready type A {value A  -> Bool:
     return true
-;
+}
 ",
             "count ~= 0
 loop not ready(count) by 2:
@@ -1652,9 +1652,9 @@ fn template_deferred_negated_boolean_source_with_a_step_reports_the_marker() {
     // The template completion owner classifies the retained source after it completes, so a
     // negated retained `Bool` keeps the conditional-loop step diagnostic at the marker.
     let source = format!(
-        "ready type A |value A| -> Bool:
+        "ready type A {{value A  -> Bool:
     return true
-;
+}}
 {}",
         loop_fixture_source(
             "value = 1
@@ -1891,7 +1891,7 @@ fn rejects_loop_binding_shadowing_existing_name() {
 
 #[test]
 fn rejects_loop_binding_shadowing_visible_source_declaration() {
-    let source = "source_value || -> I32:\n    return 1\n;\nloop 0 to 2 |source_value|:\n;\n";
+    let source = "source_value {  -> I32:\n    return 1\n}\nloop 0 to 2 |source_value|:\n;\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0002", None);
     let name = "source_value";
@@ -2156,19 +2156,19 @@ fn rejects_then_crossing_an_ordinary_loop_from_a_value_block() {
 fn rejects_loop_scope_layout_violations() {
     let rows = [
         (
-            "count |n I32|: loop 0 to n |i|: io.line(\"x\");\n;\n",
+            "count {n I32 : loop 0 to n |i|: io.line(\"x\");\n}\n",
             "invalid_scope_layout.nested_scope_opener_on_line",
             LayoutSite::nth(":", 1),
             LayoutSite::first(":"),
         ),
         (
-            "count |n I32|:\n    loop 0 to n:\n        io.line(\"x\");\n    ;\n;\n",
+            "count {n I32 :\n    loop 0 to n:\n        io.line(\"x\");\n    ;\n}\n",
             "invalid_scope_layout.multiline_closer_after_code",
             LayoutSite::first(";"),
             LayoutSite::nth(":", 1),
         ),
         (
-            "count |n I32|:\n    loop 0 to n:\n        io.line(\"x\")\n    ; io.line(\"after\")\n;\n",
+            "count {n I32 :\n    loop 0 to n:\n        io.line(\"x\")\n    ; io.line(\"after\")\n}\n",
             "invalid_scope_layout.content_after_closer",
             LayoutSite::nth("io", 1),
             LayoutSite::first(";"),

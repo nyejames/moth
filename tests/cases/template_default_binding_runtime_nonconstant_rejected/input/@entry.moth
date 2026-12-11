@@ -1,6 +1,6 @@
-identity |value String| -> String:
+identity {value String  -> String:
     return value
-;
+}
 
 runtime_fallback = identity("runtime")
 

@@ -1,6 +1,6 @@
-receive_u64 |value U64| -> String:
+receive_u64 {value U64  -> String:
     return cast value
-;
+}
 
 -- Only the final copy carries the direct U64 receiver. Reaching U64 for
 -- source and first proves the copy chain shares one numeric constraint set.

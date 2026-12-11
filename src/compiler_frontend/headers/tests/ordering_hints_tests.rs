@@ -211,9 +211,9 @@ fn repeated_content_values_in_one_shell_retain_each_occurrence_hint() {
 #[test]
 fn function_parameter_default_records_content_hint_and_body_stays_unhinted() {
     let (output, mut strings, _span_builder, mut path_fork) = prepare_source(
-        "label |prefix String = [: [@docs/intro.md] ]| -> String:\n\
+        "label {prefix String = [: [@docs/intro.md] ]  -> String:\n\
      \x20   io.line([: [@docs/body.md]])\n\
-     ;\n",
+     }\n",
     );
 
     let function_header = header_of_kind(&output.headers, "function", |kind| {
@@ -592,17 +592,17 @@ b_target #= 2
 c_target #= 3
 d_target #= 4
 runtime_target #= 5
-helper_fn || -> I32:
+helper_fn {  -> I32:
     return 1
-;
+}
 alpha #= @helper a_target
 beta #= [: [@helper b_target] [@helper c_target] ]
 delta #= @helper d_target
 missing_ref #= @helper absent_target
 function_ref #= @helper helper_fn
-render || -> String:
+render {  -> String:
     return [: [@helper runtime_target] ]
-;
+}
 ";
     let helper_source = "\
 e_target #= 6

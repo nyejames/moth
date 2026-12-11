@@ -1,33 +1,33 @@
-parse_number |text String| -> I32, Error!:
+parse_number {text String  -> I32, Error!:
     return! Error(text)
-;
+}
 
-load_name || -> String, Error!:
+load_name {  -> String, Error!:
     return! Error("missing")
-;
+}
 
-load_user || -> String, F64, Error!:
+load_user {  -> String, F64, Error!:
     return! Error("missing")
-;
+}
 
-fallback_for |err Error| -> String:
+fallback_for {err Error  -> String:
     return "fallback"
-;
+}
 
-recover_number || -> I32:
+recover_number {  -> I32:
     value = parse_number("bad") catch then 0
     return value
-;
+}
 
-recover_name || -> String:
+recover_name {  -> String:
     name = load_name() catch |err| then fallback_for(err)
     return name
-;
+}
 
-recover_user || -> String, F64:
+recover_user {  -> String, F64:
     name, score = load_user() catch then "guest", 0.0
     return name, score
-;
+}
 
 value = recover_number()
 name = recover_name()

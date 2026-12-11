@@ -1,18 +1,18 @@
-ordinary |value I32, fail Bool| -> I32, Error!:
+ordinary {value I32, fail Bool  -> I32, Error!:
     if fail:
         return! Error("ordinary failure")
     ;
 
     return value
-;
+}
 
-choose type T |value T, fail Bool| -> T, T, Error!:
+choose type T {value T, fail Bool  -> T, T, Error!:
     if fail:
         return! Error("selected failure", code = 3000000000)
     ;
 
     return value, value
-;
+}
 
 control = ordinary(4, false) catch then 0
 control_message ~= "untouched"

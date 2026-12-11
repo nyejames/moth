@@ -1,12 +1,12 @@
 Bucket = |scores [String = [I32]]|
 
-identity |value [I32]| -> [I32]:
+identity {value [I32]  -> [I32]:
     return value
-;
+}
 
-key || -> String:
+key {  -> String:
     return "k"
-;
+}
 
 bucket ~= Bucket({"k" = {1}})
 raw = bucket.scores.get("k")!

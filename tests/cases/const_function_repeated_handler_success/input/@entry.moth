@@ -1,8 +1,8 @@
-empty #|| -> [I32]:
+empty #{  -> [I32]:
     return {}
-;
+}
 
-const_removals #|| -> I32:
+const_removals #{  -> I32:
     values ~= {1}
     total ~= 0
     loop to 3 |i|:
@@ -12,9 +12,9 @@ const_removals #|| -> I32:
         ~total = total + removed
     ;
     return total
-;
+}
 
-runtime_removals || -> I32:
+runtime_removals {  -> I32:
     values ~= {1}
     total ~= 0
     loop to 3 |i|:
@@ -24,60 +24,60 @@ runtime_removals || -> I32:
         ~total = total + removed
     ;
     return total
-;
+}
 
-const_rewritten #|| -> I32:
+const_rewritten #{  -> I32:
     values ~= empty()
     removed = ~values.remove(0) catch:
         then 7
     ;
     return removed
-;
+}
 
-runtime_rewritten || -> I32:
+runtime_rewritten {  -> I32:
     values ~= empty()
     removed = ~values.remove(0) catch:
         then 7
     ;
     return removed
-;
+}
 
-zero #|| -> I32:
+zero #{  -> I32:
     return 0
-;
+}
 
-const_rewritten_index #|| -> I32:
+const_rewritten_index #{  -> I32:
     values ~= empty()
     removed = ~values.remove(zero()) catch:
         then 7
     ;
     return removed
-;
+}
 
-runtime_rewritten_index || -> I32:
+runtime_rewritten_index {  -> I32:
     values ~= empty()
     removed = ~values.remove(zero()) catch:
         then 7
     ;
     return removed
-;
+}
 
-const_rewritten_get #|| -> I32:
+const_rewritten_get #{  -> I32:
     value = empty().get(0) catch:
         then 7
     ;
     return value
-;
+}
 
-runtime_rewritten_get || -> I32:
+runtime_rewritten_get {  -> I32:
     value = empty().get(0) catch:
         then 7
     ;
     return value
-;
+}
 
 -- Each rewritten catch has its own handler, including a successful read that must not recover.
-const_distinct_handlers #|| -> I32:
+const_distinct_handlers #{  -> I32:
     values = {5}
     kept = values.get(zero()) catch:
         then 99
@@ -89,7 +89,7 @@ const_distinct_handlers #|| -> I32:
         then 22
     ;
     return kept * 10000 + first * 100 + second
-;
+}
 
 a = const_removals()
 b = runtime_removals()

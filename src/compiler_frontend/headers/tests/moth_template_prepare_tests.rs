@@ -623,9 +623,9 @@ nested_html #= "nested"
 $export
 HtmlDefaults = | color String |
 $export
-render_html || -> String:
+render_html {  -> String:
     return "runtime"
-;
+}
 "#,
         )
         .expect("HTML source-backed package root should be written");
@@ -638,9 +638,9 @@ render_html || -> String:
             r#"$export
 center #String = [$in style:text-align: center;]
 $export
-css_runtime || -> String:
+css_runtime {  -> String:
     return "runtime"
-;
+}
 $export
 CssToken = | color String |
 css_private #= "private"

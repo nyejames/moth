@@ -72,7 +72,7 @@ use crate::compiler_frontend::symbols::identifier_policy::{
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::syntax_errors::signature_position::check_signature_common_mistake;
+use crate::compiler_frontend::syntax_errors::signature_position::misplaced_binding_as;
 use crate::compiler_frontend::tokenizer::tokens::{TokenRange, TokenTag};
 use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_explicit_type_boundary;
 use crate::compiler_frontend::type_coercion::parse_context::{
@@ -252,18 +252,6 @@ pub(crate) fn new_declaration(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> DeclarationResult<NewDeclarationOutcome> {
-    // Functions and generic declaration headers belong to module-level declaration parsing.
-    if matches!(
-        token_stream.peek_next_tag(),
-        Some(TokenTag::TYPE_PARAMETER_BRACKET | TokenTag::TYPE)
-    ) {
-        return Err(names_declarations::invalid_declaration(
-            InvalidDeclarationReason::DeclarationRequiresModuleTopLevel,
-            Some(symbol_id),
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
     let declaration_name = string_table.resolve(symbol_id).to_owned();
     ensure_not_keyword_shadow_identifier(
         symbol_id,
@@ -294,7 +282,7 @@ pub(crate) fn new_declaration(
         .try_intern_child(context.scope, symbol_id)
         .ok_or_else(token_lexical::logical_path_capacity)?;
 
-    if let Some(error) = check_signature_common_mistake(token_stream) {
+    if let Some(error) = misplaced_binding_as(token_stream) {
         return Err(error.into());
     }
 

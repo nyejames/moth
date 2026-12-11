@@ -3,11 +3,11 @@
 @graphics project_name
 
 $export
-matches_project |text String| -> Bool:
+matches_project {text String  -> Bool:
     return has_prefix(text, project_name)
-;
+}
 
 $export
-package_score || -> I32:
+package_score {  -> I32:
     return score()
-;
+}

@@ -3,9 +3,9 @@ Point = |
     y I32,
 |
 
-load_index |items ~[I32], idx I32| -> I32, Error!:
+load_index {items ~[I32], idx I32  -> I32, Error!:
     return items.get(idx)!
-;
+}
 
 point = Point(1, 2)
 values ~= {point.x, point.y, 3}

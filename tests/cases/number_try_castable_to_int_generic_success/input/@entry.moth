@@ -2,9 +2,9 @@
 @source_evidence Label, DomainError, label_from_text, label_to_i32, mapped_label_to_i32
 @generic_nominal Box
 
-number_to_i32 |value Dec2| -> I32, Error!:
+number_to_i32 {value Dec2  -> I32, Error!:
     return try_to_i32(value)!
-;
+}
 
 converted = number_to_i32(123.00) catch:
     then -1

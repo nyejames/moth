@@ -4,9 +4,9 @@
 
 Packet type T = |value T|
 
-read_u64 |value U64| -> String:
+read_u64 {value U64  -> String:
     return cast value
-;
+}
 
 origin = 4294967298
 packet = Packet(origin + origin)

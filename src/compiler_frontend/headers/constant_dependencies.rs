@@ -16,6 +16,7 @@ use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, DiagnosticBag,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::declaration_syntax::signature_members::SignatureDefaultView;
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::headers::binding_environment::{
     FileVisibility, HeaderBindingEnvironment, NamespaceTypeMember, NamespaceValueMember,
@@ -39,7 +40,7 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork}
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::utilities::token_scan::{
     InitializerReference, TokenFactView, collect_body_local_binding_names,
-    collect_scanned_symbol_references,
+    collect_cursor_symbol_references, collect_scanned_symbol_references,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -399,24 +400,41 @@ pub(crate) fn add_constant_initializer_dependencies(
                 // reference so the default's callee is prepared first. Defaults cannot name
                 // parameters, so only parameter spellings are excluded from their scan.
                 for parameter in &signature.parameters {
-                    let Some(default_range) = parameter.default_range else {
+                    let Some(default) = parameter.default else {
                         continue;
                     };
-                    let default_view =
-                        TokenFactView::from_source_range(owner.tokens_ref(), default_range)
-                            .map_err(|error| {
+                    let tokens = owner.tokens_ref();
+                    // Scan the same logical tokens AST receives so a split call or field access
+                    // has the same neighbours as its inline form.
+                    let references = match default
+                        .view(tokens)
+                        .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?
+                    {
+                        SignatureDefaultView::Sequence(sequence) => {
+                            let cursor = sequence.cursor().map_err(|error| {
                                 HeaderPreparationFailure::Infrastructure(
                                     InfrastructureFailure::internal(
                                         CompilerStage::HeaderParsing,
-                                        format!(
-                                            "const function parameter default token range could not be viewed: {error:?}"
-                                        ),
-                                    )
-                                    .into(),
+                                        format!("const function parameter default token sequence could not be viewed: {error:?}"),
+                                    ).into(),
                                 )
                             })?;
+                            collect_cursor_symbol_references(cursor, source_id, string_table)
+                        }
+                        SignatureDefaultView::Range(range) => {
+                            let view = TokenFactView::from_source_range(tokens, range).map_err(|error| {
+                                HeaderPreparationFailure::Infrastructure(
+                                    InfrastructureFailure::internal(
+                                        CompilerStage::HeaderParsing,
+                                        format!("const function parameter default token range could not be viewed: {error:?}"),
+                                    ).into(),
+                                )
+                            })?;
+                            collect_scanned_symbol_references(view, source_id, string_table)
+                        }
+                    };
                     const_body_references.extend(
-                        collect_scanned_symbol_references(default_view, source_id, string_table)
+                        references
                             .into_iter()
                             .filter(|reference| !parameter_names.contains(&reference.name)),
                     );

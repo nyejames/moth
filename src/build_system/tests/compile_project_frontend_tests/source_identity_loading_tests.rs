@@ -33,7 +33,7 @@ fn directory_graph_retains_independent_diagnostics_without_blocked_consumer_casc
     .expect("should write second blocked consumer");
     fs::write(
         dir.join("provider/@package.moth"),
-        "$export\nrun || -> I32:\n    return missing_provider_value\n;\n",
+        "$export\nrun {  -> I32:\n    return missing_provider_value\n}\n",
     )
     .expect("should write diagnosed provider");
     fs::write(
@@ -499,7 +499,7 @@ fn directory_frontend_registers_package_and_project_boundaries() {
     fs::write(dir.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nhelper || -> I32:\n    return 7\n;\n",
+        "$export\nhelper {  -> I32:\n    return 7\n}\n",
     )
     .expect("should write package module");
 

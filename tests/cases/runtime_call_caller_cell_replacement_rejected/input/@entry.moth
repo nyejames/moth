@@ -1,11 +1,11 @@
 Box = |items [I32]|
 
-seed |boxes ~[Box]|:
+seed {boxes ~[Box] :
     ~boxes = {Box({0})}
-;
+}
 
 -- The replacement makes the remove success path executable, so guard can return normally.
-guard || -> I32, Error!:
+guard {  -> I32, Error!:
     boxes ~[Box] = {}
     seed(~boxes)
     removed ~= ~boxes.remove(0) catch |err|:
@@ -13,9 +13,9 @@ guard || -> I32, Error!:
     ;
     ~removed.items = {1}
     return 1
-;
+}
 
-probe || -> I32:
+probe {  -> I32:
     status = guard() catch:
         return 0
     ;
@@ -26,7 +26,7 @@ probe || -> I32:
     observer = Box(child)
     ~child.push(2)
     return observer.items.length()
-;
+}
 
 result = probe()
 ~[:result=[result]]

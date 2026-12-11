@@ -7,12 +7,15 @@
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, InvalidConfigReason, InvalidDeclarationReason, SourceScopeConstruct,
+    DiagnosticBag, InvalidConfigReason, InvalidDeclarationReason, InvalidScopeLayoutReason,
+    InvalidStatementPositionReason, SourceScopeConstruct,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::generic_parameters::GenericParameterList;
@@ -28,8 +31,9 @@ use crate::compiler_frontend::declaration_syntax::signature_members::parse_funct
 
 use crate::compiler_frontend::declaration_syntax::r#struct::parse_struct_shell;
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
-    ParsedNamedTypeReference, TypeAnnotationContext, collect_capacity_references_in_parsed_ref,
-    for_each_named_type_in_parsed_ref, parse_type_annotation_cursor,
+    ParsedNamedTypeReference, TypeAnnotationContext, TypeLineBreaks,
+    collect_capacity_references_in_parsed_ref, for_each_named_type_in_parsed_ref,
+    parse_type_annotation_cursor,
 };
 
 use super::trait_headers::{
@@ -51,8 +55,8 @@ use crate::compiler_frontend::symbols::identifier_policy::{
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::line_scanning::{
-    CloserPlacement, closer_follows_incomplete_expression, closer_layout_diagnostic_for_placement,
-    closer_placement, closer_trailing_diagnostic, has_physical_line_break_between,
+    AlphaScopeHeaders, closer_follows_incomplete_expression, closer_layout_diagnostic,
+    has_physical_line_break_between,
 };
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRef, TokenTag,
@@ -181,7 +185,7 @@ fn cursor_span(cursor: &TokenCursor<'_>, fallback: SourceSpan) -> SourceSpan {
 // helpers where they exist, or captures body source ranges directly for simpler cases.
 //
 // Dispatch summary:
-//   `|`  (TypeParameterBracket)  → function signature + body range capture
+//   `{` / `#{`                   → callable head + body range capture
 //   `=`  (Assign)                → struct shell
 //   `::` (DoubleColon)           → choice/union variants
 //   `#`  (Hash)                  → compile-time constant binding
@@ -217,12 +221,11 @@ pub(super) fn create_header(
     let next_tag = source_next_tag(cursor, file_id)?;
     let mut body_range = empty_token_range(cursor, file_id)?;
 
-    // `#|` marks a const function. The `#` token itself carries no semantic payload, so consume
-    // it and let the ordinary function arm parse the shared parameter and return grammar.
+    // The independent `#` marker changes evaluation, not the braced callable grammar.
     let mut evaluation = CallableEvaluation::Runtime;
-    if current_tag == TokenTag::HASH && next_tag == Some(TokenTag::TYPE_PARAMETER_BRACKET) {
+    if current_tag == TokenTag::HASH && next_tag == Some(TokenTag::OPEN_CURLY) {
         cursor.advance();
-        current_tag = TokenTag::TYPE_PARAMETER_BRACKET;
+        current_tag = TokenTag::OPEN_CURLY;
         evaluation = CallableEvaluation::Const;
     }
 
@@ -426,8 +429,13 @@ pub(super) fn create_header(
     }
 
     match current_tag {
-        // Function declaration: `name |params| -> return_type : body ;`
-        TokenTag::TYPE_PARAMETER_BRACKET => {
+        TokenTag::OPEN_CURLY => {
+            let opening = source_token_at_index(
+                cursor.source_tokens(),
+                file_id,
+                cursor.position().index(),
+                "could not read the opening brace of a callable",
+            )?;
             ensure_not_keyword_shadow_identifier(
                 declaration_name,
                 Some(name_span),
@@ -449,6 +457,7 @@ pub(super) fn create_header(
                     full_name,
                     context.path_fork,
                     evaluation,
+                    context.pending_defaults,
                 )?;
                 let cursor_position = declaration_cursor.canonical_cursor().position();
                 (signature, cursor_position)
@@ -482,21 +491,10 @@ pub(super) fn create_header(
                 )?;
             }
 
-            // The signature parse exits immediately after its terminating `:`, which the body
-            // capture reports when the file ends before the function's own `;`.
-            let body_opening_span = cursor.parser_previous().map(TokenRef::source_span);
-            let Some(body_opening_span) = body_opening_span else {
-                return Err(HeaderParseFailure::Infrastructure(
-                    internal_header_dispatch_error(
-                        "Function signature handoff did not retain its terminating colon.",
-                        Some(name_span),
-                    ),
-                ));
-            };
             body_range = capture_function_body_range_from_cursor(
                 cursor,
                 file_id,
-                body_opening_span,
+                opening,
                 context.string_table,
             )?;
 
@@ -686,6 +684,7 @@ pub(super) fn create_header(
                     &mut declaration_cursor,
                     TypeAnnotationContext::TypeAliasTarget,
                     context.string_table,
+                    TypeLineBreaks::Significant,
                 )?;
                 let cursor_position = declaration_cursor.canonical_cursor().position();
                 (target, cursor_position)
@@ -848,15 +847,6 @@ fn empty_token_range(
     })
 }
 
-/// Whether a newline after `tag` continues the same expression.
-///
-/// WHAT: mirrors the expression parser's logical-line rule for the tokens the body scanner sees.
-/// WHY: a region header starts a fresh statement, while `if count >` followed by `limit:` on the
-/// next line is one header. The distinction keeps a continued header from adding a phantom scope.
-fn tag_continues_into_next_line(tag: TokenTag) -> bool {
-    tag.continues_expression() && !matches!(tag, TokenTag::END | TokenTag::TYPE_PARAMETER_BRACKET)
-}
-
 /// Record a terminal branch continuation on the innermost open source scope.
 ///
 /// WHAT: records the canonical index of a top-level `else` (for an `if`) or `=>` (for a match).
@@ -891,52 +881,25 @@ struct OpenScope {
 ///
 /// WHAT: records an invalid inner closer's layout diagnostic, an incomplete expression
 ///       immediately before a closer, or a match arm outside any open match.
-/// WHY: when the function closer is also invalid, the first of these in source order is the one
-///      the author must see. An invalid closer is ordering evidence only. An incomplete
-///      expression and a stray arm belong to AST, so the capture returns its body range and lets
-///      AST report the earlier error instead of replacing it with a layout error.
+/// WHY: if the header cannot hand off the body normally, a provable earlier body error may
+///      outrank the boundary error. An incomplete expression or stray arm still belongs to AST.
 enum CloserEvidence {
     InvalidInner(DiagnosticDraft),
     IncompleteExpression,
     StrayMatchArm,
 }
 
-/// Classify an inner closer, applying the branch-continuation exception only when it is on the
-/// closer's physical line.
-///
-/// WHAT: uses the latest top-level `else`/`=>` as the effective opening site when no physical
-///       line break separates it from the closer; otherwise uses the scope's own opener.
-/// WHY: `else return;` is legal because the closer shares the `else` line, while an `else` on an
-///      earlier line does not excuse a closer after code.
-fn inner_closer_placement(
-    source: &SourceTokens,
-    scope: &OpenScope,
-    closer: TokenIndex,
-) -> Option<CloserPlacement> {
-    let opening = scope
-        .continuation_index
-        .filter(|continuation| !has_physical_line_break_between(source, *continuation, closer))
-        .unwrap_or(scope.opening_index);
-    closer_placement(source, opening, closer)
-}
-
 /// Capture a function body directly from a canonical cursor.
 ///
-/// WHAT: consumes the cursor that the declaration parser left on the first body token and returns
-/// the source range from that token through its matching `;`, tracking the still-open scopes so
-/// nested scopes (inner `if`/`loop`/etc.) close correctly.
-/// WHY: the canonical header path must retain ranges, not clone a token vector or
-/// rescan source text, and the cursor is the sole source of parser position and EOF/span facts.
-/// Only the structural range is captured here: AST owns body syntax diagnostics, declaration
-/// ordering hints come from the signature, and Stage 0 records graph-active file references from
-/// its own source-owned start-body ranges.
+/// Consumes the callable's own `}` and retains only its body, beginning after the signature
+/// colon. Inner Alpha controls still use `;` and retain their own layout rules.
 ///
-/// `body_opening_span` is the `:` that ended the signature. It labels the missing closer when the
-/// file ends before the function body closes.
+/// The opening `{` is already known to declaration dispatch; no second scan of the head is
+/// needed to identify the callable's opener in a diagnostic.
 pub(super) fn capture_function_body_range_from_cursor(
     cursor: &mut TokenCursor<'_>,
     file_id: SourceId,
-    body_opening_span: SourceSpan,
+    opening: TokenRef<'_>,
     string_table: &mut StringTable,
 ) -> HeaderDispatchResult<TokenRange> {
     let source = cursor.source_tokens();
@@ -950,40 +913,10 @@ pub(super) fn capture_function_body_range_from_cursor(
     }
 
     let body_start = cursor.position();
-    // The signature parser consumes the `:`. Deriving its canonical index from the first body
-    // token keeps the closer's placement check on the same token store without retaining a
-    // second position: the `:` is always the token immediately before the first body token.
-    let body_opening_index = body_start
-        .index()
-        .checked_sub(1)
-        .and_then(TokenIndex::try_from_index)
-        .ok_or_else(|| {
-            HeaderParseFailure::Infrastructure(internal_header_dispatch_error(
-                "Function body capture started before its opening colon.",
-                Some(body_opening_span),
-            ))
-        })?;
-    let opening_token = source.token(body_opening_index).map_err(|_| {
-        HeaderParseFailure::Infrastructure(internal_header_dispatch_error(
-            "Function body capture could not read its opening colon.",
-            Some(body_opening_span),
-        ))
-    })?;
-    if opening_token.tag() != TokenTag::COLON {
-        return Err(HeaderParseFailure::Infrastructure(
-            internal_header_dispatch_error(
-                "Function signature handoff did not leave its opening colon before the body.",
-                Some(body_opening_span),
-            ),
-        ));
-    }
-    // One entry per still-open scope, outermost first. The function body's own colon is the base
-    // entry, so the body closes exactly when the stack empties. Keeping each opener's index and
-    // span here is what lets the end-of-file report name the block that never closed and lets a
-    // stacked closer report the inner scope that was closed first.
+    // One entry per open scope, outermost first. Only `}` can close this base entry.
     let mut open_scopes = vec![OpenScope {
-        opening_index: body_opening_index,
-        opening_span: body_opening_span,
+        opening_index: opening.index(),
+        opening_span: opening.source_span(),
         construct: SourceScopeConstruct::FunctionBody,
         continuation_index: None,
     }];
@@ -999,18 +932,8 @@ pub(super) fn capture_function_body_range_from_cursor(
     // A `;` seen inside `(...)`, `{...}` or a template already names an earlier AST error. The
     // function-closer layout check must stay silent so the source-accurate grouped diagnostic wins.
     let mut saw_grouped_closer = false;
-    let mut body_end = None;
-    // The authored span of the function body's own `;`, paired with `body_end` so the layout
-    // check can report at the closer the author wrote.
-    let mut body_closer_span: Option<SourceSpan> = None;
     let mut nesting = NestingDepth::default();
-    // A block opener is the colon that ends an `if`, `catch` or `loop` header. Colons in
-    // malformed match-arm headers (`1:` or `else:`) belong to the arm syntax and must not open a
-    // scope here, or this stage reports EOF before the AST can name the missing `=>`. The pending
-    // construct survives newlines because a condition may continue after an expression-continuing
-    // token, and it clears only when its colon is consumed or the header resolves inline through
-    // `then`.
-    let mut block_header_pending: Option<SourceScopeConstruct> = None;
+    let mut scope_headers = AlphaScopeHeaders::new(true, false);
     // Inline value-producing `if ... then` headers still owed their `else` on this physical line.
     // That `else` belongs to the inline expression, so it must not become the continuation of the
     // enclosing block. Nested inline receivers are deferred, but counting keeps an unparenthesised
@@ -1021,39 +944,54 @@ pub(super) fn capture_function_body_range_from_cursor(
     // block headers keep a condition or binding before their colon. Its arms use `name =>`, so a
     // line-initial `name:` inside one is a malformed arm that the AST must name, and it cannot
     // declare a region there. Suppression stays on at or above that depth, so an arm-shaped colon
-    // cannot invent a scope that the function's real closing `;` never balances. Closing the
+    // cannot invent a scope that the match body's real `;` never balances. Closing the
     // match body clears the floor.
     let mut match_body_floor: Option<usize> = None;
-    // Declared-region headers (`name:`) look like a symbol followed by a colon at the start of a
-    // line. Tracking line starts keeps match-arm and field colons out of that shape, and a line
-    // that continues the previous expression (`if count >` then `limit:`) is not a region.
-    let mut at_line_start = true;
-    let mut previous_meaningful_tag = None;
 
-    // `parse_function_signature_syntax` stops on the first body token, so inspect the current
-    // canonical token before moving the cursor. EOF is handled from its exact TokenRef span.
-    while !open_scopes.is_empty() {
+    // The head parser leaves the cursor at the first body token, including an authored EOF.
+    let body_closer = loop {
         let current = cursor.advance().ok_or_else(|| {
             HeaderParseFailure::Infrastructure(internal_header_dispatch_error(
                 "Function body capture reached the source end before its closing delimiter.",
                 None,
             ))
         })?;
+        let previous_meaningful_tag = scope_headers.previous;
+        let pending = scope_headers.pending;
+        if let Some((construct, opening)) = scope_headers.advance(
+            current,
+            cursor.peek(),
+            nesting.is_top_level(),
+            match_body_floor.is_none(),
+        ) {
+            open_scopes.push(OpenScope {
+                opening_index: opening.index(),
+                opening_span: opening.source_span(),
+                construct,
+                continuation_index: None,
+            });
+            if construct == SourceScopeConstruct::MatchBlock && match_body_floor.is_none() {
+                match_body_floor = Some(open_scopes.len());
+            }
+        }
 
         match current.tag() {
             // A `;` closes the active block only at top-level nesting. Inside `(...)`, `{...}` or
             // a template head it is not a block closer, so it stays in the captured body range for
             // the AST to report at its own span and the cursor keeps reading the rest of the body.
             TokenTag::END if !nesting.is_top_level() => {
-                block_header_pending = None;
                 // Source order decides which report wins. An earlier closer already recorded its
                 // evidence, so a later grouped `;` must not suppress it.
                 if earliest_closer_evidence.is_none() {
                     saw_grouped_closer = true;
                 }
             }
+            // Keep a stray outer `;` in the retained body. It cannot end capture, and statement
+            // parsing rejects it at its source position without hiding an earlier body error.
+            TokenTag::END if open_scopes.len() == 1 => {
+                inline_if_elses_owed = 0;
+            }
             TokenTag::END => {
-                block_header_pending = None;
                 inline_if_elses_owed = 0;
                 let closed_scope = open_scopes.pop();
                 if match_body_floor.is_some_and(|floor| open_scopes.len() < floor) {
@@ -1065,59 +1003,49 @@ pub(super) fn capture_function_body_range_from_cursor(
                 if earliest_closer_evidence.is_none() {
                     if closer_follows_incomplete_expression(source, current.index()) {
                         earliest_closer_evidence = Some(CloserEvidence::IncompleteExpression);
-                    } else if !open_scopes.is_empty()
-                        && let Some(scope) = &closed_scope
-                    {
-                        let placement = inner_closer_placement(source, scope, current.index());
-                        if let Some(diagnostic) = closer_layout_diagnostic_for_placement(
+                    } else if let Some(scope) = &closed_scope {
+                        // An `else` or `=>` on the closer's line makes it inline without
+                        // changing the original opener that a diagnostic labels.
+                        let opening = scope
+                            .continuation_index
+                            .filter(|continuation| {
+                                !has_physical_line_break_between(
+                                    source,
+                                    *continuation,
+                                    current.index(),
+                                )
+                            })
+                            .unwrap_or(scope.opening_index);
+                        let callable_closer = cursor
+                            .current()
+                            .filter(|token| {
+                                open_scopes.len() == 1 && token.tag() == TokenTag::CLOSE_CURLY
+                            })
+                            .map(TokenRef::index);
+                        if let Some(diagnostic) = closer_layout_diagnostic(
                             source,
-                            placement,
+                            opening,
                             scope.opening_span,
                             current.index(),
                             current.source_span(),
+                            callable_closer,
                         ) {
                             earliest_closer_evidence =
                                 Some(CloserEvidence::InvalidInner(diagnostic));
                         }
                     }
                 }
-                if open_scopes.is_empty() {
-                    body_end = Some(current.index());
-                    body_closer_span = Some(current.source_span());
-                } else if closed_scope.is_some() {
-                    last_inner_closer = Some((open_scopes.len(), current.source_span()));
-                }
+                last_inner_closer = Some((open_scopes.len(), current.source_span()));
             }
-            // A block header only opens a source scope when the header itself sits at top-level
-            // nesting. A header-shaped keyword inside `(...)`, `{...}` or a template head is
-            // misplaced syntax that the AST names, and leaving a pending colon armed there would
-            // let it open a phantom scope on a later top-level colon.
-            TokenTag::IF => {
-                block_header_pending = nesting
-                    .is_top_level()
-                    .then_some(SourceScopeConstruct::IfBlock);
-            }
-            TokenTag::CATCH => {
-                block_header_pending = nesting
-                    .is_top_level()
-                    .then_some(SourceScopeConstruct::CatchHandler);
-            }
-            TokenTag::LOOP => {
-                block_header_pending = nesting
-                    .is_top_level()
-                    .then_some(SourceScopeConstruct::LoopBlock);
-            }
-            // Inline headers resolve through `then`, so they open no source scope.
+            // Inline headers owe their own `else`, not an enclosing scope continuation.
             TokenTag::THEN => {
-                if block_header_pending == Some(SourceScopeConstruct::IfBlock) {
+                if pending == Some(SourceScopeConstruct::IfBlock) {
                     inline_if_elses_owed = inline_if_elses_owed.saturating_add(1);
                 }
-                block_header_pending = None;
             }
             // A match guard resolves through `=>`. The match body stays open, but its terminal
             // arm may legally share its line with the closing `;`, so record that continuation.
             TokenTag::FAT_ARROW => {
-                block_header_pending = None;
                 // `=>` only delimits match arms. One at top-level nesting outside an open match
                 // means an earlier `;` closed that match, and AST reports the arm error first.
                 if earliest_closer_evidence.is_none()
@@ -1152,64 +1080,12 @@ pub(super) fn capture_function_body_range_from_cursor(
                     );
                 }
             }
-            // Colons used in templates parse into a different token (`StartTemplateBody`), so
-            // only a block-header colon still contributes one balanced source scope.
-            TokenTag::COLON => {
-                // An arm-header colon or `else:` inside a match block stays part of that block,
-                // and a colon inside a group belongs to malformed header syntax. Neither may
-                // unbalance the captured function body.
-                if let Some(pending_construct) = block_header_pending.take()
-                    && nesting.is_top_level()
-                {
-                    // A match header ends `is:`, so the keyword alone cannot name its construct.
-                    // Every other block header keeps the construct its keyword armed.
-                    let construct = if previous_meaningful_tag == Some(TokenTag::IS) {
-                        SourceScopeConstruct::MatchBlock
-                    } else {
-                        pending_construct
-                    };
-                    open_scopes.push(OpenScope {
-                        opening_index: current.index(),
-                        opening_span: current.source_span(),
-                        construct,
-                        continuation_index: None,
-                    });
-                    if construct == SourceScopeConstruct::MatchBlock {
-                        let depth = open_scopes.len();
-                        match_body_floor =
-                            Some(match_body_floor.map_or(depth, |floor| floor.min(depth)));
-                    }
-                }
+            TokenTag::CLOSE_CURLY if nesting.is_top_level() && open_scopes.len() == 1 => {
+                break current;
             }
-            // A line-initial `name:` declares a region, which balances its `;` like a block.
-            TokenTag::SYMBOL
-                if at_line_start
-                    && nesting.is_top_level()
-                    && match_body_floor.is_none()
-                    && !previous_meaningful_tag.is_some_and(tag_continues_into_next_line)
-                    && cursor
-                        .peek()
-                        .is_some_and(|token| token.tag() == TokenTag::COLON) =>
+            TokenTag::CLOSE_CURLY | TokenTag::EOF
+                if current.tag() == TokenTag::EOF || nesting.is_top_level() =>
             {
-                let construct = SourceScopeConstruct::DeclaredRegion;
-                let region_opening = cursor.peek().map_or_else(
-                    || OpenScope {
-                        opening_index: current.index(),
-                        opening_span: current.source_span(),
-                        construct,
-                        continuation_index: None,
-                    },
-                    |token| OpenScope {
-                        opening_index: token.index(),
-                        opening_span: token.source_span(),
-                        construct,
-                        continuation_index: None,
-                    },
-                );
-                open_scopes.push(region_opening);
-            }
-            TokenTag::DOUBLE_COLON => {}
-            TokenTag::EOF => {
                 // An inner closer that was already misplaced or followed by code is the first
                 // structural error in the file, and this header error ends the compilation, so
                 // AST never runs to report it. The authored `;` is more useful than the later
@@ -1232,7 +1108,7 @@ pub(super) fn capture_function_body_range_from_cursor(
                     return Err(unclosed_delimiter_eof_diagnostic(
                         Some(unclosed),
                         Some(current.source_span()),
-                        Some(";"),
+                        None,
                         string_table,
                     )
                     .into());
@@ -1264,64 +1140,40 @@ pub(super) fn capture_function_body_range_from_cursor(
         if current.tag() == TokenTag::NEWLINE {
             inline_if_elses_owed = 0;
         }
-        at_line_start = current.tag() == TokenTag::NEWLINE;
-        if current.tag() != TokenTag::NEWLINE {
-            previous_meaningful_tag = Some(current.tag());
-        }
         nesting.step_tag(current.tag());
-    }
+    };
 
-    let body_end = body_end.ok_or_else(|| {
-        HeaderParseFailure::Infrastructure(internal_header_dispatch_error(
-            "Function body capture did not identify its closing delimiter.",
-            None,
-        ))
-    })?;
-    let body_closer_span = body_closer_span.ok_or_else(|| {
-        HeaderParseFailure::Infrastructure(internal_header_dispatch_error(
-            "Function body capture lost its closing delimiter span.",
-            Some(body_opening_span),
-        ))
-    })?;
-    // Stage 2 owns this closer: the retained body range is half-open at it, so AST never sees
-    // the token. Check its placement and its line's remainder before the range escapes.
-    if !saw_grouped_closer {
-        let function_placement = closer_placement(source, body_opening_index, body_end);
-        let function_diagnostic = closer_layout_diagnostic_for_placement(
-            source,
-            function_placement,
-            body_opening_span,
-            body_end,
-            body_closer_span,
-        );
-        // When the function closer is itself invalid, the first provable structural error in the
-        // file still outranks it. An invalid inner closer is reported from here because the
-        // header error ends this file's compilation. An incomplete expression before a closer or a
-        // stray match arm is earlier in source and belongs to AST, so the range returns and AST
-        // reports it instead. If the function closer is valid, inner closers stay AST's
-        // responsibility.
-        if let Some(function_diagnostic) = function_diagnostic {
-            match earliest_closer_evidence.take() {
-                Some(CloserEvidence::InvalidInner(diagnostic)) => {
-                    return Err(HeaderParseFailure::Diagnostic(diagnostic));
-                }
-                Some(CloserEvidence::IncompleteExpression) => {
-                    // Only the function closer's placement defers to the earlier expression
-                    // report. Its trailing tokens still change how the rest of the line parses,
-                    // so they keep their report whichever closer exposed the operand error.
-                    if let Some(trailing) =
-                        closer_trailing_diagnostic(source, body_end, body_closer_span)
-                    {
-                        return Err(HeaderParseFailure::Diagnostic(trailing));
-                    }
-                }
-                // The arm's match-delimiter report is earlier than every reason this closer has,
-                // and AST always rejects the stray arm, so the whole closer report defers.
-                Some(CloserEvidence::StrayMatchArm) => {}
-                None => return Err(HeaderParseFailure::Diagnostic(function_diagnostic)),
-            }
+    // Grouped semicolons and stray match arms have their own earlier AST diagnostics.
+    // An incomplete operand only excuses placement of its inner closer, not an outer sibling.
+    if let Some(next) = cursor.current()
+        && !matches!(next.tag(), TokenTag::NEWLINE | TokenTag::EOF)
+        && !saw_grouped_closer
+        && !matches!(
+            earliest_closer_evidence,
+            Some(CloserEvidence::StrayMatchArm)
+        )
+    {
+        if let Some(CloserEvidence::InvalidInner(diagnostic)) = earliest_closer_evidence {
+            return Err(diagnostic.into());
         }
+        let diagnostic = if next.tag() == TokenTag::CLOSE_CURLY {
+            choices_control_flow::invalid_statement_position(
+                InvalidStatementPositionReason::UnexpectedCloseCurly,
+                Some(next.source_span()),
+            )
+        } else {
+            token_lexical::invalid_scope_layout(
+                InvalidScopeLayoutReason::ContentAfterCloser,
+                Some(next.source_span()),
+            )
+            .with_label(
+                Some(body_closer.source_span()),
+                Some(LabelDraftMessage::ScopeCloserBeforeThis),
+            )
+        };
+        return Err(diagnostic.into());
     }
+    let body_end = body_closer.index();
     TokenRange::try_new_for(source, body_start, body_end).map_err(|error| {
         HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
             CompilerStage::HeaderParsing,

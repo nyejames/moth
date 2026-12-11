@@ -1,12 +1,12 @@
 Leaf = |x I32, y I32|
 Pair = |left Leaf, right Leaf|
-touch |a ~Leaf, b ~Leaf|:
+touch {a ~Leaf, b ~Leaf :
     ~a.x = 7
     ~b.y = 9
-;
-relay |p ~Pair|:
+}
+relay {p ~Pair :
     touch(~p.left, ~p.right)
-;
+}
 leaf ~= Leaf(1, 2)
 pair ~= Pair(leaf, leaf)
 relay(~pair)

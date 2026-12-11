@@ -196,7 +196,7 @@ fn choice_external_capture_collisions_retain_alias_spans() {
 fn catch_external_binding_collisions_retain_name_spans() {
     assert_external_binding_collision("value = 1 + 2 catch |io| then 0\n", "io");
     assert_external_binding_collision(
-        "fail_value type T, E |fallback T, err E| -> T, E!:\n    return! err\n;\nvalue = fail_value(7, 1) catch |prelude_print| then 0\n",
+        "fail_value type T, E {fallback T, err E  -> T, E!:\n    return! err\n}\nvalue = fail_value(7, 1) catch |prelude_print| then 0\n",
         "prelude_print",
     );
 }

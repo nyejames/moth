@@ -5,7 +5,7 @@
 -- length/order reported. Each dimension is named and independently observable
 -- through one top-level runtime output event.
 
-render_ordered_runtime_operations || -> String:
+render_ordered_runtime_operations {  -> String:
     values ~= {10, 20, 30}
     ~values.push(40)
     ~values.set(0, 99) catch:
@@ -24,6 +24,6 @@ render_ordered_runtime_operations || -> String:
     ;
     len = values.length()
     return [:collection_ordered_runtime_operations removed=[removed] first=[first] second=[second] third=[third] len=[len]]
-;
+}
 
 ~[:[render_ordered_runtime_operations()]]

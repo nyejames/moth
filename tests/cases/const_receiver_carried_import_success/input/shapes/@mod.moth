@@ -4,36 +4,36 @@ Parcel = |size I32|
 $export
 Status :: Ready, Waiting;
 
-bump #|value I32| -> I32:
+bump #{value I32  -> I32:
     return value + 1
-;
+}
 
-adjusted #|this Parcel| -> I32:
+adjusted #{this Parcel  -> I32:
     return bump(this.size)
-;
+}
 
-bounds #|this Parcel, extra I32 = 2| -> I32, I32:
+bounds #{this Parcel, extra I32 = 2  -> I32, I32:
     return this.adjusted(), this.size + extra
-;
+}
 
-rank #|this Status| -> I32:
+rank #{this Status  -> I32:
     if this is:
         Ready => return 3
         Waiting => return 8
     ;
-;
+}
 
 $export
-parcel #|| -> Parcel:
+parcel #{  -> Parcel:
     return Parcel(11)
-;
+}
 
 $export
-status #|| -> Status:
+status #{  -> Status:
     return Status::Waiting
-;
+}
 
-shared #|this Parcel| -> [I32], [I32]:
+shared #{this Parcel  -> [I32], [I32]:
     values ~= {this.size}
     return values, values
-;
+}

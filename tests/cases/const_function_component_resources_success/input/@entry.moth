@@ -6,16 +6,16 @@ Card = |
     styles [String],
 |
 
-make #|title String| -> Card:
+make #{title String  -> Card:
     return Card(
         body = [: <div class="card">[title]</div> ],
         styles = {[@site_styles/card.css]},
     )
-;
+}
 
-list_styles #|styles [String]| -> String:
+list_styles #{styles [String]  -> String:
     return [: [loop styles |style|:[style];] ]
-;
+}
 
 card #Card = make("hello")
 card_styles #String = list_styles(card.styles)

@@ -1,5 +1,5 @@
-recover || -> I32:
+recover {  -> I32:
     then 0
-;
+}
 
 io.line([: [recover()]])

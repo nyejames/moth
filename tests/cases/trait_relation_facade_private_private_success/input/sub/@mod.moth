@@ -1,7 +1,7 @@
 $export
-public_fn || -> String:
+public_fn {  -> String:
     return "ok"
-;
+}
 
 PRIVATE_ONE must:
     a |This| -> String

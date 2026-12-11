@@ -12,13 +12,13 @@ Bundle type T, U = |
     whole U,
 |
 
-read_u64 |value U64| -> String:
+read_u64 {value U64  -> String:
     return cast value
-;
+}
 
-read_float |value F32| -> String:
+read_float {value F32  -> String:
     return cast value
-;
+}
 
 split = Split(4294967305, 2.5)
 left_text = read_u64(split.left)

@@ -2,6 +2,6 @@ Bucket = |
     values [I32],
 |
 
-mutate |this Bucket| -> Error!:
+mutate {this Bucket  -> Error!:
     ~this.values.set(0, 7)!
-;
+}

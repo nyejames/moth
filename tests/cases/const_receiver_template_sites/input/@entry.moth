@@ -1,30 +1,30 @@
 Counter = |count I32|
 Container = |counter Counter|
 
-score #|this Counter| -> I32:
+score #{this Counter  -> I32:
     sum ~= 0
     loop 0 to this.count:
         ~sum += 1
     ;
     return sum
-;
+}
 
-present #|this Counter| -> I32?:
+present #{this Counter  -> I32?:
     return this.count
-;
+}
 
-positive #|this Counter| -> Bool:
+positive #{this Counter  -> Bool:
     return this.count > 0
-;
+}
 
-echo #|this Counter, label String| -> String:
+echo #{this Counter, label String  -> String:
     return label
-;
+}
 
-fail #|| -> Bool:
+fail #{  -> Bool:
     assert(false, "unselected call executed")
     return true
-;
+}
 
 -- Each selected template site owns a fresh attempt. This work limit allows one score call.
 tens #= Counter(10)

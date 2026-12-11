@@ -1,6 +1,6 @@
-divide || -> I32, Error!:
+divide {  -> I32, Error!:
     return 10 // 0
-;
+}
 
 recovered = divide() catch:
     then 0

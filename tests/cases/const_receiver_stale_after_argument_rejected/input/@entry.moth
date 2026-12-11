@@ -1,13 +1,13 @@
 Box = |values [I32]|
 
-observe #|this Box, removed I32| -> I32:
+observe #{this Box, removed I32  -> I32:
     return removed + this.values.length()
-;
+}
 
-probe #|| -> I32:
+probe #{  -> I32:
     box ~= Box({3, 4})
     return box.observe((~box.values.remove(0))) catch then 0
-;
+}
 
 result #I32 = probe()
 ~[:result=[result]]

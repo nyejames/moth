@@ -1,7 +1,7 @@
 -- Raw U64 map keys and values are materialised by a later [U64 = U64] receiver.
 -- Max and max-1 stay distinct keys, and the absent lower key remains absent.
 
-read_scores |scores [U64 = U64]| -> String:
+read_scores {scores [U64 = U64]  -> String:
     top = scores.get(18_446_744_073_709_551_615) catch:
         then 0
     ;
@@ -12,14 +12,14 @@ read_scores |scores [U64 = U64]| -> String:
     top_found = scores.contains(18_446_744_073_709_551_615)
     lower_found = scores.contains(18_446_744_073_709_551_613)
     return [:late_u64_map top=[top] below=[below] len=[len] top_found=[top_found] lower_found=[lower_found]]
-;
+}
 
-record_operand |trace ~I32, digit I32, value U64| -> U64:
+record_operand {trace ~I32, digit I32, value U64  -> U64:
     ~trace = trace * 10 + digit
     return value
-;
+}
 
-render_late_u64_map_keys || -> String:
+render_late_u64_map_keys {  -> String:
     scores = {18_446_744_073_709_551_615 = 9, 18_446_744_073_709_551_614 = 7}
     result = read_scores(scores)
 
@@ -31,6 +31,6 @@ render_late_u64_map_keys || -> String:
         record_operand(~trace, 3, 2) = record_operand(~trace, 4, 7),
     }
     return [:[result] order=[trace] ordered_len=[ordered.length]]
-;
+}
 
 ~[:[render_late_u64_map_keys()]]

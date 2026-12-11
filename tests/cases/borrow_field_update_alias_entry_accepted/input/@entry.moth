@@ -1,8 +1,8 @@
 AuditBox = |audit_child Leaf|
 Leaf = |item I32|
-f |metric ~Leaf|:
+f {metric ~Leaf :
     ~metric.item = metric.item + 1
-;
+}
 audit_parent ~= AuditBox(Leaf(0))
 f(~audit_parent.audit_child)
 audit_origin ~= Leaf(0)

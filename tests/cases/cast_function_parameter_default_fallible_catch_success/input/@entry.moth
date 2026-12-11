@@ -1,8 +1,10 @@
-draw |x I32 = cast "4" catch:
+draw {x I32 = cast "4"
+  catch |failure|:
     then 4
-| -> I32:
-    return x
-;
+  , extra I32 = 0
+  -> I32:
+    return x + extra
+}
 
 value = draw()
 

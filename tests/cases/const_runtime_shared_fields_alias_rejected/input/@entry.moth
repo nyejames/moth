@@ -1,16 +1,16 @@
 Duo = |first [I32], second [I32]|
 Box = |duo Duo|
 
-make #|| -> Box:
+make #{  -> Box:
     items [I32] = {1}
     return Box(Duo(first = items, second = items))
-;
+}
 
-probe || -> I32:
+probe {  -> I32:
     graph ~= make()
     observed = graph.duo.second
     ~graph.duo.first.push(2)
     return observed.length()
-;
+}
 
 ~[:[probe()]]

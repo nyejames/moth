@@ -162,8 +162,8 @@ fn lane_installation_splits_code_carrying_traps_but_not_codeless_float_negation(
     // multiplication (code-carrying) must split onto the inferred lane, while its
     // `F64` negation (empty shared code set) must keep its lowering-time trap.
     let (hir, _, report, path_fork, string_table) = install_lanes(
-        "failer |value I32| -> I32:\n    return value * 2\n;\n\
-         negate |value F64, seed I32| -> F64:\n    bumped = failer(seed)\n    return -value\n;\n",
+        "failer {value I32  -> I32:\n    return value * 2\n}\n\
+         negate {value F64, seed I32  -> F64:\n    bumped = failer(seed)\n    return -value\n}\n",
     );
     let negate = function_id_by_name(&hir, &path_fork, &string_table, "negate");
     assert!(
@@ -197,12 +197,12 @@ fn start_narrowing_drops_only_a_non_escaping_error_channel() {
     for (source, escapes) in [
         ("value = \"plain\"\n~[:[value]]\n", false),
         (
-            "load || -> String, Error!:\n    return! Error(\"failed\")\n;\n\
+            "load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
              value = load()!\n~[:[value]]\n",
             true,
         ),
         (
-            "load || -> String, Error!:\n    return! Error(\"failed\")\n;\n\
+            "load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
              value = load() catch then \"recovered\"\n~[:[value]]\n",
             false,
         ),
@@ -290,10 +290,10 @@ fn lane_receipt_reports_outcome_only_entry_narrowing() {
 #[test]
 fn lane_receipt_reports_splits_but_only_newly_executable_handlers() {
     let mut fixture = LaneFixture::new(
-        "double |value I32| -> I32:\n    return value * 2\n;\n\
-         recover |value I32| -> I32:\n    return double(value) catch then -1\n;\n\
-         shared |value I32| -> I32:\n\
-             return double(value) + value * 1000000 catch then -1\n;\n",
+        "double {value I32  -> I32:\n    return value * 2\n}\n\
+         recover {value I32  -> I32:\n    return double(value) catch then -1\n}\n\
+         shared {value I32  -> I32:\n\
+             return double(value) + value * 1000000 catch then -1\n}\n",
     );
     let double = fixture.function_id("double");
     let recover = fixture.function_id("recover");
@@ -362,9 +362,9 @@ fn lane_receipt_reports_splits_but_only_newly_executable_handlers() {
 #[test]
 fn lane_receipt_reports_implicit_conversion_failure_retargets() {
     let mut fixture = LaneFixture::new(
-        "parse_count |text String| -> I32:\n    return cast text\n;\n\
-         adjust |extra I8| -> U8:\n\
-             total ~U8 = 250\n    ~total += extra\n    return total\n;\n",
+        "parse_count {text String  -> I32:\n    return cast text\n}\n\
+         adjust {extra I8  -> U8:\n\
+             total ~U8 = 250\n    ~total += extra\n    return total\n}\n",
     );
     let parse = fixture.function_id("parse_count");
     let adjust = fixture.function_id("adjust");
@@ -423,11 +423,11 @@ fn lane_receipt_reports_prune_only_compaction_without_dirtying_transfer_inputs()
     // The forward calls leave a provisional handler; inference proves both calls infallible.
     // The typed escaping call keeps the entry's Error slot, so installation only prunes.
     let mut fixture = LaneFixture::new(
-        "mixed |left I32, right I32| -> Bool:\n\
-             return calm(left) < calm(right) catch then true\n;\n\
-         plain |value I32| -> I32:\n    return value\n;\n\
-         calm |value I32| -> I32:\n    return value\n;\n\
-         load || -> String, Error!:\n    return! Error(\"failed\")\n;\n\
+        "mixed {left I32, right I32  -> Bool:\n\
+             return calm(left) < calm(right) catch then true\n}\n\
+         plain {value I32  -> I32:\n    return value\n}\n\
+         calm {value I32  -> I32:\n    return value\n}\n\
+         load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
          value = load()!\n~[:[value]]\n",
     );
     let mixed = fixture.function_id("mixed");
@@ -475,7 +475,7 @@ fn lane_receipt_reports_prune_only_compaction_without_dirtying_transfer_inputs()
 #[test]
 fn inferred_range_guard_has_no_success_slots() {
     let (hir, _, _, _, _) =
-        install_lanes("walk |step I32|:\n    loop 0 to 4 by step |value|:\n    ;\n;\n");
+        install_lanes("walk {step I32 :\n    loop 0 to 4 by step |value|:\n    ;\n}\n");
     let mut guards = 0;
     for block in &hir.blocks {
         if let HirTerminator::Invoke {
@@ -508,9 +508,9 @@ fn inferred_range_guard_has_no_success_slots() {
 #[test]
 fn inferred_catch_error_adapter_defines_the_explicit_handler_destination() {
     let (hir, _, _, path_fork, string_table) = install_lanes(
-        "double |value I32| -> I32:\n    return value * 2\n;\n\
-         recover |value I32| -> I32:\n\
-             return double(value) + value * 1000000 catch then -1\n;\n",
+        "double {value I32  -> I32:\n    return value * 2\n}\n\
+         recover {value I32  -> I32:\n\
+             return double(value) + value * 1000000 catch then -1\n}\n",
     );
     let double = function_id_by_name(&hir, &path_fork, &string_table, "double");
     let mut routed_calls = 0;
@@ -554,9 +554,9 @@ fn fast_traps_never_join_the_private_failure_lane() {
     // `divide` becomes a lane function through its escaping `failer` call. Its fast integer
     // division traps by definition, so lane installation must leave it a fatal statement instead
     // of retargeting it onto the inferred recoverable edge.
-    let source = "failer |value I32| -> I32:\n    return value * 2\n;\n\
+    let source = "failer {value I32  -> I32:\n    return value * 2\n}\n\
          $fast_math\n\
-         divide |value I32, divisor I32| -> I32:\n    bumped = failer(value)\n    return value // divisor\n;\n";
+         divide {value I32, divisor I32  -> I32:\n    bumped = failer(value)\n    return value // divisor\n}\n";
     let LaneFixture {
         mut hir,
         mut type_environment,
@@ -606,15 +606,15 @@ fn fast_range_guards_and_ordinal_never_join_the_private_failure_lane() {
     // generated zero-step guard and ordinary checked ordinal overflow are fatal deliveries; lane
     // installation must not rewrite them into recoverable `Invoke` edges, or a catch handler
     // would intercept a `$fast_math` trap.
-    let source = "failer |value I32| -> I32:\n    return value * 2\n;\n\
+    let source = "failer {value I32  -> I32:\n    return value * 2\n}\n\
         \
          $fast_math\n\
-         looper |start F32, end F32, step F32, seed I32| -> I32:\n\
+         looper {start F32, end F32, step F32, seed I32  -> I32:\n\
          \x20   bumped = failer(seed)\n\
          \x20   loop start to end by step |i, ordinal|:\n\
          \x20   ;\n\
          \x20   return bumped\n\
-         ;\n";
+         }\n";
     let LaneFixture {
         mut hir,
         mut type_environment,
@@ -681,8 +681,8 @@ fn fast_range_guards_and_ordinal_never_join_the_private_failure_lane() {
 #[test]
 fn installer_moves_dispatch_without_allocating_an_empty_schedule() {
     let mut fixture = LaneFixture::new(
-        "double |value I32| -> I32:\n    return value * 2\n;\n\
-         recover |value I32| -> I32:\n    return double(value) catch then -1\n;\n",
+        "double {value I32  -> I32:\n    return value * 2\n}\n\
+         recover {value I32  -> I32:\n    return double(value) catch then -1\n}\n",
     );
     assert!(fixture.hir.side_table.call_operands().is_empty());
     fixture.install_with_receipt();

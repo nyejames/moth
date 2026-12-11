@@ -1,9 +1,9 @@
 Box = |items [I32]|
-f |b ~Box|:
+f {b ~Box :
     s = Box({1, 2})
     t ~= copy s
     ~b = t
-;
+}
 p ~= Box({0})
 f(~p)
 ~p.items.push(3)

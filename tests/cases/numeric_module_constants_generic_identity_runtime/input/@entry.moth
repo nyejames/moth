@@ -3,12 +3,12 @@
 @definitions direct_box
 @relayed relayed_box, reexported_limit
 
-read_u64 |value U64| -> String:
+read_u64 {value U64  -> String:
     return cast value
-;
-read_box |value Box of U64| -> String:
+}
+read_box {value Box of U64  -> String:
     return read_u64(value.value)
-;
+}
 
 first = direct_box()
 second = relayed_box()

@@ -3,12 +3,12 @@ PRIVATE_VIEW must:
 ;
 
 $export
-outer type T |value T| -> I32:
+outer type T {value T  -> I32:
     holder ~= Holder(Point(1))
     seen = helper(holder)
     ~holder.point.x = 2
     return seen.x
-;
+}
 
 Point = |
     x I32,
@@ -18,12 +18,12 @@ Holder = |
     point Point,
 |
 
-view |this Holder| -> Point:
+view {this Holder  -> Point:
     return this.point
-;
+}
 
 Holder must PRIVATE_VIEW
 
-helper type U is PRIVATE_VIEW |value U| -> Point:
+helper type U is PRIVATE_VIEW {value U  -> Point:
     return value.view()
-;
+}

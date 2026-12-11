@@ -1,15 +1,15 @@
 Leaf = |x I32, y I32|
 Pair = |left Leaf, right Leaf|
-finish |a ~Leaf, n I32|:
+finish {a ~Leaf, n I32 :
     ~a.x = n
-;
-next |b ~Leaf| -> I32:
+}
+next {b ~Leaf  -> I32:
     ~b.y = 9
     return 7
-;
-relay |p ~Pair|:
+}
+relay {p ~Pair :
     finish(~p.left, next(~p.right))
-;
+}
 leaf ~= Leaf(1, 2)
 pair ~= Pair(leaf, leaf)
 relay(~pair)

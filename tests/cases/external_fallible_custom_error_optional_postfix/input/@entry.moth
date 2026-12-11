@@ -1,10 +1,10 @@
 @builder/test/pkg-a PkgError
 @builder/test/pkg-a fallible_custom_error_ok
 
-wrap || -> String, PkgError?!:
+wrap {  -> String, PkgError?!:
     value = fallible_custom_error_ok()!
     return value
-;
+}
 
 value = wrap() catch |err|:
     if err is not none:

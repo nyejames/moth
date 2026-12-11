@@ -1,23 +1,23 @@
 Duo = |first [I32], second [I32]|
 
-make #|| -> Duo:
+make #{  -> Duo:
     items [I32] = {1}
     return Duo(first = items, second = items)
-;
+}
 
-copy_field || -> I32:
+copy_field {  -> I32:
     graph ~= make()
     observed = graph.second
     detached ~= copy graph.first
     ~detached.push(2)
     return detached.length() * 10 + observed.length()
-;
+}
 
-copy_graph || -> I32:
+copy_graph {  -> I32:
     graph = make()
     detached ~= copy graph
     ~detached.first.push(2)
     return detached.second.length() * 10 + graph.second.length()
-;
+}
 
 ~[:[copy_field()]/[copy_graph()]]

@@ -3,12 +3,12 @@
 
 Pair type T = |left T, right T|
 
-read_u64 |value U64| -> String:
+read_u64 {value U64  -> String:
     return cast value
-;
-read_i64 |value I64| -> String:
+}
+read_i64 {value I64  -> String:
     return cast value
-;
+}
 
 pair = Pair(4294967296, 1)
 first = read_u64(pair.left)

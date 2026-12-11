@@ -624,11 +624,11 @@ fn final_validation_consumes_retained_slots_for_defaults_and_access_policy() {
 #[test]
 fn optional_call_context_is_limited_to_bare_none_arguments() {
     let _ = parse_single_file_ast(
-        "consume |first String?, second String?|:\n    io.line(\"ok\")\n;\n\nconsume(\n    none\n    ,\n    none\n)\n",
+        "consume {first String?, second String? :\n    io.line(\"ok\")\n}\n\nconsume(\n    none\n    ,\n    none\n)\n",
     );
 
     let failure = parse_single_file_ast_diagnostic(
-        "consume |message String?|:\n    io.line(\"ok\")\n;\n\nmaybe Bool? = none\nconsume(none is maybe)\n",
+        "consume {message String? :\n    io.line(\"ok\")\n}\n\nmaybe Bool? = none\nconsume(none is maybe)\n",
     );
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let facts = diagnostic
@@ -679,7 +679,7 @@ fn whole_numeric_call_arguments_use_f64_parameter_destinations() {
 fn generic_call_diagnostic_retains_exact_multibyte_callee_span() {
     let function_name = "f".repeat(1024);
     let source = format!(
-        "{function_name} type T || -> [T]:\n    return {{}}\n;\n\nprefix = \"é\"\nvalue = {function_name}()\n"
+        "{function_name} type T {{  -> [T]:\n    return {{}}\n}}\n\nprefix = \"é\"\nvalue = {function_name}()\n"
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let call_start = source
@@ -703,8 +703,8 @@ fn generic_call_diagnostic_retains_exact_multibyte_callee_span() {
 fn rejects_mutable_marker_on_named_argument_target() {
     let failure = parse_single_file_ast_diagnostic(
         r#"
-take |value ~I32|:
-;
+take {value ~I32 :
+}
 
 value ~= 1
 take(~value = value)
@@ -717,7 +717,7 @@ take(~value = value)
 fn grouped_semicolon_keeps_its_expression_diagnostic_before_scope_layout() {
     // Stage 2 leaves the grouped `;` to the expression parser, which can name the token inside
     // the parentheses. The trailing `next` must not become a scope-layout error first.
-    let source = "take |value I32|:\n;\n\nrun ||:\n    take(1; 2)\n; next\n";
+    let source = "take {value I32 :\n}\n\nrun { :\n    take(1; 2)\n} next\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
     let semicolon_start = source.find("1; 2").expect("grouped semicolon") as u32 + 1;
@@ -733,8 +733,8 @@ fn grouped_semicolon_keeps_its_expression_diagnostic_before_scope_layout() {
 #[test]
 fn named_argument_position_rejects_doubled_equals_as_comparison() {
     let source = "\
-take |value I32|:
-;
+take {value I32 :
+}
 take(value == 1)
 ";
     let failure = parse_single_file_ast_diagnostic(source);
@@ -806,9 +806,9 @@ fn rejects_tilde_on_left_side_of_named_arg() {
 #[test]
 fn mutable_marker_on_immutable_argument_uses_authored_marker_span() {
     let source = r#"
-mutate |value ~I32|:
+mutate {value ~I32 :
     ~value = 5
-;
+}
 
 x = 1
 mutate(~x)
@@ -831,7 +831,7 @@ mutate(~x)
 fn mutable_marker_on_fresh_value_uses_authored_marker_span() {
     for argument in ["~12", "~copy source"] {
         let source =
-            format!("mutate |value ~I32|:\n    ~value = 5\n;\nsource ~= 1\nmutate({argument})\n");
+            format!("mutate {{value ~I32 :\n    ~value = 5\n}}\nsource ~= 1\nmutate({argument})\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
             &failure,
@@ -851,9 +851,9 @@ fn mutable_marker_on_fresh_value_uses_authored_marker_span() {
 #[test]
 fn unmarked_immutable_argument_uses_value_expression_span() {
     let source = r#"
-mutate |value ~I32|:
+mutate {value ~I32 :
     ~value = 5
-;
+}
 
 x = 1
 mutate(x)
@@ -885,7 +885,7 @@ fn projected_immutable_argument_keeps_root_and_generic_repair() {
         ),
     ] {
         let source = format!(
-            "Box = |\n    value I32,\n|\n\nmutate |value ~I32|:\n    ~value = 5\n;\n\nbox = Box(1)\nmutate({argument})\n"
+            "Box = |\n    value I32,\n|\n\nmutate {{value ~I32 :\n    ~value = 5\n}}\n\nbox = Box(1)\nmutate({argument})\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         assert_ast_diagnostic(&failure, "MOTH-RULE-0054", Some(reason));
@@ -901,7 +901,7 @@ fn projected_immutable_argument_keeps_root_and_generic_repair() {
 
 #[test]
 fn projected_mutable_receiver_missing_marker_uses_generic_repair() {
-    let source = "Counter = |\n    value I32,\n|\n\nHolder = |\n    counter Counter,\n|\n\nreset |this ~Counter|:\n    ~this.value = 0\n;\n\nholder ~= Holder(Counter(1))\nholder.counter.reset()\n";
+    let source = "Counter = |\n    value I32,\n|\n\nHolder = |\n    counter Counter,\n|\n\nreset {this ~Counter :\n    ~this.value = 0\n}\n\nholder ~= Holder(Counter(1))\nholder.counter.reset()\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,
@@ -920,8 +920,8 @@ fn projected_mutable_receiver_missing_marker_uses_generic_repair() {
 #[test]
 fn mutable_marker_on_shared_parameter_is_rejected_at_authored_marker() {
     let source = r#"
-inspect |value I32|:
-;
+inspect {value I32 :
+}
 
 x ~= 1
 inspect(~x)
@@ -998,9 +998,9 @@ value = Status::Failed("a", "b")
 #[test]
 fn extra_positional_argument_counts_all_remaining_positionals() {
     let source = r#"
-add |left I32, right I32| -> I32:
+add {left I32, right I32  -> I32:
     return left + right
-;
+}
 
 value = add(1, 2, 3, 4)
 "#;
@@ -1032,7 +1032,7 @@ fn extra_positional_argument_count_skips_nested_commas_and_stops_at_named_argume
     ];
     for (call, expected_count) in cases {
         let source = format!(
-            "add |left I32, right I32| -> I32:\n    return left + right\n;\n\nvalue = {call}\n"
+            "add {{left I32, right I32  -> I32:\n    return left + right\n}}\n\nvalue = {call}\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         assert_ast_diagnostic(
@@ -1053,8 +1053,8 @@ fn extra_positional_argument_count_skips_nested_commas_and_stops_at_named_argume
 #[test]
 fn extra_positional_argument_on_zero_parameter_function_uses_singular_wording() {
     let source = r#"
-empty ||:
-;
+empty { :
+}
 
 value = empty(1)
 "#;

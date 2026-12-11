@@ -87,7 +87,7 @@ fn assert_invalid_receiver_call(source: &str, expected_reason_key: &'static str)
 
 #[test]
 fn rejects_brace_type_in_member_after_generic_collection_argument() {
-    let source = "f |boxed Box of [I32], tail {I32}|:\n;\n";
+    let source = "f {boxed Box of [I32], tail {I32} :\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -95,7 +95,7 @@ fn rejects_brace_type_in_member_after_generic_collection_argument() {
         Some("invalid_type_annotation.expected_type_annotation"),
     );
     let mut spans = ExtendedSpanBuilder::new();
-    let brace = LocalSpan::exact(source.find('{').unwrap() as u32, 1, &mut spans)
+    let brace = LocalSpan::exact(source.rfind("{I32}").unwrap() as u32, 1, &mut spans)
         .expect("opening brace span fits");
     assert_eq!(
         ast_error_primary_span(diagnostic),
@@ -110,14 +110,15 @@ fn rejects_brace_type_in_member_after_generic_collection_argument() {
 #[test]
 fn never_return_contract_rejects_combined_return_syntax() {
     for source in [
-        "f || -> !, I32:\n;\n",
-        "f || -> ! !:\n;\n",
-        "f || -> !!:\n;\n",
-        "f || -> !?:\n;\n",
-        "f || -> ! Error!:\n;\n",
-        "f || -> ! I32:\n;\n",
-        "f || -> String, !:\n;\n",
-        "f || -> Error!, !:\n;\n",
+        "f {  -> !, I32:\n}\n",
+        "f { -> !,:}\n",
+        "f {  -> ! !:\n}\n",
+        "f {  -> !!:\n}\n",
+        "f {  -> !?:\n}\n",
+        "f {  -> ! Error!:\n}\n",
+        "f {  -> ! I32:\n}\n",
+        "f {  -> String, !:\n}\n",
+        "f {  -> Error!, !:\n}\n",
     ] {
         assert_function_diagnostic(
             source,
@@ -130,7 +131,7 @@ fn never_return_contract_rejects_combined_return_syntax() {
 #[test]
 fn never_return_contract_requires_a_function_body_colon() {
     assert_function_diagnostic(
-        "f || -> !\n;\n",
+        "f {  -> !\n}\n",
         "MOTH-RULE-0062",
         Some("invalid_function_signature.missing_colon_after_returns"),
     );
@@ -139,7 +140,7 @@ fn never_return_contract_requires_a_function_body_colon() {
 #[test]
 fn bare_never_is_rejected_in_parameter_position() {
     assert_function_diagnostic(
-        "f |value !| -> I32:\n    return 1\n;\n",
+        "f {value !  -> I32:\n    return 1\n}\n",
         "MOTH-SYNTAX-0014",
         Some("invalid_type_annotation.expected_type_annotation"),
     );
@@ -166,13 +167,13 @@ fn bare_never_is_rejected_in_alias_position() {
 #[test]
 fn bare_never_is_rejected_in_collection_type_position() {
     assert_function_diagnostic(
-        "f || -> [!]:\n;\n",
+        "f {  -> [!]:\n}\n",
         "MOTH-SYNTAX-0014",
         Some("invalid_type_annotation.expected_type_annotation"),
     );
 
     assert_function_diagnostic(
-        "f || -> [String = !]:\n;\n",
+        "f {  -> [String = !]:\n}\n",
         "MOTH-SYNTAX-0014",
         Some("invalid_type_annotation.expected_type_annotation"),
     );
@@ -181,7 +182,7 @@ fn bare_never_is_rejected_in_collection_type_position() {
 #[test]
 fn none_return_annotation_keeps_its_invalid_type_rule() {
     assert_function_diagnostic(
-        "f || -> None:\n;\n",
+        "f {  -> None:\n}\n",
         "MOTH-SYNTAX-0014",
         Some("invalid_type_annotation.none_not_allowed"),
     );
@@ -190,14 +191,14 @@ fn none_return_annotation_keeps_its_invalid_type_rule() {
 #[test]
 fn generic_declarations_in_executable_bodies_require_module_top_level() {
     for declaration in [
-        "nested type A |value A|:\n        return\n    ;",
+        "nested type A {value A :\n        return\n    }",
         "Nested type A = |value A|",
         // The nested declaration's closer stands alone, so the outer function's Stage 2 layout
         // check does not preempt the AST placement error this fixture protects.
         "Nested type A :: Item |value A|\n    ;",
         "Nested type A as A",
     ] {
-        let source = format!("outer ||:\n    {declaration}\n;\n");
+        let source = format!("outer {{ :\n    {declaration}\n}}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         assert_ast_diagnostic(
             &failure,
@@ -213,7 +214,7 @@ fn generic_declarations_in_executable_bodies_require_module_top_level() {
 ///      from the cursor would render RULE-0043 with no path or position.
 #[test]
 fn missing_initializer_at_the_end_of_a_function_view_keeps_the_equals_span() {
-    let source = "f ||:\n    x = 1\n    y =;\nio.line(\"a\")\n";
+    let source = "f { :\n    x = 1\n    y =}\nio.line(\"a\")\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -235,7 +236,7 @@ fn function_default_path_token_reports_structured_diagnostic_not_panic() {
     // default buffer; the header must own its path row so AST parsing reports the
     // missing target as a structured diagnostic instead of indexing a missing row.
     assert_function_diagnostic(
-        "label |prefix String = [: [@docs/intro.md] ]| -> String:\n    return prefix\n;\n",
+        "label {prefix String = [: [@docs/intro.md] ]  -> String:\n    return prefix\n}\n",
         "MOTH-RULE-0063",
         Some("invalid_compile_time_path.missing_target"),
     );
@@ -245,21 +246,21 @@ fn function_default_path_token_reports_structured_diagnostic_not_panic() {
 fn parameters_cannot_shadow_bound_external_symbols_or_namespaces() {
     // Explicit dependency aliases keep an authored span; prelude symbols do not.
     for (source, name, previous_label) in [
-        ("read |io I32|:\n;\n", "io", false),
-        ("read |io ~I32|:\n;\n", "io", false),
-        ("read type T |io T|:\n;\n", "io", false),
+        ("read {io I32 :\n}\n", "io", false),
+        ("read {io ~I32 :\n}\n", "io", false),
+        ("read type T {io T :\n}\n", "io", false),
         (
-            "Point = |value I32|\nread |this Point, io I32|:\n;\n",
+            "Point = |value I32|\nread {this Point, io I32 :\n}\n",
             "io",
             false,
         ),
         (
-            "@core/io line as host_line\nread |host_line I32|:\n;\n",
+            "@core/io line as host_line\nread {host_line I32 :\n}\n",
             "host_line",
             true,
         ),
         (
-            "@core/io as output\nread |output I32|:\n;\n",
+            "@core/io as output\nread {output I32 :\n}\n",
             "output",
             false,
         ),
@@ -286,11 +287,11 @@ fn parameters_cannot_shadow_bound_external_symbols_or_namespaces() {
 #[test]
 fn parameters_cannot_shadow_visible_source_declarations() {
     for (source, name) in [
-        ("read |read I32|:\n;\n", "read"),
-        ("top_value #= 1\nread |top_value I32|:\n;\n", "top_value"),
-        ("available ||:\n;\nread |available I32|:\n;\n", "available"),
+        ("read {read I32 :\n}\n", "read"),
+        ("top_value #= 1\nread {top_value I32 :\n}\n", "top_value"),
+        ("available { :\n}\nread {available I32 :\n}\n", "available"),
         (
-            "top_value #= 1\nPoint = |value I32|\nread |this Point, top_value I32|:\n;\n",
+            "top_value #= 1\nPoint = |value I32|\nread {this Point, top_value I32 :\n}\n",
             "top_value",
         ),
     ] {
@@ -324,11 +325,11 @@ fn parameters_cannot_shadow_visible_source_declarations() {
 #[test]
 fn ordinary_mutable_parameters_keep_single_and_multi_bind_updates() {
     let (ast, paths, strings) = parse_single_file_ast(
-        "pair || -> I32, I32:\n    return 1, 2\n;\n\
-         rebind |first ~I32, second ~I32| -> I32, I32:\n\
+        "pair {  -> I32, I32:\n    return 1, 2\n}\n\
+         rebind {first ~I32, second ~I32  -> I32, I32:\n\
              ~first = 3\n\
              ~first, ~second = pair()\n\
-             return first, second\n;\n",
+             return first, second\n}\n",
     );
     let body = function_body_by_name(&ast, &paths, &strings, "rebind");
     assert!(matches!(body[0].kind, NodeKind::Assignment { .. }));
@@ -355,10 +356,10 @@ fn ordinary_mutable_parameters_keep_single_and_multi_bind_updates() {
 #[test]
 fn multi_bind_prefix_selects_update_independently_of_declaration() {
     let (ast, paths, strings) = parse_single_file_ast(
-        "pair || -> I32, I32:\n    return 1, 2\n;\n\
-         rebind |first ~I32| -> I32, I32:\n\
+        "pair {  -> I32, I32:\n    return 1, 2\n}\n\
+         rebind {first ~I32  -> I32, I32:\n\
              ~first I32, second ~I32 = pair()\n\
-             return first, second\n;\n",
+             return first, second\n}\n",
     );
     let body = function_body_by_name(&ast, &paths, &strings, "rebind");
     let NodeKind::MultiBind { targets, .. } = &body[0].kind else {
@@ -392,7 +393,7 @@ fn multi_bind_prefix_diagnostics_identify_the_authored_name() {
         ),
     ] {
         let source = format!(
-            "pair || -> I32, I32:\n    return 1, 2\n;\nrebind |{parameter}|:\n    {targets} = pair()\n;\n"
+            "pair {{  -> I32, I32:\n    return 1, 2\n}}\nrebind {{{parameter} :\n    {targets} = pair()\n}}\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0045", Some(reason));
@@ -412,12 +413,12 @@ fn multi_bind_prefix_diagnostics_identify_the_authored_name() {
 #[test]
 fn multi_bind_immutable_update_precedes_producer_errors_and_labels_declaration() {
     for (declaration, prefix) in [
-        ("rebind |first I32|:\n", "~"),
-        ("rebind |first I32|:\n", ""),
-        ("rebind ||:\n    first = 0\n", ""),
-        ("rebind ||:\n    first = 0\n", "~"),
+        ("rebind {first I32 :\n", "~"),
+        ("rebind {first I32 :\n", ""),
+        ("rebind { :\n    first = 0\n", ""),
+        ("rebind { :\n    first = 0\n", "~"),
     ] {
-        let source = format!("{declaration}    {prefix}first, second = missing()\n;\n");
+        let source = format!("{declaration}    {prefix}first, second = missing()\n}}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
             &failure,
@@ -467,7 +468,7 @@ fn multi_bind_pending_mutability_and_malformed_declaration_precedence() {
         ),
     ] {
         let source =
-            format!("rebind ||:\n    {declaration}\n    {target}, second = missing()\n;\n");
+            format!("rebind {{ :\n    {declaration}\n    {target}, second = missing()\n}}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         assert_ast_diagnostic(&failure, "MOTH-RULE-0045", Some(reason));
     }
@@ -476,7 +477,7 @@ fn multi_bind_pending_mutability_and_malformed_declaration_precedence() {
 #[test]
 fn parses_function_parameters_and_return_types() {
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("add |left I32, right I32| -> I32:\n    return left + right\n;\n");
+        parse_single_file_ast("add {left I32, right I32  -> I32:\n    return left + right\n}\n");
 
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "add");
 
@@ -507,7 +508,7 @@ fn parses_function_parameters_and_return_types() {
 #[test]
 fn parses_final_error_return_slot_in_function_signature() {
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("compute |x I32| -> I32, Error!:\n    return x\n;\n");
+        parse_single_file_ast("compute {x I32  -> I32, Error!:\n    return x\n}\n");
 
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "compute");
 
@@ -537,7 +538,7 @@ fn parses_final_error_return_slot_in_function_signature() {
 #[test]
 fn parses_optional_final_error_return_slot() {
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("compute |x I32| -> I32, String?!:\n    return x\n;\n");
+        parse_single_file_ast("compute {x I32  -> I32, String?!:\n    return x\n}\n");
 
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "compute");
 
@@ -560,7 +561,7 @@ fn parses_optional_final_error_return_slot() {
 #[test]
 fn rejects_non_final_error_return_slot() {
     assert_function_diagnostic(
-        "compute |x I32| -> Error!, I32:\n    return 42\n;\n",
+        "compute {x I32  -> Error!, I32:\n    return 42\n}\n",
         "MOTH-RULE-0062",
         Some("invalid_function_signature.error_slot_not_last"),
     );
@@ -569,7 +570,7 @@ fn rejects_non_final_error_return_slot() {
 #[test]
 fn rejects_multiple_error_return_slots() {
     assert_function_diagnostic(
-        "compute |x I32| -> I32, String!, Error!:\n    return 42\n;\n",
+        "compute {x I32  -> I32, String!, Error!:\n    return 42\n}\n",
         "MOTH-RULE-0062",
         Some("invalid_function_signature.multiple_error_return_slots"),
     );
@@ -578,7 +579,7 @@ fn rejects_multiple_error_return_slots() {
 #[test]
 fn parses_generic_function_declaration_without_emitting_executable_function() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "identity type T |value T| -> T:\n    return value\n;\n\nio.line([: [\"ready\"]])\n",
+        "identity type T {value T  -> T:\n    return value\n}\n\nio.line([: [\"ready\"]])\n",
     );
 
     let generic_function_emitted = ast.nodes.iter().any(|node| match &node.kind {
@@ -599,7 +600,7 @@ fn parses_generic_function_declaration_without_emitting_executable_function() {
 
 #[test]
 fn same_file_generic_calls_emit_requests_without_eager_function_bodies() {
-    let source = "identity type T |value T| -> T:\n    return value\n;\n\nvalue = identity(1)\n";
+    let source = "identity type T {value T  -> T:\n    return value\n}\n\nvalue = identity(1)\n";
     let (build_result, path_fork, string_table) = parse_single_file_ast_build_result(source)
         .expect("source should parse into a request-only AST");
     let ast = build_result.ast;
@@ -686,15 +687,15 @@ DISPLAY_TEXT must:\n\
 Plain = |\n\
     text String,\n\
 |\n\
-display |this Plain| -> String:\n\
+display {this Plain  -> String:\n\
     return this.text\n\
-;\n\
+}\n\
 Box type A = |\n\
     value A,\n\
 |\n\
-show type A is DISPLAY_TEXT |this Box of A| -> String:\n\
+show type A is DISPLAY_TEXT {this Box of A  -> String:\n\
     return this.value.display()\n\
-;\n\
+}\n\
 box = Box(Plain(\"no evidence\"))\n\
 value = box.show()\n";
 
@@ -720,12 +721,12 @@ value = box.show()\n";
 
 #[test]
 fn nonconstant_function_reference_in_parameter_default_keeps_member_label() {
-    let source = "runtime || -> Bool:\n\
+    let source = "runtime {  -> Bool:\n\
     return true\n\
-;\n\
-consume |enabled Bool = runtime()|:\n\
+}\n\
+consume {enabled Bool = runtime() :\n\
     return false\n\
-;\n";
+}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -754,7 +755,7 @@ consume |enabled Bool = runtime()|:\n\
 #[test]
 fn fallible_generic_calls_remain_request_only() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "raise type E |err E| -> E!:\n    return! err\n;\n\nrecover || -> String:\n    raise(Error(\"boom\")) catch |err|:\n        return err.message\n    ;\n    return \"unreachable\"\n;\n\nvalue = recover()\n",
+        "raise type E {err E  -> E!:\n    return! err\n}\n\nrecover {  -> String:\n    raise(Error(\"boom\")) catch |err|:\n        return err.message\n    ;\n    return \"unreachable\"\n}\n\nvalue = recover()\n",
     )
     .expect("fallible generic call should emit a deferred request");
 
@@ -772,7 +773,7 @@ fn fallible_generic_calls_remain_request_only() {
 #[test]
 fn static_true_assertion_retains_validation_only_generic_message_request() {
     let (build_result, _, _) = parse_single_file_ast_build_result(
-        "identity type T |value T| -> T:\n    return value\n;\n\nassert(true, identity(\"inactive\"))\n",
+        "identity type T {value T  -> T:\n    return value\n}\n\nassert(true, identity(\"inactive\"))\n",
     )
     .expect("inactive generic assertion message should still be frontend-valid");
 
@@ -810,12 +811,12 @@ fn static_true_assertion_completes_pending_validation_ticket_without_dropping_si
     for condition in ["true", "1 + 2 is 3"] {
         let source = format!(
             "\
-describe type T |value T| -> String:
+describe type T {{value T  -> String:
     return \"inactive\"
-;
-identity type T |value T| -> T:
+}}
+identity type T {{value T  -> T:
     return value
-;
+}}
 
 value = 1
 assert({condition}, describe(value))
@@ -857,12 +858,12 @@ active = identity(value)
 #[test]
 fn numeric_true_condition_reclassifies_original_concrete_message_request_only() {
     let source = "\
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
-check ||:
+}
+check { :
     assert(1 + 2 is 3, identity(\"message\"))
-;
+}
 
 active = identity(4)
 ";
@@ -891,9 +892,9 @@ active = identity(4)
 #[test]
 fn executable_generic_request_takes_precedence_over_pending_assertion_validation() {
     let source = "\
-describe type T |value T| -> String:
+describe type T {value T  -> String:
     return \"message\"
-;
+}
 
 value = 1
 assert(true, describe(value))
@@ -914,9 +915,9 @@ active = describe(value)
 #[test]
 fn inactive_static_if_drops_known_true_assertion_validation_requests() {
     let source = "\
-describe type T |value T| -> String:
+describe type T {value T  -> String:
     return \"inactive\"
-;
+}
 
 value = 1
 if false:
@@ -938,12 +939,12 @@ if false:
 #[test]
 fn abstract_generic_body_does_not_publish_assertion_validation_requests() {
     let source = "\
-describe type T |value T| -> String:
+describe type T {value T  -> String:
     return \"inactive\"
-;
-unused type T |value T|:
+}
+unused type T {value T :
     assert(true, describe(value))
-;
+}
 ";
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(source)
         .expect("abstract generic bodies should validate without activating requests");
@@ -960,14 +961,14 @@ unused type T |value T|:
 #[test]
 fn static_true_assertion_still_reports_invalid_generic_message() {
     assert_type_mismatch_context(
-        "identity type T |value T| -> T:\n    return value\n;\n\nassert(true, identity(1))\n",
+        "identity type T {value T  -> T:\n    return value\n}\n\nassert(true, identity(1))\n",
         TypeMismatchContext::AssertionArgument,
     );
 }
 #[test]
 fn static_false_assertion_retains_active_generic_message_requests() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "identity type T |value T| -> T:\n    return value\n;\n\nassert(false, identity(\"active\"))\n",
+        "identity type T {value T  -> T:\n    return value\n}\n\nassert(false, identity(\"active\"))\n",
     )
     .expect("active generic assertion message should be frontend-valid");
 
@@ -981,7 +982,7 @@ fn static_false_assertion_retains_active_generic_message_requests() {
 #[test]
 fn dynamic_assertion_retains_generic_message_requests() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "condition || -> Bool:\n    return true\n;\n\nidentity type T |value T| -> T:\n    return value\n;\n\nassert(condition(), identity(\"dynamic\"))\n",
+        "condition {  -> Bool:\n    return true\n}\n\nidentity type T {value T  -> T:\n    return value\n}\n\nassert(condition(), identity(\"dynamic\"))\n",
     )
     .expect("dynamic assertion message should remain frontend-valid");
 
@@ -995,7 +996,7 @@ fn dynamic_assertion_retains_generic_message_requests() {
 #[test]
 fn static_if_discards_inactive_generic_requests() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "enabled #= true\nidentity type T |value T| -> T:\n    return value\n;\n\nactive ~= 0\ninactive ~= \"\"\nif enabled:\n    ~active = 1\nelse\n    ~inactive = identity(\"inactive\")\n;\n",
+        "enabled #= true\nidentity type T {value T  -> T:\n    return value\n}\n\nactive ~= 0\ninactive ~= \"\"\nif enabled:\n    ~active = 1\nelse\n    ~inactive = identity(\"inactive\")\n;\n",
     )
     .expect("both static-if branches should remain frontend-valid");
 
@@ -1008,7 +1009,7 @@ fn static_if_discards_inactive_generic_requests() {
 #[test]
 fn static_if_keeps_active_duplicate_after_inactive_first_request() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "enabled #= false\nidentity type T |value T| -> T:\n    return value\n;\n\nvalue ~= 0\nif enabled:\n    ~value = identity(1)\nelse\n    ~value = identity(2)\n;\n",
+        "enabled #= false\nidentity type T {value T  -> T:\n    return value\n}\n\nvalue ~= 0\nif enabled:\n    ~value = identity(1)\nelse\n    ~value = identity(2)\n;\n",
     )
     .expect("both duplicate generic calls should remain frontend-valid");
 
@@ -1022,7 +1023,7 @@ fn static_if_keeps_active_duplicate_after_inactive_first_request() {
 #[test]
 fn generic_template_terminality_uses_static_module_constant_selection() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "enabled #= true\nchoose type T |value T| -> T:\n    if enabled:\n        return value\n    ;\n;\n\nselected = choose(7)\n",
+        "enabled #= true\nchoose type T {value T  -> T:\n    if enabled:\n        return value\n    ;\n}\n\nselected = choose(7)\n",
     )
     .expect("generic template terminality should consume its specialised validated body");
 
@@ -1036,7 +1037,7 @@ fn generic_template_terminality_uses_static_module_constant_selection() {
 #[test]
 fn start_function_distinguishes_user_and_host_calls() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "identity |value I32| -> I32:\n    return value\n;\n\nresult = identity(1)\nio.line([: [result]])\n",
+        "identity {value I32  -> I32:\n    return value\n}\n\nresult = identity(1)\nio.line([: [result]])\n",
     );
 
     let body = start_function_body(&ast);
@@ -1077,7 +1078,7 @@ fn start_function_distinguishes_user_and_host_calls() {
 #[test]
 fn rejects_immutable_collection_place_argument_to_mutable_parameter() {
     assert_function_diagnostic(
-        "touch |items ~[I32]| -> I32:\n    return items.length()\n;\n\nvalues = {1, 2, 3}\ncount = touch(values)\n",
+        "touch {items ~[I32]  -> I32:\n    return items.length()\n}\n\nvalues = {1, 2, 3}\ncount = touch(values)\n",
         "MOTH-RULE-0054",
         Some("invalid_call_shape.immutable_place_mutable_access_required"),
     );
@@ -1086,7 +1087,7 @@ fn rejects_immutable_collection_place_argument_to_mutable_parameter() {
 #[test]
 fn rejects_collection_element_type_mismatch_with_mutability_relaxation() {
     assert_type_mismatch_context(
-        "sum |items [I32]| -> I32:\n    return items.length()\n;\n\nvalues ~= {true, false}\ncount = sum(values)\n",
+        "sum {items [I32]  -> I32:\n    return items.length()\n}\n\nvalues ~= {true, false}\ncount = sum(values)\n",
         TypeMismatchContext::FunctionArgument,
     );
 }
@@ -1105,7 +1106,7 @@ fn rejects_struct_constructor_argument_type_with_field_wording() {
 #[test]
 fn resolves_named_struct_type_in_function_parameters() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "Point = |\n    x I32,\n|\n\nshow |value Point|:\n    io.line([: [value.x]])\n;\n",
+        "Point = |\n    x I32,\n|\n\nshow {value Point :\n    io.line([: [value.x]])\n}\n",
     );
 
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "show");
@@ -1118,7 +1119,7 @@ fn resolves_named_struct_type_in_function_parameters() {
 #[test]
 fn resolves_named_struct_type_in_function_returns() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "Point = |\n    x I32,\n|\n\nclone |value Point| -> Point:\n    return value\n;\n",
+        "Point = |\n    x I32,\n|\n\nclone {value Point  -> Point:\n    return value\n}\n",
     );
 
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "clone");
@@ -1136,7 +1137,7 @@ fn resolves_named_struct_type_in_function_returns() {
 #[test]
 fn rejects_unknown_named_type_in_function_signatures() {
     assert_function_diagnostic(
-        "use_missing |value Missing|:\n    return value\n;\n",
+        "use_missing {value Missing :\n    return value\n}\n",
         "MOTH-RULE-0035",
         None,
     );
@@ -1145,7 +1146,7 @@ fn rejects_unknown_named_type_in_function_signatures() {
 #[test]
 fn rejects_unknown_named_return_type_in_function_signatures() {
     assert_function_diagnostic(
-        "clone |value I32| -> Missing:\n    return value\n;\n",
+        "clone {value I32  -> Missing:\n    return value\n}\n",
         "MOTH-RULE-0035",
         None,
     );
@@ -1158,7 +1159,7 @@ fn rejects_unknown_named_return_type_in_function_signatures() {
 #[test]
 fn rejects_receiver_parameter_when_not_first() {
     assert_function_diagnostic(
-        "Point = |\n    x I32,\n|\n\nreset |value I32, this Point|:\n    return value\n;\n",
+        "Point = |\n    x I32,\n|\n\nreset {value I32, this Point :\n    return value\n}\n",
         "MOTH-RULE-0040",
         Some("invalid_this_usage.not_first_parameter"),
     );
@@ -1167,7 +1168,7 @@ fn rejects_receiver_parameter_when_not_first() {
 #[test]
 fn rejects_builtin_scalar_receiver_parameter() {
     assert_function_diagnostic(
-        "reset |this I32| -> I32:\n    return this\n;\n",
+        "reset {this I32  -> I32:\n    return this\n}\n",
         "MOTH-RULE-0041",
         Some("invalid_receiver_declaration.builtin_scalar_type"),
     );
@@ -1176,7 +1177,7 @@ fn rejects_builtin_scalar_receiver_parameter() {
 #[test]
 fn rejects_multiple_this_parameters_in_one_signature() {
     assert_function_diagnostic(
-        "Point = |\n    x I32 = 0,\n|\n\nlength |this Point, this Point| -> I32:\n    return this.x\n;\n",
+        "Point = |\n    x I32 = 0,\n|\n\nlength {this Point, this Point  -> I32:\n    return this.x\n}\n",
         "MOTH-RULE-0040",
         Some("invalid_this_usage.duplicate_this"),
     );
@@ -1189,7 +1190,7 @@ fn rejects_multiple_this_parameters_in_one_signature() {
 #[test]
 fn rejects_field_method_name_collisions() {
     assert_function_diagnostic(
-        "Point = |\n    reset I32 = 0,\n|\n\nreset |this Point| -> I32:\n    return this.reset\n;\n",
+        "Point = |\n    reset I32 = 0,\n|\n\nreset {this Point  -> I32:\n    return this.reset\n}\n",
         "MOTH-RULE-0041",
         Some("invalid_receiver_declaration.field_name_conflict"),
     );
@@ -1197,7 +1198,7 @@ fn rejects_field_method_name_collisions() {
 #[test]
 fn rejects_free_function_call_syntax_for_receiver_methods() {
     assert_invalid_receiver_call(
-        "Point = |\n    x I32 = 0,\n|\n\nreset |this Point|:\n    return\n;\n\npoint ~= Point()\nreset(point)\n",
+        "Point = |\n    x I32 = 0,\n|\n\nreset {this Point :\n    return\n}\n\npoint ~= Point()\nreset(point)\n",
         "invalid_receiver_call.called_as_free_function",
     );
 }
@@ -1205,7 +1206,7 @@ fn rejects_free_function_call_syntax_for_receiver_methods() {
 #[test]
 fn rejects_const_record_method_calls() {
     assert_invalid_receiver_call(
-        "Point = |\n    x I32 = 0,\n|\n\nlength |this Point| -> I32:\n    return this.x\n;\n\norigin #= Point()\norigin.length()\n",
+        "Point = |\n    x I32 = 0,\n|\n\nlength {this Point  -> I32:\n    return this.x\n}\n\norigin #= Point()\norigin.length()\n",
         "invalid_receiver_call.const_record_no_runtime_calls",
     );
 }
@@ -1213,7 +1214,7 @@ fn rejects_const_record_method_calls() {
 #[test]
 fn parses_mutable_receiver_methods_with_explicit_receiver_tilde() {
     let (ast, _, _) = parse_single_file_ast(
-        "Point = |\n    x I32 = 0,\n|\n\nreset |this ~Point|:\n    ~this.x = 0\n;\n\npoint ~= Point()\n~point.reset()\n",
+        "Point = |\n    x I32 = 0,\n|\n\nreset {this ~Point :\n    ~this.x = 0\n}\n\npoint ~= Point()\n~point.reset()\n",
     );
 
     let body = start_function_body(&ast);
@@ -1234,7 +1235,7 @@ fn parses_mutable_receiver_methods_with_explicit_receiver_tilde() {
 
 #[test]
 fn mutable_receiver_can_write_fields_but_cannot_replace_this() {
-    let source = "Point = |\n    x I32 = 0,\n|\nreset |this ~Point|:\n    ~this = Point()\n;\n";
+    let source = "Point = |\n    x I32 = 0,\n|\nreset {this ~Point :\n    ~this = Point()\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -1252,7 +1253,7 @@ fn mutable_receiver_can_write_fields_but_cannot_replace_this() {
 #[test]
 fn prefixed_write_keeps_value_if_receiving_context() {
     let (ast, paths, strings) = parse_single_file_ast(
-        "choose |flag Bool| -> I32:\n    value ~I32 = 0\n    ~value = if flag then 1 else 2\n    return value\n;\n",
+        "choose {flag Bool  -> I32:\n    value ~I32 = 0\n    ~value = if flag then 1 else 2\n    return value\n}\n",
     );
     let body = function_body_by_name(&ast, &paths, &strings, "choose");
     assert!(matches!(&body[1].kind, NodeKind::Assignment { .. }));
@@ -1261,7 +1262,7 @@ fn prefixed_write_keeps_value_if_receiving_context() {
 #[test]
 fn prefixed_write_preserves_catch_target_unavailability() {
     assert_function_diagnostic(
-        "can_error || -> I32, Error!:\n    return 1\n;\nrecover || -> I32:\n    value ~= 0\n    ~value = can_error() catch:\n        ~value = 2\n        then 0\n    ;\n    return value\n;\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\nrecover {  -> I32:\n    value ~= 0\n    ~value = can_error() catch:\n        ~value = 2\n        then 0\n    ;\n    return value\n}\n",
         "MOTH-RULE-0044",
         Some("invalid_assignment_target.unavailable_in_catch_recovery"),
     );
@@ -1270,14 +1271,14 @@ fn prefixed_write_preserves_catch_target_unavailability() {
 #[test]
 fn parses_result_propagation_for_receiver_method_call() {
     parse_single_file_ast(
-        "Point = |\n    x I32 = 1,\n|\n\nread |this Point| -> I32, Error!:\n    return this.x\n;\n\nforward |point Point| -> I32, Error!:\n    return point.read()!\n;\n",
+        "Point = |\n    x I32 = 1,\n|\n\nread {this Point  -> I32, Error!:\n    return this.x\n}\n\nforward {point Point  -> I32, Error!:\n    return point.read()!\n}\n",
     );
 }
 
 #[test]
 fn rejects_mutable_receiver_methods_on_immutable_bindings_without_marker() {
     assert_invalid_receiver_call(
-        "Point = |\n    x I32 = 0,\n|\n\nreset |this ~Point|:\n    ~this.x = 0\n;\n\npoint = Point()\npoint.reset()\n",
+        "Point = |\n    x I32 = 0,\n|\n\nreset {this ~Point :\n    ~this.x = 0\n}\n\npoint = Point()\npoint.reset()\n",
         "invalid_receiver_call.immutable_receiver_mutable_method",
     );
 }
@@ -1285,7 +1286,7 @@ fn rejects_mutable_receiver_methods_on_immutable_bindings_without_marker() {
 #[test]
 fn rejects_explicit_receiver_tilde_for_shared_receiver_methods() {
     assert_invalid_receiver_call(
-        "Point = |\n    x I32 = 0,\n|\n\nlength |this Point| -> I32:\n    return this.x\n;\n\npoint ~= Point()\nvalue = ~point.length()\n",
+        "Point = |\n    x I32 = 0,\n|\n\nlength {this Point  -> I32:\n    return this.x\n}\n\npoint ~= Point()\nvalue = ~point.length()\n",
         "invalid_receiver_call.unneeded_mutable_access_marker",
     );
 }
@@ -1297,7 +1298,7 @@ fn rejects_explicit_receiver_tilde_for_shared_receiver_methods() {
 #[test]
 fn parses_result_propagation_call_in_expression_position() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "can_error |value String| -> String, Error!:\n    return value\n;\n\nforward |value String| -> String, Error!:\n    return can_error(value)!\n;\n",
+        "can_error {value String  -> String, Error!:\n    return value\n}\n\nforward {value String  -> String, Error!:\n    return can_error(value)!\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "forward");
@@ -1318,7 +1319,7 @@ fn parses_result_propagation_call_in_expression_position() {
 #[test]
 fn rejects_result_propagation_when_error_slot_types_do_not_match() {
     assert_type_mismatch_context(
-        "ErrA = |\n    message String,\n|\n\nErrB = |\n    message String,\n|\n\ninner || -> I32, ErrA!:\n    return! ErrA(\"failed\")\n;\n\nouter || -> I32, ErrB!:\n    value = inner()!\n    return value\n;\n",
+        "ErrA = |\n    message String,\n|\n\nErrB = |\n    message String,\n|\n\ninner {  -> I32, ErrA!:\n    return! ErrA(\"failed\")\n}\n\nouter {  -> I32, ErrB!:\n    value = inner()!\n    return value\n}\n",
         TypeMismatchContext::ErrorReturn,
     );
 }
@@ -1326,7 +1327,7 @@ fn rejects_result_propagation_when_error_slot_types_do_not_match() {
 #[test]
 fn rejects_return_value_type_mismatch() {
     assert_type_mismatch_context(
-        "render || -> String:\n    return 1\n;\n\nrender()\n",
+        "render {  -> String:\n    return 1\n}\n\nrender()\n",
         TypeMismatchContext::ReturnValue,
     );
 }
@@ -1334,14 +1335,14 @@ fn rejects_return_value_type_mismatch() {
 #[test]
 fn regular_division_return_type_mismatch_is_reported() {
     assert_type_mismatch_context(
-        "render || -> I32:\n    return 5 / 2\n;\n\nrender()\n",
+        "render {  -> I32:\n    return 5 / 2\n}\n\nrender()\n",
         TypeMismatchContext::ReturnValue,
     );
 }
 #[test]
 fn parses_result_fallback_call_in_expression_position() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "can_error |value String| -> String, Error!:\n    return value\n;\n\nrecover |value String| -> String:\n    return can_error(value) catch:\n        then \"fallback\"\n    ;\n;\n",
+        "can_error {value String  -> String, Error!:\n    return value\n}\n\nrecover {value String  -> String:\n    return can_error(value) catch:\n        then \"fallback\"\n    ;\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
@@ -1384,10 +1385,10 @@ fn parses_result_fallback_call_in_expression_position() {
 fn parses_inline_choice_predicate_receiver_as_value_match() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "Status :: Ready, Waiting;\n\
-     score_for |status Status| -> I32:\n\
+     score_for {status Status  -> I32:\n\
          score = if status is Ready then 1 else 0\n\
          return score\n\
-     ;\n",
+     }\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "score_for");
@@ -1424,10 +1425,10 @@ fn parses_inline_choice_predicate_receiver_as_value_match() {
 #[test]
 fn parses_inline_option_present_capture_receiver_as_value_match() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "display |maybe_name String?| -> String:\n\
+        "display {maybe_name String?  -> String:\n\
          name = if maybe_name is |name| then name else \"guest\"\n\
          return name\n\
-     ;\n",
+     }\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "display");
@@ -1463,10 +1464,10 @@ fn parses_inline_option_present_capture_receiver_as_value_match() {
 #[test]
 fn rejects_empty_inline_option_present_capture() {
     assert_function_diagnostic(
-        "display |maybe_name String?| -> String:\n\
+        "display {maybe_name String?  -> String:\n\
          name = if maybe_name is || then name else \"guest\"\n\
          return name\n\
-     ;\n",
+     }\n",
         "MOTH-RULE-0049",
         Some("invalid_match_pattern.empty_optional_present_capture"),
     );
@@ -1475,10 +1476,10 @@ fn rejects_empty_inline_option_present_capture() {
 #[test]
 fn rejects_literal_inline_option_present_capture_binding() {
     assert_function_diagnostic(
-        "display |maybe_name String?| -> String:\n\
+        "display {maybe_name String?  -> String:\n\
          name = if maybe_name is |\"text\"| then name else \"guest\"\n\
          return name\n\
-     ;\n",
+     }\n",
         "MOTH-RULE-0049",
         Some("invalid_match_pattern.expected_binding_in_optional_present_capture"),
     );
@@ -1486,10 +1487,10 @@ fn rejects_literal_inline_option_present_capture_binding() {
 #[test]
 fn newline_between_is_and_option_capture_is_not_committed_at_inline_receiver() {
     let failure = parse_single_file_ast_diagnostic(
-        "display |maybe_name String?| -> String:\n\
+        "display {maybe_name String?  -> String:\n\
              name = if maybe_name is\n|name| then name else \"guest\"\n\
              return name\n\
-         ;\n",
+         }\n",
     );
     let diagnostic = first_ast_error_view(&failure);
     assert_ne!(
@@ -1502,14 +1503,14 @@ fn newline_between_is_and_option_capture_is_not_committed_at_inline_receiver() {
 #[test]
 fn parses_block_option_present_capture_receiver_as_value_match() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "display |maybe_name String?| -> String:\n\
+        "display {maybe_name String?  -> String:\n\
          name = if maybe_name is |name|:\n\
              then name\n\
          else\n\
              then \"guest\"\n\
          ;\n\
          return name\n\
-     ;\n",
+     }\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "display");
@@ -1550,14 +1551,14 @@ fn parses_block_option_present_capture_receiver_as_value_match() {
 #[test]
 fn newline_between_is_and_option_capture_is_not_committed_at_block_receiver() {
     let failure = parse_single_file_ast_diagnostic(
-        "display |maybe_name String?| -> String:\n\
+        "display {maybe_name String?  -> String:\n\
              name = if maybe_name is\n|name|:\n\
                  then name\n\
              else\n\
                  then \"guest\"\n\
              ;\n\
              return name\n\
-         ;\n",
+         }\n",
     );
     let diagnostic = first_ast_error_view(&failure);
     assert_ne!(
@@ -1571,14 +1572,14 @@ fn newline_between_is_and_option_capture_is_not_committed_at_block_receiver() {
 fn parses_block_choice_predicate_receiver_as_value_match() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "Status :: Ready, Waiting;\n\
-     score_for |status Status| -> I32:\n\
+     score_for {status Status  -> I32:\n\
          score = if status is Ready:\n\
              then 1\n\
          else\n\
              then 0\n\
          ;\n\
          return score\n\
-     ;\n",
+     }\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "score_for");
@@ -1619,10 +1620,10 @@ fn parses_block_choice_predicate_receiver_as_value_match() {
 #[test]
 fn parses_inferred_multi_bind_inline_option_capture_as_value_match() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "display |maybe_name String?| -> String, I32:\n\
+        "display {maybe_name String?  -> String, I32:\n\
          label, count = if maybe_name is |name| then name, 1 else \"guest\", 0\n\
          return label, count\n\
-     ;\n",
+     }\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "display");
@@ -1658,14 +1659,14 @@ fn parses_inferred_multi_bind_inline_option_capture_as_value_match() {
 fn parses_inferred_multi_bind_block_choice_payload_as_value_match() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "Response :: Complete, Failed | message String |;\n\
-     label_for |response Response| -> String, I32:\n\
+     label_for {response Response  -> String, I32:\n\
          text, code = if response is Failed(message):\n\
              then message, 1\n\
          else\n\
              then \"complete\", 0\n\
          ;\n\
          return text, code\n\
-     ;\n",
+     }\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "label_for");
@@ -1700,10 +1701,10 @@ fn parses_inferred_multi_bind_block_choice_payload_as_value_match() {
 #[test]
 fn parses_option_equality_receiver_as_bool_value_if() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "compare |left String?, right String?| -> String:\n\
+        "compare {left String?, right String?  -> String:\n\
          result = if left is right then \"yes\" else \"no\"\n\
          return result\n\
-     ;\n",
+     }\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "compare");
@@ -1731,7 +1732,7 @@ fn parses_option_equality_receiver_as_bool_value_if() {
 #[test]
 fn parses_catch_handler_with_fallback_scope_in_declaration_rhs() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "can_error |value String| -> String, Error!:\n    return value\n;\n\nrecover |value String| -> String:\n    output = can_error(value) catch |err|:\n        io.line([: [err.message]])\n        then \"fallback\"\n    ;\n    return output\n;\n",
+        "can_error {value String  -> String, Error!:\n    return value\n}\n\nrecover {value String  -> String:\n    output = can_error(value) catch |err|:\n        io.line([: [err.message]])\n        then \"fallback\"\n    ;\n    return output\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
@@ -1781,7 +1782,7 @@ fn parses_catch_handler_with_fallback_scope_in_declaration_rhs() {
 #[test]
 fn parses_standalone_result_propagation_statement() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "can_error || -> Error!:\n    return\n;\n\nrun || -> Error!:\n    can_error()!\n;\n",
+        "can_error {  -> Error!:\n    return\n}\n\nrun {  -> Error!:\n    can_error()!\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "run");
@@ -1797,26 +1798,25 @@ fn parses_standalone_result_propagation_statement() {
     ));
 }
 
-// --------------------------
-//  Trailing comma rejections
-// --------------------------
-
 #[test]
-fn rejects_trailing_comma_in_single_return() {
-    assert_function_diagnostic(
-        "compute |x I32| -> I32,:\n    return 42\n;\n",
-        "MOTH-RULE-0062",
-        Some("invalid_function_signature.trailing_comma_in_returns"),
-    );
-}
-
-#[test]
-fn rejects_trailing_comma_in_error_return() {
-    assert_function_diagnostic(
-        "compute |x I32| -> I32, Error!,:\n    return 42\n;\n",
-        "MOTH-RULE-0062",
-        Some("invalid_function_signature.trailing_comma_in_returns"),
-    );
+fn trailing_return_commas_preserve_success_and_error_slots() {
+    for (source, fallible) in [
+        ("compute {-> I32,: return 42}\n", false),
+        (
+            "compute {-> I32, String, Error!,:\n    return 42, \"ready\"\n}\n",
+            true,
+        ),
+    ] {
+        let (ast, path_fork, string_table) = parse_single_file_ast(source);
+        let signature = function_signature_by_name(&ast, &path_fork, &string_table, "compute");
+        let returns = signature.return_contract.expect_ordinary();
+        assert_eq!(returns.is_fallible(), fallible);
+        assert_eq!(
+            returns.success()[0],
+            builtin_type_ids::fixed_scalar(FixedScalar::I32)
+        );
+        assert_eq!(returns.success().len(), if fallible { 2 } else { 1 });
+    }
 }
 
 // --------------------------
@@ -1826,7 +1826,7 @@ fn rejects_trailing_comma_in_error_return() {
 #[test]
 fn parses_valid_single_return_without_trailing_comma() {
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("compute |x I32| -> I32:\n    return 42\n;\n");
+        parse_single_file_ast("compute {x I32  -> I32:\n    return 42\n}\n");
 
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "compute");
     assert_eq!(
@@ -1843,7 +1843,7 @@ fn parses_valid_single_return_without_trailing_comma() {
 #[test]
 fn parses_valid_multiple_returns_without_trailing_comma() {
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("compute |x I32| -> I32, String:\n    return 42, \"result\"\n;\n");
+        parse_single_file_ast("compute {x I32  -> I32, String:\n    return 42, \"result\"\n}\n");
 
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "compute");
     assert_eq!(
@@ -1864,7 +1864,7 @@ fn parses_valid_multiple_returns_without_trailing_comma() {
 #[test]
 fn parses_valid_single_parameter_without_trailing_comma() {
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("compute |x I32| -> I32:\n    return x\n;\n");
+        parse_single_file_ast("compute {x I32  -> I32:\n    return x\n}\n");
 
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "compute");
     assert_eq!(signature.parameters.len(), 1);
@@ -1879,7 +1879,7 @@ fn parses_valid_single_parameter_without_trailing_comma() {
 #[test]
 fn parses_valid_multiple_parameters_without_trailing_comma() {
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("compute |x I32, y I32| -> I32:\n    return x + y\n;\n");
+        parse_single_file_ast("compute {x I32, y I32  -> I32:\n    return x + y\n}\n");
 
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "compute");
     assert_eq!(signature.parameters.len(), 2);
@@ -1900,7 +1900,7 @@ fn parses_valid_multiple_parameters_without_trailing_comma() {
 #[test]
 fn optional_present_default_preserves_function_parameter_type() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "greet |name String? = \"guest\", required String?| -> String:\n    return \"ok\"\n;\n",
+        "greet {name String? = \"guest\", required String?  -> String:\n    return \"ok\"\n}\n",
     );
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "greet");
     let defaulted = &signature.parameters[0];
@@ -1928,9 +1928,9 @@ fn optional_present_default_preserves_function_parameter_type() {
 #[test]
 fn optional_present_default_preserves_constant_function_parameter_type() {
     let source = "FALLBACK_TEXT #= \"guest\"\n\
-greet |name String? = FALLBACK_TEXT, required String?| -> String:\n\
+greet {name String? = FALLBACK_TEXT, required String?  -> String:\n\
     return \"ok\"\n\
-;\n";
+}\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "greet");
     let defaulted = &signature.parameters[0];
@@ -1961,9 +1961,9 @@ fn optional_present_default_preserves_receiver_method_parameter_type() {
 Holder = |\n\
     id I32 = 0,\n\
 |\n\
-greet |this Holder, name String? = FALLBACK_TEXT, required String?| -> String:\n\
+greet {this Holder, name String? = FALLBACK_TEXT, required String?  -> String:\n\
     return \"ok\"\n\
-;\n";
+}\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "greet");
     let defaulted = &signature.parameters[1];
@@ -1985,9 +1985,9 @@ greet |this Holder, name String? = FALLBACK_TEXT, required String?| -> String:\n
 #[test]
 fn optional_present_default_does_not_supply_generic_function_type_argument() {
     let source = "FALLBACK_TEXT #= \"guest\"\n\
-choose type T |value T, label String? = FALLBACK_TEXT, required String?| -> T:\n\
+choose type T {value T, label String? = FALLBACK_TEXT, required String?  -> T:\n\
     return value\n\
-;\n\
+}\n\
 result = choose(7, required = none)\n";
     let (mut build_result, path_fork, string_table) =
         parse_single_file_ast_build_result(source).expect("generic default should resolve");
@@ -2049,22 +2049,22 @@ fn rejects_implicit_integer_default_for_float_parameter() {
     // constant is not accepted at an F64 receiving boundary without `cast`.
     assert_type_mismatch_context(
         "LARGE #I32 = 16_777_217\n\
-as_float |value F64 = LARGE, required F64| -> F64:\n\
+as_float {value F64 = LARGE, required F64  -> F64:\n\
     return value\n\
-;\n",
+}\n",
         TypeMismatchContext::Declaration,
     );
 }
 #[test]
 fn mutable_f64_operator_default_keeps_parameter_access_mode() {
     let source = "\
-adjust |value ~F64 = 1 + 1|:\n\
+adjust {value ~F64 = 1 + 1 :\n\
     ~value = value + 1.0\n\
-;\n\
+}\n\
 \n\
-caller |input ~F64|:\n\
+caller {input ~F64 :\n\
     adjust(~input)\n\
-;\n";
+}\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "adjust");
     let parameter = &signature.parameters[0];
@@ -2092,8 +2092,8 @@ caller |input ~F64|:\n\
 #[test]
 fn forwards_multiple_return_slots_without_a_tuple_value() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "pair || -> I32, String:\n    return 1, \"one\"\n;\n\
-         forward || -> I32, String:\n    return pair()\n;\n",
+        "pair {  -> I32, String:\n    return 1, \"one\"\n}\n\
+         forward {  -> I32, String:\n    return pair()\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "forward");
     let NodeKind::Return(values) = &body[0].kind else {
@@ -2115,10 +2115,10 @@ fn forwards_multiple_return_slots_without_a_tuple_value() {
 #[test]
 fn single_return_rejects_zero_and_multiple_success_slots() {
     for (producer, produced_count) in [
-        ("produce ||:\n    return\n;\n", 0),
-        ("produce || -> I32, String:\n    return 1, \"one\"\n;\n", 2),
+        ("produce { :\n    return\n}\n", 0),
+        ("produce {  -> I32, String:\n    return 1, \"one\"\n}\n", 2),
     ] {
-        let source = format!("{producer}\nforward || -> I32:\n    return produce()\n;\n");
+        let source = format!("{producer}\nforward {{  -> I32:\n    return produce()\n}}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0087", None);
         let facts = diagnostic
@@ -2133,16 +2133,16 @@ fn single_return_rejects_zero_and_multiple_success_slots() {
 #[test]
 fn receiver_methods_with_non_single_results_followed_by_assignment_report_receiver_arity() {
     for (method_name, method, produced_count) in [
-        ("empty", "empty |this Point|:\n    return\n;\n", 0),
+        ("empty", "empty {this Point :\n    return\n}\n", 0),
         (
             "pair",
-            "pair |this Point| -> I32, I32:\n    return 1, 2\n;\n",
+            "pair {this Point  -> I32, I32:\n    return 1, 2\n}\n",
             2,
         ),
     ] {
         let source = format!(
             "Point = |\n    value I32 = 0,\n|\n\n{method}\n\
-             caller |point Point|:\n    point.{method_name}() = 0\n;\n",
+             caller {{point Point :\n    point.{method_name}() = 0\n}}\n",
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0087", None);
@@ -2162,8 +2162,8 @@ fn receiver_methods_with_non_single_results_followed_by_assignment_report_receiv
 #[test]
 fn forwards_retained_numeric_call_results_per_slot() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "pair |number I64| -> I64, String:\n    return number, \"one\"\n;\n\
-         forward || -> I64, String:\n    number = 1\n    return pair(number)\n;\n",
+        "pair {number I64  -> I64, String:\n    return number, \"one\"\n}\n\
+         forward {  -> I64, String:\n    number = 1\n    return pair(number)\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "forward");
     let NodeKind::Return(values) = &body[1].kind else {
@@ -2185,8 +2185,8 @@ fn forwards_retained_numeric_call_results_per_slot() {
 #[test]
 fn forwarded_return_validates_compatible_optional_slots() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "pair || -> I32, String:\n    return 1, \"one\"\n;\n\
-         forward || -> I32?, String?:\n    return pair()\n;\n",
+        "pair {  -> I32, String:\n    return 1, \"one\"\n}\n\
+         forward {  -> I32?, String?:\n    return pair()\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "forward");
     let NodeKind::Return(values) = &body[0].kind else {

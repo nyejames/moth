@@ -9,6 +9,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::declaration_syntax::signature_members::PendingParameterDefault;
 use crate::compiler_frontend::headers::types::{
     DependencySelection, FileFrontendPrepareError, FileFrontendPrepareOutput, FileRole, Header,
     HeaderKind, PreparedFilePathSyntax, RetainedDependencyClause, SourceTokenOwner,
@@ -35,6 +36,7 @@ use std::sync::Arc;
 pub(super) struct HeaderFileParseState {
     pub(super) warnings: DiagnosticBag,
     pub(super) headers: Vec<Header>,
+    pub(super) pending_defaults: Vec<(usize, Vec<PendingParameterDefault>)>,
     pub(super) encountered_symbols: HashMap<StringId, SourceSpan>,
     /// Statement heads already seen in the implicit root `start` body.
     ///
@@ -69,6 +71,7 @@ impl HeaderFileParseState {
         Self {
             warnings: DiagnosticBag::new(),
             headers: Vec::with_capacity(token_count / TOKEN_TO_HEADER_RATIO),
+            pending_defaults: Vec::new(),
             encountered_symbols: HashMap::with_capacity(
                 MINIMUM_LIKELY_DECLARATIONS + (token_count / TOKEN_TO_DECLARATION_RATIO),
             ),

@@ -37,12 +37,12 @@ loop true:
     ;
 ;
 
-can_fail |value I32| -> I32, Error!:
+can_fail {value I32  -> I32, Error!:
     if value is 3:
         return! Error("stop")
     ;
     return value
-;
+}
 
 -- A value-if branch may continue or break the enclosing loop.
 value_if_sum ~= 0
@@ -64,9 +64,9 @@ loop value_if_i < 6:
     ~value_if_sum = value_if_sum + second
 ;
 
-fail_zero || -> Error!:
+fail_zero {  -> Error!:
     return! Error("zero")
-;
+}
 
 -- A zero-success catch statement hides its break inside an expression.
 zero_catch_count ~= 0

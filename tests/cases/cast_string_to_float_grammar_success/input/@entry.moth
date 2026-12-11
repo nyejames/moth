@@ -1,6 +1,6 @@
-parse_float |text String| -> F64, Error!:
+parse_float {text String  -> F64, Error!:
     return cast text
-;
+}
 
 one = parse_float("1") catch: then 0.0;
 ptfive = parse_float("1.5") catch: then 0.0;

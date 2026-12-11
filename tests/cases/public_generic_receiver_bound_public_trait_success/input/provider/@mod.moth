@@ -16,6 +16,6 @@ SECOND_TEXT must:
 ;
 
 $export
-combine type T is FIRST_TEXT and SECOND_TEXT |value T| -> String:
+combine type T is FIRST_TEXT and SECOND_TEXT {value T  -> String:
     return [:[value.first_text()]/[value.second_text()]]
-;
+}

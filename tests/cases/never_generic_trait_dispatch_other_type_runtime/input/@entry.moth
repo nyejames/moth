@@ -5,9 +5,9 @@ Thing = |
 |
 
 -- abort of Other diverges through Other's own proof, not through this method.
-stop |this Thing| -> !:
+stop {this Thing  -> !:
     abort(Other(code = this.code))
-;
+}
 
 Thing must STOPPABLE
 

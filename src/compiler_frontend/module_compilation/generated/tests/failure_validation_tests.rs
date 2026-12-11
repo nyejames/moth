@@ -22,7 +22,7 @@ const GENERIC_RECURSION: &str = "invalid_generic_instantiation.recursive_functio
 fn inactive_failure_query_reopens_only_the_recursive_owner_and_its_handler_route() {
     let source = "selected #= false
 
-probe |value I32, again Bool| -> I32:
+probe {value I32, again Bool  -> I32:
     if selected:
         if again:
             return helper(value) catch then -7
@@ -31,9 +31,9 @@ probe |value I32, again Bool| -> I32:
     else
         return SELECTED_ORIGIN
     ;
-;
+}
 
-helper |value I32| -> I32:
+helper {value I32  -> I32:
     matches = probe(value, false) is probe(value, false) catch:
         product = value * 3
         then product is 0
@@ -42,7 +42,7 @@ helper |value I32| -> I32:
         return value
     ;
     return 0
-;
+}
 
 result = probe(3, true)
 ";
@@ -73,7 +73,7 @@ NUMERIC must:
 
 Scale = |factor I32|
 
-calculate |this Scale, operand I32, again Bool| -> I32:
+calculate {this Scale, operand I32, again Bool  -> I32:
     if selected:
         if again:
             return process(this, operand, false) catch then -7
@@ -82,13 +82,13 @@ calculate |this Scale, operand I32, again Bool| -> I32:
     else
         return SELECTED_ORIGIN
     ;
-;
+}
 
 Scale must NUMERIC
 
-process type T is NUMERIC |value T, operand I32, again Bool| -> I32:
+process type T is NUMERIC {value T, operand I32, again Bool  -> I32:
     return value.calculate(operand, again)
-;
+}
 
 result = Scale(2).calculate(3, true)
 ";
@@ -116,20 +116,20 @@ fn inactive_failure_query_preserves_mixed_catch_labels_and_assertion_site() {
 
 DomainError :: Missing;
 
-multiply type T |marker T, operand I32| -> I32:
+multiply type T {marker T, operand I32  -> I32:
     return operand * 2
-;
+}
 
-message type T |marker T, value I32| -> String:
+message type T {marker T, value I32  -> String:
     doubled = value * 2
     return \"unused-message\"
-;
+}
 
-as_domain_value |value I32| -> I32, DomainError!:
+as_domain_value {value I32  -> I32, DomainError!:
     return value
-;
+}
 
-recover |value I32| -> I32:
+recover {value I32  -> I32:
     matched ~= 0
     if value is:
         1 => ~matched = 11
@@ -141,7 +141,7 @@ recover |value I32| -> I32:
         return as_domain_value(multiply(true, matched)) catch then 0
     ;
     return matched
-;
+}
 
 result = recover(3)
 ",
@@ -166,20 +166,20 @@ fn inactive_failure_query_diagnoses_a_generated_request_cycle() {
     check_source(
         "selected #= false
 
-left type T |value T| -> T:
+left type T {value T  -> T:
     return right(value)
-;
+}
 
-right type T |value T| -> T:
+right type T {value T  -> T:
     return left(value)
-;
+}
 
-recover |value I32| -> I32:
+recover {value I32  -> I32:
     if selected:
         return left(value) catch then 0
     ;
     return value
-;
+}
 
 result = recover(3)
 ",

@@ -1,4 +1,4 @@
-read_input | | -> String, Error!:
+read_input {   -> String, Error!:
     input ~= io.input.new()!
     io.input.update(~input)
 
@@ -16,7 +16,7 @@ read_input | | -> String, Error!:
 
     io.input.close(~input)
     return "ok"
-;
+}
 
 result = read_input() catch:
     then "error"

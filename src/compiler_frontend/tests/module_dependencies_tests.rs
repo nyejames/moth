@@ -207,18 +207,18 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
         what: "a constant may call a later const function",
         source: concat!(
             "answer #I32 = square(7)\n",
-            "square #|value I32| -> I32:\n",
+            "square #{value I32  -> I32:\n",
             "    return value\n",
-            ";\n",
+            "}\n",
         ),
         order: &[ExpectedOrder::Exact(&["square", "answer"])],
     },
     ConstDependencyCase {
         what: "a const function may reference a later constant",
         source: concat!(
-            "read_later #|value I32| -> I32:\n",
+            "read_later #{value I32  -> I32:\n",
             "    return later_constant\n",
-            ";\n",
+            "}\n",
             "later_constant #I32 = 7\n",
         ),
         order: &[ExpectedOrder::Exact(&["later_constant", "read_later"])],
@@ -227,10 +227,10 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
         what: "a body-local name must not create a dependency edge",
         source: concat!(
             "imports #I32 = reader(1)\n",
-            "reader #|value I32| -> I32:\n",
+            "reader #{value I32  -> I32:\n",
             "    imports ~= value\n",
             "    return imports\n",
-            ";\n",
+            "}\n",
         ),
         order: &[ExpectedOrder::Exact(&["reader", "imports"])],
     },
@@ -238,10 +238,10 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
         what: "a typed body-local name must not create a dependency edge",
         source: concat!(
             "imports #I32 = reader(1)\n",
-            "reader #|value I32| -> I32:\n",
+            "reader #{value I32  -> I32:\n",
             "    imports I32 = value\n",
             "    return imports\n",
-            ";\n",
+            "}\n",
         ),
         order: &[ExpectedOrder::Exact(&["reader", "imports"])],
     },
@@ -249,12 +249,12 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
         what: "a loop binding must not create a dependency edge",
         source: concat!(
             "imports #I32 = reader({1})\n",
-            "reader #|values [I32]| -> I32:\n",
+            "reader #{values [I32]  -> I32:\n",
             "    loop values |imports|:\n",
             "        return imports\n",
             "    ;\n",
             "    return 0\n",
-            ";\n",
+            "}\n",
         ),
         order: &[ExpectedOrder::Exact(&["reader", "imports"])],
     },
@@ -262,22 +262,22 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
         what: "a multi-bind target must not create a dependency edge",
         source: concat!(
             "imports #I32 = reader(1)\n",
-            "reader #|value I32| -> I32:\n",
+            "reader #{value I32  -> I32:\n",
             "    imports, other I32 = value, value\n",
             "    return imports + other\n",
-            ";\n",
+            "}\n",
         ),
         order: &[ExpectedOrder::Exact(&["reader", "imports"])],
     },
     ConstDependencyCase {
         what: "a named argument must not hide a constant reference",
         source: concat!(
-            "sum #|left I32, right I32| -> I32:\n",
+            "sum #{left I32, right I32  -> I32:\n",
             "    return left + right\n",
-            ";\n",
-            "use_name #|| -> I32:\n",
+            "}\n",
+            "use_name #{  -> I32:\n",
             "    return sum(a, right = a)\n",
-            ";\n",
+            "}\n",
             "a #I32 = 1\n",
         ),
         order: &[
@@ -288,11 +288,11 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
     ConstDependencyCase {
         what: "field and named-argument spellings must not hide a constant reference",
         source: concat!(
-            "holder #|value I32| -> I32:\n",
+            "holder #{value I32  -> I32:\n",
             "    record ~= Holder(x = 0)\n",
             "    ~record.x = value\n",
             "    return x\n",
-            ";\n",
+            "}\n",
             "x #I32 = 1\n",
         ),
         order: &[ExpectedOrder::Exact(&["x", "holder"])],
@@ -300,10 +300,10 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
     ConstDependencyCase {
         what: "map entry spellings must not hide constant references",
         source: concat!(
-            "map_user #|| -> I32:\n",
+            "map_user #{  -> I32:\n",
             "    mapping ~= {a = 1, b = 2}\n",
             "    return a\n",
-            ";\n",
+            "}\n",
             "a #I32 = 1\n",
             "b #I32 = 2\n",
         ),
@@ -318,12 +318,12 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "Status ::\n",
             "    Failed | value I32 |,\n",
             ";\n",
-            "holder #|status Status| -> I32:\n",
+            "holder #{status Status  -> I32:\n",
             "    if status is:\n",
             "        Failed(value as captured) => return captured\n",
             "    ;\n",
             "    return 0\n",
-            ";\n",
+            "}\n",
             "value #I32 = 1\n",
         ),
         order: &[ExpectedOrder::Before("holder", "value")],
@@ -334,16 +334,16 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "Status ::\n",
             "    Failed | value I32 |,\n",
             ";\n",
-            "holder #|status Status| -> I32:\n",
+            "holder #{status Status  -> I32:\n",
             "    if status is:\n",
             "        Failed(value as captured) if positive(threshold) => return captured\n",
             "    ;\n",
             "    return 0\n",
-            ";\n",
+            "}\n",
             "threshold #I32 = 1\n",
-            "positive #|value I32| -> Bool:\n",
+            "positive #{value I32  -> Bool:\n",
             "    return value > 0\n",
-            ";\n",
+            "}\n",
         ),
         order: &[
             ExpectedOrder::Before("threshold", "holder"),
@@ -354,9 +354,9 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
         what: "an indirect forward constant through a const function is legal",
         source: concat!(
             "first #I32 = bridge(1)\n",
-            "bridge #|value I32| -> I32:\n",
+            "bridge #{value I32  -> I32:\n",
             "    return later\n",
-            ";\n",
+            "}\n",
             "later #I32 = 2\n",
         ),
         order: &[ExpectedOrder::Exact(&["later", "bridge", "first"])],
@@ -622,7 +622,7 @@ fn function_body_references_do_not_influence_header_provided_sort_order() {
     let (headers, mut string_table, mut path_fork) = parse_module_headers(
         &[(
             "src/a.moth",
-            "first|| -> I32:\n    return second()\n;\n\nsecond|| -> I32:\n    return 1\n;\n",
+            "first{  -> I32:\n    return second()\n}\n\nsecond{  -> I32:\n    return 1\n}\n",
         )],
         "src/a.moth",
     );
@@ -657,7 +657,7 @@ fn function_error_return_dependency_orders_error_type_before_function() {
         &[
             (
                 "src/app.moth",
-                "@errors AppError\nparse|| -> I32, AppError!:\n    return 1\n;\n",
+                "@errors AppError\nparse{  -> I32, AppError!:\n    return 1\n}\n",
             ),
             ("src/errors.moth", "AppError = |message String|\n"),
         ],
@@ -694,7 +694,7 @@ fn capacity_reference_in_collection_type_orders_constant_before_user() {
         &[
             (
                 "src/a.moth",
-                "@b capacity\nmake |items ~[capacity I32]| -> I32:\n    return 1\n;\n",
+                "@b capacity\nmake {items ~[capacity I32]  -> I32:\n    return 1\n}\n",
             ),
             ("src/b.moth", "capacity #I32 = 64\n"),
         ],
@@ -750,7 +750,7 @@ fn capacity_reference_same_file_forward_reference_is_rejected() {
         .expect("test path should be UTF-8");
     let mut span_builder = ExtendedSpanBuilder::new();
     let lexed = tokenize(
-        "make |items ~[capacity I32]| -> I32:\n    return 1\n;\ncapacity #I32 = 64\n",
+        "make {items ~[capacity I32]  -> I32:\n    return 1\n}\ncapacity #I32 = 64\n",
         interned_path,
         TokenizerEntryMode::SourceFile,
         &style_directives,
@@ -826,7 +826,7 @@ fn capacity_reference_in_function_signature_creates_dependency_edge() {
         &[
             (
                 "src/a.moth",
-                "@b size\nmake |items ~[size I32]| -> I32:\n    return 1\n;\n",
+                "@b size\nmake {items ~[size I32]  -> I32:\n    return 1\n}\n",
             ),
             ("src/b.moth", "size #I32 = 8\n"),
         ],
@@ -901,9 +901,9 @@ fn capacity_references_across_header_type_surfaces_create_dependency_edges() {
                      items [limit I32],\n\
                  |\n\
                  ;\n\
-                 make|| -> [limit I32]:\n\
+                 make{  -> [limit I32]:\n\
                      return {}\n\
-                 ;\n",
+                 }\n",
             ),
             ("src/b.moth", "limit #I32 = 16\n"),
         ],
@@ -1767,9 +1767,9 @@ fn content_value_in_parameter_and_field_defaults_orders_before_consumers() {
         parse_module_headers_with_content_sources(
             &[(
                 "@entry.moth",
-                "render |header String = [: [@docs/intro.mtf] ]| -> String:\n\
+                "render {header String = [: [@docs/intro.mtf] ]  -> String:\n\
                  \x20   return header\n\
-                 ;\n\
+                 }\n\
                  Card = |\n\
                  \x20   icon String = [: [@legal/notice.md] ],\n\
                  |\n",
@@ -2236,7 +2236,7 @@ fn qualified_template_content_orders_after_its_selected_constant() {
 
 #[test]
 fn qualified_default_adds_declaration_hint_but_body_reference_does_not() {
-    let entry_source = "body_only || -> I32:\n    value = @helper answer\n    return value\n;\nwith_default |value I32 = @helper answer| -> I32:\n    return value\n;\n";
+    let entry_source = "body_only {  -> I32:\n    value = @helper answer\n    return value\n}\nwith_default {value I32 = @helper answer  -> I32:\n    return value\n}\n";
     let (headers, string_table, path_fork) = parse_module_headers(
         &[
             ("src/@entry.moth", entry_source),

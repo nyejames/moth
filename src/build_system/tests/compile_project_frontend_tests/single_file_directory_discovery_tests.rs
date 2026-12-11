@@ -194,7 +194,7 @@ fn single_file_without_source_package_dependencies_skips_registered_package_mate
     fs::create_dir_all(&package_root).expect("should create registered package root");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nunused || -> I32:\n    return missing_package_value\n;\n",
+        "$export\nunused {  -> I32:\n    return missing_package_value\n}\n",
     )
     .expect("should write semantically invalid unused package");
 
@@ -427,7 +427,7 @@ fn single_file_project_cutoff_after_package_work_refuses_module_admission() {
     fs::create_dir_all(&package_root).expect("should create registered package root");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nrender || -> I32:\n    return shared_missing\n;\n",
+        "$export\nrender {  -> I32:\n    return shared_missing\n}\n",
     )
     .expect("should write diagnostically invalid package");
     let moth_path = dir.join("main.moth");

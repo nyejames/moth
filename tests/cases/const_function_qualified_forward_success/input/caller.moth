@@ -1,3 +1,3 @@
-caller #|| -> I32:
+caller #{  -> I32:
     return @later later()
-;
+}

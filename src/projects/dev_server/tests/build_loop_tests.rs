@@ -2373,25 +2373,25 @@ fn m02_real_rebuild_write_serve_tracks_private_body_entry_outcomes_and_invalid_e
     .expect("write independent page");
 
     const PUBLIC_API: &str = "\n$export\n\
-        product |value I32| -> I32, Error!:\n\
+        product {value I32  -> I32, Error!:\n\
             return multiply(value)\n\
-        ;\n\
+        }\n\
         $export\n\
-        success_only |value I32| -> I32:\n\
+        success_only {value I32  -> I32:\n\
             return plain(value)\n\
-        ;\n";
+        }\n";
     let helper_path = source.join("support/@package.moth");
     let successful = format!(
-        "multiply |value I32| -> I32:\n    return value\n;\n\
-         plain |value I32| -> I32:\n    return value\n;\n{PUBLIC_API}"
+        "multiply {{value I32  -> I32:\n    return value\n}}\n\
+         plain {{value I32  -> I32:\n    return value\n}}\n{PUBLIC_API}"
     );
     let failing_entry = format!(
-        "multiply |value I32| -> I32:\n    return value * value\n;\n\
-         plain |value I32| -> I32:\n    return value\n;\n{PUBLIC_API}"
+        "multiply {{value I32  -> I32:\n    return value * value\n}}\n\
+         plain {{value I32  -> I32:\n    return value\n}}\n{PUBLIC_API}"
     );
     let invalid_export = format!(
-        "multiply |value I32| -> I32:\n    return value\n;\n\
-         plain |value I32| -> I32:\n    return value * value\n;\n{PUBLIC_API}"
+        "multiply {{value I32  -> I32:\n    return value\n}}\n\
+         plain {{value I32  -> I32:\n    return value * value\n}}\n{PUBLIC_API}"
     );
     fs::write(&helper_path, &successful).expect("write successful private helpers");
     let state = Arc::new(DevServerState::new(root.join("dev")));
@@ -2521,24 +2521,24 @@ const MODULE_LIMIT_CONFIG_SOURCE: &str =
 
 /// Two independent ordinary bodies whose unknown names end discovery after the first error.
 const TWO_FAILING_BODIES_SOURCE: &str = "\
-first || -> I32:
+first {  -> I32:
     return missing_one
-;
+}
 
-second || -> I32:
+second {  -> I32:
     return missing_two
-;
+}
 ";
 
 /// The same two bodies repaired, plus a page, so a later cycle can publish a successful build.
 const REPAIRED_BODIES_SOURCE: &str = "\
-first || -> I32:
+first {  -> I32:
     return 1
-;
+}
 
-second || -> I32:
+second {  -> I32:
     return 2
-;
+}
 
 [:<main>repaired</main>]
 ";

@@ -1,8 +1,8 @@
 -- remove returns an owned non-copy String that remains usable after later set and clear.
 
-observe |value String, before I32| -> String:
+observe {value String, before I32  -> String:
     return [:map_remove_returns_owned_value observed=[value] length_before=[before]]
-;
+}
 
 scores ~[String = String] = {"Priya" = "ten", "Grace" = "twelve"}
 removed = ~scores.remove("Grace") catch:

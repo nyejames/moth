@@ -2,6 +2,6 @@ Buffer = |
     items [0 I32],
 |
 
-render || -> String:
+render {  -> String:
     return ""
-;
+}

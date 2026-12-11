@@ -1,9 +1,9 @@
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
-reject_unresolved_generic_slot || -> String:
+}
+reject_unresolved_generic_slot {  -> String:
     supported U32 = identity(1 + 2)
     concrete #I32 = 1
     result U32 = identity(concrete)
     return [result]
-;
+}

@@ -8,9 +8,9 @@
 -- let `count` default would report the literal's range instead of the member
 -- diagnostic.
 
-receive_u64 |value U64| -> String:
+receive_u64 {value U64  -> String:
     return cast value
-;
+}
 
 count = 4_294_967_296
 count.unsupported(receive_u64(count))

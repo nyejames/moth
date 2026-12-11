@@ -1,7 +1,7 @@
 -- io.line([: []]) rejects unhandled error-returning operands before string-content typing.
 
-can_error || -> I32, Error!:
+can_error {  -> I32, Error!:
     return! Error("not a number")
-;
+}
 
 io.line([: [can_error()]])

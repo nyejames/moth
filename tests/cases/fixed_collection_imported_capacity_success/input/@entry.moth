@@ -1,6 +1,6 @@
 @sizes capacity
 
-render_imported || -> String:
+render_imported {  -> String:
     items ~[capacity String] = {}
     ~items.push("a") catch:
     ;
@@ -17,6 +17,6 @@ render_imported || -> String:
     ;
     len = items.length()
     return [:fixed_collection_imported_capacity_success first=[first] length=[len]]
-;
+}
 
 ~[:[render_imported()]]

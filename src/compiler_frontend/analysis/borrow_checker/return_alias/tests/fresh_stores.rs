@@ -184,20 +184,20 @@ fn fresh_store_boracle_refuses_the_store_and_preserves_scalar_result_provenance(
     let fixture = ResultFixture::new(
         r#"Box = |tag I32|
 Holder = |f Box|
-with_result |priya ~Holder, rob ~Holder| -> I32:
+with_result {priya ~Holder, rob ~Holder  -> I32:
     ~priya.f = Box(1)
     ~rob.f = Box(2)
     return 7
-;
-without_result |priya ~Holder, rob ~Holder|:
+}
+without_result {priya ~Holder, rob ~Holder :
     ~priya.f = Box(3)
     ~rob.f = Box(4)
-;
-probe |priya ~Holder, rob ~Holder| -> I32:
+}
+probe {priya ~Holder, rob ~Holder  -> I32:
     value = with_result(~priya, ~rob)
     without_result(~priya, ~rob)
     return value
-;
+}
 "#,
     );
     fixture.with_results(|function, checker| {
@@ -258,65 +258,65 @@ PrefixView = |before Box, after Box|
 Disjoint = |f Box, g Box|
 Other = |f Box|
 Both = |left Holder, right Holder, spare Other|
-make || -> Box:
+make {  -> Box:
     return Box(19)
-;
-none_written |pair ~Pair| -> I32:
+}
+none_written {pair ~Pair  -> I32:
     return 1
-;
-one_written |pair ~Pair|:
+}
+one_written {pair ~Pair :
     ~pair.left.f = Box(11)
-;
-disjoint_fields |holder ~Disjoint|:
+}
+disjoint_fields {holder ~Disjoint :
     ~holder.f = Box(11)
     ~holder.g = Box(21)
-;
-disjoint_types |holder ~Holder, other ~Other|:
+}
+disjoint_types {holder ~Holder, other ~Other :
     ~holder.f = Box(11)
     ~other.f = Box(21)
-;
-singleton_cohort |both ~Both|:
+}
+singleton_cohort {both ~Both :
     ~both.right.f = Box(17)
     ~both.left.f = Box(23)
     ~both.spare.f = Box(29)
-;
-ordered |pair ~Pair| -> I32:
+}
+ordered {pair ~Pair  -> I32:
     ~pair.right.f = Box(17)
     ~pair.left.f = Box(23)
     return 1
-;
-retarget |pair ~Pair|:
+}
+retarget {pair ~Pair :
     ~pair.right.f = Box(17)
     ~pair.left.f.tag = 21
     ~pair.left.f = Box(23)
-;
-reverse_retarget |pair ~Pair|:
+}
+reverse_retarget {pair ~Pair :
     ~pair.left.f.tag = 21
     ~pair.right.f = Box(17)
     ~pair.left.f = Box(23)
-;
-constructor_call |pair ~Pair|:
+}
+constructor_call {pair ~Pair :
     ~pair.right.f = make()
     ~pair.left.f = Box(23)
-;
-observed |pair ~Pair| -> I32:
+}
+observed {pair ~Pair  -> I32:
     ~pair.right.f = Box(17)
     tag = pair.left.f.tag
     ~pair.left.f = Box(23)
     return tag
-;
-effect |pair ~Pair, value I32|:
+}
+effect {pair ~Pair, value I32 :
     ~pair.left.f.tag = value
-;
-interposed |pair ~Pair, value I32|:
+}
+interposed {pair ~Pair, value I32 :
     ~pair.left.f = Box(17)
     effect(~pair, value)
     ~pair.right.f = Box(23)
-;
-observe_effect |pair ~Pair, value I32| -> I32:
+}
+observe_effect {pair ~Pair, value I32  -> I32:
     interposed(~pair, value)
     return pair.left.f.tag
-;
+}
 "#,
     );
     // The only dependent tag is on the entry Box under pair.left.f.
@@ -330,7 +330,7 @@ observe_effect |pair ~Pair, value I32| -> I32:
     for (observer, callee, second, _) in cases {
         writeln!(
             source,
-            r#"{observer} || -> PrefixView:
+            r#"{observer} {{  -> PrefixView:
     markers = {{11}}
     mark = markers.get(0) catch:
         return PrefixView(Box(0), Box(0))
@@ -340,7 +340,7 @@ observe_effect |pair ~Pair, value I32| -> I32:
     pair ~= Pair(left, {second})
     {callee}(~pair)
     return PrefixView(pair.left.f, pair.right.f)
-;"#
+}}"#
         )
         .unwrap();
     }
@@ -474,26 +474,26 @@ fn fresh_store_and_snapshot_sibling_share_actual_holder() {
 Box = |tag I32|
 Holder = |f Box, marker I32|
 Pair = |left Holder, right Holder, tail Holder|
-gate |a Tag, b Tag|:
+gate {a Tag, b Tag :
     return
-;
-mixed |a Tag, b Tag, pair ~Pair|:
+}
+mixed {a Tag, b Tag, pair ~Pair :
     gate(a, b)
     ~pair.right.f = Box(17)
     ~pair.left.f = Box(23)
     ~pair.tail.marker = 29
-;
-observe |a Tag, b Tag, pair ~Pair| -> Box, I32:
+}
+observe {a Tag, b Tag, pair ~Pair  -> Box, I32:
     mixed(a, b, ~pair)
     return pair.right.f, pair.right.marker
-;
-probe || -> I32:
+}
+probe {  -> I32:
     priya ~= Holder(Box(1), 1)
     rob ~= Holder(Box(2), 2)
     pair ~= Pair(priya, rob, rob)
     box, mark = observe(Tag(0), Tag(1), ~pair)
     return box.tag + mark
-;
+}
 "#,
     );
     let (gate, summary) = {
@@ -564,31 +564,31 @@ $export
 Pair = |left Holder, right Holder|
 $export
 Spare = |tag I32|
-sentinel ||:
+sentinel { :
     return
-;
+}
 $export
-writer |pair ~Pair, other ~Spare|:
+writer {pair ~Pair, other ~Spare :
     ~pair.right.f = Box(17)
     ~pair.left.f = Box(23)
     ~pair.right.flag = FlagBox(true)
     ~pair.left.flag = FlagBox(false)
-;
+}
 "#;
     let mut relay = String::from(
         r#"@donor Box, FlagBox, Holder, Pair, Spare, writer
 ReceiptView = |first Box, second Box, first_flag FlagBox, second_flag FlagBox, saved Box|
-outer |other ~Spare, pair ~Pair|:
+outer {other ~Spare, pair ~Pair :
     forward(~other, ~pair)
-;
-forward |other ~Spare, pair ~Pair|:
+}
+forward {other ~Spare, pair ~Pair :
     writer(~pair, ~other)
-;
-observe |other ~Spare, pair ~Pair| -> Box, Box, FlagBox, FlagBox:
+}
+observe {other ~Spare, pair ~Pair  -> Box, Box, FlagBox, FlagBox:
     outer(~other, ~pair)
     return pair.left.f, pair.right.f, pair.left.flag, pair.right.flag
-;
-probe || -> I32:
+}
+probe {  -> I32:
     lender ~= Holder(Box(0), FlagBox(false), Box(0))
     old = lender.f
     holder ~= Holder(old, FlagBox(false), Box(0))
@@ -600,7 +600,7 @@ probe || -> I32:
     claim = same.left.f.tag
     third, fourth, third_flag, fourth_flag = observe(~unused, ~apart)
     return first.tag + second.tag + third.tag + fourth.tag + claim
-;
+}
 "#,
     );
     // Use the same concrete preimage on the stable boundary itself and after
@@ -621,7 +621,7 @@ probe || -> I32:
         let right = if equal { "left" } else { "apart" };
         writeln!(
             relay,
-            r#"{name} || -> ReceiptView:
+            r#"{name} {{  -> ReceiptView:
     items = {{Box(5)}}
     prior = items.get(0) catch:
         return ReceiptView(Box(0), Box(0), FlagBox(false), FlagBox(false), Box(0))
@@ -632,7 +632,7 @@ probe || -> I32:
     spare ~= Spare(3)
     {call}
     return ReceiptView(pair.left.f, pair.right.f, pair.left.flag, pair.right.flag, pair.left.saved)
-;"#
+}}"#
         )
         .unwrap();
     }
@@ -944,39 +944,39 @@ fn fresh_store_same_winner_keeps_store_and_loan_alternatives() {
 Holder = |f Box, items [I32]|
 Pair = |left Holder, right Holder|
 StoreView = |earlier Box, later Box, winner I32|
-stores |pair ~Pair| -> I32:
+stores {pair ~Pair  -> I32:
     ~pair.left.f = Box(17)
     ~pair.right.f = Box(23)
     return pair.right.f.tag
-;
-loans |pair ~Pair, incoming [I32]| -> I32:
+}
+loans {pair ~Pair, incoming [I32]  -> I32:
     ~pair.left.f = Box(17)
     ~pair.left.items = incoming
     ~pair.right.f = Box(23)
     return pair.right.f.tag
-;
-observe_stores |pair ~Pair| -> Box, Box:
+}
+observe_stores {pair ~Pair  -> Box, Box:
     winner = stores(~pair)
     return pair.left.f, pair.right.f
-;
-observe_loans |pair ~Pair, incoming [I32]| -> [I32]:
+}
+observe_loans {pair ~Pair, incoming [I32]  -> [I32]:
     winner = loans(~pair, incoming)
     return pair.right.items
-;
-save_prior |pair ~Pair| -> Box, Box, Box:
+}
+save_prior {pair ~Pair  -> Box, Box, Box:
     first = Box(17)
     ~pair.left.f = first
     ~pair.right.f = Box(23)
     return first, pair.left.f, pair.right.f
-;
-probe_stores || -> StoreView:
+}
+probe_stores {  -> StoreView:
     left ~= Holder(Box(1), {1})
     right ~= Holder(Box(2), {2})
     pair ~= Pair(left, right)
     winner = stores(~pair)
     return StoreView(pair.left.f, pair.right.f, winner)
-;
-probe || -> I32:
+}
+probe {  -> I32:
     priya ~= Holder(Box(1), {1})
     rob ~= Holder(Box(2), {2})
     pair ~= Pair(priya, rob)
@@ -985,7 +985,7 @@ probe || -> I32:
     held = pair.right.items
     ~incoming.push(4)
     return winner + held.length()
-;
+}
 "#;
     let apart = ResultFixture::new(source);
     let equal = ResultFixture::new(&source.replace("Pair(priya, rob)", "Pair(priya, priya)"));
@@ -1169,30 +1169,30 @@ fn fresh_store_failed_prefix_keeps_graph_and_executed_retention() {
 Holder = |f Box|
 Pair = |left Holder, right Holder|
 Saved = |items [I32]|
-replace |pair ~Pair|:
+replace {pair ~Pair :
     ~pair.right.f = Box(17)
     ~pair.left.f = Box(23)
-;
-stop || -> !:
+}
+stop {  -> !:
     loop true:
     ;
-;
-failed |pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]| -> I32, Error!:
+}
+failed {pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]  -> I32, Error!:
     replace(~pair)
     ~saved.items = incoming
     return ~map.remove("missing")!
-;
-bottom |pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]| -> !:
+}
+bottom {pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]  -> !:
     unused = failed(~pair, ~saved, incoming, ~map) catch then 0
     stop()
-;
-probe || -> I32:
+}
+probe {  -> I32:
     pair ~= Pair(Holder(Box(1)), Holder(Box(2)))
     saved ~= Saved({1})
     map ~= {"present" = 9}
     result = failed(~pair, ~saved, {2}, ~map) catch then 0
     return result + pair.left.f.tag + map.length
-;
+}
 "#,
     );
     fixture
@@ -1243,26 +1243,26 @@ fn forwarded_fresh_validation_omits_only_unobserved_readonly_preimages() {
 
     let source = r#"Box = |tag I32|
 Holder = |f Box|
-writer |first ~Holder, second ~Holder|:
+writer {first ~Holder, second ~Holder :
     ~first.f = Box(1)
     ~second.f = Box(2)
-;
-forward |first ~Holder, second ~Holder|:
+}
+forward {first ~Holder, second ~Holder :
     writer(~first, ~second)
-;
-unproved |first ~Holder, second ~Holder, unused Box|:
+}
+unproved {first ~Holder, second ~Holder, unused Box :
     writer(~first, ~second)
-;
-see |a Box, b Box|:
+}
+see {a Box, b Box :
     return
-;
-concrete |old Box| -> I32:
+}
+concrete {old Box  -> I32:
     first ~= Holder(old)
     second ~= Holder(old)
     see(first.f, second.f)
     forward(~first, ~second)
     return old.tag + first.f.tag + second.f.tag
-;
+}
 "#;
     let restore = |index: &mut SparseFunction| {
         let [left, right] = [0, 1].map(|formal| {
@@ -1408,7 +1408,7 @@ mod work {
         let observers = ["observe_writer", "observe_forward", "observe_outer"];
         for width in [2, 4, 6] {
             let mut source = String::from(
-                "Tag = |tag I32|\ngate |a Tag, b Tag|:\n    return\n;\nBox = |tag I32|\nHolder = |f Box|\n",
+                "Tag = |tag I32|\ngate {a Tag, b Tag :\n    return\n}\nBox = |tag I32|\nHolder = |f Box|\n",
             );
             let mut formals = String::from("a Tag, b Tag");
             let mut actuals = String::from("a, b");
@@ -1419,18 +1419,18 @@ mod work {
                 let reversed_index = width - index - 1;
                 write!(reversed, ", ~h{reversed_index}").unwrap();
             }
-            writeln!(source, "outer |{formals}|:\n    forward({reversed})\n;").unwrap();
-            writeln!(source, "forward |{formals}|:\n    writer({actuals})\n;").unwrap();
-            writeln!(source, "writer |{formals}|:\n    gate(a, b)").unwrap();
+            writeln!(source, "outer {{{formals} :\n    forward({reversed})\n}}").unwrap();
+            writeln!(source, "forward {{{formals} :\n    writer({actuals})\n}}").unwrap();
+            writeln!(source, "writer {{{formals} :\n    gate(a, b)").unwrap();
             for index in 0..width {
                 writeln!(source, "    ~h{index}.f = Box({index})").unwrap();
             }
-            source.push_str(";\n");
-            writeln!(source, "gate_only |{formals}|:\n    gate(a, b)\n;").unwrap();
+            source.push_str("}\n");
+            writeln!(source, "gate_only {{{formals} :\n    gate(a, b)\n}}").unwrap();
             for (owner, observer) in owners.into_iter().zip(observers) {
                 writeln!(
                     source,
-                    "{observer} |{formals}| -> Box:\n    {owner}({actuals})\n    return h0.f\n;"
+                    "{observer} {{{formals}  -> Box:\n    {owner}({actuals})\n    return h0.f\n}}"
                 )
                 .unwrap();
             }
@@ -1589,27 +1589,27 @@ Marker = |tag I32|
 Box = |tag I32|
 Bucket = |f Box|
 Buckets = |left Bucket, right Bucket|
-no_candidate |pair ~Buckets| -> I32:
+no_candidate {pair ~Buckets  -> I32:
     return pair.left.f.tag
-;
-one_write |pair ~Buckets|:
+}
+one_write {pair ~Buckets :
     ~pair.left.f = Box(1)
-;
-plain |pair ~Pair, emmy ~Marker| -> I32:
+}
+plain {pair ~Pair, emmy ~Marker  -> I32:
     ~pair.left.n = 1
     ~pair.right.n = 2
     ~emmy.tag = 2
     return pair.right.n
-;
-scalar |priya ~Holder, rob ~Holder|:
+}
+scalar {priya ~Holder, rob ~Holder :
     ~priya.n = 3
     ~rob.n = 4
-;
-probe |pair ~Pair, priya ~Holder, rob ~Holder, emmy ~Marker| -> I32:
+}
+probe {pair ~Pair, priya ~Holder, rob ~Holder, emmy ~Marker  -> I32:
     result = plain(~pair, ~emmy)
     scalar(~priya, ~rob)
     return result
-;
+}
 "#,
         );
         reset_frontend_counters();

@@ -1,7 +1,7 @@
-fatal || -> !:
+fatal {  -> !:
     assert(false, "fatal")
-;
+}
 
-compute || -> I32:
+compute {  -> I32:
     return fatal()
-;
+}

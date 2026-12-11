@@ -1,9 +1,9 @@
 @core/time Timestamp, timestamp_from_iso_string
 
-parse || -> I32, Error!:
+parse {  -> I32, Error!:
     ts = timestamp_from_iso_string("1970-01-01")!
     return 0
-;
+}
 
 -- Date-only text is rejected
 code ~U32 = 0

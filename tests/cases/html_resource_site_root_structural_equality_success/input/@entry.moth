@@ -1,12 +1,12 @@
 logo #= @assets/logo.svg
 home #= @/
 
-flag |value Bool| -> I32:
+flag {value Bool  -> I32:
     if value:
         return 1
     ;
     return 0
-;
+}
 
 same = logo is logo
 not_plain = logo is "plain"

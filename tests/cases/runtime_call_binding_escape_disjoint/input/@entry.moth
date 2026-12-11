@@ -1,9 +1,9 @@
-seed |first ~I32, second ~I32|:
+seed {first ~I32, second ~I32 :
     left ~= 2
     right ~= 2
     ~first = left
     ~second = right
-;
+}
 
 first ~= 0
 second ~= 1
@@ -11,10 +11,10 @@ seed(~first, ~second)
 observed = second
 ~first = 9
 
-seed_one |dest ~I32|:
+seed_one {dest ~I32 :
     local ~= 2
     ~dest = local
-;
+}
 
 one ~= 0
 two ~= 1

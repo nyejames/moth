@@ -1,6 +1,6 @@
-runtime || -> String:
+runtime {  -> String:
     return [:runtime]
-;
+}
 
 [if false:
     [runtime()]

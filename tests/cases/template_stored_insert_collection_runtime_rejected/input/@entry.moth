@@ -1,11 +1,11 @@
 items #= {[$in title:Draft], [$in title:Final]}
 
-count_items || -> I32:
+count_items {  -> I32:
     count ~I32 = 0
     loop items |item|:
         ~count = count + 1
     ;
     return count
-;
+}
 
 ~[:[count_items()]]

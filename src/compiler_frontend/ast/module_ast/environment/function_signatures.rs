@@ -383,7 +383,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if default_mode == SignatureDefaultMode::DeferParameterDefaults {
             let mut early = self.early_const_function_signatures.borrow_mut();
             for parameter in &signature.parameters {
-                if parameter.default_range.is_some() {
+                if parameter.default.is_some() {
                     early.pending_defaults.insert(parameter.id, None);
                 }
             }
@@ -640,7 +640,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if !signature
             .parameters
             .iter()
-            .any(|param| param.default_range.is_some())
+            .any(|param| param.default.is_some())
         {
             return Ok(Vec::new());
         }
@@ -715,7 +715,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if !signature
             .parameters
             .iter()
-            .any(|param| param.default_range.is_some())
+            .any(|param| param.default.is_some())
         {
             return Ok(());
         }

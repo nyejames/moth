@@ -1,8 +1,8 @@
 $export
-fallback || -> I32:
+fallback {  -> I32:
     return 0
-;
+}
 
-invalid_private ||:
+invalid_private { :
     value = missing_name
-;
+}

@@ -1249,7 +1249,7 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
 
 /// Regression: a compile-time facade export owns no runtime work.
 ///
-/// WHAT: compiles a real project whose package facade exports `tally #|| -> I32` and records the
+/// WHAT: compiles a real project whose package facade exports `tally #{-> I32: ...}` and records the
 ///       facade's backend function roots during the real assembly path.
 /// WHY: facade root planning used to root every exported function, so a compile-time declaration
 ///      was selected as executable and package assembly failed with a compiler bug.
@@ -1328,7 +1328,7 @@ fn a_compile_time_facade_export_assembles_without_an_executable_root() {
         .expect("should write the page");
     fs::write(
         root.join("@package.moth"),
-        "$export\ntally #|| -> I32:\n    return 7\n;\n",
+        "$export\ntally #{  -> I32:\n    return 7\n}\n",
     )
     .expect("should write the package facade");
 

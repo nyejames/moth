@@ -7,9 +7,9 @@ Task = |
 TaskList as [Task]
 MaybeTask as Task?
 
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
 task = Task(identity(1))
 list TaskList = {task}

@@ -4,7 +4,7 @@
 @utils/formatting format_timestamp
 @widgets/badge render_badge
 
-render_about |profile UserProfile| -> String:
+render_about {profile UserProfile  -> String:
     return [:
         <div class="about">
             <h2>[profile.display_name]</h2>
@@ -14,4 +14,4 @@ render_about |profile UserProfile| -> String:
             [render_badge(profile.priority)]
         </div>
     ]
-;
+}

@@ -1,14 +1,14 @@
-pair_opt || -> String?, I32?:
+pair_opt {  -> String?, I32?:
     return none, none
-;
+}
 
-step_value |idx I32| -> I32, Error!:
+step_value {idx I32  -> I32, Error!:
     if idx is 2:
         return! Error("boom")
     ;
 
     return idx + 1
-;
+}
 
 i ~= 0
 sum ~= 0

@@ -1,10 +1,10 @@
-outer #|value I32| -> I32:
+outer #{value I32  -> I32:
     return inner(value)
-;
+}
 
-inner #|value I32| -> I32:
+inner #{value I32  -> I32:
     return value + 1
-;
+}
 
 result #I32 = outer(41)
 

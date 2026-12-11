@@ -1,13 +1,13 @@
-pair_err |name String| -> String, F64, Error!:
+pair_err {name String  -> String, F64, Error!:
     return! Error("boom")
-;
+}
 
-recover || -> String, F64:
+recover {  -> String, F64:
     first, score = pair_err("Ana") catch:
         then "x", 1.0
     ;
     return first, score
-;
+}
 
 name, score = recover()
 io.line([: [name]])

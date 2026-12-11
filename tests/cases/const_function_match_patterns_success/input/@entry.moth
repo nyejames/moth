@@ -8,54 +8,54 @@ Shape ::
     Empty,
 ;
 
-word_value #|spelling String| -> I32:
+word_value #{spelling String  -> I32:
     if spelling is:
         "one" => return 1
         "two" => return 2
         else => return 0
     ;
-;
+}
 
-letter_rank #|letter Char| -> I32:
+letter_rank #{letter Char  -> I32:
     if letter is:
         'a' => return 1
         <= 'm' => return 2
         else => return 3
     ;
-;
+}
 
-scalar_order #|letter Char| -> Bool:
+scalar_order #{letter Char  -> Bool:
     return letter > 'Ａ'
-;
+}
 
-runtime_scalar_order |letter Char| -> Bool:
+runtime_scalar_order {letter Char  -> Bool:
     return letter > 'Ａ'
-;
+}
 
-runtime_scalar_pattern |letter Char?| -> I32:
+runtime_scalar_pattern {letter Char?  -> I32:
     if letter is:
         > 'Ａ' => return 2
         |present| => return 1
         none => return 0
     ;
-;
+}
 
-area #|shape Shape| -> I32:
+area #{shape Shape  -> I32:
     if shape is:
         Circle(radius) => return radius * radius * 3
         Rect(width, height as tall) => return width * tall
         Empty => return 0
     ;
-;
+}
 
-square_side #|shape Shape| -> I32:
+square_side #{shape Shape  -> I32:
     if shape is:
         Rect(width, height) if width is height => return width
         else => return -1
     ;
-;
+}
 
-describe #|maybe I32?| -> I32:
+describe #{maybe I32?  -> I32:
     if maybe is:
         none => return -1
         0 => return 0
@@ -63,9 +63,9 @@ describe #|maybe I32?| -> I32:
         |present| if present < 0 => return present * -1
         |present| => return present * 2
     ;
-;
+}
 
-tally #|limit I32| -> I32:
+tally #{limit I32  -> I32:
     total ~= 0
     loop 0 to limit |index|:
         if index is:
@@ -79,9 +79,9 @@ tally #|limit I32| -> I32:
         ;
     ;
     return total
-;
+}
 
-first_large #|values [I32]| -> I32:
+first_large #{values [I32]  -> I32:
     loop values |value|:
         if value is:
             >= 10 => return value
@@ -89,10 +89,10 @@ first_large #|values [I32]| -> I32:
         ;
     ;
     return 0
-;
+}
 
 -- `count` takes its numeric type from the body, so its patterns materialise after the subject.
-step_kind #|limit I32| -> I32:
+step_kind #{limit I32  -> I32:
     count ~= 0
     loop 0 to limit |index|:
         ~count = count + 1
@@ -102,9 +102,9 @@ step_kind #|limit I32| -> I32:
         < 3 => return 1
         else => return 2
     ;
-;
+}
 
-bands #|price Dec2, ratio F64, raw Byte| -> I32:
+bands #{price Dec2, ratio F64, raw Byte  -> I32:
     band ~= 0
     if price is:
         1.50 => ~band = 1
@@ -120,9 +120,9 @@ bands #|price Dec2, ratio F64, raw Byte| -> I32:
         else =>
     ;
     return band
-;
+}
 
-removed_or #|fallback I32| -> I32:
+removed_or #{fallback I32  -> I32:
     values ~= {1}
     removed = ~values.remove(5) catch |err|:
         if fallback is:
@@ -131,7 +131,7 @@ removed_or #|fallback I32| -> I32:
         ;
     ;
     return removed
-;
+}
 
 word #I32 = word_value("two")
 missing_word #I32 = word_value("three")

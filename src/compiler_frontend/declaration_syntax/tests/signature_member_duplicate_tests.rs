@@ -1,4 +1,4 @@
-//! Focused member-name tests for the shared `| ... |` signature-member parser.
+//! Focused member-name tests for braced callable heads and pipe-delimited shells.
 //!
 //! WHAT: verifies that duplicate function parameters, struct fields, choice payload fields
 //! and trait-requirement parameters are rejected with `DuplicateDeclaration`
@@ -39,10 +39,7 @@ use crate::compiler_frontend::tokenizer::tokens::{
     TokenCursor, TokenIndex, TokenTag, TokenizerEntryMode,
 };
 
-/// Tokenize `source` and position the stream on the first opening `|` so a wrapper parser
-/// (`parse_record_body`, `parse_function_signature_syntax`, ...) can advance past it.
-///
-fn stream_positioned_at_open_bracket(
+fn tokenize_signature_source(
     source: &str,
     path_fork: &mut PathInternerFork,
     string_table: &mut StringTable,
@@ -65,7 +62,7 @@ fn stream_positioned_at_open_bracket(
     .expect("tokenization should succeed")
 }
 
-fn cursor_at_open_bracket(tokens: &LexedSource) -> TokenCursor<'_> {
+fn cursor_at_head(tokens: &LexedSource, delimiter: TokenTag) -> TokenCursor<'_> {
     let range = tokens
         .tokens
         .full_range()
@@ -78,12 +75,12 @@ fn cursor_at_open_bracket(tokens: &LexedSource) -> TokenCursor<'_> {
         .find_map(|index| {
             let index = TokenIndex::try_from_index(index)?;
             let token = tokens.tokens.token(index).ok()?;
-            (token.tag() == TokenTag::TYPE_PARAMETER_BRACKET).then_some(index)
+            (token.tag() == delimiter).then_some(index)
         })
-        .expect("test source must contain an opening `|`");
+        .expect("test source must contain the signature opener");
     cursor
         .set_position(open_index)
-        .expect("test cursor must seek to the opening `|`");
+        .expect("test cursor must seek to the signature opener");
     cursor
 }
 
@@ -202,8 +199,8 @@ fn duplicate_function_parameters_rejected_by_shared_parser() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
-    let token_stream = stream_positioned_at_open_bracket(
-        "fn | value I32, value I32 | -> I32 :",
+    let token_stream = tokenize_signature_source(
+        "fn { value I32, value I32   -> I32 :",
         &mut path_fork,
         &mut string_table,
         &mut span_builder,
@@ -212,7 +209,8 @@ fn duplicate_function_parameters_rejected_by_shared_parser() {
     let mut warnings = DiagnosticBag::new();
     let (expected_first_span, expected_duplicate_span) =
         duplicate_member_spans(&token_stream, &mut string_table, "value");
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_open_bracket(&token_stream));
+    let mut declaration_cursor =
+        DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
     let error = parse_function_signature_syntax_with_evaluation(
         &mut declaration_cursor,
         &mut warnings,
@@ -220,6 +218,7 @@ fn duplicate_function_parameters_rejected_by_shared_parser() {
         function_path,
         &mut path_fork,
         CallableEvaluation::Runtime,
+        &mut Vec::new(),
     )
     .expect_err("duplicate function parameters must be rejected by the shared parser");
 
@@ -237,7 +236,7 @@ fn duplicate_struct_fields_rejected_by_shared_parser() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
-    let token_stream = stream_positioned_at_open_bracket(
+    let token_stream = tokenize_signature_source(
         "| value I32, value I32 |",
         &mut path_fork,
         &mut string_table,
@@ -247,7 +246,10 @@ fn duplicate_struct_fields_rejected_by_shared_parser() {
     let mut warnings = DiagnosticBag::new();
     let (expected_first_span, expected_duplicate_span) =
         duplicate_member_spans(&token_stream, &mut string_table, "value");
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_open_bracket(&token_stream));
+    let mut declaration_cursor = DeclarationCursor::new(cursor_at_head(
+        &token_stream,
+        TokenTag::TYPE_PARAMETER_BRACKET,
+    ));
     let error = parse_record_body(
         &mut declaration_cursor,
         &mut string_table,
@@ -272,7 +274,7 @@ fn duplicate_choice_payload_fields_rejected_by_shared_parser() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
-    let token_stream = stream_positioned_at_open_bracket(
+    let token_stream = tokenize_signature_source(
         "| message String, message I32 |",
         &mut path_fork,
         &mut string_table,
@@ -282,7 +284,10 @@ fn duplicate_choice_payload_fields_rejected_by_shared_parser() {
     let mut warnings = DiagnosticBag::new();
     let (expected_first_span, expected_duplicate_span) =
         duplicate_member_spans(&token_stream, &mut string_table, "message");
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_open_bracket(&token_stream));
+    let mut declaration_cursor = DeclarationCursor::new(cursor_at_head(
+        &token_stream,
+        TokenTag::TYPE_PARAMETER_BRACKET,
+    ));
     let error = parse_record_body(
         &mut declaration_cursor,
         &mut string_table,
@@ -307,7 +312,7 @@ fn duplicate_trait_requirement_parameters_rejected_by_shared_parser() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
-    let token_stream = stream_positioned_at_open_bracket(
+    let token_stream = tokenize_signature_source(
         "| This, value I32, value I32 | -> I32 ;",
         &mut path_fork,
         &mut string_table,
@@ -317,7 +322,10 @@ fn duplicate_trait_requirement_parameters_rejected_by_shared_parser() {
     let mut warnings = DiagnosticBag::new();
     let (expected_first_span, expected_duplicate_span) =
         duplicate_member_spans(&token_stream, &mut string_table, "value");
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_open_bracket(&token_stream));
+    let mut declaration_cursor = DeclarationCursor::new(cursor_at_head(
+        &token_stream,
+        TokenTag::TYPE_PARAMETER_BRACKET,
+    ));
     let error = parse_trait_requirement_signature_syntax(
         &mut declaration_cursor,
         &mut warnings,
@@ -341,7 +349,7 @@ fn distinct_members_parse_successfully_through_shared_parser() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
-    let token_stream = stream_positioned_at_open_bracket(
+    let token_stream = tokenize_signature_source(
         "| first I32, second String |",
         &mut path_fork,
         &mut string_table,
@@ -349,7 +357,10 @@ fn distinct_members_parse_successfully_through_shared_parser() {
     );
     let struct_path = owner_path(&mut path_fork, &mut string_table);
     let mut warnings = DiagnosticBag::new();
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_open_bracket(&token_stream));
+    let mut declaration_cursor = DeclarationCursor::new(cursor_at_head(
+        &token_stream,
+        TokenTag::TYPE_PARAMETER_BRACKET,
+    ));
     let fields = parse_record_body(
         &mut declaration_cursor,
         &mut string_table,
@@ -394,8 +405,8 @@ fn parameter_default_unclosed_template_uses_missing_closing_bracket() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
-    let token_stream = stream_positioned_at_open_bracket(
-        "fn |prefix String = [: hi",
+    let token_stream = tokenize_signature_source(
+        "fn {prefix String = [: hi",
         &mut path_fork,
         &mut string_table,
         &mut span_builder,
@@ -404,7 +415,8 @@ fn parameter_default_unclosed_template_uses_missing_closing_bracket() {
     let eof_span = token_span_with_tag(&token_stream, TokenTag::EOF);
     let function_path = owner_path(&mut path_fork, &mut string_table);
     let mut warnings = DiagnosticBag::new();
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_open_bracket(&token_stream));
+    let mut declaration_cursor =
+        DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
 
     let error = parse_function_signature_syntax_with_evaluation(
         &mut declaration_cursor,
@@ -413,6 +425,7 @@ fn parameter_default_unclosed_template_uses_missing_closing_bracket() {
         function_path,
         &mut path_fork,
         CallableEvaluation::Runtime,
+        &mut Vec::new(),
     )
     .expect_err("an unclosed template default must fail signature parsing");
 
@@ -463,8 +476,8 @@ fn parameter_default_unclosed_parenthesis_reports_expected_delimiter() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
-    let token_stream = stream_positioned_at_open_bracket(
-        "fn |prefix String = [$before (1 + 2",
+    let token_stream = tokenize_signature_source(
+        "fn {prefix String = [$before (1 + 2",
         &mut path_fork,
         &mut string_table,
         &mut span_builder,
@@ -472,7 +485,8 @@ fn parameter_default_unclosed_parenthesis_reports_expected_delimiter() {
     let eof_span = token_span_with_tag(&token_stream, TokenTag::EOF);
     let function_path = owner_path(&mut path_fork, &mut string_table);
     let mut warnings = DiagnosticBag::new();
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_open_bracket(&token_stream));
+    let mut declaration_cursor =
+        DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
 
     let error = parse_function_signature_syntax_with_evaluation(
         &mut declaration_cursor,
@@ -481,6 +495,7 @@ fn parameter_default_unclosed_parenthesis_reports_expected_delimiter() {
         function_path,
         &mut path_fork,
         CallableEvaluation::Runtime,
+        &mut Vec::new(),
     )
     .expect_err("an unclosed call in a default must fail signature parsing");
 
@@ -533,8 +548,8 @@ fn reserved_keyword_parameter_rejected_by_shared_parser() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
-    let token_stream = stream_positioned_at_open_bracket(
-        "fn | by I32 | -> I32 :",
+    let token_stream = tokenize_signature_source(
+        "fn { by I32   -> I32 :",
         &mut path_fork,
         &mut string_table,
         &mut span_builder,
@@ -542,7 +557,8 @@ fn reserved_keyword_parameter_rejected_by_shared_parser() {
     let keyword_span = token_span(&token_stream, TokenTag::BY);
     let function_path = owner_path(&mut path_fork, &mut string_table);
     let mut warnings = DiagnosticBag::new();
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_open_bracket(&token_stream));
+    let mut declaration_cursor =
+        DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
 
     let error = parse_function_signature_syntax_with_evaluation(
         &mut declaration_cursor,
@@ -551,6 +567,7 @@ fn reserved_keyword_parameter_rejected_by_shared_parser() {
         function_path,
         &mut path_fork,
         CallableEvaluation::Runtime,
+        &mut Vec::new(),
     )
     .expect_err("a reserved keyword parameter must be rejected by the shared parser");
 

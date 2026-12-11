@@ -1,13 +1,13 @@
-can_error |name String| -> String, I32, Error!:
+can_error {name String  -> String, I32, Error!:
     return! Error("boom")
-;
+}
 
-rethrow |name String| -> String, I32, Error!:
+rethrow {name String  -> String, I32, Error!:
     value, numeric_value = can_error(name) catch |err|:
         return! err
     ;
     return value, numeric_value
-;
+}
 
 first, count = rethrow("Ana") catch:
 

@@ -3,6 +3,6 @@ point #= (
     from_cast = stored,
 )
 
-compare_projected_cast |value I32| -> Bool:
+compare_projected_cast {value I32  -> Bool:
     return point.from_cast is value catch then false
-;
+}

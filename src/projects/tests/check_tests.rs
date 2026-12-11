@@ -86,29 +86,29 @@ html #= ()
 /// The bodies are small enough that the 4096-token recovery work guard never fires before the
 /// default five-error module allowance is reached.
 const SIX_FAILING_ORDINARY_BODIES: &str = "\
-first || -> I32:
+first {  -> I32:
     return missing_one
-;
+}
 
-second || -> I32:
+second {  -> I32:
     return missing_two
-;
+}
 
-third || -> I32:
+third {  -> I32:
     return missing_three
-;
+}
 
-fourth || -> I32:
+fourth {  -> I32:
     return missing_four
-;
+}
 
-fifth || -> I32:
+fifth {  -> I32:
     return missing_five
-;
+}
 
-sixth || -> I32:
+sixth {  -> I32:
     return missing_six
-;
+}
 ";
 
 #[test]
@@ -307,12 +307,12 @@ fn check_compiles_unselected_same_module_source_closure() {
     fs::write(source_root.join("@entry.moth"), "value = 1\n").expect("should write page source");
     fs::write(
         source_root.join("orphan.moth"),
-        "@helper identity\nconsume |value I32| -> I32:\n    return identity(value)\n;\n",
+        "@helper identity\nconsume {value I32  -> I32:\n    return identity(value)\n}\n",
     )
     .expect("should write unselected consumer source");
     fs::write(
         source_root.join("helper.moth"),
-        "identity |value I32| -> I32:\n    return value\n;\n",
+        "identity {value I32  -> I32:\n    return value\n}\n",
     )
     .expect("should write unselected provider source");
 
@@ -689,7 +689,7 @@ fn write_nested_template_provider_module(root: &Path) {
     fs::create_dir_all(child.join("forms")).expect("should create provider module directories");
     fs::write(
         child.join("@mod.moth"),
-        "@forms/helper suffix\n\n$export @forms\nbutton #|label String| -> String:\n    return [:button:[label]:[suffix]]\n;\n",
+        "@forms/helper suffix\n\n$export @forms\nbutton #{label String  -> String:\n    return [:button:[label]:[suffix]]\n}\n",
     )
     .expect("should write provider root");
     fs::write(
@@ -937,7 +937,7 @@ fn check_retains_source_package_warning() {
     fs::write(src.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         package.join("@package.moth"),
-        "$export\nrun || -> I32:\n    value ~= \"hello\"\n    result ~= \"unset\"\n\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return 1\n;\n",
+        "$export\nrun {  -> I32:\n    value ~= \"hello\"\n    result ~= \"unset\"\n\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return 1\n}\n",
     )
     .expect("should write warning package root");
 
@@ -975,14 +975,14 @@ fn check_retains_source_package_warning() {
 #[test]
 fn check_freezes_project_local_generic_warning_identity() {
     let source = "\
-choose_generic type T |value T| -> I32:
+choose_generic type T {value T  -> I32:
     if \"one\" is:
         \"one\" => return 1
         \"one\" => return 1
         else => return 1
     ;
     return 1
-;
+}
 
 result I32 = choose_generic(1)
 ";
@@ -1303,9 +1303,9 @@ if value is:
     // Missing mutable call access has a compiler-owned reason key and is rejected by the shared
     // frontend before backend lowering.
     let error_source = "\
-increment |value ~I32|:
+increment {value ~I32 :
     ~value += 1
-;
+}
 
 count ~= 0
 increment(count)
@@ -1754,7 +1754,7 @@ fn check_source_on_budgeted_thread(source: String) -> (Vec<String>, usize) {
 }
 
 fn nested_conditional_source(depth: usize) -> String {
-    let mut source = String::from("nested |seed I32| -> I32:\n");
+    let mut source = String::from("nested {seed I32  -> I32:\n");
     for level in 1..=depth {
         source.push_str(&format!("{}if seed > 0:\n", "    ".repeat(level)));
     }
@@ -1762,7 +1762,7 @@ fn nested_conditional_source(depth: usize) -> String {
     for level in (1..=depth).rev() {
         source.push_str(&format!("{};\n", "    ".repeat(level)));
     }
-    source.push_str("    return seed\n;\n\nio.line([nested(1)])\n");
+    source.push_str("    return seed\n}\n\nio.line([nested(1)])\n");
     source
 }
 
@@ -1791,7 +1791,7 @@ fn chained_const_record_source(depth: usize) -> String {
 }
 
 fn grouped_numeric_function(expression: &str) -> String {
-    format!("grouped || -> U64:\n    value = {expression}\n    return value\n;\n")
+    format!("grouped {{  -> U64:\n    value = {expression}\n    return value\n}}\n")
 }
 
 fn nested_numeric_group_source(depth: usize) -> String {
@@ -1802,7 +1802,7 @@ fn nested_numeric_group_source(depth: usize) -> String {
 /// the walkers visit it.
 fn runtime_leaf_source(expression: &str) -> String {
     format!(
-        "grouped |x U64| -> U64:\n    value = {expression}\n    return value\n;\n\nio.line([: [grouped(2)]])\n"
+        "grouped {{x U64  -> U64:\n    value = {expression}\n    return value\n}}\n\nio.line([: [grouped(2)]])\n"
     )
 }
 
@@ -1818,8 +1818,8 @@ fn runtime_leaf_ungrouped_source(depth: usize) -> String {
 fn pending_binding_leaf_grouped_source(depth: usize) -> String {
     let expression = grouped_numeric_expression("x", depth);
     format!(
-        "take_u64 |value U64|:\n    io.line([: [value]])\n;\n\n\
-         grouped || -> U64:\n    x = 1\n    take_u64(x)\n    value = {expression}\n    return value\n;\n\n\
+        "take_u64 {{value U64 :\n    io.line([: [value]])\n}}\n\n\
+         grouped {{  -> U64:\n    x = 1\n    take_u64(x)\n    value = {expression}\n    return value\n}}\n\n\
          io.line([: [grouped()]])\n"
     )
 }
@@ -1955,11 +1955,11 @@ fn diagnostic_recovery_ast_work_guard_stop_reaches_check_report() {
     // four and is therefore refused by the work guard rather than reported.
     const VALID_BODY_WORK_TOKENS: u32 = 4;
     let valid_body_count = AST_RECOVERY_WORK_TOKENS / VALID_BODY_WORK_TOKENS;
-    let mut source = String::from("first || -> I32:\n    return missing\n;\n");
+    let mut source = String::from("first {  -> I32:\n    return missing\n}\n");
     for index in 0..valid_body_count {
-        source.push_str(&format!("\nvalid{index} || -> I32:\n    return 1\n;\n"));
+        source.push_str(&format!("\nvalid{index} {{  -> I32:\n    return 1\n}}\n"));
     }
-    source.push_str("\nzz_last || -> I32:\n    return also_missing\n;\n");
+    source.push_str("\nzz_last {  -> I32:\n    return also_missing\n}\n");
 
     let (_temp, root) = write_page_project("ast_work_guard", &source);
     let mut presented = None;
@@ -2012,7 +2012,7 @@ fn diagnostic_recovery_ast_work_guard_stop_reaches_check_report() {
 fn diagnostic_stop_metadata_preserves_failure_lanes() {
     let _test_guard = crate::timing::lock_instrumentation_tests();
     let source = "\
-warn || -> I32:
+warn {  -> I32:
     value ~= \"hello\"
     result ~= \"unset\"
     if value is:
@@ -2023,16 +2023,16 @@ warn || -> I32:
         else => ~result = \"other\"
     ;
     return 0
-;
-first || -> I32:
+}
+first {  -> I32:
     return missing
-;
-second || -> I32:
+}
+second {  -> I32:
     return also_missing
-;
-third || -> I32:
+}
+third {  -> I32:
     return third_missing
-;
+}
 ";
 
     let (_limited_temp, limited_root) = write_page_project_with_module_limit("2", source);
@@ -2114,7 +2114,7 @@ third || -> I32:
     // allowance, and a diagnosed module's freeze policy drops successful-body warnings equally
     // under either allowance rather than converting them into counted errors.
     let warning_only_source = "\
-warn || -> I32:
+warn {  -> I32:
     value ~= \"hello\"
     result ~= \"unset\"
     if value is:
@@ -2125,7 +2125,7 @@ warn || -> I32:
         else => ~result = \"other\"
     ;
     return 0
-;
+}
 ";
     let (_control_temp, control_root) = write_page_project("warning_control", warning_only_source);
     let mut control_report = None;

@@ -7,9 +7,9 @@
 -- `pending` stays unannotated so the origin is genuinely pending and the catch
 -- fragment is retained rather than a concrete equivalent.
 
-failing |value I32| -> I32, Error!:
+failing {value I32  -> I32, Error!:
     return! Error("mismatched fallback")
-;
+}
 
 pending = 1
 value = failing(pending) + 10 catch then "wrong"

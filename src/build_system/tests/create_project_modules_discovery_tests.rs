@@ -146,7 +146,7 @@ fn dependency_clause_keeps_one_cross_module_edge_for_multiple_selections() {
     .expect("should write page");
     fs::write(
         src.join("child/@mod.moth"),
-        "$export\ngreet || -> String:\n    return \"hi\"\n;\n$export\nfarewell || -> String:\n    return \"bye\"\n;\n",
+        "$export\ngreet {  -> String:\n    return \"hi\"\n}\n$export\nfarewell {  -> String:\n    return \"bye\"\n}\n",
     )
     .expect("should write child module root");
 
@@ -681,7 +681,7 @@ fn directory_stage0_rejects_missing_targets_under_child_module_roots_without_wat
     fs::write(src.join("child/@entry.moth"), "[:ok]\n").expect("should write child root");
     fs::write(
         src.join("support/@package.moth"),
-        "$export\nrender || -> String:\n    return \"support\"\n;\n",
+        "$export\nrender {  -> String:\n    return \"support\"\n}\n",
     )
     .expect("should write support root");
 
@@ -756,7 +756,7 @@ fn directory_stage0_rejects_missing_symlink_ancestors_without_watch() {
     fs::write(child.join("@entry.moth"), "[:ok]\n").expect("should write child root");
     fs::write(
         support.join("@package.moth"),
-        "$export\nrender || -> String:\n    return \"support\"\n;\n",
+        "$export\nrender {  -> String:\n    return \"support\"\n}\n",
     )
     .expect("should write support root");
     symlink(_outside_root.path(), src.join("external-alias"))
@@ -1066,7 +1066,7 @@ fn ordinary_synthetic_stage0_rejects_child_and_support_boundaries() {
     fs::write(child.join("existing.mtf"), "template body\n").expect("should write child content");
     fs::write(
         support.join("@package.moth"),
-        "$export\nrender || -> String:\n    return \"support\"\n;\n",
+        "$export\nrender {  -> String:\n    return \"support\"\n}\n",
     )
     .expect("should write support root");
     fs::write(support.join("existing.svg"), "resource").expect("should write support resource");
@@ -1148,7 +1148,7 @@ fn compile_single_file_frontend_retains_ordinary_boundary_registry() {
     fs::write(child.join("existing.mtf"), "template body\n").expect("should write child content");
     fs::write(
         support.join("@package.moth"),
-        "$export\nrender || -> String:\n    return \"support\"\n;\n",
+        "$export\nrender {  -> String:\n    return \"support\"\n}\n",
     )
     .expect("should write support root");
     fs::write(support.join("existing.svg"), "resource").expect("should write support resource");
@@ -1195,7 +1195,7 @@ fn single_file_entry_resolves_config_named_normal_module_directory() {
     fs::create_dir_all(&config_directory).expect("should create config-named directory");
     fs::write(
         config_directory.join("@mod.moth"),
-        "$export\nanswer || -> I64:\n    return 42\n;\n",
+        "$export\nanswer {  -> I64:\n    return 42\n}\n",
     )
     .expect("should write normal facade");
     let entry = root.join("@entry.moth");
@@ -1247,7 +1247,7 @@ fn single_file_entry_without_config_normal_facade_keeps_direct_special_diagnosti
     fs::create_dir_all(&config_directory).expect("should create config-named directory");
     fs::write(
         config_directory.join("ordinary.moth"),
-        "ordinary || -> I64:\n    return 7\n;\n",
+        "ordinary {  -> I64:\n    return 7\n}\n",
     )
     .expect("should write ordinary helper");
     let entry = root.join("@entry.moth");

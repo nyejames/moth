@@ -10,9 +10,9 @@ Wrapper = |
     value String,
 |
 
-req |this Wrapper| -> String:
+req {this Wrapper  -> String:
     return this.value
-;
+}
 
 Wrapper must A
 

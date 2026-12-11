@@ -1,15 +1,15 @@
 Holder = |items [I32]|
 
-replace type T |holder ~Holder, source [I32], tag T|:
+replace type T {holder ~Holder, source [I32], tag T :
     ~holder.items = source
-;
+}
 
-probe || -> I32:
+probe {  -> I32:
     source ~= {1}
     holder ~= Holder({0})
     replace(~holder, source, 0)
     ~source.push(2)
     return holder.items.length()
-;
+}
 
 io.line([:[probe()]])

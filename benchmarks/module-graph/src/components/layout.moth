@@ -2,7 +2,7 @@
 @components/listing render_listing
 @data/constants app_title
 
-render_page |card Card| -> String:
+render_page {card Card  -> String:
     rendered_card = render_card(card)
     cards = {card, Card("Nested", "Grouped import path")}
     return [:
@@ -12,4 +12,4 @@ render_page |card Card| -> String:
             [render_listing(cards)]
         </main>
     ]
-;
+}

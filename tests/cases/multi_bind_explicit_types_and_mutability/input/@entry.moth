@@ -1,6 +1,6 @@
-triple || -> I32, String, F64:
+triple {  -> I32, String, F64:
     return 1, "two", 3.0
-;
+}
 
 a, b String, c ~F64 = triple()
 ~c = c + 1.0

@@ -1,10 +1,10 @@
 Box = |child [I32]|
 
-marshal |items [I32]| -> I32:
+marshal {items [I32]  -> I32:
     box ~= Box(child = items)
     ~box.child.push(2)
     return box.child.length()
-;
+}
 
 source ~[I32] = {1}
 observed = marshal(source)

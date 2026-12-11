@@ -776,7 +776,7 @@ fn rejects_config_function_declarations() {
 
     let config_path = root.join(settings::CONFIG_FILE_NAME);
 
-    fs::write(&config_path, "helper ||:\n    entry_root = \"src\"\n;\n")
+    fs::write(&config_path, "helper { :\n    entry_root = \"src\"\n}\n")
         .expect("should write config");
 
     let mut config = Config::new(root.clone());

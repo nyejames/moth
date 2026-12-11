@@ -6,13 +6,13 @@ Counter = |
     value I32,
 |
 
-increment |this ~Counter|:
+increment {this ~Counter :
     ~this.value = this.value + 1
-;
+}
 
-add |this ~Counter, amount I32|:
+add {this ~Counter, amount I32 :
     ~this.value = this.value + amount
-;
+}
 
 Item = |
     id I32,
@@ -20,7 +20,7 @@ Item = |
 |
 
 -- Collection churn: build, mutate, and collapse.
-run_collection_churn || -> I32:
+run_collection_churn {  -> I32:
     items ~[I32] = {}
     loop 0 to 50 |i|:
         ~items.push(i * 2)
@@ -48,10 +48,10 @@ run_collection_churn || -> I32:
         ~total = total + value
     ;
     return total
-;
+}
 
 -- Map churn helper: reads and removes on a borrowed mutable map.
-map_read_remove |scores ~[String = I32]| -> I32:
+map_read_remove {scores ~[String = I32]  -> I32:
     initial_size = scores.length
     removed_beta = ~scores.remove("beta") catch:
         then 0
@@ -60,16 +60,16 @@ map_read_remove |scores ~[String = I32]| -> I32:
         then 0
     ;
     return initial_size + removed_beta + gamma
-;
+}
 
 -- Map churn helper: clears and reports final size.
-map_clear |scores ~[String = I32]| -> I32:
+map_clear {scores ~[String = I32]  -> I32:
     ~scores.clear()
     return scores.length
-;
+}
 
 -- Map churn: build a mutable map and exercise read/remove/clear.
-run_map_churn || -> I32:
+run_map_churn {  -> I32:
     scores ~[String = I32] = {}
     ~scores.set("alpha", 1) catch:
     ;
@@ -84,10 +84,10 @@ run_map_churn || -> I32:
     read_sum = map_read_remove(~scores)
     final_size = map_clear(~scores)
     return read_sum + final_size
-;
+}
 
 -- Borrow churn: shared and mutable access interleaved safely.
-run_borrow_churn || -> String:
+run_borrow_churn {  -> String:
     counter ~= Counter(0)
     ~counter.increment()
     ~counter.add(5)
@@ -96,10 +96,10 @@ run_borrow_churn || -> String:
     label ~= "count:"
     result = [: [label] [counter.value]]
     return result
-;
+}
 
 -- Struct collection with mutable receiver churn.
-run_struct_collection_churn || -> I32:
+run_struct_collection_churn {  -> I32:
     counters ~[Counter] = {}
     loop 0 to 20 |i|:
         ~counters.push(Counter(i))
@@ -113,10 +113,10 @@ run_struct_collection_churn || -> I32:
         ~total = total + fresh.value
     ;
     return total
-;
+}
 
 -- Entry
-run_collection_map_borrow_churn ||:
+run_collection_map_borrow_churn { :
     io.line("collection map borrow churn start")
 
     collection_sum = run_collection_churn()
@@ -127,6 +127,6 @@ run_collection_map_borrow_churn ||:
     io.line([: collection=[collection_sum] map=[map_sum] borrow=[borrow_result] struct=[struct_sum] ])
 
     io.line("collection map borrow churn complete")
-;
+}
 
 run_collection_map_borrow_churn()

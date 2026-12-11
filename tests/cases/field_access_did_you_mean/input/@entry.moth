@@ -3,6 +3,6 @@ Person = |
     age I32,
 |
 
-show |person Person| -> String:
+show {person Person  -> String:
     return person.nam
-;
+}

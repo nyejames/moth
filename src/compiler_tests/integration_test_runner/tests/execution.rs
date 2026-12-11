@@ -508,16 +508,16 @@ fn synthetic_single_file_registered_html_package_matches_directory_build() {
             fixture.directory.path().join("src/wrappers.moth"),
             "@builder/web/canvas get_canvas, context_2d, Canvas2d, set_fill_style, fill_rect\n\
              @labels marker\n\
-             paint |drawing ~Canvas2d|:\n\
+             paint {drawing ~Canvas2d :\n\
                  set_fill_style(~drawing, \"#202020\")\n\
                  fill_rect(~drawing, 0.0, 0.0, 10.0, 10.0)\n\
-             ;\n\
-             draw |id String| -> String, Error!:\n\
+             }\n\
+             draw {id String  -> String, Error!:\n\
                  element = get_canvas(id)!\n\
                  drawing ~= context_2d(element)!\n\
                  paint(~drawing)\n\
                  return marker\n\
-             ;\n",
+             }\n",
         )
         .expect("should write canvas helper module");
         fs::write(
@@ -1297,7 +1297,7 @@ fn synthetic_start_builtin_propagation_and_arithmetic_execute_directory_and_sing
     for directory_entry in [true, false] {
         for (source, expected) in [
             (
-                "load || -> String, Error!:\n    return \"loaded\"\n;\n\
+                "load {  -> String, Error!:\n    return \"loaded\"\n}\n\
                  value = load()!\n~[:[value]]\n",
                 "loaded",
             ),
@@ -1306,7 +1306,7 @@ fn synthetic_start_builtin_propagation_and_arithmetic_execute_directory_and_sing
                 "42",
             ),
             (
-                "product |left I32, right I32| -> I32:\n    return left * right\n;\n\
+                "product {left I32, right I32  -> I32:\n    return left * right\n}\n\
                  value = product(6, 7)\n~[:[value]]\n",
                 "42",
             ),
@@ -1339,7 +1339,7 @@ fn synthetic_start_local_catch_narrows_and_executes_directory_and_single_file() 
     for directory_entry in [true, false] {
         for (source, expected) in [
             (
-                "load || -> String, Error!:\n    return! Error(\"failed\", code = 0)\n;\n\
+                "load {  -> String, Error!:\n    return! Error(\"failed\", code = 0)\n}\n\
                  value = load() catch then \"recovered\"\n~[:[value]]\n",
                 "recovered",
             ),
@@ -1392,7 +1392,7 @@ fn synthetic_start_custom_error_diagnostics_render_after_worker_drop() {
     for directory_entry in [true, false] {
         let fixture = EntryFixture::new(
             "Failure = | message String |\n\
-             load || -> String, Failure!:\n    return! Failure(\"custom\")\n;\n\
+             load {  -> String, Failure!:\n    return! Failure(\"custom\")\n}\n\
              value = load()!\n~[:[value]]\n",
             directory_entry,
         );
@@ -1488,12 +1488,12 @@ fn synthetic_start_authored_return_stays_a_source_diagnostic() {
 fn synthetic_start_preserves_nested_returns_inside_authored_functions() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let fixture = EntryFixture::new(
-        "choose || -> String, Error!:\n\
+        "choose {  -> String, Error!:\n\
              if true:\n\
                  return \"nested\"\n\
              ;\n\
              return! Error(\"unused\")\n\
-         ;\n\
+         }\n\
          value = choose()!\n~[:[value]]\n",
         true,
     );
@@ -1520,7 +1520,7 @@ fn synthetic_start_wasm_rejects_reachable_failure_before_lir() {
     for directory_entry in [true, false] {
         for (source, expected_reason_key) in [
             (
-                "load || -> String, Error!:\n    return! Error(\"failed\")\n;\n\
+                "load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
                  value = load()!\n~[:[value]]\n",
                 "unsupported_backend_feature.error_values",
             ),
@@ -1793,7 +1793,7 @@ fn synthetic_start_failing_imported_provider_remains_dormant() {
     fs::create_dir(fixture.directory.path().join("src/provider")).expect("should create provider");
     fs::write(
         fixture.directory.path().join("src/provider/impl.moth"),
-        "load || -> String, Error!:\n    return! Error(\"provider-error\")\n;\n",
+        "load {  -> String, Error!:\n    return! Error(\"provider-error\")\n}\n",
     )
     .expect("should write failing provider helper");
     fs::write(
@@ -1864,9 +1864,9 @@ fn synthetic_start_expected_entry_code_from_linked_source_dependency_passes() {
             fixture.directory.path().join("src/support/@package.moth"),
             format!(
                 "$export\n\
-                     load || -> String, Error!:\n\
+                     load {{  -> String, Error!:\n\
                          return! Error(message = \"application-secret\", code = {code})\n\
-                     ;\n"
+                     }}\n"
             ),
         )
         .expect("should write fallible source dependency");
@@ -1914,7 +1914,7 @@ fn synthetic_start_failure_publishes_no_staged_runtime_fragments() {
     for directory_entry in [true, false] {
         for (source, code) in [
             (
-                "load || -> String, Error!:\n    return! Error(message = \"application-secret\", code = 0)\n;\n\
+                "load {  -> String, Error!:\n    return! Error(message = \"application-secret\", code = 0)\n}\n\
              [:static-survives]\n\
              io.line(\"before-failure\")\n\
              ~[:staged-before-failure]\n\
@@ -2065,9 +2065,9 @@ fn synthetic_start_dynamic_zero_range_step_is_entry_failure_without_body_output(
 #[test]
 fn synthetic_start_release_fallback_is_fixed_text_and_preserves_earlier_io() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let source = "load || -> String, Error!:\n\
+    let source = "load {  -> String, Error!:\n\
          return! Error(message = \"application-secret\", code = 0)\n\
-     ;\n\
+     }\n\
      [:static-survives]\n\
      io.line(\"before-failure\")\n\
      ~[:staged-before-failure]\n\
@@ -2161,9 +2161,9 @@ fn synthetic_start_stack_overflow_is_a_host_fault_not_a_caught_failure() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     for directory_entry in [true, false] {
         let fixture = EntryFixture::new(
-            "boom |depth I32| -> I32:\n\
+            "boom {depth I32  -> I32:\n\
              \x20   return boom(depth + 1)\n\
-             ;\n\
+             }\n\
              io.line(\"before-overflow\")\n\
              result = boom(0) catch:\n\
              \x20   io.line(\"handler-ran\")\n\

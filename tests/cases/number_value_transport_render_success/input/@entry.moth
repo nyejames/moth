@@ -8,17 +8,17 @@ NumberRow = |
     selected Dec3?,
 |
 
-alias_scale_zero |value Dec0| -> Dec:
+alias_scale_zero {value Dec0  -> Dec:
     return value
-;
+}
 
-relay_row |values [Dec2], row NumberRow| -> [Dec2], Dec3?:
+relay_row {values [Dec2], row NumberRow  -> [Dec2], Dec3?:
     return values, row.selected
-;
+}
 
-render_number4 |value Dec4| -> String:
+render_number4 {value Dec4  -> String:
     return [value]
-;
+}
 
 control #Dec2 = 2.50
 huge_alias = alias_scale_zero(huge_value)

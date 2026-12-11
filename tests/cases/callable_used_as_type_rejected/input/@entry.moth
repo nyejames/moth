@@ -1,6 +1,6 @@
-marker ||:
-;
+marker { :
+}
 
-reject_callable_annotation ||:
+reject_callable_annotation { :
     value marker = "ok"
-;
+}

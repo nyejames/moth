@@ -1,6 +1,6 @@
 -- Exercise control-flow semantics and surface outcomes in the final HTML artifact.
 
-calculate_score |input_value I32| -> I32:
+calculate_score {input_value I32  -> I32:
     if input_value < 3:
         return input_value * 2
     else
@@ -10,7 +10,7 @@ calculate_score |input_value I32| -> I32:
             return input_value + 1
         ;
     ;
-;
+}
 
 x = 10
 if_result ~= "unset"

@@ -1,4 +1,4 @@
-probe || -> I32:
+probe {  -> I32:
     receiver ~= {7, 8}
     value = receiver.get(0) catch:
         return 0
@@ -7,5 +7,5 @@ probe || -> I32:
         return 0
     ;
     return value + removed
-;
+}
 ~[:[probe()]]

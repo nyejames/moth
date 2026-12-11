@@ -5,6 +5,6 @@ Palette = |
 
 palette #= Palette()
 
-get_palette || -> String:
+get_palette {  -> String:
     return palette
-;
+}

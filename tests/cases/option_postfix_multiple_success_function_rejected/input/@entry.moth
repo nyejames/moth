@@ -1,8 +1,8 @@
-find_name || -> String?:
+find_name {  -> String?:
     return "Priya"
-;
+}
 
-display_pair || -> String?, String?:
+display_pair {  -> String?, String?:
     name = find_name()?
     return name, "guest"
-;
+}

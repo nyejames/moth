@@ -1,16 +1,16 @@
 @core/math atan2
 
-transport_f16 |value F16| -> F16:
+transport_f16 {value F16  -> F16:
     return value
-;
+}
 
-transport_f32 |value F32| -> F32:
+transport_f32 {value F32  -> F32:
     return value
-;
+}
 
-transport_f64 |value F64| -> F64:
+transport_f64 {value F64  -> F64:
     return value
-;
+}
 
 -- These spellings must reach their destination before runtime transport.
 half_midpoint #F16 = 1.00048828125

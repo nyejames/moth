@@ -5,13 +5,13 @@ Point = |
     y I32,
 |
 
-make #|value I32| -> Point:
+make #{value I32  -> Point:
     return Point(x = value, y = value + 1)
-;
+}
 
-read_x #|point Point| -> I32:
+read_x #{point Point  -> I32:
     return point.x
-;
+}
 
 result #I32 = make(3).x
 bound #I32 = read_x(Point(x = 7, y = 8))

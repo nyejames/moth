@@ -12,9 +12,9 @@ back_two #I32 = -2
 [loop {"red", "green", "blue"} by back_two |color, index|:back:[index]=[color];]
 
 -- The same named step folds inside a const template value binding.
-render_named_step || -> String:
+render_named_step {  -> String:
     value #= [loop {"red", "green", "blue"} by back_two |color, index|:val:[index]=[color];]
     return value
-;
+}
 
 ~[:[render_named_step()]]

@@ -1,7 +1,7 @@
-get_value |condition Bool| -> I32:
+get_value {condition Bool  -> I32:
     result = if condition then 1 else 0
     return result
-;
+}
 
 result = get_value(true)
 io.line([:value if declaration init result=[result]])

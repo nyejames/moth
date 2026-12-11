@@ -1,8 +1,8 @@
 Box = |field [I32]|
-mutate |a ~Box, b Box| -> I32:
+mutate {a ~Box, b Box  -> I32:
     ~a.field.push(3)
     return b.field.length()
-;
+}
 a ~= Box({1})
 b ~= Box({2})
 io.line([:[mutate(~a, b)],[a.field.length()]])

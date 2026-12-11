@@ -1,3 +1,3 @@
-snapshot || -> I32:
+snapshot {  -> I32:
     return copy this
-;
+}

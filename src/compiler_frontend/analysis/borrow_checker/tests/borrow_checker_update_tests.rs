@@ -76,11 +76,11 @@ fn assert_invalid_mutable_access_at(
 
 #[test]
 fn ordinary_updates_reject_definitely_and_possibly_uninitialized_targets() {
-    let source = "probe |flag Bool|:\n\
+    let source = "probe {flag Bool :\n\
 target ~= \"old\"\n\
 ~target = \"replacement\"\n\
 sentinel = 0\n\
-;";
+}";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let (module, type_environment) = lower_ast(ast, &mut string_table, &mut path_fork, &registry)
@@ -141,15 +141,15 @@ sentinel = 0\n\
 
 #[test]
 fn dedicated_result_updates_reject_definitely_and_possibly_uninitialized_targets() {
-    let source = "identity |input String| -> String:\n\
+    let source = "identity {input String  -> String:\n\
 return input\n\
-;\n\
-probe ||:\n\
+}\n\
+probe { :\n\
 argument ~= \"argument\"\n\
 target ~= \"old\"\n\
 unused = identity(argument)\n\
 sentinel = 0\n\
-;";
+}";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let (mut module, type_environment) =
@@ -259,16 +259,16 @@ sentinel = 0\n\
 
 #[test]
 fn dedicated_result_update_rejects_immutable_slot_and_alias_bindings() {
-    let source = "identity |input String| -> String:\n\
+    let source = "identity {input String  -> String:\n\
 return input\n\
-;\n\
-probe ||:\n\
+}\n\
+probe { :\n\
 mutable_root ~= \"root\"\n\
 argument ~= \"argument\"\n\
 target = \"old\"\n\
 unused = identity(argument)\n\
 sentinel = 0\n\
-;";
+}";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let (mut module, type_environment) =
@@ -379,10 +379,10 @@ sentinel = 0\n\
 
 #[test]
 fn reentered_definition_reinitializes_a_previously_live_local() {
-    let source = "probe |source String|:\n\
+    let source = "probe {source String :\n\
 target ~= \"old\"\n\
 sentinel = 0\n\
-;";
+}";
     with_definition_probe(source, |checker, layout| {
         let (target, block, definition) = definition_named(checker, &layout, "target");
         let source = local_index_named(checker, &layout, "source");
@@ -406,10 +406,10 @@ sentinel = 0\n\
 
 const ENTRY_BOX_DEFINITION: &str = r#"
 Box = |items [I32]|
-probe |input Box|:
+probe {input Box :
     prior ~= Box(input.items)
     target ~= Box(prior.items)
-;
+}
 "#;
 
 #[test]
@@ -486,13 +486,13 @@ fn first_heap_definition_matches_retirement_with_sparse_facts() {
 fn reentered_heap_definition_rebases_the_captured_and_retained_child() {
     let source = r#"
 Box = |items [I32]|
-probe |prior Box, flag Bool|:
+probe {prior Box, flag Bool :
     loop flag:
         target ~= Box(prior.items)
         retained = target.items
         observed = retained.length()
     ;
-;
+}
 "#;
     with_definition_probe(source, |checker, layout| {
         let (target, block, definition) = definition_named(checker, &layout, "target");
@@ -568,13 +568,13 @@ fn entry_definition_rebases_a_root_first_interned_by_capture() {
 
 #[test]
 fn ordinary_update_rejects_immutable_slot_and_alias_bindings() {
-    let source = "probe ||:\n\
+    let source = "probe { :\n\
 mutable_root ~= \"root\"\n\
 mutable_target ~= \"old\"\n\
 ~mutable_target = \"replacement\"\n\
 immutable_target = \"old\"\n\
 sentinel = 0\n\
-;";
+}";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let (mut module, type_environment) =
@@ -674,7 +674,7 @@ sentinel = 0\n\
 
 #[test]
 fn ordinary_mixed_update_checks_a_seeded_competing_holder() {
-    let source = "probe |flag Bool|:\n\
+    let source = "probe {flag Bool :\n\
 observer = \"observer\"\n\
 source ~= \"source\"\n\
 target ~= \"old\"\n\
@@ -686,7 +686,7 @@ else\n\
 ~target = \"replacement\"\n\
 sentinel = 0\n\
 observed = copy observer\n\
-;";
+}";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let (module, type_environment) = lower_ast(ast, &mut string_table, &mut path_fork, &registry)
@@ -760,10 +760,10 @@ observed = copy observer\n\
 
 #[test]
 fn dedicated_result_mixed_update_checks_a_seeded_competing_holder() {
-    let source = "identity |input String| -> String:\n\
+    let source = "identity {input String  -> String:\n\
 return input\n\
-;\n\
-probe |flag Bool|:\n\
+}\n\
+probe {flag Bool :\n\
 argument ~= \"argument\"\n\
 source ~= \"source\"\n\
 observer = \"observer\"\n\
@@ -776,7 +776,7 @@ else\n\
 unused = identity(argument)\n\
 sentinel = 0\n\
 observed = copy observer\n\
-;";
+}";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let (mut module, type_environment) =
@@ -991,9 +991,9 @@ first ~= copy data
 after = first
 "#,
         r#"
-identity |value I32| -> I32:
+identity {value I32  -> I32:
 return value
-;
+}
 original ~= 42
 returned = identity(original)
 ~original = 8
@@ -1028,22 +1028,22 @@ fn projected_load_through_an_alias_keeps_the_old_allocation() {
     for source in [
         r#"
 Pair = | first [I32], second [I32] |
-probe || -> I32:
+probe {  -> I32:
 pair ~= Pair(first = {1}, second = {2})
 view = pair
 old = view.first
 ~pair = Pair(first = {3, 4}, second = {5})
 return old.length()
-;
+}
 "#,
         r#"
 Pair = | first [I32], second [I32] |
-probe || -> I32:
+probe {  -> I32:
 pair ~= Pair(first = {1}, second = {2})
 old = pair.first
 ~pair = Pair(first = {3, 4}, second = {5})
 return old.length()
-;
+}
 "#,
     ] {
         check_source(source).expect("a projected value must survive rebinding its source binding");
@@ -1064,14 +1064,14 @@ fn projected_writer_can_outlive_a_directly_constructed_holder() {
     ] {
         let source = format!(
             "Pair = |first [I32], second [I32]|\n\
-             probe || -> I32:\n\
+             probe {{  -> I32:\n\
              holder ~= Pair({{1}}, {{0}})\n\
              writer ~= holder.first\n\
              ~holder = Pair({{2, 3}}, {{4}})\n\
              {first}\n\
              {second}\n\
              return new_count + old_count\n\
-             ;"
+             }}"
         );
         check_source(&source).expect("the directly constructed holders are independent");
     }
@@ -1089,17 +1089,17 @@ fn projected_writer_can_outlive_a_directly_constructed_holder() {
 fn mutable_projected_alias_conservatively_blocks_rebound_holder_read() {
     let source = r#"
 Pair = | first [I32], second [I32] |
-same_pair |value Pair| -> Pair:
+same_pair {value Pair  -> Pair:
 return value
-;
-probe || -> I32:
+}
+probe {  -> I32:
 original ~= Pair(first = {1}, second = {0})
 holder ~= same_pair(original)
 writer ~= holder.first
 ~holder = Pair(first = {2}, second = {3})
 read_after = holder.first.length()
 return read_after + writer.length()
-;
+}
 "#;
     let error = check_source(source)
         .expect_err("the conservative holder-cell identity must reject the live-alias read");
@@ -1110,16 +1110,16 @@ return read_after + writer.length()
 fn retained_writer_can_read_the_old_leaf_of_a_rebound_call_result() {
     let source = "\
 Pair = |first [I32], second [I32]|\n\
-same_pair |value Pair| -> Pair:\n\
+same_pair {value Pair  -> Pair:\n\
 return value\n\
-;\n\
-probe || -> I32:\n\
+}\n\
+probe {  -> I32:\n\
 original ~= Pair({1}, {0})\n\
 holder ~= same_pair(original)\n\
 writer ~= holder.first\n\
 ~holder = Pair({2}, {3})\n\
 return writer.length()\n\
-;";
+}";
     check_source(source).expect("reading through the writer does not access the rebound holder");
 }
 
@@ -1130,13 +1130,13 @@ return writer.length()\n\
 #[test]
 fn alias_write_through_uses_the_referent_cell() {
     let source = r#"
-identity |value I32| -> I32:
+identity {value I32  -> I32:
 return value
-;
-set_six |value ~I32|:
+}
+set_six {value ~I32 :
 ~value = 6
-;
-probe || -> I32:
+}
+probe {  -> I32:
 original = 5
 slot ~= 0
 ~slot = identity(original)
@@ -1144,7 +1144,7 @@ writer ~= slot
 ~writer = 6
 set_six(~writer)
 return slot
-;
+}
 "#;
     check_source(source)
         .expect("a write and mutable call through a scalar alias must target its mutable referent");
@@ -1161,25 +1161,25 @@ return slot
 fn alias_write_through_checks_live_referent_aliases_at_the_write() {
     for source in [
         r#"
-probe || -> I32:
+probe {  -> I32:
 slot ~= 0
 writer ~= slot
 view = writer
 ~writer = 6
 return view
-;
+}
 "#,
         r#"
-set_six |value ~I32|:
+set_six {value ~I32 :
 ~value = 6
-;
-probe || -> I32:
+}
+probe {  -> I32:
 slot ~= 0
 writer ~= slot
 view = writer
 set_six(~writer)
 return view
-;
+}
 "#,
     ] {
         let error = check_source(source)
@@ -1192,25 +1192,25 @@ return view
 
     for source in [
         r#"
-probe || -> I32:
+probe {  -> I32:
 slot ~= 0
 writer ~= slot
 view = writer
 ~writer = 6
 return slot
-;
+}
 "#,
         r#"
-set_six |value ~I32|:
+set_six {value ~I32 :
 ~value = 6
-;
-probe || -> I32:
+}
+probe {  -> I32:
 slot ~= 0
 writer ~= slot
 view = writer
 set_six(~writer)
 return slot
-;
+}
 "#,
     ] {
         check_source(source).expect("a dead shared alias must not block alias write-through");
@@ -1223,13 +1223,13 @@ return slot
 #[test]
 fn alias_without_recorded_cells_checks_provenance_on_update() {
     let source = r#"
-probe ||:
+probe { :
 source ~= {1, 2}
 target ~[I32] = {0}
 observer = source
 ~target = {4}
 after = observer.length()
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
@@ -1320,14 +1320,14 @@ after = observer.length()
 #[test]
 fn fresh_alias_write_records_referent_storage_for_later_aliases() {
     let source = r#"
-probe || -> I32:
+probe {  -> I32:
 slot ~= {0}
 writer ~= slot
 ~writer = {1}
 view = writer
 ~writer.push(2)
 return view.length()
-;
+}
 "#;
     let error = check_source(source)
         .expect_err("a shared view of a fresh alias value must block a later push");
@@ -1345,17 +1345,17 @@ fn fresh_alias_write_records_referent_storage_for_projected_same_call_arguments(
     let source = r#"
 Pair = | first I32, second I32 |
 
-mutate_and_read |target ~I32, observed I32| -> I32:
+mutate_and_read {target ~I32, observed I32  -> I32:
 ~target = 9
 return observed
-;
+}
 
-probe || -> I32:
+probe {  -> I32:
 pair ~= Pair(1, 2)
 writer ~= pair
 ~writer = Pair(3, 4)
 return mutate_and_read(~writer.first, writer.first)
-;
+}
 "#;
     let error = check_source(source)
         .expect_err("a mutable and shared projection argument must overlap after a fresh write");
@@ -1368,10 +1368,10 @@ return mutate_and_read(~writer.first, writer.first)
 #[test]
 fn fresh_alias_write_records_referent_storage_across_a_loop_backedge() {
     let source = r#"
-identity |value [I32]| -> [I32]:
+identity {value [I32]  -> [I32]:
     return value
-;
-probe || -> I32:
+}
+probe {  -> I32:
     slot ~= {1, 2}
     writer ~= slot
     view ~= {9}
@@ -1385,7 +1385,7 @@ probe || -> I32:
         ~flag = false
     ;
     return size
-;
+}
 "#;
     let error = check_source(source)
         .expect_err("a loop-carried view must block the next iteration's mutation");
@@ -1401,10 +1401,10 @@ probe || -> I32:
 #[test]
 fn joined_alias_with_a_slot_path_keeps_the_referent_value() {
     let source = r#"
-identity |value [I32]| -> [I32]:
+identity {value [I32]  -> [I32]:
     return value
-;
-probe |flag Bool| -> I32:
+}
+probe {flag Bool  -> I32:
     original ~= {1}
     slot ~= {0}
     writer ~= {0}
@@ -1418,7 +1418,7 @@ probe |flag Bool| -> I32:
     observed = identity(slot)
     ~original.push(4)
     return observed.length()
-;
+}
 "#;
     let error =
         check_source(source).expect_err("the joined alias may leave the old value in the slot");
@@ -1434,10 +1434,10 @@ probe |flag Bool| -> I32:
 #[test]
 fn derived_shared_view_read_is_not_a_foreign_slot_access() {
     let source = r#"
-identity |value [I32]| -> [I32]:
+identity {value [I32]  -> [I32]:
     return value
-;
-probe || -> I32:
+}
+probe {  -> I32:
     slot ~= {0}
     writer ~= slot
     ~writer = {1}
@@ -1445,7 +1445,7 @@ probe || -> I32:
     size = view.length()
     ~writer.push(2)
     return size
-;
+}
 "#;
     check_source(source)
         .expect("reading a derived view must not conflict with the alias that produced it");
@@ -1457,10 +1457,10 @@ probe || -> I32:
 #[test]
 fn source_slot_read_still_conflicts_with_the_mutable_alias() {
     let source = r#"
-identity |value [I32]| -> [I32]:
+identity {value [I32]  -> [I32]:
     return value
-;
-probe || -> I32:
+}
+probe {  -> I32:
     slot ~= {0}
     writer ~= slot
     ~writer = {1}
@@ -1469,7 +1469,7 @@ probe || -> I32:
     snapshot = slot
     ~writer.push(2)
     return size + snapshot.length()
-;
+}
 "#;
     let error = check_source(source)
         .expect_err("the source slot must stay unreadable while the alias is live");
@@ -1485,18 +1485,18 @@ fn projected_alias_chain_keeps_referent_overlap_for_replacement() {
     let source = r#"
 Pair = | first [I32], second [I32] |
 
-same_pair |value Pair| -> Pair:
+same_pair {value Pair  -> Pair:
     return value
-;
+}
 
-probe || -> I32:
+probe {  -> I32:
     original ~= Pair({1}, {0})
     holder ~= same_pair(original)
     writer ~= holder.first
     view = writer
     ~writer = {2, 3}
     return view.length()
-;
+}
 "#;
     let error = check_source(source)
         .expect_err("a projection-free alias chain must keep the projected referent overlap");
@@ -1515,11 +1515,11 @@ fn projected_alias_fresh_write_checks_mutability_of_storage_only() {
     let source = r#"
 Pair = | first [I32], second [I32] |
 
-identity |value [I32]| -> [I32]:
+identity {value [I32]  -> [I32]:
 return value
-;
+}
 
-probe || -> I32:
+probe {  -> I32:
 original = {1, 2}
 slot ~= Pair(first = {0}, second = {0})
 writer ~[I32] = {0}
@@ -1527,7 +1527,7 @@ writer ~[I32] = {0}
 ~writer = identity(original)
 ~writer = {3}
 return original.length()
-;
+}
 "#;
     check_source(source)
         .expect("replacing a field must not require mutability of the replaced value's origin");
@@ -1540,11 +1540,11 @@ return original.length()
 #[test]
 fn joined_alias_fresh_write_weakly_updates_possible_referents() {
     let source = r#"
-identity |value [I32]| -> [I32]:
+identity {value [I32]  -> [I32]:
 return value
-;
+}
 
-probe |flag Bool| -> I32:
+probe {flag Bool  -> I32:
 original ~= {1, 2}
 slot ~= {0}
 ~slot = identity(original)
@@ -1559,7 +1559,7 @@ else
 observed = identity(slot)
 ~original.push(4)
 return observed.length()
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
@@ -1677,13 +1677,13 @@ fn scalar_projected_aliases_allow_sibling_writes_but_reject_a_second_same_cell_l
     ] {
         let source = format!(
             "Pair = |left I32, right I32|\n\
-             probe || -> I32:\n\
+             probe {{  -> I32:\n\
              pair ~= Pair(1, 2)\n\
              left ~= pair.left\n\
              {right}\n\
              ~right = 7\n\
              return left + right\n\
-             ;"
+             }}"
         );
         let result = check_source(&source);
         if let Some(code) = expected_code {
@@ -1703,11 +1703,11 @@ fn prior_scalar_sibling_store_allows_direct_and_explicit_alias_access() {
     ] {
         let source = format!(
             "Pair = |left I32, right I32|\n\
-             probe || -> I32:\n\
+             probe {{  -> I32:\n\
              pair ~= Pair(1, 2)\n\
              ~pair.right = 4\n\
              {sequence}\n\
-             ;"
+             }}"
         );
         check_source(&source).expect("a prior store does not make sibling fields overlap");
     }
@@ -1722,13 +1722,13 @@ fn shared_scalar_observation_overlaps_the_same_field_or_its_aggregate() {
     ] {
         let source = format!(
             "Pair = |left I32, right I32|\n\
-             probe || -> I32:\n\
+             probe {{  -> I32:\n\
              pair ~= Pair(1, 2)\n\
              writer ~= pair.left\n\
              {observation}\n\
              ~writer = 7\n\
              return {later_read} + writer\n\
-             ;"
+             }}"
         );
         let result = check_source(&source);
         if overlaps {
@@ -1756,13 +1756,13 @@ fn named_heap_sibling_writes_check_shared_children_across_holder_alternatives() 
     ] {
         let source = format!(
             "Pair = |left [I32], right [I32]|\n\
-             probe |flag Bool| -> I32:\n\
+             probe {{flag Bool  -> I32:\n\
              items ~= {{3, 4}}\n\
              {setup}\n\
              observed = pair.left\n\
              ~pair.right.push(7)\n\
              return observed.length()\n\
-             ;"
+             }}"
         );
         if overlaps {
             let error = check_source(&source).expect_err("a live alias observes the shared child");
@@ -1828,13 +1828,13 @@ fn projected_cell_replacement_checks_explicit_old_descendants() {
 Leaf = |value I32|\n\
 Box = |leaf Leaf|\n\
 Pair = |left Box, right Box|\n\
-probe || -> I32:\n\
+probe {  -> I32:\n\
 leaf ~= Leaf(1)\n\
 pair ~= Pair(Box(leaf), Box(leaf))\n\
 hold = pair.left.leaf\n\
 ~pair.right = Box(Leaf(3))\n\
 return hold.value\n\
-;";
+}";
     assert_layer_conflict_at(source, "= Box(Leaf(3))");
 }
 
@@ -1861,11 +1861,11 @@ fn nested_mutable_call_reports_a_retained_reference() {
     let source = "\
 Box = |values [I32]|\n\
 Pair = |left Box, right Box|\n\
-probe ||:\n\
+probe { :\n\
 child = Box({2})\n\
 pair ~= Pair(child, child)\n\
 ~pair.right.values.push(3)\n\
-;";
+}";
     assert_retained_reference_error(
         source,
         "pair",
@@ -1881,7 +1881,7 @@ fn retained_reference_does_not_name_an_indistinguishable_source() {
             "\
 Box = |value I32|\n\
 Pair = |left Box, right Box|\n\
-probe |first Bool, second Bool|:\n\
+probe {{first Bool, second Bool :\n\
     pair ~= Pair(Box(1), Box(2))\n\
     if first:\n\
         {source_binding} = Box(3)\n\
@@ -1891,7 +1891,7 @@ probe |first Bool, second Bool|:\n\
         item ~Pair = pair\n\
         ~item.right.value = 5\n\
     ;\n\
-;"
+}}"
         )
     };
     assert_retained_reference_error(
@@ -1948,12 +1948,12 @@ fn projected_cell_fixture(pair: &str, observe: &str, write: &str, read: &str) ->
     format!(
         "Box = |value I32|\n\
          Pair = |left Box, right Box|\n\
-         probe || -> I32:\n\
+         probe {{  -> I32:\n\
          {pair}\n\
          hold = {observe}\n\
          {write}\n\
          return {read}\n\
-         ;"
+         }}"
     )
 }
 
@@ -1968,14 +1968,14 @@ fn duplicate_collection_children_remain_aliased_after_removal() {
         ),
     ] {
         let source = format!(
-            "probe || -> I32:\n\
+            "probe {{  -> I32:\n\
                 child ~= {{1}}\n\
                 {binding}\n\
                 detached ~= ~entries.remove({removed}) catch then {{0}}\n\
                 ~detached.push(2)\n\
                 remaining = entries.get({surviving}) catch then {{0}}\n\
                 return remaining.length()\n\
-            ;"
+            }}"
         );
         assert_layer_conflict_at(&source, "detached.push");
     }
@@ -1986,13 +1986,13 @@ fn copy_keeps_a_lazy_child_reachable_by_two_paths() {
     let source = "\
 Box = |items [I32]|\n\
 Pair = |right [I32], left Box|\n\
-probe |input Box| -> I32:\n\
+probe {input Box  -> I32:\n\
     source = Pair(input.items, input)\n\
     owned ~= copy source\n\
     observed = Box(owned.right)\n\
     ~owned.left.items.push(2)\n\
     return observed.items.length()\n\
-;";
+}";
     assert_layer_conflict_at(source, "items.push");
 }
 
@@ -2027,13 +2027,13 @@ fn lookup_observations_distinguish_direct_and_conditional_overwrite() {
     let fixture = |replacement| {
         format!(
             r#"
-probe |flag Bool| -> I32, Error!:
+probe {{flag Bool  -> I32, Error!:
     scores ~[String = I32] = {{"k" = 7}}
     score ~= scores.get("k")!
     ~scores.clear()
     {replacement}
     return score
-;
+}}
 ~[:[probe(true)!],[probe(false)!]]
 "#
         )
@@ -2083,24 +2083,24 @@ fn option_wrapped_shared_view_blocks_whole_mutable_call() {
         let source = format!(
             r#"Holder = |items [I32]|
 
-inspect |items [I32]?, count I32| -> I32:
+inspect {{items [I32]?, count I32  -> I32:
     if items is |found|:
         return found.length() * 10 + count
     ;
     return count
-;
+}}
 
-replace |holder ~Holder| -> I32:
+replace {{holder ~Holder  -> I32:
     ~holder.items = {{9, 9, 9}}
     return 0
-;
+}}
 
-probe || -> I32:
+probe {{  -> I32:
     holder ~= Holder({{1}})
     maybe [I32]? = {payload}
     first = replace(~holder)
     return inspect(maybe, first)
-;
+}}
 ~[:[probe()]]"#
         );
         let result = check_source(&source);

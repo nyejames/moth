@@ -1,11 +1,11 @@
 AuditBox = |audit_child [I32]|
-f |dest ~[I32]|:
+f {dest ~[I32] :
     root ~= {1}
     source ~= root
     ~dest = source
     first = dest.length()
     second = source.length()
     io.line([:[first + second]])
-;
+}
 audit_parent ~= AuditBox({0})
 f(~audit_parent.audit_child)

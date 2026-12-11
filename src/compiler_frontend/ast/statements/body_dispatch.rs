@@ -457,11 +457,11 @@ pub(crate) fn parse_function_body_statements(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> StatementDispatchResult<ParsedBody> {
-    // Header capture already balanced a function body at its own closer, so that `;` never reaches
-    // this loop. The signature colon still encloses every opener the body contains, and it is the
-    // canonical token immediately before the captured range.
+    // Header capture balances the callable's `}`. The signature colon remains the layout anchor
+    // for Alpha controls and is the canonical token immediately before the captured body.
     if body_opening.is_none() && context.kind == ContextKind::Function {
         context.enclosing_opener = function_signature_opening(token_stream)?;
+        token_stream.record_callable_closer();
     }
 
     // Authored statement order for this body, including every position whose statement could not
@@ -920,9 +920,8 @@ pub(crate) fn parse_function_body_statements(
                     )));
                 }
 
-                // Top-level code owns no block, so a `;` here can only be a stray closer.
-                // Accepting it would end the start body and silently drop what follows.
-                ContextKind::Module => {
+                // Neither an entry nor the outermost function body is closed by `;`.
+                ContextKind::Module | ContextKind::Function => {
                     return Err(statement_dispatch_error(unexpected_scope_close(
                         UnexpectedScopeCloseContext::TopLevel,
                         token_stream,

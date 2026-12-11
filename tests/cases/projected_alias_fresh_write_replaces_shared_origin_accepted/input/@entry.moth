@@ -3,11 +3,11 @@
 
 Pair = | first [I32], second [I32] |
 
-identity |value [I32]| -> [I32]:
+identity {value [I32]  -> [I32]:
     return value
-;
+}
 
-probe || -> I32:
+probe {  -> I32:
     original = {1, 2}
     slot ~= Pair(first = {0}, second = {0})
     writer ~[I32] = {0}
@@ -15,7 +15,7 @@ probe || -> I32:
     ~writer = identity(original)
     ~writer = {3}
     return original.length()
-;
+}
 
 result = probe()
 io.line([: projected_alias_fresh_write result=[result]])

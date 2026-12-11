@@ -170,6 +170,13 @@ pub struct TokenSequenceRange {
 const _: () = assert!(std::mem::size_of::<TokenSequenceRange>() == 8);
 
 impl TokenSequenceRange {
+    pub(crate) fn from_range(range: TokenRange) -> Self {
+        Self {
+            start: range.start(),
+            end: range.end(),
+        }
+    }
+
     pub const fn start(self) -> TokenIndex {
         self.start
     }
@@ -388,17 +395,10 @@ impl TokenSequenceStore {
             .filter(|len| *len <= u32::MAX as usize)
             .ok_or(TokenSequenceError::Capacity)?;
         self.ranges
-            .extend(ranges.iter().map(|range| TokenSequenceRange {
-                start: range.start(),
-                end: range.end(),
-            }));
+            .extend(ranges.iter().copied().map(TokenSequenceRange::from_range));
         self.sequence_offsets
             .push(u32::try_from(end).map_err(|_| TokenSequenceError::Capacity)?);
         Ok(id)
-    }
-
-    pub fn validate_id(&self, id: TokenSequenceId) -> Result<(), TokenSequenceError> {
-        self.ranges(id).map(|_| ())
     }
 
     pub fn rebind_source_identity(&mut self, source: SourceId) {
@@ -437,13 +437,15 @@ impl TokenSequenceStore {
 #[derive(Clone, Copy, Debug)]
 pub struct TokenSequenceView<'a> {
     pub(super) tokens: &'a SourceTokens,
-    pub(super) id: TokenSequenceId,
+    pub(super) entries: &'a [TokenSequenceRange],
 }
 
 impl<'a> TokenSequenceView<'a> {
     fn new(tokens: &'a SourceTokens, id: TokenSequenceId) -> Result<Self, TokenSequenceError> {
-        tokens.sequence_store.validate_id(id)?;
-        Ok(Self { tokens, id })
+        Ok(Self {
+            tokens,
+            entries: tokens.sequence_store.ranges(id)?,
+        })
     }
 
     pub const fn source(self) -> SourceId {
@@ -451,31 +453,34 @@ impl<'a> TokenSequenceView<'a> {
     }
 
     pub fn ranges(self) -> impl ExactSizeIterator<Item = TokenRange> + 'a {
-        self.tokens
-            .sequence_store
-            .ranges(self.id)
-            .expect("validated token sequence view has a valid handle")
-            .iter()
-            .copied()
-            .map(move |entry| {
-                TokenRange::new(self.source(), entry.start(), entry.end())
-                    .expect("validated token sequence entry is ordered")
-            })
+        self.entries.iter().copied().map(move |entry| {
+            TokenRange::new(self.source(), entry.start(), entry.end())
+                .expect("validated token sequence entry is ordered")
+        })
     }
 
     pub fn range_at(self, index: usize) -> Result<TokenRange, TokenSequenceError> {
         let entry = self
-            .tokens
-            .sequence_store
-            .ranges(self.id)?
+            .entries
             .get(index)
             .copied()
             .ok_or(TokenSequenceError::OutOfRange {
                 raw: index as u32,
-                len: self.tokens.sequence_store.ranges(self.id)?.len(),
+                len: self.entries.len(),
             })?;
         Ok(TokenRange::new(self.source(), entry.start(), entry.end())
             .expect("validated token sequence entry is ordered"))
+    }
+
+    /// The source cover of a retained sequence, including any gaps between its visible runs.
+    pub(crate) fn source_extent(self) -> TokenRange {
+        let start = self
+            .entries
+            .first()
+            .map_or(TokenIndex::from_raw(0), |entry| entry.start());
+        let end = self.entries.last().map_or(start, |entry| entry.end());
+        TokenRange::new(self.source(), start, end)
+            .expect("validated token sequence has ordered runs")
     }
 
     pub fn len(self) -> usize {

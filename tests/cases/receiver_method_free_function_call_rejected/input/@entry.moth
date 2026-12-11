@@ -2,9 +2,9 @@ Wrapper = |
     value I32,
 |
 
-unwrap |this Wrapper| -> I32:
+unwrap {this Wrapper  -> I32:
     return this.value
-;
+}
 
 w = Wrapper(42)
 -- Calling a receiver method as a free function must be rejected

@@ -1,12 +1,12 @@
-stop |target ~I32, number I32| -> !:
+stop {target ~I32, number I32  -> !:
     ~target = 8
     assert(false, "stop")
-;
+}
 
-replace |target ~I32| -> I32:
+replace {target ~I32  -> I32:
     ~target = 9
     return 0
-;
+}
 
 slot ~= 2
 other ~= 3

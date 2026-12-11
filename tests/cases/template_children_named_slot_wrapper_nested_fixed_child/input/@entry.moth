@@ -6,9 +6,9 @@
 -- the ordinary composed contribution and the deferred runtime conditional and
 -- loop wrappers. A false condition and a zero-iteration loop emit no wrapper,
 -- so no fixed child appears for them.
-identity |value I32| -> I32:
+identity {value I32  -> I32:
     return value
-;
+}
 
 rows = [$before [:[$before [$html:<b style="[$slot row_style]">], $after [$html:</b>]:[:fixed]][$html:<b style="[$slot row_style]">]], $after [$html:</b>]:[$slot]]
 

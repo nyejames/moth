@@ -2154,19 +2154,19 @@ fn named_call_stages_pins_and_values_in_authored_order_but_passes_abi_slots() {
     let fixture = PreparedHirFixture::new(
         r"Leaf = |item I32|
 Holder = |inner Leaf|
-mark || -> I32:
+mark {  -> I32:
     return 3
-;
-later || -> I32:
+}
+later {  -> I32:
     return 4
-;
-consume |marker I32, slot ~I32, fixed ~I32, fresh ~I32, snapshot [I32], tail I32, link ~I32|:
+}
+consume {marker I32, slot ~I32, fixed ~I32, fresh ~I32, snapshot [I32], tail I32, link ~I32 :
     ~fixed = marker
-;
-probe |holder ~Holder, slot ~I32, list [I32], owner ~I32|:
+}
+probe {holder ~Holder, slot ~I32, list [I32], owner ~I32 :
     alias ~= owner
     consume(fixed = ~holder.inner.item, slot = ~slot, link = ~alias, snapshot = copy list, fresh = 7, marker = mark(), tail = later())
-;
+}
 ",
     );
     let module = &fixture.hir;
@@ -2364,19 +2364,19 @@ fn fallible_source_method_acquires_receiver_before_authored_arguments() {
         let source = format!(
             r#"Pair = |left I32, right I32|
 Holder = |pair Pair|
-use_pair |this {mode}Pair, amount I32, spare I32 = 0| -> I32, Error!:
+use_pair {{this {mode}Pair, amount I32, spare I32 = 0  -> I32, Error!:
     return this.left + amount + spare
-;
-change |target ~{change_type}| -> I32{error_slot}:
+}}
+change {{target ~{change_type}  -> I32{error_slot}:
     ~target = {replacement}
     {later_return}
-;
-probe || -> I32:
+}}
+probe {{  -> I32:
     bucket ~= {initial}
     other ~= {initial}
     result = {receiver}.use_pair(amount = change(~{changed})) catch then 0
     return result + {read}
-;
+}}
 ~[:[probe()]]
 "#
         );

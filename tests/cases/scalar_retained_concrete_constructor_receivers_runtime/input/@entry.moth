@@ -22,9 +22,9 @@ CountBox = |
     amount U64,
 |
 
-receive_u64 |value U64| -> String:
+receive_u64 {value U64  -> String:
     return cast value
-;
+}
 
 CodeChoice ::
     Filled |
@@ -33,19 +33,19 @@ CodeChoice ::
     Empty,
 ;
 
-describe_code |chosen CodeChoice| -> String:
+describe_code {chosen CodeChoice  -> String:
     if chosen is:
         Filled(code) => return receive_u64(code)
         Empty => return "empty"
     ;
-;
+}
 
 step_count ~U32 = 0
 
-mark_step |seen ~U32| -> U32:
+mark_step {seen ~U32  -> U32:
     ~seen += 1
     return 7
-;
+}
 
 OrderedBox = |
     order U32,

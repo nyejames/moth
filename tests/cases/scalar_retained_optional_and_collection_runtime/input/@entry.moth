@@ -29,9 +29,9 @@
 -- its own pending argument origin, so no retained source is shared across
 -- completions and no loop binding shadows a visible name.
 
-receive_u64 |value U64| -> String:
+receive_u64 {value U64  -> String:
     return cast value
-;
+}
 
 Reader = |
     meter U64,
@@ -46,98 +46,98 @@ Batch = |
     values [U64],
 |
 
-find_meter |this Reader, id I32| -> Meter?:
+find_meter {this Reader, id I32  -> Meter?:
     if id is 0:
         return none
     ;
     return Meter(amount = this.meter)
-;
+}
 
-read |this Reader, id I32| -> U64, Error!:
+read {this Reader, id I32  -> U64, Error!:
     if id is 0:
         return! Error("missing meter")
     ;
     return this.step
-;
+}
 
 -- Rebuilds the projected amount as a meter so the retained chain can stay the
 -- argument of the returned expression while the slot keeps `Meter?`.
-meter_with_amount |amount U64| -> Meter:
+meter_with_amount {amount U64  -> Meter:
     return Meter(amount = amount)
-;
+}
 
-meter_present |reader Reader| -> Meter?:
+meter_present {reader Reader  -> Meter?:
     pending = 1
     return meter_with_amount((reader.find_meter(pending)?).amount)
-;
+}
 
-meter_absent |reader Reader| -> Meter?:
+meter_absent {reader Reader  -> Meter?:
     pending = 0
     return meter_with_amount((reader.find_meter(pending)?).amount)
-;
+}
 
-group_amounts |seed I32| -> [U64]:
+group_amounts {seed I32  -> [U64]:
     return {1, 2, 3, 4, 5}
-;
+}
 
-grouped_sum || -> U64:
+grouped_sum {  -> U64:
     pending = 1
     total ~= 0
     loop (group_amounts(pending)) |amount|:
         ~total = total + amount
     ;
     return total
-;
+}
 
-make_batch |seed I32| -> Batch:
+make_batch {seed I32  -> Batch:
     values [U64] = {4, 6, 9}
     return Batch(values = values)
-;
+}
 
-projected_sum || -> U64:
+projected_sum {  -> U64:
     pending = 1
     total ~= 0
     loop (make_batch(pending)).values |amount|:
         ~total = total + amount
     ;
     return total
-;
+}
 
-maybe_amounts |seed I32| -> [U64]?:
+maybe_amounts {seed I32  -> [U64]?:
     if seed is 0:
         return none
     ;
     amounts [U64] = {2, 6}
     return amounts
-;
+}
 
 -- Carries the loop's sum out in the collection shape the `?` operand fixes.
-totals_of |value U64| -> [U64]:
+totals_of {value U64  -> [U64]:
     return {value}
-;
+}
 
-optional_sum || -> [U64]?:
+optional_sum {  -> [U64]?:
     pending = 1
     total ~= 0
     loop maybe_amounts(pending)? |amount|:
         ~total = total + amount
     ;
     return totals_of(total)
-;
+}
 
-optional_absent || -> [U64]?:
+optional_absent {  -> [U64]?:
     pending = 0
     total ~= 0
     loop maybe_amounts(pending)? |amount|:
         ~total = total + amount
     ;
     return totals_of(total)
-;
+}
 
-bang_total |reader Reader| -> U64, Error!:
+bang_total {reader Reader  -> U64, Error!:
     pending = 1
     return (reader.read(pending))! + 1
-;
+}
 
 reader = Reader(meter = 7, step = 1)
 

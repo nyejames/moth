@@ -1,7 +1,7 @@
-//! Function-signature parsing and function-call AST helpers.
+//! Resolve retained function signatures and defaults into AST callable contracts.
 //!
-//! WHAT: parses function signatures, return lists, and host/user call metadata used by AST construction.
-//! WHY: function syntax has enough dedicated parsing and type-shape rules to live outside the general statement parser.
+//! The declaration parser owns the head's structure; this stage resolves its types and
+//! evaluates defaults in the declaring scope.
 
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue};
@@ -361,7 +361,7 @@ pub(crate) fn signature_member_to_declaration(
     };
 
     let member_span = member.span;
-    let value = if member.default_range.is_none()
+    let value = if member.default.is_none()
         || default_mode == SignatureDefaultMode::DeferParameterDefaults
     {
         DeclarationValue::Absent
@@ -754,21 +754,13 @@ pub(crate) fn parse_signature_default_expression(
         string_table,
         &*path_fork,
     );
-    // The default range is canonical source provenance. Nest an explicit cursor over the live
-    // owner so bounded expression handoffs retain canonical ownership; the canonical view reports
-    // EOF at the range end and excludes that synthetic EOF from canonical positions.
-    let range = member.default_range.ok_or_else(|| {
+    let default = member.default.ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             "signature default expression range was unexpectedly empty",
         )
     })?;
-    let mut expression_stream = source_owner.nested_cursor(range).map_err(|error| {
-        InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            format!("signature default expression range is outside its source owner: {error:?}"),
-        )
-    })?;
+    let mut expression_stream = source_owner.signature_default_cursor(default)?;
 
     let input = ExpressionParseInput::new(
         ExpressionParseResources {

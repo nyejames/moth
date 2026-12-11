@@ -63,37 +63,37 @@ const SOURCE: &str = r#"
 Holder = |tag I32|
 Other = |tag I32|
 Pair = |left Holder, right Holder|
-choose |a Holder, b Holder, c Holder, d Holder| -> Holder:
+choose {a Holder, b Holder, c Holder, d Holder  -> Holder:
     if a.tag is 0:
         return d
     ;
     return a
-;
-writer |a Holder, b Holder, c Holder, d Holder| -> Holder:
+}
+writer {a Holder, b Holder, c Holder, d Holder  -> Holder:
     return choose(a, b, c, d)
-;
-relay |a Holder, b Holder, c Holder, d Holder, spare Other| -> Holder, Other:
+}
+relay {a Holder, b Holder, c Holder, d Holder, spare Other  -> Holder, Other:
     value = writer(a, b, c, d)
     return value, spare
-;
-projected |a Holder, b Holder, c Holder, d Holder, spare Other| -> Holder:
+}
+projected {a Holder, b Holder, c Holder, d Holder, spare Other  -> Holder:
     value, unused = relay(a, b, c, d, spare)
     return value
-;
-scheduled |a Holder, b Holder, c Holder, d Holder| -> I32:
+}
+scheduled {a Holder, b Holder, c Holder, d Holder  -> I32:
     unused = writer(a, b, c, d)
     return 5
-;
-update_and_read |target ~I32, observed I32|:
+}
+update_and_read {target ~I32, observed I32 :
     ~target = copy observed
-;
-rejected |pair ~Pair, b Holder, c Holder| -> I32:
+}
+rejected {pair ~Pair, b Holder, c Holder  -> I32:
     spare ~= 15
     value = writer(pair.left, b, c, pair.right)
     update_and_read(~pair.left.tag, value.tag)
     ~pair.right.tag = 17
     return value.tag
-;
+}
 "#;
 
 const FIRST_CONFLICT: &str = "~pair.left.tag, value.tag";
@@ -833,17 +833,17 @@ fn snapshot_witness_generated_diagnostics() {
 
 const QUOTIENT_SOURCE: &str = r#"
 Holder = |items [I32]|
-put |h ~Holder, a [I32], b [I32], c [I32], d [I32], choose_a Bool, tag I32|:
+put {h ~Holder, a [I32], b [I32], c [I32], d [I32], choose_a Bool, tag I32 :
     if choose_a:
         ~h.items = a
     else
         ~h.items = b
     ;
-;
-relay |h ~Holder, a [I32], b [I32], c [I32], d [I32], choose_a Bool|:
+}
+relay {h ~Holder, a [I32], b [I32], c [I32], d [I32], choose_a Bool :
     put(~h, a, b, c, d, choose_a, 0)
-;
-probe || -> I32:
+}
+probe {  -> I32:
     a = {1}
     b ~= {2}
     c = {3}
@@ -852,33 +852,33 @@ probe || -> I32:
     relay(~h, a, b, c, d, true)
     ~b.push(9)
     return h.items.length()
-;
+}
 "#;
 
 const SHORT_QUOTIENT_SOURCE: &str = r#"
 Holder = |items [I32]|
-put |h ~Holder, a [I32], b [I32], choose_a Bool, tag I32|:
+put {h ~Holder, a [I32], b [I32], choose_a Bool, tag I32 :
     if choose_a:
         ~h.items = a
     else
         ~h.items = b
     ;
-;
-relay |h ~Holder, a [I32], b [I32], choose_a Bool|:
+}
+relay {h ~Holder, a [I32], b [I32], choose_a Bool :
     put(~h, a, b, choose_a, 0)
-;
-probe || -> I32:
+}
+probe {  -> I32:
     a = {1}
     b = {2}
     h ~= Holder(a)
     relay(~h, a, b, true)
     return h.items.length()
-;
+}
 "#;
 
 const NESTED_QUOTIENT_SOURCE: &str = r#"
 Holder = |items [I32]|
-put |h ~Holder, k ~Holder, a [I32], b [I32], c [I32], d [I32], first Bool|:
+put {h ~Holder, k ~Holder, a [I32], b [I32], c [I32], d [I32], first Bool :
     if first:
         ~h.items = a
         ~k.items = c
@@ -886,11 +886,11 @@ put |h ~Holder, k ~Holder, a [I32], b [I32], c [I32], d [I32], first Bool|:
         ~h.items = b
         ~k.items = a
     ;
-;
-relay |h ~Holder, k ~Holder, a [I32], b [I32], c [I32], d [I32], first Bool|:
+}
+relay {h ~Holder, k ~Holder, a [I32], b [I32], c [I32], d [I32], first Bool :
     put(~h, ~k, a, b, c, d, first)
-;
-probe || -> I32:
+}
+probe {  -> I32:
     a = {1}
     b = {2}
     c = {3}
@@ -900,27 +900,27 @@ probe || -> I32:
     relay(~h, ~k, a, b, c, d, true)
     ~d.push(9)
     return k.items.length()
-;
+}
 "#;
 
 const RETURNED_LOAN_SOURCE: &str = r#"
 Leaf = |items [I32]|
 Pair = |left Leaf, right Leaf|
-put |p ~Pair, v [I32], tag I32| -> [I32]:
+put {p ~Pair, v [I32], tag I32  -> [I32]:
     ~p.left.items = v
     return p.right.items
-;
-relay |p ~Pair, v [I32]| -> [I32]:
+}
+relay {p ~Pair, v [I32]  -> [I32]:
     return put(~p, v, 1)
-;
-probe || -> I32:
+}
+probe {  -> I32:
     x ~= Leaf({1})
     pr ~= Pair(x, x)
     vv ~= {5}
     r = relay(~pr, vv)
     ~vv.push(1)
     return r.length()
-;
+}
 "#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1605,18 +1605,18 @@ fn snapshot_quotient_generated_sparse_error_and_returned_loan() {
 const ORDERED_SOURCE: &str = r#"
 Leaf = |n I32|
 Pair = |left Leaf, right Leaf|
-writer |pair ~Pair| -> I32:
+writer {pair ~Pair  -> I32:
     ~pair.right.n = 17
     ~pair.left.n = 23
     return 1
-;
-projected |pair ~Pair| -> I32:
+}
+projected {pair ~Pair  -> I32:
     return writer(~pair)
-;
-scheduled |pair ~Pair| -> I32:
+}
+scheduled {pair ~Pair  -> I32:
     unused = writer(~pair)
     return 5
-;
+}
 "#;
 
 fn fixture_function_abi(fixture: &mut PreparedHirFixture, id: FunctionId) -> TypeId {
@@ -1654,27 +1654,27 @@ const ORDERED_FORWARDING_SOURCE: &str = r#"
 Leaf = |n I32|
 Pair = |left Leaf, right Leaf|
 Tag = |n I32|
-gate |tag Tag|:
+gate {tag Tag :
     return
-;
-writer |pair ~Pair, tag Tag|:
+}
+writer {pair ~Pair, tag Tag :
     gate(tag)
     ~pair.right.n = 17
     ~pair.left.n = 23
-;
-forward |tag Tag, pair ~Pair|:
+}
+forward {tag Tag, pair ~Pair :
     writer(~pair, tag)
-;
-local_forward |tag Tag, pair ~Pair|:
+}
+local_forward {tag Tag, pair ~Pair :
     forward(tag, ~pair)
-;
-outer |tag Tag, pair ~Pair|:
+}
+outer {tag Tag, pair ~Pair :
     forward(tag, ~pair)
-;
-observe |tag Tag, pair ~Pair| -> I32:
+}
+observe {tag Tag, pair ~Pair  -> I32:
     outer(tag, ~pair)
     return pair.left.n
-;
+}
 one ~= Leaf(0)
 same ~= Pair(one, one)
 apart ~= Pair(Leaf(0), Leaf(0))
@@ -2628,11 +2628,11 @@ Leaf = |n I32|
 $export
 Pair = |left Leaf, right Leaf|
 $export
-writer |pair ~Pair| -> I32:
+writer {pair ~Pair  -> I32:
     ~pair.right.n = 17
     ~pair.left.n = 23
     return 1
-;
+}
 "#,
     );
     let writer = fixture_function(&donor.donor, "writer");
@@ -2647,9 +2647,9 @@ writer |pair ~Pair| -> I32:
         row.clone(),
         r#"
 @donor Pair, writer
-relay |pair ~Pair| -> I32:
+relay {pair ~Pair  -> I32:
     return writer(~pair)
-;
+}
 "#,
         Some(expected),
     );
@@ -2859,22 +2859,22 @@ fn check_generated_helper_delivery(commit_before_demand: bool) {
 Tag = |n I32|
 Leaf = |n I32|
 Pair = |left Leaf, right Leaf|
-gate |a Tag, b Tag|:
+gate {a Tag, b Tag :
     return
-;
-ordinary |a Tag, b Tag|:
+}
+ordinary {a Tag, b Tag :
     gate(a, b)
     return
-;
-writer |a Tag, b Tag, pair ~Pair| -> I32:
+}
+writer {a Tag, b Tag, pair ~Pair  -> I32:
     gate(a, b)
     ~pair.right.n = 17
     ~pair.left.n = 23
     return 1
-;
-relay |a Tag, b Tag, pair ~Pair| -> I32:
+}
+relay {a Tag, b Tag, pair ~Pair  -> I32:
     return writer(a, b, ~pair)
-;
+}
 "#,
     );
     let gate = fixture_function(&fixture, "gate");

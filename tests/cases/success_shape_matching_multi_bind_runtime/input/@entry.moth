@@ -1,7 +1,7 @@
-pair |calls ~I32, first I32, second I32| -> I32, I32:
+pair {calls ~I32, first I32, second I32  -> I32, I32:
     ~calls += 1
     return second, first
-;
+}
 
 
 

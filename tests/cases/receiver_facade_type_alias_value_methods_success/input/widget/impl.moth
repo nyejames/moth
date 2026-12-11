@@ -2,10 +2,10 @@ Counter = |
     count I32,
 |
 
-make_counter_impl || -> Counter:
+make_counter_impl {  -> Counter:
     return Counter(41)
-;
+}
 
-tick |this Counter| -> I32:
+tick {this Counter  -> I32:
     return this.count + 1 catch then 0
-;
+}

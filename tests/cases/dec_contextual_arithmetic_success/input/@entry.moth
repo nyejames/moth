@@ -1,240 +1,240 @@
-int_left_text |value I32| -> String:
+int_left_text {value I32  -> String:
     result Dec4 = value + 1
     return [result]
-;
+}
 
-int_right_text |value I32| -> String:
+int_right_text {value I32  -> String:
     result Dec4 = 1 + value
     return [result]
-;
+}
 
-typed_inner_text |left I32, right I32| -> String:
+typed_inner_text {left I32, right I32  -> String:
     result Dec4 = (left + right) + 1
     return [result]
-;
+}
 
-received_inner_text |left I32, right I32| -> String:
+received_inner_text {left I32, right I32  -> String:
     result Dec4 = left + (right + 1)
     return [result]
-;
+}
 
-u8_text |value U8| -> String:
+u8_text {value U8  -> String:
     result Dec4 = value + 300
     return [result]
-;
+}
 
-peer_left_text |value Dec4| -> String:
+peer_left_text {value Dec4  -> String:
     result = value + (0.1 + 0.2)
     return [result]
-;
+}
 
-peer_right_text |value Dec4| -> String:
+peer_right_text {value Dec4  -> String:
     result = 0.1 + 0.2 + value
     return [result]
-;
+}
 
-peer_group_right_text |value Dec4| -> String:
+peer_group_right_text {value Dec4  -> String:
     result = (0.1 + 0.2) + value
     return [result]
-;
+}
 
-peer_product_text |value Dec4| -> String:
+peer_product_text {value Dec4  -> String:
     result = value + 0.1 * 2
     return [result]
-;
+}
 
-peer_typed_inner_text |value Dec4, integer I32| -> String:
+peer_typed_inner_text {value Dec4, integer I32  -> String:
     result = value + (integer + 1)
     return [result]
-;
+}
 
-received_typed_inner_text |value Dec4, integer I32| -> String:
+received_typed_inner_text {value Dec4, integer I32  -> String:
     result Dec4 = value + (integer + 1)
     return [result]
-;
+}
 
-same_text |value Dec4| -> String:
+same_text {value Dec4  -> String:
     result Bool = value is (0.1 + 0.2)
     return [result]
-;
+}
 
-power_int_text |exponent I32| -> String:
+power_int_text {exponent I32  -> String:
     result Dec4 = 2 ^ exponent
     return [result]
-;
+}
 
-division_runtime_text |value Dec4| -> String:
+division_runtime_text {value Dec4  -> String:
     result Dec4 = value / 3 * 3
     return [result]
-;
+}
 
-division_group_runtime_text |value Dec2| -> String:
+division_group_runtime_text {value Dec2  -> String:
     result Dec2 = (value / 2) * 2
     return [result]
-;
+}
 
-power_runtime_text |value Dec2, exponent I32| -> String:
+power_runtime_text {value Dec2, exponent I32  -> String:
     result Dec2 = value ^ exponent
     return [result]
-;
+}
 
-multiply_runtime_text |value Dec2| -> String:
+multiply_runtime_text {value Dec2  -> String:
     result Dec2 = (value * value) * value
     return [result]
-;
+}
 
-converted_power_text |value Dec2, exponent U32| -> String:
+converted_power_text {value Dec2, exponent U32  -> String:
     exact_exponent I32 = cast exponent
     result Dec2 = value ^ exact_exponent
     return [result]
-;
+}
 
-rounding_runtime_text |value Dec1| -> String:
+rounding_runtime_text {value Dec1  -> String:
     result Dec1 = value * 0.3 + 0.3
     return [result]
-;
+}
 
-maximum_sum_text |value Dec256| -> String:
+maximum_sum_text {value Dec256  -> String:
     result Dec256 = value + 1e-256
     return [result]
-;
+}
 
-maximum_exact_text |value Dec256| -> String:
+maximum_exact_text {value Dec256  -> String:
     result Bool = value + value is 2e-256
     return [result]
-;
-mutable_assign_text || -> String:
+}
+mutable_assign_text {  -> String:
     target ~Dec4 = 0
     ~target = 0.1 + 0.2
     return [target]
-;
+}
 
-take_dec |value Dec4| -> Dec4:
+take_dec {value Dec4  -> Dec4:
     return value
-;
+}
 
-explicit_return_text || -> Dec4:
+explicit_return_text {  -> Dec4:
     return 0.1 + 0.2
-;
+}
 
-with_default |value Dec4 = 0.1 + 0.2| -> Dec4:
+with_default {value Dec4 = 0.1 + 0.2  -> Dec4:
     return value
-;
+}
 
-branch_text |flag Bool| -> Dec4:
+branch_text {flag Bool  -> Dec4:
     result Dec4 = if flag:
         then 0.1 + 0.2
     else
         then 0.1 + 0.2
     ;
     return result
-;
+}
 
-split_pair |flag Bool| -> Dec4, I32:
+split_pair {flag Bool  -> Dec4, I32:
     return 0.1 + 0.2, 1 + 2
-;
+}
 
-make_dec || -> Dec4:
+make_dec {  -> Dec4:
     return 0.1 + 0.2
-;
+}
 
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
-generic_identity_text || -> String:
+generic_identity_text {  -> String:
     result Dec4 = identity(0.1 + 0.2)
     return [result]
-;
+}
 
-call_peer_text || -> String:
+call_peer_text {  -> String:
     result = make_dec() + (0.1 + 0.2)
     return [result]
-;
+}
 
-local_peer |value Dec4| -> String:
+local_peer {value Dec4  -> String:
     result = (0.1 + 0.2) + value
     return [result]
-;
+}
 
-float_outer_flag |value F64| -> Dec4:
+float_outer_flag {value F64  -> Dec4:
     if value > 0.3:
         return 1
     ;
     return 0
-;
+}
 
-overflow_inner_text |left I32, right I32| -> Dec4, Error!:
+overflow_inner_text {left I32, right I32  -> Dec4, Error!:
     result Dec4 = (left + right) + 1
     return result
-;
+}
 
-peer_overflow |value Dec4, integer I32| -> Dec4, Error!:
+peer_overflow {value Dec4, integer I32  -> Dec4, Error!:
     result = value + (integer + 1)
     return result
-;
+}
 
-received_overflow |value Dec4, integer I32| -> Dec4, Error!:
+received_overflow {value Dec4, integer I32  -> Dec4, Error!:
     result Dec4 = value + (integer + 1)
     return result
-;
+}
 
-compound_overflow |integer I32| -> Dec4, Error!:
+compound_overflow {integer I32  -> Dec4, Error!:
     total ~Dec4 = 1
     ~total += integer + 1
     return total
-;
+}
 
-mutation_barrier |value Dec4, integer I32| -> Dec4, Error!:
+mutation_barrier {value Dec4, integer I32  -> Dec4, Error!:
     result ~= value + (integer + 1)
     ~result = copy value
     return result
-;
+}
 
-generic_barrier |value Dec4, integer I32| -> Dec4, Error!:
+generic_barrier {value Dec4, integer I32  -> Dec4, Error!:
     result = value + (integer + 1)
     received Dec4 = identity(result)
     return received
-;
+}
 
-copy_barrier |value Dec4, integer I32| -> Dec4, Error!:
+copy_barrier {value Dec4, integer I32  -> Dec4, Error!:
     result = value + (integer + 1)
     duplicate ~= copy result
     ~duplicate = copy value
     return duplicate
-;
+}
 
-bump_dec |calls ~I32| -> Dec4:
+bump_dec {calls ~I32  -> Dec4:
     ~calls += 1
     return 0.1 + 0.2
-;
+}
 
-zero_dec |calls ~I32| -> Dec4:
+zero_dec {calls ~I32  -> Dec4:
     ~calls += 1
     return 0
-;
+}
 
-order_text |calls ~I32, seen Dec4| -> Dec4:
+order_text {calls ~I32, seen Dec4  -> Dec4:
     ~calls += 1
     return seen + calls
-;
+}
 
-divide_dec |target ~Dec4, rhs_calls ~I32| -> Dec4, Error!:
+divide_dec {target ~Dec4, rhs_calls ~I32  -> Dec4, Error!:
     ~target /= zero_dec(~rhs_calls)
     return target
-;
+}
 
-read_int || -> I32, Error!:
+read_int {  -> I32, Error!:
     return 7
-;
+}
 
-render_dec_text |value Dec4| -> String:
+render_dec_text {value Dec4  -> String:
     return [value]
-;
+}
 
-take_holder |value Holder of Dec4| -> Dec4:
+take_holder {value Holder of Dec4  -> Dec4:
     return value.value
-;
+}
 
 Money as Dec4
 

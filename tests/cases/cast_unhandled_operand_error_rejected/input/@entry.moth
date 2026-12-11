@@ -1,5 +1,5 @@
-compute || -> I32, Error!:
+compute {  -> I32, Error!:
     return 1
-;
+}
 
 value F64 = cast compute()

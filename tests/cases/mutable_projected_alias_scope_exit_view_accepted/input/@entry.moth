@@ -4,11 +4,11 @@
 
 Pair = | first [I32], second [I32] |
 
-identity |value Pair| -> Pair:
+identity {value Pair  -> Pair:
     return value
-;
+}
 
-probe || -> I32:
+probe {  -> I32:
     holder ~= Pair({9}, {0})
     writer ~= {3}
     if true:
@@ -17,7 +17,7 @@ probe || -> I32:
         ~writer = holder.first
     ;
     return writer.length()
-;
+}
 
 result = probe()
 io.line([: [result]])

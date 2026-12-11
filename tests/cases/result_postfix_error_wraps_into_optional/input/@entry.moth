@@ -2,18 +2,18 @@ SmallError = |
     message String,
 |
 
-inner |fail Bool| -> I32, SmallError!:
+inner {fail Bool  -> I32, SmallError!:
     if fail:
         return! SmallError("inner failed")
     ;
 
     return 42
-;
+}
 
-outer |fail Bool| -> I32, SmallError?!:
+outer {fail Bool  -> I32, SmallError?!:
     value = inner(fail)!
     return value
-;
+}
 
 ok = outer(false) catch:
     then 0

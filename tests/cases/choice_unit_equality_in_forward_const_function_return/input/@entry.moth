@@ -1,5 +1,5 @@
 ready #= Status::Ready
-same #|| -> Bool:
+same #{  -> Bool:
     return ready is ready
-;
+}
 Status :: Ready, Busy;

@@ -1,7 +1,7 @@
-copy_value #|| -> I32:
+copy_value #{  -> I32:
     local = 5
     return copy local
-;
+}
 
 result #I32 = copy_value()
 

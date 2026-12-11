@@ -1,10 +1,10 @@
 value = first()
 io.line([: [value]])
 
-first || -> String:
+first {  -> String:
     return second()
-;
+}
 
-second || -> String:
+second {  -> String:
     return "body references do not order headers"
-;
+}

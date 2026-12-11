@@ -1,0 +1,6 @@
+run {:
+    io.line("before")
+    ;
+    io.line("after")
+}
+run()

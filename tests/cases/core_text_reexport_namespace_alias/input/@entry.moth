@@ -2,9 +2,9 @@
 @facade measure, is_empty
 @helper begins, ends_with
 
-show_len |s String| -> I32:
+show_len {s String  -> I32:
     return measure(s)
-;
+}
 
 folded_len #= txt.length("a😊b")
 folded_empty #= txt.is_empty("")

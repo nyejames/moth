@@ -1,10 +1,10 @@
-read_value |n I32| -> I32, Error!:
+read_value {n I32  -> I32, Error!:
     if n is 2:
         return! Error("bad value")
     ;
 
     return n + 1
-;
+}
 
 i ~= 0
 sum ~= 0

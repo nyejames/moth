@@ -1,5 +1,6 @@
 use super::*;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 #[test]
@@ -359,7 +360,7 @@ fn declaration_initializer_reference_member_return_and_variant_spans_retain_orig
     let return_name = format!("Output{}", "X".repeat(1100));
     let variant_name = format!("Ready{}", "X".repeat(1100));
     let source = format!(
-        "-- é🦋\nprocess |{member_name} I32| -> {return_name}:\n;\nState ::\n{variant_name} | field I32 |,\n;\nRecord = | member I32 |\nsource_reference #= target_value\n"
+        "-- é🦋\nprocess {{{member_name} I32  -> {return_name}:\n}}\nState ::\n{variant_name} | field I32 |,\n;\nRecord = | member I32 |\nsource_reference #= target_value\n"
     );
     let canonical = PathBuf::from("member-spans.moth");
     let mut strings = StringTable::new();
@@ -1141,31 +1142,31 @@ fn qualified_reference_occurrences_survive_string_remapping_and_source_rebinding
 #[test]
 fn function_scope_layout_accepts_inline_and_standalone_closers() {
     let cases = [
-        ("inline body", "ready_check || -> Bool: return true;\n"),
-        ("standalone closer", "run ||:\n    io.line(\"ready\")\n;\n"),
+        ("inline body", "ready_check {  -> Bool: return true}\n"),
+        ("standalone closer", "run { :\n    io.line(\"ready\")\n}\n"),
         (
             "closer followed by a comment",
-            "run ||:\n    io.line(\"ready\")\n; -- finished\n",
+            "run { :\n    io.line(\"ready\")\n} -- finished\n",
         ),
         (
             "blank and comment-only lines before the closer",
-            "run ||:\n    io.line(\"ready\")\n\n    -- finished\n;\n",
+            "run { :\n    io.line(\"ready\")\n\n    -- finished\n}\n",
         ),
-        ("CRLF source", "run ||:\r\n    io.line(\"ready\")\r\n;\r\n"),
-        ("bare CR source", "run ||:\r    io.line(\"ready\")\r;\r"),
+        ("CRLF source", "run { :\r\n    io.line(\"ready\")\r\n}\r\n"),
+        ("bare CR source", "run { :\r    io.line(\"ready\")\r}\r"),
         (
             "multibyte body text",
-            "run ||:\n    io.line(\"héllo 🦋\")\n;\n",
+            "run { :\n    io.line(\"héllo 🦋\")\n}\n",
         ),
         (
             "split multiline signature",
-            "sum |left I32,\n     right I32| -> I32:\n    return left\n;\n",
+            "sum {left I32,\n     right I32  -> I32:\n    return left\n}\n",
         ),
-        ("empty inline body", "run ||:;\n"),
-        ("empty multiline body", "run ||:\n;\n"),
+        ("empty inline body", "run { :}\n"),
+        ("empty multiline body", "run { :\n}\n"),
         (
             "else branch closer shares its line",
-            "run ||:\n    if ready:\n        work()\n    else other();\n;\n",
+            "run { :\n    if ready:\n        work()\n    else other();\n}\n",
         ),
     ];
 
@@ -1177,26 +1178,15 @@ fn function_scope_layout_accepts_inline_and_standalone_closers() {
 }
 
 #[test]
-fn multiline_function_closer_after_code_reports_the_closer_and_signature_colon() {
-    let source = "run ||:\n    io.line(\"ready\");\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "multiline function closer after code",
-        "invalid_scope_layout.multiline_closer_after_code",
-        source_span_for(source, ";", 0),
-        &[(
-            ExpectedScopeLayoutLabel::OpenerStartsHere,
-            source_span_for(source, ":", 0),
-        )],
-    );
+fn multiline_function_closer_may_follow_its_final_statement() {
+    let (headers, strings) =
+        parse_single_file_headers_with_table("run {:\n    io.line(\"ready\")}\nlater {:}\n");
+    assert_eq!(declared_header_names(&headers, &strings), ["later", "run"]);
 }
 
 #[test]
 fn function_closer_trailing_code_reports_the_first_trailing_token() {
-    let source = "run ||:\n    io.line(\"ready\")\n; io.line(\"after\")\n";
+    let source = "run {:\n    io.line(\"ready\")\n} io.line(\"after\")\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
@@ -1207,74 +1197,69 @@ fn function_closer_trailing_code_reports_the_first_trailing_token() {
         source_span_for(source, "io", 1),
         &[(
             ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
+            source_span_for(source, "}", 0),
         )],
     );
 }
 
-/// An incomplete expression defers only the placement reason, never the trailing reason.
-///
-/// WHY: code after the closer changes how the rest of the line parses, so losing
-///      ContentAfterCloser would replace it with a generic later statement error.
+/// The same-line sibling rule is independent of expression parsing inside the callable.
 #[test]
 fn function_closer_with_trailing_code_after_an_incomplete_expression_reports_trailing() {
-    let source = "run ||:\n    x = 1 + ; other ||:\n    x = 2;\n";
+    for (source, sibling) in [
+        ("run {:\n    x = 1 + } other {:\n    x = 2}\n", "other"),
+        (
+            "run {:\n    if true:\n        value = 1 +\n    ;\n} g {:}\n",
+            "g",
+        ),
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+
+        assert_scope_layout_diagnostic(
+            outcome,
+            "function closer trailing code after an incomplete expression",
+            "invalid_scope_layout.content_after_closer",
+            source_span_for(source, sibling, 0),
+            &[(
+                ExpectedScopeLayoutLabel::EarlierCloser,
+                source_span_for(source, "}", 0),
+            )],
+        );
+    }
+}
+
+#[test]
+fn unmatched_second_function_closer_is_rejected_at_the_brace() {
+    let source = "run {: io.line(\"x\")}}\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "function closer trailing code after an incomplete expression",
-        "invalid_scope_layout.content_after_closer",
-        source_span_for(source, "other", 0),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
-        )],
+    let errors = expect_header_error(outcome, "second brace is unmatched");
+    let diagnostic = errors
+        .diagnostics
+        .views()
+        .find(|diagnostic| {
+            diagnostic.reason_key() == Some("invalid_statement_position.unexpected_close_curly")
+        })
+        .expect("expected an unmatched closing brace");
+    assert_eq!(
+        diagnostic_primary_span(diagnostic),
+        Some(source_span_for(source, "}", 1))
     );
 }
 
 #[test]
-fn stacked_function_closers_report_the_second_closer() {
-    let source = "run ||: io.line(\"x\");;\n";
+fn inner_and_callable_closers_can_share_one_line() {
+    let source = "run {:\n    if a: b();}\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "stacked inline function closers",
-        "invalid_scope_layout.additional_closer_on_line",
-        source_span_for(source, ";", 1),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
-        )],
-    );
-}
-
-#[test]
-fn inner_and_function_closers_stacked_on_one_line_report_the_second_closer() {
-    let source = "run ||:\n    if a: b();;\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "inner closer then function closer",
-        "invalid_scope_layout.additional_closer_on_line",
-        source_span_for(source, ";", 1),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
-        )],
-    );
+    expect_header_success(outcome, "adjacent inner and callable closers");
 }
 
 #[test]
 fn stacked_function_closers_on_a_multiline_inner_closer_report_the_inner_closer() {
     // `if ready:` opens a block on an earlier physical line, so its `;` is the first provable
     // error. The function closer stacked on it must not hide that fact.
-    let source = "run ||:\n    if ready:\n        work();;\n";
+    let source = "run {:\n    if ready:\n        work();} trailing\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
@@ -1294,7 +1279,7 @@ fn stacked_function_closers_on_a_multiline_inner_closer_report_the_inner_closer(
 fn stacked_function_closers_on_a_stacked_inner_closer_report_the_earlier_inner_closer() {
     // The middle `;` closes `if a` and is itself stacked on the `;` that closed `if b`. The
     // first misplaced closer is the middle one, so it wins over the function closer.
-    let source = "run ||:\n    if a: if b: c();;;\n";
+    let source = "run {:\n    if a: if b: c();;} trailing\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
@@ -1311,49 +1296,26 @@ fn stacked_function_closers_on_a_stacked_inner_closer_report_the_earlier_inner_c
 }
 
 #[test]
-fn legal_branch_continuation_keeps_the_stacked_check_on_the_function_closer() {
-    // An `else` body's final `;` may share the branch's line under the accepted contract, so
-    // that inner closer is legal and the function closer stacked on it is the reported one.
-    let source = "run ||:\n    if ready:\n        work()\n    else other();;\n";
+fn branch_continuation_can_end_adjacent_to_the_callable_closer() {
+    let source = "run {:\n    if ready:\n        work()\n    else other();}\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "else branch closer sharing its line",
-        "invalid_scope_layout.additional_closer_on_line",
-        source_span_for(source, ";", 1),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
-        )],
-    );
+    expect_header_success(outcome, "inline else body before adjacent closers");
 }
 
 #[test]
-fn legal_match_arm_continuation_keeps_the_stacked_check_on_the_function_closer() {
-    // A match arm ending in `=>` may close on the arm's line under the accepted contract.
-    let source = "run ||:\n    if value is:\n        Foo => work();;\n";
+fn match_arm_can_end_adjacent_to_the_callable_closer() {
+    let source = "run {:\n    if value is:\n        Foo => work();}\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "match arm closer sharing its line",
-        "invalid_scope_layout.additional_closer_on_line",
-        source_span_for(source, ";", 1),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
-        )],
-    );
+    expect_header_success(outcome, "inline match arm before adjacent closers");
 }
 
 #[test]
 fn else_continuation_on_a_later_line_does_not_excuse_a_multiline_inner_closer() {
     // The `else` sits on its own line, so the inner closer does not share the branch's physical
     // line. `if true:` opened on an earlier line, making the first `;` the first error.
-    let source = "run ||:\n    if true:\n        return\n    else\n        return;;\n";
+    let source = "run {:\n    if true:\n        return\n    else\n        return;} trailing\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
@@ -1370,30 +1332,9 @@ fn else_continuation_on_a_later_line_does_not_excuse_a_multiline_inner_closer() 
 }
 
 #[test]
-fn else_continuation_on_the_same_line_keeps_the_inner_closer_legal() {
-    // `else return;;` shares one physical line, so the first `;` legally closes the branch and
-    // the stacked function closer is the reported error.
-    let source = "run ||:\n    if true:\n        return\n    else return;;\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "else continuation on the closer line",
-        "invalid_scope_layout.additional_closer_on_line",
-        source_span_for(source, ";", 1),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
-        )],
-    );
-}
-
-#[test]
 fn the_earliest_invalid_inner_closer_wins_when_the_function_closer_is_invalid() {
-    // The inner `;` follows code on a later line than `if true:` and the function closer also
-    // stands after code. Stage 2 reports the earlier inner error, not the function closer.
-    let source = "run ||:\n    if true:\n        return;\n    return;\n";
+    // The misplaced inner `;` precedes the same-line sibling after `}`.
+    let source = "run {:\n    if true:\n        return;\n    return} trailing\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
@@ -1413,7 +1354,7 @@ fn the_earliest_invalid_inner_closer_wins_when_the_function_closer_is_invalid() 
 fn an_earlier_inner_closer_wins_over_a_later_grouped_semicolon() {
     // The inner `;` after code is the first structural error. A later `;` inside a call is
     // grouped, and grouped precedence must not reach back over the earlier authored error.
-    let source = "f ||:\n    if true:\n        io.line(\"x\");\n    io.line(1; 2)\n";
+    let source = "f {:\n    if true:\n        io.line(\"x\");\n    io.line(1; 2)\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
@@ -1433,7 +1374,7 @@ fn an_earlier_inner_closer_wins_over_a_later_grouped_semicolon() {
 fn the_earliest_invalid_inner_closer_of_three_stacked_closers_wins() {
     // The first `;` closes the multiline `if b` after code and is the first error. The other two
     // closers are also invalid, but Stage 2 must not report them ahead of it.
-    let source = "run ||:\n    if a:\n        if b:\n            x();;;\n";
+    let source = "run {:\n    if a:\n        if b:\n            x();;} trailing\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
@@ -1451,9 +1392,8 @@ fn the_earliest_invalid_inner_closer_of_three_stacked_closers_wins() {
 
 #[test]
 fn code_after_an_inner_closer_wins_when_the_function_closer_is_invalid() {
-    // The inline `if` closes legally, but code follows its `;` on the same line. That trailing
-    // code is the first structural error, ahead of the misplaced function closer.
-    let source = "run ||:\n    if true: return; return\n    return;\n";
+    // The same-line sibling after the first closer is the earliest structural error.
+    let source = "run {:\n    if true: return; return\n    return} trailing\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
@@ -1473,7 +1413,7 @@ fn code_after_an_inner_closer_wins_when_the_function_closer_is_invalid() {
 fn an_inline_value_if_inside_a_multiline_block_keeps_standalone_closers_valid() {
     // The value-if's `else` is on the assignment line, but both real source scopes close
     // standalone. The branch exception must not turn valid layout into an error.
-    let source = "run ||:\n    if ready:\n        x = if a then 1 else 2\n    ;\n;\n";
+    let source = "run { :\n    if ready:\n        x = if a then 1 else 2\n    ;\n}\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
@@ -1485,7 +1425,7 @@ fn an_inline_value_if_else_does_not_excuse_the_enclosing_block_closer() {
     // The inline value-if owns its `else`, so the outer `if` has no continuation on that line.
     // Its `;` follows code on a later line than `if true:` and is the first structural error,
     // ahead of the function body that never closes.
-    let source = "run ||:\n    if true:\n        value = if false then 1 else 2;\n";
+    let source = "run {:\n    if true:\n        value = if false then 1 else 2;\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
@@ -1505,7 +1445,7 @@ fn an_inline_value_if_else_does_not_excuse_the_enclosing_block_closer() {
 fn a_block_else_line_keeps_its_continuation_around_an_inline_value_if() {
     // The line-initial `else` continues the block `if`. The inline value-if after it owns only
     // its own `else`, so the terminal `;` still shares the block `else` line legally.
-    let source = "run ||:\n    if ready:\n        x = 1\n    else value = if a then 1 else 2;\n;\n";
+    let source = "run { :\n    if ready:\n        x = 1\n    else value = if a then 1 else 2;\n}\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
@@ -1518,8 +1458,8 @@ fn an_inline_value_if_missing_its_else_does_not_claim_a_later_block_else() {
     // its continuation and the terminal `;` there is legal. The broken inline `if` belongs to AST,
     // even when its line ends in an operator that would continue an ordinary expression.
     let sources = [
-        "run ||:\n    if true:\n        value = if false then 1\n    else io.line(\"other\");\n;\n",
-        "run ||:\n    if true:\n        value = if false then 1 +\n    else io.line(\"other\");\n;\n",
+        "run { :\n    if true:\n        value = if false then 1\n    else io.line(\"other\");\n}\n",
+        "run { :\n    if true:\n        value = if false then 1 +\n    else io.line(\"other\");\n}\n",
     ];
 
     for source in sources {
@@ -1530,46 +1470,33 @@ fn an_inline_value_if_missing_its_else_does_not_claim_a_later_block_else() {
 }
 
 #[test]
-fn a_grouped_semicolon_is_left_to_the_expression_parser() {
-    // A `;` inside call parentheses already names a precise expression error. Stage 2 must not
-    // preempt it with the trailing-code rule for the function closer on the next line.
-    let source = "run ||:\n    call(;)\n; next\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    expect_header_success(outcome, "grouped semicolon before the function closer");
-}
-
-#[test]
-fn an_incomplete_expression_defers_an_invalid_function_closer() {
-    // The incomplete expression is earlier in source than the closer placement that exposed it,
-    // and the expression parser owns its report. Capture must return the body range instead of
-    // replacing that specific diagnostic with a layout error on the later `;`.
+fn incomplete_body_expressions_do_not_change_the_header_boundary() {
+    // AST owns each incomplete expression; capture still retains the callable body.
     let cases = [
         (
             "function closer after an incomplete expression",
-            "run ||:\n    value = 1 + ;\n",
+            "run { :\n    value = 1 + }\n",
         ),
         (
             "function closer after a `copy` with no place",
-            "run ||:\n    return copy;\n",
+            "run { :\n    return copy}\n",
         ),
         (
             "function closer after a `not` with no operand",
-            "run ||:\n    return not;\n",
+            "run { :\n    return not}\n",
         ),
         (
             // Postfix `not` is rejected at the `not`, earlier in source than the closer.
             "function closer after a postfix `not`",
-            "run ||:\n    x = true not;\n",
+            "run { :\n    x = true not}\n",
         ),
         (
             "function closer after a `cast` with no source",
-            "run ||:\n    result I32 = cast;\n",
+            "run { :\n    result I32 = cast}\n",
         ),
         (
             "invalid function closer after an earlier incomplete expression",
-            "run ||:\n    if true:\n        value = 1 +\n    ;\n    y = 2;\n",
+            "run { :\n    if true:\n        value = 1 +\n    ;\n    y = 2}\n",
         ),
     ];
 
@@ -1581,61 +1508,56 @@ fn an_incomplete_expression_defers_an_invalid_function_closer() {
 }
 
 #[test]
-fn inline_function_with_a_multiline_literal_closer_stands_after_code() {
-    // The literal's own physical line break puts the closer on a later physical line than the
-    // signature colon, so the closer cannot claim the inline form.
-    let source = "run ||: io.line(\"a\nb\");\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "inline function with a multiline literal",
-        "invalid_scope_layout.multiline_closer_after_code",
-        source_span_for(source, ";", 0),
-        &[(
-            ExpectedScopeLayoutLabel::OpenerStartsHere,
-            source_span_for(source, ":", 0),
-        )],
-    );
+fn callable_can_close_after_a_multiline_string() {
+    let source = "run {: io.line(\"a\nb\")}\nnext {:}\n";
+    let (headers, strings) = parse_single_file_headers_with_table(source);
+    assert_eq!(declared_header_names(&headers, &strings), ["next", "run"]);
+    let run = headers
+        .headers
+        .iter()
+        .find(|header| {
+            !header.tokens.is_empty() && matches!(header.kind, HeaderKind::Function { .. })
+        })
+        .unwrap();
+    let mut body = header_body_tokens(&headers, run);
+    while let Some(token) = body.advance() {
+        if token.tag() == TokenTag::STRING_SLICE_LITERAL {
+            assert_eq!(token.source_span(), source_span_for(source, "\"a\nb\"", 0));
+            return;
+        }
+    }
+    panic!("the multiline string must remain inside the retained callable body");
 }
 
 #[test]
-fn a_discarded_template_body_line_break_is_not_inline_code() {
-    // The discarded `$note` body spans a physical line, but only the lexer sees that text. Its
-    // closing `]` owns the break, so the function closer stands after code, not inline.
-    let source = "run ||: value = 1 [$note: first\nsecond];\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "function closer after a discarded multiline template body",
-        "invalid_scope_layout.multiline_closer_after_code",
-        source_span_for(source, ";", 0),
-        &[(
-            ExpectedScopeLayoutLabel::OpenerStartsHere,
-            source_span_for(source, ":", 0),
-        )],
-    );
+fn discarded_template_line_break_does_not_change_callable_boundary() {
+    let source = "run {: value = 1 [$note: first\nsecond]}\nnext {:}\n";
+    let (headers, strings) = parse_single_file_headers_with_table(source);
+    assert_eq!(declared_header_names(&headers, &strings), ["next", "run"]);
 }
 
 /// Const and receiver-method functions share the ordinary signature-to-body capture route.
 ///
-/// WHAT: the inline form is legal and the multiline-closer-after-code form reports the same
-///       MOTH-SYNTAX-0041 reason and labels as an ordinary function.
-/// WHY: all function-like routes funnel through one capture, so a route-specific body handoff
-///      regression would otherwise only surface for the `#|` marker or a receiver signature.
+/// Inline and multiline variants share the same brace rules, irrespective of evaluation and
+/// receiver markers.
 #[test]
 fn const_and_receiver_function_routes_use_the_same_closer_contract() {
     let valid_cases = [
         (
             "const function inline body",
-            "square #|value I32| -> I32: return value;\n",
+            "square #{value I32  -> I32: return value}\n",
         ),
         (
             "receiver method inline body",
-            "add |this ~Accumulator, amount I32|: return amount;\n",
+            "add {this ~Accumulator, amount I32 : return amount}\n",
+        ),
+        (
+            "spaced const marker with multiline body",
+            "square # {value I32 -> I32:\n    return value}\n",
+        ),
+        (
+            "immutable receiver with multiline body",
+            "read {this Accumulator -> I32:\n    return this.value}\n",
         ),
     ];
     for (case, source) in valid_cases {
@@ -1643,36 +1565,11 @@ fn const_and_receiver_function_routes_use_the_same_closer_contract() {
             parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
         expect_header_success(outcome, case);
     }
-
-    let invalid_cases = [
-        (
-            "const function multiline closer after code",
-            "square #|value I32| -> I32:\n    return value;\n",
-        ),
-        (
-            "receiver method multiline closer after code",
-            "add |this ~Accumulator, amount I32|:\n    return amount;\n",
-        ),
-    ];
-    for (case, source) in invalid_cases {
-        let outcome =
-            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-        assert_scope_layout_diagnostic(
-            outcome,
-            case,
-            "invalid_scope_layout.multiline_closer_after_code",
-            source_span_for(source, ";", 0),
-            &[(
-                ExpectedScopeLayoutLabel::OpenerStartsHere,
-                source_span_for(source, ":", 0),
-            )],
-        );
-    }
 }
 
 #[test]
 fn second_function_on_a_closer_line_reports_the_first_trailing_token() {
-    let source = "first ||: return 1; second ||: return 2;\n";
+    let source = "first {: return 1} second {: return 2}\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
@@ -1683,7 +1580,7 @@ fn second_function_on_a_closer_line_reports_the_first_trailing_token() {
         source_span_for(source, "second", 0),
         &[(
             ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
+            source_span_for(source, "}", 0),
         )],
     );
 }

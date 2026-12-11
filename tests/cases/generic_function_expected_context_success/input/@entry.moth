@@ -1,6 +1,6 @@
-empty_values type T || -> [T]:
+empty_values type T {  -> [T]:
     return {}
-;
+}
 
 numbers [I32] = empty_values()
 wrapped_numbers [I32] = (empty_values())

@@ -1,49 +1,49 @@
 -- Collection headers capture the source (and its length) before the step, each exactly once.
 -- A runtime zero step fails with 306 before the empty-source check, so the body never runs.
 
-source_items |log ~String| -> [I32], Error!:
+source_items {log ~String  -> [I32], Error!:
     ~log = [:[log]S]
     return {10, 20, 30, 40, 50}
-;
+}
 
-source_empty |log ~String| -> [I32], Error!:
+source_empty {log ~String  -> [I32], Error!:
     ~log = [:[log]E]
     return {}
-;
+}
 
-source_broken |log ~String| -> [I32], Error!:
+source_broken {log ~String  -> [I32], Error!:
     ~log = [:[log]S]
     return! Error("source unavailable")
-;
+}
 
-step_from |wanted I32, log ~String| -> I32:
+step_from {wanted I32, log ~String  -> I32:
     ~log = [:[log]P]
     return wanted
-;
+}
 
-walk |wanted I32, log ~String, visited ~I32, seen ~String| -> I32, Error!:
+walk {wanted I32, log ~String, visited ~I32, seen ~String  -> I32, Error!:
     loop source_items(~log)! by step_from(wanted, ~log) |item, index|:
         ~visited += 1
         ~seen = [:[seen]([item],[index])]
     ;
     return visited
-;
+}
 
-walk_empty |log ~String, visited ~I32| -> I32, Error!:
+walk_empty {log ~String, visited ~I32  -> I32, Error!:
     loop source_empty(~log)! by step_from(0, ~log) |item, index|:
         ~visited += 1
     ;
     return visited
-;
+}
 
 -- A failure-only source keeps its log separate so the empty step log proves the
 -- step was never evaluated after the source failed.
-walk_broken |source_log ~String, step_log ~String, visited ~I32| -> I32, Error!:
+walk_broken {source_log ~String, step_log ~String, visited ~I32  -> I32, Error!:
     loop source_broken(~source_log)! by step_from(2, ~step_log) |item, index|:
         ~visited += 1
     ;
     return visited
-;
+}
 
 descend_log ~= [:]
 descend_seen ~= [:]

@@ -2,58 +2,58 @@
 -- pre-header with an error branch and continues in a success block, so the loop entry edge is
 -- not allowed to start from the block that was current before the head was lowered.
 
-load_items || -> [I32], Error!:
+load_items {  -> [I32], Error!:
     return {2, 4, 6}
-;
+}
 
-load_start || -> I32, Error!:
+load_start {  -> I32, Error!:
     return 1
-;
+}
 
-load_end || -> I32, Error!:
+load_end {  -> I32, Error!:
     return 4
-;
+}
 
-load_step || -> I32, Error!:
+load_step {  -> I32, Error!:
     return 2
-;
+}
 
-sum_fallible_iterable || -> I32, Error!:
+sum_fallible_iterable {  -> I32, Error!:
     total ~= 0
     loop load_items()! |item|:
         ~total = total + item
     ;
     return total
-;
+}
 
-sum_fallible_bounds || -> I32, Error!:
+sum_fallible_bounds {  -> I32, Error!:
     total ~= 0
     loop load_start()! to load_end()! |i|:
         ~total = total + i
     ;
     return total
-;
+}
 
-sum_fallible_step || -> I32, Error!:
+sum_fallible_step {  -> I32, Error!:
     total ~= 0
     loop 0 to & 6 by load_step()! |i|:
         ~total = total + i
     ;
     return total
-;
+}
 
 -- A failing head leaves the loop unentered and returns through the head's own error edge.
-count_failed_iterable || -> I32, Error!:
+count_failed_iterable {  -> I32, Error!:
     return! Error("iterable unavailable")
-;
+}
 
-sum_unreachable_loop || -> I32, Error!:
+sum_unreachable_loop {  -> I32, Error!:
     total ~= 0
     loop 0 to count_failed_iterable()! |i|:
         ~total = total + i
     ;
     return total
-;
+}
 
 iterable_total = sum_fallible_iterable() catch then -1
 bounds_total = sum_fallible_bounds() catch then -1

@@ -1,9 +1,9 @@
 Leaf = |x I32, y I32|
 Pair = |left Leaf, right Leaf|
-touch |a ~Leaf, b ~Leaf|:
+touch {a ~Leaf, b ~Leaf :
     ~a.x = 7
     ~b.y = 9
-;
+}
 pair ~= Pair(Leaf(1, 2), Leaf(3, 4))
 touch(~pair.left, ~pair.right)
 io.line([:[pair.left.x],[pair.left.y],[pair.right.x],[pair.right.y]])

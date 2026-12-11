@@ -2,9 +2,9 @@ DISPLAY_TEXT must:
     display |This| -> String
 ;
 
-display |this String| -> String:
+display {this String  -> String:
     return this
-;
+}
 
 String must DISPLAY_TEXT
 

@@ -1,6 +1,6 @@
 @child limit
 
 $export
-outer #|value I32| -> I32:
+outer #{value I32  -> I32:
     return value * limit
-;
+}

@@ -1,7 +1,6 @@
 entry = "."
 
-# The `if` body closes inline, so nothing may follow that `;` on its line. The report points at the
-# first trailing token and labels the closer that ended the scope.
+# A sibling cannot begin on the line of a callable's `}`.
 
 [backends.html]
 mode = "failure"
@@ -14,11 +13,11 @@ code = "MOTH-SYNTAX-0041"
 reason = "invalid_scope_layout.content_after_closer"
 path = "input/@entry.moth"
 line = 3
-column = 32
+column = 23
 count = 1
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
 line = 3
-column = 30
+column = 21

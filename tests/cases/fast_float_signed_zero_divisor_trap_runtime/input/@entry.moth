@@ -1,7 +1,7 @@
 $fast_math
-divide |dividend F64, divisor F64| -> F64:
+divide {dividend F64, divisor F64  -> F64:
     return dividend / divisor
-;
+}
 
 io.line([:before=[1]])
 one F64 = 1.0

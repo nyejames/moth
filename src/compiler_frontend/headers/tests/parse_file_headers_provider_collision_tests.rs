@@ -11,7 +11,7 @@ fn prelude_symbol_declaration_prepared_without_registry_then_collides_at_binding
     // Preparation takes no registry input, so a declaration that reuses a prelude symbol name
     // still parses into a retained declaration shell during provider-independent preparation.
     let (output, mut span_builder) = prepare_single_file_with_fork(
-        "prelude_fn |x I32| -> I32:\n    return x\n;\n",
+        "prelude_fn {x I32  -> I32:\n    return x\n}\n",
         &file_path,
         &file_path,
         &mut string_table,
@@ -110,7 +110,7 @@ fn direct_selection_does_not_reserve_provider_basename_for_generic_parameter() {
     let file_path = PathBuf::from("src/@entry.moth");
     let mut path_fork = PathInternerFork::empty();
     let (output, _span_builder) = prepare_single_file_with_fork(
-        "@core/Math add\nidentity type Math |value Math| -> Math:\n    return value\n;\n",
+        "@core/Math add\nidentity type Math {value Math  -> Math:\n    return value\n}\n",
         &file_path,
         &file_path,
         &mut string_table,
@@ -129,8 +129,8 @@ fn direct_selection_does_not_reserve_provider_basename_for_generic_parameter() {
 #[test]
 fn direct_selection_alias_still_reserves_effective_local_name_for_generic_parameter() {
     for source in [
-        "@core/math add as Math\nidentity type Math |value Math| -> Math:\n    return value\n;\n",
-        "identity type Math |value Math| -> Math:\n    return value\n;\n@core/math add as Math\n",
+        "@core/math add as Math\nidentity type Math {value Math  -> Math:\n    return value\n}\n",
+        "identity type Math {value Math  -> Math:\n    return value\n}\n@core/math add as Math\n",
     ] {
         assert_generic_dependency_name_collision(source);
     }
@@ -139,8 +139,8 @@ fn direct_selection_alias_still_reserves_effective_local_name_for_generic_parame
 #[test]
 fn namespace_provider_basename_reserves_generic_parameter_name_in_either_source_order() {
     for source in [
-        "@core/Math\nidentity type Math |value Math| -> Math:\n    return value\n;\n",
-        "identity type Math |value Math| -> Math:\n    return value\n;\n@core/Math\n",
+        "@core/Math\nidentity type Math {value Math  -> Math:\n    return value\n}\n",
+        "identity type Math {value Math  -> Math:\n    return value\n}\n@core/Math\n",
     ] {
         assert_generic_dependency_name_collision(source);
     }
@@ -149,8 +149,8 @@ fn namespace_provider_basename_reserves_generic_parameter_name_in_either_source_
 #[test]
 fn explicit_extension_namespace_stem_reserves_generic_parameter_name_in_either_source_order() {
     for source in [
-        "@Drawing.js as Drawing\nidentity type Drawing |value Drawing| -> Drawing:\n    return value\n;\n",
-        "identity type Drawing |value Drawing| -> Drawing:\n    return value\n;\n@Drawing.js as Drawing\n",
+        "@Drawing.js as Drawing\nidentity type Drawing {value Drawing  -> Drawing:\n    return value\n}\n",
+        "identity type Drawing {value Drawing  -> Drawing:\n    return value\n}\n@Drawing.js as Drawing\n",
     ] {
         assert_generic_dependency_name_collision(source);
     }

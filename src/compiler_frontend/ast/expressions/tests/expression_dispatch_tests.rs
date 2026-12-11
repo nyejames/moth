@@ -671,13 +671,13 @@ fn note_mutable_reassignment_is_rejected() {
 
 #[test]
 fn note_return_value_is_rejected() {
-    assert_note_rejected_at_directive("produce || -> String:\n    return [$note: hi]\n;\n");
+    assert_note_rejected_at_directive("produce {  -> String:\n    return [$note: hi]\n}\n");
 }
 
 #[test]
 fn note_second_return_value_is_rejected() {
     assert_note_rejected_at_directive(
-        "pair || -> String, String:\n    return \"first\", [$note: hi]\n;\n",
+        "pair {  -> String, String:\n    return \"first\", [$note: hi]\n}\n",
     );
 }
 
@@ -696,7 +696,7 @@ fn note_match_subject_is_rejected() {
 #[test]
 fn note_loop_condition_is_rejected() {
     assert_note_rejected_at_directive(
-        "run ||:\n    flag = true\n    loop [$note: hi]:\n        io.line(\"x\")\n    ;\n;\n",
+        "run { :\n    flag = true\n    loop [$note: hi]:\n        io.line(\"x\")\n    ;\n}\n",
     );
 }
 
@@ -709,7 +709,7 @@ fn note_template_control_flow_conditions_are_rejected() {
 #[test]
 fn note_call_argument_is_rejected() {
     assert_note_rejected_at_directive(
-        "identity |value String| -> String:\n    return value\n;\nresult = identity([$note: hi])\n",
+        "identity {value String  -> String:\n    return value\n}\nresult = identity([$note: hi])\n",
     );
 }
 
@@ -787,9 +787,9 @@ fn cast_operand_ends_at_statement_boundary_before_later_catch() {
 octet U8 = 7
 value ~U64 = 0
 ~value = cast octet
-parse_int |text String| -> I32, Error!:
+parse_int {text String  -> I32, Error!:
     return cast text
-;
+}
 maybe String = "not an integer"
 recovered = parse_int(maybe) catch then 0
 assert(value is 7)

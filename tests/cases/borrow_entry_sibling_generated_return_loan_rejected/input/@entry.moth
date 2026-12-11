@@ -1,18 +1,18 @@
 Leaf = |items [I32]|
 Pair = |left Leaf, right Leaf|
-g type T |p ~Pair, v [I32], tag T| -> [I32]:
+g type T {p ~Pair, v [I32], tag T  -> [I32]:
     ~p.left.items = v
     return p.right.items
-;
-relay |p ~Pair, v [I32]| -> [I32]:
+}
+relay {p ~Pair, v [I32]  -> [I32]:
     return g(~p, v, 1)
-;
-probe || -> I32:
+}
+probe {  -> I32:
     x ~= Leaf({1})
     pr ~= Pair(x, x)
     vv ~= {5}
     r = relay(~pr, vv)
     ~vv.push(1)
     return r.length()
-;
+}
 io.line([: [probe()]])

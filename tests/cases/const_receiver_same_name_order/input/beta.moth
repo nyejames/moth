@@ -1,9 +1,9 @@
 Beta = |v I32|
 
-label #|this Beta| -> I32:
+label #{this Beta  -> I32:
     return this.v
-;
+}
 
-read #|this Beta| -> I32:
+read #{this Beta  -> I32:
     return this.v
-;
+}

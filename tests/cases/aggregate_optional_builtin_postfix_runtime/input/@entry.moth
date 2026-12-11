@@ -7,28 +7,28 @@
 -- between completions.
 
 -- Returns `none` for a zero origin and the origin itself otherwise.
-optional_u64 |value U64| -> U64?:
+optional_u64 {value U64  -> U64?:
     if value is 0:
         return none
     ;
     return value
-;
+}
 
-read_present || -> U64?, Error!:
+read_present {  -> U64?, Error!:
     origin = 4294967296
     entries = {optional_u64(origin)}
     return entries.get(0)!?
-;
+}
 
-read_absent || -> U64?, Error!:
+read_absent {  -> U64?, Error!:
     origin = 0
     entries = {optional_u64(origin)}
     return entries.get(0)!?
-;
+}
 
-receive_u64 |value U64| -> String:
+receive_u64 {value U64  -> String:
     return cast value
-;
+}
 
 present = read_present() catch then none
 absent = read_absent() catch then none

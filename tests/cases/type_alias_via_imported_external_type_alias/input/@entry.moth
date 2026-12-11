@@ -1,5 +1,5 @@
 @builder/test/pkg-a PkgError as Handle
 Alias as Handle
-foo |x Alias|:
+foo {x Alias :
     return
-;
+}

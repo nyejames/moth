@@ -1,8 +1,8 @@
-load || -> String, Error!:
+load {  -> String, Error!:
     return! Error("failed")
-;
+}
 
-show || -> String:
+show {  -> String:
     value = load() catch:
         fallback #= (
             text = "fallback",
@@ -12,6 +12,6 @@ show || -> String:
     ;
 
     return value
-;
+}
 
 io.line([: catch-record=[show()]])

@@ -1,3 +1,3 @@
-fail_division || -> Dec1, Error!:
+fail_division {  -> Dec1, Error!:
     return 1 / 0
-;
+}

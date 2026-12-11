@@ -5,9 +5,9 @@
 -- wrapper-context overlay. Runtime conditional and loop contributions replay
 -- that same named marker; a false condition and a zero-iteration loop emit no
 -- wrapper at all.
-identity |value I32| -> I32:
+identity {value I32  -> I32:
     return value
-;
+}
 
 sections = [$before [:[$before [$html:<b style="[$slot row_style]">], $after [$html:</b>]:[:fixed]]], $after [$html:</section>]:[$slot]]
 

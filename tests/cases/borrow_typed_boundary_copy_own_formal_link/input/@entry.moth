@@ -1,7 +1,7 @@
-f |b ~[I32]|:
+f {b ~[I32] :
     t ~= copy b
     ~b = t
-;
+}
 p ~= {0}
 f(~p)
 ~p.push(2)

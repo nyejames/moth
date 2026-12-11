@@ -7,9 +7,9 @@
 -- unknown immediate-parent target instead of accepting it and leaving the
 -- nested handoff with a marker from a foreign plan.
 
-identity |value String| -> String:
+identity {value String  -> String:
     return value
-;
+}
 
 inner #= [$before [$html:<b style="[$slot tone]">], $after [$html:</b>]:[$slot]]
 

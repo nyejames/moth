@@ -2,9 +2,9 @@
 
 local_fallback #= "Local fallback"
 
-identity |value String| -> String:
+identity {value String  -> String:
     return value
-;
+}
 
 -- The receiver is declared with `=`, so its head parses as runtime-capable.
 -- Both defaults are explicit `#=` String constants, not inline literals. The

@@ -7,25 +7,25 @@ Maybe type T ::
     Empty,
 ;
 
-identity_copy type T |value T| -> T:
+identity_copy type T {value T  -> T:
     stored T = value
     return stored
-;
+}
 
-empty_values type T || -> [T]:
+empty_values type T {  -> [T]:
     values [T] = {}
     return values
-;
+}
 
-wrap type T |value T| -> Box of T:
+wrap type T {value T  -> Box of T:
     item Box of T = Box(value)
     return item
-;
+}
 
-choose type T |value T| -> Maybe of T:
+choose type T {value T  -> Maybe of T:
     item Maybe of T = Maybe::Some(value)
     return item
-;
+}
 
 value I32 = identity_copy(41)
 values [I32] = empty_values()

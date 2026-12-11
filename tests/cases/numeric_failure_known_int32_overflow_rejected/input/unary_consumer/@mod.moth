@@ -1,4 +1,4 @@
-consume || -> I32:
+consume {  -> I32:
     minimum #I32 = -2147483648
     return -minimum
-;
+}

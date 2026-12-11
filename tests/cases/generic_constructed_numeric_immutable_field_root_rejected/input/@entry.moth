@@ -3,9 +3,9 @@
 
 Packet type T = |value T|
 
-read_u64 |value U64| -> String:
+read_u64 {value U64  -> String:
     return cast value
-;
+}
 
 packet = Packet(1)
 ~packet.value = 4294967301

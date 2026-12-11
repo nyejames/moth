@@ -1,5 +1,5 @@
-foo |value I32 as Alias|:
+foo {value I32 as Alias :
     io.line("ok")
-;
+}
 
 foo(1)

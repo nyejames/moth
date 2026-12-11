@@ -11,9 +11,9 @@
 -- selected or defaulted the origin's type itself would report the literal's
 -- range before the later receiver registers the origin's type.
 
-take_u64 |value U64| -> U64:
+take_u64 {value U64  -> U64:
     return value
-;
+}
 
 count = 4_294_967_296
 count.unsupported()

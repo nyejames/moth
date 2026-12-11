@@ -1,5 +1,5 @@
-show ||:
+show { :
     Empty = | |
-;
+}
 
 ~[: empty-struct-ok]

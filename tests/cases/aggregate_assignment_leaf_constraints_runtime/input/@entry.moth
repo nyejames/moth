@@ -2,7 +2,7 @@
 -- Each first get is cast to String before its binding is reassigned, so no shared get alias crosses the assignment.
 -- Explicit copies provide independent assignment RHS values without changing alias access policy.
 
-render_assignment_leaf_constraints || -> String:
+render_assignment_leaf_constraints {  -> String:
     items ~= {4_294_967_296}
     before = items.get(0) catch:
         then 0
@@ -43,6 +43,6 @@ render_assignment_leaf_constraints || -> String:
     ;
     map_len = scores.length
     return [:assignment_leaf_constraints collection_before=[before_text] collection_first=[first_text] collection_second=[second_text] collection_missing=[missing] collection_len=[len] map_before=[old_text] map_top=[top_text] map_absent=[absent] map_len=[map_len]]
-;
+}
 
 ~[:[render_assignment_leaf_constraints()]]

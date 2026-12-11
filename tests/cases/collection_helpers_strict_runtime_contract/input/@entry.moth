@@ -1,6 +1,6 @@
 -- Success-path coverage for all collection helpers with strict runtime contract.
 
-render_strict_contract || -> String:
+render_strict_contract {  -> String:
     values ~= {10, 20, 30}
     ~values.push(40)
     ~values.set(0, 99) catch:
@@ -13,6 +13,6 @@ render_strict_contract || -> String:
     ;
     len = values.length()
     return [:strict_contract first=[first] removed=[removed] len=[len]]
-;
+}
 
 ~[:[render_strict_contract()]]

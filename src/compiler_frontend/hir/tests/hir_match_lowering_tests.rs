@@ -820,7 +820,7 @@ fn graph_only_guard_rejects_nested_call_without_publishing_its_prelude() {
 #[test]
 fn graph_only_guard_rejects_unregistered_definition_without_publishing_its_prelude() {
     let source = GRAPH_GUARD_CHOICE_SOURCE
-        .replace("judge |", "PairHolder = |pair Pair|\n\njudge |")
+        .replace("judge {", "PairHolder = |pair Pair|\n\njudge {")
         // Projection from a runtime constructor needs a temporary that the folded graph does
         // not own. The `make()` operand still contributes a genuine folded-graph definition.
         .replace(

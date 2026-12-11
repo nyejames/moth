@@ -1,6 +1,6 @@
-choose |condition Bool| -> I32:
+choose {condition Bool  -> I32:
     return if condition then 1 else 0
-;
+}
 
 value = choose(true)
 io.line("value if return inline test")

@@ -1,4 +1,4 @@
-reject_int_arithmetic |value U32, integer I32| -> String:
+reject_int_arithmetic {value U32, integer I32  -> String:
     result U32 = value + integer
     return [result]
-;
+}

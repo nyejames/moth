@@ -1,4 +1,4 @@
 $export
-narrow_add |left U8, right U8| -> U8:
+narrow_add {left U8, right U8  -> U8:
     return left + right
-;
+}

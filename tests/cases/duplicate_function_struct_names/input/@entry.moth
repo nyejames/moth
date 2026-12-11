@@ -2,6 +2,6 @@ MyType = |
     value I32,
 |
 
-MyType ||:
+MyType { :
     io.line("duplicate")
-;
+}

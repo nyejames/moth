@@ -1108,23 +1108,17 @@ pub(crate) fn parse_symbol_statement(
         );
     };
     // Declaration shape takes precedence over visible-name expression dispatch.
-    if matches!(
-        token_stream.peek_next_tag(),
-        Some(TokenTag::TYPE_PARAMETER_BRACKET | TokenTag::TYPE)
-    ) {
-        new_declaration(
-            token_stream,
-            symbol_id,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            string_table,
-            path_fork,
-        )?;
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "a module-only declaration header escaped executable-body placement validation",
+    let next = token_stream.peek_next_tag();
+    if matches!(next, Some(TokenTag::OPEN_CURLY | TokenTag::TYPE))
+        || (next == Some(TokenTag::HASH)
+            && token_stream
+                .token_ref_at_offset(2)
+                .is_some_and(|token| token.tag() == TokenTag::OPEN_CURLY))
+    {
+        return Err(names_declarations::invalid_declaration(
+            InvalidDeclarationReason::DeclarationRequiresModuleTopLevel,
+            Some(symbol_id),
+            Some(token_stream.current_span()),
         )
         .into());
     }

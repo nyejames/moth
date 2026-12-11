@@ -25,26 +25,26 @@ Size = | width F64, height F64 |
 Label = | text String |
 
 -- Receiver methods with unique names
-describe |this Point| -> String:
+describe {this Point  -> String:
     return [: point-[this.x]-[this.y]]
-;
+}
 
-measure |this Point| -> F64:
+measure {this Point  -> F64:
     return this.x + this.y
-;
+}
 
 Point must DESCRIBED
 Point must MEASURED
 
-item_name |this Size| -> String:
+item_name {this Size  -> String:
     return [: [this.width]x[this.height]]
-;
+}
 
 Size must NAMED
 
-render_text |this Label| -> String:
+render_text {this Label  -> String:
     return this.text
-;
+}
 
 Label must RENDERED
 
@@ -59,42 +59,42 @@ Pair type A, B = |
 |
 
 -- Generic free functions
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
-cell_value type T |cell Cell of T| -> T:
+cell_value type T {cell Cell of T  -> T:
     return cell.value
-;
+}
 
-pair_first type A, B |pair Pair of A, B| -> A:
+pair_first type A, B {pair Pair of A, B  -> A:
     return pair.first
-;
+}
 
-pair_second type A, B |pair Pair of A, B| -> B:
+pair_second type A, B {pair Pair of A, B  -> B:
     return pair.second
-;
+}
 
-wrap type T |value T| -> Cell of T:
+wrap type T {value T  -> Cell of T:
     return Cell(value)
-;
+}
 
 -- Generic functions with trait bounds
-render_described type Item is DESCRIBED |item Item| -> String:
+render_described type Item is DESCRIBED {item Item  -> String:
     return item.describe()
-;
+}
 
-format_named type Item is NAMED |item Item| -> String:
+format_named type Item is NAMED {item Item  -> String:
     return [: name=[item.item_name()] ]
-;
+}
 
-combine_measures type Item is MEASURED |a Item, b Item| -> F64:
+combine_measures type Item is MEASURED {a Item, b Item  -> F64:
     return a.measure() + b.measure()
-;
+}
 
-format_rendered type Item is RENDERED |item Item| -> String:
+format_rendered type Item is RENDERED {item Item  -> String:
     return [: text=[item.render_text()] ]
-;
+}
 
 -- Generic choice (concrete payload variants, no type parameters)
 Status ::
@@ -102,33 +102,33 @@ Status ::
     Active | label String |,
 ;
 
-status_label |status Status| -> String:
+status_label {status Status  -> String:
     if status is:
         Pending => return "pending"
         Active(label) => return label
     ;
     return "unknown"
-;
+}
 
 -- Concrete instantiations churn
-make_int_pair || -> Pair of I32, I32:
+make_int_pair {  -> Pair of I32, I32:
     return Pair(10, 20)
-;
+}
 
-make_point_cell || -> Cell of Point:
+make_point_cell {  -> Cell of Point:
     return Cell(Point(1.0, 2.0))
-;
+}
 
-make_float_pair || -> Pair of F64, F64:
+make_float_pair {  -> Pair of F64, F64:
     return Pair(1.5, 2.5)
-;
+}
 
-make_string_pair || -> Pair of String, String:
+make_string_pair {  -> Pair of String, String:
     return Pair("hello", "world")
-;
+}
 
 -- Runtime entry
-run_generic_trait_churn ||:
+run_generic_trait_churn { :
     io.line("generic trait churn start")
 
     -- Generic structs
@@ -176,6 +176,6 @@ run_generic_trait_churn ||:
     io.line([: status=[status_label(status)] ])
 
     io.line("generic trait churn complete")
-;
+}
 
 run_generic_trait_churn()

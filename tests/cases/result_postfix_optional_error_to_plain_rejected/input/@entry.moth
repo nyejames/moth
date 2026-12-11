@@ -2,13 +2,13 @@ SmallError = |
     message String,
 |
 
-inner || -> I32, SmallError?!:
+inner {  -> I32, SmallError?!:
     return! SmallError("optional error")
-;
+}
 
-outer || -> I32, SmallError!:
+outer {  -> I32, SmallError!:
     value = inner()!
     return value
-;
+}
 
 outer()

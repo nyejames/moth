@@ -1,5 +1,5 @@
 Box type T = |value T|
 
-read type T #|this Box of T| -> T:
+read type T #{this Box of T  -> T:
     return this.value
-;
+}

@@ -1,7 +1,7 @@
 -- A generic parameter slot is never a cast target.
 
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
 value I32 = identity(cast "1")

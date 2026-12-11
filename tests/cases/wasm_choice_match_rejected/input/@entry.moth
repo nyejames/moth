@@ -3,12 +3,12 @@ AlertLevel ::
     Watch,
 ;
 
-format_level |level AlertLevel| -> String:
+format_level {level AlertLevel  -> String:
     if level is:
         Ok => return "ok"
         Watch => return "watch"
     ;
-;
+}
 
 message = format_level(AlertLevel::Watch)
 ~[:match_message=[message]]

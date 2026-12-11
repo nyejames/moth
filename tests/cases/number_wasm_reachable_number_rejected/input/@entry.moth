@@ -1,10 +1,10 @@
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
-echo_optional |value Dec2?| -> Dec2?:
+echo_optional {value Dec2?  -> Dec2?:
     return identity(value)
-;
+}
 
 maybe Dec2? = none
 echoed = echo_optional(maybe)

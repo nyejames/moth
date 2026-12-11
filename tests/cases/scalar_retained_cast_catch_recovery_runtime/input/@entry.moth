@@ -1,5 +1,5 @@
-take |value I64|:
-;
+take {value I64 :
+}
 
 -- Only the later uncast calls select I64 for these numeric origins. A U32
 -- cast receiver must not default its source or discard the authored recovery.

@@ -12,8 +12,8 @@ Badge = |
     id I32,
 |
 
-describe |this Badge, tag Label| -> String:
+describe {this Badge, tag Label  -> String:
     return tag.text
-;
+}
 
 Badge must DESCRIBE

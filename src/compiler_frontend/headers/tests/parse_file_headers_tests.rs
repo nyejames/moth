@@ -27,6 +27,9 @@ use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSy
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnSyntax, FunctionSignatureSyntax, ReturnChannelSyntax, ReturnSlotSyntax,
 };
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    SignatureDefaultView, SignatureMemberSyntax,
+};
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalFunctionDef, ExternalFunctionId, ExternalFunctionLowerings,
@@ -52,7 +55,7 @@ use crate::compiler_frontend::symbols::identity::DependencyShellId;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::lexer::{LexedSource, tokenize};
-use crate::compiler_frontend::tokenizer::tokens::{TokenCursor, TokenRange, TokenizerEntryMode};
+use crate::compiler_frontend::tokenizer::tokens::{TokenCursor, TokenizerEntryMode};
 use crate::compiler_frontend::traits::syntax::ConformanceTargetKind;
 
 fn source_span_for(source: &str, needle: &str, occurrence: usize) -> SourceSpan {
@@ -876,16 +879,27 @@ fn header_body_tokens<'a>(headers: &'a BoundModuleHeaders, header: &Header) -> T
 }
 fn default_tokens<'a>(
     headers: &'a BoundModuleHeaders,
-    range: Option<TokenRange>,
+    member: &SignatureMemberSyntax,
 ) -> TokenCursor<'a> {
-    let range = range.expect("expected a retained default-expression range");
-    headers
+    let source = headers
         .source_token_owners
-        .get(&range.source())
-        .expect("default range has no prepared source owner")
-        .tokens_ref()
-        .cursor(range)
-        .expect("default range should resolve")
+        .get(
+            &member
+                .span
+                .expect("expected authored parameter span")
+                .source(),
+        )
+        .expect("default has no prepared source owner")
+        .tokens_ref();
+    match member
+        .default
+        .expect("expected a retained default")
+        .view(source)
+        .unwrap()
+    {
+        SignatureDefaultView::Range(range) => source.cursor(range).unwrap(),
+        SignatureDefaultView::Sequence(sequence) => sequence.cursor().unwrap(),
+    }
 }
 
 fn symbol_tokens_in_header_body(
@@ -940,7 +954,7 @@ fn capacity_references_extract_value_refs_without_treating_element_type_as_value
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let file_path = PathBuf::from("src/test.moth");
-    let source = "make |items ~[capacity MyType]| -> I32:\n    return 1\n;\n";
+    let source = "make {items ~[capacity MyType]  -> I32:\n    return 1\n}\n";
     let (output, mut span_builder) = prepare_single_file_with_fork(
         source,
         &file_path,
@@ -1041,29 +1055,28 @@ fn malformed_nested_decorator_wrapper_constant_initializer_reports_eof_delimiter
 fn symbol_shaped_match_arms_keep_the_function_body_scope_balanced() {
     let sources = [
         (
-            "Status :: Ready, Busy;\nwork |s Status|:\n    if s is:\n        Ready => io.line(\"ready\")\n        Busy: io.line(\"busy\")\n        else => io.line(\"other\")\n    ;\n;\n",
-            2usize,
+            "Status :: Ready, Busy;\nwork {s Status :\n    if s is:\n        Ready => io.line(\"ready\")\n        Busy: io.line(\"busy\")\n        else => io.line(\"other\")\n    ;\n}\n",
+            0usize,
         ),
         (
-            "work ||:\n    value = 1\n    if value is:\n        1 => io.line(\"one\")\n        Ready: io.line(\"ready\")\n        else => io.line(\"other\")\n    ;\n;\n",
-            1usize,
+            "work { :\n    value = 1\n    if value is:\n        1 => io.line(\"one\")\n        Ready: io.line(\"ready\")\n        else => io.line(\"other\")\n    ;\n}\n",
+            0usize,
         ),
         (
-            "work ||:\n    value = 1\n    request:\n        value = 2\n    ;\n;\n",
-            1usize,
+            "work { :\n    value = 1\n    request:\n        value = 2\n    ;\n}\n",
+            0usize,
         ),
     ];
 
-    for (source, final_semicolon_occurrence) in sources {
+    for (source, closer_occurrence) in sources {
         let headers = parse_single_file_headers(source);
         let header = headers
             .headers
             .iter()
             .find(|header| matches!(header.kind, HeaderKind::Function { .. }))
             .expect("expected the function header");
-        let final_semicolon = source_span_for(source, ";", final_semicolon_occurrence);
-        // The body range ends just before its closing `;`, so the token at its end proves which
-        // `;` the scan matched.
+        let closing_brace = source_span_for(source, "}", closer_occurrence);
+        // The half-open range excludes the callable's own `}` but includes the inner `;`.
         let range = header_body_tokens(&headers, header).range();
         let terminator = headers
             .source_token_owners
@@ -1074,13 +1087,13 @@ fn symbol_shaped_match_arms_keep_the_function_body_scope_balanced() {
             .expect("the function body terminator should resolve");
         assert_eq!(
             terminator.tag(),
-            crate::compiler_frontend::tokenizer::tokens::TokenTag::END,
-            "the captured function body should end at a ';': {source:?}"
+            crate::compiler_frontend::tokenizer::tokens::TokenTag::CLOSE_CURLY,
+            "the captured function body should end at a brace: {source:?}"
         );
         assert_eq!(
             terminator.source_span(),
-            final_semicolon,
-            "the captured function body should end at its own closing ';': {source:?}"
+            closing_brace,
+            "the captured function body should end at its own closing brace: {source:?}"
         );
     }
 }

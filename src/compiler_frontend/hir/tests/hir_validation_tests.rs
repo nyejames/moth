@@ -6100,8 +6100,8 @@ fn validator_rejects_number_literal_scale_that_mismatches_hir_type() {
 fn validator_owns_pending_catch_handler_edges_and_rejects_dangling_or_cross_function_records() {
     use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
 
-    let source = "double |value I32| -> I32:\nreturn value + 2147483647\n;\n\
-                  recover |value I32| -> I32:\nreturn double(value) catch then 0\n;\n";
+    let source = "double {value I32  -> I32:\nreturn value + 2147483647\n}\n\
+                  recover {value I32  -> I32:\nreturn double(value) catch then 0\n}\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let (mut module, type_environment) = lower_ast(
         ast,

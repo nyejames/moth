@@ -9,9 +9,9 @@ Person = |
     name String,
 |
 
-names |this Person| -> Names:
+names {this Person  -> Names:
     return {this.name}
-;
+}
 
 p = Person("Priya")
 ~[: named count [p.names().length()]]

@@ -1,0 +1,9 @@
+compute {-> I32:
+    return 1 + 2}
+
+later {first I32 -> I32:
+    if first is 3:
+        return first + 4
+    else return 0;}
+
+~[:after-close=[later(compute())]]

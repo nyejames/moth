@@ -839,15 +839,15 @@ Box = |tag I32|
 OtherBox = |tag I32|
 Holder = |f Box, g OtherBox|
 OtherHolder = |f OtherBox, g Box|
-writer |a ~Holder, b ~Holder|:
+writer {a ~Holder, b ~Holder :
     ~a.f = Box(1)
     ~b.g = OtherBox(2)
     ~a.g = OtherBox(3)
     ~b.f = Box(4)
-;
-other_writer |h ~OtherHolder|:
+}
+other_writer {h ~OtherHolder :
     ~h.g = Box(3)
-;
+}
 "#;
 
 fn receiver_formals(fixture: &mut PreparedHirFixture) -> (TypeId, TypeId) {
@@ -1377,15 +1377,15 @@ fn cold_fixed_private_method_binds_its_materialised_receiver_formal() {
     let source = format!(
         "{FRESH_SOURCE}\n{}",
         r#"
-update_boxes |this ~Holder, b ~Holder|:
+update_boxes {this ~Holder, b ~Holder :
     ~this.f = Box(1)
     ~b.g = OtherBox(2)
     ~this.g = OtherBox(3)
     ~b.f = Box(4)
-;
-relay type T |value T, a ~Holder, b ~Holder, decoy OtherHolder|:
+}
+relay type T {value T, a ~Holder, b ~Holder, decoy OtherHolder :
     ~a.update_boxes(~b)
-;
+}
 "#
     );
     let fixture = PreparedHirFixture::new(&source);

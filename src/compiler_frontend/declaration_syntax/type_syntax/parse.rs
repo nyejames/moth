@@ -42,6 +42,7 @@ struct TypeTokenWindow<'a> {
     source: &'a SourceTokens,
     range: TokenRange,
     payload_origin: Option<TokenPayloadOrigin<'a>>,
+    line_breaks: TypeLineBreaks,
 }
 
 impl<'a> TypeTokenWindow<'a> {
@@ -49,15 +50,32 @@ impl<'a> TypeTokenWindow<'a> {
         source: &'a SourceTokens,
         range: TokenRange,
         payload_origin: Option<TokenPayloadOrigin<'a>>,
+        line_breaks: TypeLineBreaks,
     ) -> Result<Self, TokenRangeError> {
-        source
-            .full_range()
-            .and_then(|_| TokenRange::try_new_for(source, range.start(), range.end()))
-            .map(|range| Self {
-                source,
-                range,
-                payload_origin,
-            })
+        let mut window = Self {
+            source,
+            range: TokenRange::try_new_for(source, range.start(), range.end())?,
+            payload_origin,
+            line_breaks,
+        };
+        let start = window.skip_newlines_from(0);
+        let mut end = window.len();
+        if line_breaks == TypeLineBreaks::Whitespace {
+            while end > start && window.token_tag_at(end - 1) == Some(TokenTag::NEWLINE) {
+                end -= 1;
+            }
+        }
+        if start != 0 || end != window.len() {
+            window.range =
+                window
+                    .range_between(start, end)
+                    .ok_or(TokenRangeError::OutOfBounds {
+                        start: start as u32,
+                        end: end as u32,
+                        len: window.len(),
+                    })?;
+        }
+        Ok(window)
     }
 
     fn len(self) -> usize {
@@ -76,6 +94,15 @@ impl<'a> TypeTokenWindow<'a> {
         self.source
             .token(TokenIndex::try_from_index(absolute)?)
             .ok()
+    }
+
+    fn skip_newlines_from(self, mut index: usize) -> usize {
+        if self.line_breaks == TypeLineBreaks::Whitespace {
+            while self.token_tag_at(index) == Some(TokenTag::NEWLINE) {
+                index += 1;
+            }
+        }
+        index
     }
 
     fn diagnostic_token_from_ref(
@@ -121,7 +148,7 @@ impl<'a> TypeTokenWindow<'a> {
         self.get(index).map(TokenRef::source_span)
     }
 
-    fn subrange(self, start: usize, end: usize) -> Option<Self> {
+    fn range_between(self, start: usize, end: usize) -> Option<TokenRange> {
         if start > end || end > self.len() {
             return None;
         }
@@ -129,8 +156,17 @@ impl<'a> TypeTokenWindow<'a> {
         let absolute_end = self.range.start().index().checked_add(end)?;
         let token_start = TokenIndex::try_from_index(absolute_start)?;
         let token_end = TokenIndex::try_from_index(absolute_end)?;
-        let range = TokenRange::try_new_for(self.source, token_start, token_end).ok()?;
-        Self::new(self.source, range, self.payload_origin).ok()
+        TokenRange::try_new_for(self.source, token_start, token_end).ok()
+    }
+
+    fn subrange(self, start: usize, end: usize) -> Option<Self> {
+        Self::new(
+            self.source,
+            self.range_between(start, end)?,
+            self.payload_origin,
+            self.line_breaks,
+        )
+        .ok()
     }
 
     fn cursor(self) -> Result<TokenCursor<'a>, TokenRangeError> {
@@ -142,11 +178,26 @@ impl<'a> TypeTokenWindow<'a> {
 //  Type annotation parsing
 // -------------------------
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TypeLineBreaks {
+    Significant,
+    Whitespace,
+}
+
+impl TypeLineBreaks {
+    fn skip_whitespace(self, token_stream: &mut DeclarationCursor<'_>) {
+        if self == Self::Whitespace {
+            token_stream.skip_newlines();
+        }
+    }
+}
+
 /// Canonical declaration/type parser core. Callers must hand off a short-lived bounded cursor.
 pub(crate) fn parse_type_annotation_cursor(
     token_stream: &mut DeclarationCursor<'_>,
     context: TypeAnnotationContext,
     string_table: &mut StringTable,
+    line_breaks: TypeLineBreaks,
 ) -> TypeParseResult<ParsedTypeRef> {
     // Only ordinary declaration targets may omit a type. Every signature and alias context
     // requires its annotation, so an omitted type is rejected at the authored token.
@@ -159,38 +210,33 @@ pub(crate) fn parse_type_annotation_cursor(
         return Ok(ParsedTypeRef::Inferred);
     }
 
-    parse_required_type(token_stream, context, string_table)
+    parse_required_type(token_stream, context, string_table, line_breaks)
 }
 
 fn parse_required_type(
     token_stream: &mut DeclarationCursor<'_>,
     context: TypeAnnotationContext,
     string_table: &mut StringTable,
+    line_breaks: TypeLineBreaks,
 ) -> TypeParseResult<ParsedTypeRef> {
-    parse_required_type_with_generic_application(token_stream, context, string_table, true)
-}
-
-fn parse_required_type_with_generic_application(
-    token_stream: &mut DeclarationCursor<'_>,
-    context: TypeAnnotationContext,
-    string_table: &mut StringTable,
-    allow_generic_application: bool,
-) -> TypeParseResult<ParsedTypeRef> {
-    let parsed_atom = parse_type_atom(token_stream, context, string_table)?;
-
-    parse_type_postfixes(
+    line_breaks.skip_whitespace(token_stream);
+    let parsed_atom = parse_type_atom(token_stream, context, string_table, line_breaks)?;
+    line_breaks.skip_whitespace(token_stream);
+    let with_generic_arguments = parse_generic_arguments(
         token_stream,
         parsed_atom,
         context,
         string_table,
-        allow_generic_application,
-    )
+        line_breaks,
+    )?;
+    parse_optional_type_suffix(token_stream, with_generic_arguments, context)
 }
 
 fn parse_type_atom(
     token_stream: &mut DeclarationCursor<'_>,
     context: TypeAnnotationContext,
     string_table: &mut StringTable,
+    line_breaks: TypeLineBreaks,
 ) -> TypeParseResult<ParsedTypeRef> {
     let span = current_source_span(token_stream);
 
@@ -247,7 +293,9 @@ fn parse_type_atom(
             ))
         }
 
-        TokenTag::TEMPLATE_HEAD => parse_bracket_type(token_stream, context, string_table),
+        TokenTag::TEMPLATE_HEAD => {
+            parse_bracket_type(token_stream, context, string_table, line_breaks)
+        }
 
         TokenTag::AS => Err(HeaderParseFailure::Diagnostic(
             names_declarations::invalid_type_annotation(
@@ -288,12 +336,14 @@ fn parse_type_atom(
             // Check for namespace-qualified type syntax: `Namespace.Type` or
             // `Namespace.Child.Type`. Collect all `Symbol . Symbol` segments into a
             // single qualified path while preserving bare single-symbol types.
+            line_breaks.skip_whitespace(token_stream);
             if token_stream.current_tag() == TokenTag::DOT {
                 let mut path = vec![type_name];
 
                 while token_stream.current_tag() == TokenTag::DOT {
                     let trailing_dot_span = current_source_span(token_stream);
                     token_stream.advance(); // consume '.'
+                    line_breaks.skip_whitespace(token_stream);
 
                     if token_stream.current_tag() == TokenTag::SYMBOL {
                         let member_name = token_stream
@@ -307,6 +357,7 @@ fn parse_type_atom(
                             })?;
                         path.push(member_name);
                         token_stream.advance();
+                        line_breaks.skip_whitespace(token_stream);
                     } else {
                         let span = current_source_span(token_stream).or(trailing_dot_span);
                         let found = current_diagnostic_token(token_stream, string_table)?;
@@ -389,34 +440,31 @@ fn parse_type_atom(
     }
 }
 
-fn parse_type_postfixes(
-    token_stream: &mut DeclarationCursor<'_>,
-    parsed_type: ParsedTypeRef,
-    context: TypeAnnotationContext,
-    string_table: &mut StringTable,
-    allow_generic_application: bool,
-) -> TypeParseResult<ParsedTypeRef> {
-    let with_generic_arguments = parse_generic_arguments(
-        token_stream,
-        parsed_type,
-        context,
-        string_table,
-        allow_generic_application,
-    )?;
-    parse_optional_type_suffix(token_stream, with_generic_arguments, context)
-}
-
 /// The lexer shares bracket tokens between templates and types. Only an `=` at
 /// this bracket level selects a map, so nested maps remain valid collection elements.
 fn parse_bracket_type(
     token_stream: &mut DeclarationCursor<'_>,
     context: TypeAnnotationContext,
     string_table: &mut StringTable,
+    line_breaks: TypeLineBreaks,
 ) -> TypeParseResult<ParsedTypeRef> {
     let span = current_source_span(token_stream);
     token_stream.advance();
     let inner_range = collect_bracket_type_inner_range(token_stream)?;
-    if inner_range.is_empty() {
+    let source_tokens = token_stream.canonical_cursor().source_tokens();
+    let inner = TypeTokenWindow::new(
+        source_tokens,
+        inner_range,
+        token_stream.payload_origin(),
+        line_breaks,
+    )
+    .map_err(|error| {
+        HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
+            CompilerStage::HeaderParsing,
+            format!("collection type inner range was invalid: {error:?}"),
+        ))
+    })?;
+    if inner.is_empty() {
         let closing_span = current_source_span(token_stream);
         token_stream.advance();
         let found = DiagnosticToken::from_static_tag(TokenTag::TEMPLATE_CLOSE);
@@ -428,14 +476,6 @@ fn parse_bracket_type(
             ),
         ));
     }
-    let source_tokens = token_stream.canonical_cursor().source_tokens();
-    let inner = TypeTokenWindow::new(source_tokens, inner_range, token_stream.payload_origin())
-        .map_err(|error| {
-            HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-                CompilerStage::HeaderParsing,
-                format!("collection type inner range was invalid: {error:?}"),
-            ))
-        })?;
     token_stream.advance();
 
     match scan_top_level_assigns(inner) {
@@ -466,19 +506,20 @@ fn parse_bracket_type(
     }
 
     // Keep a brace after a named capacity in the element slot so the error points at the brace.
+    let after_first = inner.skip_newlines_from(1);
     let (element_tokens, fixed_capacity) = if starts_capacity_prefix(inner)
         || (inner.token_tag_at(0) == Some(TokenTag::SYMBOL)
-            && inner.token_tag_at(1) == Some(TokenTag::OPEN_CURLY))
+            && inner.token_tag_at(after_first) == Some(TokenTag::OPEN_CURLY))
     {
         if inner
-            .token_tag_at(1)
+            .token_tag_at(after_first)
             .is_some_and(capacity_expression_continues)
         {
             return Err(invalid_capacity_expression(inner.token_span_at(0)));
         }
         let capacity = parsed_capacity(inner, string_table)?;
         let element = inner
-            .subrange(1, inner.len())
+            .subrange(after_first, inner.len())
             .expect("capacity has a following token");
         (element, Some(capacity))
     } else {
@@ -515,7 +556,7 @@ fn starts_capacity_prefix(tokens: TypeTokenWindow<'_>) -> bool {
     tokens.token_tag_at(0) == Some(TokenTag::NUMERIC_LITERAL)
         || (tokens.token_tag_at(0) == Some(TokenTag::SYMBOL)
             && tokens
-                .token_tag_at(1)
+                .token_tag_at(tokens.skip_newlines_from(1))
                 .is_some_and(token_can_start_type_atom))
 }
 
@@ -823,7 +864,8 @@ fn parse_type_slice<'a>(
         ))
     })?;
     let mut stream = DeclarationCursor::new(cursor).with_payload_origin(tokens.payload_origin);
-    let parsed_type = parse_required_type(&mut stream, context, string_table)?;
+    let parsed_type = parse_required_type(&mut stream, context, string_table, tokens.line_breaks)?;
+    tokens.line_breaks.skip_whitespace(&mut stream);
     let next_token = stream
         .canonical_cursor()
         .current()
@@ -840,7 +882,7 @@ fn parse_generic_arguments(
     parsed_type: ParsedTypeRef,
     context: TypeAnnotationContext,
     string_table: &mut StringTable,
-    allow_generic_application: bool,
+    line_breaks: TypeLineBreaks,
 ) -> TypeParseResult<ParsedTypeRef> {
     let span = current_source_span(token_stream);
 
@@ -848,11 +890,6 @@ fn parse_generic_arguments(
         return Ok(parsed_type);
     }
 
-    if !allow_generic_application {
-        return Err(HeaderParseFailure::Diagnostic(
-            nested_generic_application_error(span),
-        ));
-    }
     match parsed_type {
         ParsedTypeRef::This { .. } => {
             return Err(HeaderParseFailure::Diagnostic(
@@ -874,6 +911,7 @@ fn parse_generic_arguments(
     };
 
     token_stream.advance();
+    line_breaks.skip_whitespace(token_stream);
 
     let mut arguments = Vec::new();
     loop {
@@ -889,13 +927,20 @@ fn parse_generic_arguments(
             break;
         }
 
-        let argument = parse_generic_type_argument(token_stream, context, string_table)?;
+        let argument =
+            parse_generic_type_argument(token_stream, context, string_table, line_breaks)?;
         arguments.push(argument);
+        line_breaks.skip_whitespace(token_stream);
 
         match token_stream.current_tag() {
-            TokenTag::COMMA if comma_separates_signature_member(token_stream, context) => break,
+            TokenTag::COMMA
+                if comma_separates_signature_member(token_stream, context, line_breaks) =>
+            {
+                break;
+            }
             TokenTag::COMMA => {
                 token_stream.advance();
+                line_breaks.skip_whitespace(token_stream);
                 if generic_argument_list_is_finished(token_stream.current_tag()) {
                     return Err(HeaderParseFailure::Diagnostic(
                         generics_traits_api::invalid_generic_application(
@@ -928,16 +973,18 @@ fn parse_generic_arguments(
     })
 }
 
-/// Leave member separators with the enclosing `| ... |` parser. A name followed by
-/// a type or access marker starts another member, regardless of naming conventions.
-/// A lone named type or qualified path can still be another generic argument.
+/// Leave outer commas with their signature owner. A name followed by a type starts another
+/// member, but a lone named type or qualified path can still be a generic argument.
 fn comma_separates_signature_member(
     token_stream: &DeclarationCursor<'_>,
     context: TypeAnnotationContext,
+    line_breaks: TypeLineBreaks,
 ) -> bool {
     if !matches!(
         context,
-        TypeAnnotationContext::SignatureParameter | TypeAnnotationContext::TraitRequirement
+        TypeAnnotationContext::SignatureParameter
+            | TypeAnnotationContext::SignatureReturn
+            | TypeAnnotationContext::TraitRequirement
     ) {
         return false;
     }
@@ -950,9 +997,21 @@ fn comma_separates_signature_member(
     {
         following.advance();
     }
+    let next = following.current().map(TokenRef::tag);
+    let immediately_before_callable_end = line_breaks == TypeLineBreaks::Whitespace
+        && matches!(
+            next,
+            Some(TokenTag::ARROW | TokenTag::COLON | TokenTag::CLOSE_CURLY)
+        );
+    if context == TypeAnnotationContext::SignatureReturn || immediately_before_callable_end {
+        return immediately_before_callable_end;
+    }
 
-    match following.current().map(TokenRef::tag) {
+    match next {
         Some(TokenTag::TYPE_PARAMETER_BRACKET | TokenTag::THIS) => return true,
+        Some(TokenTag::OPEN_PARENTHESIS) if line_breaks == TypeLineBreaks::Whitespace => {
+            return true;
+        }
         Some(TokenTag::SYMBOL) => {}
         _ => return false,
     }
@@ -989,9 +1048,11 @@ fn parse_generic_type_argument(
     token_stream: &mut DeclarationCursor<'_>,
     context: TypeAnnotationContext,
     string_table: &mut StringTable,
+    line_breaks: TypeLineBreaks,
 ) -> TypeParseResult<ParsedTypeRef> {
     let argument_span = current_source_span(token_stream);
-    let parsed_argument = parse_type_atom(token_stream, context, string_table)?;
+    let parsed_argument = parse_type_atom(token_stream, context, string_table, line_breaks)?;
+    line_breaks.skip_whitespace(token_stream);
     reject_trait_this_composition(&parsed_argument, context, argument_span)?;
 
     if token_stream.current_tag() == TokenTag::OF {
@@ -1014,6 +1075,8 @@ fn generic_argument_list_is_finished(tag: TokenTag) -> bool {
         TokenTag::ASSIGN
             | TokenTag::NEWLINE
             | TokenTag::COLON
+            | TokenTag::ARROW
+            | TokenTag::CLOSE_CURLY
             | TokenTag::TYPE_PARAMETER_BRACKET
             | TokenTag::TEMPLATE_CLOSE
             | TokenTag::BANG

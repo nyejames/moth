@@ -589,9 +589,9 @@ fn prepare_module_retains_header_syntax_for_semantic_compilation() {
     let parameter_name = format!("value_{}", "x".repeat(1_500));
     let source = format!(
         "$export\n\
-        identity type T |{parameter_name} T| -> T:\n\
+        identity type T {{{parameter_name} T  -> T:\n\
             return {parameter_name}\n\
-        ;\n"
+        }}\n"
     );
     fs::write(&entry_file, &source).unwrap();
     let canonical_entry = fs::canonicalize(&entry_file).unwrap();
@@ -1033,15 +1033,15 @@ fn diagnostic_recovery_skips_later_stages() {
     let temp_dir = tempfile::tempdir().expect("should create temp dir");
     let entry_file = temp_dir.path().join("@mod.moth");
     let source = "\
-first || -> I32:
+first {  -> I32:
     return missing
-;
-second || -> I32:
+}
+second {  -> I32:
     return also_missing
-;
-third || -> I32:
+}
+third {  -> I32:
     return third_missing
-;
+}
 ";
     fs::write(&entry_file, source).expect("test source should be written");
     let canonical_entry = fs::canonicalize(&entry_file).expect("test source should canonicalize");

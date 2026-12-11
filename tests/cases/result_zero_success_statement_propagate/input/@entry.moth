@@ -1,10 +1,10 @@
-fail || -> Error!:
+fail {  -> Error!:
     return! Error("zero statement boom")
-;
+}
 
-outer || -> Error!:
+outer {  -> Error!:
     fail()!
-;
+}
 
 outer() catch |err|:
     io.line([: [err.message]])

@@ -5,39 +5,39 @@
 @square forwarded_bounds
 @square shared_values
 
-inner #|value I32| -> I32:
+inner #{value I32  -> I32:
     return value + 1
-;
+}
 
-outer #|value I32| -> I32:
+outer #{value I32  -> I32:
     return inner(value)
-;
+}
 
 -- A local match over an imported choice compares the same variant identity as the owner.
-doubled_weight #|size Size| -> I32:
+doubled_weight #{size Size  -> I32:
     if size is:
         Size::Large(weight) => return weight * 2
         else => return 0
     ;
-;
+}
 
 -- An imported multi-result const call delivers both slots to a local multi-bind.
-local_forward #|value I32| -> I32, I32:
+local_forward #{value I32  -> I32, I32:
     return forwarded_bounds(value)
-;
+}
 
-width #|value I32| -> I32:
+width #{value I32  -> I32:
     low, high = local_forward(value)
     return high - low
-;
+}
 
-imported_aliases #|| -> I32:
+imported_aliases #{  -> I32:
     left ~= {5}
     right ~= {6}
     ~left, ~right = shared_values()
     ~left.push(2)
     return left.length() * 10 + right.length()
-;
+}
 
 nested #I32 = outer(41)
 imported #I32 = square(6)

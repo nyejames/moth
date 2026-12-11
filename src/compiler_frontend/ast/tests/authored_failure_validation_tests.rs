@@ -12,25 +12,25 @@ fn typed_ast_detaches_only_referenced_inactive_failure_demand() {
     let (build, paths, strings) = parse_single_file_ast_build_result(
         "selected #= false
 
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
-typed_identity type T |value T| -> T, Error!:
+typed_identity type T {value T  -> T, Error!:
     return value
-;
+}
 
-relay |value I32| -> I32:
+relay {value I32  -> I32:
     return value * 2
-;
+}
 
-recover |value I32| -> I32:
+recover {value I32  -> I32:
     if selected:
         typed_value = typed_identity(value) catch then 0
         return identity(value) catch then 0
     ;
     return relay(value)
-;
+}
 ",
     )
     .expect("both authored branches type-check");
@@ -87,12 +87,12 @@ recover |value I32| -> I32:
 #[test]
 fn typed_ast_retains_equations_only_when_a_static_or_generated_owner_is_possible() {
     let (ordinary, _, _) =
-        parse_single_file_ast_build_result("relay |value I32| -> I32:\n    return value\n;\n")
+        parse_single_file_ast_build_result("relay {value I32  -> I32:\n    return value\n}\n")
             .unwrap();
     assert!(ordinary.authored_failure_validation.is_none());
 
     let (generic, _, _) = parse_single_file_ast_build_result(
-        "identity type T |value T| -> T:\n    return value\n;\nreturned = identity(3)\n",
+        "identity type T {value T  -> T:\n    return value\n}\nreturned = identity(3)\n",
     )
     .unwrap();
     assert_eq!(generic.deferred_generic_requests.len(), 1);
@@ -108,24 +108,24 @@ LocalError ::
     Rejected,
 ;
 
-ordinary || -> I32:
+ordinary {  -> I32:
     if selected:
         return 1
     ;
     return 2
-;
+}
 
-builtin_error || -> I32, Error!:
+builtin_error {  -> I32, Error!:
     return 2
-;
+}
 
-custom_error || -> I32, LocalError!:
+custom_error {  -> I32, LocalError!:
     return 2
-;
+}
 
-halt || -> !:
+halt {  -> !:
     assert(false, \"stopped\")
-;
+}
 ",
     )
     .unwrap();

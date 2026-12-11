@@ -1,5 +1,5 @@
-take |value I64|:
-;
+take {value I64 :
+}
 
 -- Independent later uses select I64 rather than either U32 cast receiver.
 immutable_source = 42

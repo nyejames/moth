@@ -1,15 +1,15 @@
 Holder = |items [I32]|
 Pair = |items [I32], next I32|
 
-replace |holder ~Holder| -> I32:
+replace {holder ~Holder  -> I32:
     ~holder = Holder({4, 5, 6})
     return holder.items.length()
-;
+}
 
-probe || -> I32:
+probe {  -> I32:
     holder ~= Holder({1, 2})
     pair = Pair(holder.items, replace(~holder))
     return pair.items.length()
-;
+}
 
 ~[:[probe()]]

@@ -23,26 +23,26 @@ NUMERIC must:
 
 Scale = |factor I32|
 
-calculate |this Scale, operand I32| -> I32:
+calculate {this Scale, operand I32  -> I32:
     return operand
-;
+}
 
 Scale must NUMERIC
 
-process type T is NUMERIC |value T, operand I32| -> I32:
+process type T is NUMERIC {value T, operand I32  -> I32:
     return value.calculate(operand)
-;
+}
 
-forward type T is NUMERIC |value T, operand I32| -> I32:
+forward type T is NUMERIC {value T, operand I32  -> I32:
     return process(value, operand)
-;
+}
 
-recover |value I32| -> I32:
+recover {value I32  -> I32:
     if selected:
         return forward(Scale(2), value) catch then -7
     ;
     return value
-;
+}
 
 result = recover(3)
 ",

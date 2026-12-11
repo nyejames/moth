@@ -58,7 +58,7 @@ fn entry_runtime_fragment_count_is_zero_when_parsed_as_non_entry_file() {
     // WHY: only the start-bearing root contributes runtime fragments.
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(
-            "f || -> I32:\n    1\n;\n",
+            "f {  -> I32:\n    1\n}\n",
             "src/lib.moth",
             "src/@entry.moth",
         ),
@@ -83,12 +83,14 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
                                3\n\
                            ),\n\
                        }\n\
+                       measure {-> I32:\n\
+                           return 42}\n\
                        icon = (\n\
                            @assets/icon.svg\n\
                        )\n\
                        Status :: Ready | value I32 |,;\n";
     let (headers, string_table) = parse_single_file_headers_with_table(source_text);
-    assert_eq!(headers.headers.len(), 3);
+    assert_eq!(headers.headers.len(), 4);
     assert!(
         headers
             .headers
@@ -122,8 +124,8 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
     let ranges = view.ranges().collect::<Vec<_>>();
     assert_eq!(
         ranges.len(),
-        3,
-        "the constant and choice headers should split the start-body runs"
+        4,
+        "the constant, callable and choice headers should split the start-body runs"
     );
     assert!(
         ranges

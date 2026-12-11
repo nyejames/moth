@@ -1,20 +1,20 @@
 @shapes parcel
 @shapes status
 
-read_rank #|rank I32 = status().rank()| -> I32:
+read_rank #{rank I32 = status().rank()  -> I32:
     return rank
-;
+}
 
 first, second = parcel().bounds()
 choice #I32 = read_rank()
 
-measure #|| -> I32:
+measure #{  -> I32:
     left ~= {5}
     right ~= {6}
     ~left, ~right = parcel().shared()
     ~left.push(2)
     return left.length() * 10 + right.length()
-;
+}
 
 sharing #I32 = measure()
 ~[:bounds=[first],[second] choice=[choice] shared=[sharing]]

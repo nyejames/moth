@@ -144,7 +144,7 @@ pub(super) enum SymbolStatementStart {
     ValueBinding,
     /// `name #= ...` or `name #Type = ...`.
     CompileTimeBinding,
-    /// `name |...|` or `name type T |...|`.
+    /// A named callable with `{`, `#{` or a `type` generic clause.
     Function,
     /// `name = |...|`.
     Struct,
@@ -192,7 +192,7 @@ pub(crate) fn classify_symbol_statement_start_at_scanned(
     }
 
     match follower.tag {
-        TokenTag::TYPE_PARAMETER_BRACKET | TokenTag::TYPE => SymbolStatementStart::Function,
+        TokenTag::OPEN_CURLY | TokenTag::TYPE => SymbolStatementStart::Function,
         TokenTag::ASSIGN => {
             if follower_index
                 .checked_add(1)
@@ -206,6 +206,13 @@ pub(crate) fn classify_symbol_statement_start_at_scanned(
         }
         TokenTag::DOUBLE_COLON => SymbolStatementStart::Choice,
         TokenTag::AS => SymbolStatementStart::TypeAlias,
+        TokenTag::HASH
+            if tokens
+                .get(follower_index + 1)
+                .is_some_and(|token| token.tag == TokenTag::OPEN_CURLY) =>
+        {
+            SymbolStatementStart::Function
+        }
         TokenTag::HASH => SymbolStatementStart::CompileTimeBinding,
         TokenTag::MUST => SymbolStatementStart::Trait,
         TokenTag::OF => {

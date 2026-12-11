@@ -6,19 +6,19 @@ Container = |
     values [I32],
 |
 
-set_seven |this ~Bucket| -> Error!:
+set_seven {this ~Bucket  -> Error!:
     ~this.inner.values.set(0, 7)!
-;
+}
 
-set_first |this ~Bucket| -> Error!:
+set_first {this ~Bucket  -> Error!:
     ~this.set_seven()!
-;
+}
 
-run || -> String, Error!:
+run {  -> String, Error!:
     bucket ~= Bucket(Container({0}))
     ~bucket.set_first()!
     value = bucket.inner.values.get(0)!
     return [:[value]]
-;
+}
 
 ~[:[run()!]]

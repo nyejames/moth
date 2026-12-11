@@ -504,7 +504,7 @@ fn authored_start_function_in_config_uses_the_ordinary_rejection() {
 
     for function_name in ["start", "helper"] {
         let source =
-            format!("{function_name} || -> I32:\n    return 1\n;\n\nentry_root = \"src\"\n");
+            format!("{function_name} {{  -> I32:\n    return 1\n}}\n\nentry_root = \"src\"\n");
         let failure = compile_config_source(
             ConfigCompilationRequest {
                 authored_path: Path::new("project/@config.moth"),
@@ -1516,7 +1516,7 @@ fn preparation_config_diagnostics_retain_their_original_source_spans() {
             "@assets/logo.svg",
         ),
         (
-            "helper ||:\n;\n",
+            "helper { :\n}\n",
             "invalid_config.function_unsupported",
             "helper",
         ),

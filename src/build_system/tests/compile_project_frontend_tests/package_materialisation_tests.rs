@@ -177,7 +177,7 @@ fn source_package_invalid_numeric_default_retains_its_source_for_directory_and_s
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let default_line = "limit #I32 = 2147483648";
     let package_source = format!(
-        "$config\n{default_line}\n@builder/test/warnpkg value\n$export\nrun || -> I32:\n    return 1\n;\n"
+        "$config\n{default_line}\n@builder/test/warnpkg value\n$export\nrun {{  -> I32:\n    return 1\n}}\n"
     );
     let warning_package_source = "value ~= \"hello\"\nresult ~= \"unset\"\n\nif value is:\n    \"one\" => ~result = \"one\"\n    \"one\" => ~result = \"one\"\n    else => ~result = \"other\"\n;\n";
     let consumer_source = "@builder/test/broken run\nvalue = run()\n";
@@ -298,7 +298,7 @@ fn source_package_config_inputs_are_isolated_from_project_inputs() {
     .expect("should write project source contract");
     fs::write(
         package.join("@package.moth"),
-        "$config\nenabled #Bool\n$export\nhelper || -> I32:\n    return 2\n;\n",
+        "$config\nenabled #Bool\n$export\nhelper {  -> I32:\n    return 2\n}\n",
     )
     .expect("should write source-package contract");
 
@@ -871,12 +871,12 @@ fn directory_graph_retains_diagnostics_from_later_independent_source_packages() 
     fs::write(dir.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         first_package.join("@package.moth"),
-        "$export\nfirst || -> I32:\n    return missing_first_package_value\n;\n",
+        "$export\nfirst {  -> I32:\n    return missing_first_package_value\n}\n",
     )
     .expect("should write first diagnosed package");
     fs::write(
         second_package.join("@package.moth"),
-        "$export\nsecond || -> I32:\n    return missing_second_package_value\n;\n",
+        "$export\nsecond {  -> I32:\n    return missing_second_package_value\n}\n",
     )
     .expect("should write second diagnosed package");
 
@@ -950,12 +950,12 @@ fn project_consumers_blocked_by_diagnosed_source_package_are_not_infrastructure_
     .expect("should write blocked project consumer");
     fs::write(
         package.join("@package.moth"),
-        "$export\nrun || -> I32:\n    return missing_package_value\n;\n",
+        "$export\nrun {  -> I32:\n    return missing_package_value\n}\n",
     )
     .expect("should write diagnosed source package");
     fs::write(
         warning_package.join("@package.moth"),
-        "$export\nwarn || -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n;\n",
+        "$export\nwarn {  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n}\n",
     )
     .expect("should write successful warning package");
 
@@ -1079,9 +1079,9 @@ fn same_module_generated_sidecars_rebuild_const_templates_in_their_fresh_store()
         r#"shell #= [:<span>[$slot]</span>]
 unused_insert #= [$in unused: unused]
 
-wrap type T |value T| -> String:
+wrap type T {value T  -> String:
     return [shell: generated]
-;
+}
 
 result = wrap(42)
 io.line(result)
@@ -1135,26 +1135,26 @@ fn generated_sidecar_refreshes_active_base_public_summary() {
     .expect("should write config");
     fs::write(
         dir.join("impl.moth"),
-        r#"seed_helper type T |value ~I32, marker T| -> I32:
+        r#"seed_helper type T {value ~I32, marker T  -> I32:
     ~value = 2
     return value
-;
+}
 
-public_helper |value ~I32| -> I32:
+public_helper {value ~I32  -> I32:
     return seed_helper(~value, "seed")
-;
+}
 
-mutating_helper type T |value ~I32, marker T| -> I32:
+mutating_helper type T {value ~I32, marker T  -> I32:
     return public_helper(~value)
-;
+}
 
-caller type T |value ~I32, marker T| -> I32:
+caller type T {value ~I32, marker T  -> I32:
     return mutating_helper(~value, marker)
-;
+}
 
-independent type T |value T| -> T:
+independent type T {value T  -> T:
     return value
-;
+}
 "#,
     )
     .expect("should write shared generic declarations");
@@ -1500,13 +1500,13 @@ enum LaneFixture {
 #[test]
 fn published_link_facts_follow_private_failure_lane_rewrites() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let generic_identity = "identity type T |value T| -> T:\n    return value\n;\n\n";
+    let generic_identity = "identity type T {value T  -> T:\n    return value\n}\n\n";
     for (fixture, page, support) in [
         // A fallible private chain gets a builtin-Error lane.
         (
             LaneFixture::InstallsLane,
-            "multiply |left I32, right I32| -> I32:\n    return left * right\n;\n\n\
-             safe_product |left I32, right I32| -> I32, Error!:\n    return multiply(left, right)\n;\n\n\
+            "multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\n\
+             safe_product {left I32, right I32  -> I32, Error!:\n    return multiply(left, right)\n}\n\n\
              product = safe_product(6, 7) catch then 0\n\
              same I32 = identity(product)\n\
              ~[: product=[same]]\n",
@@ -1532,7 +1532,7 @@ fn published_link_facts_follow_private_failure_lane_rewrites() {
         (
             LaneFixture::Unchanged,
             "@utils pass_through\nsame I32 = pass_through(42)\n~[: same=[same]]\n",
-            Some("$export\npass_through |value I32| -> I32:\n    return identity(value)\n;\n"),
+            Some("$export\npass_through {value I32  -> I32:\n    return identity(value)\n}\n"),
         ),
         // The sidecar's failure lane splits at the trapping `seed + 1`, moving the authored
         // `small + 1` Add Invoke into an appended success block. That Add still proves from the
@@ -1543,7 +1543,7 @@ fn published_link_facts_follow_private_failure_lane_rewrites() {
         // operations must actually have become Invokes.
         (
             LaneFixture::RewritesSidecarProofs,
-            "compute type T |value T, seed I32| -> I32:\n    a I32 = seed + 1\n    small U16 = 5\n    incremented I16 = cast small + 1 catch then 0\n    return cast incremented\n;\n\n\
+            "compute type T {value T, seed I32  -> I32:\n    a I32 = seed + 1\n    small U16 = 5\n    incremented I16 = cast small + 1 catch then 0\n    return cast incremented\n}\n\n\
              marker I32 = 1\n\
              result I32 = compute(marker, 1) catch then 0\n\
              ~[: result=[result]]\n",
@@ -1751,7 +1751,7 @@ fn live_fallback_map_demand_is_visible_to_the_published_probe() {
     // reach the probe, which shows that the pruned absence above is not an empty probe.
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_single_page_project(
-            "risky |value I32| -> I32, Error!:\n    return value\n;\n\n\
+            "risky {value I32  -> I32, Error!:\n    return value\n}\n\n\
          value = risky(1) catch:\n    fallback_map = {1 = 2}\n    then fallback_map.length\n;\n\
          ~[: value=[value]]\n",
         ),
@@ -1857,8 +1857,8 @@ fn static_if_duplicate_identity_request_publishes_one_canonical_sidecar() {
     fs::write(
         dir.join("src/@entry.moth"),
         "enabled #= false\n\
-         identity type T |value T| -> T:\n    return value\n;\n\n\
-         read_u64 |value U64| -> U64:\n    return value\n;\n\n\
+         identity type T {value T  -> T:\n    return value\n}\n\n\
+         read_u64 {value U64  -> U64:\n    return value\n}\n\n\
          result ~U64 = 0\n\
          if enabled:\n    inactive = identity(1)\n    ~result = read_u64(inactive)\n\
          else\n    first = identity(2)\n    second = identity(3)\n    ~result = read_u64(first)\n    ~result = read_u64(second)\n;\n\
@@ -1971,9 +1971,9 @@ fn inactive_static_if_retained_method_on_concrete_field_publishes_no_request() {
         "enabled #= false\n\
          Packet type T = | value T |\n\
          Outer type T = | value T, packet Packet of I32 |\n\n\
-         get type A |this Packet of A| -> A:\n    return this.value\n;\n\n\
-         peek type A |this Packet of A| -> A:\n    return this.value\n;\n\n\
-         make_outer type T |value T| -> Outer of T:\n    packet Packet of I32 = Packet(7)\n    return Outer(value, packet)\n;\n\n\
+         get type A {this Packet of A  -> A:\n    return this.value\n}\n\n\
+         peek type A {this Packet of A  -> A:\n    return this.value\n}\n\n\
+         make_outer type T {value T  -> Outer of T:\n    packet Packet of I32 = Packet(7)\n    return Outer(value, packet)\n}\n\n\
          active ~I32 = 0\n\
          if enabled:\n    ~active = make_outer(1).packet.peek()\n\
          else\n    ~active = make_outer(2).packet.get()\n;\n\
@@ -2057,10 +2057,10 @@ fn valid_identity_request_before_failed_concrete_body_publishes_nothing() {
     // earlier valid `identity<U64>` request must roll back with the failed transaction.
     fs::write(
         dir.join("src/@entry.moth"),
-        "identity type T |value T| -> T:\n    return value\n;\n\n\
-         inner type U |text String, result U| -> U:\n    return result\n;\n\n\
-         outer type T |value T| -> T:\n    return inner(value, value)\n;\n\n\
-         read_u64 |value U64| -> U64:\n    return value\n;\n\n\
+        "identity type T {value T  -> T:\n    return value\n}\n\n\
+         inner type U {text String, result U  -> U:\n    return result\n}\n\n\
+         outer type T {value T  -> T:\n    return inner(value, value)\n}\n\n\
+         read_u64 {value U64  -> U64:\n    return value\n}\n\n\
          ready = identity(4294967296)\n\
          first = read_u64(ready)\n\
          bad = outer(4294967297)\n\
@@ -2132,7 +2132,7 @@ fn generated_materialisation_preserves_exact_request_span_in_recursive_diagnosti
     .expect("should write config");
     fs::write(
         dir.join("src/helpers.moth"),
-        format!("{function_name} type T |value T| -> T:\n    return {function_name}(value)\n;\n"),
+        format!("{function_name} type T {{value T  -> T:\n    return {function_name}(value)\n}}\n"),
     )
     .expect("should write generic helper");
     let entry_source =
@@ -2216,7 +2216,7 @@ html #= ()\n",
     )
     .expect("should write config");
     let package_source = format!(
-        "{inner_name} type U |text String, result U| -> U:\n    return result\n;\n\n$export\n{function_name} type T |{parameter_name} T| -> I32:\n    if \"one\" is:\n        \"one\" => return 1\n        \"one\" => return 1\n        else => return 1\n    ;\n    return {inner_name}({parameter_name}, 1)\n;\n",
+        "{inner_name} type U {{text String, result U  -> U:\n    return result\n}}\n\n$export\n{function_name} type T {{{parameter_name} T  -> I32:\n    if \"one\" is:\n        \"one\" => return 1\n        \"one\" => return 1\n        else => return 1\n    ;\n    return {inner_name}({parameter_name}, 1)\n}}\n",
     );
     let project_source =
         format!("@builder/test/pkg {function_name}\nvalue I32 = {function_name}(1)\n");
@@ -2381,14 +2381,14 @@ fn imported_nested_generic_materialisation_preserves_call_site_identity_with_col
     .expect("should write config");
     fs::write(
         &package_path,
-        r#"inner type U |text String, value U| -> U:
+        r#"inner type U {text String, value U  -> U:
     return text
-;
+}
 
 $export
-outer type T |value T| -> T:
+outer type T {value T  -> T:
     return inner("prefix", value)
-;
+}
 "#,
     )
     .expect("should write nested generic package source");
@@ -2475,14 +2475,14 @@ fn generated_sidecars_reconstruct_complete_generic_nominal_members() {
     .expect("should write config");
     fs::write(
         dir.join("provider/@mod.moth"),
-        r#"identity type T |value T| -> T:
+        r#"identity type T {value T  -> T:
     return value
-;
+}
 
 $export
-forward type T |value T| -> T:
+forward type T {value T  -> T:
     return identity(value)
-;
+}
 "#,
     )
     .expect("should write provider");
@@ -2684,9 +2684,9 @@ SECOND_TEXT must:
 ;
 
 $export
-combine type T is FIRST_TEXT and SECOND_TEXT |value T| -> String:
+combine type T is FIRST_TEXT and SECOND_TEXT {value T  -> String:
     return [:[value.first_text()]/[value.second_text()]]
-;
+}
 "#,
     )
     .expect("should write two-bound generic provider");
@@ -2697,20 +2697,20 @@ combine type T is FIRST_TEXT and SECOND_TEXT |value T| -> String:
 Label = |text String|
 Box type T = |value T|
 
-left_text |this Label| -> String:
+left_text {this Label  -> String:
     return [:left=[this.text]]
-;
-right_text |this Label| -> String:
+}
+right_text {this Label  -> String:
     return [:right=[this.text]]
-;
+}
 Label must LEFT_TEXT, RIGHT_TEXT
 
-first_text type T is LEFT_TEXT |this Box of T| -> String:
+first_text type T is LEFT_TEXT {this Box of T  -> String:
     return this.value.left_text()
-;
-second_text type T is RIGHT_TEXT |this Box of T| -> String:
+}
+second_text type T is RIGHT_TEXT {this Box of T  -> String:
     return this.value.right_text()
-;
+}
 Box must FIRST_TEXT, SECOND_TEXT
 "#,
     )
@@ -2855,9 +2855,9 @@ RemoteMarker = |
 |
 
 $export
-seed || -> I32:
+seed {  -> I32:
     return 1
-;
+}
 "#,
     )
     .expect("should write provider");
@@ -2865,15 +2865,15 @@ seed || -> I32:
         dir.join("@entry.moth"),
         r#"@provider seed, RemoteMarker as LocalMarker
 
-inner type T |marker LocalMarker, value T| -> T:
+inner type T {marker LocalMarker, value T  -> T:
     unused I32 = seed()
     marker_value I32 = marker.value
     return value
-;
+}
 
-outer type T |marker LocalMarker, value T| -> T:
+outer type T {marker LocalMarker, value T  -> T:
     return inner(marker, value)
-;
+}
 
 result String = outer(LocalMarker(1), "trigger")
 "#,
@@ -3017,9 +3017,9 @@ Wrapper = |
 |
 
 $export
-make || -> Wrapper:
+make {  -> Wrapper:
     return Wrapper(Hidden(42))
-;
+}
 "#,
     )
     .expect("should write provider");
@@ -3033,9 +3033,9 @@ make || -> Wrapper:
     fs::write(
         dir.join("generics/@mod.moth"),
         r#"$export
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 "#,
     )
     .expect("should write generic provider");
@@ -3114,14 +3114,14 @@ fn implicit_failure_generated_private_helper_facts_survive_materialisation_and_c
     .expect("should write config");
     fs::write(
         src.join("@entry.moth"),
-        "multiply |left I32, right I32| -> I32:\n    return left * right\n;\n\
-         product type T |marker T, left I32, right I32| -> I32:\n\
-             return multiply(left, right)\n;\n\
-         safe_product type T |marker T, left I32, right I32| -> I32, Error!:\n\
-             return multiply(left, right)\n;\n\
-         use_product |left I32, right I32| -> I32:\n    return product(0, left, right)\n;\n\
-         use_safe_product |left I32, right I32| -> I32, Error!:\n\
-             return safe_product(0, left, right)!\n;\n\
+        "multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\
+         product type T {marker T, left I32, right I32  -> I32:\n\
+             return multiply(left, right)\n}\n\
+         safe_product type T {marker T, left I32, right I32  -> I32, Error!:\n\
+             return multiply(left, right)\n}\n\
+         use_product {left I32, right I32  -> I32:\n    return product(0, left, right)\n}\n\
+         use_safe_product {left I32, right I32  -> I32, Error!:\n\
+             return safe_product(0, left, right)!\n}\n\
          result = use_product(2, 3)\n",
     )
     .expect("should write private generic helper source");
@@ -3200,21 +3200,21 @@ fn implicit_failure_later_generated_request_reuses_converged_private_helper_summ
     .expect("should write config");
     fs::write(
         helper.join("@mod.moth"),
-        r#"multiply |left I32, right I32| -> I32:
+        r#"multiply {left I32, right I32  -> I32:
     return left * right
-;
+}
 
 $export
-product type T |marker T, left I32, right I32| -> I32, Error!:
+product type T {marker T, left I32, right I32  -> I32, Error!:
     return multiply(left, right)
-;
+}
 "#,
     )
     .expect("should write uninstantiated public generic and private helper");
     fs::write(
         src.join("@entry.moth"),
         "@helper product\n\
-         use_product || -> I32, Error!:\n    return product(0, 2, 3)!\n;\n\
+         use_product {  -> I32, Error!:\n    return product(0, 2, 3)!\n}\n\
          result = use_product() catch then 0\n",
     )
     .expect("should write later generated requester");
@@ -3360,15 +3360,15 @@ $export
 Leaf = |n I32|
 $export
 Pair = |left Leaf, right Leaf|
-writer |pair ~Pair| -> I32:
+writer {pair ~Pair  -> I32:
     ~pair.right.n = 17
     ~pair.left.n = 23
     return 1
-;
+}
 $export
-later type T |marker T, pair ~Pair| -> I32:
+later type T {marker T, pair ~Pair  -> I32:
     return writer(~pair)
-;
+}
 "#,
     )
     .unwrap();
@@ -3550,7 +3550,7 @@ fn assert_later_request_rejected(declaring_source: &str, requester_source: &str,
 fn implicit_failure_later_generated_request_rejects_exported_function_without_error_slot() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     assert_later_request_rejected(
-        "multiply |left I32, right I32| -> I32:\n    return left * right\n;\n\n$export\nproduct type T |marker T, left I32, right I32| -> I32:\n    return multiply(left, right)\n;\n",
+        "multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\n$export\nproduct type T {marker T, left I32, right I32  -> I32:\n    return multiply(left, right)\n}\n",
         "@helper product\nresult = product(0, 2, 3)\n",
         "invalid_fallible_handling.unhandled_builtin_failure_in_exported_function",
     );
@@ -3560,7 +3560,7 @@ fn implicit_failure_later_generated_request_rejects_exported_function_without_er
 fn implicit_failure_later_generated_request_rejects_custom_error_function() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     assert_later_request_rejected(
-        "multiply |left I32, right I32| -> I32:\n    return left * right\n;\n\n$export\nFailure = |\n    message String,\n|\n\n$export\nproduct type T |marker T, left I32, right I32| -> I32, Failure!:\n    return multiply(left, right)\n;\n",
+        "multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\n$export\nFailure = |\n    message String,\n|\n\n$export\nproduct type T {marker T, left I32, right I32  -> I32, Failure!:\n    return multiply(left, right)\n}\n",
         "@helper product\nresult = product(0, 2, 3) catch then 0\n",
         "invalid_fallible_handling.unhandled_builtin_failure_in_custom_error_function",
     );
@@ -3588,11 +3588,11 @@ fn implicit_failure_private_helper_infallible_to_fallible_changes_exported_calle
     // The `$export` declarations are byte-identical in both versions: only the private helper
     // body changes. Every public signature text stays the same; only the private
     // helper's semantic failure summary widens from infallible to fallible.
-    const EXPORT_BLOCK: &str = "$export\nproduct type T |marker T, left I32, right I32| -> I32:\n    return double(left)\n;\n";
+    const EXPORT_BLOCK: &str = "$export\nproduct type T {marker T, left I32, right I32  -> I32:\n    return double(left)\n}\n";
     let infallible_source =
-        format!("double |value I32| -> I32:\n    return value\n;\n\n{EXPORT_BLOCK}");
+        format!("double {{value I32  -> I32:\n    return value\n}}\n\n{EXPORT_BLOCK}");
     let fallible_source =
-        format!("double |value I32| -> I32:\n    return value * value\n;\n\n{EXPORT_BLOCK}");
+        format!("double {{value I32  -> I32:\n    return value * value\n}}\n\n{EXPORT_BLOCK}");
     assert_ne!(infallible_source, fallible_source);
     assert_eq!(
         infallible_source.len() + " * value".len(),
@@ -3604,7 +3604,7 @@ fn implicit_failure_private_helper_infallible_to_fallible_changes_exported_calle
     fs::write(
         src.join("@entry.moth"),
         "@helper product\n\
-         use_product || -> I32:\n    return product(0, 2, 3)\n;\n\
+         use_product {  -> I32:\n    return product(0, 2, 3)\n}\n\
          result = use_product()\n",
     )
     .expect("should write requester");
@@ -3716,15 +3716,15 @@ fn exported_private_chain_witness_rendering_is_stable_across_repeated_compilatio
         "project #= (\n    name = \"implicit-failure\",\n)\nhtml #= ()\n",
     )
     .expect("should write config");
-    const CHAIN_TAIL: &str = "multiply |left I32, right I32| -> I32:\n    return left * right\n;\n\
-         first |left I32, right I32| -> I32:\n    return multiply(left, right)\n;\n\
-         second |left I32, right I32| -> I32:\n    return first(left, right)\n;\n\
-         third |left I32, right I32| -> I32:\n    return second(left, right)\n;\n\
-         fourth |left I32, right I32| -> I32:\n    return third(left, right)\n;\n";
-    const UNRELATED_A: &str = "unrelated_a || -> I32:\n    return 1\n;\n";
-    const UNRELATED_B: &str = "unrelated_b || -> I32:\n    return 2\n;\n";
+    const CHAIN_TAIL: &str = "multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\
+         first {left I32, right I32  -> I32:\n    return multiply(left, right)\n}\n\
+         second {left I32, right I32  -> I32:\n    return first(left, right)\n}\n\
+         third {left I32, right I32  -> I32:\n    return second(left, right)\n}\n\
+         fourth {left I32, right I32  -> I32:\n    return third(left, right)\n}\n";
+    const UNRELATED_A: &str = "unrelated_a {  -> I32:\n    return 1\n}\n";
+    const UNRELATED_B: &str = "unrelated_b {  -> I32:\n    return 2\n}\n";
     const PRODUCT: &str =
-        "product |left I32, right I32| -> I32:\n    return fourth(left, right)\n;\n";
+        "product {left I32, right I32  -> I32:\n    return fourth(left, right)\n}\n";
     fn write_chain(src: &std::path::Path, unrelated_first: &str, unrelated_second: &str) {
         fs::write(
             src.join("chain.moth"),
@@ -3813,7 +3813,7 @@ fn source_package_warning_staged_by_frontend_outcome() {
     fs::write(src.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         package.join("@package.moth"),
-        "$export\nwarn || -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n;\n",
+        "$export\nwarn {  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n}\n",
     )
     .expect("should write warning package facade");
 
@@ -3937,7 +3937,7 @@ fn successful_source_package_warning_uses_package_snapshot_for_colliding_logical
     .expect("should write config");
 
     let project_text = "project_snapshot = 1\n";
-    let package_text = "$export\nwarn || -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n;\n";
+    let package_text = "$export\nwarn {  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n}\n";
     fs::write(project_source_root.join("@entry.moth"), project_text)
         .expect("should write project entry module");
     fs::write(package_root.join("@package.moth"), package_text)
@@ -4197,11 +4197,11 @@ fn paired_root_publishes_one_artifact_one_helper_body_and_two_interfaces() {
             ),
             (
                 "@package.moth",
-                "@shared label\n\n$export\nsupport_label || -> String:\n    return label()\n;\n",
+                "@shared label\n\n$export\nsupport_label {  -> String:\n    return label()\n}\n",
             ),
             (
                 "shared.moth",
-                "label || -> String:\n    return \"entry-support\"\n;\n",
+                "label {  -> String:\n    return \"entry-support\"\n}\n",
             ),
         ]),
         &[(ModuleRootRole::Support, &["support_label"])],
@@ -4217,15 +4217,15 @@ fn paired_root_publishes_one_artifact_one_helper_body_and_two_interfaces() {
             ),
             (
                 "@mod.moth",
-                "@shared label\n\n$export\nnormal_label || -> String:\n    return label()\n;\n",
+                "@shared label\n\n$export\nnormal_label {  -> String:\n    return label()\n}\n",
             ),
             (
                 "@package.moth",
-                "@shared label\n\n$export\nsupport_label || -> String:\n    return label()\n;\n",
+                "@shared label\n\n$export\nsupport_label {  -> String:\n    return label()\n}\n",
             ),
             (
                 "shared.moth",
-                "label || -> String:\n    return \"triple\"\n;\n",
+                "label {  -> String:\n    return \"triple\"\n}\n",
             ),
         ]),
         &[
@@ -4515,10 +4515,10 @@ fn registered_const_package_source(route: Option<&str>) -> String {
         None => "$export\n".to_owned(),
     };
     format!(
-        "{export}decorate #|label String| -> String:\n    return [:decorated:[label]]\n;\n\n\
-         {export}nullary #|| -> I32:\n    return 7\n;\n\n\
-         {export}with_helper #|value I32| -> I32:\n    return private_add(value)\n;\n\n\
-         private_add #|value I32| -> I32:\n    return value + 1\n;\n"
+        "{export}decorate #{{label String  -> String:\n    return [:decorated:[label]]\n}}\n\n\
+         {export}nullary #{{  -> I32:\n    return 7\n}}\n\n\
+         {export}with_helper #{{value I32  -> I32:\n    return private_add(value)\n}}\n\n\
+         private_add #{{value I32  -> I32:\n    return value + 1\n}}\n"
     )
 }
 
@@ -4603,7 +4603,7 @@ fn registered_package_nullary_const_function_folds_its_published_body() {
             PackageOrigin::Builder,
             &[(
                 "@package.moth",
-                "$export\nzero #|| -> I32:\n    return 7\n;\n",
+                "$export\nzero #{  -> I32:\n    return 7\n}\n",
             )],
         )],
         "@builder/test/nullarypkg zero\n\nvalue #I32 = zero()\n~[:value=[value]]\n",
@@ -4627,8 +4627,8 @@ fn two_registered_packages_publish_distinct_const_function_bodies() {
                 PackageOrigin::Builder,
                 &[(
                     "@package.moth",
-                    "$export\ndecorate #|value I32| -> I32:\n    return private_offset(value)\n;\n\
-                     private_offset #|value I32| -> I32:\n    return value + 10\n;\n",
+                    "$export\ndecorate #{value I32  -> I32:\n    return private_offset(value)\n}\n\
+                     private_offset #{value I32  -> I32:\n    return value + 10\n}\n",
                 )],
             ),
             (
@@ -4636,8 +4636,8 @@ fn two_registered_packages_publish_distinct_const_function_bodies() {
                 PackageOrigin::Builder,
                 &[(
                     "@package.moth",
-                    "$export\ndecorate #|value I32| -> I32:\n    return private_offset(value)\n;\n\
-                     private_offset #|value I32| -> I32:\n    return value * 2\n;\n",
+                    "$export\ndecorate #{value I32  -> I32:\n    return private_offset(value)\n}\n\
+                     private_offset #{value I32  -> I32:\n    return value * 2\n}\n",
                 )],
             ),
         ],
@@ -4666,7 +4666,7 @@ fn two_registered_packages_materialise_distinct_generic_bodies() {
                 &[(
                     "@package.moth",
                     "marker #I32 = 10\n\n\
-                     $export\nanswer type T |value T| -> I32:\n    return marker\n;\n",
+                     $export\nanswer type T {value T  -> I32:\n    return marker\n}\n",
                 )],
             ),
             (
@@ -4675,7 +4675,7 @@ fn two_registered_packages_materialise_distinct_generic_bodies() {
                 &[(
                     "@package.moth",
                     "marker #I32 = 2\n\n\
-                     $export\nanswer type T |value T| -> I32:\n    return marker\n;\n",
+                     $export\nanswer type T {value T  -> I32:\n    return marker\n}\n",
                 )],
             ),
         ],
@@ -4698,14 +4698,14 @@ fn two_registered_packages_materialise_distinct_generic_bodies() {
 fn registered_package_generic_folds_a_routed_const_import_across_modules() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     const CONST_SOURCE: &str = "$export @forms\n\
-         add_one #|value I32| -> I32:\n\
+         add_one #{value I32  -> I32:\n\
              return value + 1\n\
-         ;\n";
+         }\n";
     const GENERIC_SOURCE: &str = "@builder/test/constleaf/forms add_one\n\n\
          $export\n\
-         describe type T |value T| -> I32:\n\
+         describe type T {value T  -> I32:\n\
              return add_one(5)\n\
-         ;\n";
+         }\n";
     let output = render_registered_packages_html(
         &[
             (
@@ -4731,7 +4731,7 @@ fn registered_package_generic_folds_a_routed_const_import_across_modules() {
 #[test]
 fn registered_package_const_reparse_does_not_reemit_authored_warnings() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let package_source = "$export\ndecorate #|label String| -> String:\n    output ~= 0\n    loop 0 to 2 |BadName|:\n        ~output += 1\n    ;\n    return [: [label] [output] ]\n;\n";
+    let package_source = "$export\ndecorate #{label String  -> String:\n    output ~= 0\n    loop 0 to 2 |BadName|:\n        ~output += 1\n    ;\n    return [: [label] [output] ]\n}\n";
     let entry = "@builder/test/warnpkg decorate\nvalue #String = decorate(\"x\")\n~[:[value]]\n";
     // The package root sits beside the project root, not below it. A package below the project
     // root is also discovered as a project-local support module, and that second authored copy
@@ -4818,7 +4818,7 @@ fn registered_package_const_argument_mismatch_reports_an_ordinary_diagnostic() {
         "builder/test/constpkg",
         &[(
             "@package.moth",
-            "$export\ndecorate #|label String| -> String:\n    return label\n;\n",
+            "$export\ndecorate #{label String  -> String:\n    return label\n}\n",
         )],
         "@builder/test/constpkg decorate\nresult #String = decorate(1)\n~[:[result]]\n",
     );
@@ -4866,14 +4866,14 @@ fn project_and_project_local_package_sharing_a_name_are_rejected() {
     fs::write(project_root.join("@config.moth"), config_text).expect("should write project config");
     fs::write(
         project_root.join("@package.moth"),
-        "$export\ntweak #|value I32| -> I32:\n    return value + 1\n;\n",
+        "$export\ntweak #{value I32  -> I32:\n    return value + 1\n}\n",
     )
     .expect("should write project package facade");
     fs::write(project_root.join("@entry.moth"), "value = 1\n")
         .expect("should write project entry without imports");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\ntweak #|value I32| -> I32:\n    return value + 2\n;\n",
+        "$export\ntweak #{value I32  -> I32:\n    return value + 2\n}\n",
     )
     .expect("should write registered package facade");
 
@@ -4979,9 +4979,9 @@ fn project_and_project_local_package_sharing_a_name_are_rejected() {
 #[test]
 fn registered_package_const_import_chain_folds_under_dev_and_release() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    const LEAF_SOURCE: &str = "$export\ninner #|value I32| -> I32:\n    return value * 3\n;\n";
+    const LEAF_SOURCE: &str = "$export\ninner #{value I32  -> I32:\n    return value * 3\n}\n";
     const MIDDLE_SOURCE: &str = "@builder/test/leafpkg inner as leaf\n\
-         $export\nouter #|value I32| -> I32:\n    return leaf(value) + 2\n;\n";
+         $export\nouter #{value I32  -> I32:\n    return leaf(value) + 2\n}\n";
     let packages = [
         (
             "builder/test/leafpkg",
@@ -5007,7 +5007,7 @@ fn registered_package_const_import_chain_folds_under_dev_and_release() {
 #[test]
 fn registered_package_const_reexport_folds_under_dev_and_release() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    const LEAF_SOURCE: &str = "$export\ninner #|value I32| -> I32:\n    return value * 3\n;\n";
+    const LEAF_SOURCE: &str = "$export\ninner #{value I32  -> I32:\n    return value * 3\n}\n";
     const RE_EXPORT_SOURCE: &str = "$export\n@builder/test/leafpkg inner as leaf\n";
     let packages = [
         (
@@ -5033,18 +5033,18 @@ fn registered_package_const_reexport_folds_under_dev_and_release() {
 
 // Keep this occurrence identical to the short service test's in-memory template.
 const ROUTED_CONST_SITE_TEMPLATE: &str = "[@builder/test/routepkg/forms decorate(\"label\")]\n";
-const ROUTED_CONST_SITE_PACKAGE: &str = r#"helper #|| -> I32:
+const ROUTED_CONST_SITE_PACKAGE: &str = r#"helper #{  -> I32:
     values ~= {1}
     view = copy values
     ~values.push(2)
     return view.length()
-;
+}
 
 $export @forms
-decorate #|label String| -> String:
+decorate #{label String  -> String:
     count = helper()
     return [:decorated:[label]:[count]]
-;
+}
 "#;
 
 #[test]
@@ -5366,15 +5366,15 @@ fn single_file_const_functions_fold_local_and_registered_package_bodies() {
     fs::create_dir_all(&package_root).expect("should create package root");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nscale #|value I32| -> I32:\n    return value * 7\n;\n",
+        "$export\nscale #{value I32  -> I32:\n    return value * 7\n}\n",
     )
     .expect("should write package const function");
     fs::write(
         &entry,
         "@builder/test/singleconst scale as package_scale\n\
-         local_scale #|value I32| -> I32:\n\
+         local_scale #{value I32  -> I32:\n\
              return value * 2\n\
-         ;\n\
+         }\n\
          local_result #I32 = local_scale(21)\n\
          package_result #I32 = package_scale(6)\n\
          result #I32 = local_result + package_result\n\
@@ -5433,11 +5433,11 @@ fn registered_package_const_chain_mounts_only_selected_closure_paths() {
         let package_root = temp.path().join(format!("chain{index}"));
         fs::create_dir_all(&package_root).expect("should create package root");
         let source = if index == 0 {
-            "$export\nnext #|value I32| -> I32:\n    return value + 10\n;\n".to_owned()
+            "$export\nnext #{value I32  -> I32:\n    return value + 10\n}\n".to_owned()
         } else {
             format!(
                 "@builder/test/chain{} next as previous\n\
-                 $export\nnext #|value I32| -> I32:\n    return previous(value) + 1\n;\n",
+                 $export\nnext #{{value I32  -> I32:\n    return previous(value) + 1\n}}\n",
                 index - 1
             )
         };
@@ -5473,7 +5473,7 @@ fn registered_package_const_assertion_keeps_the_package_source_site() {
         "builder/test/assertpkg",
         &[(
             "@package.moth",
-            "$export\nfail #|value I32| -> I32:\n    assert(value > 0, \"package assertion\")\n    return value\n;\n",
+            "$export\nfail #{value I32  -> I32:\n    assert(value > 0, \"package assertion\")\n    return value\n}\n",
         )],
         "@builder/test/assertpkg fail\nvalue #I32 = fail(0)\n~[:[value]]\n",
     );
@@ -5525,7 +5525,7 @@ fn nested_registered_package_const_failure_keeps_each_call_site_owner() {
         "builder/test/nestedpkg",
         &[(
             "@package.moth",
-            "$export\nouter #|value I32| -> I32:\n    return helper(value)\n;\nhelper #|value I32| -> I32:\n    assert(value > 0, \"nested package assertion\")\n    return value\n;\n",
+            "$export\nouter #{value I32  -> I32:\n    return helper(value)\n}\nhelper #{value I32  -> I32:\n    assert(value > 0, \"nested package assertion\")\n    return value\n}\n",
         )],
         "@builder/test/nestedpkg outer\nresult #I32 = outer(0)\n~[:[result]]\n",
     );
@@ -5608,7 +5608,7 @@ fn registered_package_const_work_limit_keeps_the_package_primary_and_project_cal
     .expect("should write project entry");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nspin #|| -> I32:\n    loop true:\n    ;\n    return 0\n;\n",
+        "$export\nspin #{  -> I32:\n    loop true:\n    ;\n    return 0\n}\n",
     )
     .expect("should write spinning package");
 
@@ -5707,13 +5707,13 @@ fn generated_sidecars_share_the_requester_aggregate_const_work_limit() {
         const_root.join("@package.moth"),
         format!(
             "$export @forms\n\
-             burn #|value I32| -> I32:\n\
+             burn #{{value I32  -> I32:\n\
                  total ~= 0\n\
                  loop 0 to {BURN_ITERATIONS} |index|:\n\
                      ~total += index\n\
                  ;\n\
                  return total + value\n\
-             ;\n"
+             }}\n"
         ),
     )
     .expect("should write const package");
@@ -5721,9 +5721,9 @@ fn generated_sidecars_share_the_requester_aggregate_const_work_limit() {
         generic_root.join("@package.moth"),
         "@builder/test/constburn/forms burn\n\n\
          $export\n\
-         describe type T |value T| -> I32:\n\
+         describe type T {value T  -> I32:\n\
              return burn(1)\n\
-         ;\n",
+         }\n",
     )
     .expect("should write generic package");
 
@@ -5819,7 +5819,7 @@ fn boracle_single_file_reports_package_const_failure_through_its_donor_identity(
     .expect("should write project entry");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nfail #|value I32| -> I32:\n    assert(value > 0, \"boracle package assertion\")\n    return value\n;\n",
+        "$export\nfail #{value I32  -> I32:\n    assert(value > 0, \"boracle package assertion\")\n    return value\n}\n",
     )
     .expect("should write package source");
 

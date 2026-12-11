@@ -5,8 +5,8 @@ Thing = |
 |
 
 -- abort of Box of Thing dispatches to Box's generic evidence, which calls back here.
-stop |this Thing| -> !:
+stop {this Thing  -> !:
     abort(Box(this))
-;
+}
 
 Thing must STOPPABLE

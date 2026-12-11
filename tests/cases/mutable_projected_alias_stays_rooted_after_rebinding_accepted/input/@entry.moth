@@ -7,7 +7,7 @@ Pair = | first [I32], second [I32] |
 Inner = | first [I32], second [I32] |
 Outer = | inner Inner, label [I32] |
 
-probe ||:
+probe { :
     pair ~= Pair({1}, {2})
     writer ~= pair.first
     view = writer
@@ -23,7 +23,7 @@ probe ||:
     ~outer = Outer(Inner({4, 5}, {6}), {7})
     assert(outer_view.length() is 1, "the nested old view still observes one element")
     assert(outer.inner.first.length() is 2, "the rebound outer reads its own nested field")
-;
+}
 
 probe()
 io.line("mutable projected alias rooted")

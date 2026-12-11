@@ -1,10 +1,10 @@
-render_fragment || -> String:
+render_fragment {  -> String:
     return [:runtime template]
-;
+}
 
-render_other_fragment || -> String:
+render_other_fragment {  -> String:
     return [:other template]
-;
+}
 
 first = render_fragment()
 second = render_fragment()

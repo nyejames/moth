@@ -1,5 +1,5 @@
-increment_int |value I64| -> I64:
+increment_int {value I64  -> I64:
     return value + 1
-;
+}
 
 result = increment_int(9223372036854775807)

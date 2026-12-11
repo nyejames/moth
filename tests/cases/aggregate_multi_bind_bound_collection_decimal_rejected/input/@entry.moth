@@ -1,4 +1,4 @@
-render |choose_first Bool| -> String:
+render {choose_first Bool  -> String:
     chosen, count = if choose_first:
         then {1}, 0
     else
@@ -6,5 +6,5 @@ render |choose_first Bool| -> String:
     ;
     rows = {chosen, {2.5}}
     return [:count=[count]]
-;
+}
 ~[:[render(true)]]

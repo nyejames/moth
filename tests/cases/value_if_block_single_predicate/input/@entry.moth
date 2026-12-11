@@ -10,25 +10,25 @@ Response ::
     |,
 ;
 
-display |maybe_name String?| -> String:
+display {maybe_name String?  -> String:
     name = if maybe_name is |name|:
         then name
     else
         then "guest"
     ;
     return name
-;
+}
 
-score_for |status Status| -> I32:
+score_for {status Status  -> I32:
     score = if status is Ready:
         then 1
     else
         then 0
     ;
     return score
-;
+}
 
-qualified_score_for |status Status| -> I32:
+qualified_score_for {status Status  -> I32:
     score ~= 0
     ~score = if status is Status::Ready:
         then 1
@@ -36,35 +36,35 @@ qualified_score_for |status Status| -> I32:
         then 0
     ;
     return score
-;
+}
 
-error_text |response Response| -> String:
+error_text {response Response  -> String:
     return if response is Err(message):
         then message
     else
         then "ok"
     ;
-;
+}
 
-aliased_error |response Response| -> String:
+aliased_error {response Response  -> String:
     message = "outer"
     return if response is Err(message as error_message):
         then error_message
     else
         then message
     ;
-;
+}
 
-pair_for |maybe_name String?| -> String, I32:
+pair_for {maybe_name String?  -> String, I32:
     label String, count I32 = if maybe_name is |name|:
         then name, 1
     else
         then "guest", 0
     ;
     return label, count
-;
+}
 
-logged_display |maybe_name String?| -> String:
+logged_display {maybe_name String?  -> String:
     name = if maybe_name is |name|:
         io.line("present")
         then name
@@ -72,9 +72,9 @@ logged_display |maybe_name String?| -> String:
         then "guest"
     ;
     return name
-;
+}
 
-choose_label |maybe_name String?, use_fallback Bool| -> String:
+choose_label {maybe_name String?, use_fallback Bool  -> String:
     label = if maybe_name is |name|:
         if use_fallback:
             then name
@@ -85,7 +85,7 @@ choose_label |maybe_name String?, use_fallback Bool| -> String:
         then "guest"
     ;
     return label
-;
+}
 
 maybe_missing String? = none
 

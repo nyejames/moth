@@ -1,15 +1,15 @@
 Link = |items [I32]|
-make |holder ~Link| -> Link?:
+make {holder ~Link  -> Link?:
     return holder
-;
-probe |holder ~Link|:
+}
+probe {holder ~Link :
     if make(~holder) is:
         none => io.line("absent")
         else => io.line("present")
     ;
     fresh ~= Link({2})
     ~holder = fresh
-;
+}
 holder ~= Link({1})
 writer ~= holder
 probe(~writer)

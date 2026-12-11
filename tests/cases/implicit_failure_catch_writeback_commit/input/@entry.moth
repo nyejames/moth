@@ -1,8 +1,8 @@
-update |target ~U8, amount U8| -> U8:
+update {target ~U8, amount U8  -> U8:
     ~target = 240
     ~target += amount
     return target
-;
+}
 
 failed ~U8 = 200
 old ~U8 = 0

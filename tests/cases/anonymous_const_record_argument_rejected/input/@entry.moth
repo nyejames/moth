@@ -1,6 +1,6 @@
-use_label | value String | -> String:
+use_label { value String   -> String:
     return value
-;
+}
 
 labels #= (first = "a")
 

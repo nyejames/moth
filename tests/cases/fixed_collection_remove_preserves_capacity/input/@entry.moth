@@ -1,4 +1,4 @@
-render_remove || -> String:
+render_remove {  -> String:
     items ~[2 I32] = {1, 2}
     removed = ~items.remove(0) catch:
         then 0
@@ -13,6 +13,6 @@ render_remove || -> String:
     ;
     len = items.length()
     return [:fixed_collection_remove_preserves_capacity removed=[removed] first=[first] second=[second] length=[len]]
-;
+}
 
 ~[:[render_remove()]]

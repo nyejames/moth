@@ -1,13 +1,13 @@
 @shared/constants app_name
 
-format_label |text String| -> String:
+format_label {text String  -> String:
     return [: [app_name] / [text]]
-;
+}
 
-format_timestamp |value String| -> String:
+format_timestamp {value String  -> String:
     return [: [value] UTC]
-;
+}
 
-format_currency |amount F64| -> String:
+format_currency {amount F64  -> String:
     return [: $[amount]]
-;
+}

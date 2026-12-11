@@ -6,9 +6,9 @@ Bounded type T is CASTABLE_TO_I64 = |
     value T,
 |
 
-read_u64 |value U64| -> String:
+read_u64 {value U64  -> String:
     return cast value
-;
+}
 
 number = Bounded(1)
 text = read_u64(number.value)

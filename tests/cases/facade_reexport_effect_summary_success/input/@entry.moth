@@ -1,8 +1,8 @@
 @helper Counter, alias_of, fresh_counter, bump
 
-describe |value Counter| -> String:
+describe {value Counter  -> String:
     return [:facade_reexport_effect_summary_success alias-step=[value.step]]
-;
+}
 
 -- A re-exported return alias stays readable while live.
 c ~= Counter(5)

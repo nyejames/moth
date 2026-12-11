@@ -1,4 +1,4 @@
-render_nested || -> String:
+render_nested {  -> String:
     rows #I32 = 2
     cols #I32 = 3
     grid [rows [cols I32]] = {{1}, {2}}
@@ -10,6 +10,6 @@ render_nested || -> String:
     ;
     grid_len = grid.length()
     return [:nested_fixed_collection_success value=[value] rows=[grid_len]]
-;
+}
 
 ~[:[render_nested()]]

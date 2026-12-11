@@ -13,11 +13,11 @@ use crate::compiler_frontend::public_interface::{
 };
 use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
 
-const BASE_HELPER: &str = "compute |value I32| -> I32:\n    return value\n;\n";
+const BASE_HELPER: &str = "compute {value I32  -> I32:\n    return value\n}\n";
 
 const BASE_FACADE: &str = "@impl compute\n\n$export\n@impl compute\n";
 
-const SUPPORT_FACADE: &str = "$export\nsupport_label || -> String:\n    return \"support\"\n;\n";
+const SUPPORT_FACADE: &str = "$export\nsupport_label {  -> String:\n    return \"support\"\n}\n";
 
 /// Returns the single project module artefact for a one-module fixture.
 fn only_project_artifact(frontend: &ProjectFrontendCompilation) -> &CompiledModuleArtifact {
@@ -258,14 +258,14 @@ fn shared_helper_export_changes_invalidate_the_provider_interface_fingerprint() 
         ("src/impl.moth", BASE_HELPER),
     ]);
 
-    let private_body_change = "compute |value I32| -> I32:\n    if value > 0:\n        return value\n    ;\n    return value\n;\n";
+    let private_body_change = "compute {value I32  -> I32:\n    if value > 0:\n        return value\n    ;\n    return value\n}\n";
     let private_change = compile_fixture(&[
         ("src/@mod.moth", BASE_FACADE),
         ("src/@entry.moth", base_entry),
         ("src/impl.moth", private_body_change),
     ]);
 
-    let exported_surface_change = "compute |text String| -> String:\n    return text\n;\n";
+    let exported_surface_change = "compute {text String  -> String:\n    return text\n}\n";
     let exported_change = compile_fixture(&[
         ("src/@mod.moth", BASE_FACADE),
         (
@@ -482,8 +482,8 @@ fn qualified_cross_module_constant_edit_changes_the_consumer_and_provider_only()
 #[test]
 fn const_function_private_body_edit_changes_consumer_folded_content() {
     let entry = "@child answer\nresult #I32 = answer(1)\n[: [result] ]\n";
-    let before_provider = "$export\nanswer #|value I32| -> I32:\n    return plus(value)\n;\n\nplus #|value I32| -> I32:\n    return value * 2 + private_increment\n;\n\nprivate_increment #I32 = 1\n";
-    let after_provider = "$export\nanswer #|value I32| -> I32:\n    return plus(value) + 10\n;\n\nplus #|value I32| -> I32:\n    return value * 2 + private_increment\n;\n\nprivate_increment #I32 = 1\n";
+    let before_provider = "$export\nanswer #{value I32  -> I32:\n    return plus(value)\n}\n\nplus #{value I32  -> I32:\n    return value * 2 + private_increment\n}\n\nprivate_increment #I32 = 1\n";
+    let after_provider = "$export\nanswer #{value I32  -> I32:\n    return plus(value) + 10\n}\n\nplus #{value I32  -> I32:\n    return value * 2 + private_increment\n}\n\nprivate_increment #I32 = 1\n";
 
     let before = compile_template_fixture(&[
         ("src/@mod.moth", "$export\nunrelated #= 1\n"),
@@ -517,7 +517,7 @@ fn const_function_private_helper_body_edit_changes_consumer_folded_content() {
     let entry = "@child answer\nresult #I32 = answer(1)\n[: [result] ]\n";
     let provider = |helper_body: &str| {
         format!(
-            "$export\nanswer #|value I32| -> I32:\n    return plus(value)\n;\n\nplus #|value I32| -> I32:\n    {helper_body}\n;\n\nprivate_increment #I32 = 1\n"
+            "$export\nanswer #{{value I32  -> I32:\n    return plus(value)\n}}\n\nplus #{{value I32  -> I32:\n    {helper_body}\n}}\n\nprivate_increment #I32 = 1\n"
         )
     };
     let before = compile_template_fixture(&[
@@ -550,7 +550,7 @@ fn const_function_private_constant_edit_changes_consumer_folded_content() {
     let entry = "@child answer\nresult #I32 = answer(1)\n[: [result] ]\n";
     let provider = |increment: &str| {
         format!(
-            "$export\nanswer #|value I32| -> I32:\n    return plus(value)\n;\n\nplus #|value I32| -> I32:\n    return value * 2 + private_increment\n;\n\nprivate_increment #I32 = {increment}\n"
+            "$export\nanswer #{{value I32  -> I32:\n    return plus(value)\n}}\n\nplus #{{value I32  -> I32:\n    return value * 2 + private_increment\n}}\n\nprivate_increment #I32 = {increment}\n"
         )
     };
     let before = compile_template_fixture(&[
@@ -587,7 +587,7 @@ fn private_const_helper_closure_is_not_an_importable_declaration() {
         ("src/helper/@mod.moth", "$export\n@internal public_double\n"),
         (
             "src/helper/internal.moth",
-            "private_double #|value I32| -> I32:\n    return value * 2\n;\n\npublic_double #|value I32| -> I32:\n    return private_double(value) + 1\n;\n",
+            "private_double #{value I32  -> I32:\n    return value * 2\n}\n\npublic_double #{value I32  -> I32:\n    return private_double(value) + 1\n}\n",
         ),
     ]);
 
@@ -617,7 +617,7 @@ fn private_const_helper_closure_is_not_an_importable_declaration() {
 fn repeated_import_aliases_install_one_provider_const_closure() {
     let entry = "@helper phase5_provider_reuse_marker\n@helper phase5_provider_reuse_marker as phase5_alias\n\nfirst #I32 = phase5_provider_reuse_marker(20)\nsecond #I32 = phase5_alias(2)\n\n[: first=[first] second=[second] ]\n";
     let provider_module = "$export\n@internal phase5_provider_reuse_marker\n@internal phase5_unused_provider_marker\n";
-    let provider_body = "private_increment #I32 = 1\n\nphase5_provider_reuse_marker #|value I32| -> I32:\n    return value + private_increment\n;\n\nphase5_unused_provider_marker #|value I32| -> I32:\n    return value * 99\n;\n";
+    let provider_body = "private_increment #I32 = 1\n\nphase5_provider_reuse_marker #{value I32  -> I32:\n    return value + private_increment\n}\n\nphase5_unused_provider_marker #{value I32  -> I32:\n    return value * 99\n}\n";
 
     let compiled = compile_template_fixture(&[
         ("src/@entry.moth", entry),
@@ -816,7 +816,7 @@ fn exported_summary<'a>(
 fn compile_exported_callable_with_helper(helper_body: &str) -> ProjectFrontendCompilation {
     let entry = "@impl compute\n\nresult = compute(1) catch:\n    then 0\n;\n~[result]\n";
     let provider = format!(
-        "compute |value I32| -> I32, Error!:\n    result = helper(value)!\n    return result\n;\n\nhelper |value I32| -> I32, Error!:\n{helper_body}\n;\n"
+        "compute {{value I32  -> I32, Error!:\n    result = helper(value)!\n    return result\n}}\n\nhelper {{value I32  -> I32, Error!:\n{helper_body}\n}}\n"
     );
     compile_fixture(&[
         ("src/@mod.moth", BASE_FACADE),
@@ -895,7 +895,7 @@ fn public_receiver_method_constraint_bits_are_published() {
         ),
         (
             "src/child/@mod.moth",
-            "$export\nBox = |\n    value I32,\n|\n\n$fast_math\npeek |this Box| -> I32:\n    return this.value + 1\n;\n",
+            "$export\nBox = |\n    value I32,\n|\n\n$fast_math\npeek {this Box  -> I32:\n    return this.value + 1\n}\n",
         ),
     ];
     let compiled = compile_fixture(&files);

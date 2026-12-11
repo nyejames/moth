@@ -166,8 +166,8 @@ fn prefixed_statement_probe_respects_nested_syntax_and_boundaries() {
 #[test]
 fn prefixed_receiver_calls_keep_nested_named_arguments_out_of_write_dispatch() {
     let source = "Point = |\n    x I32 = 0,\n|\n\
-        combine |left I32, right I32| -> I32:\n    return left + right\n;\n\
-        update |this ~Point, amount I32|:\n    ~this.x = amount\n;\n\
+        combine {left I32, right I32  -> I32:\n    return left + right\n}\n\
+        update {this ~Point, amount I32 :\n    ~this.x = amount\n}\n\
         point ~= Point()\n\
         ~point.update(amount = combine(left = 1, right = 2))\n\
         ~point.x = 3\n";
@@ -376,35 +376,35 @@ fn body_local_redeclaration_shapes_use_duplicate_declaration() {
     // even when the annotation is not a builtin type token.
     for (source, name) in [
         (
-            "holder || -> I32:\n    duplicated = 1\n    duplicated I32 = 2\n    return duplicated\n;\n",
+            "holder {  -> I32:\n    duplicated = 1\n    duplicated I32 = 2\n    return duplicated\n}\n",
             "duplicated",
         ),
         (
-            "holder || -> I32:\n    duplicated ~= 0\n    duplicated ~= 1\n    return duplicated\n;\n",
+            "holder {  -> I32:\n    duplicated ~= 0\n    duplicated ~= 1\n    return duplicated\n}\n",
             "duplicated",
         ),
         (
-            "Record = |\n    field I32,\n|\n\nholder || -> I32:\n    duplicated = Record(field = 1)\n    duplicated Record = Record(field = 2)\n    return 1\n;\n",
+            "Record = |\n    field I32,\n|\n\nholder {  -> I32:\n    duplicated = Record(field = 1)\n    duplicated Record = Record(field = 2)\n    return 1\n}\n",
             "duplicated",
         ),
         (
-            "AccountId as I32\n\nholder || -> I32:\n    duplicated = 1\n    duplicated AccountId = 2\n    return duplicated\n;\n",
+            "AccountId as I32\n\nholder {  -> I32:\n    duplicated = 1\n    duplicated AccountId = 2\n    return duplicated\n}\n",
             "duplicated",
         ),
         (
-            "Box type T = |\n    value T,\n|\n\nholder || -> I32:\n    duplicated = Box(value = 1)\n    duplicated Box of I32 = Box(value = 2)\n    return 1\n;\n",
+            "Box type T = |\n    value T,\n|\n\nholder {  -> I32:\n    duplicated = Box(value = 1)\n    duplicated Box of I32 = Box(value = 2)\n    return 1\n}\n",
             "duplicated",
         ),
         (
-            "@core/io\n\nholder || -> I32:\n    duplicated = 1\n    duplicated io.input.Input = 2\n    return duplicated\n;\n",
+            "@core/io\n\nholder {  -> I32:\n    duplicated = 1\n    duplicated io.input.Input = 2\n    return duplicated\n}\n",
             "duplicated",
         ),
         (
-            "holder || -> I32:\n    duplicated = {1, 2}\n    duplicated [I32] = {3}\n    return 1\n;\n",
+            "holder {  -> I32:\n    duplicated = {1, 2}\n    duplicated [I32] = {3}\n    return 1\n}\n",
             "duplicated",
         ),
         (
-            "holder || -> I32:\n    duplicated = 1\n    duplicated #= 2\n    return duplicated\n;\n",
+            "holder {  -> I32:\n    duplicated = 1\n    duplicated #= 2\n    return duplicated\n}\n",
             "duplicated",
         ),
     ] {
@@ -452,15 +452,15 @@ fn malformed_marker_spacing_on_an_existing_binding_keeps_the_marker_error() {
     // diagnostic wins over expression parsing and matches the new-name behaviour.
     for (source, reason) in [
         (
-            "holder || -> I32:\n    count ~= 0\n    count ~ = 1\n    return count\n;\n",
+            "holder {  -> I32:\n    count ~= 0\n    count ~ = 1\n    return count\n}\n",
             "common_syntax_mistake.invalid_mutable_binding_spacing",
         ),
         (
-            "holder || -> I32:\n    count ~= 0\n    count ~ I32 = 1\n    return count\n;\n",
+            "holder {  -> I32:\n    count ~= 0\n    count ~ I32 = 1\n    return count\n}\n",
             "common_syntax_mistake.invalid_mutable_binding_spacing",
         ),
         (
-            "holder || -> I32:\n    count = 1\n    count # I32 = 2\n    return count\n;\n",
+            "holder {  -> I32:\n    count = 1\n    count # I32 = 2\n    return count\n}\n",
             "common_syntax_mistake.invalid_compile_time_binding_spacing",
         ),
     ] {
@@ -475,11 +475,11 @@ fn body_redeclaration_of_a_visible_source_declaration_labels_it() {
     // binding is the secondary label instead of an unlabelled duplicate.
     for (source, name) in [
         (
-            "value #= 1\n\nholder || -> I32:\n    value I32 = 2\n    return value\n;\n",
+            "value #= 1\n\nholder {  -> I32:\n    value I32 = 2\n    return value\n}\n",
             "value",
         ),
         (
-            "helper || -> I32:\n    return 1\n;\n\nholder || -> I32:\n    helper ~= 2\n    return 1\n;\n",
+            "helper {  -> I32:\n    return 1\n}\n\nholder {  -> I32:\n    helper ~= 2\n    return 1\n}\n",
             "helper",
         ),
     ] {
@@ -514,14 +514,14 @@ fn body_redeclaration_of_a_visible_source_declaration_labels_it() {
 #[test]
 fn prefixed_write_updates_an_existing_mutable_binding() {
     parse_single_file_ast(
-        "holder || -> I32:\n    count ~= 0\n    ~count = 1\n    return count\n;\n",
+        "holder {  -> I32:\n    count ~= 0\n    ~count = 1\n    return count\n}\n",
     );
 }
 
 #[test]
 fn plain_write_to_an_existing_mutable_binding_requires_the_prefix() {
     let failure = parse_single_file_ast_diagnostic(
-        "holder || -> I32:\n    count ~= 0\n    count = 1\n    return count\n;\n",
+        "holder {  -> I32:\n    count ~= 0\n    count = 1\n    return count\n}\n",
     );
     assert_ast_diagnostic(
         &failure,
@@ -552,12 +552,12 @@ fn body_local_prelude_collisions_retain_authored_name_span() {
         ("prelude_print I32 = 1\n", "prelude_print", false),
         ("if true:\n    io = 1\n;\n", "io", false),
         (
-            "pair || -> I32, I32:\n    return 1, 2\n;\nvalue, io = pair()\n",
+            "pair {  -> I32, I32:\n    return 1, 2\n}\nvalue, io = pair()\n",
             "io",
             false,
         ),
         (
-            "pair || -> I32, I32:\n    return 1, 2\n;\nvalue I32, io I32 = pair()\n",
+            "pair {  -> I32, I32:\n    return 1, 2\n}\nvalue I32, io I32 = pair()\n",
             "io",
             false,
         ),
@@ -568,7 +568,7 @@ fn body_local_prelude_collisions_retain_authored_name_span() {
         ),
         ("@core/io as output\noutput = 1\n", "output", false),
         (
-            "@core/io line as host_line\npair || -> I32, I32:\n    return 1, 2\n;\nvalue, host_line I32 = pair()\n",
+            "@core/io line as host_line\npair {  -> I32, I32:\n    return 1, 2\n}\nvalue, host_line I32 = pair()\n",
             "host_line",
             true,
         ),
@@ -661,7 +661,7 @@ fn body_local_prelude_lookup_preserves_namespace_and_function_calls() {
 
 #[test]
 fn malformed_multi_bind_keeps_missing_target_priority_over_name_collision() {
-    let source = "pair || -> I32, I32:\n    return 1, 2\n;\nio, = pair()\n";
+    let source = "pair {  -> I32, I32:\n    return 1, 2\n}\nio, = pair()\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -708,7 +708,7 @@ fn multi_bind_reports_double_equals_as_equality_mistake() {
 
 #[test]
 fn multi_bind_reports_reserved_keyword_target_name() {
-    let source = "pair || -> I32, I32:\n    return 1, 2\n;\nbx, by = pair()\n";
+    let source = "pair {  -> I32, I32:\n    return 1, 2\n}\nbx, by = pair()\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0039", None);
     let facts = diagnostic
@@ -728,7 +728,7 @@ fn multi_bind_reports_reserved_keyword_target_name() {
 
 #[test]
 fn reserved_binding_declaration_precedes_later_assignment_name_before_minus() {
-    let source = "f |a I32| -> I32:\n    by = a\n    x = by - 1\n    return x\n;\n";
+    let source = "f {a I32  -> I32:\n    by = a\n    x = by - 1\n    return x\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0039", None);
     let facts = diagnostic
@@ -763,7 +763,7 @@ fn reserved_binding_declaration_precedes_later_assignment_name_before_minus() {
 
 #[test]
 fn assignment_name_before_spaced_minus_reports_reserved_collision() {
-    let source = "f |a I32| -> I32:\n    x = by - 1\n    return x\n;\n";
+    let source = "f {a I32  -> I32:\n    x = by - 1\n    return x\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0039", None);
     let facts = diagnostic
@@ -793,7 +793,7 @@ fn assignment_name_before_spaced_minus_reports_reserved_collision() {
 
 #[test]
 fn compound_assignment_name_before_spaced_minus_reports_reserved_collision() {
-    let source = "f |a I32| -> I32:\n    x ~= 0\n    ~x += by - 1\n    return x\n;\n";
+    let source = "f {a I32  -> I32:\n    x ~= 0\n    ~x += by - 1\n    return x\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0039", None);
     let facts = diagnostic
@@ -873,9 +873,9 @@ fn assert_declaration_type_mismatch(source: &str) {
 #[test]
 fn rejects_capacity_without_element_for_new_and_visible_body_bindings() {
     for source in [
-        "run ||:\n    items [8] = {1}\n;\n",
-        "run ||:\n    known = {1}\n    known [8] = {1}\n;\n",
-        "run ||:\n    known = {1}\n    known [8]? = none\n;\n",
+        "run { :\n    items [8] = {1}\n}\n",
+        "run { :\n    known = {1}\n    known [8] = {1}\n}\n",
+        "run { :\n    known = {1}\n    known [8]? = none\n}\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
@@ -889,8 +889,8 @@ fn rejects_capacity_without_element_for_new_and_visible_body_bindings() {
 #[test]
 fn rejects_a_value_binding_as_either_a_plain_type_or_collection_element() {
     for source in [
-        "capacity #I32 = 1\nrun ||:\n    items ~[capacity] = {1, 2}\n;\n",
-        "capacity #I32 = 1\nrun || -> I32:\n    x capacity = 1\n    return x\n;\n",
+        "capacity #I32 = 1\nrun { :\n    items ~[capacity] = {1, 2}\n}\n",
+        "capacity #I32 = 1\nrun {  -> I32:\n    x capacity = 1\n    return x\n}\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0036", None);
@@ -980,9 +980,9 @@ fn nested_fixed_collection_literal_is_accepted() {
 fn immutable_fixed_collection_from_function_call_is_allowed() {
     let (ast, _, string_table) = parse_single_file_ast(
         r#"
-    make || -> [2 I32]:
+    make {  -> [2 I32]:
         return {1}
-    ;
+    }
     
     items [2 I32] = make()
     "#,
@@ -1008,9 +1008,9 @@ fn immutable_fixed_collection_from_function_call_is_allowed() {
 fn generic_identity_preserves_fixed_collection_shape() {
     let (ast, _, string_table) = parse_single_file_ast(
         r#"
-    identity type Item |value Item| -> Item:
+    identity type Item {value Item  -> Item:
         return value
-    ;
+    }
     
     items [2 I32] = {1}
     same = identity(items)
@@ -1260,9 +1260,9 @@ fn initializer_terminator_preserves_the_parsed_declaration_anchor() {
 #[test]
 fn single_declarations_reject_zero_and_multiple_success_slots() {
     for (producer, produced_count) in [
-        ("none_here ||:\n    return\n;\n", 0),
+        ("none_here { :\n    return\n}\n", 0),
         (
-            "none_here || -> I32, String:\n    return 1, \"one\"\n;\n",
+            "none_here {  -> I32, String:\n    return 1, \"one\"\n}\n",
             2,
         ),
     ] {
@@ -1288,8 +1288,8 @@ fn single_declarations_reject_zero_and_multiple_success_slots() {
 #[test]
 fn assignments_reject_zero_and_multiple_success_slots() {
     for (producer, produced_count) in [
-        ("produce ||:\n    return\n;\n", 0),
-        ("produce || -> I32, String:\n    return 1, \"one\"\n;\n", 2),
+        ("produce { :\n    return\n}\n", 0),
+        ("produce {  -> I32, String:\n    return 1, \"one\"\n}\n", 2),
     ] {
         let source = format!("{producer}\nvalue ~= 0\n~value = produce()\n");
         let failure = parse_single_file_ast_diagnostic(&source);
@@ -1368,7 +1368,7 @@ fn doc_attaches_to_an_entry_local_declaration() {
 #[test]
 fn todo_attaches_to_a_return_statement_without_runtime_work() {
     let (ast, _path_fork, _string_table) = parse_single_file_ast(
-        "calculate || -> I32:\n    $todo [: Implement the rest.]\n    return 1\n;\n",
+        "calculate {  -> I32:\n    $todo [: Implement the rest.]\n    return 1\n}\n",
     );
     assert!(
         ast.doc_fragments.is_empty(),
@@ -1399,7 +1399,7 @@ fn doc_before_a_top_level_runtime_fragment_is_wrong_target() {
 
 #[test]
 fn adjacent_source_directive_operands_are_rejected() {
-    let source = "calculate || -> I32:\n    $todo [: one] [: two]\n    return 1\n;\n";
+    let source = "calculate {  -> I32:\n    $todo [: one] [: two]\n    return 1\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,
@@ -1499,7 +1499,7 @@ fn note_in_statement_position_is_rejected_at_the_directive() {
     // The statement owner parses the template first, so the note placement rule names the
     // misunderstanding instead of the generic standalone-template rule.
     for source in [
-        "run ||:\n    [$note: hidden]\n;\n",
+        "run { :\n    [$note: hidden]\n}\n",
         "if false:\n    [$note: hidden]\n;\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
@@ -1549,7 +1549,7 @@ fn stray_closer_after_a_root_fragment_keeps_its_own_diagnostic() {
 fn malformed_statement_template_reports_its_own_error_first() {
     // Statement dispatch parses a template before calling it standalone, so the authored
     // template error is the first one the user needs to fix.
-    let failure = parse_single_file_ast_diagnostic("run ||:\n    [1 + ]\n;\n");
+    let failure = parse_single_file_ast_diagnostic("run { :\n    [1 + ]\n}\n");
     assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0024", None);
 }
 
@@ -1563,7 +1563,7 @@ fn removed_hash_template_spelling_is_rejected() {
 #[test]
 fn doc_attaches_to_a_function_local_declaration() {
     let source =
-        "calculate || -> I32:\n    $doc [:Local docs.]\n    value = 1\n    return value\n;\n";
+        "calculate {  -> I32:\n    $doc [:Local docs.]\n    value = 1\n    return value\n}\n";
     let (ast, _path_fork, string_table) = parse_single_file_ast(source);
     assert_eq!(ast.doc_fragments.len(), 1);
     assert_eq!(
@@ -1574,7 +1574,7 @@ fn doc_attaches_to_a_function_local_declaration() {
 
 #[test]
 fn doc_operand_accepts_a_compile_time_string_binding() {
-    let source = "label #= \"Constant docs\"\n$doc label\ncalculate || -> I32:\n    return 1\n;\n";
+    let source = "label #= \"Constant docs\"\n$doc label\ncalculate {  -> I32:\n    return 1\n}\n";
     let (ast, _path_fork, string_table) = parse_single_file_ast(source);
     assert_eq!(ast.doc_fragments.len(), 1);
     assert_eq!(
@@ -1597,7 +1597,7 @@ fn template_head_doc_and_todo_forms_are_rejected() {
 
 #[test]
 fn local_source_directive_target_must_start_on_a_later_line() {
-    let failure = parse_single_file_ast_diagnostic("f ||:\n    $doc [:x] value = 1\n;\n");
+    let failure = parse_single_file_ast_diagnostic("f { :\n    $doc [:x] value = 1\n}\n");
     assert_ast_diagnostic(
         &failure,
         "MOTH-SYNTAX-0021",
@@ -1608,7 +1608,7 @@ fn local_source_directive_target_must_start_on_a_later_line() {
 #[test]
 fn local_multiline_directive_run_attaches_each_annotation() {
     let (ast, _path_fork, string_table) =
-        parse_single_file_ast("f ||:\n    $doc [:First.]\n    $todo [:Later.]\n    value = 1\n;\n");
+        parse_single_file_ast("f { :\n    $doc [:First.]\n    $todo [:Later.]\n    value = 1\n}\n");
     assert_eq!(ast.doc_fragments.len(), 1);
     assert_eq!(string_table.resolve(ast.doc_fragments[0].value), "First.");
 }
@@ -1616,7 +1616,7 @@ fn local_multiline_directive_run_attaches_each_annotation() {
 #[test]
 fn local_multiline_duplicate_directives_are_rejected() {
     let failure = parse_single_file_ast_diagnostic(
-        "f ||:\n    $todo [:First.]\n    $todo [:Second.]\n    value = 1\n;\n",
+        "f { :\n    $todo [:First.]\n    $todo [:Second.]\n    value = 1\n}\n",
     );
     assert_ast_diagnostic(
         &failure,
@@ -1628,7 +1628,7 @@ fn local_multiline_duplicate_directives_are_rejected() {
 #[test]
 fn local_doc_attaches_to_explicitly_typed_declaration() {
     let (ast, _path_fork, string_table) =
-        parse_single_file_ast("f ||:\n    $doc [:Typed docs.]\n    text #String = \"x\"\n;\n");
+        parse_single_file_ast("f { :\n    $doc [:Typed docs.]\n    text #String = \"x\"\n}\n");
     assert_eq!(ast.doc_fragments.len(), 1);
     assert_eq!(
         string_table.resolve(ast.doc_fragments[0].value),
@@ -1639,7 +1639,7 @@ fn local_doc_attaches_to_explicitly_typed_declaration() {
 #[test]
 fn generic_body_local_docs_publish_one_authored_fragment() {
     let (ast, _path_fork, string_table) = parse_single_file_ast(
-        "draw type T |name T| -> String:\n    $doc [:Local docs.]\n    text #String = \"x\"\n    return text\n;\nfirst = draw(1)\nsecond = draw(\"a\")\n",
+        "draw type T {name T  -> String:\n    $doc [:Local docs.]\n    text #String = \"x\"\n    return text\n}\nfirst = draw(1)\nsecond = draw(\"a\")\n",
     );
     assert_eq!(
         ast.doc_fragments.len(),
@@ -1654,7 +1654,7 @@ fn generic_body_local_docs_publish_one_authored_fragment() {
 
 #[test]
 fn local_doc_attaches_to_a_nominally_typed_declaration() {
-    let source = "Note = |text String|\nf || -> String:\n    $doc [:Nominal docs.]\n    note Note = Note(text = \"x\")\n    return note.text\n;\n";
+    let source = "Note = |text String|\nf {  -> String:\n    $doc [:Nominal docs.]\n    note Note = Note(text = \"x\")\n    return note.text\n}\n";
     let (ast, _path_fork, string_table) = parse_single_file_ast(source);
     assert_eq!(ast.doc_fragments.len(), 1);
     assert_eq!(
@@ -1665,7 +1665,7 @@ fn local_doc_attaches_to_a_nominally_typed_declaration() {
 
 #[test]
 fn source_directive_at_a_match_arm_boundary_is_dangling() {
-    let source = "Signal ::\n    Ready,\n    Waiting,\n;\nf || -> String:\n    value = Signal::Ready\n    if value is:\n        Ready =>\n            $todo [:dangling]\n        Waiting => return \"waiting\"\n    ;\n;\n";
+    let source = "Signal ::\n    Ready,\n    Waiting,\n;\nf {  -> String:\n    value = Signal::Ready\n    if value is:\n        Ready =>\n            $todo [:dangling]\n        Waiting => return \"waiting\"\n    ;\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,
@@ -1686,7 +1686,7 @@ fn lexical_constraints_reject_statements_inside_compile_time_function_bodies() {
             format!("    loop true:\n        {directive}\n        break\n    ;\n"),
         ];
         for body in bodies {
-            let source = format!("square #|| -> I32:\n{body};\n");
+            let source = format!("square #{{  -> I32:\n{body}}}\n");
             let failure = parse_single_file_ast_diagnostic(&source);
             assert_ast_diagnostic(
                 &failure,
@@ -1701,7 +1701,7 @@ fn lexical_constraints_reject_statements_inside_compile_time_function_bodies() {
 fn lexical_constraints_cover_the_annotated_statement_subtree_and_reset_between_siblings() {
     let source = "\
 $fast_math
-first || -> I32:
+first {  -> I32:
     $infallible
     if true:
         $safe_math
@@ -1709,12 +1709,12 @@ first || -> I32:
     ;
     $safe_math
     return 0
-;
+}
 $infallible
-second || -> I32:
+second {  -> I32:
     $safe_math
     return 1
-;
+}
 ";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
 
@@ -1761,7 +1761,7 @@ second || -> I32:
 #[test]
 fn constraints_attach_to_loop_declarations_returns_and_root_statements() {
     let source = "\
-run || -> I32:
+run {  -> I32:
     $fast_math
     loop true:
         break
@@ -1770,7 +1770,7 @@ run || -> I32:
     value = 1
     $infallible
     return value
-;
+}
 $fast_math
 entry = 1
 ~[: [entry]]
@@ -1797,12 +1797,12 @@ entry = 1
 #[test]
 fn statement_constraint_boundary_covers_the_compound_assignment_rhs() {
     let source = "\
-run || -> I32:
+run {  -> I32:
     value ~= 1
     $fast_math
     ~value += 2
     return value
-;
+}
 ";
     let (ast, _path_fork, _string_table) = parse_single_file_ast(source);
     let boundary = statement_boundary_at(&ast, source, "~value += 2");
@@ -1818,7 +1818,7 @@ run || -> I32:
 fn different_constraint_names_stack_on_one_statement_in_any_order() {
     for directives in ["$safe_math $fast_math", "$fast_math $safe_math"] {
         let source =
-            format!("run || -> I32:\n    {directives}\n    value = 1\n    return value\n;\n");
+            format!("run {{  -> I32:\n    {directives}\n    value = 1\n    return value\n}}\n");
         let (ast, _path_fork, _string_table) = parse_single_file_ast(&source);
         assert_boundary_constraints(
             statement_boundary_at(&ast, &source, "value = 1"),
@@ -1830,8 +1830,8 @@ fn different_constraint_names_stack_on_one_statement_in_any_order() {
 #[test]
 fn constraints_reject_compile_time_statement_targets() {
     for source in [
-        "run ||:\n    $fast_math\n    value #= 1\n;\n",
-        "run || -> I32:\n    $safe_math\n    value #I32 = 1\n    return value\n;\n",
+        "run { :\n    $fast_math\n    value #= 1\n}\n",
+        "run {  -> I32:\n    $safe_math\n    value #I32 = 1\n    return value\n}\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
@@ -1844,7 +1844,7 @@ fn constraints_reject_compile_time_statement_targets() {
 
 #[test]
 fn constraints_reject_statement_call_spelling() {
-    let source = "run || -> I32:\n    $infallible()\n    return 1\n;\n";
+    let source = "run {  -> I32:\n    $infallible()\n    return 1\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,
@@ -1856,8 +1856,8 @@ fn constraints_reject_statement_call_spelling() {
 #[test]
 fn blank_line_and_scope_boundary_break_statement_constraint_attachment() {
     for source in [
-        "run || -> I32:\n    $fast_math\n\n    return 1\n;\n",
-        "run || -> I32:\n    if true:\n        $fast_math\n    ;\n    return 1\n;\n",
+        "run {  -> I32:\n    $fast_math\n\n    return 1\n}\n",
+        "run {  -> I32:\n    if true:\n        $fast_math\n    ;\n    return 1\n}\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
@@ -1870,7 +1870,7 @@ fn blank_line_and_scope_boundary_break_statement_constraint_attachment() {
 
 #[test]
 fn duplicate_statement_constraint_cites_the_earlier_span() {
-    let source = "run || -> I32:\n    $fast_math $fast_math\n    return 1\n;\n";
+    let source = "run {  -> I32:\n    $fast_math $fast_math\n    return 1\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -1912,7 +1912,7 @@ fn constraint_source_modifiers_are_rejected_in_template_heads() {
 #[test]
 fn docs_and_constraints_stack_on_one_local_declaration() {
     let source =
-        "run || -> I32:\n    $doc [:Local docs.] $fast_math\n    value = 1\n    return value\n;\n";
+        "run {  -> I32:\n    $doc [:Local docs.] $fast_math\n    value = 1\n    return value\n}\n";
     let (ast, _path_fork, string_table) = parse_single_file_ast(source);
     assert_eq!(
         string_table.resolve(ast.doc_fragments[0].value),

@@ -1,11 +1,11 @@
 -- Fallback path inside a match arm body.
 
-get_value |n I32| -> String, Error!:
+get_value {n I32  -> String, Error!:
     if n is 2:
         return! Error("fail")
     ;
     return "ok"
-;
+}
 
 selector ~= 2
 value ~= ""

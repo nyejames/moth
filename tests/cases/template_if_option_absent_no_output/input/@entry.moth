@@ -1,18 +1,18 @@
-inactive_branch || -> String, Error!:
+inactive_branch {  -> String, Error!:
     return! Error("inactive option body evaluated", 500)
-;
+}
 
 card #= [:<section class="option-wrapper">[$slot]</section>]
 list #= [$before [:<li class="option-child-wrapper">], $after [:</li>]:<ul>[$slot]</ul>]
 
-render |maybe_name String?| -> String, Error!:
+render {maybe_name String?  -> String, Error!:
     return [list:
         [card, if maybe_name is |name|:
             [inactive_branch()!]
             Hello [name]
         ]
     ]
-;
+}
 
 absent_result = render(none) catch:
     then "caught inactive option body"

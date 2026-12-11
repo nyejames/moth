@@ -207,7 +207,6 @@ pub(super) fn is_receiver_method_candidate(
 
 /// Extract the parsed receiver type name from a receiver-method candidate.
 ///
-/// WHAT: records `Counter` from `tick |this Counter|` before semantic type resolution.
 /// WHY: header binding preparation can then bind only methods attached to a provider
 ///      nominal type from the same surface instead of every receiver method in that file.
 fn receiver_method_receiver_name(

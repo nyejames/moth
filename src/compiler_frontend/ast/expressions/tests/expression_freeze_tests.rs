@@ -165,12 +165,12 @@ fn mostly_folded_producers_release_payloads_and_preserve_same_typed_slot_values(
     // The unused generic's validation graph leaves freeze roots, while same-typed folded
     // result slots deliberately have different values to expose a remapping swap.
     let (ast, paths, strings) = parse_single_file_ast(
-        "identity type T |value T| -> T:\n\
+        "identity type T {value T  -> T:\n\
              return value\n\
-         ;\n\
-         pair || -> I32, I32:\n\
+         }\n\
+         pair {  -> I32, I32:\n\
              return ((1 + 2) * (3 + 4)) + (5 * 6), ((9 - 3) * 2) + (7 - 4)\n\
-         ;\n",
+         }\n",
     );
     let body = function_body_by_name(&ast, &paths, &strings, "pair");
     let NodeKind::Return(values) = &body[0].kind else {

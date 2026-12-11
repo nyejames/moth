@@ -1,10 +1,10 @@
 Box = |items [I32]|
-wrap |items [I32]| -> Box:
+wrap {items [I32]  -> Box:
     return Box(items)
-;
-f |right ~Box|:
+}
+f {right ~Box :
     ~right.items = {5}
-;
+}
 actual ~= {1}
 wrapped ~= wrap(actual)
 f(~wrapped)

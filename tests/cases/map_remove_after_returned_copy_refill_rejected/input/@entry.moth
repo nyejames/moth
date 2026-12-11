@@ -1,9 +1,9 @@
 Pair = |flags [Bool]|
 Two = |left [String = Pair], right [String = Pair]|
-duplicate |two Two| -> Two:
+duplicate {two Two  -> Two:
     return copy two
-;
-probe || -> String, Error!:
+}
+probe {  -> String, Error!:
     shared ~[String = Pair] = {}
     two ~= Two(shared, shared)
     copied ~= duplicate(two)
@@ -14,6 +14,6 @@ probe || -> String, Error!:
     keep = guard.get(0) catch then 0
     ~guard.push(2)
     return [:removed [keep]]
-;
+}
 answer = probe() catch then "caught"
 ~[:[answer]]

@@ -1,7 +1,7 @@
-get_values |condition Bool| -> F64, String:
+get_values {condition Bool  -> F64, String:
     first F64, second = if condition then 1, "yes" else 0, "no"
     return first, second
-;
+}
 
 a, b = get_values(true)
 io.line("coerce")

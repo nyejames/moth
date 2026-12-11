@@ -1,7 +1,7 @@
-make || -> [0 I32]:
+make {  -> [0 I32]:
     return {}
-;
+}
 
-render || -> String:
+render {  -> String:
     return ""
-;
+}

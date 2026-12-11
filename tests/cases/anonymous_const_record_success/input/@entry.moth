@@ -28,9 +28,9 @@ panel_detail_title #= panel.details.title
 settings_width #= settings.window.size.width
 grouped_first #= (labels).first
 
-render_grouped || -> String:
+render_grouped {  -> String:
     return "grouped-call"
-;
+}
 
 grouped_runtime = (render_grouped())
 io.line([: grouped-call=[grouped_runtime]])

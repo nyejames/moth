@@ -2,15 +2,15 @@
 -- retained calls select their class. The String and Bool collections keep their known
 -- nonnumeric element types, so their reads stay String and Bool.
 
-format_origin |value U64| -> String:
+format_origin {value U64  -> String:
     return cast value
-;
+}
 
-is_wide |value U64| -> Bool:
+is_wide {value U64  -> Bool:
     return value > 4_294_967_295
-;
+}
 
-render_pending_known_nonnumeric || -> String:
+render_pending_known_nonnumeric {  -> String:
     origin = 4_294_967_296
     small_origin = 7
     labels = {format_origin(origin)}
@@ -34,6 +34,6 @@ render_pending_known_nonnumeric || -> String:
         then true
     ;
     return [:known_nonnumeric_pending label=[label] len=[label_count] wide=[wide] narrow=[narrow] flags_len=[flag_count] comparison_wide=[comparison_wide] comparison_narrow=[comparison_narrow]]
-;
+}
 
 ~[:[render_pending_known_nonnumeric()]]

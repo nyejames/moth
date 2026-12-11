@@ -5,9 +5,9 @@
 -- dimension is named and independently observable through one top-level runtime
 -- output event.
 
-format |prefix String = "<<", value String, suffix String| -> String:
+format {prefix String = "<<", value String, suffix String  -> String:
     return [prefix, value, suffix]
-;
+}
 
 mixed_positional_then_named = format("P", value = "V", suffix = "1")
 all_named_reverse_order = format(suffix = "2", value = "W", prefix = "Q")

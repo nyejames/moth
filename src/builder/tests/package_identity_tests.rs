@@ -19,7 +19,7 @@ const CONFIG_SOURCE: &str = "project #= (\n    name = \"docs\",\n)\n";
 const PAGE_SOURCE: &str = "@builder/test/ui greet\nmessage = greet()\n";
 
 /// The `@builder/test/ui` package's only module, exporting `greet`.
-const UI_MODULE_SOURCE: &str = "$export\ngreet || -> I32:\n    return 1\n;\n";
+const UI_MODULE_SOURCE: &str = "$export\ngreet {  -> I32:\n    return 1\n}\n";
 
 /// Records the compiler-owned package identities that `build` observes.
 struct IdentityRecordingBuilder {
@@ -110,7 +110,7 @@ fn sdk_registered_source_package_has_one_owner_at_every_installation_path() {
             .expect("should create package directories");
         fs::write(
             package_root.join("@package.moth"),
-            "\n\n$export @labels\ngreet |value I32| -> I32:\n    matched ~= 0\n    if value is:\n        1 => ~matched = 11\n        1 => ~matched = 12\n        else => ~matched = 13\n    ;\n    return matched\n;\n",
+            "\n\n$export @labels\ngreet {value I32  -> I32:\n    matched ~= 0\n    if value is:\n        1 => ~matched = 11\n        1 => ~matched = 12\n        else => ~matched = 13\n    ;\n    return matched\n}\n",
         )
         .expect("should write routed facade with one warning");
         for entry in ["@entry.moth", "preview/@entry.moth"] {

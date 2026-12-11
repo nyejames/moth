@@ -1,49 +1,49 @@
 Holder = |items [I32]|
 
-replace |holder ~Holder| -> I32:
+replace {holder ~Holder  -> I32:
     ~holder = Holder({4, 5, 6})
     return holder.items.length()
-;
+}
 
-inspect |old Holder, next_length I32| -> String:
+inspect {old Holder, next_length I32  -> String:
     return [:old=[old.items.length()] new=[next_length]]
-;
+}
 
-inspect_reversed |next_length I32, old Holder| -> String:
+inspect_reversed {next_length I32, old Holder  -> String:
     return inspect(old, next_length)
-;
+}
 
-inspect_optional |old Holder?, next_length I32| -> String:
+inspect_optional {old Holder?, next_length I32  -> String:
     length = if old is |value|:
         then value.items.length()
     else
         then -1
     ;
     return [:old=[length] new=[next_length]]
-;
+}
 
-inspect_fallible |old Holder, next_length I32| -> String, Error!:
+inspect_fallible {old Holder, next_length I32  -> String, Error!:
     if next_length is 0:
         return! Error("empty")
     ;
     return inspect(old, next_length)
-;
+}
 
-inspect_and_push |snapshot [I32], items ~[I32]| -> I32:
+inspect_and_push {snapshot [I32], items ~[I32]  -> I32:
     ~items.push(3)
     return snapshot.length() * 10 + items.length()
-;
+}
 
-stamp |trace ~I32, digit I32| -> I32:
+stamp {trace ~I32, digit I32  -> I32:
     ~trace = trace * 10 + digit
     return digit
-;
+}
 
-combine |first I32, second I32| -> String:
+combine {first I32, second I32  -> String:
     return [:first=[first] second=[second]]
-;
+}
 
-probe || -> String:
+probe {  -> String:
     whole ~= Holder({1, 2})
     before = inspect(copy whole, replace(~whole))
     named_holder ~= Holder({1, 2})
@@ -61,6 +61,6 @@ probe || -> String:
     trace ~= 0
     named = combine(second = stamp(~trace, 1), first = stamp(~trace, 2))
     return [:before=[before] named_copy=[named_copy] optional=[optional] after=[after] fallible=[fallible] same_call=[same_call] named=[named] trace=[trace]]
-;
+}
 
 ~[:[probe()]]

@@ -1825,7 +1825,7 @@ fn rejects_legacy_style_child_template_prefix_syntax() {
 fn rejects_removed_reactive_binding_spellings_as_unknown_directives() {
     for source in [
         "value $String = \"name\"\n",
-        "read_name |value $String| -> String:\n;\n",
+        "read_name {value $String  -> String:\n}\n",
     ] {
         assert_unknown_directive(source, "String", DirectiveOccurrence::Source);
     }

@@ -353,7 +353,7 @@ fn helper_file_cannot_resolve_a_normal_root_local_declaration() {
     let sources = [
         ("theme #= \"dark\"\n".to_owned(), "src/@mod.moth".to_owned()),
         (
-            "@\"@mod\" theme\n\nuse_theme || -> String:\n    return theme\n;\n".to_owned(),
+            "@\"@mod\" theme\n\nuse_theme {  -> String:\n    return theme\n}\n".to_owned(),
             "src/helper.moth".to_owned(),
         ),
     ];
@@ -529,7 +529,7 @@ fn normal_root_export_cannot_reexport_a_support_facade_declaration() {
 fn one_helper_declaration_binds_from_all_three_root_roles() {
     let sources = [
         (
-            "shared #= \"s\"\n\nhelper || -> String:\n    return shared\n;\n".to_owned(),
+            "shared #= \"s\"\n\nhelper {  -> String:\n    return shared\n}\n".to_owned(),
             "src/shared.moth".to_owned(),
         ),
         (
@@ -721,7 +721,7 @@ fn function_error_return_retains_local_ordering_hint_for_named_type() {
     // WHY: final `T!` error slots are part of the declaration surface. Their named types must
     // participate in local declaration ordering before AST resolves function signatures.
     let (headers, _string_table) = parse_single_file_headers_with_table(
-        "AppError = |message String|\nparse || -> I32, AppError!:\n    return 1\n;\n",
+        "AppError = |message String|\nparse {  -> I32, AppError!:\n    return 1\n}\n",
     );
 
     let parse_header = headers

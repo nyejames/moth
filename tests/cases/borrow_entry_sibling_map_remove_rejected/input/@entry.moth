@@ -1,5 +1,5 @@
 H = | a [String = [I32]], b [String = [I32]] |
-f |h ~H| -> I32:
+f {h ~H  -> I32:
     v = h.b.get("k") catch:
         return 0
     ;
@@ -7,7 +7,7 @@ f |h ~H| -> I32:
         return 0
     ;
     return v.length() + r.length()
-;
+}
 m ~[String = [I32]] = {"k" = {1}}
 h ~= H(m, m)
 io.line([: [f(~h)]])

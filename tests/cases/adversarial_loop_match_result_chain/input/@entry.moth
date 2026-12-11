@@ -1,10 +1,10 @@
-read_value |flag Bool| -> I32, Error!:
+read_value {flag Bool  -> I32, Error!:
     if flag:
         return 10
     ;
 
     return! Error("no value")
-;
+}
 
 i ~= 0
 sum ~= 0

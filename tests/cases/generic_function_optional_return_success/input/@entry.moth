@@ -1,6 +1,6 @@
-keep type T |value T| -> T?:
+keep type T {value T  -> T?:
     return value
-;
+}
 
 maybe_name String? = keep("Ana")
 

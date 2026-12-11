@@ -71,9 +71,9 @@ fn a_folded_fast_operation_still_records_a_witness() {
     // only surviving evidence that the function selected fast arithmetic.
     let (ast, paths, strings) = parse_single_file_ast(
         "$fast_math\n\
-         wrapped || -> U8:\n\
+         wrapped {  -> U8:\n\
          \x20   return 200 + 56\n\
-         ;\n",
+         }\n",
     );
 
     let [witness] = ast.fast_operation_witnesses.as_slice() else {
@@ -106,9 +106,9 @@ fn a_folded_fast_operation_still_records_a_witness() {
 #[test]
 fn ordinary_arithmetic_records_no_fast_use_witness() {
     let (ast, paths, strings) = parse_single_file_ast(
-        "plain || -> U8:\n\
+        "plain {  -> U8:\n\
          \x20   return 100 + 56\n\
-         ;\n",
+         }\n",
     );
     assert!(
         ast.fast_operation_witnesses.is_empty(),

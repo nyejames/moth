@@ -1,12 +1,12 @@
 Failure = | message String |
 
-load_builtin || -> String, Error!:
+load_builtin {  -> String, Error!:
     return! Error("unavailable", 41)
-;
+}
 
-load_custom || -> String, Failure!:
+load_custom {  -> String, Failure!:
     return! Failure("closed")
-;
+}
 
 builtin = load_builtin() catch |err|:
     code ~U32 = 0

@@ -1,5 +1,95 @@
 use super::*;
+use crate::compiler_frontend::declaration_syntax::signature_members::SignatureDefaultTokens;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+
+#[test]
+fn callable_default_rejects_adjacent_members_and_non_continuations_before_retention() {
+    for (source, found) in [
+        (
+            "f #{first I32 = 1\n second I32 = f()\n -> I32: return first}\n",
+            "second",
+        ),
+        (
+            "f #{first I32 = cast \"4\" catch |err|:\n then 4\n second I32 = f()\n -> I32: return first}\n",
+            "second",
+        ),
+        (
+            "f {first I32 = cast \"4\" catch |err|:\n then 4\n second I32 = 9\n -> I32: return first}\n",
+            "second",
+        ),
+        (
+            "f #{first String = cast 1 catch:\n then @note.txt\n second I32 = f()\n -> String: return first}\n",
+            "second",
+        ),
+        (
+            "f {first String = cast 1 catch:\n then @note.txt\n second I32 = 4\n -> String: return first}\n",
+            "second",
+        ),
+        (
+            "f {first I32 = 1\n nested {:}\n -> I32: return first}\n",
+            "nested",
+        ),
+        ("f {first I32 = 1; -> I32: return first}\n", ";"),
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors =
+            expect_header_error(outcome, "expected a missing comma at the default boundary");
+        let report = errors
+            .diagnostics
+            .views()
+            .find(|diagnostic| diagnostic.descriptor().code == "MOTH-SYNTAX-0001")
+            .expect("expected the head boundary diagnostic");
+        assert_eq!(
+            diagnostic_primary_span(report),
+            Some(source_span_for(source, found, 0)),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn callable_default_retains_every_binary_operator_across_head_whitespace() {
+    for (spelling, expected) in [
+        ("+", &[TokenTag::ADD][..]),
+        ("-", &[TokenTag::SUBTRACT]),
+        ("*", &[TokenTag::MULTIPLY]),
+        ("/", &[TokenTag::DIVIDE]),
+        ("//", &[TokenTag::INT_DIVIDE]),
+        ("^", &[TokenTag::EXPONENT]),
+        ("%", &[TokenTag::MODULUS]),
+        ("<", &[TokenTag::LESS_THAN]),
+        ("<=", &[TokenTag::LESS_THAN_OR_EQUAL]),
+        (">", &[TokenTag::GREATER_THAN]),
+        (">=", &[TokenTag::GREATER_THAN_OR_EQUAL]),
+        ("is", &[TokenTag::IS]),
+        ("is not", &[TokenTag::IS, TokenTag::NOT]),
+        ("and", &[TokenTag::AND]),
+        ("or", &[TokenTag::OR]),
+        ("to", &[TokenTag::EXCLUSIVE_RANGE]),
+    ] {
+        for gap in [" ", "\n    "] {
+            let source = format!("f {{first I32 = 2 {spelling}{gap}3, second I32 = 4:}}\n");
+            let (headers, _) = parse_single_file_headers_with_table(&source);
+            let signature = first_function_signature(&headers);
+            let parameter = &signature.parameters[0];
+            assert_eq!(
+                matches!(parameter.default, Some(SignatureDefaultTokens::Sequence(_))),
+                gap.contains('\n'),
+                "{source}"
+            );
+            let mut tokens = default_tokens(&headers, parameter);
+            let tags: Vec<_> = std::iter::from_fn(|| tokens.advance())
+                .map(|token| token.tag())
+                .collect();
+            let mut complete = vec![TokenTag::NUMERIC_LITERAL];
+            complete.extend_from_slice(expected);
+            complete.push(TokenTag::NUMERIC_LITERAL);
+            assert_eq!(tags, complete, "{source}");
+            assert_eq!(signature.parameters.len(), 2, "{source}");
+        }
+    }
+}
 
 #[test]
 fn missing_default_value_after_assign_points_at_member_boundary() {
@@ -9,18 +99,18 @@ fn missing_default_value_after_assign_points_at_member_boundary() {
     // `MissingDefaultValue` (MOTH-RULE-0028) pointing at that boundary, not a generic
     // unexpected-token or end-of-file failure.
     let cases: &[(&str, Option<(&str, usize)>)] = &[
-        // function parameter ending at the closing pipe
-        ("label |prefix String =| -> String:\n;\n", Some(("|", 1))),
+        // function parameter ending at the return arrow
+        ("label {prefix String = -> String:\n}\n", Some(("->", 0))),
         // struct field ending at a comma
         ("Options = |\n    width I32 =,\n|\n", Some((",", 0))),
         // struct field ending at the closing pipe
         ("Options = |\n    width I32 =|\n", Some(("|", 1))),
-        // newline immediately after the authored `=`
-        ("label |prefix String =\n| -> String:\n;\n", Some(("\n", 0))),
-        // block end (`;`) immediately after the authored `=`
-        ("label |prefix String =;\n", Some((";", 0))),
+        // a newline does not end the head; the colon owns the missing value
+        ("label {prefix String =\n: }\n", Some((":", 0))),
+        // braced head without a body after the authored `=`
+        ("label {prefix String =}\n", Some(("}", 0))),
         // end of file immediately after the authored `=`
-        ("label |prefix String =", None),
+        ("label {prefix String =", None),
     ];
 
     for (source, boundary) in cases {
@@ -96,16 +186,18 @@ fn special_member_default_reasons_win_over_missing_default_value() {
 
 #[test]
 fn authored_default_expression_survives_newline_and_multiline_continuation() {
-    // A default that begins with a real expression token before any boundary stays valid.
-    // The early missing-default check only fires before the first expression token, so a
-    // value followed by a newline member boundary and an operator-continued multiline
-    // default both parse successfully.
+    // A newline before the return arrow must not discard the default, and a newline
+    // after an operator must not cut off its right operand.
     let (single_line_then_newline, _string_table) =
-        parse_single_file_headers_with_table("label |prefix String = \"a\"\n| -> String:\n;\n");
+        parse_single_file_headers_with_table("label {prefix String = \"a\"\n  -> String:\n}\n");
     let signature = first_function_signature(&single_line_then_newline);
+    assert!(matches!(
+        signature.parameters[0].default,
+        Some(SignatureDefaultTokens::Range(_))
+    ));
     assert!(
         signature.parameters.iter().any(|parameter| {
-            let mut cursor = default_tokens(&single_line_then_newline, parameter.default_range);
+            let mut cursor = default_tokens(&single_line_then_newline, parameter);
             while let Some(token) = cursor.advance() {
                 if token.tag() == TokenTag::STRING_SLICE_LITERAL {
                     return true;
@@ -120,12 +212,12 @@ fn authored_default_expression_survives_newline_and_multiline_continuation() {
     );
 
     let (multiline, _string_table) = parse_single_file_headers_with_table(
-        "label |prefix String = \"a\" +\n    \"b\"| -> String:\n;\n",
+        "label {prefix String = \"a\" +\n    \"b\"  -> String:\n}\n",
     );
     let multiline_signature = first_function_signature(&multiline);
     assert!(
         multiline_signature.parameters.iter().any(|parameter| {
-            let mut cursor = default_tokens(&multiline, parameter.default_range);
+            let mut cursor = default_tokens(&multiline, parameter);
             let mut literal_count = 0;
             while let Some(token) = cursor.advance() {
                 if token.tag() == TokenTag::STRING_SLICE_LITERAL {
@@ -137,6 +229,6 @@ fn authored_default_expression_survives_newline_and_multiline_continuation() {
             }
             literal_count == 2
         }),
-        "an operator-continued multiline default should fold both string literals"
+        "an operator-continued default should retain both string literals"
     );
 }

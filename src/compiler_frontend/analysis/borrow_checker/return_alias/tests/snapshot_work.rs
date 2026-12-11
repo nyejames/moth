@@ -138,17 +138,17 @@ fn assert_snapshot_family_work(family: &str, is_map: bool, width: usize) {
 }
 
 fn archived_source(width: usize, is_map: bool) -> String {
-    let mut source = String::from("Tag = |tag I32|\ngate |a Tag, b Tag|:\n    return\n;\n");
+    let mut source = String::from("Tag = |tag I32|\ngate {a Tag, b Tag :\n    return\n}\n");
     if !is_map {
         source.push_str("Box = |tag I32|\nHolder = |items [I32], n I32, f Box|\n");
     }
-    source.push_str("relay |a Tag, b Tag");
+    source.push_str("relay {a Tag, b Tag");
     let formal = if is_map { "[String = I32]" } else { "Holder" };
     for i in 0..width {
         write!(source, ", h{i} ~{formal}").unwrap();
     }
     let returns = if is_map { "I32, Error!" } else { "I32" };
-    writeln!(source, "| -> {returns}:\n    gate(a, b)").unwrap();
+    writeln!(source, " -> {returns}:\n    gate(a, b)").unwrap();
     for i in 0..width {
         if is_map {
             writeln!(source, "    ~h{i}.set(\"key\", {i})!").unwrap();
@@ -161,9 +161,9 @@ fn archived_source(width: usize, is_map: bool) -> String {
         }
     }
     source.push_str(if is_map {
-        "    return 1\n;\n"
+        "    return 1\n}\n"
     } else {
-        "    return h0.n + h0.f.tag\n;\n"
+        "    return h0.n + h0.f.tag\n}\n"
     });
     let value = if is_map {
         "{\"seed\" = 0}"
@@ -202,17 +202,17 @@ fn ordered_scalar_archive_work() {
         // Equivalent concrete donor at the fixture's generated HIR boundary;
         // ordinary calls and actual stores are lowered from authored source.
         let mut source = String::from(
-            "Tag = |tag I32|\ngate |a Tag, b Tag|:\n    return\n;\n\
-             Holder = |n I32|\nrelay |a Tag, b Tag",
+            "Tag = |tag I32|\ngate {a Tag, b Tag :\n    return\n}\n\
+             Holder = |n I32|\nrelay {a Tag, b Tag",
         );
         for index in 0..width {
             write!(source, ", h{index} ~Holder").unwrap();
         }
-        source.push_str("| -> I32:\n    gate(a, b)\n");
+        source.push_str(" -> I32:\n    gate(a, b)\n");
         for index in 0..width {
             writeln!(source, "    ~h{index}.n = {index}").unwrap();
         }
-        source.push_str("    return 1\n;\n");
+        source.push_str("    return 1\n}\n");
         for index in 0..width {
             writeln!(source, "v{index} ~= Holder(0)").unwrap();
         }
@@ -298,7 +298,7 @@ fn ordered_scalar_forwarding_work() {
     ];
     for width in [2, 4, 6] {
         let mut source = String::from(
-            "Tag = |tag I32|\ngate |a Tag, b Tag|:\n    return\n;\nHolder = |n I32|\n",
+            "Tag = |tag I32|\ngate {a Tag, b Tag :\n    return\n}\nHolder = |n I32|\n",
         );
         let mut formals = String::from("a Tag, b Tag");
         let mut actuals = String::from("a, b");
@@ -311,19 +311,19 @@ fn ordered_scalar_forwarding_work() {
             write!(reversed, ", ~h{index}").unwrap();
         }
         // Both forwarders deliberately precede their providers in source order.
-        writeln!(source, "outer |{formals}|:\n    forward({reversed})\n;").unwrap();
-        writeln!(source, "forward |{formals}|:\n    writer({actuals})\n;").unwrap();
-        writeln!(source, "writer |{formals}|:\n    gate(a, b)").unwrap();
+        writeln!(source, "outer {{{formals} :\n    forward({reversed})\n}}").unwrap();
+        writeln!(source, "forward {{{formals} :\n    writer({actuals})\n}}").unwrap();
+        writeln!(source, "writer {{{formals} :\n    gate(a, b)").unwrap();
         for index in 0..width {
             writeln!(source, "    ~h{index}.n = {index}").unwrap();
         }
-        source.push_str(";\n");
+        source.push_str("}\n");
         let owners = ["writer", "forward", "outer"];
         let observers = ["observe_writer", "observe_forward", "observe_outer"];
         for (owner, observer) in owners.into_iter().zip(observers) {
             writeln!(
                 source,
-                "{observer} |{formals}| -> I32:\n    {owner}({actuals})\n    return h0.n\n;"
+                "{observer} {{{formals}  -> I32:\n    {owner}({actuals})\n    return h0.n\n}}"
             )
             .unwrap();
         }

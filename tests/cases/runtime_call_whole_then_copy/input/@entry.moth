@@ -1,6 +1,6 @@
-observe |target ~I32, number I32| -> I32:
+observe {target ~I32, number I32  -> I32:
     return target + number
-;
+}
 
 slot ~= 2
 value = observe(~slot, copy slot)

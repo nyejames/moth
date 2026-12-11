@@ -18,9 +18,9 @@ fn authored_call_reads_conflict_at_the_later_copy() {
     let source = |arguments| {
         format!(
             r"Pair = |left I32, right I32|
-observe |target ~I32, number I32| -> I32:
+observe {{target ~I32, number I32  -> I32:
     return target + number
-;
+}}
 slot ~= 2
 pair ~= Pair(2, 4)
 value = observe({arguments})
@@ -72,13 +72,13 @@ fn authored_call_holds_apply_before_an_abandoning_operand_returns() {
     let source = |access, first, later| {
         format!(
             r#"Pair = |left I32, right I32|
-observe |target {access}I32, number I32| -> I32:
+observe {{target {access}I32, number I32  -> I32:
     return target + number
-;
-replace_then_fail |target ~I32| -> I32, Error!:
+}}
+replace_then_fail {{target ~I32  -> I32, Error!:
     ~target = 9
     return! Error("later")
-;
+}}
 slot ~= 2
 pair ~= Pair(2, 4)
 value = observe({first}, replace_then_fail(~{later})) catch then 0
@@ -117,23 +117,23 @@ fn mixed_dispatch_holds_projected_and_shared_operands_only_on_the_continuing_pat
     ] {
         let source = format!(
             r#"Pair = |left I32, right I32|
-observe |target {formal}I32, amount I32| -> I32:
+observe {{target {formal}I32, amount I32  -> I32:
     return target + amount
-;
-later |flag Bool| -> I32, Error!:
+}}
+later {{flag Bool  -> I32, Error!:
     if flag:
         return! Error("later")
     ;
     return 1
-;
-probe |flag Bool| -> I32:
+}}
+probe {{flag Bool  -> I32:
     pair ~= Pair(2, 4)
     result = observe({actual}, later(flag)) catch:
         ~pair.left = 8
         then 0
     ;
     return result
-;
+}}
 "#
         );
         let mut fixture = PreparedHirFixture::new(&source);
@@ -241,12 +241,12 @@ fn competing_staged_mutable_operands_report_the_second_start() {
     use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::MultipleMutableBorrowsView;
 
     let source = r"
-observe |first ~I32, second ~I32, number I32| -> I32:
+observe {first ~I32, second ~I32, number I32  -> I32:
     return first + second
-;
-marker || -> I32:
+}
+marker {  -> I32:
     return 0
-;
+}
 slot ~= 2
 value = observe(~slot, ~slot, marker())
 ~[:[value]]
@@ -273,13 +273,13 @@ value = observe(~slot, ~slot, marker())
 #[test]
 fn a_staged_comparison_does_not_hold_its_source_read() {
     let source = r"
-inspect |old Bool, later I32| -> Bool:
+inspect {old Bool, later I32  -> Bool:
     return old
-;
-replace |target ~I32| -> I32:
+}
+replace {target ~I32  -> I32:
     ~target = 9
     return 0
-;
+}
 slot ~= 2
 value = inspect(slot is 2, replace(~slot))
 ~[:[value]]
@@ -290,14 +290,14 @@ value = inspect(slot is 2, replace(~slot))
 #[test]
 fn terminating_call_retains_earlier_operands_during_later_calls() {
     let source = r#"
-stop |target ~I32, number I32| -> !:
+stop {target ~I32, number I32  -> !:
     ~target = 8
     assert(false, "stop")
-;
-replace |target ~I32| -> I32:
+}
+replace {target ~I32  -> I32:
     ~target = 9
     return 0
-;
+}
 slot ~= 2
 other ~= 3
 stop(~slot, replace(~other))
@@ -314,14 +314,14 @@ stop(~slot, replace(~other))
 fn whole_activation_checks_anonymous_lookup_values_for_calls_and_invokes() {
     let source = |fallible, propagate, argument| {
         format!(
-            r#"receive |target ~[String = I32], observed I32| -> I32{fallible}:
+            r#"receive {{target ~[String = I32], observed I32  -> I32{fallible}:
     ~target.clear()
     return observed
-;
-probe || -> I32, Error!:
+}}
+probe {{  -> I32, Error!:
     scores ~[String = I32] = {{"k" = 7}}
     return receive(~scores, {argument}){propagate}
-;
+}}
 ~[:[probe()!]]
 "#
         )
@@ -340,11 +340,11 @@ probe || -> I32, Error!:
 #[test]
 fn a_whole_map_set_reserves_before_lookup_and_activates_after_arithmetic() {
     let source = r#"
-probe || -> I32, Error!:
+probe {  -> I32, Error!:
     scores ~[String = I32] = {"k" = 7}
     ~scores.set("k", scores.get("k")! + 1)!
     return scores.get("k")!
-;
+}
 ~[:[probe()!]]
 "#;
     check_source(source).expect("a whole map receiver may be read before activation");
@@ -359,12 +359,12 @@ probe || -> I32, Error!:
 fn abandonment_drops_a_whole_reservation_without_activating_it() {
     check_source(
         r#"
-observe |target ~I32, number I32| -> I32:
+observe {target ~I32, number I32  -> I32:
     return target + number
-;
-fail_read |number I32| -> I32, Error!:
+}
+fail_read {number I32  -> I32, Error!:
     return! Error("abandon")
-;
+}
 slot ~= 2
 value = observe(~slot, fail_read(slot)) catch then 0
 ~slot = 3
@@ -381,16 +381,16 @@ fn whole_operand_start_neither_writes_nor_releases_before_a_jump_reads() {
     use crate::compiler_frontend::hir::terminators::{HirJumpArgument, HirTerminator};
 
     let source = r"
-outer |target ~I32, number I32| -> I32:
+outer {target ~I32, number I32  -> I32:
     ~target = 8
     return number
-;
-marker || -> I32:
+}
+marker {  -> I32:
     return 9
-;
-probe |slot ~I32|:
+}
+probe {slot ~I32 :
     ~slot = outer(~slot, marker())
-;
+}
 slot ~= 2
 probe(~slot)
 ~[:[slot]]
@@ -488,17 +488,17 @@ fn authored_error_retains_actual_until_the_handler_finishes_reading_it() {
         format!(
             "\
 Failure = |items [I32]|\n\
-fail |items [I32]| -> I32, Failure!:\n\
+fail {{items [I32]  -> I32, Failure!:\n\
     return! Failure({argument})\n\
-;\n\
-probe || -> I32:\n\
+}}\n\
+probe {{  -> I32:\n\
     child ~= {{1}}\n\
     result = fail(child) catch |err|:\n\
         ~child.push(2)\n\
         return err.items.length()\n\
     ;\n\
     return result\n\
-;"
+}}"
         )
     };
     check_rejection(

@@ -1,46 +1,46 @@
 $safe_math $infallible
-sum_small |left I8, right U8| -> I16:
+sum_small {left I8, right U8  -> I16:
     return left + right
-;
+}
 
 $fast_math $infallible
-wrap_small |left U8, right U8| -> U8:
+wrap_small {left U8, right U8  -> U8:
     return left + right
-;
+}
 
 $fast_math $safe_math
-dec_only |left Dec4, right Dec4| -> Dec4:
+dec_only {left Dec4, right Dec4  -> Dec4:
     return left + right
-;
+}
 
 $infallible
-halve_literal |value I32| -> I32:
+halve_literal {value I32  -> I32:
     return value // 2
-;
+}
 
 $fast_math $safe_math
-vacuous || -> I32:
+vacuous {  -> I32:
     return 0
-;
+}
 
-fallible_helper |value I32| -> I32, Error!:
+fallible_helper {value I32  -> I32, Error!:
     if value < 0:
         return! Error("negative")
     ;
     return value
-;
+}
 
 $infallible
-handled |value I32| -> I32, Error!:
+handled {value I32  -> I32, Error!:
     result I32 = fallible_helper(value) catch then 0
     return result
-;
+}
 
 $infallible
-unused_catch |value I32| -> I32:
+unused_catch {value I32  -> I32:
     halved I32 = value // 2 catch then 0
     return halved
-;
+}
 
 sum = sum_small(1, 2)
 wrapped = wrap_small(1, 2)

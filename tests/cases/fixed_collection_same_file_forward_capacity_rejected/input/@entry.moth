@@ -1,7 +1,7 @@
-render_forward || -> String:
+render_forward {  -> String:
     items ~[capacity String] = {}
     capacity #I32 = 4
     return ""
-;
+}
 
 ~[:[render_forward()]]

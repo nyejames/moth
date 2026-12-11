@@ -1,11 +1,11 @@
-values_for |flag Bool| -> I32, String:
+values_for {flag Bool  -> I32, String:
     numeric_value, label = if flag is:
         true => then 1
         else => then 0, "no"
     ;
 
     return numeric_value, label
-;
+}
 
 numeric_value, label = values_for(true)
 io.line([: [numeric_value]])

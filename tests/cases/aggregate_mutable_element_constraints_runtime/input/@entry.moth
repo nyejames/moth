@@ -2,7 +2,7 @@
 -- Plain get returns shared access under the canonical contract. The first get's
 -- last use is the explicit String cast, which happens before items is mutated.
 
-render_mutable_element_constraints || -> String:
+render_mutable_element_constraints {  -> String:
     big U64 = 18_446_744_073_709_551_615
     items ~= {1, 2}
     before = items.get(0) catch:
@@ -23,6 +23,6 @@ render_mutable_element_constraints || -> String:
     ;
     len = items.length()
     return [:mutable_element before=[before_text] removed=[removed] first=[first] last=[last] len=[len]]
-;
+}
 
 ~[:[render_mutable_element_constraints()]]

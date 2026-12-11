@@ -1,9 +1,9 @@
-non_negative |count I32| -> I32, Error!:
+non_negative {count I32  -> I32, Error!:
     if count < 0:
         return! Error("negative")
     ;
     return count
-;
+}
 
 outer = non_negative(-1) catch |err|:
     inner = non_negative(-2) catch |err| then 2

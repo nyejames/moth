@@ -2,20 +2,20 @@
 
 pattern #= (title = [$in title:record])
 
-show |text String| -> String:
+show {text String  -> String:
     return text
-;
+}
 
-argument || -> String:
+argument {  -> String:
     insert #= [$in title:function local]
     return [: [show(insert)]]
-;
+}
 
-projected || -> String:
+projected {  -> String:
     return [: [show(pattern.title)]]
-;
+}
 
-operand || -> String:
+operand {  -> String:
     return [: [helpers.module_insert
         + "suffix"]]
-;
+}

@@ -3,62 +3,62 @@ Window = |point Point|
 Level :: Low, High;
 WideCount = |amount U64|
 
-weighted #|this Point, first I32 = 2, second I32 = 4| -> I32:
+weighted #{this Point, first I32 = 2, second I32 = 4  -> I32:
     return this.x * 100 + first * 10 + second
-;
+}
 
-score #|this Level| -> I32:
+score #{this Level  -> I32:
     if this is:
         Low => return 1
         High => return 9
     ;
-;
+}
 
 frame #= Window(Point(3))
 projected #I32 = frame.point.weighted(second = 5, first = 7)
 defaults #I32 = Point(8).weighted()
 choice #I32 = Level::High.score()
 
-measure #|| -> I32:
+measure #{  -> I32:
     points ~= {Point(1), Point(2), Point(3)}
     value = (~points.remove(0)).weighted(first = 4, second = 9) catch then 0
     return value + points.length()
-;
+}
 
 once #I32 = measure()
 
-plus #|this WideCount, delta U64| -> U64:
+plus #{this WideCount, delta U64  -> U64:
     return this.amount + delta
-;
+}
 
-combine #|| -> U64:
+combine #{  -> U64:
     left = 4_294_967_296
     right = 5_000_000_000
     return WideCount(left).plus(right)
-;
+}
 
 wide #U64 = combine()
 
-make_point #|value I32| -> Point:
+make_point #{value I32  -> Point:
     return Point(value)
-;
+}
 
-neighbours #|this Point| -> I32, I32:
+neighbours #{this Point  -> I32, I32:
     return this.x, this.x + 1
-;
+}
 
-adjacent #|| -> I32:
+adjacent #{  -> I32:
     seed = 3
     first, second = make_point(seed).neighbours()
     return first * 10 + second
-;
+}
 
 pair #I32 = adjacent()
 produced #= make_point(9)
 
-caption #|point Point| -> String:
+caption #{point Point  -> String:
     return [:point=[point.weighted()]]
-;
+}
 
 text #String = caption(Point(6))
 direct_text #String = [:point=[Point(7).weighted()]]

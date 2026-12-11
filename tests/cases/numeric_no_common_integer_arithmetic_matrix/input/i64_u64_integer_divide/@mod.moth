@@ -1,5 +1,5 @@
-hidden ||:
+hidden { :
     left I64 = 2
     right U64 = 2
     value = left // right
-;
+}

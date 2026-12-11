@@ -1,10 +1,10 @@
-divide |left I8, right I8| -> F64:
+divide {left I8, right I8  -> F64:
     return left / right
-;
+}
 
-truncate |left I8, right I8| -> I8:
+truncate {left I8, right I8  -> I8:
     return left // right
-;
+}
 
 real_value = divide(5, 2)
 int_value = truncate(5, 2)

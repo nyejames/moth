@@ -3,17 +3,17 @@
 -- comparisons stay exact in both directions, and explicit U64 returns round
 -- directly at F32 precision with no binary64 detour.
 
-add_above |a U64, b U64| -> U64, Error!:
+add_above {a U64, b U64  -> U64, Error!:
     return a + b
-;
+}
 
-mul_above |a U64, b U64| -> U64, Error!:
+mul_above {a U64, b U64  -> U64, Error!:
     return a * b
-;
+}
 
-sub_above |a U64, b U64| -> U64, Error!:
+sub_above {a U64, b U64  -> U64, Error!:
     return a - b
-;
+}
 
 huge U64 = 18446744073709551615
 above U64 = 9223372036854775808
@@ -39,17 +39,17 @@ square_overflow U64 = mul_above(4294967296, 4294967296) catch:
     then 8
 ;
 
-above_less |value U64, limit U64| -> Bool:
+above_less {value U64, limit U64  -> Bool:
     return value < limit
-;
+}
 
-signed_below |limit I64, value U64| -> Bool:
+signed_below {limit I64, value U64  -> Bool:
     return limit < value
-;
+}
 
-signed_above |value U64, limit I64| -> Bool:
+signed_above {value U64, limit I64  -> Bool:
     return value > limit
-;
+}
 
 above_is_less Bool = above_less(above, huge)
 max_below_above Bool = signed_below(max_signed, above)
@@ -61,13 +61,13 @@ zero_above_min Bool = signed_above(0, min_signed)
 -- becomes bits 0x5a000001 (spelled 9007200000000000), while the forbidden
 -- binary64 detour would give 0x5a000000. The explicit cast of a runtime U64
 -- rounds identically.
-converted_to_float |value U64| -> F32:
+converted_to_float {value U64  -> F32:
     return cast value
-;
+}
 
-explicit_to_float |value U64| -> F32:
+explicit_to_float {value U64  -> F32:
     return cast value
-;
+}
 
 converted_witness F32 = converted_to_float(9007199791611905)
 explicit_witness F32 = explicit_to_float(9007199791611905)
@@ -79,13 +79,13 @@ dynamic_eq Bool = converted_witness is comparison_float
 explicit_eq Bool = explicit_witness is comparison_float
 
 -- Dynamic U64 to I64 and I64 to U64 cast failures recover through catch.
-uint_to_int |value U64| -> I64, Error!:
+uint_to_int {value U64  -> I64, Error!:
     return cast value
-;
+}
 
-int_to_uint |value I64| -> U64, Error!:
+int_to_uint {value I64  -> U64, Error!:
     return cast value
-;
+}
 
 huge_to_int I64 = uint_to_int(huge) catch:
     then -1
@@ -98,10 +98,10 @@ above_to_int I64 = uint_to_int(above) catch:
 ;
 
 -- Compound failure stores nothing and recovery keeps the entry value.
-accumulate |target ~U64, delta U64| -> U64, Error!:
+accumulate {target ~U64, delta U64  -> U64, Error!:
     ~target += delta
     return target
-;
+}
 
 growing ~U64 = 18446744073709551611
 grown U64 = accumulate(~growing, 5) catch:

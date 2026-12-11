@@ -1,11 +1,11 @@
 Box = |items [I32]|
-f |right ~Box|:
+f {right ~Box :
     ~right.items.push(5)
-;
-g |items [I32]|:
+}
+g {items [I32] :
     b ~= Box(items)
     f(~b)
-;
+}
 audit_items ~= {0}
 g(audit_items)
 io.line([:[audit_items.length()]])

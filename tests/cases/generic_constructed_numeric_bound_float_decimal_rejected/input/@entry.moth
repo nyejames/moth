@@ -3,9 +3,9 @@
 
 Packet type T = |value T|
 
-read_decimal |value Dec2| -> String:
+read_decimal {value Dec2  -> String:
     return cast value
-;
+}
 
 ratio = 1.25
 packet = Packet(ratio)

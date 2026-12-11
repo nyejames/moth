@@ -16,7 +16,8 @@ use crate::compiler_frontend::declaration_syntax::build_config_contract::SourceB
 use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantSyntax;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
-    FunctionReturnContractSyntax, FunctionSignatureSyntax, SignatureMemberSyntax,
+    FunctionReturnContractSyntax, FunctionSignatureSyntax, PendingParameterDefault,
+    SignatureDefaultTokens, SignatureMemberSyntax,
 };
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::dependency_clause_syntax::{
@@ -1078,9 +1079,9 @@ fn rebind_signature_member_source_identity(
 ) -> Result<(), InfrastructureFailure> {
     member.id = rebind_required_path(member.id, provisional_source_file, logical_path, path_fork)?;
     rebind_source_span(&mut member.span, file_id);
-    member.default_range = member
-        .default_range
-        .map(|range| range.rebind_source(file_id));
+    if let Some(SignatureDefaultTokens::Range(range)) = &mut member.default {
+        *range = range.rebind_source(file_id);
+    }
     rebind_parsed_type_ref_source_identity(&mut member.type_annotation, file_id);
     Ok(())
 }
@@ -2704,12 +2705,22 @@ fn validate_signature_member(
     }
     validate_source_span(member.span, file_id, "declaration member")?;
     validate_parsed_type_ref(&member.type_annotation, file_id)?;
-    validate_source_range(
-        member.default_range,
-        source_tokens,
-        file_id,
-        "member default",
-    )
+    match member.default {
+        None => Ok(()),
+        Some(SignatureDefaultTokens::Range(range)) => {
+            validate_source_range(Some(range), source_tokens, file_id, "member default")
+        }
+        Some(default @ SignatureDefaultTokens::Sequence(_)) => {
+            let source = source_tokens.ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::HeaderParsing,
+                    "member default has no canonical source token owner",
+                )
+            })?;
+            default.view(source)?;
+            Ok(())
+        }
+    }
 }
 
 fn validate_choice_variant(
@@ -2916,6 +2927,7 @@ pub(super) struct HeaderParseContext<'a> {
 // Shared per-header builder inputs that stay stable while one declaration is classified.
 pub(super) struct HeaderBuildContext<'a> {
     pub warnings: &'a mut DiagnosticBag,
+    pub(super) pending_defaults: &'a mut Vec<PendingParameterDefault>,
     pub source_file: PathId,
     pub file_dependency_clauses: &'a [RetainedDependencyClause],
     pub dependency_selections: &'a [DependencySelection],

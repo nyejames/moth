@@ -1,6 +1,6 @@
-runtime || -> I32:
+runtime {  -> I32:
     return 1
-;
+}
 
 [if false:
     [loop 0 to runtime() |i|:

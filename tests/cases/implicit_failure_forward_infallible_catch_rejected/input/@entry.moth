@@ -1,8 +1,8 @@
-recover |value I32| -> I32:
+recover {value I32  -> I32:
     return identity(value) catch then 0
-;
-identity |value I32| -> I32:
+}
+identity {value I32  -> I32:
     return value
-;
+}
 
 ~[: eligibility]

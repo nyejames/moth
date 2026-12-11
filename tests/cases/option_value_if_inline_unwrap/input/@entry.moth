@@ -1,7 +1,7 @@
-display_name |maybe_name String?| -> String:
+display_name {maybe_name String?  -> String:
     name = if maybe_name is |name| then name else "guest"
     return name
-;
+}
 
 maybe_missing String? = none
 

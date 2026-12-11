@@ -3,17 +3,17 @@ Point = |
     y I32,
 |
 
-read_later #|value I32| -> I32:
+read_later #{value I32  -> I32:
     return later_constant
-;
+}
 
-copy_later #|| -> I32:
+copy_later #{  -> I32:
     return copy later_constant
-;
+}
 
-read_projected #|| -> I32:
+read_projected #{  -> I32:
     return later_point.x
-;
+}
 
 later_constant #I32 = 7
 

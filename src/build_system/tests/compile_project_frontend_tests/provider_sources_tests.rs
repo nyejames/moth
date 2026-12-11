@@ -618,7 +618,7 @@ fn provider_runtime_assets_deduped_for_repeated_imports() {
     .expect("should write entry");
     fs::write(
         dir.join("other.moth"),
-        "@drawing.js draw as render\nrun || -> I32:\n    return render()\n;\n",
+        "@drawing.js draw as render\nrun {  -> I32:\n    return render()\n}\n",
     )
     .expect("should write helper");
     fs::write(dir.join("drawing.js"), "export function draw() {}\n").expect("should write js");
@@ -675,7 +675,7 @@ fn entry_runtime_metadata_ignores_unreachable_external_calls() {
     fs::write(dir.join("@entry.moth"), "@other run\nvalue = 1\n").expect("should write entry");
     fs::write(
         dir.join("other.moth"),
-        "@drawing.js get_number\nrun || -> I32, Error!:\n    return get_number()!\n;\n",
+        "@drawing.js get_number\nrun {  -> I32, Error!:\n    return get_number()!\n}\n",
     )
     .expect("should write helper source");
     fs::write(
@@ -891,7 +891,7 @@ fn linked_module_js_lowering_is_observed_separately() {
     .expect("should write page");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nhelper || -> I32:\n    return 7\n;\n",
+        "$export\nhelper {  -> I32:\n    return 7\n}\n",
     )
     .expect("should write package module");
 
@@ -965,7 +965,7 @@ fn provider_backed_direct_selection_compiles_and_reuses_cache() {
     .expect("should write page");
     fs::write(
         dir.join("other.moth"),
-        "@drawing.js draw as render_again\nrun || -> I32:\n    return render_again()\n;\n",
+        "@drawing.js draw as render_again\nrun {  -> I32:\n    return render_again()\n}\n",
     )
     .expect("should write helper source");
     fs::write(dir.join("drawing.js"), "export function draw() {}\n").expect("should write js");
@@ -1061,12 +1061,12 @@ fn provider_backed_same_bare_name_from_different_directories_gets_distinct_packa
     .expect("should write page");
     fs::write(
         dir.join("a/use.moth"),
-        "@a/helper.js draw as draw_a\nrun_a || -> I32:\n    return draw_a()\n;\n",
+        "@a/helper.js draw as draw_a\nrun_a {  -> I32:\n    return draw_a()\n}\n",
     )
     .expect("should write a source");
     fs::write(
         dir.join("b/use.moth"),
-        "@b/helper.js draw as draw_b\nrun_b || -> I32:\n    return draw_b()\n;\n",
+        "@b/helper.js draw as draw_b\nrun_b {  -> I32:\n    return draw_b()\n}\n",
     )
     .expect("should write b source");
     fs::write(dir.join("a/helper.js"), "export function draw() {}\n").expect("should write a js");
@@ -1272,7 +1272,7 @@ fn package_local_provider_asset_carries_boundary_membership() {
         .expect("should write page");
         fs::write(
             package_root.join("@package.moth"),
-            "@drawing.js draw as render\n$export\nhelper || -> I32:\n    return render()\n;\n",
+            "@drawing.js draw as render\n$export\nhelper {  -> I32:\n    return render()\n}\n",
         )
         .expect("should write package facade");
         let js_path = package_root.join("drawing.js");
@@ -1345,17 +1345,17 @@ fn external_import_candidates_stay_with_their_project_or_registered_package() {
     // Both provider clauses establish availability without adding an executable JS call.
     fs::write(
         project.path().join("provider.moth"),
-        "@project_asset.js draw\nrender_project || -> I32:\n    return 1\n;\n",
+        "@project_asset.js draw\nrender_project {  -> I32:\n    return 1\n}\n",
     )
     .expect("should write project helper");
     fs::write(
         package.path().join("@package.moth"),
-        "@provider render_package\n$export\nhelper || -> I32:\n    return render_package()\n;\n",
+        "@provider render_package\n$export\nhelper {  -> I32:\n    return render_package()\n}\n",
     )
     .expect("should write package facade");
     fs::write(
         package.path().join("provider.moth"),
-        "@package_asset.js draw\nrender_package || -> I32:\n    return 2\n;\n",
+        "@package_asset.js draw\nrender_package {  -> I32:\n    return 2\n}\n",
     )
     .expect("should write package helper");
 
@@ -1959,7 +1959,7 @@ fn html_js_provider_repeated_imports_reuse_cache() {
     .expect("should write entry");
     fs::write(
         dir.join("other.moth"),
-        "@drawing.js draw as render_again\nrun || -> I32:\n    return render_again()\n;\n",
+        "@drawing.js draw as render_again\nrun {  -> I32:\n    return render_again()\n}\n",
     )
     .expect("should write helper source");
     fs::write(
@@ -2006,7 +2006,7 @@ fn html_js_provider_fallible_function_with_error_return_compiles() {
     .expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
-        "@drawing.js Canvas, get_canvas\nrun || -> Canvas, Error!:\n    return get_canvas(\"game\")!\n;\n",
+        "@drawing.js Canvas, get_canvas\nrun {  -> Canvas, Error!:\n    return get_canvas(\"game\")!\n}\n",
     )
     .expect("should write page");
     fs::write(
@@ -2037,7 +2037,7 @@ fn html_js_provider_fallible_function_with_error_return_compiles() {
 
     fs::write(
         dir.join("@entry.moth"),
-        "@drawing.js Canvas, get_canvas\nrun || -> Canvas, Error!:\n    return get_canvas(true)!\n;\n",
+        "@drawing.js Canvas, get_canvas\nrun {  -> Canvas, Error!:\n    return get_canvas(true)!\n}\n",
     )
     .expect("should write page with mismatched argument");
     let result = compile_project_frontend(

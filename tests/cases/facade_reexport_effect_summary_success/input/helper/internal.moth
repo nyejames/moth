@@ -6,16 +6,16 @@ Counter = |
 |
 
 -- Returns an alias of the shared parameter. Aliasing is inferred from the return expression.
-alias_of |value Counter| -> Counter:
+alias_of {value Counter  -> Counter:
     return value
-;
+}
 
 -- Returns a fresh, independently owned value.
-fresh_counter || -> Counter:
+fresh_counter {  -> Counter:
     return Counter(0)
-;
+}
 
 -- Mutates an existing mutable place passed by the caller.
-bump |value ~Counter|:
+bump {value ~Counter :
     ~value.step = value.step + 1 catch then 0
-;
+}

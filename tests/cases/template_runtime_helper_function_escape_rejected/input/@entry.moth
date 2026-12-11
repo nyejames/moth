@@ -1,5 +1,5 @@
-render |x String| -> String:
+render {x String  -> String:
     return [$in style: [x]]
-;
+}
 
 ~[:static body]

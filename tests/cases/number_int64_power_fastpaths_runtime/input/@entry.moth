@@ -1,13 +1,13 @@
-power_unity |base Dec0, exponent I32| -> Dec0:
+power_unity {base Dec0, exponent I32  -> Dec0:
     return base ^ exponent
-;
-power_tiny |base Dec1, exponent I32| -> Dec1:
+}
+power_tiny {base Dec1, exponent I32  -> Dec1:
     return base ^ exponent
-;
+}
 
-add_float |value F32, increment F32| -> F32:
+add_float {value F32, increment F32  -> F32:
     return value + increment
-;
+}
 
 positive_unity = power_unity(1, 2147483646)
 negative_unity = power_unity(-1, 2147483647)

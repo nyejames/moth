@@ -1,15 +1,15 @@
-multiply |left I32, right I32| -> I32:
+multiply {left I32, right I32  -> I32:
     return left * right
-;
-first |left I32, right I32| -> I32:
+}
+first {left I32, right I32  -> I32:
     return multiply(left, right)
-;
-second |left I32, right I32| -> I32:
+}
+second {left I32, right I32  -> I32:
     return first(left, right)
-;
-safe_product |left I32, right I32| -> I32, Error!:
+}
+safe_product {left I32, right I32  -> I32, Error!:
     return second(left, right)
-;
+}
 overflow_code ~U32 = 0
 overflow = safe_product(2147483647, 2) catch |overflow_error|:
     ~overflow_code = copy overflow_error.code

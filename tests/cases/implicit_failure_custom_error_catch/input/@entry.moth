@@ -1,11 +1,11 @@
 Failure = | message String |
 
-check |value Bool| -> Bool, Failure!:
+check {value Bool  -> Bool, Failure!:
     if value:
         return true
     ;
     return! Failure("not ready")
-;
+}
 
 saved_message ~= ""
 recovered = check(false) catch |err|:

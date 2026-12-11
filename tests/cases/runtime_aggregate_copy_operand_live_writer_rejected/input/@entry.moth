@@ -1,16 +1,16 @@
 Holder = |items [I32]|
 Pair = |snapshot [I32], token I32|
 
-stamp || -> I32:
+stamp {  -> I32:
     return 0
-;
+}
 
-probe || -> I32:
+probe {  -> I32:
     holder ~= Holder({1, 2})
     writer ~= holder.items
     pair = Pair(copy holder.items, stamp())
     ~writer.push(3)
     return pair.snapshot.length() + writer.length()
-;
+}
 
 ~[:[probe()]]

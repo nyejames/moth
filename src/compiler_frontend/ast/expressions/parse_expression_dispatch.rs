@@ -641,26 +641,6 @@ pub(super) fn dispatch_expression_token(
     )
 }
 
-fn binary_operator_for_tag(tag: TokenTag) -> Option<Operator> {
-    match tag {
-        TokenTag::ADD => Some(Operator::Add),
-        TokenTag::SUBTRACT => Some(Operator::Subtract),
-        TokenTag::MULTIPLY => Some(Operator::Multiply),
-        TokenTag::DIVIDE => Some(Operator::Divide),
-        TokenTag::INT_DIVIDE => Some(Operator::IntDivide),
-        TokenTag::EXPONENT => Some(Operator::Exponent),
-        TokenTag::MODULUS => Some(Operator::Modulus),
-        TokenTag::LESS_THAN => Some(Operator::LessThan),
-        TokenTag::LESS_THAN_OR_EQUAL => Some(Operator::LessThanOrEqual),
-        TokenTag::GREATER_THAN => Some(Operator::GreaterThan),
-        TokenTag::GREATER_THAN_OR_EQUAL => Some(Operator::GreaterThanOrEqual),
-        TokenTag::AND => Some(Operator::And),
-        TokenTag::OR => Some(Operator::Or),
-        TokenTag::EXCLUSIVE_RANGE => Some(Operator::Range),
-        _ => None,
-    }
-}
-
 #[inline(never)]
 fn dispatch_non_group_expression_token(
     token: TokenTag,
@@ -675,7 +655,41 @@ fn dispatch_non_group_expression_token(
     let const_values = &mut *state.const_values;
     // This state machine is intentionally flat: each token either appends one AST node, advances
     // past a nested parse, or signals the caller that the surrounding grammar owns the delimiter.
-    if let Some(operator) = binary_operator_for_tag(token) {
+    if token.is_binary_expression_operator() {
+        let operator = match token {
+            TokenTag::ADD => Operator::Add,
+            TokenTag::SUBTRACT => Operator::Subtract,
+            TokenTag::MULTIPLY => Operator::Multiply,
+            TokenTag::DIVIDE => Operator::Divide,
+            TokenTag::INT_DIVIDE => Operator::IntDivide,
+            TokenTag::EXPONENT => Operator::Exponent,
+            TokenTag::MODULUS => Operator::Modulus,
+            TokenTag::LESS_THAN => Operator::LessThan,
+            TokenTag::LESS_THAN_OR_EQUAL => Operator::LessThanOrEqual,
+            TokenTag::GREATER_THAN => Operator::GreaterThan,
+            TokenTag::GREATER_THAN_OR_EQUAL => Operator::GreaterThanOrEqual,
+            TokenTag::AND => Operator::And,
+            TokenTag::OR => Operator::Or,
+            TokenTag::EXCLUSIVE_RANGE => Operator::Range,
+            TokenTag::IS => {
+                return dispatch_is_token(
+                    token,
+                    token_stream,
+                    context,
+                    type_interner,
+                    state,
+                    string_table,
+                    path_fork,
+                );
+            }
+            _ => {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    format!("binary expression token {token:?} has no operation mapping"),
+                )
+                .into());
+            }
+        };
         return Ok(advance_with_operator(
             state.expression,
             token_stream,
@@ -1039,16 +1053,6 @@ fn dispatch_non_group_expression_token(
             );
             Ok(ExpressionTokenStep::Advance)
         }
-
-        TokenTag::IS => dispatch_is_token(
-            token,
-            token_stream,
-            context,
-            type_interner,
-            state,
-            string_table,
-            path_fork,
-        ),
 
         TokenTag::WILDCARD => {
             Err(unexpected_token_at_current(token_stream, token, string_table)?.into())

@@ -199,15 +199,15 @@ TemplateConfig = |
     depth I32,
 |
 
-build_nested |depth I32| -> String:
+build_nested {depth I32  -> String:
     if depth is 0:
         return [: <span class="leaf">leaf</span> ]
     ;
     inner = build_nested(depth - 1)
     return [: <div class="level-[depth]">[inner]</div> ]
-;
+}
 
-build_repeated_slots |count I32| -> String:
+build_repeated_slots {count I32  -> String:
     result ~= [: <div class="repeated">]
     
     loop 0 to count |i|:
@@ -216,9 +216,9 @@ build_repeated_slots |count I32| -> String:
     
     ~result = [: [result]</div> ]
     return result
-;
+}
 
-build_fresh_mix || -> String:
+build_fresh_mix {  -> String:
     result ~= [: <div class="fresh-mix">]
     
     loop 0 to 8 |i|:
@@ -235,9 +235,9 @@ build_fresh_mix || -> String:
     
     ~result = [: [result]</div> ]
     return result
-;
+}
 
-build_formatter_chain || -> String:
+build_formatter_chain {  -> String:
     return [: 
         [markdown_block]
         [css_block]
@@ -245,19 +245,19 @@ build_formatter_chain || -> String:
         [raw_block]
         [escape_block]
     ]
-;
+}
 
-build_multi_insert || -> String:
+build_multi_insert {  -> String:
     return [multi_slot, header_insert, nav_insert, main_insert, aside_insert, footer_insert:
         Default slot content here
     ]
-;
+}
 
-build_positional_test || -> String:
+build_positional_test {  -> String:
     return [pos_slot, "first", "second", "third":
         default content
     ]
-;
+}
 
 -- Template with many interpolated values
 interp_a #= "alpha"
@@ -304,7 +304,7 @@ shell_style #= [$in style:
 ]
 
 -- Stress test entry
-run_tests ||:
+run_tests { :
     io.line("Template stress test starting")
     
     -- Deep nesting
@@ -330,7 +330,7 @@ run_tests ||:
     -- Positional
     pos_result = build_positional_test()
     io.line([: [pos_result]])
-;
+}
 
 -- Final output
 ~[shell, shell_style:

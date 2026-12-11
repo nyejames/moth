@@ -1,12 +1,12 @@
-short_cycle #|index I32| -> I32:
+short_cycle #{index I32  -> I32:
     return index % 9
-;
+}
 
-long_cycle #|index I32| -> I32:
+long_cycle #{index I32  -> I32:
     return index % 59
-;
+}
 
-checksum #|| -> I32:
+checksum #{  -> I32:
     total ~= 0
     loop 3 to 20003 |index|:
         left = short_cycle(index)
@@ -14,7 +14,7 @@ checksum #|| -> I32:
         ~total = total + left + right
     ;
     return total
-;
+}
 
 result #I32 = checksum()
 io.line([:[result]])

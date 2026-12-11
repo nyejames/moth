@@ -1,4 +1,4 @@
 $export
-double |x I32| -> I32:
+double {x I32  -> I32:
     return x * 2 catch then 0
-;
+}

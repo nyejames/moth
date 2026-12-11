@@ -1,15 +1,15 @@
 Point = |x I32|
 
-hold #|value Point| -> Point:
+hold #{value Point  -> Point:
     return value
-;
+}
 
-alpha #|this Point| -> I32:
+alpha #{this Point  -> I32:
     return hold(this).beta()
-;
+}
 
-beta #|this Point| -> I32:
+beta #{this Point  -> I32:
     return hold(this).alpha()
-;
+}
 
 result #I32 = Point(1).alpha()

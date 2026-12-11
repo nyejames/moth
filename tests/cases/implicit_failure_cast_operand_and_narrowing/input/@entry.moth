@@ -1,10 +1,10 @@
-narrow |seen ~String, left U32, right U32| -> U8:
+narrow {seen ~String, left U32, right U32  -> U8:
     value U8 = cast left + right catch |err|:
         ~seen = [: [err.code] [err.message]]
         then 0
     ;
     return value
-;
+}
 
 overflow_info ~= ""
 overflowed = narrow(~overflow_info, 4000000000, 4000000000)

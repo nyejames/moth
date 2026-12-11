@@ -20,7 +20,7 @@ use crate::compiler_frontend::tests::type_id_fixture_support::lower_ast;
 
 #[test]
 fn jump_defines_explicit_reordered_destinations_as_value_backed_slots() {
-    let source = r#"probe || -> I32:
+    let source = r#"probe {  -> I32:
 source_a ~= 1
 source_b ~= 2
 root_a ~= 3
@@ -28,7 +28,7 @@ root_b ~= 4
 slot_source ~= 5
 slot_destination ~= 6
 return source_a
-;"#;
+}"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let (mut module, type_environment) =
@@ -335,7 +335,7 @@ fn jump_observes_old_scalar_before_receiving_its_result() {
     let fixture = |replacement| {
         format!(
             r#"
-probe |flag Bool| -> I32, Error!:
+probe {{flag Bool  -> I32, Error!:
     scores ~[String = I32] = {{"k" = 7}}
     score ~= scores.get("k")!
     ~scores.clear()
@@ -346,7 +346,7 @@ probe |flag Bool| -> I32, Error!:
         then 0
     ;
     return 0
-;
+}}
 ~[:[probe(true)!],[probe(false)!]]
 "#
         )
@@ -369,7 +369,7 @@ fn rpo_and_fifo_agree_on_rebased_carriers_and_verdicts() {
         let result = if rejected { "score" } else { "0" };
         let source = format!(
             r#"
-probe |flag Bool, nested Bool, saved I32, previous I32| -> I32, Error!:
+probe {{flag Bool, nested Bool, saved I32, previous I32  -> I32, Error!:
     scores ~[String = I32] = {{"k" = 7}}
     score = scores.get("k") catch:
         return saved
@@ -383,7 +383,7 @@ probe |flag Bool, nested Bool, saved I32, previous I32| -> I32, Error!:
     ;
     ~scores.clear()
     return {result}
-;
+}}
 "#
         );
         let (ast, mut paths, mut strings) = parse_single_file_ast(&source);

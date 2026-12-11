@@ -3,9 +3,9 @@ Maybe type A ::
     Missing,
 ;
 
-label type A |this Maybe of A| -> String:
+label type A {this Maybe of A  -> String:
     return "maybe"
-;
+}
 
 value = Maybe::Some(10)
 

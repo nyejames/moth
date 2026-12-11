@@ -1,6 +1,6 @@
-last_number || -> I32:
+last_number {  -> I32:
     return 3
-;
+}
 
 ~[:
     template_loop_range_runtime

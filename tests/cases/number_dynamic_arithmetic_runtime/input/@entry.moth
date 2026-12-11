@@ -1,64 +1,64 @@
-add_zero |left Dec0, right Dec0| -> Dec0:
+add_zero {left Dec0, right Dec0  -> Dec0:
     return left + right
-;
-subtract_zero |left Dec0, right Dec0| -> Dec0:
+}
+subtract_zero {left Dec0, right Dec0  -> Dec0:
     return left - right
-;
-multiply_zero |left Dec0, right Dec0| -> Dec0:
+}
+multiply_zero {left Dec0, right Dec0  -> Dec0:
     return left * right
-;
-floor_zero |left Dec0, right Dec0| -> Dec0:
+}
+floor_zero {left Dec0, right Dec0  -> Dec0:
     return left // right
-;
-remainder_zero |left Dec0, right Dec0| -> Dec0:
+}
+remainder_zero {left Dec0, right Dec0  -> Dec0:
     return left % right
-;
-negate_zero |value Dec0| -> Dec0:
+}
+negate_zero {value Dec0  -> Dec0:
     return -value
-;
+}
 
-multiply_tenths |left Dec1, right Dec1| -> Dec1:
+multiply_tenths {left Dec1, right Dec1  -> Dec1:
     return left * right
-;
-divide_hundredths |left Dec2, right Dec2| -> Dec2:
+}
+divide_hundredths {left Dec2, right Dec2  -> Dec2:
     return left / right
-;
-remainder_hundredths |left Dec2, right Dec2| -> Dec2:
+}
+remainder_hundredths {left Dec2, right Dec2  -> Dec2:
     return left % right
-;
+}
 
-double_tiny |value Dec256| -> Dec256:
+double_tiny {value Dec256  -> Dec256:
     return value + value
-;
+}
 
-increment_large |value Dec0| -> Dec0:
+increment_large {value Dec0  -> Dec0:
     return value + 1
-;
-multiply_then_add |value Dec1, factor Dec1, addend Dec1| -> Dec1:
+}
+multiply_then_add {value Dec1, factor Dec1, addend Dec1  -> Dec1:
     return value * factor + addend
-;
-power_tenths |value Dec1, exponent I32| -> Dec1:
+}
+power_tenths {value Dec1, exponent I32  -> Dec1:
     return value ^ exponent
-;
-power_chain |value Dec1| -> Dec1:
+}
+power_chain {value Dec1  -> Dec1:
     return (value * value) * value
-;
+}
 
-add_float |value F64, increment F64| -> F64:
+add_float {value F64, increment F64  -> F64:
     return value + increment
-;
+}
 
-negate_float |value F64| -> F64:
+negate_float {value F64  -> F64:
     return -value
-;
+}
 
-add_then_divide |left Dec2, right Dec2, divisor Dec2| -> Dec2, Error!:
+add_then_divide {left Dec2, right Dec2, divisor Dec2  -> Dec2, Error!:
     return (left + right) / divisor
-;
+}
 
-number_to_int |value Dec0| -> I32, Error!:
+number_to_int {value Dec0  -> I32, Error!:
     return cast value
-;
+}
 
 zero_sum = add_zero(100, 25)
 zero_difference = subtract_zero(100, 25)

@@ -1,8 +1,8 @@
-parse_number |text String| -> I32, Error!:
+parse_number {text String  -> I32, Error!:
     return! Error(text)
-;
+}
 
-recover |use_zero Bool| -> I32:
+recover {use_zero Bool  -> I32:
     value = parse_number("bad") catch |err|:
         io.line([: [err.message]])
         if use_zero:
@@ -12,7 +12,7 @@ recover |use_zero Bool| -> I32:
         ;
     ;
     return value
-;
+}
 
 value = recover(true)
 io.line("value catch nested then if")

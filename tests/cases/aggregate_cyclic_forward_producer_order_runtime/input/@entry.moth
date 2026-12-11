@@ -1,10 +1,10 @@
 -- Every independent natural producer fact must settle before the cycle default.
 
-read_u64 |value U64| -> U64:
+read_u64 {value U64  -> U64:
     return value
-;
+}
 
-render_late || -> String, Error!:
+render_late {  -> String, Error!:
     left = 4_294_967_296
     right = 1
     values ~= {1}
@@ -16,9 +16,9 @@ render_late || -> String, Error!:
     second = values.get(1)!
     third = values.get(2)!
     return [:first=[first] second=[second] third=[third] left=[left_text] right=[right_text]]
-;
+}
 
-render_early || -> String, Error!:
+render_early {  -> String, Error!:
     left = 4_294_967_296
     right = 1
     values ~= {1}
@@ -30,7 +30,7 @@ render_early || -> String, Error!:
     second = values.get(1)!
     third = values.get(2)!
     return [:first=[first] second=[second] third=[third] left=[left_text] right=[right_text]]
-;
+}
 
 late_text = render_late() catch then "failed"
 early_text = render_early() catch then "failed"

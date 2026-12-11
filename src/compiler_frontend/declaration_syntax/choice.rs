@@ -491,6 +491,7 @@ fn finish_choice_declaration(
         opening_span,
         closer_index,
         closer_span,
+        None,
     ) {
         return Err(HeaderParseFailure::Diagnostic(diagnostic));
     }

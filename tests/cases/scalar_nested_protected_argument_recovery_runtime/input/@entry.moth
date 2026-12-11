@@ -21,44 +21,44 @@ Counter = |
 -- The outer source call is itself fallible and touches its counter only when it
 -- actually runs, so a premature nested producer diagnostic or an eager outer
 -- call changes the observed counts.
-count_call |value I32, seen ~Counter| -> I32, Error!:
+count_call {value I32, seen ~Counter  -> I32, Error!:
     ~seen.calls = seen.calls + 1
     return value + 100
-;
+}
 
 -- The receiver call increments the receiver's own counter, so the same nested
 -- failure must leave counter.calls at zero.
-bump |this ~Counter, value I32| -> I32, Error!:
+bump {this ~Counter, value I32  -> I32, Error!:
     ~this.calls = this.calls + 1
     return value + 10
-;
+}
 
-fail_argument |value I32| -> I32, Error!:
+fail_argument {value I32  -> I32, Error!:
     return! Error("argument failed")
-;
+}
 
-succeed_argument |value I32| -> I32, Error!:
+succeed_argument {value I32  -> I32, Error!:
     return value
-;
+}
 
 CustomFailure = |
     marker I32,
 |
 
-fail_custom || -> I32, CustomFailure!:
+fail_custom {  -> I32, CustomFailure!:
     return! CustomFailure(7)
-;
+}
 
 -- Infallible and free of checked arithmetic, so the retained outer call
 -- contributes no implicit failure of its own: the handler contract comes only
 -- from the Ready argument's custom producer.
-outer_infallible |value I32, amount I32| -> I32:
+outer_infallible {value I32, amount I32  -> I32:
     return value
-;
+}
 
-recover_custom |err CustomFailure| -> I32:
+recover_custom {err CustomFailure  -> I32:
     return err.marker
-;
+}
 
 pending = 1
 

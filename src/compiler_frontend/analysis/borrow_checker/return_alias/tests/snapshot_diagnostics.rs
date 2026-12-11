@@ -14,28 +14,28 @@ use crate::compiler_frontend::public_call_summary::typed::{
 fn snapshot_invoke_preserves_first_borrow_diagnostic() {
     const MODULE: &str = r#"Tag = |tag I32|
 Pair = |left I32, right I32|
-separate |a Tag, b Tag|:
+separate {a Tag, b Tag :
     return
-;
-together |a Tag, b Tag|:
+}
+together {a Tag, b Tag :
     return
-;
-choose |a Tag, b Tag, flag Bool| -> I32, Error!:
+}
+choose {a Tag, b Tag, flag Bool  -> I32, Error!:
     if flag:
         separate(a, b)
         return 7
     ;
     together(a, b)
     return! Error("same tag")
-;
-update |first ~I32, second ~I32|:
+}
+update {first ~I32, second ~I32 :
     ~first = 3
     ~second = 4
-;
-update_and_read |target ~I32, observed I32|:
+}
+update_and_read {target ~I32, observed I32 :
     ~target = copy observed
-;
-probe |first Bool, flag Bool| -> I32:
+}
+probe {first Bool, flag Bool  -> I32:
     one = Tag(1)
     two = Tag(2)
     pair ~= Pair(1, 2)
@@ -49,7 +49,7 @@ probe |first Bool, flag Bool| -> I32:
         return pair.left
     ;
     return result
-;
+}
 "#;
     const FIRST: &str = "update(~pair.left, ~pair.left)";
     const SECOND: &str = "update_and_read(~pair.left, pair.left)";

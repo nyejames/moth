@@ -1,8 +1,8 @@
-get_capacity || -> I32:
+get_capacity {  -> I32:
     return 4
-;
+}
 
-render || -> String:
+render {  -> String:
     items [get_capacity() I32] = {}
     return ""
-;
+}

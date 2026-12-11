@@ -1,6 +1,6 @@
 -- The source read inside the loop still sees the live child alias created before it.
 
-probe || -> I32:
+probe {  -> I32:
     slot ~= {1}
     parent ~= slot
     child ~= parent
@@ -12,7 +12,7 @@ probe || -> I32:
         ~flag = false
     ;
     return n
-;
+}
 
 result = probe()
 io.line([: [result]])

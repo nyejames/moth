@@ -3,20 +3,20 @@ Captured = |before Bool, snapshot [I32], after Bool|
 Choice :: Captured |before Bool, snapshot [I32], after Bool|, Empty;
 Retained = |items [I32], token I32, peer [I32]|
 
-replace |holder ~Holder| -> Bool:
+replace {holder ~Holder  -> Bool:
     ~holder = Holder(3, {4, 5, 6})
     return true
-;
+}
 
-later_key |holder ~Holder| -> I32:
+later_key {holder ~Holder  -> I32:
     changed = replace(~holder)
     if changed:
         return 2
     ;
     return -1
-;
+}
 
-probe || -> String, Error!:
+probe {  -> String, Error!:
     r ~= Holder(2, {1, 2})
     record = Captured(r.count is 2, copy r.items, replace(~r))
     c ~= Holder(2, {1, 2})
@@ -41,7 +41,7 @@ probe || -> String, Error!:
         Captured(before, snapshot, after) => then [:record=[record.before]/[record.snapshot.length()]/[record.after] choice=[before]/[snapshot.length()]/[after] list=[first]/[second] map=[keyed.contains(true)]/[old_value]/[new_value] retained=[retained.items.length()]/[retained.peer.length()]]
         Empty => then "empty"
     ;
-;
+}
 
 result = probe() catch:
     then "unexpected failure"

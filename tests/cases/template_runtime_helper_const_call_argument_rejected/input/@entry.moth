@@ -1,9 +1,9 @@
-truth #|value String| -> Bool:
+truth #{value String  -> Bool:
     return true
-;
+}
 
-render |x String| -> Bool:
+render {x String  -> Bool:
     return false and truth([$in style: [x]])
-;
+}
 
 ~[:static body]

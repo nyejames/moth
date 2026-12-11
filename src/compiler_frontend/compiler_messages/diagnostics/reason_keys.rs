@@ -540,12 +540,12 @@ define_stable_reason_keys! {
     &InvalidSignatureMemberReason::ChoicePayloadDefaultValue => "invalid_signature_member.choice_payload_default_value",
     &InvalidSignatureMemberReason::CompileTimeParameterDeferred => "invalid_signature_member.compile_time_parameter_deferred",
     &InvalidSignatureMemberReason::ThisNotAllowed => "invalid_signature_member.this_not_allowed",
-    &InvalidSignatureMemberReason::TrailingComma => "invalid_signature_member.trailing_comma",
     &InvalidSignatureMemberReason::TraitReceiverMustBeThis => "invalid_signature_member.trait_receiver_must_be_this",
     &InvalidSignatureMemberReason::TraitMutableThisOnlyFirstParameter => "invalid_signature_member.trait_mutable_this_only_first_parameter",
     &InvalidSignatureMemberReason::TraitBareThisOnlyReceiver => "invalid_signature_member.trait_bare_this_only_receiver",
     &InvalidSignatureMemberReason::TraitRequirementDefaultValue => "invalid_signature_member.trait_requirement_default_value",
     &InvalidSignatureMemberReason::MissingDefaultValue => "invalid_signature_member.missing_default_value",
+    &InvalidSignatureMemberReason::ExpectedParameter => "invalid_signature_member.expected_parameter",
     },
 
     InvalidFunctionSignatureReason => {
@@ -556,9 +556,6 @@ define_stable_reason_keys! {
         &InvalidFunctionSignatureCode::UnexpectedEndAfterParameters => "invalid_function_signature.unexpected_end_after_parameters",
         &InvalidFunctionSignatureCode::MissingReturnType => "invalid_function_signature.missing_return_type",
         &InvalidFunctionSignatureCode::MissingTraitRequirementReturnType => "invalid_function_signature.missing_trait_requirement_return_type",
-        &InvalidFunctionSignatureCode::TrailingCommaInReturns => "invalid_function_signature.trailing_comma_in_returns",
-        &InvalidFunctionSignatureCode::UnexpectedEndAfterComma => "invalid_function_signature.unexpected_end_after_comma",
-        &InvalidFunctionSignatureCode::UnexpectedEndInReturns => "invalid_function_signature.unexpected_end_in_returns",
         &InvalidFunctionSignatureCode::MissingColonAfterReturns => "invalid_function_signature.missing_colon_after_returns",
         &InvalidFunctionSignatureCode::UnexpectedArrowInReturns => "invalid_function_signature.unexpected_arrow_in_returns",
         &InvalidFunctionSignatureCode::MissingCommaOrColon => "invalid_function_signature.missing_comma_or_colon",

@@ -1,6 +1,6 @@
-identity |value I32| -> I32:
+identity {value I32  -> I32:
     return value
-;
+}
 
 list = [:<ul>[$before [:<li>], $after [:</li>]:[$slot]]</ul>]
 

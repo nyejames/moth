@@ -3,12 +3,12 @@
 
 Packet type T = |value T|
 
-read_f32 |value F32| -> String:
+read_f32 {value F32  -> String:
     return cast value
-;
-read_f64 |value F64| -> String:
+}
+read_f64 {value F64  -> String:
     return cast value
-;
+}
 
 narrow = Packet(1.00000001)
 wide = Packet(1.00000001)

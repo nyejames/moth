@@ -789,14 +789,14 @@ fn fresh_call_stores_at_a_collapsed_entry_selector_are_not_singular() {
 
     let source = "\
 Holder = |items [I32]|\n\
-fill |rows ~[Holder]|:\n\
+fill {rows ~[Holder] :\n\
     ~rows.push(Holder({1}))\n\
     ~rows.push(Holder({2}))\n\
-;\n\
-probe |rows ~[Holder]| -> I32:\n\
+}\n\
+probe {rows ~[Holder]  -> I32:\n\
     fill(~rows)\n\
     return rows.length()\n\
-;";
+}";
     let fixture = PreparedHirFixture::new(source);
     let module = &fixture.hir;
     let types = &module.type_environment;

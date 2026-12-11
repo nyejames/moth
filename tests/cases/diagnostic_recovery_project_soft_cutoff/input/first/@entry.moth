@@ -1,11 +1,11 @@
-first || -> I32:
+first {  -> I32:
     return missing_one
-;
+}
 
-second || -> I32:
+second {  -> I32:
     return missing_two
-;
+}
 
-third || -> I32:
+third {  -> I32:
     return missing_three
-;
+}

@@ -1,6 +1,6 @@
 $export
 Record = |value I32|
 
-invalid_receiver type T |this Record, item T| -> T:
+invalid_receiver type T {this Record, item T  -> T:
     return item
-;
+}

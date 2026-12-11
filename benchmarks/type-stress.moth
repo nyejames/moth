@@ -207,37 +207,37 @@ Pattern ::
 ;
 
 -- Receiver methods - immutable
-get_area |this Rectangle| -> F64:
+get_area {this Rectangle  -> F64:
     return this.width * this.height
-;
+}
 
-get_perimeter |this Rectangle| -> F64:
+get_perimeter {this Rectangle  -> F64:
     return 2.0 * (this.width + this.height)
-;
+}
 
-is_square |this Rectangle| -> Bool:
+is_square {this Rectangle  -> Bool:
     return this.width is this.height
-;
+}
 
-get_center |this Coordinates| -> Coordinates:
+get_center {this Coordinates  -> Coordinates:
     return Coordinates(this.latitude, this.longitude, 0.0)
-;
+}
 
-distance_to |this Coordinates, other Coordinates| -> F64:
+distance_to {this Coordinates, other Coordinates  -> F64:
     lat_diff = other.latitude - this.latitude
     lon_diff = other.longitude - this.longitude
     return (lat_diff * lat_diff) + (lon_diff * lon_diff)
-;
+}
 
-get_full_name |this Person| -> String:
+get_full_name {this Person  -> String:
     return [: [this.name] ([this.email])]
-;
+}
 
-is_adult |this Person| -> Bool:
+is_adult {this Person  -> Bool:
     return this.age >= 18
-;
+}
 
-get_age_bucket |this Person| -> String:
+get_age_bucket {this Person  -> String:
     if this.age < 13:
         return "child"
     ;
@@ -248,34 +248,34 @@ get_age_bucket |this Person| -> String:
         return "adult"
     ;
     return "senior"
-;
+}
 
 -- Receiver methods - mutable
-bump |this ~Counter|:
+bump {this ~Counter :
     ~this.value = this.value + 1
-;
+}
 
-add |this ~Counter, amount I32|:
+add {this ~Counter, amount I32 :
     ~this.value = this.value + amount
-;
+}
 
-reset |this ~Counter|:
+reset {this ~Counter :
     ~this.value = 0
-;
+}
 
-scale |this ~Rectangle, factor F64|:
+scale {this ~Rectangle, factor F64 :
     ~this.width = this.width * factor
     ~this.height = this.height * factor
-;
+}
 
-translate |this ~Coordinates, lat_offset F64, lon_offset F64|:
+translate {this ~Coordinates, lat_offset F64, lon_offset F64 :
     ~this.latitude = this.latitude + lat_offset
     ~this.longitude = this.longitude + lon_offset
-;
+}
 
-update_email |this ~Person, new_email String|:
+update_email {this ~Person, new_email String :
     ~this.email = new_email
-;
+}
 
 -- Method call chains
 Container = |
@@ -283,31 +283,31 @@ Container = |
     count I32,
 |
 
-add_item |this ~Container, item I32|:
+add_item {this ~Container, item I32 :
     ~this.count = this.count + 1
-;
+}
 
-get_sum |this Container| -> I32:
+get_sum {this Container  -> I32:
     total ~= 0
     loop this.items |item|:
         ~total = total + item
     ;
     return total
-;
+}
 
-get_average |this Container| -> F64:
+get_average {this Container  -> F64:
     if this.count is 0:
         return 0.0
     ;
     sum = this.get_sum()
     return sum / this.count
-;
+}
 
 NestedContainer = |
     containers [Container],
 |
 
-add_to_first |this ~NestedContainer, value I32|:
+add_to_first {this ~NestedContainer, value I32 :
     found = this.containers.get(0) catch:
         then Container({0}, 0)
     ;
@@ -315,7 +315,7 @@ add_to_first |this ~NestedContainer, value I32|:
     ~first.add_item(value)
     ~this.containers.set(0, first) catch:
     ;
-;
+}
 
 -- Struct constructor patterns
 Rectangle = |
@@ -327,15 +327,15 @@ Counter = |
     value I32,
 |
 
-make_square |size F64| -> Rectangle:
+make_square {size F64  -> Rectangle:
     return Rectangle(size, size)
-;
+}
 
-make_named_person |name String| -> Person:
+make_named_person {name String  -> Person:
     return Person(name = name, age = 0, email = "", active = false)
-;
+}
 
-make_default_config || -> Configuration:
+make_default_config {  -> Configuration:
     return Configuration(
         debug_mode = false,
         max_retries = 3,
@@ -346,9 +346,9 @@ make_default_config || -> Configuration:
         cache_ttl_seconds = 300,
         log_level = "info",
     )
-;
+}
 
-make_empty_metric || -> MetricSnapshot:
+make_empty_metric {  -> MetricSnapshot:
     return MetricSnapshot(
         timestamp = 0,
         cpu_percent = 0.0,
@@ -361,32 +361,32 @@ make_empty_metric || -> MetricSnapshot:
         thread_count = 0,
         uptime_seconds = 0,
     )
-;
+}
 
 -- Cross-type operations
 NodeLookup = |
     nodes [Node],
 |
 
-find_node |this NodeLookup, id I32| -> Node?:
+find_node {this NodeLookup, id I32  -> Node?:
     loop this.nodes |node|:
         if node.id is id:
             return node
         ;
     ;
     return none
-;
+}
 
-add_node |this ~NodeLookup, node Node|:
+add_node {this ~NodeLookup, node Node :
     -- Mutating collection fields through receiver access is outside this benchmark's supported surface.
     id = node.id
-;
+}
 
 EdgeLookup = |
     edges [Edge],
 |
 
-find_edges_from |this EdgeLookup, from_id I32| -> [Edge]:
+find_edges_from {this EdgeLookup, from_id I32  -> [Edge]:
     result ~[Edge] = {}
     loop this.edges |edge|:
         if edge.from_id is from_id:
@@ -394,37 +394,37 @@ find_edges_from |this EdgeLookup, from_id I32| -> [Edge]:
         ;
     ;
     return result
-;
+}
 
 -- Runtime type operations
-process_person |person Person| -> String:
+process_person {person Person  -> String:
     name = person.get_full_name()
     bucket = person.get_age_bucket()
     adult = person.is_adult()
     return [: [name] - [bucket] - adult: [adult]]
-;
+}
 
-process_rectangle |rect Rectangle| -> String:
+process_rectangle {rect Rectangle  -> String:
     area = rect.get_area()
     perim = rect.get_perimeter()
     square = rect.is_square()
     return [: area: [area], perimeter: [perim], square: [square]]
-;
+}
 
-process_session |session Session| -> String:
+process_session {session Session  -> String:
     return [: Session [session.id] for user [session.user_id]]
-;
+}
 
-process_document |doc Document| -> String:
+process_document {doc Document  -> String:
     return [: Document "[doc.title]" by [doc.author]]
-;
+}
 
-process_metric |metric MetricSnapshot| -> String:
+process_metric {metric MetricSnapshot  -> String:
     return [: CPU: [metric.cpu_percent]%, Mem: [metric.memory_mb]MB]
-;
+}
 
 -- Stress test entry
-run_type_stress ||:
+run_type_stress { :
     io.line("Type system stress test starting")
     
     -- Create instances
@@ -478,7 +478,7 @@ run_type_stress ||:
     event_key = Event::KeyPress("Enter", "ctrl")
     
     io.line("Type system stress test complete")
-;
+}
 
 -- Run the stress test
 run_type_stress()

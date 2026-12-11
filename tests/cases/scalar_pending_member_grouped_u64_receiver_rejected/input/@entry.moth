@@ -6,9 +6,9 @@
 -- The whole `4_294_967_296` does not fit I32, so a skipped nested witness that
 -- let `count` default would report 'I32' instead.
 
-receive_u64 |value U64| -> String:
+receive_u64 {value U64  -> String:
     return cast value
-;
+}
 
 count = 4_294_967_296
 y = (count + 1).unsupported(receive_u64(count))

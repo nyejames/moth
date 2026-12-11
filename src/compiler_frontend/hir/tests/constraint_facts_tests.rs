@@ -91,7 +91,7 @@ fn single_function_hir(terminator: HirTerminator) -> HirModule {
 #[test]
 fn literal_division_is_total_before_lane_installation() {
     let analysis = analyze_named(
-        "halve |value I32| -> I32:\n    return value // 2\n;\n",
+        "halve {value I32  -> I32:\n    return value // 2\n}\n",
         "halve",
     );
     assert!(!analysis.bits.may_trap);
@@ -103,7 +103,7 @@ fn literal_division_is_total_before_lane_installation() {
 #[test]
 fn an_unproved_divisor_keeps_a_statement_trap() {
     let analysis = analyze_named(
-        "halve |value I32, divisor I32| -> I32:\n    return value // divisor\n;\n",
+        "halve {value I32, divisor I32  -> I32:\n    return value // divisor\n}\n",
         "halve",
     );
     assert!(analysis.bits.may_trap);
@@ -113,7 +113,7 @@ fn an_unproved_divisor_keeps_a_statement_trap() {
 #[test]
 fn a_reachable_assertion_is_a_trap() {
     let analysis = analyze_named(
-        "check || -> I32:\n    assert(false, \"no\")\n    return 1\n;\n",
+        "check {  -> I32:\n    assert(false, \"no\")\n    return 1\n}\n",
         "check",
     );
     assert!(analysis.bits.may_trap);
@@ -175,11 +175,11 @@ fn a_trapping_range_guard_statement_is_a_trap() {
 fn an_infallible_fast_store_conversion_is_fast_evidence() {
     let (hir, path_fork, string_table) = lower_source(
         "$fast_math\n\
-         narrow |value I32| -> I8:\n\
+         narrow {value I32  -> I8:\n\
              total ~I8 = 0\n\
              ~total += value\n\
              return total\n\
-         ;\n",
+         }\n",
     );
     let function = function_id_by_name(&hir, &path_fork, &string_table, "narrow");
     let facts = &hir.function_failure_facts[&function];
@@ -205,7 +205,7 @@ fn an_infallible_fast_store_conversion_is_fast_evidence() {
 #[test]
 fn an_unproved_signed_division_records_both_remaining_causes() {
     let analysis = analyze_named(
-        "halve |value I32, divisor I32| -> I32:\n    return value // divisor\n;\n",
+        "halve {value I32, divisor I32  -> I32:\n    return value // divisor\n}\n",
         "halve",
     );
     let witness = analysis
@@ -218,7 +218,7 @@ fn an_unproved_signed_division_records_both_remaining_causes() {
 #[test]
 fn a_binary_float_product_records_the_non_finite_cause() {
     let analysis = analyze_named(
-        "scale |left F64, right F64| -> F64:\n    return left * right\n;\n",
+        "scale {left F64, right F64  -> F64:\n    return left * right\n}\n",
         "scale",
     );
     let witness = analysis

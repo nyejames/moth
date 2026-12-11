@@ -1,16 +1,16 @@
-square #|value I32| -> I32:
+square #{value I32  -> I32:
     return value * value
-;
+}
 
-is_positive #|value I32| -> Bool:
+is_positive #{value I32  -> Bool:
     return value > 0
-;
+}
 
 runtime_binding = square(8)
 
-read || -> I32:
+read {  -> I32:
     return square(6)
-;
+}
 
 result ~= 0
 if is_positive(square(3)):

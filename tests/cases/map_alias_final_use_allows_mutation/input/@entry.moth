@@ -1,8 +1,8 @@
 -- A map `get` alias reaches final use before `set` mutates the same map.
 
-observe |value String, before I32| -> String:
+observe {value String, before I32  -> String:
     return [:map_alias_final_use_allows_mutation observed=[value] length_before=[before]]
-;
+}
 
 scores ~[String = String] = {"Priya" = "ten"}
 score = scores.get("Priya") catch:

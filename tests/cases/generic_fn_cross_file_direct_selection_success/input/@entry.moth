@@ -2,9 +2,9 @@
 
 value = identity(42)
 
-read_u64 |value U64| -> String:
+read_u64 {value U64  -> String:
     return cast value
-;
+}
 
 first_origin = identity(18_446_744_073_709_551_615)
 second_origin = identity(18_446_744_073_709_551_614)

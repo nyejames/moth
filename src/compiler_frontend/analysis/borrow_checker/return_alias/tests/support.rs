@@ -37,7 +37,7 @@ fn ordered_scalar_requires_a_closed_overlapping_stream() {
     let source = |body: &str| {
         format!(
             "Leaf = |n I32|\nPair = |left Leaf, right Leaf|\n\
-         relay |pair ~Pair| -> I32:\n{body};\n"
+         relay {{pair ~Pair  -> I32:\n{body}}}\n"
         )
     };
     for (body, ordered) in [
@@ -88,13 +88,13 @@ fn first_ordered_row_preserves_certified_snapshot_stores_and_independent_result(
         r#"Leaf = |n I32|
 Pair = |left Leaf, right Leaf, flag I32|
 Marker = |tag I32|
-writer |pair ~Pair, marker ~Marker| -> I32:
+writer {pair ~Pair, marker ~Marker  -> I32:
     ~pair.left.n = 17
     ~pair.right.n = 23
     ~pair.flag = 29
     ~marker.tag = 31
     return 1
-;
+}
 "#,
     );
     let (checker, indices) = fixture.indexed();
@@ -430,15 +430,15 @@ fn ordered_scalar_waits_for_resolved_void_helper_proof() {
     let mut fixture = ResultFixture::new(
         r#"Tag = |n I32|
 Holder = |n I32|
-gate |priya Tag, rob Tag|:
+gate {priya Tag, rob Tag :
     return
-;
-relay |priya Tag, rob Tag, left ~Holder, right ~Holder| -> I32:
+}
+relay {priya Tag, rob Tag, left ~Holder, right ~Holder  -> I32:
     gate(priya, rob)
     ~left.n = 1
     ~right.n = 2
     return 3
-;
+}
 "#,
     );
     let (gate, row) = {
@@ -490,49 +490,49 @@ fn ordered_scalar_forwarding_refuses_a_different_body_or_operand() {
         r#"Holder = |n I32|
 Pair = |left Holder, right Holder|
 Marker = |tag I32|
-writer |priya ~Holder, rob ~Holder|:
+writer {priya ~Holder, rob ~Holder :
     ~priya.n = 17
     ~rob.n = 23
-;
-mixed_writer |priya ~Holder, rob ~Holder, marker ~Marker|:
+}
+mixed_writer {priya ~Holder, rob ~Holder, marker ~Marker :
     ~priya.n = 17
     ~rob.n = 23
     ~marker.tag = 29
-;
-read_writer |priya ~Holder, rob ~Holder|:
+}
+read_writer {priya ~Holder, rob ~Holder :
     ~priya.n = 17
     ~rob.n = priya.n
-;
-plain |priya ~Holder, rob ~Holder|:
+}
+plain {priya ~Holder, rob ~Holder :
     read_writer(~priya, ~rob)
-;
-direct |priya ~Holder, rob ~Holder|:
+}
+direct {priya ~Holder, rob ~Holder :
     writer(~rob, ~priya)
-;
-projected |pair ~Pair|:
+}
+projected {pair ~Pair :
     writer(~pair.left, ~pair.right)
-;
-duplicate |priya ~Holder|:
+}
+duplicate {priya ~Holder :
     writer(~priya, ~priya)
-;
-extra |priya ~Holder, rob ~Holder|:
+}
+extra {priya ~Holder, rob ~Holder :
     writer(~priya, ~rob)
     ~rob.n = 29
-;
-conditional |priya ~Holder, rob ~Holder, run Bool|:
+}
+conditional {priya ~Holder, rob ~Holder, run Bool :
     if run:
         writer(~priya, ~rob)
     ;
-;
-mixed |priya ~Holder, rob ~Holder, marker ~Marker|:
+}
+mixed {priya ~Holder, rob ~Holder, marker ~Marker :
     mixed_writer(~priya, ~rob, ~marker)
-;
-recursive |priya ~Holder, rob ~Holder|:
+}
+recursive {priya ~Holder, rob ~Holder :
     cycle(~priya, ~rob)
-;
-cycle |priya ~Holder, rob ~Holder|:
+}
+cycle {priya ~Holder, rob ~Holder :
     recursive(~priya, ~rob)
-;
+}
 "#,
     );
     let (checker, indices) = fixture.indexed();
@@ -586,16 +586,16 @@ fn ordered_scalar_forwarding_requires_equal_formal_access() {
         r#"Leaf = |n I32|
 Pair = |left Leaf, right Leaf|
 Tag = |n I32|
-writer |pair ~Pair, tag Tag|:
+writer {pair ~Pair, tag Tag :
     ~pair.right.n = 17
     ~pair.left.n = 23
-;
-matching |pair ~Pair, tag Tag|:
+}
+matching {pair ~Pair, tag Tag :
     writer(~pair, tag)
-;
-narrowing |pair ~Pair, tag ~Tag|:
+}
+narrowing {pair ~Pair, tag ~Tag :
     writer(~pair, tag)
-;
+}
 "#,
     );
     let (checker, indices) = fixture.indexed();
@@ -621,13 +621,13 @@ fn ordered_scalar_forwarding_refuses_a_bound_foreign_provider() {
     let mut fixture = ResultFixture::new(
         r#"Leaf = |n I32|
 Pair = |left Leaf, right Leaf|
-writer |pair ~Pair|:
+writer {pair ~Pair :
     ~pair.right.n = 17
     ~pair.left.n = 23
-;
-forward |pair ~Pair|:
+}
+forward {pair ~Pair :
     writer(~pair)
-;
+}
 "#,
     );
     let (writer, descriptor, row) = {
@@ -669,13 +669,13 @@ fn ordered_scalar_forwarding_refuses_even_an_unused_result_support() {
         let mut fixture = ResultFixture::new(&format!(
             r#"Leaf = |n I32|
 Pair = |left Leaf, right Leaf|
-writer |pair ~Pair|{result}:
+writer {{pair ~Pair {result}:
     ~pair.right.n = 17
     ~pair.left.n = 23
-{returning};
-forward |pair ~Pair|:
+{returning}}}
+forward {{pair ~Pair :
     writer(~pair)
-;
+}}
 "#,
         ));
         let entry = named_function(&fixture.checker(), "forward").entry;
@@ -720,13 +720,13 @@ fn ordered_scalar_forwarding_refuses_a_staged_dispatch() {
     let mut fixture = ResultFixture::new(
         r#"Leaf = |n I32|
 Pair = |left Leaf, right Leaf|
-writer |left ~Pair, right ~Pair|:
+writer {left ~Pair, right ~Pair :
     ~left.right.n = 17
     ~left.left.n = 23
-;
-forward |left ~Pair, right ~Pair|:
+}
+forward {left ~Pair, right ~Pair :
     writer(right = ~right, left = ~left)
-;
+}
 "#,
     );
     let entry = named_function(&fixture.checker(), "forward").entry;
@@ -771,13 +771,13 @@ fn ordered_scalar_forwarding_requires_known_stable_custody() {
 
     let mut fixture = ResultFixture::new(
         r#"Holder = |n I32|
-writer |priya ~Holder, rob ~Holder|:
+writer {priya ~Holder, rob ~Holder :
     ~priya.n = 17
     ~rob.n = 23
-;
-forward |priya ~Holder, rob ~Holder|:
+}
+forward {priya ~Holder, rob ~Holder :
     writer(~priya, ~rob)
-;
+}
 priya ~= Holder(1)
 rob ~= Holder(2)
 forward(~priya, ~rob)
@@ -858,15 +858,15 @@ fn ordered_scalar_forwarding_transfers_every_pure_stream() {
     let fixture = ResultFixture::new(
         r#"Holder = |n I32|
 Marker = |tag I32|
-writer |priya ~Holder, rob ~Holder, emmy ~Marker, huw ~Marker|:
+writer {priya ~Holder, rob ~Holder, emmy ~Marker, huw ~Marker :
     ~priya.n = 17
     ~huw.tag = 29
     ~rob.n = 23
     ~emmy.tag = 31
-;
-forward |priya ~Holder, rob ~Holder, emmy ~Marker, huw ~Marker|:
+}
+forward {priya ~Holder, rob ~Holder, emmy ~Marker, huw ~Marker :
     writer(~rob, ~priya, ~huw, ~emmy)
-;
+}
 "#,
     );
     fixture.with_results(|function, checker| {
@@ -894,32 +894,32 @@ fn ordered_scalar_forwarding_preserves_observed_aliases_and_order() {
         r#"Tag = |tag I32|
 Leaf = |n I32|
 Pair = |left Leaf, right Leaf|
-gate |priya Tag, rob Tag|:
+gate {priya Tag, rob Tag :
     return
-;
-writer |priya Tag, rob Tag, pair ~Pair|:
+}
+writer {priya Tag, rob Tag, pair ~Pair :
     gate(priya, rob)
     ~pair.right.n = 17
     ~pair.left.n = 23
-;
-forward |priya Tag, rob Tag, pair ~Pair|:
+}
+forward {priya Tag, rob Tag, pair ~Pair :
     writer(priya, rob, ~pair)
-;
-outer |priya Tag, rob Tag, pair ~Pair|:
+}
+outer {priya Tag, rob Tag, pair ~Pair :
     forward(rob, priya, ~pair)
-;
-observe_writer |priya Tag, rob Tag, pair ~Pair| -> I32:
+}
+observe_writer {priya Tag, rob Tag, pair ~Pair  -> I32:
     writer(priya, rob, ~pair)
     return pair.left.n
-;
-observe_forward |priya Tag, rob Tag, pair ~Pair| -> I32:
+}
+observe_forward {priya Tag, rob Tag, pair ~Pair  -> I32:
     forward(priya, rob, ~pair)
     return pair.left.n
-;
-observe_outer |priya Tag, rob Tag, pair ~Pair| -> I32:
+}
+observe_outer {priya Tag, rob Tag, pair ~Pair  -> I32:
     outer(priya, rob, ~pair)
     return pair.left.n
-;
+}
 one ~= Leaf(0)
 same ~= Pair(one, one)
 apart ~= Pair(Leaf(0), Leaf(0))
@@ -1011,11 +1011,11 @@ fn same_winner_store_twin_keeps_simultaneous_storage_alternatives() {
     let fixture = ResultFixture::new(
         r#"Leaf = |n I32|
 Pair = |left Leaf, right Leaf|
-relay |pair ~Pair| -> I32:
+relay {pair ~Pair  -> I32:
     ~pair.left.n = 17
     ~pair.right.n = 23
     return pair.right.n
-;
+}
 "#,
     );
     let (checker, indices) = fixture.indexed();
@@ -1054,13 +1054,13 @@ relay |pair ~Pair| -> I32:
 fn same_winner_loan_twin_preserves_downstream_conflict() {
     let source = r#"Leaf = |items [I32], n I32|
 Pair = |left Leaf, right Leaf|
-relay |pair ~Pair, incoming [I32]| -> I32:
+relay {pair ~Pair, incoming [I32]  -> I32:
     ~pair.left.n = 17
     ~pair.right.n = 23
     ~pair.left.items = incoming
     return pair.right.n
-;
-probe || -> I32:
+}
+probe {  -> I32:
     priya ~= Leaf({1}, 0)
     rob ~= Leaf({2}, 0)
     pair ~= Pair(priya, rob)
@@ -1069,7 +1069,7 @@ probe || -> I32:
     held = pair.right.items
     ~incoming.push(4)
     return result + held.length()
-;
+}
 "#;
     let apart = ResultFixture::new(source);
     let same = ResultFixture::new(&source.replace("Pair(priya, rob)", "Pair(priya, priya)"));
@@ -1103,30 +1103,30 @@ fn ordered_scalar_effects_reach_map_error_and_later_bottom() {
         r#"Leaf = |n I32|
 Pair = |left Leaf, right Leaf|
 Saved = |items [I32]|
-replace |pair ~Pair|:
+replace {pair ~Pair :
     ~pair.right.n = 17
     ~pair.left.n = 23
-;
-stop || -> !:
+}
+stop {  -> !:
     loop true:
     ;
-;
-failed |pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]| -> I32, Error!:
+}
+failed {pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]  -> I32, Error!:
     replace(~pair)
     ~saved.items = incoming
     return ~map.remove("missing")!
-;
-bottom |pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]| -> !:
+}
+bottom {pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]  -> !:
     unused = failed(~pair, ~saved, incoming, ~map) catch then 0
     stop()
-;
-probe || -> I32:
+}
+probe {  -> I32:
     pair ~= Pair(Leaf(1), Leaf(2))
     saved ~= Saved({1})
     map ~= {"present" = 9}
     result = failed(~pair, ~saved, {2}, ~map) catch then 0
     return result + pair.left.n + map.length
-;
+}
 "#,
     );
     fixture.with_results(|function, checker| {
@@ -1271,7 +1271,7 @@ fn imported_passthrough_keeps_validated_replay() {
     use crate::compiler_frontend::tests::hir_fixture_support::ImportedCallFixture;
 
     let fixture =
-        ImportedCallFixture::new("$export\npass |value String| -> String:\n    return value\n;\n");
+        ImportedCallFixture::new("$export\npass {value String  -> String:\n    return value\n}\n");
     let mut donor = ResultFixture::checker_for(&fixture.donor);
     let indexes = build_sparse_index_for_test(&mut donor).unwrap();
     let function = named_function(&donor, "pass");
@@ -1279,7 +1279,7 @@ fn imported_passthrough_keeps_validated_replay() {
     let mut summary = donor.public_call_summaries[&function.id].clone();
     let delivered = index.evaluate_canonical(&donor, function).unwrap();
     summary.return_alias = FunctionReturnAliasSummary::Known(Box::new(delivered));
-    let source = "@donor pass\nrelay |value String| -> String:\n    return pass(value)\n;\n";
+    let source = "@donor pass\nrelay {value String  -> String:\n    return pass(value)\n}\n";
 
     let relay = ResultFixture(fixture.lower_relay(function.id, summary, source));
     let (checker, indexes) = relay.indexed();
@@ -1462,7 +1462,7 @@ fn assert_replacement_and_result(
 }
 
 const PENDING_ALIAS_STASH: &str = r#"
-stash |flag Bool, delay Bool, target ~Holder, child [I32]| -> Holder?:
+stash {flag Bool, delay Bool, target ~Holder, child [I32]  -> Holder?:
     writer ~= {0}
     if flag:
         missing ~= pick()?
@@ -1477,7 +1477,7 @@ stash |flag Bool, delay Bool, target ~Holder, child [I32]| -> Holder?:
     ~writer = target.items
     ~writer = child
     return target
-;
+}
 "#;
 
 #[test]
@@ -1624,11 +1624,11 @@ fn independent_reach_gates_do_not_multiply_entry_presentations() {
                 (0..width).map(|i| (2 * i, 2 * i + 1)).collect::<Vec<_>>(),
                 2 * width,
                 r#"
-interacting |p Holder, q Holder, r Holder|:
+interacting {p Holder, q Holder, r Holder :
     gate(p, q)
     gate(p, r)
     return
-;
+}
 "#
                 .to_owned(),
             )
@@ -1642,14 +1642,14 @@ interacting |p Holder, q Holder, r Holder|:
                 1,
                 format!(
                     r#"
-pair_gate |left Holder, right Holder|:
+pair_gate {{left Holder, right Holder :
     return
-;
-interacting |{formals}, extra Holder|:
+}}
+interacting {{{formals}, extra Holder :
     gate({actuals})
     pair_gate(p0, extra)
     return
-;
+}}
 "#
                 ),
             )
@@ -1657,51 +1657,51 @@ interacting |{formals}, extra Holder|:
         let mut fixture = ResultFixture::new(&format!(
             r#"Holder = |tag I32|
 Saved = |tag I32|
-gate |{provider}|:
+gate {{{provider} :
     return
-;
-scalar_identity |value I32| -> I32:
+}}
+scalar_identity {{value I32  -> I32:
     return value
-;
-set_scalar |slot ~I32, source I32|:
+}}
+set_scalar {{slot ~I32, source I32 :
     ~slot = source
     return
-;
-bare |{formals}|:
+}}
+bare {{{formals} :
 {calls}    return
-;
-literal |{formals}| -> I32:
+}}
+literal {{{formals}  -> I32:
 {calls}    return 0
-;
-forward |{formals}| -> I32:
+}}
+forward {{{formals}  -> I32:
     return literal({actuals})
-;
-scalar |{formals}, marker I32| -> I32:
+}}
+scalar {{{formals}, marker I32  -> I32:
     unrelated = marker
 {calls}    return unrelated
-;
-scalar_call |{formals}, marker I32| -> I32:
+}}
+scalar_call {{{formals}, marker I32  -> I32:
 {calls}    unrelated = scalar_identity(marker)
     return unrelated
-;
-stored |{formals}, dst ~Saved| -> I32:
+}}
+stored {{{formals}, dst ~Saved  -> I32:
 {calls}    ~dst.tag = 17
     return 0
-;
-stored_before |{formals}, dst ~Saved| -> I32:
+}}
+stored_before {{{formals}, dst ~Saved  -> I32:
     ~dst.tag = 17
 {calls}    return 0
-;
-stored_staged |{formals}, dst ~Saved| -> I32:
+}}
+stored_staged {{{formals}, dst ~Saved  -> I32:
 {calls}    set_scalar(~dst.tag, scalar_identity(17))
     return 0
-;
-fresh |{formals}| -> Holder:
+}}
+fresh {{{formals}  -> Holder:
 {calls}    return Holder(0)
-;
-dependent |{formals}| -> Holder:
+}}
+dependent {{{formals}  -> Holder:
 {calls}    return p0
-;
+}}
 {extra}
 "#
         ));
@@ -1967,26 +1967,26 @@ fn forward_of_wide_uniform_gate_keeps_the_relay_store_independent() {
         r#"Holder = |tag I32|
 Item = |tag I32|
 Saved = |item Item|
-gate |{formals}|:
+gate {{{formals} :
     return
-;
-relay |{formals}, dst ~Saved, source Item| -> Item:
+}}
+relay {{{formals}, dst ~Saved, source Item  -> Item:
     gate({actuals})
     ~dst.item = source
     return source
-;
-forward |{formals}, dst ~Saved, source Item| -> Item:
+}}
+forward {{{formals}, dst ~Saved, source Item  -> Item:
     return relay({actuals}, ~dst, source)
-;
-relay_shared |p0 ~Holder, {tail}|:
+}}
+relay_shared {{p0 ~Holder, {tail} :
     gate({actuals})
     ~p0.tag = 17
     return
-;
-forward_shared |p0 ~Holder, {tail}|:
+}}
+forward_shared {{p0 ~Holder, {tail} :
     relay_shared(~p0, {tail_actuals})
     return
-;
+}}
 "#
     ));
     guarded_generated_gate(&mut fixture, "gate", &[], false);
@@ -2052,12 +2052,12 @@ fn validation_visits_the_joint_role_and_sibling_identity_product() {
     let fixture = ResultFixture::new(
         r#"Cell = |n I32|
 Pair = |left Cell, right Cell|
-target |a ~Cell, b ~Cell, p ~Pair| -> I32:
+target {a ~Cell, b ~Cell, p ~Pair  -> I32:
     ~a = p.left
     ~b = a
     ~p.left.n = 7
     return p.right.n
-;
+}
 "#,
     );
     let (checker, indices) = fixture.indexed();
@@ -2127,16 +2127,16 @@ fn staged_collection_relay_entry_work() {
     ] {
         let label = if retarget { "retarget" } else { "push" };
         let mut source =
-            String::from("Holder = |tag I32|\ngate |left Holder, right Holder|:\n    return\n;\n");
+            String::from("Holder = |tag I32|\ngate {left Holder, right Holder :\n    return\n}\n");
         if retarget {
-            source.push_str("put |dest ~[I32], tag I32, value ~[I32]|:\n    ~dest = value\n;\n");
+            source.push_str("put {dest ~[I32], tag I32, value ~[I32] :\n    ~dest = value\n}\n");
         }
-        source.push_str("next || -> I32:\n    return 7\n;\n");
-        source.push_str("relay |left Holder, right Holder");
+        source.push_str("next {  -> I32:\n    return 7\n}\n");
+        source.push_str("relay {left Holder, right Holder");
         for i in 0..width {
             write!(source, ", items_{i} ~[I32]").unwrap();
         }
-        source.push_str("|:\n    gate(left, right)\n");
+        source.push_str(":\n    gate(left, right)\n");
         if retarget {
             // Stage the destination across evaluation of the middle operand.
             // A distinct mutable slot supplies the retarget source.
@@ -2146,7 +2146,7 @@ fn staged_collection_relay_entry_work() {
                 writeln!(source, "    ~items_{i}.push(next())").unwrap();
             }
         }
-        source.push_str("    return\n;\n");
+        source.push_str("    return\n}\n");
 
         let mut fixture = ResultFixture::new(&source);
         guarded_generated_gate(&mut fixture, "gate", &[], true);
@@ -2263,14 +2263,14 @@ fn mandatory_projection_work_follows_only_the_active_component() {
             )
             .unwrap();
         }
-        source.push_str("probe |");
+        source.push_str("probe {");
         for i in 0..width {
             if i != 0 {
                 source.push_str(", ");
             }
             write!(source, "p{i} ~Pair{i}").unwrap();
         }
-        source.push_str("|:\n");
+        source.push_str(":\n");
         for i in 0..width {
             writeln!(
                 source,
@@ -2278,7 +2278,7 @@ fn mandatory_projection_work_follows_only_the_active_component() {
             )
             .unwrap();
         }
-        source.push_str(";\n");
+        source.push_str("}\n");
 
         let fixture = ResultFixture::new(&source);
         let (checker, indices) = fixture.indexed();
@@ -2319,19 +2319,19 @@ fn completed_staged_calls_do_not_compete_with_later_acquisitions() {
         "
 Leaf = |x I32, y I32|
 Pair = |left Leaf, right Leaf|
-set_x |leaf ~Leaf, n I32|:
+set_x {leaf ~Leaf, n I32 :
     ~leaf.x = n
-;
-set_y |leaf ~Leaf, n I32|:
+}
+set_y {leaf ~Leaf, n I32 :
     ~leaf.y = n
-;
-next || -> I32:
+}
+next {  -> I32:
     return 7
-;
-probe |p ~Pair|:
+}
+probe {p ~Pair :
     set_x(~p.left, next())
     set_y(~p.right, next())
-;
+}
 ",
     );
     let (checker, indices) = fixture.indexed();
@@ -2383,17 +2383,17 @@ fn interleaved_two_arm_gates_bound_lane_and_permission_work() {
         let mut fixture = ResultFixture::new(&format!(
             r#"Holder = |tag I32|
 Saved = |tag I32|
-gate |a Holder, b Holder, c Holder|:
+gate {{a Holder, b Holder, c Holder :
     return
-;
-gates |{formals}|:
+}}
+gates {{{formals} :
 {calls}    return
-;
-relay |{formals}, dst ~Saved, marker I32| -> I32:
+}}
+relay {{{formals}, dst ~Saved, marker I32  -> I32:
     gates({actuals})
     ~dst.tag = 17
     return marker
-;
+}}
 "#
         ));
         guarded_generated_gate(&mut fixture, "gate", &[], false);
@@ -2539,18 +2539,18 @@ fn independent_call_components_stop_executed_effects_at_bottom() {
     let mut fixture = ResultFixture::new(
         r#"Holder = |tag I32|
 Saved = |tag I32|
-stop |left Holder, right Holder|:
+stop {left Holder, right Holder :
     return
-;
-later |left Holder, right Holder|:
+}
+later {left Holder, right Holder :
     return
-;
-relay |a Holder, b Holder, c Holder, d Holder, dst ~Saved|:
+}
+relay {a Holder, b Holder, c Holder, d Holder, dst ~Saved :
     stop(a, b)
     ~dst.tag = 17
     later(c, d)
     return
-;
+}
 "#,
     );
     guarded_generated_gate(&mut fixture, "stop", &[], false);
@@ -2586,22 +2586,22 @@ fn independent_write_requires_a_live_linear_gate_to_be_projectable() {
         r#"Leaf = |tag I32|
 Holder = |child Leaf|
 Saved = |value I32|
-gate |left [Holder], right [Holder]|:
+gate {left [Holder], right [Holder] :
     return
-;
-control |x Leaf|:
+}
+control {x Leaf :
     left [Holder] = {}
     right = {Holder(x)}
     gate(left, right)
     return
-;
-relay |x Leaf, out ~Saved|:
+}
+relay {x Leaf, out ~Saved :
     left [Holder] = {}
     right = {Holder(x)}
     gate(left, right)
     ~out.value = 17
     return
-;
+}
 "#,
     );
     guarded_generated_gate(
@@ -2636,12 +2636,12 @@ fn independent_exact_factors_can_rule_out_an_unprojectable_linear_permission() {
     use std::collections::BTreeSet;
 
     let fixture = ResultFixture::new(
-        r#"relay |out ~I32|:
+        r#"relay {out ~I32 :
     ~out = 1
     ~out = 2
     ~out = 3
     return
-;
+}
 "#,
     );
     let (checker, indices) = fixture.indexed();
@@ -2701,7 +2701,7 @@ fn a_foreign_call_factor_can_refute_a_locally_unresolved_permission() {
     };
     use std::collections::BTreeSet;
 
-    let fixture = ResultFixture::new("relay |out ~I32|:\n    ~out = 1\n    return\n;");
+    let fixture = ResultFixture::new("relay {out ~I32 :\n    ~out = 1\n    return\n}");
     let (checker, indices) = fixture.indexed();
     let relay = named_function(&checker, "relay");
     let order = indices[&relay.id].transfer.blocks[&relay.entry].statements[0];
@@ -2768,22 +2768,22 @@ fn forward_preserves_equality_guard_for_store_before_bottom() {
         r#"Holder = |tag I32|
 Saved = |tag I32|
 Other = |tag I32|
-gate |left Holder, right Holder|:
+gate {left Holder, right Holder :
     return
-;
-stop |left Other, right Other|:
+}
+stop {left Other, right Other :
     return
-;
-relay |a Holder, b Holder, dst ~Saved, c Other, d Other|:
+}
+relay {a Holder, b Holder, dst ~Saved, c Other, d Other :
     gate(a, b)
     ~dst.tag = 17
     stop(c, d)
     return
-;
-forward |a Holder, b Holder, dst ~Saved, c Other, d Other|:
+}
+forward {a Holder, b Holder, dst ~Saved, c Other, d Other :
     relay(a, b, ~dst, c, d)
     return
-;
+}
 "#,
     );
     guarded_generated_gate(&mut fixture, "gate", &[], true);
@@ -2844,32 +2844,32 @@ fn nonlocal_gate_preserves_a_named_child_guard_below_collection_members() {
         r#"Leaf = |tag I32|
 Holder = |child Leaf|
 Saved = |value I32|
-gate |a [Holder], b [Holder]|:
+gate {a [Holder], b [Holder] :
     return
-;
-relay |a [Holder], b [Holder], out ~Saved| -> I32:
+}
+relay {a [Holder], b [Holder], out ~Saved  -> I32:
     gate(a, b)
     ~out.value = 17
     return out.value
-;
-same |x Leaf| -> I32:
+}
+same {x Leaf  -> I32:
     left = {Holder(x)}
     right = {Holder(x)}
     out ~= Saved(0)
     return relay(left, right, ~out)
-;
-disjoint || -> I32:
+}
+disjoint {  -> I32:
     left = {Holder(Leaf(1))}
     right = {Holder(Leaf(2))}
     out ~= Saved(0)
     return relay(left, right, ~out)
-;
-incomplete |x Leaf| -> I32:
+}
+incomplete {x Leaf  -> I32:
     left [Holder] = {}
     right = {Holder(x)}
     out ~= Saved(0)
     return relay(left, right, ~out)
-;
+}
 "#,
     );
     let path = [CallField::Elem, CallField::Field(0)];
@@ -2928,10 +2928,10 @@ fn sparse_forward_transfer_executes_admitted_entry_roles_without_validation() {
 
     let fixture = ResultFixture::new(
         r#"
-probe |dest ~I32, source I32, unrelated I32|:
+probe {dest ~I32, source I32, unrelated I32 :
     ~dest = source
     ignored = unrelated
-;
+}
 "#,
     );
     let (checker, indexes) = fixture.indexed();
@@ -3005,13 +3005,13 @@ fn sparse_forward_skips_unrelated_diamonds() {
         .flat_map(|i| [format!("target_{i} ~Holder{i}"), format!("take_{i} Bool")])
         .collect::<Vec<_>>()
         .join(", ");
-    source.push_str(&format!("\nchoose |{params}|:\n"));
+    source.push_str(&format!("\nchoose {{{params} :\n"));
     for i in 0..DIAMONDS {
         source.push_str(&format!(
             "    if take_{i}:\n        ~target_{i}.items = {{2, 3}}\n    ;\n"
         ));
     }
-    source.push_str(";\n");
+    source.push_str("}\n");
     let fixture = ResultFixture::new(&source);
     let (checker, indexes) = fixture.indexed();
     let function = named_function(&checker, "choose");
@@ -3051,14 +3051,14 @@ fn sparse_compaction_preserves_the_join_before_visibility_narrowing() {
     let fixture = ResultFixture::new(
         r#"
 Holder = |items [I32]|
-choose |target ~Holder, take Bool, step Bool, hidden I32, entry_only I32, incoming [I32]|:
+choose {target ~Holder, take Bool, step Bool, hidden I32, entry_only I32, incoming [I32] :
     if take:
         ~target.items = incoming
     ;
     if step:
         ignored = 0
     ;
-;
+}
 "#,
     );
     let (checker, indexes) = fixture.indexed();
@@ -3174,16 +3174,16 @@ fn a_definite_mutation_through_an_absent_receiver_does_not_publish_later_stores(
         with_results(
             &format!(
                 r#"
-pick |flag Bool| -> {holder}?:
+pick {{flag Bool  -> {holder}?:
     return none
-;
+}}
 
-stash |rows ~[[I32]], child [I32], flag Bool| -> {holder}?:
+stash {{rows ~[[I32]], child [I32], flag Bool  -> {holder}?:
     holder ~= pick(flag)?
     {mutation}
     ~rows.push(child)
     return none
-;
+}}
 "#
             ),
             |function, checker| {
@@ -3236,11 +3236,11 @@ fn a_bottom_alias_alternative_does_not_discard_the_slot_alternative() {
         r#"
 Box = |items [I32]|
 
-nothing || -> Box?:
+nothing {  -> Box?:
     return none
-;
+}
 
-stash |flag Bool, box ~Box, incoming [I32]| -> [I32]:
+stash {flag Bool, box ~Box, incoming [I32]  -> [I32]:
     writer ~= {0}
     if flag:
         maybe = nothing()
@@ -3252,7 +3252,7 @@ stash |flag Bool, box ~Box, incoming [I32]| -> [I32]:
     ~writer = incoming
     size = writer.length()
     return box.items
-;
+}
 "#,
         |function, checker| {
             assert!(has_result_entry(
@@ -3270,7 +3270,7 @@ stash |flag Bool, box ~Box, incoming [I32]| -> [I32]:
 fn a_resolved_bottom_alias_alternative_keeps_the_published_slot_store() {
     // While `pick` is pending, only the slot arm reaches the join and publishes the store. When
     // `pick` resolves to `none`, the bottom alias arm reaches it too and must not retract it.
-    let pick = "pick || -> Holder?:\n    return none\n;\n";
+    let pick = "pick {  -> Holder?:\n    return none\n}\n";
     for order in [[pick, PENDING_ALIAS_STASH], [PENDING_ALIAS_STASH, pick]] {
         let source = format!("Holder = |items [I32]|\n\n{}", order.join("\n"));
         with_results(&source, |function, checker| {
@@ -3288,36 +3288,36 @@ fn a_resolved_bottom_alias_alternative_keeps_the_published_slot_store() {
 fn pending_call_emits_no_continuation_until_contract_arrives() {
     let fixture = ResultFixture::new(
         r#"
-immediate_forward |value I32| -> I32:
+immediate_forward {value I32  -> I32:
     seen = immediate(value)
     return seen
-;
+}
 
-invoke_forward |ok Bool, value I32| -> I32, Error!:
+invoke_forward {ok Bool, value I32  -> I32, Error!:
     return fallible(ok, value)!
-;
+}
 
-never_forward |dest ~I32, value ~I32| -> !:
+never_forward {dest ~I32, value ~I32  -> !:
     stop(~dest, ~value)
-;
+}
 
-immediate |value I32| -> I32:
+immediate {value I32  -> I32:
     return value
-;
+}
 
-fallible |ok Bool, value I32| -> I32, Error!:
+fallible {ok Bool, value I32  -> I32, Error!:
     if ok:
         return value
     ;
     return! Error("failure")
-;
+}
 
-stop |dest ~I32, value ~I32| -> !:
+stop {dest ~I32, value ~I32  -> !:
     ~dest = value
     loop true:
         io.line([:[dest]])
     ;
-;
+}
 "#,
     );
     let mut checker = fixture.checker();
@@ -3380,30 +3380,30 @@ fn terminating_call_uses_executed_retention_without_a_lane() {
     use crate::compiler_frontend::public_call_summary::typed::guard::{Predicate, Role};
 
     let leaf = r#"
-link_forever |dest ~I32, value ~I32| -> !:
+link_forever {dest ~I32, value ~I32  -> !:
     ~dest = value
     loop true:
         io.line([:[dest]])
     ;
-;
+}
 "#;
     let forward = r#"
-forward_forever |dest ~I32, value ~I32| -> !:
+forward_forever {dest ~I32, value ~I32  -> !:
     link_forever(~dest, ~value)
-;
+}
 "#;
     let outer = r#"
-outer || -> !:
+outer {  -> !:
     dest ~= 1
     value ~= 2
     forward_forever(~dest, ~value)
-;
+}
 "#;
     let no_write = leaf.replace("~dest = value", "io.line([:[value]])");
     let return_only = r#"
-return_operand |value ~I32| -> I32:
+return_operand {value ~I32  -> I32:
     return value
-;
+}
 "#;
     for (source, retaining, writes) in [
         ([outer, forward, leaf].concat(), true, true),
@@ -3507,16 +3507,16 @@ return_operand |value ~I32| -> I32:
     with_results(
         r#"
 Holder = |field I32|
-write_forever |dest ~Holder, value I32| -> !:
+write_forever {dest ~Holder, value I32  -> !:
     ~dest.field = value
     loop true:
         io.line([:[dest.field]])
     ;
-;
-retarget |stale ~Holder, executed ~Holder, value I32| -> !:
+}
+retarget {stale ~Holder, executed ~Holder, value I32  -> !:
     ~stale = executed
     write_forever(~stale, value)
-;
+}
 "#,
         |function, checker| {
             let retarget = facts(checker, function("retarget"));
@@ -3570,20 +3570,20 @@ retarget |stale ~Holder, executed ~Holder, value I32| -> !:
 Inner = |items {ty}|
 Outer = |inner Inner, token I32|
 Saved = |payload Outer|
-token || -> I32:
+token {{  -> I32:
     return 0
-;
-save_forever |saved ~Saved, incoming ~{ty}| -> !:
+}}
+save_forever {{saved ~Saved, incoming ~{ty}  -> !:
     ~saved.payload = Outer(Inner({inner}), {token})
     loop true:
         io.line([:[saved.payload.inner.items{saved}]])
     ;
-;
-outer || -> !:
+}}
+outer {{  -> !:
     saved ~= Saved(Outer(Inner({initial}), 0))
     incoming ~= {initial}
     save_forever(~saved, ~incoming)
-;
+}}
 "#
         );
         let fixture = ResultFixture::new(&source);
@@ -3647,25 +3647,25 @@ fn nonlinear_invoke_conditions_permissions_before_later_bottom() {
 Item = |value I32|
 Good = |value I32|
 Bad = |value I32|
-gate |value Item, permit ~I32| -> I32!:
+gate {value Item, permit ~I32  -> I32!:
     if permit is 0:
         return! permit
     ;
     return
-;
-stop || -> !:
+}
+stop {  -> !:
     loop true:
         io.line("bottom")
     ;
-;
-relay |a Item, b Item, permit ~I32, good ~Good, bad ~Bad| -> Item:
+}
+relay {a Item, b Item, permit ~I32, good ~Good, bad ~Bad  -> Item:
     gate(a, ~permit) catch:
         ~bad.value = 2
         return b
     ;
     ~good.value = 1
     stop()
-;
+}
 "#,
     );
     let (gate, mut summary) = {

@@ -67,13 +67,13 @@ fn writers_at(
 fn a_unique_ordinary_entry_writer_needs_no_use_site_index() {
     let fixture = ResultFixture::new(
         r#"
-relay |take Bool| -> I32:
+relay {take Bool  -> I32:
     before ~= 7
     if take:
         return before
     ;
     return before
-;
+}
 "#,
     );
     let checker = fixture.checker();
@@ -108,20 +108,20 @@ relay |take Bool| -> I32:
 fn reaching_writer_respects_the_use_position_and_invoke_arm() {
     let fixture = ResultFixture::new(
         r#"
-gate |fail Bool| -> I32, Error!:
+gate {fail Bool  -> I32, Error!:
     if fail:
         return! Error("no result")
     ;
     return 9
-;
+}
 
-relay |fail Bool| -> I32:
+relay {fail Bool  -> I32:
     value ~= 0
     ~value = 1
     ~value = 2
     result = gate(fail) catch then value
     return value
-;
+}
 "#,
     );
     let checker = fixture.checker();
@@ -242,13 +242,13 @@ relay |fail Bool| -> I32:
 fn reaching_writer_keeps_map_members_and_intrinsic_results_on_their_own_edges() {
     let fixture = ResultFixture::new(
         r#"
-relay |scores [String = I32]| -> I32:
+relay {scores [String = I32]  -> I32:
     present = scores.contains("key")
     if present:
         return scores.get("key") catch then 0
     ;
     return 0
-;
+}
 "#,
     );
     let checker = fixture.checker();
@@ -308,11 +308,11 @@ relay |scores [String = I32]| -> I32:
 #[test]
 fn demanded_writer_frontier_ignores_independent_diamonds() {
     for width in [1, 2, 4, 8, 12, 16] {
-        let mut source = String::from("relay |seed I32");
+        let mut source = String::from("relay {seed I32");
         for i in 0..width {
             write!(source, ", b{i} Bool").unwrap();
         }
-        source.push_str("| -> I32:\n    value = seed\n");
+        source.push_str(" -> I32:\n    value = seed\n");
         for i in 0..width {
             writeln!(
                 source,
@@ -320,7 +320,7 @@ fn demanded_writer_frontier_ignores_independent_diamonds() {
             )
             .unwrap();
         }
-        source.push_str("    return value\n;\n");
+        source.push_str("    return value\n}\n");
         let fixture = ResultFixture::new(&source);
         let checker = fixture.checker();
         let relay = named_function(&checker, "relay");
@@ -382,7 +382,7 @@ fn branch_writers_feed_the_result_and_projected_store() {
     let fixture = ResultFixture::new(
         r#"
 Cell = |item I32|
-relay |take Bool, left I32, right I32, holder ~Cell| -> I32:
+relay {take Bool, left I32, right I32, holder ~Cell  -> I32:
     chosen ~= 0
     if take:
         ~chosen = left
@@ -391,7 +391,7 @@ relay |take Bool, left I32, right I32, holder ~Cell| -> I32:
     ;
     ~holder.item = chosen
     return chosen
-;
+}
 "#,
     );
     let checker = fixture.checker();
@@ -467,7 +467,7 @@ fn independently_varying_stores_keep_one_transfer_support_per_diamond() {
             )
             .unwrap();
         }
-        writeln!(source, "relay |{}|:\n{body};", params.join(", ")).unwrap();
+        writeln!(source, "relay {{{} :\n{body}}}", params.join(", ")).unwrap();
         let fixture = ResultFixture::new(&source);
         let (checker, indices) = fixture.indexed();
         let relay = named_function(&checker, "relay");
@@ -506,7 +506,7 @@ fn independently_varying_stores_keep_one_transfer_support_per_diamond() {
 fn reaching_writer_frontier_closes_a_loop_carried_writer() {
     let fixture = ResultFixture::new(
         r#"
-relay |take Bool, value ~I32| -> I32:
+relay {take Bool, value ~I32  -> I32:
     again ~= 0
     loop again < 1:
         if take:
@@ -515,7 +515,7 @@ relay |take Bool, value ~I32| -> I32:
         ~again = 1
     ;
     return value
-;
+}
 "#,
     );
     let checker = fixture.checker();
@@ -554,14 +554,14 @@ fn nested_store_reaches_both_branch_installed_holders() {
         r#"
 Item = |text String|
 Holder = |item Item|
-relay |take Bool, holder ~Holder, left ~Item, right ~Item, marker String|:
+relay {take Bool, holder ~Holder, left ~Item, right ~Item, marker String :
     if take:
         ~holder.item = left
     else
         ~holder.item = right
     ;
     ~holder.item.text = marker
-;
+}
 "#,
     );
     let (checker, indexes) = fixture.indexed();
@@ -581,14 +581,14 @@ fn loop_projected_store_reaches_the_relocated_holder() {
         r#"
 Item = |text String|
 Holder = |item Item|
-relay |holder ~Holder, incoming ~Item, marker String|:
+relay {holder ~Holder, incoming ~Item, marker String :
     again ~= 0
     loop again < 1:
         ~holder.item = incoming
         ~holder.item.text = marker
         ~again = 1
     ;
-;
+}
 "#,
     );
     let (checker, indexes) = fixture.indexed();
@@ -606,11 +606,11 @@ fn load_through_the_installed_readonly_holder_sees_the_nested_store() {
         r#"
 Item = |text String|
 Holder = |item Item|
-relay |holder ~Holder, incoming Item, marker String| -> String, String:
+relay {holder ~Holder, incoming Item, marker String  -> String, String:
     ~holder.item = incoming
     ~holder.item.text = marker
     return incoming.text, holder.item.text
-;
+}
 "#,
     );
     let (checker, indexes) = fixture.indexed();
@@ -628,14 +628,14 @@ fn pending_projected_replacement_reaches_across_the_backedge() {
 Item = |text String|
 Holder = |item Item|
 Outer = |inner Holder|
-relay |outer ~Outer, incoming ~Item, marker String|:
+relay {outer ~Outer, incoming ~Item, marker String :
     again ~= 0
     loop again < 1:
         ~outer.inner.item.text = marker
         ~outer.inner.item = incoming
         ~again = 1
     ;
-;
+}
 "#,
     );
     let (checker, indexes) = fixture.indexed();
@@ -653,8 +653,8 @@ relay |outer ~Outer, incoming ~Item, marker String|:
 #[test]
 fn sparse_canonical_schema_survives_block_renumbering() {
     let mut fixture = ResultFixture::new(
-        "leaf |x I32| -> I32:\n    return x\n;\n\
-         other || -> I32:\n    return 0\n;\n",
+        "leaf {x I32  -> I32:\n    return x\n}\n\
+         other {  -> I32:\n    return 0\n}\n",
     );
     let (checker, mut indices) = fixture.indexed();
     let leaf = named_function(&checker, "leaf");
@@ -693,7 +693,7 @@ fn generated_delivery_factoring_does_not_change_the_declared_caller_schema() {
 LeftHolder = |items [I32]|
 RightHolder = |items [Bool]|
 
-independent |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys [Bool]| -> [I32], [Bool]:
+independent {left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys [Bool]  -> [I32], [Bool]:
     if a:
         ~left.items = xs
     ;
@@ -701,19 +701,19 @@ independent |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys 
         ~right.items = ys
     ;
     return left.items, right.items
-;
+}
 
-coupled |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys [Bool]| -> [I32], [Bool]:
+coupled {left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys [Bool]  -> [I32], [Bool]:
     if a:
         ~left.items = xs
         ~right.items = ys
     ;
     return left.items, right.items
-;
+}
 
-caller |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys [Bool]| -> [I32], [Bool]:
+caller {left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys [Bool]  -> [I32], [Bool]:
     return independent(~left, ~right, a, b, xs, ys)
-;
+}
 "#,
     );
     let (mut checker, indices) = fixture.indexed();
@@ -806,11 +806,11 @@ fn sparse_supports_do_not_assume_an_ordinary_call_reconverges() {
 LeftHolder = |items [I32]|
 RightHolder = |items [I32]|
 
-pending || -> I32:
+pending {  -> I32:
     return pending()
-;
+}
 
-choose |left ~LeftHolder, right ~RightHolder, take_left Bool, take_right Bool|:
+choose {left ~LeftHolder, right ~RightHolder, take_left Bool, take_right Bool :
     if take_left:
         ~left.items = {1}
         result = pending()
@@ -818,7 +818,7 @@ choose |left ~LeftHolder, right ~RightHolder, take_left Bool, take_right Bool|:
     if take_right:
         ~right.items = {2}
     ;
-;
+}
 "#;
     let fixture = ResultFixture::new(source);
     let (checker, indexes) = fixture.indexed();
@@ -844,12 +844,12 @@ choose |left ~LeftHolder, right ~RightHolder, take_left Bool, take_right Bool|:
 #[test]
 fn sparse_recursive_revisits_count_snapshot_rows_only_once() {
     let source = r#"
-recur |take Bool, value I32| -> I32:
+recur {take Bool, value I32  -> I32:
     if take:
         return value
     ;
     return recur(true, value)
-;
+}
 "#;
     let fixture = ResultFixture::new(source);
     let (checker, indices) = fixture.indexed();
@@ -866,26 +866,26 @@ recur |take Bool, value I32| -> I32:
 fn cold_dependency_index_includes_statement_invoke_and_never_edges() {
     with_results(
         r#"
-ordinary |value I32| -> I32:
+ordinary {value I32  -> I32:
     return value
-;
+}
 
-fallible |take Bool| -> I32, Error!:
+fallible {take Bool  -> I32, Error!:
     if take:
         return 1
     ;
     return! Error("no result")
-;
+}
 
-stop || -> !:
+stop {  -> !:
     assert(false, "stop")
-;
+}
 
-forward |take Bool| -> !:
+forward {take Bool  -> !:
     first = ordinary(0)
     value = fallible(take) catch then first
     stop()
-;
+}
 "#,
         |function, checker| {
             let caller = function("forward");
@@ -1073,23 +1073,23 @@ fn imported_result_uses_the_value_from_the_preceding_dispatch_store() {
 $export
 Pack = |item String|
 $export
-provide |item String| -> Pack:
+provide {item String  -> Pack:
     return Pack(item)
-;
+}
 "#,
         "provide",
         r#"
 @donor Pack, provide
 Holder = |item String|
 
-store |holder ~Holder, right String|:
+store {holder ~Holder, right String :
     ~holder.item = right
-;
+}
 
-relay |holder ~Holder, right String| -> Pack:
+relay {holder ~Holder, right String  -> Pack:
     store(~holder, right)
     return provide(holder.item)
-;
+}
 "#,
     );
     let mut checker = relay.checker();
@@ -1117,12 +1117,12 @@ Item = |text String|
 $export
 Holder = |item Item, other Item|
 $export
-store |holder ~Holder, marker String|:
+store {holder ~Holder, marker String :
     ~holder.item.text = marker
-;
+}
 "#,
         "store",
-        "@donor Holder, store\nrelay |holder ~Holder, marker String| -> String:\n    store(~holder, marker)\n    return holder.other.text\n;\n",
+        "@donor Holder, store\nrelay {holder ~Holder, marker String  -> String:\n    store(~holder, marker)\n    return holder.other.text\n}\n",
     );
     let (checker, indexes) = relay.indexed();
     let function = named_function(&checker, "relay");
@@ -1178,22 +1178,22 @@ fn imported_result_loads_a_descendant_of_the_dispatched_replacement() {
 $export
 Pack = |item String|
 $export
-provide |item String| -> Pack:
+provide {item String  -> Pack:
     return Pack(item)
-;
+}
 "#,
         "provide",
         r#"
 @donor Pack, provide
 Item = |text String|
 Holder = |item Item|
-store |holder ~Holder, replacement Item|:
+store {holder ~Holder, replacement Item :
     ~holder.item = replacement
-;
-relay |holder ~Holder, replacement Item| -> Pack:
+}
+relay {holder ~Holder, replacement Item  -> Pack:
     store(~holder, replacement)
     return provide(holder.item.text)
-;
+}
 "#,
     );
     let mut checker = relay.checker();
@@ -1225,8 +1225,8 @@ fn assert_independent_scalar_result(facts: &TypedCallAllocationFacts) {
 fn imported_retained_descendant_weak_join_reaches_the_result() {
     let field = CallField::Field(0);
     let fixture = lower_typed_relay_with(
-        "$export\nItem = |text I32|\n$export\nHolder = |item Item|\n$export\neffect |holder ~Holder, marker I32|:\n    return\n;\n",
-        "@donor Holder, effect\nrelay |holder ~Holder, marker I32| -> I32:\n    effect(~holder, marker)\n    return holder.item.text\n;\n",
+        "$export\nItem = |text I32|\n$export\nHolder = |item Item|\n$export\neffect {holder ~Holder, marker I32 :\n    return\n}\n",
+        "@donor Holder, effect\nrelay {holder ~Holder, marker I32  -> I32:\n    effect(~holder, marker)\n    return holder.item.text\n}\n",
         |checker, effect| {
             let holder = checker.local_types[&effect.params[0]];
             let item = field.type_child(holder, checker.type_environment).unwrap();
@@ -1299,17 +1299,17 @@ Item = |text I32|
 $export
 Holder = |item Item|
 $export
-replace |holder ~Holder, incoming Item|:
+replace {holder ~Holder, incoming Item :
     ~holder.item = incoming
-;
+}
 "#,
         "replace",
         r#"
 @donor Item, Holder, replace
-relay |holder ~Holder| -> I32:
+relay {holder ~Holder  -> I32:
     replace(~holder, Item(7))
     return holder.item.text
-;
+}
 "#,
     );
     let (checker, indexes) = fixture.indexed();
@@ -1329,17 +1329,17 @@ Item = |text String|
 $export
 Holder = |item Item|
 $export
-effect |holder ~Holder, incoming Item|:
+effect {holder ~Holder, incoming Item :
     ~holder.item = incoming
-;
+}
 "#,
         "effect",
         r#"
 @donor Item, Holder, effect
-relay |holder ~Holder, incoming ~Item, marker String|:
+relay {holder ~Holder, incoming ~Item, marker String :
     effect(~holder, incoming)
     ~holder.item.text = marker
-;
+}
 "#,
     );
     let (checker, indexes) = relay.indexed();
@@ -1420,27 +1420,27 @@ fn imported_result_keeps_branch_stores_paired_with_their_sources() {
 $export
 Pack = |item String|
 $export
-provide |item String| -> Pack:
+provide {item String  -> Pack:
     return Pack(item)
-;
+}
 "#,
         "provide",
         r#"
 @donor Pack, provide
 Holder = |item String|
 
-store |holder ~Holder, item String|:
+store {holder ~Holder, item String :
     ~holder.item = item
-;
+}
 
-relay |holder ~Holder, left String, right String, choose Bool| -> Pack:
+relay {holder ~Holder, left String, right String, choose Bool  -> Pack:
     if choose:
         store(~holder, left)
     else
         store(~holder, right)
     ;
     return provide(holder.item)
-;
+}
 "#,
     );
     let mut checker = relay.checker();
@@ -1493,28 +1493,28 @@ fn imported_and_native_appends_compose() {
     let relay = lower_imported_relay(
         r#"
 $export
-append |rows ~[[I32]], child [I32]|:
+append {rows ~[[I32]], child [I32] :
     ~rows.push(child)
-;
+}
 "#,
         "append",
         r#"
 @donor append
 
-both_dispatched |rows ~[[I32]], first [I32], second [I32]|:
+both_dispatched {rows ~[[I32]], first [I32], second [I32] :
     append(~rows, first)
     append(~rows, second)
-;
+}
 
-native_first |rows ~[[I32]], first [I32], second [I32]|:
+native_first {rows ~[[I32]], first [I32], second [I32] :
     ~rows.push(first)
     append(~rows, second)
-;
+}
 
-native_last |rows ~[[I32]], first [I32], second [I32]|:
+native_last {rows ~[[I32]], first [I32], second [I32] :
     append(~rows, first)
     ~rows.push(second)
-;
+}
 "#,
     );
     let (checker, indexes) = relay.indexed();
@@ -1559,33 +1559,33 @@ fn imported_routed_results_preserve_custody_and_bottom_error() {
 $export
 Pack = |item String, items [String]|
 $export
-provide |branch Bool, dst ~I32, left String, right String, spare String| -> Pack, Pack, String, I32!:
+provide {branch Bool, dst ~I32, left String, right String, spare String  -> Pack, Pack, String, I32!:
     ~dst = 17
     if branch:
         return Pack(left, {left}), Pack(right, {right}), spare
     ;
     return Pack(right, {right}), Pack(left, {left}), spare
-;
+}
 "#,
         "provide",
         r#"
 @donor Pack, provide
-relay |branch Bool, prefix ~Bool, dst ~I32, spare String, right String, left String| -> Pack, Pack, String, I32!:
+relay {branch Bool, prefix ~Bool, dst ~I32, spare String, right String, left String  -> Pack, Pack, String, I32!:
     ~prefix = true
     a, b, c = provide(branch, ~dst, left, right, spare) catch:
         return! 1
     ;
     return a, b, c
-;
+}
 
-projected |branch Bool, dst ~I32, spare String, right String, left String| -> String, [String], String, I32!:
+projected {branch Bool, dst ~I32, spare String, right String, left String  -> String, [String], String, I32!:
     a, b, c = provide(branch, ~dst, left, right, spare) catch:
         return! 1
     ;
     return a.item, b.items, c
-;
+}
 
-loop_carried |branch Bool, holder ~Pack, dst ~I32, left String, right String, spare String| -> String, I32!:
+loop_carried {branch Bool, holder ~Pack, dst ~I32, left String, right String, spare String  -> String, I32!:
     again ~= 0
     loop again < 1:
         a, b, c = provide(branch, ~dst, left, right, spare) catch:
@@ -1595,7 +1595,7 @@ loop_carried |branch Bool, holder ~Pack, dst ~I32, left String, right String, sp
         ~again = 1
     ;
     return holder.item
-;
+}
 "#,
     );
     let (checker, indexes) = relay.indexed();
@@ -1692,8 +1692,8 @@ fn imported_opaque_scalar_keeps_its_source_bound() {
     };
 
     let fixture = lower_typed_relay(
-        "$export\neffect |input I32| -> I32:\n    return input\n;\n",
-        "@donor effect\nrelay |input I32| -> I32:\n    return effect(input)\n;\n",
+        "$export\neffect {input I32  -> I32:\n    return input\n}\n",
+        "@donor effect\nrelay {input I32  -> I32:\n    return effect(input)\n}\n",
         TypedCallAllocationFacts {
             ports: vec![EntryPort::Value {
                 parameter: 0,
@@ -1761,18 +1761,18 @@ Item = |text String|
 $export
 Holder = |item Item|
 $export
-effect |holder ~Holder, marker String| -> Item:
+effect {holder ~Holder, marker String  -> Item:
     ~holder.item.text = marker
     return holder.item
-;
+}
 "#,
         "effect",
         r#"
 @donor Holder, effect
-relay |holder ~Holder, marker String| -> String:
+relay {holder ~Holder, marker String  -> String:
     item = effect(~holder, marker)
     return item.text
-;
+}
 "#,
     );
     let (checker, indexes) = relay.indexed();
@@ -1818,10 +1818,10 @@ Item = |text {result_type}, spare String|
 $export
 Holder = |item Item|
 $export
-effect |holder ~Holder, marker String| -> Item:
+effect {{holder ~Holder, marker String  -> Item:
     ~holder.item.{edited} = marker
     return holder.item
-;
+}}
 "#,
     ));
     let mut donor_checker = ResultFixture::checker_for(&fixture.donor);
@@ -1896,10 +1896,10 @@ effect |holder ~Holder, marker String| -> Item:
         &format!(
             r#"
 @donor Holder, effect
-relay |holder ~Holder, marker String| -> {result_type}:
+relay {{holder ~Holder, marker String  -> {result_type}:
     item = effect(~holder, marker)
     return item.text
-;
+}}
 "#,
         ),
     ));
@@ -1982,9 +1982,9 @@ fn imported_weak_cell_join_keeps_the_earlier_replacement() {
 $export
 Holder = |item String|
 $export
-weak_cell |holder ~Holder, right String|:
+weak_cell {holder ~Holder, right String :
     ~holder.item = right
-;
+}
 "#,
     );
     let (donor, summary) = weak_cell_import(&fixture);
@@ -1994,17 +1994,17 @@ weak_cell |holder ~Holder, right String|:
         summary,
         r#"
 @donor Holder, weak_cell
-replace |holder ~Holder, left String|:
+replace {holder ~Holder, left String :
     ~holder.item = left
-;
-relay |holder ~Holder, left String, right String| -> String, String:
+}
+relay {holder ~Holder, left String, right String  -> String, String:
     replace(~holder, left)
     weak_cell(~holder, right)
     return holder.item, holder.item
-;
-weak_only |holder ~Holder, right String|:
+}
+weak_only {holder ~Holder, right String :
     weak_cell(~holder, right)
-;
+}
 "#,
     ));
     let mut checker = relay.checker();
@@ -2104,9 +2104,9 @@ Holder = |item {ty}|
 $export
 Outer = |a Holder, b Holder|
 $export
-weak_cell |outer ~Outer, right {ty}|:
+weak_cell {{outer ~Outer, right {ty} :
     ~outer.a.item = right
-;
+}}
 "#,
     ));
     let (donor, summary) = weak_cell_import(&fixture);
@@ -2116,14 +2116,14 @@ weak_cell |outer ~Outer, right {ty}|:
         &format!(
             r#"
 @donor Outer, weak_cell
-replace |outer ~Outer, left {ty}|:
+replace {{outer ~Outer, left {ty} :
     ~outer.a.item = left
-;
-relay |outer ~Outer, left {ty}, right {ty}| -> {ty}, {ty}:
+}}
+relay {{outer ~Outer, left {ty}, right {ty}  -> {ty}, {ty}:
     replace(~outer, left)
     weak_cell(~outer, right)
     return outer.a.item, outer.b.item
-;
+}}
 {callers}
 "#,
         ),
@@ -2205,12 +2205,12 @@ fn shared_guard_transfers_are_independent_of_index_order() {
     let fixture = weak_sibling_relay(
         "String",
         r#"
-middle |outer ~Outer, left String, right String|:
+middle {outer ~Outer, left String, right String :
     ignored_left, ignored_right = relay(~outer, left, right)
-;
-outermost |outer ~Outer, left String, right String|:
+}
+outermost {outer ~Outer, left String, right String :
     middle(~outer, left, right)
-;
+}
 "#,
     );
     let mut checker = fixture.checker();
@@ -2251,8 +2251,8 @@ fn imported_opaque_binding_keeps_its_incoming_wrapper_custody() {
     };
 
     let fixture = lower_typed_relay(
-        "$export\neffect |dest ~I32, incoming ~I32|:\n    return\n;\n",
-        "@donor effect\nrelay |dest ~I32, incoming ~I32| -> I32:\n    effect(~dest, ~incoming)\n    return dest\n;\n",
+        "$export\neffect {dest ~I32, incoming ~I32 :\n    return\n}\n",
+        "@donor effect\nrelay {dest ~I32, incoming ~I32  -> I32:\n    effect(~dest, ~incoming)\n    return dest\n}\n",
         TypedCallAllocationFacts {
             ports: vec![EntryPort::Wrapper(0), EntryPort::Wrapper(1)],
             support_count: 1,
@@ -2336,16 +2336,16 @@ Holder = |field String|
         let fixture = lower_typed_relay(
             &format!(
                 "{definition}$export
-effect |holder ~{ty}|:
+effect {{holder ~{ty} :
     return
-;
+}}
 "
             ),
             &format!(
                 "@donor {imports}
-relay |holder ~{ty}|:
+relay {{holder ~{ty} :
     effect(~holder)
-;
+}}
 "
             ),
             TypedCallAllocationFacts {
@@ -2431,15 +2431,15 @@ fn imported_slot_write_supplies_the_live_wrapper_load() {
     let slot = Guard::new([(Predicate::Role(PortId(0), Role::Slot), true)]).unwrap();
     let fixture = lower_typed_relay(
         "$export
-effect |dest ~String, incoming String|:
+effect {dest ~String, incoming String :
     return
-;
+}
 ",
         "@donor effect
-relay |dest ~String, incoming String| -> String:
+relay {dest ~String, incoming String  -> String:
     effect(~dest, incoming)
     return dest
-;
+}
 ",
         TypedCallAllocationFacts {
             ports: vec![
@@ -2500,14 +2500,14 @@ fn imported_bottom_keeps_executed_permissions_but_stops_later_writes() {
     };
 
     let fixture = lower_typed_relay(
-        "$export\neffect |during ~I32|:\n    return\n;\n",
+        "$export\neffect {during ~I32 :\n    return\n}\n",
         r#"
 @donor effect
-relay |before ~I32, during ~I32, after ~I32|:
+relay {before ~I32, during ~I32, after ~I32 :
     ~before = 7
     effect(~during)
     ~after = 9
-;
+}
 "#,
         TypedCallAllocationFacts {
             ports: vec![EntryPort::Terminal(0)],

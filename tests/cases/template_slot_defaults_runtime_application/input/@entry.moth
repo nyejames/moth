@@ -1,10 +1,10 @@
-identity |value String| -> String:
+identity {value String  -> String:
     return value
-;
+}
 
-flag |value Bool| -> Bool:
+flag {value Bool  -> Bool:
     return value
-;
+}
 
 runtime_pos = identity("POS")
 title_a = identity("A-")

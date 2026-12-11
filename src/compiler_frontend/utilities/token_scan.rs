@@ -25,7 +25,8 @@ use crate::compiler_frontend::style_directives::{
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::{
-    SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRangeError, TokenRef, TokenTag,
+    SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRangeError, TokenRef, TokenShape,
+    TokenTag,
 };
 use rustc_hash::FxHashSet;
 
@@ -96,12 +97,20 @@ pub(crate) fn recognize_qualified_selection(
     tokens: TokenFactView<'_>,
     path_index: usize,
 ) -> Option<ScannedQualifiedSelection> {
-    let path = tokens.get(path_index)?;
+    qualified_selection(
+        tokens.get(path_index)?,
+        tokens.get(path_index.checked_add(1)?)?,
+    )
+}
+
+fn qualified_selection(
+    path: ScannedToken,
+    selected: ScannedToken,
+) -> Option<ScannedQualifiedSelection> {
     if path.tag != TokenTag::PATH {
         return None;
     }
     let path_syntax_id = path.path_syntax_id?;
-    let selected = tokens.get(path_index.checked_add(1)?)?;
     if selected.tag != TokenTag::SYMBOL {
         return None;
     }
@@ -132,62 +141,89 @@ pub(crate) fn scanned_symbol_is_qualified_selection(
 /// WHAT: produces `InitializerReference` hints for every bare symbol that is not a
 /// dot/namespace accessor, an assignment target, preceded by a dot/double-colon, a direct
 /// `$slot`/`$in` target, or the selected symbol of a preceding qualified path.
-/// WHY: indexed callers read on demand from slices or canonical stores without projecting
-/// a per-query window first; the scan touches only its window.
+/// WHY: both contiguous and segmented callers use the same forward scan without copying a window.
 pub(crate) fn collect_scanned_symbol_references(
     tokens: TokenFactView<'_>,
     source_id: SourceId,
     string_table: &StringTable,
 ) -> Vec<InitializerReference> {
+    collect_symbol_references(
+        (0..tokens.len()).filter_map(|index| tokens.shape_and_span(index)),
+        source_id,
+        string_table,
+    )
+}
+
+/// Scan a retained cursor in logical order, including across source gaps.
+pub(crate) fn collect_cursor_symbol_references(
+    mut cursor: TokenCursor<'_>,
+    source_id: SourceId,
+    string_table: &StringTable,
+) -> Vec<InitializerReference> {
+    collect_symbol_references(
+        std::iter::from_fn(|| cursor.advance().map(|token| (token.shape(), token.span()))),
+        source_id,
+        string_table,
+    )
+}
+
+fn collect_symbol_references(
+    tokens: impl Iterator<Item = (TokenShape, LocalSpan)>,
+    source_id: SourceId,
+    string_table: &StringTable,
+) -> Vec<InitializerReference> {
     let mut references = Vec::new();
 
-    for index in 0..tokens.len() {
-        let Some(token) = tokens.get(index) else {
+    let mut tokens = tokens.peekable();
+    let mut next = tokens.next();
+    let mut previous = None;
+    let mut static_slot_target = false;
+    while let Some((shape, span)) = next {
+        next = tokens.next();
+        let token = ScannedToken::from_shape(shape, span);
+        let preceding = previous.replace(token);
+        let skip_as_slot_target = static_slot_target;
+        // Template slot-name parsers skip authored newlines before a static target.
+        if token.tag != TokenTag::NEWLINE {
+            static_slot_target = token.tag == TokenTag::STYLE_DIRECTIVE
+                && shape.string_id().is_some_and(|id| {
+                    matches!(
+                        string_table.resolve(id),
+                        SLOT_DIRECTIVE_NAME | SUPPLIED_DIRECTIVE_NAME | INSERT_DIRECTIVE_NAME
+                    )
+                });
+        }
+
+        let Some(name) = token.symbol else {
             continue;
         };
 
-        let Some(name) = token.symbol.filter(|_| token.tag == TokenTag::SYMBOL) else {
-            continue;
-        };
-
-        let previous = index
-            .checked_sub(1)
-            .and_then(|i| tokens.get(i))
-            .map(|t| t.tag);
-        if previous == Some(TokenTag::DOT) || previous == Some(TokenTag::DOUBLE_COLON) {
+        // Accessor members and qualified selections belong to the preceding token, not to a
+        // bare value reference or local dependency of their own.
+        if preceding.is_some_and(|previous| {
+            matches!(previous.tag, TokenTag::DOT | TokenTag::DOUBLE_COLON)
+                || qualified_selection(previous, token).is_some()
+        }) {
             continue;
         }
 
-        // A symbol immediately after a dependency path is that occurrence's selected name, not a
-        // bare value reference. Skipping it here keeps the qualified occurrence the single owner
-        // of the selected token, so no false local-name edge or collision is derived.
-        if scanned_symbol_is_qualified_selection(tokens, index) {
+        if skip_as_slot_target {
             continue;
         }
 
-        if is_static_slot_target(tokens, index, string_table) {
-            continue;
-        }
-
-        let next = index
-            .checked_add(1)
-            .and_then(|next_index| tokens.get(next_index))
-            .map(|t| t.tag);
+        let next = next.map(|(shape, _)| shape.tag());
         if next == Some(TokenTag::ASSIGN) || next == Some(TokenTag::AS) {
             continue;
         }
 
         let dot_member = if next == Some(TokenTag::DOT) {
-            index
-                .checked_add(2)
-                .and_then(|next_index| tokens.get(next_index))
-                .and_then(|member| {
-                    if member.tag == TokenTag::SYMBOL {
-                        member.symbol
-                    } else {
-                        None
-                    }
-                })
+            tokens.peek().and_then(|(member, _)| {
+                if member.tag() == TokenTag::SYMBOL {
+                    member.string_id()
+                } else {
+                    None
+                }
+            })
         } else {
             None
         };
@@ -433,43 +469,6 @@ fn collect_match_payload_names(
     }
 }
 
-/// Whether the symbol at `index` is the static target name immediately after `$slot`, `$supplied`
-/// or `$in`.
-///
-/// WHY: slot, guard and insert target names live in the receiving template's slot schema, not in
-/// lexical value scope, so a constant with the same spelling is not a reference here. Only the
-/// target is skipped: default expressions and insert values continue through ordinary scanning.
-fn is_static_slot_target(
-    tokens: TokenFactView<'_>,
-    index: usize,
-    string_table: &StringTable,
-) -> bool {
-    let mut previous_index = index;
-
-    while let Some(candidate) = previous_index.checked_sub(1) {
-        previous_index = candidate;
-        let Some(token) = tokens.get(candidate) else {
-            return false;
-        };
-
-        match token.tag {
-            // The AST slot parser skips authored newlines before the target.
-            TokenTag::NEWLINE => continue,
-            TokenTag::STYLE_DIRECTIVE => {
-                return tokens.style_directive_name(candidate).is_some_and(|name| {
-                    let name = string_table.resolve(name);
-                    name == SLOT_DIRECTIVE_NAME
-                        || name == SUPPLIED_DIRECTIVE_NAME
-                        || name == INSERT_DIRECTIVE_NAME
-                });
-            }
-            _ => return false,
-        }
-    }
-
-    false
-}
-
 /// One short-lived scanned token fact for tag-based shared scanners.
 ///
 /// WHAT: carries the stable `TokenTag`, optional interned symbol payload and exact
@@ -484,18 +483,32 @@ pub(crate) struct ScannedToken {
     pub(crate) span: LocalSpan,
 }
 
+impl ScannedToken {
+    fn from_shape(shape: TokenShape, span: LocalSpan) -> Self {
+        let tag = shape.tag();
+        Self {
+            tag,
+            symbol: if tag == TokenTag::SYMBOL {
+                shape.string_id()
+            } else {
+                None
+            },
+            path_syntax_id: shape.path_syntax_id(),
+            span,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum TokenFactView<'a> {
-    Canonical {
-        tokens: &'a SourceTokens,
-        start: usize,
-        end: usize,
-    },
+pub(crate) struct TokenFactView<'a> {
+    tokens: &'a SourceTokens,
+    start: usize,
+    end: usize,
 }
 
 impl<'a> TokenFactView<'a> {
     pub(crate) fn from_source(tokens: &'a SourceTokens) -> Self {
-        Self::Canonical {
+        Self {
             tokens,
             start: 0,
             end: tokens.len(),
@@ -517,7 +530,7 @@ impl<'a> TokenFactView<'a> {
             });
         }
         let range = tokens.range(range.start(), range.end())?;
-        Ok(Self::Canonical {
+        Ok(Self {
             tokens,
             start: range.start().index(),
             end: range.end().index(),
@@ -529,17 +542,10 @@ impl<'a> TokenFactView<'a> {
         if start > end || end > self.len() {
             return None;
         }
-        let Self::Canonical {
-            tokens,
-            start: base,
-            end: base_end,
-        } = self;
-        let bounded_start = base.checked_add(start)?;
-        let bounded_end = base.checked_add(end)?;
-        (bounded_end <= base_end).then_some(Self::Canonical {
-            tokens,
-            start: bounded_start,
-            end: bounded_end,
+        Some(Self {
+            tokens: self.tokens,
+            start: self.start + start,
+            end: self.start + end,
         })
     }
 
@@ -550,8 +556,8 @@ impl<'a> TokenFactView<'a> {
     /// WHY: const-body dependency filtering must reuse the binding grammar instead of inventing a
     ///      second declaration recognizer.
     fn cursor_at(self, offset: usize) -> Result<TokenCursor<'a>, InfrastructureFailure> {
-        let Self::Canonical { tokens, start, end } = self;
-        let absolute = start.checked_add(offset).ok_or_else(|| {
+        let end = self.end;
+        let absolute = self.start.checked_add(offset).ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::HeaderParsing,
                 "const body local-binding cursor offset overflowed",
@@ -576,7 +582,7 @@ impl<'a> TokenFactView<'a> {
             )
         })?;
         let range = TokenRange::try_new_for(
-            tokens,
+            self.tokens,
             TokenIndex::from_raw(start),
             TokenIndex::from_raw(end),
         )
@@ -586,7 +592,7 @@ impl<'a> TokenFactView<'a> {
                 format!("const body local-binding token range failed: {error:?}"),
             )
         })?;
-        TokenCursor::new(tokens, range).map_err(|error| {
+        TokenCursor::new(self.tokens, range).map_err(|error| {
             InfrastructureFailure::internal(
                 CompilerStage::HeaderParsing,
                 format!("const body local-binding cursor failed: {error:?}"),
@@ -595,47 +601,23 @@ impl<'a> TokenFactView<'a> {
     }
 
     pub(crate) fn len(self) -> usize {
-        match self {
-            Self::Canonical { start, end, .. } => end - start,
+        self.end - self.start
+    }
+
+    fn shape_and_span(self, index: usize) -> Option<(TokenShape, LocalSpan)> {
+        if index >= self.len() {
+            return None;
         }
+        let absolute = self.start + index;
+        Some((
+            *self.tokens.shapes().get(absolute)?,
+            *self.tokens.spans().get(absolute)?,
+        ))
     }
 
     pub(crate) fn get(self, index: usize) -> Option<ScannedToken> {
-        let Self::Canonical { tokens, start, end } = self;
-        let absolute = start.checked_add(index)?;
-        if absolute >= end {
-            return None;
-        }
-        let shape = tokens.shapes().get(absolute).copied()?;
-        let span = tokens.spans().get(absolute).copied()?;
-        let tag = shape.tag();
-        Some(ScannedToken {
-            tag,
-            symbol: if tag == TokenTag::SYMBOL {
-                shape.string_id()
-            } else {
-                None
-            },
-            path_syntax_id: shape.path_syntax_id(),
-            span,
-        })
-    }
-
-    /// The interned `$directive` name when the token at `index` is a style directive.
-    ///
-    /// WHY: directive identity is a token payload rather than a symbol, so reference scanning
-    /// needs one checked payload read to recognise directives whose next symbol is not a value.
-    fn style_directive_name(self, index: usize) -> Option<StringId> {
-        let Self::Canonical { tokens, start, end } = self;
-        let absolute = start.checked_add(index)?;
-        if absolute >= end {
-            return None;
-        }
-        let shape = tokens.shapes().get(absolute).copied()?;
-        if shape.tag() != TokenTag::STYLE_DIRECTIVE {
-            return None;
-        }
-        shape.string_id()
+        let (shape, span) = self.shape_and_span(index)?;
+        Some(ScannedToken::from_shape(shape, span))
     }
 }
 
@@ -649,6 +631,10 @@ pub(crate) struct NestingDepth {
 impl NestingDepth {
     pub(crate) fn is_top_level(self) -> bool {
         self.parenthesis == 0 && self.curly == 0 && self.template == 0
+    }
+
+    pub(crate) fn in_template(self) -> bool {
+        self.template != 0
     }
 
     pub(crate) fn step_tag(&mut self, tag: TokenTag) {

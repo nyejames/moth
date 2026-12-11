@@ -489,18 +489,22 @@ fn multiline_trait_closer_after_a_requirement_reports_the_closer_and_must_colon(
 
 #[test]
 fn trait_closer_trailing_code_reports_the_first_trailing_token() {
-    let source = "MARKER must:\n; io.line(\"x\")\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+    for (source, trailing) in [
+        ("MARKER must:\n; io.line(\"x\")\n", "io"),
+        ("MARKER must:\n;}\n", "}"),
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
 
-    assert_scope_layout_diagnostic(
-        outcome,
-        "trait closer trailing code",
-        "invalid_scope_layout.content_after_closer",
-        source_span_for(source, "io", 0),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
-        )],
-    );
+        assert_scope_layout_diagnostic(
+            outcome,
+            "trait closer trailing code",
+            "invalid_scope_layout.content_after_closer",
+            source_span_for(source, trailing, 0),
+            &[(
+                ExpectedScopeLayoutLabel::EarlierCloser,
+                source_span_for(source, ";", 0),
+            )],
+        );
+    }
 }

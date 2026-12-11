@@ -3,7 +3,7 @@ Pair type A, B = |first A, second B|
 -- Duplicate children share one shape at every level, rather than forming a tree.
 -- Keep runtime depth at 16: concrete type materialisation still expands outside
 -- numeric inference. The depth-40 no-producer unit case owns deeper DAG coverage.
-read_leaf || -> U64:
+read_leaf {  -> U64:
     value_0 = 4_294_967_296
     value_1 = Pair(value_0, value_0)
     value_2 = Pair(value_1, value_1)
@@ -23,7 +23,7 @@ read_leaf || -> U64:
     value_16 = Pair(value_15, value_15)
 
     return value_16.first.first.first.first.first.first.first.first.first.first.first.first.first.first.first.first
-;
+}
 
 leaf = read_leaf()
 ~[:shared_pair=[leaf]]

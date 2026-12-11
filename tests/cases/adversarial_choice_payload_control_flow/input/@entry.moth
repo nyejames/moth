@@ -5,7 +5,7 @@
 default_success #= TaskResult::Success(42, "default")
 
 -- Function returning choice
-make_result |n I32| -> TaskResult:
+make_result {n I32  -> TaskResult:
     if n is 0:
         return TaskResult::Pending
     ;
@@ -13,10 +13,10 @@ make_result |n I32| -> TaskResult:
         return TaskResult::Failure("too big", 99)
     ;
     return TaskResult::Success(n, "num")
-;
+}
 
 -- Function accepting choice
-handle_result |r TaskResult| -> String:
+handle_result {r TaskResult  -> String:
     if r is:
         Success(value, label) =>
             if value > 10:
@@ -26,16 +26,16 @@ handle_result |r TaskResult| -> String:
         Failure(reason, code) => return "failed"
         Pending => return "waiting"
     ;
-;
+}
 
 -- Helper for nested match (avoids shadowing)
-describe_task |t TaskResult| -> String:
+describe_task {t TaskResult  -> String:
     if t is:
         Success(value, label) => return "inner_ok"
         Failure(reason, code) => return "inner_fail"
         Pending => return "inner_pending"
     ;
-;
+}
 
 small_handled = handle_result(make_result(1))
 large_handled = handle_result(default_success)
@@ -90,12 +90,12 @@ if outer is:
 formatted = format_task(default_success)
 
 -- Result interop: convert choice to result
-read_task |n I32| -> TaskResult, Error!:
+read_task {n I32  -> TaskResult, Error!:
     if n is 0:
         return! Error("zero")
     ;
     return TaskResult::Success(n, "ok")
-;
+}
 
 recovery_count ~= 0
 recovery_error ~= ""
@@ -118,13 +118,13 @@ if recovered_result is:
     Pending => ~recovered_summary = "pending"
 ;
 -- Extract label from choice into a function to avoid borrow checker issues with captures
-extract_label |t TaskResult| -> String:
+extract_label {t TaskResult  -> String:
     if t is:
         Success(value, label) => return label
         Failure(reason, code) => return "fail"
         Pending => return "pending"
     ;
-;
+}
 
 interop_label = extract_label(interop_result)
 

@@ -1,6 +1,6 @@
 @sizes capacity
 
-render_facade || -> String:
+render_facade {  -> String:
     items ~[capacity String] = {}
     ~items.push("w") catch:
     ;
@@ -17,6 +17,6 @@ render_facade || -> String:
     ;
     len = items.length()
     return [:fixed_collection_facade_capacity_success first=[first] length=[len]]
-;
+}
 
 ~[:[render_facade()]]

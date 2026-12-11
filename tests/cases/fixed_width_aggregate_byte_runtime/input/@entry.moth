@@ -11,18 +11,18 @@ Box type T = |
     value T,
 |
 
-read_amount |item Reading| -> I16:
+read_amount {item Reading  -> I16:
     if item is:
         Sample(value) => return value
         Empty => return 0
     ;
-;
+}
 
-make_byte_values |raw Byte, other Byte| -> [Byte], U8:
+make_byte_values {raw Byte, other Byte  -> [Byte], U8:
     values [Byte] = {raw, other}
     first U8 = cast raw
     return values, first
-;
+}
 
 ledger ~= Ledger(balance = 9007199254740993)
 copied_ledger ~= copy ledger

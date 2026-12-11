@@ -1,4 +1,4 @@
-render || -> String:
+render {  -> String:
     items [2 + 2 I32] = {}
     return ""
-;
+}

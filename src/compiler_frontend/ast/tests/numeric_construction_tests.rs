@@ -1184,7 +1184,7 @@ fn complete_folded_body(binding_count: usize, conflicting: bool) {
     if conflicting {
         source.push_str("incompatible U64 = origin_0\n");
     }
-    source.push_str(";\n");
+    source.push('}');
 
     let mut source_context = TestSourceContext::new("folded_body.moth");
     let mut paths = PathInternerFork::empty();
@@ -1198,7 +1198,8 @@ fn complete_folded_body(binding_count: usize, conflicting: bool) {
         .expect("body source should tokenize");
     let root = body_context(lexed.logical_path, &paths);
     let handle = root.numeric_construction_handle();
-    let range = TokenRange::from_raw(lexed.tokens.source(), 0, lexed.tokens.len() as u32)
+    // Header capture excludes the callable brace; it is immediately before the file EOF.
+    let range = TokenRange::from_raw(lexed.tokens.source(), 0, lexed.tokens.len() as u32 - 2)
         .expect("body range should fit");
     let mut cursor =
         AstCursor::from_source_tokens(&lexed.tokens, range).expect("body cursor should build");

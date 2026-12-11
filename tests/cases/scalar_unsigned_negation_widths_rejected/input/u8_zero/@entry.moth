@@ -1,4 +1,4 @@
 value #U8 = 0
-reject ||:
+reject { :
     negated = -value
-;
+}

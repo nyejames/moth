@@ -1,4 +1,4 @@
-render_loop_mutation || -> String:
+render_loop_mutation {  -> String:
     values ~= {0}
     i ~= 0
     loop i < 3:
@@ -7,6 +7,6 @@ render_loop_mutation || -> String:
     ;
     len = values.length()
     return [:collection_mutation_inside_loop len=[len]]
-;
+}
 
 ~[:[render_loop_mutation()]]

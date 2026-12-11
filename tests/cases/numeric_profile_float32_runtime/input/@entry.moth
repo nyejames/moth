@@ -1,18 +1,18 @@
-add |left F32, right F32| -> F32:
+add {left F32, right F32  -> F32:
     return left + right
-;
+}
 
-multiply |left F32, right F32| -> F32, Error!:
+multiply {left F32, right F32  -> F32, Error!:
     return left * right
-;
+}
 
-format_float |value F32| -> String:
+format_float {value F32  -> String:
     return cast value
-;
+}
 
-parse_float |text String| -> F32, Error!:
+parse_float {text String  -> F32, Error!:
     return cast text
-;
+}
 
 sum_text = format_float(add(0.1, 0.2))
 overflow_value = multiply(3.4e38, 3.4e38) catch:

@@ -1,6 +1,6 @@
 Pair = |left [I32], retained [String = [[I32]]]|
 
-probe || -> String:
+probe {  -> String:
     child [I32] = {1}
     original = Pair(child, {"item" = {child}})
     detached ~= copy original
@@ -12,6 +12,6 @@ probe || -> String:
     copied = copied_child.length()
     unchanged = original_child.length()
     return [:copied=[copied] original=[unchanged]]
-;
+}
 
 ~[:[probe()]]

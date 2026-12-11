@@ -1,5 +1,5 @@
-helper || -> String:
+helper {  -> String:
     return "src"
-;
+}
 
 sample_key #= helper()

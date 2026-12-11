@@ -41,7 +41,7 @@ use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
 #[test]
 fn rejects_non_single_conditions_scrutinees_and_assertion_arguments() {
-    let producers = "pair || -> Bool, Bool:\nreturn true, false\n;\nempty ||:\nreturn\n;\n";
+    let producers = "pair {  -> Bool, Bool:\nreturn true, false\n}\nempty { :\nreturn\n}\n";
     for (statement, receiver, produced_count) in [
         ("if pair():\n;\n", ValueReceiverContext::Condition, 2),
         ("if empty():\n;\n", ValueReceiverContext::Condition, 0),
@@ -666,10 +666,10 @@ fn parses_exhaustive_choice_match_without_else_marks_exhaustive_choice() {
 #[test]
 fn rejects_bodyless_statement_match_arm_nested_in_catch() {
     let failure = parse_single_file_ast_diagnostic(
-        "can_error || -> I32, Error!:\n\
+        "can_error {  -> I32, Error!:\n\
          return 1\n\
-         ;\n\
-         recover || -> I32:\n\
+         }\n\
+         recover {  -> I32:\n\
              return can_error() catch:\n\
                  if 1 is:\n\
                      1 =>\n\
@@ -677,7 +677,7 @@ fn rejects_bodyless_statement_match_arm_nested_in_catch() {
                  ;\n\
                  then 2\n\
              ;\n\
-         ;\n",
+         }\n",
     );
     assert_ast_diagnostic(
         &failure,
@@ -689,10 +689,10 @@ fn rejects_bodyless_statement_match_arm_nested_in_catch() {
 #[test]
 fn rejects_statement_match_expression_body_nested_in_catch() {
     let failure = parse_single_file_ast_diagnostic(
-        "can_error || -> I32, Error!:\n\
+        "can_error {  -> I32, Error!:\n\
          return 1\n\
-         ;\n\
-         recover || -> I32:\n\
+         }\n\
+         recover {  -> I32:\n\
              return can_error() catch:\n\
                  if 1 is:\n\
                      1 => \"text\"\n\
@@ -700,7 +700,7 @@ fn rejects_statement_match_expression_body_nested_in_catch() {
                  ;\n\
                  then 2\n\
              ;\n\
-         ;\n",
+         }\n",
     );
     assert_ast_diagnostic(
         &failure,
@@ -756,11 +756,11 @@ fn rejects_symbol_shaped_colon_arm_as_an_expected_arm_header() {
     // stops there and the match parser names the missing arm header.
     let sources = [
         (
-            "Status :: Ready, Busy;\nhandle |s Status|:\n    if s is:\n        Ready => io.line(\"ready\")\n        Busy: io.line(\"busy\")\n        else => io.line(\"other\")\n    ;\n;\n",
+            "Status :: Ready, Busy;\nhandle {s Status :\n    if s is:\n        Ready => io.line(\"ready\")\n        Busy: io.line(\"busy\")\n        else => io.line(\"other\")\n    ;\n}\n",
             "Busy",
         ),
         (
-            "work ||:\n    value = 1\n    if value is:\n        1 => io.line(\"one\")\n        Ready: io.line(\"ready\")\n        else => io.line(\"other\")\n    ;\n;\n",
+            "work { :\n    value = 1\n    if value is:\n        1 => io.line(\"one\")\n        Ready: io.line(\"ready\")\n        else => io.line(\"other\")\n    ;\n}\n",
             "Ready",
         ),
     ];
@@ -988,7 +988,7 @@ fn parses_exhaustive_nested_match_before_outer_arm() {
     }
 
     let _ = parse_single_file_ast(
-        "choose |value I32, optional I32?| -> I32:\n    if value is:\n        1 =>\n            return if optional is:\n                none => then 0\n                |item| => then item\n            ;\n\n        2 => return 2\n        else => return 0\n    ;\n;\n",
+        "choose {value I32, optional I32?  -> I32:\n    if value is:\n        1 =>\n            return if optional is:\n                none => then 0\n                |item| => then item\n            ;\n\n        2 => return 2\n        else => return 0\n    ;\n}\n",
     );
 }
 
@@ -1003,8 +1003,8 @@ fn rejects_semicolon_between_match_arms() {
         "value = 1\nif value is:\n    1 => if true: io.line([: [\"one\"]]);\n    ;\n    2 => io.line([: [\"two\"]])\n    else => io.line([: [\"other\"]])\n;\n",
         // Header capture sees the later arm outside any open match. The earlier arm delimiter
         // still wins over the invalid function closer and the code or closer after it.
-        "f ||:\n    if true is:\n        true => return;\n        else => return\n    ;;\n",
-        "f ||:\n    if true is:\n        true => return;\n        else => return\n    ; x()\n;\n",
+        "f { :\n    if true is:\n        true => return;\n        else => return\n    ;}\n",
+        "f { :\n    if true is:\n        true => return;\n        else => return\n    ; x()\n}\n",
     ];
 
     for source in sources {
@@ -1274,7 +1274,7 @@ fn routes_missing_inline_else_at_assignment_boundary_through_value_if_missing_el
     // The assignment receiver keeps a real newline before the next statement,
     // so the absent `else` must be routed through the structured reason.
     assert_inline_control_flow_reason(
-        "choose |condition Bool| -> I32:\n    result ~= 0\n    ~result = if condition then 10\n    return result\n;\nvalue = choose(false)\n",
+        "choose {condition Bool  -> I32:\n    result ~= 0\n    ~result = if condition then 10\n    return result\n}\nvalue = choose(false)\n",
         "invalid_control_flow_statement.value_if_missing_else",
     );
 }
@@ -1284,7 +1284,7 @@ fn routes_missing_inline_else_at_return_boundary_through_value_if_missing_else()
     // The return receiver keeps a real newline before the block close, so the
     // absent `else` must be routed through the structured reason.
     assert_inline_control_flow_reason(
-        "choose |condition Bool| -> I32:\n    return if condition then 10\n;\nvalue = choose(false)\n",
+        "choose {condition Bool  -> I32:\n    return if condition then 10\n}\nvalue = choose(false)\n",
         "invalid_control_flow_statement.value_if_missing_else",
     );
 }
@@ -1294,11 +1294,11 @@ fn preserves_inline_multiline_when_newline_precedes_an_authored_else() {
     // A real newline before an authored `else` stays the multiline inline form
     // at both assignment and return receivers, not a missing-`else` diagnostic.
     assert_inline_control_flow_reason(
-        "choose |condition Bool| -> I32:\n    result ~= 0\n    ~result = if condition then 10\nelse 0\n    return result\n;\nvalue = choose(false)\n",
+        "choose {condition Bool  -> I32:\n    result ~= 0\n    ~result = if condition then 10\nelse 0\n    return result\n}\nvalue = choose(false)\n",
         "invalid_control_flow_statement.inline_value_if_multiline",
     );
     assert_inline_control_flow_reason(
-        "choose |condition Bool| -> I32:\n    return if condition then 10\nelse 0\n;\nvalue = choose(false)\n",
+        "choose {condition Bool  -> I32:\n    return if condition then 10\nelse 0\n}\nvalue = choose(false)\n",
         "invalid_control_flow_statement.inline_value_if_multiline",
     );
     assert_inline_control_flow_reason(
@@ -1313,7 +1313,7 @@ fn multiline_option_literal_predicate_stays_inline_value_if_multiline() {
     // newline before `then` must stay the multiline diagnostic rather than
     // the option-literal predicate reason.
     assert_inline_control_flow_reason(
-        "choose |maybe String?| -> String:\n    return if maybe is \"Priya\"\nthen \"hi\" else \"guest\"\n;\nvalue = choose(none)\n",
+        "choose {maybe String?  -> String:\n    return if maybe is \"Priya\"\nthen \"hi\" else \"guest\"\n}\nvalue = choose(none)\n",
         "invalid_control_flow_statement.inline_value_if_multiline",
     );
 }
@@ -1321,7 +1321,7 @@ fn multiline_option_literal_predicate_stays_inline_value_if_multiline() {
 #[test]
 fn ignores_else_owned_by_a_later_statement() {
     assert_inline_control_flow_reason(
-        "choose |condition Bool| -> I32:\n    result ~= 0\n    ~result = if condition then 10\n    if condition:\n        ~result = 1\n    else\n        ~result = 2\n    ;\n    return result\n;\nvalue = choose(false)\n",
+        "choose {condition Bool  -> I32:\n    result ~= 0\n    ~result = if condition then 10\n    if condition:\n        ~result = 1\n    else\n        ~result = 2\n    ;\n    return result\n}\nvalue = choose(false)\n",
         "invalid_control_flow_statement.value_if_missing_else",
     );
 }
@@ -1457,13 +1457,13 @@ fn newline_between_is_and_option_capture_is_not_committed_as_option_capture() {
 fn capture_collisions_use_duplicate_declaration_with_the_authored_local_label() {
     for (source, capture_name, previous_occurrence, capture_occurrence) in [
         (
-            "holder |maybe I32?| -> I32:\n    amount = 1\n    return if maybe is |amount| then amount else 0\n;\n",
+            "holder {maybe I32?  -> I32:\n    amount = 1\n    return if maybe is |amount| then amount else 0\n}\n",
             "amount",
             0,
             1,
         ),
         (
-            "Response :: Ready |amount I32|;\n\nholder |subject Response| -> I32:\n    amount = 1\n    return if subject is:\n        Ready(amount) => then amount\n    ;\n;\n",
+            "Response :: Ready |amount I32|;\n\nholder {subject Response  -> I32:\n    amount = 1\n    return if subject is:\n        Ready(amount) => then amount\n    ;\n}\n",
             "amount",
             1,
             2,
@@ -1512,12 +1512,12 @@ fn capture_collisions_without_an_authored_binding_omit_the_label() {
     // second occurrence; an option capture has no earlier source occurrence.
     for (source, capture_name, capture_occurrence) in [
         (
-            "holder |maybe I32?| -> I32:\n    return if maybe is |io| then 1 else 0\n;\n",
+            "holder {maybe I32?  -> I32:\n    return if maybe is |io| then 1 else 0\n}\n",
             "io",
             0,
         ),
         (
-            "Response :: Ready |io I32|;\n\nholder |subject Response| -> I32:\n    return if subject is:\n        Ready(io) => then io\n    ;\n;\n",
+            "Response :: Ready |io I32|;\n\nholder {subject Response  -> I32:\n    return if subject is:\n        Ready(io) => then io\n    ;\n}\n",
             "io",
             1,
         ),
@@ -1559,26 +1559,26 @@ fn capture_collisions_without_an_authored_binding_omit_the_label() {
 fn accepts_valid_scope_closer_layouts() {
     let sources = [
         // `else` introduces the terminal body, so the final `;` may share its line.
-        "run |ready Bool| -> I32:\n    if ready: return 1 else return 2;\n;\n",
+        "run {ready Bool  -> I32:\n    if ready: return 1 else return 2;\n}\n",
         // A later `else` line still closes inline with its own body.
-        "run |ready Bool| -> I32:\n    if ready:\n        return 1\n    else return 2\n    ;\n;\n",
+        "run {ready Bool  -> I32:\n    if ready:\n        return 1\n    else return 2\n    ;\n}\n",
         // An empty inline block closes on its opener's line.
         "if true: ;\n",
         // An empty multiline block closes on its own line.
-        "run |ready Bool|:\n    if ready:\n    ;\n;\n",
+        "run {ready Bool :\n    if ready:\n    ;\n}\n",
         // Blank and comment-only lines are legal inside a block and before a standalone closer.
-        "run |ready Bool|:\n\n    -- blank and comment lines stay legal inside a block\n    if ready:\n        io.line(\"ready\")\n    -- a comment may sit between the body and its closer\n    ;\n;\n",
+        "run {ready Bool :\n\n    -- blank and comment lines stay legal inside a block\n    if ready:\n        io.line(\"ready\")\n    -- a comment may sit between the body and its closer\n    ;\n}\n",
         // A comment may follow a legal closer.
         "if true: ; -- closed\n",
         // CRLF and bare CR follow the same layout decisions as LF.
-        "run |ready Bool| -> I32:\r\n    if ready: return 1 else return 2;\r\n;\r\n",
-        "run |ready Bool| -> I32:\r    if ready: return 1 else return 2;\r;\r",
+        "run {ready Bool  -> I32:\r\n    if ready: return 1 else return 2;\r\n}\r\n",
+        "run {ready Bool  -> I32:\r    if ready: return 1 else return 2;\r}\r",
         // The terminal `else =>` arm introduces the body whose `;` closes the match.
-        "Status :: Ready, Busy;\npick |status Status|:\n    if status is:\n        Ready => return\n        else => return;\n;\n",
+        "Status :: Ready, Busy;\npick {status Status :\n    if status is:\n        Ready => return\n        else => return;\n}\n",
         // A value-producing block closes with one final `;` after its `else` body.
-        "choose |ready Bool| -> I32:\n    value = if ready:\n        then 1\n    else\n        then 2\n    ;\n    return value\n;\n",
+        "choose {ready Bool  -> I32:\n    value = if ready:\n        then 1\n    else\n        then 2\n    ;\n    return value\n}\n",
         // A loop opened on its own line may close inline.
-        "count |n I32|:\n    loop 0 to n: io.line(\"x\");\n;\n",
+        "count {n I32 :\n    loop 0 to n: io.line(\"x\");\n}\n",
     ];
 
     for source in sources {
@@ -1592,19 +1592,19 @@ fn accepts_valid_scope_closer_layouts() {
 fn rejects_statement_if_scope_layout_violations() {
     let rows = [
         (
-            "run |ready Bool|: if ready: return 1;\n;\n",
+            "run {ready Bool : if ready: return 1;\n}\n",
             "invalid_scope_layout.nested_scope_opener_on_line",
             LayoutSite::nth(":", 1),
             LayoutSite::first(":"),
         ),
         (
-            "run |ready Bool| -> I32:\n    if ready:\n        io.line(\"x\");\n    ;\n;\n",
+            "run {ready Bool  -> I32:\n    if ready:\n        io.line(\"x\");\n    ;\n}\n",
             "invalid_scope_layout.multiline_closer_after_code",
             LayoutSite::first(";"),
             LayoutSite::nth(":", 1),
         ),
         (
-            "run |ready Bool|:\n    if ready:\n        io.line(\"x\")\n    ; io.line(\"after\")\n;\n",
+            "run {ready Bool :\n    if ready:\n        io.line(\"x\")\n    ; io.line(\"after\")\n}\n",
             "invalid_scope_layout.content_after_closer",
             LayoutSite::nth("io", 1),
             LayoutSite::first(";"),
@@ -1616,7 +1616,7 @@ fn rejects_statement_if_scope_layout_violations() {
             LayoutSite::first(";"),
         ),
         (
-            "run |ready Bool| -> I32:\n    if ready: return 1; else return 2;\n;\n",
+            "run {ready Bool  -> I32:\n    if ready: return 1; else return 2;\n}\n",
             "invalid_scope_layout.content_after_closer",
             LayoutSite::first("else"),
             LayoutSite::first(";"),
@@ -1692,13 +1692,13 @@ fn grouped_semicolon_in_a_match_arm_keeps_its_expression_diagnostic() {
 fn rejects_match_scope_layout_violations() {
     let rows = [
         (
-            "Status :: Ready, Busy;\npick |status Status|:\n    if status is:\n        Ready => return\n        else => return\n    ;;\n;\n",
+            "Status :: Ready, Busy;\npick {status Status :\n    if status is:\n        Ready => return\n        else => return\n    ;;\n}\n",
             "invalid_scope_layout.additional_closer_on_line",
             LayoutSite::nth(";", 2),
             LayoutSite::nth(";", 1),
         ),
         (
-            "Status :: Ready, Busy;\npick |status Status|:\n    if status is:\n        Ready => return\n        else => return\n    ; next()\n;\n",
+            "Status :: Ready, Busy;\npick {status Status :\n    if status is:\n        Ready => return\n        else => return\n    ; next()\n}\n",
             "invalid_scope_layout.content_after_closer",
             LayoutSite::first("next"),
             LayoutSite::nth(";", 1),
@@ -1718,8 +1718,8 @@ fn rejects_match_scope_layout_violations() {
 #[test]
 fn rejects_later_line_else_after_a_closed_then_body() {
     let sources = [
-        "run |ready Bool| -> I32:\n    if ready:\n        return 1\n    ;\nelse\n    return 2\n;\n;\n",
-        "recover |maybe I32?|:\n    if maybe is |value|:\n        io.line(\"present\")\n    ;\nelse\n    io.line(\"absent\")\n;\n;\n",
+        "run {ready Bool  -> I32:\n    if ready:\n        return 1\n    ;\nelse\n    return 2\n;\n}\n",
+        "recover {maybe I32? :\n    if maybe is |value|:\n        io.line(\"present\")\n    ;\nelse\n    io.line(\"absent\")\n;\n}\n",
     ];
 
     for source in sources {
@@ -1740,19 +1740,19 @@ fn rejects_later_line_else_after_a_closed_then_body() {
 fn rejects_option_capture_and_value_block_scope_layout_violations() {
     let rows = [
         (
-            "recover |maybe I32?|:\n    if maybe is |value|: io.line(\"present\"); else io.line(\"absent\");\n;\n",
+            "recover {maybe I32? :\n    if maybe is |value|: io.line(\"present\"); else io.line(\"absent\");\n}\n",
             "invalid_scope_layout.content_after_closer",
             LayoutSite::first("else"),
             LayoutSite::first(";"),
         ),
         (
-            "choose |ready Bool| -> I32:\n    value = if ready: then 1; else then 2;\n    return value\n;\n",
+            "choose {ready Bool  -> I32:\n    value = if ready: then 1; else then 2;\n    return value\n}\n",
             "invalid_scope_layout.content_after_closer",
             LayoutSite::first("else"),
             LayoutSite::first(";"),
         ),
         (
-            "choose |ready Bool| -> I32:\n    value = if ready: then 1 else then 2; next()\n    return value\n;\n",
+            "choose {ready Bool  -> I32:\n    value = if ready: then 1 else then 2; next()\n    return value\n}\n",
             "invalid_scope_layout.content_after_closer",
             LayoutSite::first("next"),
             LayoutSite::first(";"),
@@ -1766,7 +1766,7 @@ fn rejects_option_capture_and_value_block_scope_layout_violations() {
 
     // A `;` that completes the value block's then branch leaves the written `else` outside it.
     let failure = parse_single_file_ast_diagnostic(
-        "choose |ready Bool| -> I32:\n    value = if ready:\n        then 1\n    ;\n    else\n        then 2\n    ;\n    return value\n;\n",
+        "choose {ready Bool  -> I32:\n    value = if ready:\n        then 1\n    ;\n    else\n        then 2\n    ;\n    return value\n}\n",
     );
     assert_ast_diagnostic(
         &failure,

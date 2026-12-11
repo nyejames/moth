@@ -1,9 +1,9 @@
-empty_values type T || -> [T]:
+empty_values type T {  -> [T]:
     return {}
-;
+}
 
-keep_values |values [I32]| -> [I32]:
+keep_values {values [I32]  -> [I32]:
     return values
-;
+}
 
 values [I32] = keep_values(empty_values())

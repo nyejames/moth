@@ -1,4 +1,4 @@
 $export @nested
-widget #|label String| -> String:
+widget #{label String  -> String:
     return [:widget:[label]]
-;
+}

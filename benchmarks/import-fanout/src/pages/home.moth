@@ -5,9 +5,9 @@
 @widgets/card Card
 @widgets/badge render_badge
 
-render_home |user User| -> String:
+render_home {user User  -> String:
     if user.status is Status::Active:
         return [: Active user [user.username] with [max_items_per_page] items]
     ;
     return [: Inactive user [user.username]]
-;
+}

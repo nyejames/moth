@@ -301,7 +301,7 @@ fn config_modifier_rejects_an_inferred_compile_time_binding() {
 
 #[test]
 fn config_modifier_rejects_a_non_binding_declaration() {
-    let source = "$config\nload |input Bool| -> Bool:\n    return input\n;\n";
+    let source = "$config\nload {input Bool  -> Bool:\n    return input\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "`$config` cannot modify a function declaration",
@@ -312,7 +312,7 @@ fn config_modifier_rejects_a_non_binding_declaration() {
 
 #[test]
 fn config_modifier_inside_a_function_body_is_wrong_target() {
-    let source = "load |input Bool| -> Bool:\n    $config\n    return input\n;\n";
+    let source = "load {input Bool  -> Bool:\n    $config\n    return input\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -348,7 +348,7 @@ fn config_modifier_inside_a_block_value_is_wrong_target() {
 #[test]
 fn export_modifier_marks_only_its_next_declaration_public() {
     let source =
-        "$export\nButton = | label String |\nprivate_helper || -> String:\n    return \"x\"\n;\n";
+        "$export\nButton = | label String |\nprivate_helper {  -> String:\n    return \"x\"\n}\n";
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth"),
         "a facade should accept per-declaration `$export`",
@@ -555,7 +555,7 @@ fn statement_non_export_operands_keep_their_file_references() {
     // its content path remains graph-active.
     for directive in ["$doc", "$todo"] {
         let source =
-            format!("load || -> Bool:\n    {directive} [@docs/intro.mtf]\n    return true\n;\n");
+            format!("load {{  -> Bool:\n    {directive} [@docs/intro.mtf]\n    return true\n}}\n");
         let mut string_table = StringTable::new();
         let (output, _span_builder) = prepare_api_root_with_fork(
             &source,
@@ -616,21 +616,21 @@ fn export_operands_inside_retained_ranges_are_consumed() {
     // An export that can never attach to an eligible target is rejected by AST, but its authored
     // operand row must never become a Stage 0 provider, content or ordering fact first.
     let sources = [
-        "render || -> String:\n    $export @docs.mtf\n    return \"x\"\n;\n",
-        "render || -> String:\n    $export @missing symbol\n    return \"x\"\n;\n",
-        "render || -> String:\n    if true:\n        $export @missing symbol\n        return \"x\"\n    ;\n    return \"y\"\n;\n",
-        "load #|| -> Bool:\n    $export @helper value\n    return true\n;\n",
+        "render {  -> String:\n    $export @docs.mtf\n    return \"x\"\n}\n",
+        "render {  -> String:\n    $export @missing symbol\n    return \"x\"\n}\n",
+        "render {  -> String:\n    if true:\n        $export @missing symbol\n        return \"x\"\n    ;\n    return \"y\"\n}\n",
+        "load #{  -> Bool:\n    $export @helper value\n    return true\n}\n",
         "count #I32 = cast \"0\" catch:\n    $export @missing extra\n    then 0\n;\n",
-        "load |value I32 = cast \"0\" catch:\n    $export @missing extra\n    then 0\n| -> I32:\n    return value\n;\n",
-        "helper #= 1\n\nrender || -> String:\n    return $export @helper value\n;\n",
-        "render || -> String:\n    return ($export @missing symbol)\n;\n",
-        "classify |value I32| -> I32:\n    if value is:\n        1 => return 1\n        $export @forms\n        2 => return 2\n    ;\n;\n",
-        "classify |value I32| -> I32:\n    if value is:\n        1 => return 1\n        $export @forms\n        next:\n    ;\n;\n",
-        "render |flag Bool| -> String:\n    if flag: return \"yes\" else $export @forms;\n    return \"no\"\n;\n",
-        "render || -> String:\n    $export @forms\n    $export @forms\n    return \"x\"\n;\n",
-        "render || -> String:\n    $export\n    return \"x\"\n;\n",
-        "load || -> Bool:\n    $doc \"first\"$export @forms\n    return true\n;\n",
-        "render || -> String:\n    return [: [$export @missing symbol: body] ]\n;\n",
+        "load {value I32 = cast \"0\" catch:\n    $export @missing extra\n    then 0\n  -> I32:\n    return value\n}\n",
+        "helper #= 1\n\nrender {  -> String:\n    return $export @helper value\n}\n",
+        "render {  -> String:\n    return ($export @missing symbol)\n}\n",
+        "classify {value I32  -> I32:\n    if value is:\n        1 => return 1\n        $export @forms\n        2 => return 2\n    ;\n}\n",
+        "classify {value I32  -> I32:\n    if value is:\n        1 => return 1\n        $export @forms\n        next:\n    ;\n}\n",
+        "render {flag Bool  -> String:\n    if flag: return \"yes\" else $export @forms;\n    return \"no\"\n}\n",
+        "render {  -> String:\n    $export @forms\n    $export @forms\n    return \"x\"\n}\n",
+        "render {  -> String:\n    $export\n    return \"x\"\n}\n",
+        "load {  -> Bool:\n    $doc \"first\"$export @forms\n    return true\n}\n",
+        "render {  -> String:\n    return [: [$export @missing symbol: body] ]\n}\n",
     ];
     for source in sources {
         let mut string_table = StringTable::new();
@@ -667,7 +667,7 @@ fn export_operand_only_leaves_trailing_paths_to_ordinary_discovery() {
     // Only the immediate route operand is directive-owned. Later path tokens on the malformed
     // line keep ordinary conservative discovery, so their provider occurrence survives.
     let source =
-        "render || -> String:\n    $export @route leaf as @missing symbol\n    return \"x\"\n;\n";
+        "render {  -> String:\n    $export @route leaf as @missing symbol\n    return \"x\"\n}\n";
     let mut string_table = StringTable::new();
     let mut span_builder = ExtendedSpanBuilder::new();
     let output = prepare_active_root_with_role(
@@ -808,7 +808,7 @@ fn export_modifier_at_eof_is_dangling() {
 
 #[test]
 fn export_modifier_marks_every_eligible_declaration_kind_public() {
-    let source = "$export\nrender || -> String:\n    return \"x\"\n;\n\n\
+    let source = "$export\nrender {  -> String:\n    return \"x\"\n}\n\n\
 $export\nButton = | label String |\n\n\
 $export\nStatus :: Ready, Failed;\n\n\
 $export\nUserId as I32\n\n\
@@ -899,7 +899,7 @@ fn export_modifier_rejects_a_const_template() {
 
 #[test]
 fn export_modifier_rejects_a_receiver_method() {
-    let source = "Box = | x I32 |\n\n$export\nvalue |this Box| -> I32:\n    return this.x\n;\n";
+    let source = "Box = | x I32 |\n\n$export\nvalue {this Box  -> I32:\n    return this.x\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth"),
         "receiver methods are not exported independently",
@@ -1522,7 +1522,7 @@ fn routed_export_keeps_existing_target_eligibility() {
     );
 
     let receiver_method =
-        "Box = | x I32 |\n\n$export @forms\nvalue |this Box| -> I32:\n    return this.x\n;\n";
+        "Box = | x I32 |\n\n$export @forms\nvalue {this Box  -> I32:\n    return this.x\n}\n";
     let diagnostics = export_route_diagnostics(receiver_method);
     let diagnostic = diagnostics
         .diagnostics
@@ -1621,7 +1621,7 @@ fn template_head_rejects_export_source_modifier() {
 
 #[test]
 fn doc_and_todo_stack_on_one_line_before_a_declaration() {
-    let source = "$doc [: Public docs.] $todo [: Follow up.]\ncalculate |value I32| -> I32:\n    return value\n;\n";
+    let source = "$doc [: Public docs.] $todo [: Follow up.]\ncalculate {value I32  -> I32:\n    return value\n}\n";
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "stacked source directives should attach to one declaration",
@@ -1643,7 +1643,7 @@ fn doc_and_todo_stack_on_one_line_before_a_declaration() {
 
 #[test]
 fn parenthesized_doc_call_is_rejected() {
-    let source = "$doc(\"Description\")\ncalculate || -> I32:\n    return 1\n;\n";
+    let source = "$doc(\"Description\")\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "the documented call spelling must not be accepted as a directive operand",
@@ -1654,7 +1654,7 @@ fn parenthesized_doc_call_is_rejected() {
 
 #[test]
 fn parenthesized_todo_call_is_rejected() {
-    let source = "$todo(\"Follow up\")\ncalculate || -> I32:\n    return 1\n;\n";
+    let source = "$todo(\"Follow up\")\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "the documented call spelling must not be accepted as a directive operand",
@@ -1665,7 +1665,7 @@ fn parenthesized_todo_call_is_rejected() {
 
 #[test]
 fn whitespace_separated_grouped_doc_operand_is_accepted() {
-    let source = "$doc (\"Description\")\ncalculate || -> I32:\n    return 1\n;\n";
+    let source = "$doc (\"Description\")\ncalculate {  -> I32:\n    return 1\n}\n";
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "whitespace keeps a grouped expression distinct from a directive call",
@@ -1680,7 +1680,7 @@ fn whitespace_separated_grouped_doc_operand_is_accepted() {
 
 #[test]
 fn adjacent_same_line_directives_require_whitespace() {
-    let source = "$doc \"first\"$todo \"second\"\ncalculate || -> I32:\n    return 1\n;\n";
+    let source = "$doc \"first\"$todo \"second\"\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "two directives on one line must be separated by whitespace",
@@ -1703,7 +1703,7 @@ fn adjacent_directives_after_an_earlier_line_break_require_whitespace() {
 #[test]
 fn adjacent_statement_directives_require_whitespace() {
     let failure = parse_single_file_ast_diagnostic(
-        "greeting || -> String:\n    $doc \"first\"$todo \"second\"\n    name #String = \"hello\"\n    return name\n;\n",
+        "greeting {  -> String:\n    $doc \"first\"$todo \"second\"\n    name #String = \"hello\"\n    return name\n}\n",
     );
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -1719,7 +1719,7 @@ fn adjacent_statement_directives_require_whitespace() {
 #[test]
 fn duplicate_doc_on_one_line_cites_the_first_directive() {
     let source =
-        "$doc \"first\" $doc \"second\"\ncalculate |value I32| -> I32:\n    return value\n;\n";
+        "$doc \"first\" $doc \"second\"\ncalculate {value I32  -> I32:\n    return value\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "a repeated directive name must fail even on one line",
@@ -1756,21 +1756,21 @@ fn todo_before_a_direct_const_template_is_wrong_target() {
 fn constraint_modifiers_attach_to_free_function_method_and_generic_function() {
     let source = "\
 $fast_math $infallible
-calculate |value I32| -> I32:
+calculate {value I32  -> I32:
     return value
-;
+}
 
 Box = | value I32 |
 
 $safe_math $fast_math
-read |this Box| -> I32:
+read {this Box  -> I32:
     return this.value
-;
+}
 
 $fast_math
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 ";
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
@@ -1815,7 +1815,7 @@ fn constraint_modifiers_stack_in_either_order() {
             [SourceDirectiveKind::FastMath, SourceDirectiveKind::SafeMath],
         ),
     ] {
-        let source = format!("{directives}\ncalculate || -> I32:\n    return 1\n;\n");
+        let source = format!("{directives}\ncalculate {{  -> I32:\n    return 1\n}}\n");
         let headers = expect_header_success(
             parse_single_file_headers_with_entry(&source, "src/@entry.moth", "src/@entry.moth"),
             "different constraint names combine regardless of order",
@@ -1860,9 +1860,9 @@ fn constraint_modifiers_reject_non_function_headers() {
 #[test]
 fn constraint_modifiers_reject_const_function_headers() {
     let cases = [
-        "$fast_math\nsquare #|value I32| -> I32:\n    return value * value\n;\n",
-        "$safe_math\nsquare #|value I32| -> I32:\n    return value * value\n;\n",
-        "$infallible\nsquare #|value I32| -> I32:\n    return value * value\n;\n",
+        "$fast_math\nsquare #{value I32  -> I32:\n    return value * value\n}\n",
+        "$safe_math\nsquare #{value I32  -> I32:\n    return value * value\n}\n",
+        "$infallible\nsquare #{value I32  -> I32:\n    return value * value\n}\n",
     ];
 
     for source in cases {
@@ -1889,7 +1889,7 @@ fn constraint_modifiers_reject_dependency_targets() {
 
 #[test]
 fn constraint_modifier_parentheses_are_rejected() {
-    let source = "$fast_math()\ncalculate || -> I32:\n    return 1\n;\n";
+    let source = "$fast_math()\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "a parameterless constraint must not use call spelling",
@@ -1899,7 +1899,7 @@ fn constraint_modifier_parentheses_are_rejected() {
 
 #[test]
 fn duplicate_constraint_modifiers_cite_both_authored_spans() {
-    let source = "$fast_math $fast_math\ncalculate || -> I32:\n    return 1\n;\n";
+    let source = "$fast_math $fast_math\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "repeating one constraint name on one target is a duplicate",
@@ -1915,7 +1915,7 @@ fn duplicate_constraint_modifiers_cite_both_authored_spans() {
 
 #[test]
 fn blank_line_and_eof_break_constraint_attachment() {
-    let blank = "$fast_math\n\ncalculate || -> I32:\n    return 1\n;\n";
+    let blank = "$fast_math\n\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(blank, "src/@entry.moth", "src/@entry.moth"),
         "a blank line must break constraint attachment",

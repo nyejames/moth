@@ -1,9 +1,9 @@
-should_continue |counter ~I32| -> Bool:
+should_continue {counter ~I32  -> Bool:
     ~counter += 1
     return counter < 4
-;
+}
 
-render_loop || -> String:
+render_loop {  -> String:
     counter ~= 0
     return [:
         [loop should_continue(~counter):
@@ -11,6 +11,6 @@ render_loop || -> String:
         ]
         final count [counter]
     ]
-;
+}
 
 ~[:template_conditional_loop_runtime_multiple_iterations [render_loop()]]

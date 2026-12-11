@@ -5,9 +5,9 @@
 -- fixed child, an ordinary contributed sibling, and genuinely runtime
 -- conditional and loop children, while a false condition and a zero-iteration
 -- loop produce no row at all.
-identity |value I32| -> I32:
+identity {value I32  -> I32:
     return value
-;
+}
 
 rows = [$before [$html:<tr style="[$slot row_style]">], $after [$html:</tr>]:[:fixed][$slot]]
 

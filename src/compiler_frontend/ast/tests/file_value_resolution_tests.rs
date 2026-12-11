@@ -256,7 +256,7 @@ fn resource_file_value_in_function_parameter_default_resolves_through_stage_zero
     let (ast, string_table, path_fork) = compile_fixture(
         &[(
             "@entry.moth",
-            "draw |drawing_url String = @vendor/drawing.js| -> String:\n    return \"ok\"\n;\n",
+            "draw {drawing_url String = @vendor/drawing.js  -> String:\n    return \"ok\"\n}\n",
         )],
         &[],
     );

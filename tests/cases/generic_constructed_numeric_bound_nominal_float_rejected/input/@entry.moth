@@ -3,9 +3,9 @@
 
 Packet type T = |value T|
 
-read_f32 |value F32| -> String:
+read_f32 {value F32  -> String:
     return cast value
-;
+}
 
 count = 1
 packet = Packet(count)

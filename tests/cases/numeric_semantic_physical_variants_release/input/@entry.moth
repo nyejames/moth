@@ -1,15 +1,15 @@
-identity_u64 |value U64| -> U64:
+identity_u64 {value U64  -> U64:
     return value
-;
-identity_f16 |value F16| -> F16:
+}
+identity_f16 {value F16  -> F16:
     return value
-;
-identity_f32 |value F32| -> F32:
+}
+identity_f32 {value F32  -> F32:
     return value
-;
-identity_f64 |value F64| -> F64:
+}
+identity_f64 {value F64  -> F64:
     return value
-;
+}
 
 origin = 18_446_744_073_709_551_615
 selected = identity_u64(origin)

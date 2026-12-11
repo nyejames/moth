@@ -1,4 +1,4 @@
 $export
-greet || -> String:
+greet {  -> String:
     return "hello"
-;
+}

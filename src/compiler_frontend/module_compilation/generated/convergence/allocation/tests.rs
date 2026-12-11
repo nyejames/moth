@@ -553,9 +553,9 @@ fn first_generated_completion_copies_the_exact_provider_row() {
 #[test]
 fn final_driver_defers_same_owner_and_stable_consumers_until_handoff_accepts() {
     let fixture = PreparedHirFixture::new(
-        "provider |value [I32], extra [I32]| -> [I32]:\n    return value\n;\n\
-         local_relay |value [I32], extra [I32]| -> [I32]:\n    return provider(value, extra)\n;\n\
-         stable_relay |value [I32], extra [I32]| -> [I32]:\n    return provider(value, extra)\n;\n",
+        "provider {value [I32], extra [I32]  -> [I32]:\n    return value\n}\n\
+         local_relay {value [I32], extra [I32]  -> [I32]:\n    return provider(value, extra)\n}\n\
+         stable_relay {value [I32], extra [I32]  -> [I32]:\n    return provider(value, extra)\n}\n",
     );
     let root = fixture_function(&fixture, "provider");
     let local = fixture_function(&fixture, "local_relay");
@@ -801,16 +801,16 @@ fn assert_generated_writer_delivery(base_first: bool, delivery: WriterDelivery) 
     let first = matches!(delivery, WriterDelivery::First);
     let fixture = PreparedHirFixture::new(if first {
         "Holder = |items [I32]|\n\
-         relay |holder ~Holder, source [I32], count ~I32| -> I32:\n    return writer(~holder, source, ~count)\n;\n\
-         writer |holder ~Holder, source [I32], count ~I32| -> I32:\n    ~holder.items = source\n    ~count = 6\n    return 5\n;\n"
+         relay {holder ~Holder, source [I32], count ~I32  -> I32:\n    return writer(~holder, source, ~count)\n}\n\
+         writer {holder ~Holder, source [I32], count ~I32  -> I32:\n    ~holder.items = source\n    ~count = 6\n    return 5\n}\n"
     } else if widen {
-        "relay |rows ~[[I32]], child [I32], write Bool| -> I32:\n\
-             return writer(~rows, child, write)\n;\n\
-         writer |rows ~[[I32]], child [I32], write Bool| -> I32:\n\
-             if write:\n        ~rows.push(child)\n    ;\n    return 5\n;\n"
+        "relay {rows ~[[I32]], child [I32], write Bool  -> I32:\n\
+             return writer(~rows, child, write)\n}\n\
+         writer {rows ~[[I32]], child [I32], write Bool  -> I32:\n\
+             if write:\n        ~rows.push(child)\n    ;\n    return 5\n}\n"
     } else {
-        "relay |rows ~[[I32]], child [I32]| -> I32:\n    return writer(~rows, child)\n;\n\
-         writer |rows ~[[I32]], child [I32]| -> I32:\n    ~rows.push(child)\n    return 5\n;\n"
+        "relay {rows ~[[I32]], child [I32]  -> I32:\n    return writer(~rows, child)\n}\n\
+         writer {rows ~[[I32]], child [I32]  -> I32:\n    ~rows.push(child)\n    return 5\n}\n"
     });
     let relay = fixture_function(&fixture, "relay");
     let root = fixture_function(&fixture, "writer");

@@ -1,5 +1,5 @@
-make_value || -> I32:
+make_value {  -> I32:
     return 1
-;
+}
 
 const_value #= make_value()

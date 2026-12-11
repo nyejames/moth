@@ -873,9 +873,9 @@ fn lower_source_fixture(source: &str) -> SourceLoweredFixture {
 #[test]
 fn infallible_statement_mode_lowers_scalar_with_an_empty_proof_table() {
     let source = "\
-mixed_add |left I8, right U8| -> I16:
+mixed_add {left I8, right U8  -> I16:
     return left + right
-;
+}
 ";
     let fixture = lower_source_fixture(source);
 

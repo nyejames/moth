@@ -24,6 +24,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
+use crate::compiler_frontend::declaration_syntax::signature_members::SignatureDefaultTokens;
 use crate::compiler_frontend::headers::dependency_paths::validate_export_route;
 use crate::compiler_frontend::headers::file_dependency_clauses::parse_and_record_dependency;
 use crate::compiler_frontend::headers::file_state::HeaderFileParseState;
@@ -407,8 +408,8 @@ fn parse_headers_in_file_inner(
         ));
     }
 
-    // Declaration handlers consume their own balanced regions. Track only runtime tokens left
-    // to this walk, where a physical newline inside an expression is not a file boundary.
+    // A declaration consumes its retained boundary as a unit, including a callable's `}`.
+    // Track only executable tokens left to the entry walk, never a callable signature colon.
     let mut runtime_nesting = NestingDepth::default();
     // `:` opens one executable control or value-producing block in the entry body; its matching
     // `;` closes it. Header parsing sees direct templates before the AST statement owner, so it
@@ -877,8 +878,10 @@ fn handle_symbol_item(
         return Ok(());
     }
 
+    let mut pending_defaults = Vec::new();
     let mut build_context = HeaderBuildContext {
         warnings: &mut state.warnings,
+        pending_defaults: &mut pending_defaults,
         source_file,
         file_dependency_clauses: &state.file_dependency_clauses,
         dependency_selections: &state.dependency_selections,
@@ -964,6 +967,11 @@ fn handle_symbol_item(
             let name_span = header
                 .name_span
                 .expect("authored declaration headers carry a source span");
+            if !pending_defaults.is_empty() {
+                state
+                    .pending_defaults
+                    .push((state.headers.len(), pending_defaults));
+            }
             state.register_header(header);
             state.encountered_symbols.insert(name_id, name_span);
         }
@@ -1099,6 +1107,7 @@ fn handle_direct_template_item(
 
     let mut build_context = HeaderBuildContext {
         warnings: &mut state.warnings,
+        pending_defaults: &mut Vec::new(),
         source_file,
         file_dependency_clauses: &state.file_dependency_clauses,
         dependency_selections: &state.dependency_selections,
@@ -1197,12 +1206,12 @@ fn handle_runtime_template_item(
 }
 
 pub(super) fn finish_file_output(
-    owner: SourceTokenOwner,
+    mut owner: SourceTokenOwner,
     source_file: crate::compiler_frontend::symbols::path_interner::PathId,
     path_syntax: Arc<PathSyntaxTable>,
     end_index: TokenIndex,
     context: &mut HeaderParseContext<'_>,
-    state: HeaderFileParseState,
+    mut state: HeaderFileParseState,
 ) -> Result<FileFrontendPrepareOutput, FileFrontendPrepareFailure> {
     if let Some(diagnostic) = dependency_generic_parameter_collision(
         &state.headers,
@@ -1258,6 +1267,25 @@ pub(super) fn finish_file_output(
         return Err(FileFrontendPrepareFailure::Diagnosed(state.into_error(
             names_declarations::invalid_top_level_runtime_statement(Some(span)),
         )));
+    }
+
+    // The parsing cursor's shared borrow has ended; register before publishing this source.
+    for (header_index, defaults) in state.pending_defaults.drain(..) {
+        let HeaderKind::Function { signature, .. } = &mut state.headers[header_index].kind else {
+            return Err(FileFrontendPrepareFailure::Infrastructure(
+                InfrastructureFailure::internal(
+                    CompilerStage::HeaderParsing,
+                    "segmented parameter defaults belong to a named function header",
+                ),
+            ));
+        };
+        for default in defaults {
+            let sequence = owner
+                .register_token_sequence(&default.runs)
+                .map_err(FileFrontendPrepareFailure::Infrastructure)?;
+            signature.parameters[default.parameter_index].default =
+                Some(SignatureDefaultTokens::Sequence(sequence));
+        }
     }
 
     let mut output = if context.file_role.synthesizes_entry_start() {

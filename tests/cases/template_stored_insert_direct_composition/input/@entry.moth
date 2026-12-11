@@ -6,29 +6,29 @@ pattern #= (nested = (title = [$in title:local record]))
 folded #= [card:[pattern.nested.title -- projected insert
 ]constant]
 
-local |body String| -> String:
+local {body String  -> String:
     insert #= [$in title:function local]
     return [card
     :[insert
     ][body]]
-;
+}
 
-projected |body String| -> String:
+projected {body String  -> String:
     return [card:[imported_pattern.title][body]]
-;
+}
 
-qualified |body String| -> String:
+qualified {body String  -> String:
     return [card:[helpers.module_insert][body]]
-;
+}
 
 $safe_math
-inactive || -> String:
+inactive {  -> String:
     $fast_math
     if false:
         insert #= [$in title:[1 + 2]]
     ;
     return "selected"
-;
+}
 
 ~[:[folded][local("local")][projected("projected")][qualified("qualified")][inactive()]]
 ~[card:[helpers.module_insert -- namespaced insert

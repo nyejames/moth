@@ -1,12 +1,12 @@
-find_name || -> String?, Error!:
+find_name {  -> String?, Error!:
     return! Error("boom")
-;
+}
 
-recover || -> String?:
+recover {  -> String?:
     return find_name() catch:
         then none
     ;
-;
+}
 
 value = recover()
 if value is none:

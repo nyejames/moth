@@ -1,6 +1,6 @@
 @helper/prefix prefix
 
-compose |value String, level I32| -> String:
+compose {value String, level I32  -> String:
     left = prefix(level)
     if left is |selected|:
         if level > 1:
@@ -9,4 +9,4 @@ compose |value String, level I32| -> String:
         return [:[selected]-[value]-B]
     ;
     return [:missing-[value]-B]
-;
+}

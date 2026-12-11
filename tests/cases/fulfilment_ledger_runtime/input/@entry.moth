@@ -9,7 +9,7 @@ Order ::
     Restock | amount I32 |,
 ;
 
-fulfil_request |stock ~Stock, requested I32| -> I32, Error!:
+fulfil_request {stock ~Stock, requested I32  -> I32, Error!:
     if requested <= 0:
         return! Error("invalid", 17)
     ;
@@ -22,7 +22,7 @@ fulfil_request |stock ~Stock, requested I32| -> I32, Error!:
     ~stock.available -= delivered
     ~stock.shipped += delivered
     return delivered
-;
+}
 
 stock ~= Stock(10, 0, 0)
 snapshot = copy stock

@@ -1,11 +1,11 @@
-private_label || -> String:
+private_label {  -> String:
     return "normal"
-;
+}
 
 $export
 value #= "normal"
 
 $export
-public_label || -> String:
+public_label {  -> String:
     return private_label()
-;
+}

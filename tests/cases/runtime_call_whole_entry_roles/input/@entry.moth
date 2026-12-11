@@ -1,11 +1,11 @@
-assign |dest ~I32, source ~I32, marker I32|:
+assign {dest ~I32, source ~I32, marker I32 :
     ~dest = source
     ~dest = marker
-;
+}
 
-mark || -> I32:
+mark {  -> I32:
     return 6
-;
+}
 
 slot ~= 1
 slot_source ~= 2

@@ -39,7 +39,7 @@ sqrt_value = sqrt(25.0)
 label_len = label_length(project_name)
 name_len = length(project_name)
 
-render_items |items [String]| -> String:
+render_items {items [String]  -> String:
     output ~= [: <ul>]
     loop items |item|:
         if has_marker(item):
@@ -51,9 +51,9 @@ render_items |items [String]| -> String:
     ;
     ~output = [: [output]</ul>]
     return output
-;
+}
 
-render_metrics |metrics [Metric]| -> String:
+render_metrics {metrics [Metric]  -> String:
     output ~= [: <div class="metrics">]
     loop metrics |metric|:
         status = status_for(metric.value)
@@ -63,16 +63,16 @@ render_metrics |metrics [Metric]| -> String:
     ;
     ~output = [: [output]</div>]
     return output
-;
+}
 
-format_status |status Status| -> String:
+format_status {status Status  -> String:
     if status is:
         Ok => return "ok"
         Warning(code) => return [: warn-[code] ]
         Error(code, message) => return [: err-[code]-[message] ]
     ;
     return "unknown"
-;
+}
 
 ~[:
     <!doctype html>

@@ -54,10 +54,10 @@ fn directive_in_a_curly_entry_reports_the_wrong_target_in_every_position() {
     // The directive token is the diagnostic's own site in every position; the integration case
     // `directive_in_collection_entry_failure` pins the authored line and column of each.
     for source in [
-        "render ||:\n    xs = {$config, \"a\"}\n;\n",
-        "render ||:\n    xs = {\"a\", $config}\n;\n",
-        "render ||:\n    xs = {\"a\",\n        $config}\n;\n",
-        "render ||:\n    xs = {\"a\", $code}\n;\n",
+        "render { :\n    xs = {$config, \"a\"}\n}\n",
+        "render { :\n    xs = {\"a\", $config}\n}\n",
+        "render { :\n    xs = {\"a\",\n        $config}\n}\n",
+        "render { :\n    xs = {\"a\", $code}\n}\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         let diagnostic = assert_ast_diagnostic(
@@ -86,7 +86,7 @@ fn directive_in_a_curly_entry_reports_the_wrong_target_in_every_position() {
 
 #[test]
 fn rejects_non_single_collection_and_map_entries() {
-    let producers = "pair || -> I32, I32:\nreturn 1, 2\n;\nempty ||:\nreturn\n;\n";
+    let producers = "pair {  -> I32, I32:\nreturn 1, 2\n}\nempty { :\nreturn\n}\n";
     for (entry, receiver, produced_count) in [
         (
             "values = {pair()}\n",
@@ -219,7 +219,7 @@ fn parses_collection_literal_items() {
 
 #[test]
 fn parses_multiline_inferred_collection_literal_with_constructor_items() {
-    let source = "Entry = |\n    value I32,\n|\n\nrender || -> String:\n    entries = {\n        Entry(1),\n        Entry(2),\n    }\n    return [entries.length()]\n;\n";
+    let source = "Entry = |\n    value I32,\n|\n\nrender {  -> String:\n    entries = {\n        Entry(1),\n        Entry(2),\n    }\n    return [entries.length()]\n}\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let body = function_body_by_name(&ast, &path_fork, &string_table, "render");
 
@@ -362,7 +362,7 @@ fn rejects_statement_terminator_in_curly_literal_entries() {
 #[test]
 fn parses_collection_get_with_fallback_handler_and_propagation() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "read_or_default |values [I32], idx I32| -> I32:\n    return values.get(idx) catch:\n        then 0\n    ;\n;\n\nread_with_handler |values [I32], idx I32| -> I32:\n    return values.get(idx) catch |err|:\n        io.line([: [err.message]])\n        then 0\n    ;\n;\n\nforward_read |values [I32], idx I32| -> I32, Error!:\n    return values.get(idx)!\n;\n",
+        "read_or_default {values [I32], idx I32  -> I32:\n    return values.get(idx) catch:\n        then 0\n    ;\n}\n\nread_with_handler {values [I32], idx I32  -> I32:\n    return values.get(idx) catch |err|:\n        io.line([: [err.message]])\n        then 0\n    ;\n}\n\nforward_read {values [I32], idx I32  -> I32, Error!:\n    return values.get(idx)!\n}\n",
     );
 
     let fallback_body = function_body_by_name(&ast, &path_fork, &string_table, "read_or_default");
@@ -536,10 +536,10 @@ fn rejects_catch_handler_on_growable_collection_push() {
 #[test]
 fn rejects_propagation_on_growable_collection_push() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "append || -> Error!:
+        "append {  -> Error!:
     values ~= {1, 2, 3}
     ~values.push(4)!
-;
+}
 ",
     );
 
@@ -568,10 +568,10 @@ fn parses_fixed_collection_push_with_fallback_handler() {
 #[test]
 fn parses_fixed_collection_push_postfix_propagation() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "append || -> Error!:
+        "append {  -> Error!:
         items ~[2 I32] = {1, 2}
         ~items.push(3)!
-    ;
+    }
     ",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "append");
@@ -698,7 +698,7 @@ fn rejects_unhandled_collection_get_result() {
 #[test]
 fn preserves_nested_builtin_diagnostic_origin_under_whole_expression_catch() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "read |values [I32], index I32| -> I32:\n    return values.get(index) + 1 catch then 0\n;\n",
+        "read {values [I32], index I32  -> I32:\n    return values.get(index) + 1 catch then 0\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "read");
     let NodeKind::Return(values) = &body[0].kind else {
@@ -797,7 +797,7 @@ fn rejects_collection_set_fallback_value() {
 #[test]
 fn rejects_discarded_collection_remove_success() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "drop_removed || -> Error!:\n    values ~= {1, 2, 3}\n    ~values.remove(0)!\n;\n",
+        "drop_removed {  -> Error!:\n    values ~= {1, 2, 3}\n    ~values.remove(0)!\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -917,7 +917,7 @@ fn parses_explicit_empty_map_literal() {
 #[test]
 fn parses_map_literal_with_runtime_key_expression() {
     let (ast, _, _) = parse_single_file_ast(
-        "get_key || -> String:\n    return \"Ada\"\n;\n\nscores ~= {get_key() = 10}\n",
+        "get_key {  -> String:\n    return \"Ada\"\n}\n\nscores ~= {get_key() = 10}\n",
     );
     let body = start_function_body(&ast);
 
@@ -1168,7 +1168,7 @@ fn parses_map_get_with_catch_handler() {
 #[test]
 fn parses_map_get_with_propagation() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "get_value |scores [String = I32]| -> I32, Error!:\n    return scores.get(\"Ada\")!\n;\n",
+        "get_value {scores [String = I32]  -> I32, Error!:\n    return scores.get(\"Ada\")!\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "get_value");
 
@@ -1347,7 +1347,7 @@ fn map_builtin_wins_before_visible_value_name() {
     // A visible free function named `get` must not capture `scores.get(...)`.
     // Map member syntax is compiler-owned once the receiver has a map type.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "get |key String| -> I32:\n    return 0\n;\n\nget_value |scores [String = I32]| -> I32, Error!:\n    return scores.get(\"Ada\")!\n;\n",
+        "get {key String  -> I32:\n    return 0\n}\n\nget_value {scores [String = I32]  -> I32, Error!:\n    return scores.get(\"Ada\")!\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "get_value");
 

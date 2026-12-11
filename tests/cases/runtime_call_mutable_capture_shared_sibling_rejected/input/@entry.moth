@@ -1,8 +1,8 @@
 Pair = |left [I32], right [I32]|
 
-next || -> I32:
+next {  -> I32:
     return 7
-;
+}
 
 items ~= {1}
 pair ~= Pair(items, items)

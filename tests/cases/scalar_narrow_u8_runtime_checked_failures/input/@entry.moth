@@ -1,17 +1,17 @@
 -- Runtime U8 operands stay in the selected U8 result domain. Overflow and
 -- underflow fail with the checked-failure code instead of widening, wrapping
 -- or saturating. Operands arrive through parameters so nothing folds.
-add_u8 |left U8, right U8| -> U8, Error!:
+add_u8 {left U8, right U8  -> U8, Error!:
     return left + right
-;
+}
 
-subtract_u8 |left U8, right U8| -> U8, Error!:
+subtract_u8 {left U8, right U8  -> U8, Error!:
     return left - right
-;
+}
 
-multiply_u8 |left U8, right U8| -> U8, Error!:
+multiply_u8 {left U8, right U8  -> U8, Error!:
     return left * right
-;
+}
 
 ok_sum = add_u8(200, 55) catch:
     then 0

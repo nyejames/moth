@@ -98,9 +98,9 @@ fn resolved_cast<'a>(expression: ExpressionView<'a>) -> &'a CastFacts {
 fn unknown_named_parameter_with_cast_reports_call_shape() {
     assert_invalid_call_shape(
         r#"
-draw |x I32, y I32| -> I32:
+draw {x I32, y I32  -> I32:
     return x + y
-;
+}
 
 value = draw(x = 0, missing = cast "2")
 "#,
@@ -112,9 +112,9 @@ value = draw(x = 0, missing = cast "2")
 fn duplicate_named_parameter_with_cast_reports_call_shape() {
     assert_invalid_call_shape(
         r#"
-draw |x I32, y I32| -> I32:
+draw {x I32, y I32  -> I32:
     return x + y
-;
+}
 
 value = draw(x = 0, x = cast "2")
 "#,
@@ -125,9 +125,9 @@ value = draw(x = 0, x = cast "2")
 #[test]
 fn duplicate_named_parameter_preserves_exact_target_span() {
     let source = r#"
-draw |x I32, y I32| -> I32:
+draw {x I32, y I32  -> I32:
     return x + y
-;
+}
 
 value = draw(x = 0, x = cast "2")
 "#;
@@ -154,9 +154,9 @@ value = draw(x = 0, x = cast "2")
 fn positional_after_named_cast_reports_call_shape() {
     assert_invalid_call_shape(
         r#"
-draw |x I32, y I32| -> I32:
+draw {x I32, y I32  -> I32:
     return x + y
-;
+}
 
 value = draw(x = 0, cast "2")
 "#,
@@ -168,9 +168,9 @@ value = draw(x = 0, cast "2")
 fn extra_positional_cast_reports_call_shape() {
     assert_invalid_call_shape(
         r#"
-draw |x I32| -> I32:
+draw {x I32  -> I32:
     return x
-;
+}
 
 value = draw(0, cast "2")
 "#,
@@ -182,9 +182,9 @@ value = draw(0, cast "2")
 fn generic_function_parameter_rejects_cast_target() {
     assert_invalid_cast(
         r#"
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
 value I32 = identity(cast "1")
 "#,
@@ -222,13 +222,13 @@ Item = |
     price I32,
 |
 
-add |this Item, amount I32| -> Item:
+add {this Item, amount I32  -> Item:
     return Item(price = this.price + amount)
-;
+}
 
-apply_text |text String| -> Item:
+apply_text {text String  -> Item:
     return Item(price = 1).add(amount = cast text)
-;
+}
 "#,
     );
     let expression = returned_expression(&ast, &path_fork, &string_table, "apply_text");
@@ -292,9 +292,9 @@ value = Options()
 fn generic_function_without_cast_bound_rejects_cast() {
     assert_invalid_cast(
         r#"
-render type T |value T| -> String:
+render type T {value T  -> String:
     return cast value
-;
+}
 "#,
         InvalidCastReason::NoEvidence,
     );
@@ -304,9 +304,9 @@ render type T |value T| -> String:
 fn generic_function_with_wrong_cast_bound_rejects_cast() {
     assert_invalid_cast(
         r#"
-render type T is CASTABLE_TO_I32 |value T| -> String:
+render type T is CASTABLE_TO_I32 {value T  -> String:
     return cast value
-;
+}
 "#,
         InvalidCastReason::NoEvidence,
     );
@@ -319,9 +319,9 @@ render type T is CASTABLE_TO_I32 |value T| -> String:
 #[test]
 fn concrete_fallible_cast_records_plain_error_slot_delivery() {
     let source = r#"
-parse_count |text String| -> I32, Error!:
+parse_count {text String  -> I32, Error!:
     return cast text
-;
+}
 "#;
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "parse_count");
@@ -353,9 +353,9 @@ parse_count |text String| -> I32, Error!:
 fn concrete_fallible_cast_rejects_removed_bang_spelling() {
     assert_invalid_cast(
         r#"
-parse_count |text String| -> I32, Error!:
+parse_count {text String  -> I32, Error!:
     return cast ! text
-;
+}
 "#,
         InvalidCastReason::CastPropagationRemoved,
     );
@@ -388,11 +388,11 @@ value I32 = cast "42" catch:
 fn concrete_fallible_cast_rejects_removed_bang_even_with_recovery() {
     assert_invalid_cast(
         r#"
-parse_count |text String| -> I32, Error!:
+parse_count {text String  -> I32, Error!:
     return cast! text catch:
         then 0
     ;
-;
+}
 "#,
         InvalidCastReason::CastPropagationRemoved,
     );

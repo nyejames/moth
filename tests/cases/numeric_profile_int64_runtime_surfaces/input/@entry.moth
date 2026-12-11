@@ -1,27 +1,27 @@
 @core/text length
 @core/random random_int
 
-format_checked_offset |value I32| -> String, Error!:
+format_checked_offset {value I32  -> String, Error!:
     wide I64 = cast value
     adjusted = wide + 9007199254740990
     return cast adjusted
-;
+}
 
 -- Error.code remains U32. Widen directly to U64 to
 -- observe it above the JavaScript safe-integer boundary.
-format_u32_checked_offset |code U32| -> String, Error!:
+format_u32_checked_offset {code U32  -> String, Error!:
     wide U64 = cast code
     total U64 = wide + 9007199254740990
     return cast total
-;
+}
 
-sum_collection_with_index |items [I64]| -> I64:
+sum_collection_with_index {items [I64]  -> I64:
     total ~I64 = 0
     loop items |value, index|:
         ~total = total + value + index
     ;
     return total
-;
+}
 
 values ~[I64] = {10, 20}
 initial_length = values.length()
@@ -71,9 +71,9 @@ round_trip Char = cast code_point catch:
     then '?'
 ;
 
-divide |numerator I64, denominator I64| -> I64, Error!:
+divide {numerator I64, denominator I64  -> I64, Error!:
     return numerator // denominator
-;
+}
 division_code ~U32 = 0
 ignored = divide(7, 0) catch |division_error|:
     ~division_code = copy division_error.code
@@ -129,9 +129,9 @@ collision_length_checked = format_checked_offset(collision_length) catch:
 random_value = random_int(2147483647, 2147483644)
 random_in_bounds = random_value >= 2147483644 and random_value <= 2147483647
 
-subtract |left F64, right F64| -> F64:
+subtract {left F64, right F64  -> F64:
     return left - right
-;
+}
 float_zero = subtract(1.0, 1.0)
 
 ~[:int64 runtime surfaces collection=[initial_length]/[final_length] checked=[initial_length_checked]/[final_length_checked]/[fixed_length_checked]/[text_length_checked] values=[first],[second],[third] text=[text_length] safe_boundary=[text_length_safe_boundary] range=[range_total] iteration=[iteration_total] char=[code_point]/[round_trip] division=[division_code]/[division_code_checked]/[division_code_plus_one] user=[user_code]/[user_code_checked]/[user_code_plus_one] default=[default_code]/[default_code_checked]/[default_code_plus_one] fixed=[fixed_push_code]/[fixed_push_code_checked]/[fixed_push_code_plus_one]/[fixed_length] map=[collision_first]/[collision_second]/[collision_length]/[collision_length_checked] random=[random_in_bounds] zero=[float_zero]]

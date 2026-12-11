@@ -1,13 +1,13 @@
-can_error || -> I32, Error!:
+can_error {  -> I32, Error!:
     return 1
-;
+}
 
-accept |value I32| -> I32:
+accept {value I32  -> I32:
     return value
-;
+}
 
-outer || -> I32:
+outer {  -> I32:
     return accept(can_error())
-;
+}
 
 io.line([: [outer()]])

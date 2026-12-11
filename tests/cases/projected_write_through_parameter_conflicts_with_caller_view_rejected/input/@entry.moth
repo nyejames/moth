@@ -3,26 +3,26 @@
 
 Pair = | first [I32], second [I32] |
 
-identity |value Pair| -> Pair:
+identity {value Pair  -> Pair:
     return value
-;
+}
 
-mutate |parameter ~Pair|:
+mutate {parameter ~Pair :
     holder ~= identity(parameter)
     writer ~= holder.first
     ~writer = {2, 3}
-;
+}
 
-wrap |value ~Pair|:
+wrap {value ~Pair :
     mutate(~value)
-;
+}
 
-caller || -> I32:
+caller {  -> I32:
     p ~= Pair(first = {1}, second = {0})
     view = p.first
     wrap(~p)
     return view.length()
-;
+}
 
 result = caller()
 io.line([: [result]])

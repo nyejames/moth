@@ -3,7 +3,7 @@
 -- removal, containment and length run against small and full-U64 keys,
 -- including values above i64::MAX and the inclusive maximum.
 
-render || -> String:
+render {  -> String:
     scores ~[U64 = String] = {1 = "one", 7 = "seven"}
     len_after_literal = scores.length
 
@@ -57,6 +57,6 @@ render || -> String:
     missing_contains = wide.contains(1)
 
     return [:uint_map_key_success lit=[len_after_literal] has=[has_one_before]/[has_nine_before] insert=[len_after_insert] replace=[len_after_replace]/[one_value] missing=[missing_value] remove=[removed_seen]/[len_after_remove]/[has_seven_after] wide=[wide_len]/[above_value]/[huge_value]/[zero_value]/[narrow_seen] contains=[above_contains]/[huge_contains]/[missing_contains]]
-;
+}
 
 ~[:[render()]]

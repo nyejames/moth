@@ -8,33 +8,33 @@ Item = |
     label String,
 |
 
-mutate_computed_int |value ~I32| -> I32:
+mutate_computed_int {value ~I32  -> I32:
     ~value = value + 1
     return value
-;
+}
 
-mutate_template_string |value ~String| -> String:
+mutate_template_string {value ~String  -> String:
     ~value = "after"
     return value
-;
+}
 
-mutate_collection |values ~[I32]| -> I32:
+mutate_collection {values ~[I32]  -> I32:
     ~values.push(4)
     return values.length()
-;
+}
 
-mutate_struct |value ~Item| -> String:
+mutate_struct {value ~Item  -> String:
     ~value.label = "after"
     return value.label
-;
+}
 
-render_fresh_values || -> String:
+render_fresh_values {  -> String:
     computed_out = mutate_computed_int(1 + 2)
     template_out = mutate_template_string([:content])
     collection_out = mutate_collection({1, 2, 3})
     struct_out = mutate_struct(Item("x"))
 
     return [:function_call_mutable_param_fresh_values computed=[computed_out] template=[template_out] collection=[collection_out] struct=[struct_out]]
-;
+}
 
 ~[:[render_fresh_values()]]

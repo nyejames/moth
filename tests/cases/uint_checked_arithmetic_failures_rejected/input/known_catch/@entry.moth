@@ -1,6 +1,6 @@
-consume || -> U32, Error!:
+consume {  -> U32, Error!:
     maximum #U32 = 4294967295
     return (maximum + 1) catch:
         then 0
     ;
-;
+}

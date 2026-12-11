@@ -49,7 +49,7 @@ fn stream_positioned_at_open_bracket(
     .expect("tokenization should succeed")
 }
 
-fn cursor_at_open_bracket(tokens: &LexedSource) -> TokenCursor<'_> {
+fn cursor_at_head(tokens: &LexedSource, delimiter: TokenTag) -> TokenCursor<'_> {
     let range = tokens
         .tokens
         .full_range()
@@ -62,12 +62,12 @@ fn cursor_at_open_bracket(tokens: &LexedSource) -> TokenCursor<'_> {
         .find_map(|index| {
             let index = TokenIndex::try_from_index(index)?;
             let token = tokens.tokens.token(index).ok()?;
-            (token.tag() == TokenTag::TYPE_PARAMETER_BRACKET).then_some(index)
+            (token.tag() == delimiter).then_some(index)
         })
-        .expect("test source must contain an opening `|`");
+        .expect("test source must contain the signature opener");
     cursor
         .set_position(open_index)
-        .expect("test cursor must seek to the opening `|`");
+        .expect("test cursor must seek to the signature opener");
     cursor
 }
 
@@ -85,7 +85,8 @@ fn parse_function_contract(source: &str) -> FunctionSignatureSyntax {
         .try_intern_portable_path("test.moth", &mut string_table)
         .expect("test path fits");
     let mut warnings = DiagnosticBag::new();
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_open_bracket(&token_stream));
+    let mut declaration_cursor =
+        DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
     parse_function_signature_syntax_with_evaluation(
         &mut declaration_cursor,
         &mut warnings,
@@ -93,6 +94,7 @@ fn parse_function_contract(source: &str) -> FunctionSignatureSyntax {
         function_path,
         &mut path_fork,
         CallableEvaluation::Runtime,
+        &mut Vec::new(),
     )
     .expect("the signature should parse")
 }
@@ -111,7 +113,10 @@ fn parse_trait_contract(source: &str) -> FunctionSignatureSyntax {
         .try_intern_portable_path("test.moth", &mut string_table)
         .expect("test path fits");
     let mut warnings = DiagnosticBag::new();
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_open_bracket(&token_stream));
+    let mut declaration_cursor = DeclarationCursor::new(cursor_at_head(
+        &token_stream,
+        TokenTag::TYPE_PARAMETER_BRACKET,
+    ));
     parse_trait_requirement_signature_syntax(
         &mut declaration_cursor,
         &mut warnings,
@@ -124,7 +129,7 @@ fn parse_trait_contract(source: &str) -> FunctionSignatureSyntax {
 
 #[test]
 fn function_never_return_contract_is_a_whole_contract() {
-    let signature = parse_function_contract("fn || -> ! :");
+    let signature = parse_function_contract("fn { ->\n !\n :");
 
     assert!(signature.parameters.is_empty());
     assert!(
@@ -154,7 +159,7 @@ fn trait_requirement_never_return_contract_is_parsed_without_a_body() {
 
 #[test]
 fn ordinary_function_returns_remain_an_ordinary_contract() {
-    let signature = parse_function_contract("fn || -> String :");
+    let signature = parse_function_contract("fn { -> String :");
 
     let FunctionReturnContractSyntax::Returns(return_slots) = signature.return_contract else {
         panic!("an authored type after `->` must remain an ordinary return contract");
@@ -164,7 +169,7 @@ fn ordinary_function_returns_remain_an_ordinary_contract() {
 
 #[test]
 fn no_arrow_function_has_an_empty_ordinary_contract() {
-    let signature = parse_function_contract("fn || :");
+    let signature = parse_function_contract("fn {:");
 
     let FunctionReturnContractSyntax::Returns(return_slots) = signature.return_contract else {
         panic!("a signature without `->` must be an ordinary no-value contract");
@@ -205,7 +210,7 @@ fn function_never_with_following_type_is_rejected() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let token_stream = stream_positioned_at_open_bracket(
-        "fn || -> ! I32 :",
+        "fn { -> ! I32 :",
         &mut path_fork,
         &mut string_table,
         &mut span_builder,
@@ -214,7 +219,8 @@ fn function_never_with_following_type_is_rejected() {
         .try_intern_portable_path("test.moth", &mut string_table)
         .expect("test path fits");
     let mut warnings = DiagnosticBag::new();
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_open_bracket(&token_stream));
+    let mut declaration_cursor =
+        DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
     let failure = parse_function_signature_syntax_with_evaluation(
         &mut declaration_cursor,
         &mut warnings,
@@ -222,6 +228,7 @@ fn function_never_with_following_type_is_rejected() {
         function_path,
         &mut path_fork,
         CallableEvaluation::Runtime,
+        &mut Vec::new(),
     )
     .expect_err("a type after `-> !` must be rejected");
     assert_never_cannot_combine(failure);
@@ -242,7 +249,10 @@ fn trait_never_with_optional_suffix_is_rejected() {
         .try_intern_portable_path("test.moth", &mut string_table)
         .expect("test path fits");
     let mut warnings = DiagnosticBag::new();
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_open_bracket(&token_stream));
+    let mut declaration_cursor = DeclarationCursor::new(cursor_at_head(
+        &token_stream,
+        TokenTag::TYPE_PARAMETER_BRACKET,
+    ));
     let failure = parse_trait_requirement_signature_syntax(
         &mut declaration_cursor,
         &mut warnings,

@@ -3583,10 +3583,10 @@ contract = "language.scopes.no_code_after_scope_closer"
 role = "primary"
 
 [[case]]
-id = "diagnostic_multiline_closer_after_code"
-path = "diagnostic_multiline_closer_after_code"
-tags = ["integration", "diagnostics"]
-contract = "language.scopes.multiline_closer_must_stand_alone"
+id = "callable_multiline_inline_closer"
+path = "callable_multiline_inline_closer"
+tags = ["integration", "functions", "runtime"]
+contract = "language.functions.multiline_closer_may_follow_final_statement"
 role = "primary"
 
 [[case]]
@@ -9089,8 +9089,8 @@ role = "boundary"
 [[case]]
 id = "function_trailing_comma_returns"
 path = "function_trailing_comma_returns"
-tags = ["integration","diagnostics"]
-contract = "language.functions.trailing_comma_in_returns_rejected"
+tags = ["integration", "functions", "runtime"]
+contract = "language.functions.callable_heads_allow_trailing_commas"
 role = "primary"
 
 [[case]]
@@ -10469,8 +10469,57 @@ role = "boundary"
 id = "diagnostic_signature_paren_parameters"
 path = "diagnostic_signature_paren_parameters"
 tags = ["integration", "diagnostics"]
-contract = "language.syntax.paren_parameter_list_rejected"
+contract = "language.functions.expected_parameter_at_parenthesis"
 role = "primary"
+
+[[case]]
+id = "callable_stray_semicolon_rejected"
+path = "callable_stray_semicolon_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.stray_semicolon_cannot_close_callable"
+role = "boundary"
+
+[[case]]
+id = "callable_retired_pipe_head_rejected"
+path = "callable_retired_pipe_head_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.pipe_head_is_not_a_declaration"
+role = "boundary"
+
+[[case]]
+id = "callable_missing_parameter_comma_rejected"
+path = "callable_missing_parameter_comma_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.newline_does_not_separate_parameters"
+role = "boundary"
+
+[[case]]
+id = "callable_missing_comma_after_multiline_default_rejected"
+path = "callable_missing_comma_after_multiline_default_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.multiline_default_does_not_consume_next_parameter"
+role = "boundary"
+
+[[case]]
+id = "callable_never_trailing_comma_rejected"
+path = "callable_never_trailing_comma_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.whole_never_has_no_trailing_comma"
+role = "boundary"
+
+[[case]]
+id = "callable_head_without_body_colon_rejected"
+path = "callable_head_without_body_colon_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.head_requires_body_colon_without_return_list"
+role = "boundary"
+
+[[case]]
+id = "callable_closer_after_missing_operand_rejected"
+path = "callable_closer_after_missing_operand_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.callable_closer_does_not_hide_missing_operand"
+role = "boundary"
 
 [[case]]
 id = "diagnostic_statement_comment_slash_slash"
@@ -21607,7 +21656,7 @@ id = "function_body_balanced_blocks_template_semicolon_success"
 path = "function_body_balanced_blocks_template_semicolon_success"
 tags = ["integration", "functions", "templates"]
 contract = "language.functions.nested_block_closers_preserve_the_function_body"
-role = "smoke"
+role = "primary"
 
 [[case]]
 id = "catch_inside_call_argument_rejected"
@@ -21841,8 +21890,8 @@ contract = "language.syntax.closed_entry_block_keeps_child_scope_and_loop_member
 role = "primary"
 
 [[case]]
-id = "diagnostic_missing_function_closer_labels_opening_colon"
-path = "diagnostic_missing_function_closer_labels_opening_colon"
+id = "diagnostic_missing_function_closer_labels_opening_brace"
+path = "diagnostic_missing_function_closer_labels_opening_brace"
 tags = ["integration", "functions", "diagnostics", "labels"]
 contract = "language.functions.missing_closer_names_the_open_body"
 role = "primary"

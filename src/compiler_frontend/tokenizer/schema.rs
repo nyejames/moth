@@ -200,6 +200,12 @@ macro_rules! token_schema {
                 })
             }
 
+            /// Infix expression operators, independent of physical-line continuation rules.
+            pub(crate) fn is_binary_expression_operator(self) -> bool {
+                !matches!(self, Self::NEGATIVE | Self::NOT)
+                    && self.schema().is_some_and(|schema| schema.precedence.is_some())
+            }
+
             /// Whether this token cannot end an expression because its grammar requires input
             /// after it.
             pub(crate) fn requires_following_operand(self) -> bool {

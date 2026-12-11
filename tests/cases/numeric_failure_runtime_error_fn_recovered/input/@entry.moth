@@ -1,10 +1,10 @@
-overflow_int |value I32| -> I32, Error!:
+overflow_int {value I32  -> I32, Error!:
     return value + 1
-;
+}
 
-divide_float |numerator F64, denominator F64| -> F64, Error!:
+divide_float {numerator F64, denominator F64  -> F64, Error!:
     return numerator / denominator
-;
+}
 
 int_result = overflow_int(2147483647) catch:
     then -7

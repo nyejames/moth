@@ -79,10 +79,10 @@ fn fast_statement_count(hir: &HirModule) -> usize {
 fn function_and_statement_boundaries_project_with_directive_spans() {
     let source = "\
 $safe_math
-guarded || -> I32:
+guarded {  -> I32:
     $infallible
     return 1
-;
+}
 ";
     let (hir, path_fork, string_table) = lower_source(source);
     let facts = facts_by_name(&hir, &path_fork, &string_table, "guarded");
@@ -160,22 +160,22 @@ guarded || -> I32:
 fn inactive_static_branch_evidence_is_pruned_while_the_selected_branch_is_kept() {
     let source = "\
 $fast_math
-inactive || -> U8:
+inactive {  -> U8:
     if false:
         $safe_math
         return 200 + 56
     else
         return 1
     ;
-;
+}
 $fast_math
-active || -> U8:
+active {  -> U8:
     if true:
         return 200 + 56
     else
         return 1
     ;
-;
+}
 ";
     let (hir, path_fork, string_table) = lower_source(source);
 
@@ -226,9 +226,9 @@ active || -> U8:
 fn a_folded_fast_operation_still_projects_as_a_witness() {
     let source = "\
 $fast_math
-wrapped || -> U8:
+wrapped {  -> U8:
     return 200 + 56
-;
+}
 ";
     let (hir, path_fork, string_table) = lower_source(source);
     let facts = facts_by_name(&hir, &path_fork, &string_table, "wrapped");
@@ -259,9 +259,9 @@ fn nested_template_range_ordinals_have_one_authored_witness_each() {
     let source = "\
 card #= [:<div>[$slot title]</div>]
 $fast_math
-render |limit I32, show Bool| -> String:
+render {limit I32, show Bool  -> String:
     return [: [if show: [loop 0 to limit |item, ordinal|:[ordinal]]] [card:[$in title: [loop 0 to limit |item, ordinal|:[ordinal]]]]]
-;
+}
 ";
     let (hir, paths, strings) = lower_source(source);
     let facts = facts_by_name(&hir, &paths, &strings, "render");
@@ -288,13 +288,13 @@ render |limit I32, show Bool| -> String:
 fn a_generated_fast_range_guard_is_a_witness_without_authored_arithmetic() {
     let source = "\
 $fast_math
-guarded_range || -> I32:
+guarded_range {  -> I32:
     value ~= 0
     loop 0 to 3 by 1 |item|:
         ~value = item
     ;
     return value
-;
+}
 ";
     let (hir, path_fork, string_table) = lower_source(source);
     let facts = facts_by_name(&hir, &path_fork, &string_table, "guarded_range");
@@ -337,9 +337,9 @@ guarded_range || -> I32:
 fn dec_arithmetic_under_fast_math_records_no_fast_witness() {
     let source = "\
 $fast_math
-decimal || -> Dec2:
+decimal {  -> Dec2:
     return 1.5 + 2.5
-;
+}
 ";
     let (hir, path_fork, string_table) = lower_source(source);
     let facts = facts_by_name(&hir, &path_fork, &string_table, "decimal");
@@ -356,10 +356,10 @@ decimal || -> Dec2:
 fn discarded_inline_value_if_folded_fast_arithmetic_is_pruned() {
     let source = "\
 $fast_math
-inline_discard || -> I32:
+inline_discard {  -> I32:
     value = if false then 100 + 1 else 2
     return value
-;
+}
 ";
     let (hir, path_fork, string_table) = lower_source(source);
     let facts = facts_by_name(&hir, &path_fork, &string_table, "inline_discard");
@@ -384,10 +384,10 @@ inline_discard || -> I32:
 fn inline_value_if_selected_branch_evidence_survives_shared_scope_pruning() {
     let source = "\
 $fast_math
-inline || -> I32:
+inline {  -> I32:
     value = if true then 100 + 1 else 2
     return value
-;
+}
 ";
     let (hir, path_fork, string_table) = lower_source(source);
     let facts = facts_by_name(&hir, &path_fork, &string_table, "inline");
@@ -407,22 +407,22 @@ inline || -> I32:
 #[test]
 fn selected_call_sites_keep_every_span_for_one_target() {
     let source = "\
-calm |value I32| -> I32:
+calm {value I32  -> I32:
     return value
-;
+}
 $fast_math
-witness |left I32, right I32| -> Bool:
+witness {left I32, right I32  -> Bool:
     marker = left + right
     return marker > 0
-;
-probe |value I32| -> Bool:
+}
+probe {value I32  -> Bool:
     early = witness(value, 2)
     $safe_math
     result = calm(value) < calm(1) catch |error|:
         return witness(value, 1)
     ;
     return result
-;
+}
 ";
     let (hir, path_fork, string_table) = lower_source(source);
     let facts = facts_by_name(&hir, &path_fork, &string_table, "probe");
@@ -453,7 +453,7 @@ probe |value I32| -> Bool:
 fn skipped_handler_range_guard_is_selected_evidence() {
     let source = "\
 $fast_math
-literal_handler || -> I32:
+literal_handler {  -> I32:
     result I32 = 10 // 2 catch |error|:
         loop 0 to 3 by 1:
             io.line(\"x\")
@@ -461,7 +461,7 @@ literal_handler || -> I32:
         return 0
     ;
     return result
-;
+}
 ";
     let (hir, path_fork, string_table) = lower_source(source);
     let facts = facts_by_name(&hir, &path_fork, &string_table, "literal_handler");
@@ -486,17 +486,17 @@ literal_handler || -> I32:
 fn statements_after_a_terminator_keep_their_calls_and_range_guards() {
     let source = "\
 $fast_math
-witness |value I32| -> I32:
+witness {value I32  -> I32:
     return value + 1
-;
+}
 $fast_math $safe_math
-dead_after_return |limit I32| -> I32:
+dead_after_return {limit I32  -> I32:
     return 0
     value I32 = witness(1)
     loop 0 to limit by 1:
         io.line(\"x\")
     ;
-;
+}
 ";
     let (hir, path_fork, string_table) = lower_source(source);
     let facts = facts_by_name(&hir, &path_fork, &string_table, "dead_after_return");
@@ -533,12 +533,12 @@ fn skipped_range_without_generated_checks_selects_no_guard_evidence() {
     //      would reject `$safe_math` for a loop that is accepted when it is live.
     let source = "\
 $fast_math
-dead_unstepped |limit I32| -> I32:
+dead_unstepped {limit I32  -> I32:
     return 0
     loop 0 to limit:
         io.line(\"x\")
     ;
-;
+}
 ";
     let (hir, path_fork, string_table) = lower_source(source);
     let facts = facts_by_name(&hir, &path_fork, &string_table, "dead_unstepped");

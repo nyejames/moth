@@ -1,12 +1,12 @@
 Count type T = |value U8, tag T|
 
-double |value U8| -> U8:
+double {value U8  -> U8:
     return value + value
-;
+}
 
-to_u8 type T |this Count of T| -> U8:
+to_u8 type T {this Count of T  -> U8:
     return double(this.value)
-;
+}
 
 Count must CASTABLE_TO_U8
 

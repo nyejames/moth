@@ -508,7 +508,7 @@ fn local_normalisation_rolls_back_all_prefix_facts() {
 #[test]
 fn local_normalisation_visits_less_of_width_shaped_transfers() {
     for width in [2, 4] {
-        let mut source = String::from("Holder = |n I32|\nrelay |");
+        let mut source = String::from("Holder = |n I32|\nrelay {");
         for i in 0..width {
             if i != 0 {
                 source.push_str(", ");
@@ -516,11 +516,11 @@ fn local_normalisation_visits_less_of_width_shaped_transfers() {
             write!(source, "h{i} ~Holder").unwrap();
         }
         // This measures snapshot normalisation, not the ordered literal path.
-        source.push_str(", value I32|:\n");
+        source.push_str(", value I32:\n");
         for i in 0..width {
             writeln!(source, "    ~h{i}.n = value").unwrap();
         }
-        source.push_str("    return\n;\n");
+        source.push_str("    return\n}\n");
         let fixture = PreparedHirFixture::new(&source);
         let run = || {
             check_borrows_with_projection_for_test(

@@ -560,7 +560,7 @@ fn write_ui_support_package(package_root: &Path) {
     .expect("should write support package facade");
     fs::write(
         package_root.join("impl.moth"),
-        "value #= 7\n\nMessage = | text String |\n\nlabel |this Message| -> String:\n    return this.text\n;\n",
+        "value #= 7\n\nMessage = | text String |\n\nlabel {this Message  -> String:\n    return this.text\n}\n",
     )
     .expect("should write shared package helpers");
 }
@@ -569,7 +569,7 @@ fn write_ui_support_package(package_root: &Path) {
 fn write_ui_package(package_root: &Path) {
     fs::write(
         package_root.join("@package.moth"),
-        "$export\ngreet || -> I32:\n    return 1\n;\n",
+        "$export\ngreet {  -> I32:\n    return 1\n}\n",
     )
     .expect("should write package module");
 }
@@ -581,7 +581,7 @@ fn write_ui_package(package_root: &Path) {
 fn write_ui_normal_only_package(package_root: &Path) {
     fs::write(
         package_root.join("@mod.moth"),
-        "$export\ngreet || -> I32:\n    return 1\n;\n",
+        "$export\ngreet {  -> I32:\n    return 1\n}\n",
     )
     .expect("should write normal-only package root");
 }
@@ -727,7 +727,7 @@ fn project_local_support_folder_is_visible_without_registration() {
     .expect("should write copied support facade");
     fs::write(
         markup_root.join("impl.moth"),
-        "greeting || -> String:\n    return \"local\"\n;\n",
+        "greeting {  -> String:\n    return \"local\"\n}\n",
     )
     .expect("should write copied support helper");
 
@@ -1894,7 +1894,7 @@ fn registered_package_generic_runtime_helper_diagnostic_names_donor_site() {
     let ui_dir = tempfile::tempdir().expect("should create package directory");
     fs::write(
         ui_dir.path().join("@package.moth"),
-        "$export\nrender type T |x String, value T| -> String:\n    return [\n        $in style: [x]\n    ]\n;\n",
+        "$export\nrender type T {x String, value T  -> String:\n    return [\n        $in style: [x]\n    ]\n}\n",
     )
     .expect("should write package source");
     let builder = UiPackageBuilder {
@@ -1916,13 +1916,13 @@ fn registered_package_generic_late_template_diagnostics_name_donor_site() {
     for (shape, package_source, code, site) in [
         (
             "nested insert",
-            "$export\nrender type T |text String, value T| -> String:\n    return [:[$in style:[text]]]\n;\n",
+            "$export\nrender type T {text String, value T  -> String:\n    return [:[$in style:[text]]]\n}\n",
             "MOTH-RULE-0052",
             "|@package.moth|3:12|",
         ),
         (
             "const return",
-            "$export\nrender type T |text String, value T| -> String:\n    return [\n        $in style: [: red]\n    ]\n;\n",
+            "$export\nrender type T {text String, value T  -> String:\n    return [\n        $in style: [: red]\n    ]\n}\n",
             "MOTH-SYNTAX-0022",
             "|@package.moth|4:9|",
         ),

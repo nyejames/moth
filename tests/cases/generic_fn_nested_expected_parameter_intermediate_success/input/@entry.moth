@@ -1,10 +1,10 @@
-empty_values type T || -> [T]:
+empty_values type T {  -> [T]:
     return {}
-;
+}
 
-keep_values |values [I32]| -> [I32]:
+keep_values {values [I32]  -> [I32]:
     return values
-;
+}
 
 inner_values [I32] = empty_values()
 values [I32] = keep_values(inner_values)

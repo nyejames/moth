@@ -1,7 +1,7 @@
-load || -> String:
+load {  -> String:
     return "ok"
-;
+}
 
-show ||:
+show { :
     io.line(load() catch: then "x")
-;
+}

@@ -73,29 +73,29 @@ fn call_wide_lookup_conflicts_require_the_carried_receiver() {
     for (source, lookup, access) in [
         (
             r#"Wrap type T = |value T|
-wrap |value I32| -> Wrap of I32:
+wrap {value I32  -> Wrap of I32:
     return Wrap(value)
-;
-peek |target ~[String = I32], boxed Wrap of I32| -> I32:
+}
+peek {target ~[String = I32], boxed Wrap of I32  -> I32:
     ~target.clear()
     return boxed.value
-;
-probe || -> I32, Error!:
+}
+probe {  -> I32, Error!:
     scores ~= {"k" = 1}
     other = {"k" = 1}
     return peek(~scores, wrap(scores.get("k")!))
-;
+}
 "#,
             "scores.get",
             "peek(~scores",
         ),
         (
             r#"Bucket = |scores [String = I32]|
-change |scores ~[String = I32]| -> I32:
+change {scores ~[String = I32]  -> I32:
     ~scores.clear()
     return 0
-;
-probe |flag Bool| -> I32, Error!:
+}
+probe {flag Bool  -> I32, Error!:
     bucket ~= Bucket({"k" = 1})
     other = {"k" = 1}
     score = bucket.scores.get("k")!
@@ -105,7 +105,7 @@ probe |flag Bool| -> I32, Error!:
         then 0, 0
     ;
     return first + second
-;
+}
 "#,
             "bucket.scores.get",
             "change(~bucket.scores",
@@ -125,12 +125,12 @@ probe |flag Bool| -> I32, Error!:
 fn readonly_scalar_projection_can_supply_a_value_but_not_a_writable_link() {
     let acquire = "\
 Pair = |left I32, right I32|\n\
-probe || -> I32:\n\
+probe {  -> I32:\n\
     pair = Pair(1, 2)\n\
     code ~= 0\n\
     ~code = pair.left\n\
     return code\n\
-;\n";
+}\n";
     check_rejection(
         acquire,
         "~code = pair.left",
@@ -139,13 +139,13 @@ probe || -> I32:\n\
 
     let write_through = "\
 Pair = |left I32, right I32|\n\
-probe || -> I32:\n\
+probe {  -> I32:\n\
     pair = Pair(1, 2)\n\
     slot ~= 0\n\
     writer ~= slot\n\
     ~writer = pair.left\n\
     return writer\n\
-;\n";
+}\n";
     check_source(write_through).expect("a write through an existing alias only reads its RHS");
 }
 
@@ -172,9 +172,9 @@ score = scores.get(\"Priya\") catch:
 fn scalar_map_lookup_stability_survives_a_call_write_through() {
     check_rejection(
         "\
-replace |slot ~I32|:
+replace {slot ~I32 :
     ~slot = 9
-;
+}
 scores ~[String = I32] = {\"k\" = 1}
 score ~= scores.get(\"k\")!
 replace(~score)
@@ -191,9 +191,9 @@ fn scalar_map_lookup_stability_ends_after_a_call_replaces_a_fresh_field() {
     check_source(
         "\
 Saved = |item I32|
-replace |saved ~Saved|:
+replace {saved ~Saved :
     ~saved.item = 0
-;
+}
 scores ~[String = I32] = {\"k\" = 1}
 value = scores.get(\"k\")!
 saved ~= Saved(value)
@@ -233,14 +233,14 @@ fn retained_rhs_before_whole_binding_replacement() {
     ] {
         let source = format!(
             "Holder = |items [I32]|\n\
-             probe || -> I32:\n\
+             probe {{  -> I32:\n\
                  shared ~= {{1}}\n\
                  holder ~= Holder(shared)\n\
                  {alias}\n\
                  {replacement}\n\
                  ~shared.push(2)\n\
                  return holder.items.length()\n\
-             ;"
+             }}"
         );
         check_rejection(
             &source,
@@ -254,13 +254,13 @@ fn retained_rhs_before_whole_binding_replacement() {
 fn retained_rhs_rebases_a_lazy_child_of_the_retired_slot() {
     let prefix = "\
 Holder = |items [I32]|\n\
-probe || -> I32:\n\
+probe {  -> I32:\n\
     holder ~= Holder({1})\n\
     observer = Holder(holder.items)\n";
     let suffix = "\
     ~holder.items.push(2)\n\
     return observer.items.length()\n\
-;";
+}";
     check_rejection(
         &format!("{prefix}~holder = Holder(holder.items)\n{suffix}"),
         "holder.items.push",
@@ -275,14 +275,14 @@ fn retained_rhs_before_projected_cell_replacement() {
     let source = "\
 Holder = |items [I32]|\n\
 Outer = |holder Holder|\n\
-probe || -> I32:\n\
+probe {  -> I32:\n\
     shared ~= {1}\n\
     outer ~= Outer(Holder(shared))\n\
     writer ~= outer.holder\n\
     ~writer = Holder(writer.items)\n\
     ~shared.push(2)\n\
     return outer.holder.items.length()\n\
-;";
+}";
     check_rejection(
         source,
         "shared.push",
@@ -294,16 +294,16 @@ probe || -> I32:\n\
 fn retained_rhs_does_not_launder_an_immutable_allocation() {
     let prefix = "\
 Holder = |items [I32]|\n\
-identity |value [I32]| -> [I32]:\n\
+identity {value [I32]  -> [I32]:\n\
     return value\n\
-;\n\
-probe |input [I32]| -> I32:\n\
+}\n\
+probe {input [I32]  -> I32:\n\
     slot ~= identity(input)\n\
     holder ~= Holder(slot)\n";
     let suffix = "\
     ~holder.items.push(4)\n\
     return holder.items.length()\n\
-;";
+}";
     check_rejection(
         &format!("{prefix}{suffix}"),
         "holder.items.push",
@@ -317,13 +317,13 @@ probe |input [I32]| -> I32:\n\
 fn retained_rhs_keeps_a_retired_writable_allocation_writable() {
     let source = "\
 Holder = |items [I32]|\n\
-probe || -> I32:\n\
+probe {  -> I32:\n\
     shared ~= {1}\n\
     holder ~= Holder(shared)\n\
     ~shared = {2}\n\
     ~holder.items.push(3)\n\
     return holder.items.length()\n\
-;";
+}";
     check_source(source).expect("retiring a writable allocation does not revoke permission");
 }
 
@@ -347,7 +347,7 @@ view = writer
 #[test]
 fn retained_projection_derivation_lets_child_use_parent_but_not_the_reverse() {
     let source = r"Pair = |first I32, second I32|
-probe || -> I32:
+probe {  -> I32:
     holder ~= Pair(1, 0)
     writer ~= holder.first
     ~holder = Pair(2, 3)
@@ -355,7 +355,7 @@ probe || -> I32:
     ~child = 4
     result = child + 1
     return writer + result
-;
+}
 ";
     check_source(source).expect("a writable reborrow can exercise its parent loan");
     let reverse = source.replace(
@@ -371,7 +371,7 @@ probe || -> I32:
 
 #[test]
 fn retained_slot_write_conflicts_with_a_live_reborrow_after_join() {
-    let source = r"probe |flag Bool| -> I32:
+    let source = r"probe {flag Bool  -> I32:
     writer ~= 0
     if flag:
         left ~= 1
@@ -383,7 +383,7 @@ fn retained_slot_write_conflicts_with_a_live_reborrow_after_join() {
     view = writer
     ~writer = 9
     return view
-;
+}
 ~[:[probe(true)]]
 ";
     check_rejection(
@@ -396,10 +396,10 @@ fn retained_slot_write_conflicts_with_a_live_reborrow_after_join() {
 #[test]
 fn partial_slot_write_does_not_pollute_an_unrelated_field() {
     let source = r"Box = |items [Bool]|
-identity |value [I32]| -> [I32]:
+identity {value [I32]  -> [I32]:
     return value
-;
-probe |flag Bool, input [I32]| -> I32:
+}
+probe {flag Bool, input [I32]  -> I32:
     raw ~= {true}
     unrelated ~= Box(raw)
     a ~= {1}
@@ -412,7 +412,7 @@ probe |flag Bool, input [I32]| -> I32:
     ~a = identity(input)
     ~unrelated.items.push(false)
     return unrelated.items.length()
-;
+}
 ~[:[probe(true, {3})]]
 ";
     check_source(source).expect("a partial slot write cannot reach the unrelated field");
@@ -420,19 +420,19 @@ probe |flag Bool, input [I32]| -> I32:
 
 const DISJOINT_SELECT: &str = "\
 Pair = |left [I32], right [I32]|\n\
-select |flag Bool, a [I32], b [I32]| -> Pair:\n\
+select {flag Bool, a [I32], b [I32]  -> Pair:\n\
     if flag:\n\
         return Pair(a, {2})\n\
     ;\n\
     return Pair({3}, b)\n\
-;\n";
+}\n";
 
 #[test]
 fn a_repeated_call_does_not_export_same_iteration_disjointness() {
     let source = format!(
         "{DISJOINT_SELECT}\
          Box = |items [I32]|\n\
-         probe || -> I32:\n\
+         probe {{  -> I32:\n\
              items = {{1}}\n\
              saved_left ~= Box({{0}})\n\
              saved_right ~= Box({{0}})\n\
@@ -449,7 +449,7 @@ fn a_repeated_call_does_not_export_same_iteration_disjointness() {
              observed = owned.right\n\
              ~owned.left.push(4)\n\
              return observed.length()\n\
-         ;"
+         }}"
     );
     check_rejection(
         &source,
@@ -464,10 +464,10 @@ fn fresh_call_wrappers_keep_inherited_disjoint_child_occurrences() {
         "{DISJOINT_SELECT}\
          Box = |items [I32]|\n\
          Both = |left Box, right Box|\n\
-         wrap |items [I32]| -> Box:\n\
+         wrap {{items [I32]  -> Box:\n\
              return Box(items)\n\
-         ;\n\
-         probe |flag Bool| -> I32:\n\
+         }}\n\
+         probe {{flag Bool  -> I32:\n\
              items = {{1}}\n\
              selected = select(flag, items, items)\n\
              left = wrap(selected.left)\n\
@@ -477,7 +477,7 @@ fn fresh_call_wrappers_keep_inherited_disjoint_child_occurrences() {
              observed = owned.right.items\n\
              ~owned.left.items.push(4)\n\
              return observed.length()\n\
-         ;"
+         }}"
     );
     check_source(&source).expect("call wrappers must preserve the captured child occurrences");
 }
@@ -486,31 +486,31 @@ fn fresh_call_wrappers_keep_inherited_disjoint_child_occurrences() {
 fn projected_return_retains_the_writer_exemption_without_adding_a_coarse_root() {
     let source = "\
 Box = |items [I32]|\n\
-extract |box Box| -> [I32]:\n\
+extract {box Box  -> [I32]:\n\
     return box.items\n\
-;\n\
-probe || -> I32:\n\
+}\n\
+probe {  -> I32:\n\
     owner ~= Box({1})\n\
     writer ~= owner\n\
     view = extract(writer)\n\
     result = view.length()\n\
     ~writer.items.push(2)\n\
     return result\n\
-;";
+}";
     check_source(source).expect("a projected return is derived from its exclusive writer");
 }
 
 #[test]
 fn collection_set_error_outlives_a_later_receiver_mutation() {
     let source = "\
-probe || -> String:\n\
+probe {  -> String:\n\
     items ~= {1}\n\
     ~items.set(6, 2) catch |err|:\n\
         ~items.push(3)\n\
         return err.message\n\
     ;\n\
     return \"unexpected success\"\n\
-;";
+}";
     check_source(source).expect("a builtin error must not retain its receiver");
 }
 
@@ -518,13 +518,13 @@ probe || -> String:\n\
 fn only_direct_sharing_pairs_conflict_with_a_live_observer_after_copy() {
     let prefix = "\
 Triple = |a [I32], b [I32], c [I32]|\n\
-select |flag Bool, left [I32], right [I32]| -> Triple:\n\
+select {flag Bool, left [I32], right [I32]  -> Triple:\n\
     if flag:\n\
         return Triple(left, left, {2})\n\
     ;\n\
     return Triple({3}, right, right)\n\
-;\n\
-probe |flag Bool| -> I32:\n\
+}\n\
+probe {flag Bool  -> I32:\n\
     items = {1}\n\
     selected = select(flag, items, items)\n\
     owned ~= copy selected\n";
@@ -533,7 +533,7 @@ probe |flag Bool| -> I32:\n\
             "{prefix}    observed = owned.{field}\n\
              ~owned.a.push(4)\n\
              return observed.length()\n\
-         ;"
+         }}"
         )
     };
     check_source(&with_observer("c")).expect("A/B and B/C sharing does not imply A/C sharing");
@@ -548,16 +548,16 @@ probe |flag Bool| -> I32:\n\
 fn a_projected_call_actual_is_captured_before_replacing_its_holder() {
     let prefix = "\
 Box = |items [I32]|\n\
-wrap |value [I32]| -> Box:\n\
+wrap {value [I32]  -> Box:\n\
     return Box(value)\n\
-;\n\
-probe || -> I32:\n\
+}\n\
+probe {  -> I32:\n\
     shared ~= {1}\n\
     holder ~= Box(shared)\n";
     let suffix = "\
     ~shared.push(3)\n\
     return holder.items.length()\n\
-;";
+}";
     check_rejection(
         &format!("{prefix}    ~holder = wrap(holder.items)\n{suffix}"),
         "shared.push",
@@ -574,15 +574,15 @@ fn escaping_scalar_link_is_shared_by_whole_actuals_but_not_projected_destination
     let source = |left, right, rhs, extra_local, init| {
         format!(
             r"Cell = |item I32|
-mark || -> I32:
+mark {{  -> I32:
     return 0
-;
-seed |first ~I32, second ~I32, marker I32|:
+}}
+seed {{first ~I32, second ~I32, marker I32 :
     local ~= 2
     {extra_local}
     ~first = local
     ~second = {rhs}
-;
+}}
 {init}
 seed(~{left}, ~{right}, mark())
 observed = {right}
@@ -613,14 +613,14 @@ observed = {right}
 fn distinct_mutable_parameters_can_forward_projected_cells() {
     check_source(
         "Cell = |item I32|\n\
-         seed |first ~I32, second ~I32, marker I32|:\n\
+         seed {first ~I32, second ~I32, marker I32 :\n\
              local ~= 2\n\
              ~first = local\n\
              ~second = first\n\
-         ;\n\
-         probe |left ~Cell, right ~Cell|:\n\
+         }\n\
+         probe {left ~Cell, right ~Cell :\n\
              seed(~left.item, ~right.item, 0)\n\
-         ;\n\
+         }\n\
          left ~= Cell(0)\n\
          right ~= Cell(1)\n\
          probe(~left, ~right)\n\
@@ -636,14 +636,14 @@ fn nested_mutable_actuals_cannot_reach_the_same_storage() {
     let source = "\
 Cell = |item I32|
 Wrap = |one Cell, two Cell|
-seed |first ~I32, second ~I32|:
+seed {first ~I32, second ~I32 :
     local ~= 2
     ~first = local
     ~second = first
-;
-probe |pair ~Wrap|:
+}
+probe {pair ~Wrap :
     seed(~pair.one.item, ~pair.two.item)
-;
+}
 left ~= Cell(0)
 pair ~= Wrap(left, left)
 probe(~pair)
@@ -678,14 +678,14 @@ fn escaping_scalar_call_writes_both_projected_cells() {
 
     let fixture = PreparedHirFixture::new(
         "Cell = |item I32|\n\
-         seed |first ~I32, second ~I32, marker I32|:\n\
+         seed {first ~I32, second ~I32, marker I32 :\n\
              local ~= 2\n\
              ~first = local\n\
              ~second = first\n\
-         ;\n\
-         probe |left ~Cell, right ~Cell, left_source [I32], right_source [I32]|:\n\
+         }\n\
+         probe {left ~Cell, right ~Cell, left_source [I32], right_source [I32] :\n\
              seed(~left.item, ~right.item, 0)\n\
-         ;",
+         }",
     );
     let module = &fixture.hir;
     let probe = module
@@ -787,15 +787,15 @@ fn imported_nested_call_sibling_conflicts_only_while_live() {
             "\
 Inner = |items [I32]|\n\
 Box = |inner Inner|\n\
-pair || -> Box, Box:\n\
+pair {{  -> Box, Box:\n\
     shared = {{1}}\n\
     return Box(Inner(shared)), Box(Inner(shared))\n\
-;\n\
-probe || -> I32:\n\
+}}\n\
+probe {{  -> I32:\n\
     first ~Box, second Box = pair()\n\
     ~first.inner.items.push(2)\n\
     return {tail}\n\
-;"
+}}"
         );
         let (ast, mut paths, mut strings) = parse_single_file_ast(&source);
         let registry = default_external_package_registry(&mut strings);
@@ -858,25 +858,25 @@ probe || -> I32:\n\
 fn returned_optional_payload_conflicts_only_while_its_observer_is_live() {
     let prefix = "\
 Link = |items [I32]|\n\
-take_payload |maybe [I32]?, retain Bool| -> [I32]:\n\
+take_payload {maybe [I32]?, retain Bool  -> [I32]:\n\
     if retain:\n\
         if maybe is |present|:\n\
             return present\n\
         ;\n\
     ;\n\
     return {2, 3}\n\
-;\n\
-probe |retain Bool| -> I32:\n\
+}\n\
+probe {retain Bool  -> I32:\n\
     child ~= {1}\n\
     observer ~= Link(child)\n\
     source ~[I32]? = child\n\
     items ~= take_payload(source, retain)\n\
     result ~= Link(items)\n\
     ~result.items.push(2)\n";
-    let dead = format!("{prefix}return result.items.length()\n;");
+    let dead = format!("{prefix}return result.items.length()\n}}");
     // Raw transport preserves the actual's authority after the temporary binder ends.
     check_source(&dead).expect("the temporary payload binder does not restrict the mutable actual");
-    let live = format!("{prefix}return result.items.length() * 10 + observer.items.length()\n;");
+    let live = format!("{prefix}return result.items.length() * 10 + observer.items.length()\n}}");
     check_rejection(
         &live,
         "result.items.push",
@@ -884,12 +884,12 @@ probe |retain Bool| -> I32:\n\
     );
     let shared = r#"
 Link = |items [I32]|
-wrap |maybe [I32]?| -> Link:
+wrap {maybe [I32]?  -> Link:
     if maybe is |present|:
         return Link(present)
     ;
     return Link({2, 3})
-;
+}
 child ~= {1}
 source ~[I32]? = child
 result ~= wrap(source)
@@ -907,15 +907,15 @@ result ~= wrap(source)
 fn a_call_can_return_owned_storage_from_a_lexically_immutable_local() {
     let source = "\
 Box = |items [I32]|\n\
-make || -> Box:\n\
+make {  -> Box:\n\
     shared = {1}\n\
     return Box(shared)\n\
-;\n\
-probe || -> I32:\n\
+}\n\
+probe {  -> I32:\n\
     holder ~= make()\n\
     ~holder.items.push(2)\n\
     return holder.items.length()\n\
-;";
+}";
     check_source(source).expect("the local's lexical immutability ends at the call boundary");
 }
 
@@ -925,7 +925,7 @@ fn copying_a_collapsed_construction_selector_preserves_plain_and_tracked_childre
         format!(
             "{DISJOINT_SELECT}\
          Together = |rows [[I32]], other [I32]|\n\
-         probe |flag Bool| -> I32:\n\
+         probe {{flag Bool  -> I32:\n\
              items = {{1}}\n\
              selected = select(flag, items, items)\n\
              shared ~= {{9}}\n\
@@ -935,7 +935,7 @@ fn copying_a_collapsed_construction_selector_preserves_plain_and_tracked_childre
              ~owned.other.push(4)\n\
              seen = observed.get(1) catch then {{0}}\n\
              return seen.length()\n\
-         ;"
+         }}"
         )
     };
     for children in ["selected.left, shared", "shared, selected.left"] {
@@ -956,17 +956,17 @@ fn call_return_and_store_can_share_one_fresh_allocation() {
             "\
 Link = |items [I32]|\n\
 Outer = |link Link|\n\
-replace |outer ~Outer| -> Link:\n\
+replace {{outer ~Outer  -> Link:\n\
     fresh ~= Link({{1}})\n\
     ~outer.link = fresh\n\
     return {returned}\n\
-;\n\
-probe || -> I32:\n\
+}}\n\
+probe {{  -> I32:\n\
     outer ~= Outer(Link({{0}}))\n\
     returned ~= replace(~outer)\n\
     ~returned.items = {{2}}\n\
     return outer.link.items.length()\n\
-;"
+}}"
         )
     };
     check_rejection(
@@ -988,15 +988,15 @@ fn imported_selector_resolves_without_a_consumer_hir_struct_layout() {
 
     let source = "\
 Box = |items [I32]|\n\
-make || -> Box:\n\
+make {  -> Box:\n\
     return Box({1})\n\
-;\n\
-items |box Box| -> [I32]:\n\
+}\n\
+items {box Box  -> [I32]:\n\
     return box.items\n\
-;\n\
-probe || -> I32:\n\
+}\n\
+probe {  -> I32:\n\
     return items(make()).length()\n\
-;";
+}";
     let (ast, mut paths, mut strings) = parse_single_file_ast(source);
     let packages = default_external_package_registry(&mut strings);
     let (mut module, types) = lower_ast(ast, &mut strings, &mut paths, &packages).unwrap();

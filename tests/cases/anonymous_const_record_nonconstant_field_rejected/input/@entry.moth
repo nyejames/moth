@@ -1,6 +1,6 @@
-load || -> I32:
+load {  -> I32:
     return 1
-;
+}
 
 bad #= (
     child = (

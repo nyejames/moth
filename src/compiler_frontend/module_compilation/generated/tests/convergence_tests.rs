@@ -2080,7 +2080,7 @@ pub(super) fn fixture_function(fixture: &PreparedHirFixture, name: &str) -> Func
 #[test]
 fn first_call_input_must_fit_the_destination_outcome_before_any_inputs_are_installed() {
     let fixture = PreparedHirFixture::new(
-        "returns_pair |source [I32]| -> I32, [I32]:\n    return 1, source\n;\n",
+        "returns_pair {source [I32]  -> I32, [I32]:\n    return 1, source\n}\n",
     );
     let provider = fixture_function(&fixture, "returns_pair");
     let provider_contract = fixture
@@ -2560,14 +2560,14 @@ fn compile_owned_service_fixture(
 #[test]
 fn completed_service_settles_selected_handler_failure_routes() {
     const COMPUTATION: &str = "
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
-compute_scaled_identity type T |value T, factor I32| -> T:
+compute_scaled_identity type T {value T, factor I32  -> T:
     computed = factor * 2
     return value
-;
+}
 ";
     for (protected, consumer, escapes) in [
         ("identity(value)", "helper(value)", false),
@@ -2579,17 +2579,17 @@ compute_scaled_identity type T |value T, factor I32| -> T:
     ] {
         let source = format!(
             "{COMPUTATION}
-helper |value I32| -> I32:
+helper {{value I32  -> I32:
     comparison = {protected} is identity(value) catch:
         doubled = value * 2
         then doubled is 0
     ;
     return value
-;
+}}
 
-inspect |value I32| -> I32:
+inspect {{value I32  -> I32:
     return {consumer}
-;
+}}
 
 ~[:[inspect(3)]]
 "
@@ -2832,12 +2832,12 @@ fn assert_final_allocation_facts_match_cold(
 
 #[test]
 fn entry_and_routed_catch_metadata_do_not_requeue_allocation_extraction() {
-    const SOURCE: &str = r#"sample |ready Bool| -> I32, Error!:
+    const SOURCE: &str = r#"sample {ready Bool  -> I32, Error!:
     if ready:
         return 1
     ;
     return! Error("not ready")
-;
+}
 result = sample(true) catch then 0
 ~[:[result]]
 "#;
@@ -2902,9 +2902,9 @@ fn fixed_numeric_range_fixture_converges_through_live_and_backedge_replay() {
 
 #[test]
 fn forward_ordered_base_sidecar_chain_extracts_without_revisits() {
-    const SOURCE: &str = "top |value I32| -> I32:\n    return middle(\"tag\", value)\n;\n\
-        middle type T |tag T, value I32| -> I32:\n    return leaf(value)\n;\n\
-        leaf |value I32| -> I32:\n    return value\n;\n\
+    const SOURCE: &str = "top {value I32  -> I32:\n    return middle(\"tag\", value)\n}\n\
+        middle type T {tag T, value I32  -> I32:\n    return leaf(value)\n}\n\
+        leaf {value I32  -> I32:\n    return value\n}\n\
         ~[:[top(7)]]\n";
     let (outcome, _) = compile_owned_service_fixture(SOURCE, false, &[]);
     let CompilationOutcome::Success {
@@ -2977,21 +2977,21 @@ fn forward_ordered_base_sidecar_chain_extracts_without_revisits() {
 #[test]
 fn module_and_single_file_results_reconverge_recursive_failure_facts_after_service_exit() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    const SOURCE: &str = "helper |value I32, ready Bool| -> I32:\n\
-        if ready:\n        return helper(value, ready)\n    ;\n    return value * 2\n;\n\
-        last |value I32, ready Bool| -> I32:\n    return helper(value, ready)\n;\n\
-        inner |value I32, ready Bool| -> I32:\n    return last(value, ready)\n;\n\
-        middle |value I32, ready Bool| -> I32:\n    return inner(value, ready)\n;\n\
-        outer |value I32, ready Bool| -> I32:\n    return middle(value, ready)\n;\n\
-        forward type T |marker T, value I32, ready Bool| -> I32:\n\
-            return outer(value, ready)\n;\n\
+    const SOURCE: &str = "helper {value I32, ready Bool  -> I32:\n\
+        if ready:\n        return helper(value, ready)\n    ;\n    return value * 2\n}\n\
+        last {value I32, ready Bool  -> I32:\n    return helper(value, ready)\n}\n\
+        inner {value I32, ready Bool  -> I32:\n    return last(value, ready)\n}\n\
+        middle {value I32, ready Bool  -> I32:\n    return inner(value, ready)\n}\n\
+        outer {value I32, ready Bool  -> I32:\n    return middle(value, ready)\n}\n\
+        forward type T {marker T, value I32, ready Bool  -> I32:\n\
+            return outer(value, ready)\n}\n\
         Failure = | message String |\n\
-        message type T |value T| -> T:\n    return value\n;\n\
-        check |value String|:\n    assert(true, message(value))\n;\n\
-        operand type T |value T| -> T:\n    return value\n;\n\
-        load |value I32| -> I32, Failure!:\n    return value\n;\n\
-        recover |value I32| -> I32:\n\
-            return load(operand(value)) catch |failure| then 0\n;\n\
+        message type T {value T  -> T:\n    return value\n}\n\
+        check {value String :\n    assert(true, message(value))\n}\n\
+        operand type T {value T  -> T:\n    return value\n}\n\
+        load {value I32  -> I32, Failure!:\n    return value\n}\n\
+        recover {value I32  -> I32:\n\
+            return load(operand(value)) catch |failure| then 0\n}\n\
         check(\"safe\")\n\
         recovered = recover(1)\n\
         result = forward(1, recovered, false) catch then 0\n~[: result=[result]]\n";
@@ -3332,11 +3332,11 @@ fn materialised_generic_sidecar_projects_constraint_boundaries_and_fast_evidence
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     const SOURCE: &str = "\
 $fast_math
-probe type T |value T| -> U8:
+probe type T {value T  -> U8:
     $safe_math
     marker I32 = 1
     return 200 + 56
-;
+}
 result = probe(1)
 ~[: result=[result]]
 ";
@@ -3437,12 +3437,12 @@ fn generated_body_validates_admitted_alias_entries() {
 fn generated_call_keeps_retained_path_authority() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let source = r#"Box = |items [I32]|
-push |right ~Box|:
+push {right ~Box :
     ~right.items.push(5)
-;
-forward type T |marker T, right ~Box|:
+}
+forward type T {marker T, right ~Box :
     push(~right)
-;
+}
 items = {0}
 box ~= Box(items)
 forward(true, ~box)
@@ -3487,16 +3487,16 @@ fn resultless_generic_store_keeps_the_nested_source_through_two_callers() {
     const SOURCE: &str = r#"Leaf = |item I32|
 Source = |inner Leaf|
 Target = |item I32|
-put type T |dst ~Target, src Source, marker T|:
+put type T {dst ~Target, src Source, marker T :
     ~dst.item = src.inner.item
-;
-relay |dst ~Target, src Source| -> I32:
+}
+relay {dst ~Target, src Source  -> I32:
     put(~dst, src, true)
     return dst.item
-;
-top |dst ~Target, src Source| -> I32:
+}
+top {dst ~Target, src Source  -> I32:
     return relay(~dst, src)
-;
+}
 dst ~= Target(0)
 src = Source(Leaf(17))
 result = top(~dst, src)
@@ -3560,14 +3560,14 @@ result = top(~dst, src)
 #[test]
 fn completed_service_diagnoses_retained_generic_assertion_and_custom_catch_sites() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let assertion_source = "message type T |marker T, value I32| -> String:\n\
-        number = value * 2\n    return \"unused\"\n;\n\
-        check |value String|:\n    assert(true, message(value, 1))\n;\ncheck(\"safe\")\n";
+    let assertion_source = "message type T {marker T, value I32  -> String:\n\
+        number = value * 2\n    return \"unused\"\n}\n\
+        check {value String :\n    assert(true, message(value, 1))\n}\ncheck(\"safe\")\n";
     let catch_source = "Failure = | message String |\n\
-        operand type T |marker T, value I32| -> I32:\n    return value * 2\n;\n\
-        load |value I32| -> I32, Failure!:\n    return value\n;\n\
-        recover |value I32| -> I32:\n\
-            return load(operand(value, value)) catch |failure| then 0\n;\n\
+        operand type T {marker T, value I32  -> I32:\n    return value * 2\n}\n\
+        load {value I32  -> I32, Failure!:\n    return value\n}\n\
+        recover {value I32  -> I32:\n\
+            return load(operand(value, value)) catch |failure| then 0\n}\n\
         recovered = recover(1)\n";
 
     for single_file in [false, true] {
@@ -3692,17 +3692,17 @@ fn completed_service_keeps_inactive_generic_catch_out_of_executable_facts() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let source = r#"selected #= false
 
-multiply type T |marker T, operand I32| -> I32:
+multiply type T {marker T, operand I32  -> I32:
     io.line("discarded-generic-runtime-marker")
     return operand * 2
-;
+}
 
-recover |value I32| -> I32:
+recover {value I32  -> I32:
     if selected:
         return multiply(true, value) catch then -7
     ;
     return value
-;
+}
 
 ~[: proof:[recover(3)]]
 "#;
@@ -3795,8 +3795,8 @@ recover |value I32| -> I32:
 #[test]
 fn active_and_inert_generic_message_share_one_completed_service_identity() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    const SOURCE: &str = "message type T |value T| -> T:\n    return value\n;\n\
-        check |value String|:\n    assert(true, message(value))\n;\n\
+    const SOURCE: &str = "message type T {value T  -> T:\n    return value\n}\n\
+        check {value String :\n    assert(true, message(value))\n}\n\
         check(\"safe\")\nactive_message = message(\"live\")\n~[: result=[active_message]]\n";
     for single_file in [false, true] {
         let (frontend, _) = compile_owned_service_fixture(SOURCE, single_file, &[]);
@@ -3905,15 +3905,15 @@ fn final_generated_failure_lanes_keep_external_candidates_without_validation_onl
     // edge. Convergence must add the handler-only provider once that call becomes an Invoke.
     const SOURCE: &str = "@live.js touch, read, ready\n@dormant.js dormant\n\
         @recovery.js recover\n@active_message.js assertion_message\n\
-        double |value I32| -> I32:\n    return value * 2\n;\n\
-        execute type T |marker T, value I32| -> I32:\n\
+        double {value I32  -> I32:\n    return value * 2\n}\n\
+        execute type T {marker T, value I32  -> I32:\n\
             doubled = double(value)\n    touch()\n    io.line(\"live\")\n\
             observed = read() catch then 0\n\
             recovered = late(value) catch then recover()\n\
-            return doubled + observed + recovered\n;\n\
-        late |value I32| -> I32:\n    return value + 2147483647\n;\n\
-        message type T |marker T| -> String:\n    return dormant()\n;\n\
-        active_message type T |marker T| -> String:\n    return assertion_message()\n;\n\
+            return doubled + observed + recovered\n}\n\
+        late {value I32  -> I32:\n    return value + 2147483647\n}\n\
+        message type T {marker T  -> String:\n    return dormant()\n}\n\
+        active_message type T {marker T  -> String:\n    return assertion_message()\n}\n\
         assert(ready(), active_message(\"active assertion\"))\n\
         assert(true, message(\"checked\"))\n\
         result = execute(\"active\", 2) catch then 0\n~[:[result]]\n";
@@ -4167,15 +4167,15 @@ fn final_generated_failure_lanes_keep_external_candidates_without_validation_onl
 
 #[test]
 fn rewritten_generated_handler_store_reaches_its_base_caller() {
-    const SOURCE: &str = "stash type T |marker T, rows ~[[I32]], child [I32]| -> I32:\n\
-            ~rows.push(child)\n    return 3\n;\n\
-        forward type T |marker T, rows ~[[I32]], child [I32], value I32, again Bool| -> I32:\n\
+    const SOURCE: &str = "stash type T {marker T, rows ~[[I32]], child [I32]  -> I32:\n\
+            ~rows.push(child)\n    return 3\n}\n\
+        forward type T {marker T, rows ~[[I32]], child [I32], value I32, again Bool  -> I32:\n\
             if again:\n        return relay(~rows, child, value, false)\n    ;\n\
             result = late(value) catch then stash(\"handler\", ~rows, child)\n\
-            return result\n;\n\
-        late |value I32| -> I32:\n    return value + 2147483647\n;\n\
-        relay |rows ~[[I32]], child [I32], value I32, again Bool| -> I32:\n\
-            return forward(\"caller\", ~rows, child, value, again)\n;\n\
+            return result\n}\n\
+        late {value I32  -> I32:\n    return value + 2147483647\n}\n\
+        relay {rows ~[[I32]], child [I32], value I32, again Bool  -> I32:\n\
+            return forward(\"caller\", ~rows, child, value, again)\n}\n\
         rows ~[[I32]] = {{0}}\n\
         result = relay(~rows, {1}, 2, true)\n~[:[result]]\n";
     let (frontend, warning_owner) = compile_owned_service_fixture(SOURCE, false, &[]);
@@ -4282,16 +4282,16 @@ fn rewritten_generated_handler_store_reaches_its_base_caller() {
 
 #[test]
 fn routed_private_builtin_error_message_store_is_fresh() {
-    const SOURCE: &str = r#"risky_sum |value I32| -> I32:
+    const SOURCE: &str = r#"risky_sum {value I32  -> I32:
     return value + 2147483647
-;
+}
 
-recover |messages ~[String], value I32| -> I32:
+recover {messages ~[String], value I32  -> I32:
     return risky_sum(value) catch |problem|:
         ~messages.push(problem.message)
         then 0
     ;
-;
+}
 
 messages ~[String] = {}
 result = recover(~messages, 2)
@@ -4354,12 +4354,12 @@ fn ordinary_no_success_call_does_not_publish_structural_suffix_writes() {
 }
 
 fn assert_no_success_private_call_skips_suffix(total: &str, has_error_lane: bool) {
-    const SOURCE: &str = "stop |value I32| -> I32:\n\
+    const SOURCE: &str = "stop {value I32  -> I32:\n\
             total = TOTAL_EXPRESSION\n\
             assert(false, [:stop [total]])\n\
-            return total\n;\n\
-        probe |rows ~[I32], value I32|:\n\
-            stop(value)\n    ~rows.push(1)\n;\n\
+            return total\n}\n\
+        probe {rows ~[I32], value I32 :\n\
+            stop(value)\n    ~rows.push(1)\n}\n\
         ~[:ok]\n";
     let source = SOURCE.replace("TOTAL_EXPRESSION", total);
     let (frontend, _) = compile_owned_service_fixture(&source, false, &[]);
@@ -4451,38 +4451,38 @@ fn assert_no_success_private_call_skips_suffix(total: &str, has_error_lane: bool
 
 #[test]
 fn private_lane_refresh_propagates_error_stores_around_local_recursion() {
-    const SOURCE: &str = r#"stop |value I32| -> I32:
+    const SOURCE: &str = r#"stop {value I32  -> I32:
     total = value + 2147483647
     assert(false, [:stop [total]])
     return total
-;
+}
 
-ping |rows ~[[I32]], child [I32], again Bool, value I32| -> I32:
+ping {rows ~[[I32]], child [I32], again Bool, value I32  -> I32:
     if again:
         return pong(~rows, child, true, value)
     ;
     return 7
-;
+}
 
-pong |rows ~[[I32]], child [I32], fail Bool, value I32| -> I32:
+pong {rows ~[[I32]], child [I32], fail Bool, value I32  -> I32:
     if fail:
         ~rows.push(child)
         return stop(value)
     ;
     return ping(~rows, child, false, value)
-;
+}
 
-pruned |rows ~[[I32]], child [I32], value I32| -> Bool:
+pruned {rows ~[[I32]], child [I32], value I32  -> Bool:
     result = calm(value) < calm(1) catch:
         ~rows.push(child)
         return true
     ;
     return result
-;
+}
 
-calm |value I32| -> I32:
+calm {value I32  -> I32:
     return value
-;
+}
 
 ~[:ok]
 "#;
@@ -4599,11 +4599,11 @@ fn private_lane_handler_widens_result_topology_through_generated_caller() {
 
     const DECLARATIONS: &str = r#"Pair = |left [I32], right [I32]|
 
-late |value I32| -> I32:
+late {value I32  -> I32:
     return value + 2147483647
-;
+}
 
-select |flag Bool, a [I32], b [I32], value I32| -> Pair:
+select {flag Bool, a [I32], b [I32], value I32  -> Pair:
     total = late(value) catch:
         return Pair(a, a)
     ;
@@ -4611,7 +4611,7 @@ select |flag Bool, a [I32], b [I32], value I32| -> Pair:
         return Pair(a, b)
     ;
     return Pair(b, a)
-;
+}
 "#;
     let has_pair = |facts: &TypedCallAllocationFacts, parameters: [usize; 2]| {
         let a = entry_value(1, &[]);
@@ -4681,8 +4681,8 @@ select |flag Bool, a [I32], b [I32], value I32| -> Pair:
 
     let source = format!(
         "{DECLARATIONS}\n\
-        relay type T |flag Bool, a [I32], b [I32], value I32, marker T| -> Pair:\n\
-            return select(flag, a, b, value)\n;\n\
+        relay type T {{flag Bool, a [I32], b [I32], value I32, marker T  -> Pair:\n\
+            return select(flag, a, b, value)\n}}\n\
         chosen = relay(true, {{1}}, {{2}}, 2, \"generated\")\n\
         ~[:[chosen.left.length()]]\n"
     );
@@ -4729,24 +4729,24 @@ select |flag Bool, a [I32], b [I32], value I32| -> Pair:
 fn private_lane_refresh_handles_a_write_through_a_newly_reachable_holder() {
     const SOURCE: &str = r#"Holder = |items [I32]|
 
-produce |value I32| -> Holder:
+produce {value I32  -> Holder:
     total = value + 2147483647
     empty [Holder] = {}
     item = empty.get(total) catch:
         assert(false, "empty")
     ;
     return item
-;
+}
 
-recover |holder ~Holder, value I32| -> Holder:
+recover {holder ~Holder, value I32  -> Holder:
     return produce(value) catch then holder
-;
+}
 
-probe |holder ~Holder, value I32| -> [I32]:
+probe {holder ~Holder, value I32  -> [I32]:
     selected ~= recover(~holder, value)
     ~selected.items = {7}
     return selected.items
-;
+}
 ~[:ok]
 "#;
     {

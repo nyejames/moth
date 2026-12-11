@@ -41,7 +41,7 @@ const PARITY_ERROR_FILES: &[(&str, &str)] = &[
     ("src/docs/intro.mtf", "[@settings runtime_name()]"),
     (
         "src/docs/settings.moth",
-        "runtime_name || -> String:\n    return \"runtime\"\n;\n",
+        "runtime_name {  -> String:\n    return \"runtime\"\n}\n",
     ),
 ];
 

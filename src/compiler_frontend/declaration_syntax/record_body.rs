@@ -35,6 +35,7 @@ pub fn parse_record_body(
         member_context,
         owner_path,
         path_fork,
+        &mut Vec::new(),
     )?;
 
     token_stream.advance();

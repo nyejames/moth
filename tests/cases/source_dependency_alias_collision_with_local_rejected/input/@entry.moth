@@ -1,6 +1,6 @@
-render |x I32| -> I32:
+render {x I32  -> I32:
     return x
-;
+}
 
 @utils/render render as render
 io.line([: [render(1)]])

@@ -1515,8 +1515,8 @@ last_value #= 42
 last_message #= "done"
 ]
 
-render || -> String:
+render {  -> String:
     return [code_snippet]
-;
+}
 
 ~[render()]

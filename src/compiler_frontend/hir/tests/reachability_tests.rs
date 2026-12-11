@@ -84,12 +84,12 @@ fn direct_external_calls_retains_lowered_call_and_invoke_sites_in_order() {
     let (build_result, mut path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_registry(
             "@builder/test/default notify, attempt\n\
-             probe || -> Error!:\n\
+             probe {  -> Error!:\n\
                  notify()\n\
                  notify()\n\
                  attempt()!\n\
                  notify()\n\
-             ;\n",
+             }\n",
             registry.clone(),
         )
         .expect("external call fixture must parse through the frontend");
@@ -1729,17 +1729,17 @@ fn never_call_reachability_keeps_nested_argument_calls_and_map_facts() {
     let registry = ExternalPackageRegistry::new();
     let (build_result, mut path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_registry(
-            r#"callee |value I32, values [I32 = [I32 = I32]]| -> !:
+            r#"callee {value I32, values [I32 = [I32 = I32]]  -> !:
     assert(false)
-;
+}
 
-empty || -> I32:
+empty {  -> I32:
     return 1
-;
+}
 
-runner || -> !:
+runner {  -> !:
     callee(empty(), {1 = {2 = 3}})
-;
+}
 "#,
             registry.clone(),
         )
@@ -1775,13 +1775,13 @@ fn never_call_reachability_keeps_a_generated_target_requirement() {
     let registry = ExternalPackageRegistry::new();
     let (build_result, mut path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_registry(
-            r#"callee || -> !:
+            r#"callee {  -> !:
     assert(false)
-;
+}
 
-runner || -> !:
+runner {  -> !:
     callee()
-;
+}
 "#,
             registry.clone(),
         )
@@ -1823,13 +1823,13 @@ fn never_call_reachability_keeps_a_binding_backed_target_import() {
     let registry = ExternalPackageRegistry::new();
     let (build_result, mut path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_registry(
-            r#"callee || -> !:
+            r#"callee {  -> !:
     assert(false)
-;
+}
 
-runner || -> !:
+runner {  -> !:
     callee()
-;
+}
 "#,
             registry.clone(),
         )

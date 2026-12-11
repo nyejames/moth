@@ -15,21 +15,21 @@ imported_check #Bool = shared_total is 42
 dims #= (w = cu)
 total U32 = dims.w + (1 + 2)
 
-sub |a U32, b U32| -> U32, Error!:
+sub {a U32, b U32  -> U32, Error!:
     return a - b
-;
+}
 
-floor_div |a U32, b U32| -> U32, Error!:
+floor_div {a U32, b U32  -> U32, Error!:
     return a // b
-;
+}
 
-remainder_of |a U32, b U32| -> U32, Error!:
+remainder_of {a U32, b U32  -> U32, Error!:
     return a % b
-;
+}
 
-real_div |a U32, b U32| -> F64, Error!:
+real_div {a U32, b U32  -> F64, Error!:
     return a / b
-;
+}
 
 under_code ~U32 = 0
 underflow U32 = sub(0, 1) catch |under_err|:
@@ -46,26 +46,26 @@ real_failure F64 = real_div(7, 0) catch:
     then -1.0
 ;
 
-neg_less |value U32, neg I32| -> Bool, Bool, Bool:
+neg_less {value U32, neg I32  -> Bool, Bool, Bool:
     return neg < value, value > neg, value is 0
-;
+}
 
 neg_before Bool, neg_after Bool, neg_equal Bool = neg_less(0, -1)
 
-add_checked |target ~U32, delta U32| -> U32, Error!:
+add_checked {target ~U32, delta U32  -> U32, Error!:
     ~target += delta
     return target
-;
+}
 
-next |calls ~I32, value U32| -> U32:
+next {calls ~I32, value U32  -> U32:
     ~calls += 1
     return value
-;
+}
 
-add_next |target ~U32, calls ~I32, value U32| -> U32, Error!:
+add_next {target ~U32, calls ~I32, value U32  -> U32, Error!:
     ~target += next(~calls, value)
     return target
-;
+}
 
 atomic_target ~U32 = 100
 atomic_calls ~I32 = 0
@@ -75,12 +75,12 @@ atomic_result U32 = add_next(~atomic_target, ~atomic_calls, 4294967295) catch |a
     then 0
 ;
 
-overwrite |target ~U32, a U32, b U32| -> U32, Error!:
+overwrite {target ~U32, a U32, b U32  -> U32, Error!:
     ~target += floor_div(a, b) catch:
         then 1
     ;
     return target
-;
+}
 
 wback ~U32 = 4294967295
 wback_code ~U32 = 0
@@ -89,10 +89,10 @@ wback_result U32 = overwrite(~wback, 1, 0) catch |wback_err|:
     then 0
 ;
 
-halve |target ~U32, divisor U32| -> U32, Error!:
+halve {target ~U32, divisor U32  -> U32, Error!:
     ~target /= divisor
     return target
-;
+}
 
 sharp ~U32 = 10
 sharp_result = halve(~sharp, 4) catch:
@@ -112,13 +112,13 @@ reduced ~U32 = 10
 
 -- Task 3: U32 values above the I32 maximum execute through the shared
 -- Number-carrier helpers with unsigned bounds.
-add_wide |a U32, b U32| -> U32, Error!:
+add_wide {a U32, b U32  -> U32, Error!:
     return a + b
-;
+}
 
-mul_wide |a U32, b U32| -> U32, Error!:
+mul_wide {a U32, b U32  -> U32, Error!:
     return a * b
-;
+}
 
 just_below U32 = add_wide(2147483647, 0) catch:
     then 0
@@ -140,17 +140,17 @@ large_product U32 = mul_wide(100000, 100000) catch:
     then 8
 ;
 
-wide_below |edge U32, limit I32| -> Bool, Bool:
+wide_below {edge U32, limit I32  -> Bool, Bool:
     return limit < edge, edge > limit
-;
+}
 
 wide_low Bool, wide_high Bool = wide_below(2147483648, 2147483647)
 wide_top Bool, wide_top_after Bool = wide_below(4294967295, -1)
 
 -- Explicit U32 receiver to F64 return converts at the declared precision.
-wide_to_float |value U32| -> F64:
+wide_to_float {value U32  -> F64:
     return cast value
-;
+}
 
 wide_float F64 = wide_to_float(3000000001)
 

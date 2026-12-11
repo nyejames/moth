@@ -1,5 +1,5 @@
-wrap || -> [String = [I32]], [String = [I32]]:
+wrap {  -> [String = [I32]], [String = [I32]]:
     return {"a" = {1}}, {"b" = {2}}
-;
+}
 m1, m2 = wrap()
 ~[:[m1.length + m2.length]]

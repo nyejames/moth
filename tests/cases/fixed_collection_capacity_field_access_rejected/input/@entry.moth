@@ -2,7 +2,7 @@ Defaults = | capacity I32 |
 
 defaults Defaults = Defaults(4)
 
-render || -> String:
+render {  -> String:
     items [defaults.capacity I32] = {}
     return ""
-;
+}

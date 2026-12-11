@@ -1,7 +1,7 @@
-identity_copy type T |value T| -> T:
+identity_copy type T {value T  -> T:
     stored Missing = value
     return stored
-;
+}
 
 value I32 = identity_copy(41)
 

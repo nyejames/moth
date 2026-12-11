@@ -350,7 +350,7 @@ pub(crate) fn common_syntax_mistake_message(
             )
         }
         CommonSyntaxMistakeReason::SignatureParenthesisDelimiter => {
-            "Parameters and struct fields are delimited with `|`, not `()`.".to_string()
+            "Trait requirement parameters, struct fields and choice payload fields are delimited with `|`, not `()`.".to_string()
         }
         CommonSyntaxMistakeReason::SignatureAsKeyword => {
             "`as` is not valid here. It is only supported in type aliases, dependency clauses, and choice payload patterns.".to_string()
@@ -440,7 +440,7 @@ pub(crate) fn common_syntax_mistake_suggestion(reason: &CommonSyntaxMistakeReaso
             "Remove `as` or use it only in a supported renaming context".to_owned()
         }
         CommonSyntaxMistakeReason::StatementLineComment => "Replace `//` with `--` for a comment".to_owned(),
-        CommonSyntaxMistakeReason::FunctionKeyword { .. } => "Write `name |args| -> Type:` instead".to_owned(),
+        CommonSyntaxMistakeReason::FunctionKeyword { .. } => "Write `name {value I32 -> I32: return value}` instead".to_owned(),
         CommonSyntaxMistakeReason::LetOrVarKeyword => {
             "Write `name Type = value` for an immutable binding, or `name ~Type = value` for a mutable one".to_owned()
         }
@@ -582,7 +582,7 @@ pub(crate) fn invalid_scope_layout_message(reason: InvalidScopeLayoutReason) -> 
         // An `else` after a premature `;` is the common beginner case, so the inside-the-scope
         // repair comes first.
         InvalidScopeLayoutReason::ContentAfterCloser => {
-            "No code may follow a scope closer on the same line. If this code belongs inside the scope, move the `;` after it. Otherwise move the code to the next line.".to_string()
+            "No code may follow a scope closer on the same line. If this code belongs inside the scope, put it before the closer. Otherwise start a new line.".to_string()
         }
         InvalidScopeLayoutReason::AdditionalCloserOnLine => {
             "Only one scope closer may end a line. Remove this `;` if it is extra, or move it to its own line if it closes an outer scope.".to_string()
@@ -603,13 +603,13 @@ pub(crate) fn render_invalid_scope_layout(
 
 /// The user-facing explanation for one source construct that the file ended without closing.
 ///
-/// WHAT: names the still-open construct and the `;` that must close it.
+/// WHAT: names the still-open construct and the delimiter that must close it.
 /// WHY: end-of-file without a known construct is a token failure. Once the parser names the open
 ///      scope, the reader needs to know which construct to close rather than where the file ended.
 pub(crate) fn unclosed_source_scope_message(construct: SourceScopeConstruct) -> String {
     match construct {
         SourceScopeConstruct::FunctionBody => {
-            "This function body is never closed. Add `;` on its own line after its body."
+            "This function body is never closed. Add `}` after its body."
         }
         SourceScopeConstruct::IfBlock => {
             "This `if` block is never closed. Add `;` on its own line after its body."
@@ -848,10 +848,10 @@ pub(crate) fn invalid_statement_position_message(reason: InvalidStatementPositio
             "Unexpected ')' in function body. This usually means an earlier '(' was not parsed in a valid expression or call.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedCloseCurly => {
-            "Unexpected '}' in function body. Curly braces are only valid for collection syntax.".to_string()
+            "Unexpected '}' with no matching opening brace.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedPipe => {
-            "Unexpected '|' in function body. '|' is valid in function signatures, struct field/type declarations, and loop binding headers.".to_string()
+            "Unexpected '|' in function body. Pipes delimit captures, trait requirement parameters, struct fields and choice payload fields.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedArrow => {
             "Unexpected '->' in function body. Arrow syntax is only valid in function signatures.".to_string()

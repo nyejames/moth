@@ -8,13 +8,13 @@
 
 enabled #= true
 
-identity type A |value A| -> A:
+identity type A {value A  -> A:
     return value
-;
+}
 
-append_label |target ~[String]|:
+append_label {target ~[String] :
     ~target.push("inactive")
-;
+}
 
 active ~= 0
 inactive ~= ""

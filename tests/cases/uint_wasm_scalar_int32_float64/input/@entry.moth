@@ -2,17 +2,17 @@
 -- through the shared I32 carrier with unsigned opcodes, unsigned rendering and
 -- exact U32/I32 comparisons. Literal arithmetic folds before the backend;
 -- dynamic comparisons, conversions and formatting exercise the supported scalar paths.
-compare_below |limit I32, edge U32| -> String:
+compare_below {limit I32, edge U32  -> String:
     return if limit < edge then "yes" else "no"
-;
+}
 
-compare_above |edge U32, limit I32| -> String:
+compare_above {edge U32, limit I32  -> String:
     return if edge > limit then "yes" else "no"
-;
+}
 
-compare_equal |edge U32, other U32| -> String:
+compare_equal {edge U32, other U32  -> String:
     return if edge is other then "yes" else "no"
-;
+}
 
 just_below U32 = 2147483647 + 0
 just_above U32 = 2147483648 + 1
@@ -31,13 +31,13 @@ wide_max_text String = compare_above(just_above, 2147483647)
 top_neg_text String = compare_above(top, -1)
 
 -- U32 converts directly to exact F64 with no signed intermediate.
-converted_to_float |value U32| -> F64:
+converted_to_float {value U32  -> F64:
     return cast value
-;
+}
 
-explicit_to_float |value U32| -> F64:
+explicit_to_float {value U32  -> F64:
     return cast value
-;
+}
 
 converted_from_uint F64 = converted_to_float(3000000001)
 explicit_from_uint F64 = explicit_to_float(carry)

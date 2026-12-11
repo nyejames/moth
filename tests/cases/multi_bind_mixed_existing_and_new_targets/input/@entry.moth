@@ -1,29 +1,29 @@
-pair |calls ~I32, first I32, second I32| -> I32, I32:
+pair {calls ~I32, first I32, second I32  -> I32, I32:
     ~calls += 1
     return copy second, copy first
-;
+}
 
-fail_pair || -> I32, I32, Error!:
+fail_pair {  -> I32, I32, Error!:
     return! Error("pair failed")
-;
+}
 
-try_update |first ~I32, second ~I32| -> I32, Error!:
+try_update {first ~I32, second ~I32  -> I32, Error!:
     ~first, ~second = fail_pair()!
     return 1
-;
+}
 
-swap |first ~I32, second ~I32, calls ~I32|:
+swap {first ~I32, second ~I32, calls ~I32 :
     ~first, ~second = pair(~calls, first, second)
-;
+}
 
-description_pair || -> String, I32:
+description_pair {  -> String, I32:
     return "fresh", 9
-;
+}
 
-set_pair |items ~[I32]| -> I32, I32:
+set_pair {items ~[I32]  -> I32, I32:
     ~items.set(0, 9) catch: return 1, 2;
     return 3, 4
-;
+}
 
 calls ~= 0
 existing ~= 3
@@ -53,14 +53,14 @@ writer ~= original
 ~writer, alias_result = pair(~calls, 1, 20)
 io.line([:alias original=[original] result=[alias_result] calls=[calls]])
 
-alias_pair |value I32| -> I32, I32:
+alias_pair {value I32  -> I32, I32:
     return value, value + 1
-;
-read_alias_after_multi_bind |value I32| -> I32:
+}
+read_alias_after_multi_bind {value I32  -> I32:
     base ~= value + 0
     view ~= base
     ~view, extra = alias_pair(3)
     seen = view * 10 + extra
     return seen
-;
+}
 io.line([:alias read-after=[read_alias_after_multi_bind(1)]])

@@ -733,7 +733,7 @@ fn template_like_string_operands_reject_add() {
 #[test]
 fn function_result_string_concatenation_is_rejected() {
     assert_unsupported_operator(
-        "f || -> String:\n    return \"a\"\n;\nvalue = f() + \"b\"\n",
+        "f {  -> String:\n    return \"a\"\n}\nvalue = f() + \"b\"\n",
         DiagnosticOperator::Add,
     );
 }
@@ -1907,8 +1907,8 @@ fn closer_layout_defers_to_a_missing_right_operand() {
     // must not replace a missing operand inside an earlier block.
     let sources = [
         "if true:\n    value = 1 + ;\n",
-        "run ||:\n    value = 1 + ;\n",
-        "run ||:\n    if true:\n        value = 1 +\n    ;\n    y = 2;\n",
+        "run { :\n    value = 1 + }\n",
+        "run { :\n    if true:\n        value = 1 +\n    ;\n    y = 2}\n",
     ];
 
     for source in sources {
@@ -1943,13 +1943,13 @@ fn closer_layout_defers_to_prefix_operand_errors() {
     // of these errors is earlier in source than the closer, so neither closer owner reports first.
     let rows = [
         (
-            "run || -> Bool:\n    return not;\n",
+            "run {  -> Bool:\n    return not}\n",
             "MOTH-SYNTAX-0024",
             None,
             "not",
         ),
         (
-            "run ||:\n    result I32 = cast;\n",
+            "run { :\n    result I32 = cast}\n",
             "MOTH-SYNTAX-0024",
             None,
             "cast",
@@ -1961,7 +1961,7 @@ fn closer_layout_defers_to_prefix_operand_errors() {
             "not",
         ),
         (
-            "run ||:\n    x = true not;\n",
+            "run { :\n    x = true not}\n",
             "MOTH-SYNTAX-0023",
             Some("invalid_expression.not_after_operand"),
             "not",
@@ -2060,9 +2060,9 @@ fn number_power_keeps_pending_and_typed_exponents_in_i32() {
     }
 
     let parameter_source = concat!(
-        "power |base Dec2, exponent I32| -> Dec2:\n",
+        "power {base Dec2, exponent I32  -> Dec2:\n",
         "    return base ^ exponent\n",
-        ";\n",
+        "}\n",
     );
     let (ast, path_fork, string_table) = parse_single_file_ast(parameter_source);
     let body = function_body_by_name(&ast, &path_fork, &string_table, "power");

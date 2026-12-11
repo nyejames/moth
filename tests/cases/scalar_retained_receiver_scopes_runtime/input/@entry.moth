@@ -39,80 +39,80 @@ Status ::
     Waiting,
 ;
 
-fail_u64 |value I32| -> U64, Error!:
+fail_u64 {value I32  -> U64, Error!:
     return! Error("u64 receiver scope failure")
-;
+}
 
-succeed_u64 |value I32| -> U64, Error!:
+succeed_u64 {value I32  -> U64, Error!:
     return 41
-;
+}
 
-u64_return_inline_failure || -> U64:
+u64_return_inline_failure {  -> U64:
     pending = 1
     return fail_u64(pending) + 1 catch then 0
-;
+}
 
-u64_return_block_failure || -> U64:
+u64_return_block_failure {  -> U64:
     pending = 1
     return fail_u64(pending) + 1 catch:
         then 0
     ;
-;
+}
 
-u64_return_inline_success || -> U64:
+u64_return_inline_success {  -> U64:
     pending = 1
     return succeed_u64(pending) + 2 catch then 0
-;
+}
 
-u64_return_block_success || -> U64:
+u64_return_block_success {  -> U64:
     pending = 1
     return succeed_u64(pending) + 3 catch:
         then 0
     ;
-;
+}
 
-u64_assignment_inline_failure || -> U64:
+u64_assignment_inline_failure {  -> U64:
     pending = 1
     total ~U64 = 0
     ~total = fail_u64(pending) + 1 catch then 0
     return total
-;
+}
 
-u64_assignment_block_failure || -> U64:
+u64_assignment_block_failure {  -> U64:
     pending = 1
     total ~U64 = 0
     ~total = fail_u64(pending) + 1 catch:
         then 0
     ;
     return total
-;
+}
 
-u64_assignment_inline_success || -> U64:
+u64_assignment_inline_success {  -> U64:
     pending = 1
     total ~U64 = 0
     ~total = succeed_u64(pending) + 4 catch then 0
     return total
-;
+}
 
-u64_assignment_block_success || -> U64:
+u64_assignment_block_success {  -> U64:
     pending = 1
     total ~U64 = 0
     ~total = succeed_u64(pending) + 5 catch:
         then 0
     ;
     return total
-;
+}
 
-u64_catch_nested_return |flag Bool| -> I32:
+u64_catch_nested_return {flag Bool  -> I32:
     pending_one = 1
     pending_two = 2
     total U64 = fail_u64(pending_one) catch:
         return if flag then pending_one else pending_two
     ;
     return 7
-;
+}
 
-u64_catch_nested_assignment |flag Bool| -> I32:
+u64_catch_nested_assignment {flag Bool  -> I32:
     pending_one = 3
     pending_two = 4
     total U64 = fail_u64(pending_one) catch:
@@ -125,9 +125,9 @@ u64_catch_nested_assignment |flag Bool| -> I32:
         return chosen
     ;
     return 8
-;
+}
 
-u64_catch_nested_inferred |flag Bool| -> I32:
+u64_catch_nested_inferred {flag Bool  -> I32:
     pending_one = 23
     pending_two = 24
     total U64 = fail_u64(pending_one) catch:
@@ -139,16 +139,16 @@ u64_catch_nested_inferred |flag Bool| -> I32:
         return inner
     ;
     return 9
-;
+}
 
-maybe_u64 |fail Bool, value I32| -> U64, Error!:
+maybe_u64 {fail Bool, value I32  -> U64, Error!:
     if fail:
         return! Error("u64 match receiver failure")
     ;
     return 41
-;
+}
 
-u64_catch_match_assignment |fail Bool, state Status| -> I32:
+u64_catch_match_assignment {fail Bool, state Status  -> I32:
     pending_one = 3
     pending_two = 4
     total U64 = maybe_u64(fail, pending_one) catch:
@@ -160,9 +160,9 @@ u64_catch_match_assignment |fail Bool, state Status| -> I32:
         return chosen
     ;
     return 10
-;
+}
 
-u64_catch_match_inferred |fail Bool, state Status| -> I32:
+u64_catch_match_inferred {fail Bool, state Status  -> I32:
     pending_one = 23
     pending_two = 24
     total U64 = maybe_u64(fail, pending_one) catch:
@@ -173,9 +173,9 @@ u64_catch_match_inferred |fail Bool, state Status| -> I32:
         return inner
     ;
     return 11
-;
+}
 
-u64_catch_match_pair |fail Bool, state Status| -> I32:
+u64_catch_match_pair {fail Bool, state Status  -> I32:
     pending_one = 5
     pending_two = 6
     total U64 = maybe_u64(fail, pending_one) catch:
@@ -186,9 +186,9 @@ u64_catch_match_pair |fail Bool, state Status| -> I32:
         return first * 10 + second
     ;
     return 12
-;
+}
 
-u64_statement_match_recovery |state Status| -> U64:
+u64_statement_match_recovery {state Status  -> U64:
     pending = 1
     return fail_u64(pending) + 1 catch:
         if state is:
@@ -196,60 +196,60 @@ u64_statement_match_recovery |state Status| -> U64:
             Waiting => then 1
         ;
     ;
-;
+}
 
-string_block_receiver |ready Bool| -> String:
+string_block_receiver {ready Bool  -> String:
     label = if ready:
         then "ready"
     else
         then "waiting"
     ;
     return label
-;
+}
 
-numeric_block_receiver |ready Bool| -> I32:
+numeric_block_receiver {ready Bool  -> I32:
     value = if ready:
         then 5
     else
         then 6
     ;
     return value
-;
+}
 
-numeric_match_receiver |state Status| -> I32:
+numeric_match_receiver {state Status  -> I32:
     value = if state is:
         Ready => then 7
         Waiting => then 8
     ;
     return value
-;
+}
 
-inline_reference_receiver |ready Bool| -> I32:
+inline_reference_receiver {ready Bool  -> I32:
     pending = 21
     value = if ready then pending else pending
     return value
-;
+}
 
-inline_branch_receiver |ready Bool| -> I32:
+inline_branch_receiver {ready Bool  -> I32:
     pending_odd = 9
     pending_even = 10
     value = if ready then pending_odd else pending_even
     return value
-;
+}
 
-inline_option_receiver |maybe_name String?| -> I32:
+inline_option_receiver {maybe_name String?  -> I32:
     pending_hit = 11
     pending_miss = 13
     value = if maybe_name is |name| then pending_hit else pending_miss
     return value
-;
+}
 
-inline_choice_receiver |state Status| -> I32:
+inline_choice_receiver {state Status  -> I32:
     pending_hit = 15
     pending_miss = 16
     score = if state is Ready then pending_hit else pending_miss
     return score
-;
+}
 
 present_name String? = "Priya"
 absent_name String? = none

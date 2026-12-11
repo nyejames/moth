@@ -2,104 +2,104 @@
 -- peers type unresolved whole-number arithmetic as U32; decimal leaves keep
 -- F64 typing and select the mixed U32/F64 rule.
 
-peer_left_text |value U32| -> String:
+peer_left_text {value U32  -> String:
     result = value + (1 + 2)
     return [result]
-;
+}
 
-peer_right_text |value U32| -> String:
+peer_right_text {value U32  -> String:
     result = (1 + 2) + value
     return [result]
-;
+}
 
-peer_group_right_text |value U32| -> String:
+peer_group_right_text {value U32  -> String:
     result = value + ((1 + 2) * 2)
     return [result]
-;
+}
 
-peer_product_text |value U32| -> String:
+peer_product_text {value U32  -> String:
     result = value + (1 * 2)
     return [result]
-;
+}
 
-peer_typed_inner_text |value U32, other U32| -> String:
+peer_typed_inner_text {value U32, other U32  -> String:
     result = value + (other + 1)
     return [result]
-;
+}
 
-received_typed_inner_text |value U32, other U32| -> String:
+received_typed_inner_text {value U32, other U32  -> String:
     result U32 = value + (other + 1)
     return [result]
-;
+}
 
-typed_inner_text |left U32, right U32| -> String:
+typed_inner_text {left U32, right U32  -> String:
     result U32 = (left + right) + 1
     return [result]
-;
+}
 
-received_inner_text |left U32, right U32| -> String:
+received_inner_text {left U32, right U32  -> String:
     result U32 = left + (right + 1)
     return [result]
-;
+}
 
-same_text |value U32| -> String:
+same_text {value U32  -> String:
     result Bool = value is (1 + 2)
     return [result]
-;
+}
 
-ordered_text |value U32| -> String:
+ordered_text {value U32  -> String:
     result Bool = value < (1 + 20)
     return [result]
-;
+}
 
-power_uint_exponent_text |exponent U32| -> String:
+power_uint_exponent_text {exponent U32  -> String:
     result U32 = 2 ^ exponent
     return [result]
-;
+}
 
-take_uint |value U32| -> U32:
+take_uint {value U32  -> U32:
     return value
-;
+}
 
-explicit_return_text || -> U32:
+explicit_return_text {  -> U32:
     return 1 + 2
-;
+}
 
-with_default |value U32 = 1 + 2| -> U32:
+with_default {value U32 = 1 + 2  -> U32:
     return value
-;
+}
 
-branch_text |flag Bool| -> U32:
+branch_text {flag Bool  -> U32:
     result U32 = if flag:
         then 1 + 2
     else
         then 3 + 4
     ;
     return result
-;
+}
 
-split_pair |flag Bool| -> U32, I32:
+split_pair {flag Bool  -> U32, I32:
     return 1 + 2, 3 + 4
-;
+}
 
-make_uint || -> U32:
+make_uint {  -> U32:
     return 1 + 2
-;
+}
 
-call_peer_text || -> String:
+call_peer_text {  -> String:
     result = make_uint() + (1 + 2)
     return [result]
-;
+}
 
-mutable_assign_text || -> String:
+mutable_assign_text {  -> String:
     target ~U32 = 0
     ~target = 1 + 2
     return [target]
-;
+}
 
-render_uint_text |value U32| -> String:
+render_uint_text {value U32  -> String:
     return [value]
-;
+}
 
 Point = |
     x U32,

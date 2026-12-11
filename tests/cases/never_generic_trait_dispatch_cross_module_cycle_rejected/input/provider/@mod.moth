@@ -4,21 +4,21 @@ STOPPABLE must:
 ;
 
 $export
-abort type T is STOPPABLE |value T| -> !:
+abort type T is STOPPABLE {value T  -> !:
     settle(value)
-;
+}
 
 $export
 Other = |
     code I32,
 |
 
-settle type T is STOPPABLE |value T| -> !:
+settle type T is STOPPABLE {value T  -> !:
     value.stop()
-;
+}
 
-stop |this Other| -> !:
+stop {this Other  -> !:
     assert(false, "other stops")
-;
+}
 
 Other must STOPPABLE

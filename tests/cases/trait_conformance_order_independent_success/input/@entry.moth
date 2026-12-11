@@ -1,8 +1,8 @@
 Widget must LOCAL_RENDER
 
-render |this Widget| -> String:
+render {this Widget  -> String:
     return this.name
-;
+}
 
 LOCAL_RENDER must:
     render |This| -> String

@@ -106,7 +106,7 @@ fn an_unconstrained_module_skips_the_verification_universe() {
     let mut source = String::new();
     for index in 0..32 {
         source.push_str(&format!(
-            "plain_{index} |value I32| -> I32:\n    return value\n;\n\n"
+            "plain_{index} {{value I32  -> I32:\n    return value\n}}\n\n"
         ));
     }
     let built = builds_universe(&source).expect("no boundary means no snapshot");
@@ -118,7 +118,7 @@ fn an_unconstrained_module_skips_the_verification_universe() {
 
 #[test]
 fn a_boundary_without_a_call_summary_is_an_infrastructure_failure() {
-    let error = builds_universe("$safe_math\nplain || -> I32:\n    return 1\n;\n")
+    let error = builds_universe("$safe_math\nplain {  -> I32:\n    return 1\n}\n")
         .expect_err("a boundary requires a call summary");
     assert!(
         format!("{error:?}").contains("found no call summary"),

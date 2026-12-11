@@ -1,6 +1,6 @@
-replace || -> String:
+replace {  -> String:
     items ~[2 I32] = {1}
     items.set(0, 2) catch:
     ;
     return ""
-;
+}

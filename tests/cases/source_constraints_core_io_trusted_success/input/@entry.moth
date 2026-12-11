@@ -1,6 +1,6 @@
 $safe_math
-announce ||:
+announce { :
     io.line("trusted")
-;
+}
 
 announce()

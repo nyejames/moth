@@ -1,9 +1,9 @@
 @core/time Timestamp, timestamp_from_iso_string
 
-parse || -> I32, Error!:
+parse {  -> I32, Error!:
     ts = timestamp_from_iso_string("2024-02-30T00:00:00Z")!
     return 0
-;
+}
 
 -- An invalid calendar day is rejected instead of rolling over
 code ~U32 = 0

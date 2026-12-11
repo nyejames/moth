@@ -1,13 +1,12 @@
 entry = "."
 
-# A function body that reaches end of file without its `;` reports the missing closer and labels
-# the colon that opened the body, so the report names the construct that never closed.
+# An unclosed callable labels the opening `{`, not the head/body colon.
 
 [backends.html]
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0042"]
-message_contains = ["This function body is never closed. Add `;` on its own line after its body."]
+message_contains = ["This function body is never closed. Add `}` after its body."]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0042"
@@ -20,4 +19,4 @@ column = 13
 occurrence = 1
 path = "input/@entry.moth"
 line = 1
-column = 18
+column = 9

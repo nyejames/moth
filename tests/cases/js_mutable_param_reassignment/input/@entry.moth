@@ -1,10 +1,10 @@
 -- Prove mutable param reassignment: the caller-visible result after mutation is
 -- rendered into the page, proving caller-observable semantics.
 
-increment |value ~I32| -> I32:
+increment {value ~I32  -> I32:
     ~value = value + 1
     return value
-;
+}
 
 x ~= 10
 result = increment(~x)

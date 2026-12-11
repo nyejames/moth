@@ -1,6 +1,6 @@
-unused_helper || -> I32:
+unused_helper {  -> I32:
     scores ~= {"Priya" = 10}
     return scores.length
-;
+}
 
 ~[:hashmap unreachable]

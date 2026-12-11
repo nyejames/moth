@@ -3,10 +3,10 @@ Pair = |
     b [I32],
 |
 
-make || -> Pair:
+make {  -> Pair:
     xs ~= {1}
     return Pair(a = xs, b = xs)
-;
+}
 
 p ~= make()
 ~p.a.push(2)

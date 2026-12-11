@@ -27,25 +27,25 @@ Lookup ::
     Missing,
 ;
 
-at type Item |this Grid of Item, index I32| -> Item, Error!:
+at type Item {this Grid of Item, index I32  -> Item, Error!:
     return this.values.get(index)!
-;
+}
 
-mark type Item |this ~Grid of Item, index I32|:
+mark type Item {this ~Grid of Item, index I32 :
     ~this.last_index = index
-;
+}
 
-describe_box |box Box of String, index Count| -> String:
+describe_box {box Box of String, index Count  -> String:
     return [: [box.value]:[index]]
-;
+}
 
-describe_pair |pair Pair of String, Count, index ~Count| -> String:
+describe_pair {pair Pair of String, Count, index ~Count  -> String:
     return [: [pair.name]:[pair.amount]:[index]]
-;
+}
 
-describe_int_pair |pair Pair of String, I32, label String| -> String:
+describe_int_pair {pair Pair of String, I32, label String  -> String:
     return [: [pair.name]:[pair.amount]:[label]]
-;
+}
 
 grid ~= Grid({"first", "second"}, 0)
 ~grid.mark(1)

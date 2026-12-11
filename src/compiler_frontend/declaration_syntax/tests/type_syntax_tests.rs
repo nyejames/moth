@@ -38,8 +38,8 @@ use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, Pars
 use crate::compiler_frontend::datatypes::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
-    ParsedNamedTypeReference, TypeAnnotationContext, builtin_scalar_type_name_for_tag,
-    parse_type_annotation_cursor,
+    ParsedNamedTypeReference, TypeAnnotationContext, TypeLineBreaks,
+    builtin_scalar_type_name_for_tag, parse_type_annotation_cursor,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
@@ -106,7 +106,12 @@ fn parse_type_annotation_test(
         .cursor(range)
         .expect("test canonical source owner must accept its checked full range");
     let mut declaration_cursor = DeclarationCursor::new(cursor);
-    parse_type_annotation_cursor(&mut declaration_cursor, context, string_table)
+    parse_type_annotation_cursor(
+        &mut declaration_cursor,
+        context,
+        string_table,
+        TypeLineBreaks::Significant,
+    )
 }
 
 fn parse_type_source_error(source: &str, context: TypeAnnotationContext) -> DiagnosticDraft {
@@ -133,8 +138,13 @@ fn parse_type_source_error(source: &str, context: TypeAnnotationContext) -> Diag
     assert_eq!(cursor.current_tag(), TokenTag::MODULE_START);
     cursor.advance();
     unwrap_type_parse_diagnostic(
-        parse_type_annotation_cursor(&mut cursor, context, &mut strings)
-            .expect_err("invalid type fixture must be rejected"),
+        parse_type_annotation_cursor(
+            &mut cursor,
+            context,
+            &mut strings,
+            TypeLineBreaks::Significant,
+        )
+        .expect_err("invalid type fixture must be rejected"),
     )
 }
 

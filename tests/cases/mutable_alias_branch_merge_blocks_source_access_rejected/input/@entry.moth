@@ -2,11 +2,11 @@
 -- came from a branch-local binding that is out of scope there. Reading the slot through a copy
 -- after the merge must stay rejected while the alias is still used.
 
-identity |value I32| -> I32:
+identity {value I32  -> I32:
     return value
-;
+}
 
-probe |flag Bool| -> Bool:
+probe {flag Bool  -> Bool:
     slot ~= 0
     writer ~= 0
     if flag:
@@ -18,7 +18,7 @@ probe |flag Bool| -> Bool:
     ;
     snapshot = copy slot
     return writer is snapshot
-;
+}
 
 result = probe(flag = true)
 io.line([: mutable_alias_branch_merge result=[result]])

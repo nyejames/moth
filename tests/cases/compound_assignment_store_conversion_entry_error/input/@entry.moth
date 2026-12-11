@@ -1,6 +1,6 @@
-store_u8 |target ~U8, increment U16|:
+store_u8 {target ~U8, increment U16 :
     ~target += increment
-;
+}
 
 target ~U8 = 255
 one U16 = 1

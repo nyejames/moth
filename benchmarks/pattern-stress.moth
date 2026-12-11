@@ -70,7 +70,7 @@ Event ::
 ;
 
 -- Exhaustive match on choice without else
-handle_status |status Status| -> String:
+handle_status {status Status  -> String:
     if status is:
         Pending => return "Status is pending"
         Running => return "Status is running"
@@ -79,9 +79,9 @@ handle_status |status Status| -> String:
         Completed => return "Status is completed"
         Failed => return "Status is failed"
     ;
-;
+}
 
-handle_priority |priority Priority| -> I32:
+handle_priority {priority Priority  -> I32:
     if priority is:
         Low => return 1
         Medium => return 2
@@ -89,9 +89,9 @@ handle_priority |priority Priority| -> I32:
         Critical => return 4
         Urgent => return 5
     ;
-;
+}
 
-handle_color |color Color| -> String:
+handle_color {color Color  -> String:
     if color is:
         Red => return "#ff0000"
         Green => return "#00ff00"
@@ -102,20 +102,20 @@ handle_color |color Color| -> String:
         White => return "#ffffff"
         Black => return "#000000"
     ;
-;
+}
 
 -- Match with else fallback
-handle_status_else |status Status| -> String:
+handle_status_else {status Status  -> String:
     if status is:
         Running => return "active"
         Completed => return "done"
         Failed => return "error"
         else => return "other"
     ;
-;
+}
 
 -- Guard expressions
-classify_number |value I32| -> String:
+classify_number {value I32  -> String:
     if value is:
         0 => return "zero"
         1 => return "one"
@@ -126,9 +126,9 @@ classify_number |value I32| -> String:
         < 1000 => return "large"
         else => return "huge"
     ;
-;
+}
 
-classify_with_guards |value I32, enabled Bool| -> String:
+classify_with_guards {value I32, enabled Bool  -> String:
     if value is:
         0 if enabled => return "zero-enabled"
         0 => return "zero-disabled"
@@ -138,9 +138,9 @@ classify_with_guards |value I32, enabled Bool| -> String:
         < 10 => return "small-disabled"
         else => return "other"
     ;
-;
+}
 
-check_range |value I32| -> String:
+check_range {value I32  -> String:
     if value is:
         < 0 => return "below-zero"
         0 => return "zero"
@@ -150,24 +150,24 @@ check_range |value I32| -> String:
         > 100 => return "above-hundred"
         else => return "impossible"
     ;
-;
+}
 
 -- Payload capture patterns
-handle_result |result Result| -> String:
+handle_result {result Result  -> String:
     if result is:
         Ok => return "Success"
         Err(message) => return [: Error: [message]]
     ;
-;
+}
 
-handle_optional |opt Optional| -> String:
+handle_optional {opt Optional  -> String:
     if opt is:
         NoneVariant => return "No value"
         Some(value) => return [: Value: [value]]
     ;
-;
+}
 
-handle_message |msg Message| -> String:
+handle_message {msg Message  -> String:
     if msg is:
         Text(content) => return [: Text: [content]]
         Number(value) => return [: Number: [value]]
@@ -175,37 +175,37 @@ handle_message |msg Message| -> String:
         Pair(first, second) => return [: Pair: ([first], [second])]
         Triple(a, b, c) => return [: Triple: ([a], [b], [c])]
     ;
-;
+}
 
-handle_http |response HttpResponse| -> String:
+handle_http {response HttpResponse  -> String:
     if response is:
         Success(code, body) => return [: Success [code]: [body]]
         Redirect(url) => return [: Redirect to [url]]
         ClientError(code, message) => return [: Client error [code]: [message]]
         ServerError(code, message) => return [: Server error [code]: [message]]
     ;
-;
+}
 
-handle_event |event Event| -> String:
+handle_event {event Event  -> String:
     if event is:
         Click(x, y) => return [: Click at ([x], [y])]
         KeyPress(key, ctrl, shift, alt) => return [: Key: [key] ctrl=[ctrl] shift=[shift] alt=[alt]]
         Scroll(delta) => return [: Scroll: [delta]]
         Resize(width, height) => return [: Resize: [width]x[height]]
     ;
-;
+}
 
 -- Relational patterns
-compare_to_ten |value I32| -> String:
+compare_to_ten {value I32  -> String:
     if value is:
         < 10 => return "less than ten"
         10 => return "exactly ten"
         > 10 => return "greater than ten"
         else => return "impossible"
     ;
-;
+}
 
-grade_score |score I32| -> String:
+grade_score {score I32  -> String:
     if score is:
         < 0 => return "invalid"
         < 60 => return "F"
@@ -216,9 +216,9 @@ grade_score |score I32| -> String:
         > 100 => return "invalid"
         else => return "unknown"
     ;
-;
+}
 
-categorize_code |value I32| -> String:
+categorize_code {value I32  -> String:
     if value is:
         < 10 => return "before-ten"
         < 20 => return "ten-to-nineteen"
@@ -226,10 +226,10 @@ categorize_code |value I32| -> String:
         26 => return "exactly-twenty-six"
         else => return "after-twenty-six"
     ;
-;
+}
 
 -- Nested match expressions
-nested_match |outer I32, inner I32| -> String:
+nested_match {outer I32, inner I32  -> String:
     if outer is:
         < 5 =>
             if inner is:
@@ -249,10 +249,10 @@ nested_match |outer I32, inner I32| -> String:
                 else => return "outer-other inner-other"
             ;
     ;
-;
+}
 
 -- Large match (20+ arms)
-large_match |value I32| -> String:
+large_match {value I32  -> String:
     if value is:
         0 => return "zero"
         1 => return "one"
@@ -277,10 +277,10 @@ large_match |value I32| -> String:
         20 => return "twenty"
         else => return "other"
     ;
-;
+}
 
 -- Payload capture with nested scalar classification
-guarded_payload |opt Optional| -> String:
+guarded_payload {opt Optional  -> String:
     if opt is:
         NoneVariant => return "no value"
         Some(value) =>
@@ -291,9 +291,9 @@ guarded_payload |opt Optional| -> String:
                 else => return "large positive"
             ;
     ;
-;
+}
 
-guarded_http |response HttpResponse| -> String:
+guarded_http {response HttpResponse  -> String:
     if response is:
         Success(code, body) =>
             if code is:
@@ -314,27 +314,27 @@ guarded_http |response HttpResponse| -> String:
                 else => return "server error"
             ;
     ;
-;
+}
 
 -- Mixed patterns in sequence
-process_all |status Status, priority Priority, result Result| -> String:
+process_all {status Status, priority Priority, result Result  -> String:
     status_str = handle_status(status)
     priority_num = handle_priority(priority)
     result_str = handle_result(result)
     return [: Status: [status_str] / Priority: [priority_num] / Result: [result_str]]
-;
+}
 
 -- Option present-value capture
-capture_whole |value I32?| -> String:
+capture_whole {value I32?  -> String:
     if value is:
         |captured| if captured < 0 => return [: Negative: [captured]]
         |captured| => return [: Non-negative: [captured]]
         none => return "None"
     ;
-;
+}
 
 -- Multiple choice match sequence
-match_sequence || -> String:
+match_sequence {  -> String:
     result ~= ""
 
     statuses = {Status::Pending, Status::Running, Status::Completed, Status::Failed}
@@ -345,10 +345,10 @@ match_sequence || -> String:
     ;
 
     return result
-;
+}
 
 -- Stress test entry
-run_pattern_stress ||:
+run_pattern_stress { :
     io.line("Pattern matching stress test starting")
 
     -- Exhaustive matches
@@ -409,6 +409,6 @@ run_pattern_stress ||:
     io.line([: [match_sequence()]])
 
     io.line("Pattern matching stress test complete")
-;
+}
 
 run_pattern_stress()

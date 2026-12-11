@@ -141,9 +141,9 @@ fn classifier_rejects_a_foreign_owner_even_when_row_ids_match() {
 #[test]
 fn never_call_argument_records_private_helper_failure() {
     let (ast, paths, strings) = parse_single_file_ast(
-        "helper |value I32| -> I32:\n    return value * 2\n;\n\
-         fatal |code I32| -> !:\n    assert(false, \"fatal\")\n;\n\
-         stop |value I32| -> !:\n    fatal(helper(value))\n;\n",
+        "helper {value I32  -> I32:\n    return value * 2\n}\n\
+         fatal {code I32  -> !:\n    assert(false, \"fatal\")\n}\n\
+         stop {value I32  -> !:\n    fatal(helper(value))\n}\n",
     );
     let NodeKind::Function(helper, ..) =
         &function_node_by_name(&ast, &paths, &strings, "helper").kind
@@ -166,9 +166,9 @@ fn never_call_argument_records_private_helper_failure() {
 #[test]
 fn arithmetic_codes_exclude_boundary_and_format_invariants() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "power |value I32, exponent I32| -> I32:\n    return value ^ exponent\n;\n\
-         remainder |value I32, divisor I32| -> I32:\n    return value % divisor\n;\n\
-         divide |value F64, divisor F64| -> F64:\n    return value / divisor\n;\n",
+        "power {value I32, exponent I32  -> I32:\n    return value ^ exponent\n}\n\
+         remainder {value I32, divisor I32  -> I32:\n    return value % divisor\n}\n\
+         divide {value F64, divisor F64  -> F64:\n    return value / divisor\n}\n",
     );
     let facts = pending_function_failure_facts(
         function_body_by_name(&ast, &path_fork, &string_table, "power"),
@@ -220,8 +220,8 @@ fn range_loop_failure_codes_follow_the_counter_domain() {
     // zero step; only the float candidate can also stall after rounding. Both loops bind the
     // ordinal and author a step, so every generated guard exists.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "float_range |start F32, end F32, step F32|:\n    loop start to end by step |value, ordinal|:\n    ;\n;\n\
-         int_range |start U64, end U64, step I64|:\n    loop start to end by step |value, ordinal|:\n    ;\n;\n",
+        "float_range {start F32, end F32, step F32 :\n    loop start to end by step |value, ordinal|:\n    ;\n}\n\
+         int_range {start U64, end U64, step I64 :\n    loop start to end by step |value, ordinal|:\n    ;\n}\n",
     );
     for (name, expected) in [
         (
@@ -257,7 +257,7 @@ fn range_loop_step_failures_follow_the_header_operand_evaluation() {
     // WHY: HIR evaluates start, end and step before its zero-step guard, so the start's
     //      overflow is the first reachable failure and owns the witness.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "probe |base I32, step I64| -> I32:\n    loop base + base to 10 by step:\n    ;\n    return 0\n;\n",
+        "probe {base I32, step I64  -> I32:\n    loop base + base to 10 by step:\n    ;\n    return 0\n}\n",
     );
     let probe = function_body_by_name(&ast, &path_fork, &string_table, "probe");
     let loop_span = probe
@@ -315,11 +315,11 @@ fn range_loop_generated_failures_follow_the_emitted_checks() {
     //      always-returning loop stays infallible while each observable check contributes its own
     //      code.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "plain |start I32, finish I32| -> I32:\n    loop start to finish:\n    ;\n    return 0\n;\n\
-         stepped |start I32, finish I32, step I32| -> I32:\n    loop start to finish by step:\n    ;\n    return 0\n;\n\
-         ordinal |start I32, finish I32| -> I32:\n    loop start to finish |value, index|:\n    ;\n    return 0\n;\n\
-         both |start I32, finish I32, step I32| -> I32:\n    loop start to finish by step |value, index|:\n    ;\n    return 0\n;\n\
-         returned |start I32, finish I32| -> I32:\n    loop start to finish |value, index|:\n        return index\n    ;\n    return 0\n;\n",
+        "plain {start I32, finish I32  -> I32:\n    loop start to finish:\n    ;\n    return 0\n}\n\
+         stepped {start I32, finish I32, step I32  -> I32:\n    loop start to finish by step:\n    ;\n    return 0\n}\n\
+         ordinal {start I32, finish I32  -> I32:\n    loop start to finish |value, index|:\n    ;\n    return 0\n}\n\
+         both {start I32, finish I32, step I32  -> I32:\n    loop start to finish by step |value, index|:\n    ;\n    return 0\n}\n\
+         returned {start I32, finish I32  -> I32:\n    loop start to finish |value, index|:\n        return index\n    ;\n    return 0\n}\n",
     );
     for (name, expected) in [
         ("plain", &[][..]),
@@ -360,7 +360,7 @@ fn range_loop_generated_failures_follow_the_emitted_checks() {
 #[test]
 fn partial_arithmetic_fold_retains_only_the_surviving_operation_origin() {
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("check |value I32| -> I32:\n    return (1 + 2) + value\n;\n");
+        parse_single_file_ast("check {value I32  -> I32:\n    return (1 + 2) + value\n}\n");
     let body = function_body_by_name(&ast, &path_fork, &string_table, "check");
     let expression = returned_value(body, &ast.expressions);
     let ExpressionOperationView::NumericBinary {
@@ -399,8 +399,8 @@ fn partial_arithmetic_fold_retains_only_the_surviving_operation_origin() {
 #[test]
 fn call_keeps_argument_failure_without_changing_success_type() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "format_count |count I32| -> String:\n    return \"count\"\n;\n\
-         check |value I32| -> String:\n    return format_count(value + 1)\n;\n",
+        "format_count {count I32  -> String:\n    return \"count\"\n}\n\
+         check {value I32  -> String:\n    return format_count(value + 1)\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "check");
     let expression = returned_value(body, &ast.expressions);
@@ -436,10 +436,10 @@ fn nested_calls_retain_one_local_witness_per_producer_in_postorder() {
     let mut source = String::new();
     for index in 0..PRODUCER_COUNT {
         source.push_str(&format!(
-            "producer_{index} |value I32| -> I32:\n    return value + 1\n;\n",
+            "producer_{index} {{value I32  -> I32:\n    return value + 1\n}}\n",
         ));
     }
-    source.push_str("check || -> I32:\n    return ");
+    source.push_str("check {  -> I32:\n    return ");
     for index in (0..PRODUCER_COUNT).rev() {
         source.push_str(&format!("producer_{index}("));
     }
@@ -447,7 +447,7 @@ fn nested_calls_retain_one_local_witness_per_producer_in_postorder() {
     for _ in 0..PRODUCER_COUNT {
         source.push(')');
     }
-    source.push_str("\n;\n");
+    source.push_str("\n}\n");
 
     let (ast, path_fork, string_table) = parse_single_file_ast(&source);
     let body = function_body_by_name(&ast, &path_fork, &string_table, "check");
@@ -519,8 +519,8 @@ fn nested_calls_retain_one_local_witness_per_producer_in_postorder() {
 #[test]
 fn inactive_assertion_keeps_private_call_facts_after_ast_release() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "message type T |value T| -> T:\n    return value\n;\n\
-         check |value String|:\n    assert(true, message(value))\n;\n",
+        "message type T {value T  -> T:\n    return value\n}\n\
+         check {value String :\n    assert(true, message(value))\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "check");
     let [assertion] = body else {
@@ -569,9 +569,9 @@ fn deferred_custom_catch_keeps_typed_locations_and_candidates_after_ast_release(
     let (pending, summaries, expected, private_span, error_path, type_environment) = {
         let (ast, path_fork, string_table) = parse_single_file_ast(
             "Failure = | message String |\n\
-             operand type T |value T| -> T:\n    return value\n;\n\
-             load |value I32| -> I32, Failure!:\n    return value\n;\n\
-             recover |value I32| -> I32:\n    return load(operand(value)) catch then 0\n;\n",
+             operand type T {value T  -> T:\n    return value\n}\n\
+             load {value I32  -> I32, Failure!:\n    return value\n}\n\
+             recover {value I32  -> I32:\n    return load(operand(value)) catch then 0\n}\n",
         );
         let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
         let expression = returned_value(body, &ast.expressions);
@@ -645,10 +645,10 @@ fn deferred_custom_catch_keeps_typed_locations_and_candidates_after_ast_release(
 fn authored_dead_tail_collects_validation_obligations_only() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "Failure = | message String |\n\
-         flaky type T |value T, divisor I32| -> I32:\n    return divisor\n;\n\
-         load type T |value T| -> I32, Failure!:\n    return 1\n;\n\
-         text type T |value T| -> T:\n    return value\n;\n\
-         probe |value String, count I32| -> I32:\n    return 4\n\
+         flaky type T {value T, divisor I32  -> I32:\n    return divisor\n}\n\
+         load type T {value T  -> I32, Failure!:\n    return 1\n}\n\
+         text type T {value T  -> T:\n    return value\n}\n\
+         probe {value String, count I32  -> I32:\n    return 4\n\
              dead I32 = flaky(value, 2) catch then 0\n\
              mixed I32 = load(flaky(count, 2)) catch then 0\n\
              outer I32 = flaky(value, 2) catch:\n\
@@ -656,7 +656,7 @@ fn authored_dead_tail_collects_validation_obligations_only() {
                  then inner\n\
              ;\n\
              assert(true, text(value))\n\
-             return dead\n;\n",
+             return dead\n}\n",
     );
     let identity = function_node_by_name(&ast, &path_fork, &string_table, "probe")
         .function_identity()
@@ -727,9 +727,9 @@ fn authored_dead_tail_collects_validation_obligations_only() {
 #[test]
 fn catch_handler_failure_goes_outward_without_reentering_protected_work() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "protected |value I32| -> I32:\n    return value + 1\n;\n\
-         check |value I32| -> I32:\n\
-             return protected(value + 1) catch:\n        then value // value\n    ;\n;\n",
+        "protected {value I32  -> I32:\n    return value + 1\n}\n\
+         check {value I32  -> I32:\n\
+             return protected(value + 1) catch:\n        then value // value\n    ;\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "check");
     let expression = returned_value(body, &ast.expressions);
@@ -797,10 +797,10 @@ fn catch_handler_failure_goes_outward_without_reentering_protected_work() {
 #[test]
 fn first_numeric_and_typed_diagnostics_keep_descendant_producer_spans() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "typed_first |value I32| -> I32, Error!:\n    return value\n;\n\
-         typed_second |value I32| -> I32, Error!:\n    return value\n;\n\
-         check |value I32| -> I32:\n\
-             return typed_second(typed_first(value + 1)) + typed_second(value * 2) catch then 0\n;\n",
+        "typed_first {value I32  -> I32, Error!:\n    return value\n}\n\
+         typed_second {value I32  -> I32, Error!:\n    return value\n}\n\
+         check {value I32  -> I32:\n\
+             return typed_second(typed_first(value + 1)) + typed_second(value * 2) catch then 0\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "check");
     let expression = returned_value(body, &ast.expressions);
@@ -910,11 +910,11 @@ fn failure_witness_prefers_only_the_same_compound_updates_writeback_through_priv
     // genuinely fallible operation.
     for earlier in ["", "    earlier = wide + one\n"] {
         let (ast, path_fork, string_table) = parse_single_file_ast(&format!(
-            "risky |amount I8| -> I8, Error!:\n    return amount\n;\n\
-             bump |wide U32, one U32, amount I8| -> U8:\n\
+            "risky {{amount I8  -> I8, Error!:\n    return amount\n}}\n\
+             bump {{wide U32, one U32, amount I8  -> U8:\n\
              {earlier}    total ~U8 = 250\n\
-                 ~total += risky(amount) catch then amount\n    return total\n;\n\
-             forward |wide U32, one U32, amount I8| -> U8:\n    return bump(wide, one, amount)\n;\n"
+                 ~total += risky(amount) catch then amount\n    return total\n}}\n\
+             forward {{wide U32, one U32, amount I8  -> U8:\n    return bump(wide, one, amount)\n}}\n"
         ));
         let summaries = AstBuiltinFailureSummaries::compute(
             &[&ast.nodes],
@@ -959,19 +959,19 @@ fn recursive_witness_skips_back_edge_before_later_numeric_origin() {
     // WHY: the witness must skip only the back-edge and retain the available origin instead
     //      of stopping with call-only hops and no origin.
     for source in [
-        "helper |value I32, ready Bool| -> I32:\n\
-             if ready:\n        return helper(value, ready)\n    ;\n    return value * 2\n;\n\
-         inner |value I32, ready Bool| -> I32:\n    return helper(value, ready)\n;\n\
-         middle |value I32, ready Bool| -> I32:\n    return inner(value, ready)\n;\n\
-         outer |value I32, ready Bool| -> I32:\n    return middle(value, ready)\n;\n\
-         boundary |value I32, ready Bool| -> I32:\n    return outer(value, ready)\n;\n",
-        "first |value I32, ready Bool| -> I32:\n\
-             if ready:\n        return second(value, ready)\n    ;\n    return value * 2\n;\n\
-         second |value I32, ready Bool| -> I32:\n    return first(value, ready)\n;\n\
-         inner |value I32, ready Bool| -> I32:\n    return first(value, ready)\n;\n\
-         middle |value I32, ready Bool| -> I32:\n    return inner(value, ready)\n;\n\
-         outer |value I32, ready Bool| -> I32:\n    return middle(value, ready)\n;\n\
-         boundary |value I32, ready Bool| -> I32:\n    return outer(value, ready)\n;\n",
+        "helper {value I32, ready Bool  -> I32:\n\
+             if ready:\n        return helper(value, ready)\n    ;\n    return value * 2\n}\n\
+         inner {value I32, ready Bool  -> I32:\n    return helper(value, ready)\n}\n\
+         middle {value I32, ready Bool  -> I32:\n    return inner(value, ready)\n}\n\
+         outer {value I32, ready Bool  -> I32:\n    return middle(value, ready)\n}\n\
+         boundary {value I32, ready Bool  -> I32:\n    return outer(value, ready)\n}\n",
+        "first {value I32, ready Bool  -> I32:\n\
+             if ready:\n        return second(value, ready)\n    ;\n    return value * 2\n}\n\
+         second {value I32, ready Bool  -> I32:\n    return first(value, ready)\n}\n\
+         inner {value I32, ready Bool  -> I32:\n    return first(value, ready)\n}\n\
+         middle {value I32, ready Bool  -> I32:\n    return inner(value, ready)\n}\n\
+         outer {value I32, ready Bool  -> I32:\n    return middle(value, ready)\n}\n\
+         boundary {value I32, ready Bool  -> I32:\n    return outer(value, ready)\n}\n",
     ] {
         let (ast, path_fork, string_table) = parse_single_file_ast(source);
         let summaries = AstBuiltinFailureSummaries::compute(
@@ -1047,8 +1047,8 @@ fn recursive_witness_skips_back_edge_before_later_numeric_origin() {
 #[test]
 fn origin_free_recursion_stays_free_of_recoverable_numeric_failure() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "recurse |value I32| -> I32:\n    return recurse(value)\n;\n\
-         boundary |value I32| -> I32:\n    return recurse(value)\n;\n",
+        "recurse {value I32  -> I32:\n    return recurse(value)\n}\n\
+         boundary {value I32  -> I32:\n    return recurse(value)\n}\n",
     );
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
@@ -1073,9 +1073,9 @@ fn unavailable_call_before_numeric_origin_stops_at_the_visible_leaf() {
     // WHY: the leaf is terminal, not skippable: trying the later producer would invent a
     //      connected origin across the unavailable hop already recorded in call_spans.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "deferred type U |value U| -> U:\n    return value\n;\n\
-         helper |value I32| -> I32:\n    return deferred(value) + value * 2\n;\n\
-         boundary |value I32| -> I32:\n    return helper(value)\n;\n",
+        "deferred type U {value U  -> U:\n    return value\n}\n\
+         helper {value I32  -> I32:\n    return deferred(value) + value * 2\n}\n\
+         boundary {value I32  -> I32:\n    return helper(value)\n}\n",
     );
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
@@ -1110,12 +1110,12 @@ fn recursive_back_edge_before_compound_update_keeps_writeback_origin() {
     // WHY: skipping the back-edge must reapply the write-back policy instead of walking
     //      the remainder in raw order (which would report the arithmetic as Operation).
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "risky |amount I8| -> I8, Error!:\n    return amount\n;\n\
-         helper |wide U32, one U32, amount I8, ready Bool| -> U8:\n\
+        "risky {amount I8  -> I8, Error!:\n    return amount\n}\n\
+         helper {wide U32, one U32, amount I8, ready Bool  -> U8:\n\
              if ready:\n        return helper(wide, one, amount, ready)\n    ;\n\
-             total ~U8 = 250\n    ~total += risky(amount) catch then amount\n    return total\n;\n\
-         boundary |wide U32, one U32, amount I8, ready Bool| -> U8:\n\
-             return helper(wide, one, amount, ready)\n;\n",
+             total ~U8 = 250\n    ~total += risky(amount) catch then amount\n    return total\n}\n\
+         boundary {wide U32, one U32, amount I8, ready Bool  -> U8:\n\
+             return helper(wide, one, amount, ready)\n}\n",
     );
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
@@ -1163,17 +1163,17 @@ fn mutually_recursive_component_with_late_origin_expands_each_body_once() {
     const BODY_COUNT: usize = 12;
     let mut source = String::new();
     for body in 0..BODY_COUNT {
-        source.push_str(&format!("body_{body} |value I32, ready Bool| -> I32:\n"));
+        source.push_str(&format!("body_{body} {{value I32, ready Bool -> I32:\n"));
         for callee in (0..BODY_COUNT).filter(|callee| *callee != body) {
             source.push_str(&format!(
                 "    if ready:\n        return body_{callee}(value, ready)\n    ;\n"
             ));
         }
         let result = if body == 0 { "value * 2" } else { "value" };
-        source.push_str(&format!("    return {result}\n;\n"));
+        source.push_str(&format!("    return {result}\n}}\n"));
     }
     source
-        .push_str("boundary |value I32, ready Bool| -> I32:\n    return body_0(value, ready)\n;\n");
+        .push_str("boundary {value I32, ready Bool  -> I32:\n    return body_0(value, ready)\n}\n");
 
     let (ast, path_fork, string_table) = parse_single_file_ast(&source);
     let summaries = AstBuiltinFailureSummaries::compute(
@@ -1280,9 +1280,9 @@ fn witness_candidates_yield_calls_then_one_terminal_origin_on_demand() {
 #[test]
 fn u32_arithmetic_records_stable_integer_failure_codes() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "add |value U32, other U32| -> U32:\n    return value + other\n;\n\
-         divide |value U32, divisor U32| -> U32:\n    return value // divisor\n;\n\
-         power |value U32, exponent U32| -> U32:\n    return value ^ exponent\n;\n",
+        "add {value U32, other U32  -> U32:\n    return value + other\n}\n\
+         divide {value U32, divisor U32  -> U32:\n    return value // divisor\n}\n\
+         power {value U32, exponent U32  -> U32:\n    return value ^ exponent\n}\n",
     );
     let add = pending_function_failure_facts(
         function_body_by_name(&ast, &path_fork, &string_table, "add"),
@@ -1332,7 +1332,7 @@ fn u32_arithmetic_records_stable_integer_failure_codes() {
 fn u32_i32_comparison_records_no_failure_witness() {
     // Exact U32/I32 comparisons convert nothing, so they carry no
     // failure edge even though both sides are checked integer domains.
-    let source = "compare |value U32, limit I32| -> Bool:\n    return value > limit\n;\n";
+    let source = "compare {value U32, limit I32  -> Bool:\n    return value > limit\n}\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let body = function_body_by_name(&ast, &path_fork, &string_table, "compare");
     let expression = returned_value(body, &ast.expressions);
@@ -1353,7 +1353,7 @@ fn generic_failure_chain_classification_visits_are_linear_in_authored_bodies() {
         for unrelated_size in [1, 64] {
             for reverse in [false, true] {
                 let mut source =
-                    String::from("identity type T |value T| -> T:\n    return value\n;\n");
+                    String::from("identity type T {value T  -> T:\n    return value\n}\n");
                 for position in 0..count {
                     let index = if reverse {
                         count - position - 1
@@ -1366,14 +1366,14 @@ fn generic_failure_chain_classification_visits_are_linear_in_authored_bodies() {
                         format!("step_{}(value)", index + 1)
                     };
                     source.push_str(&format!(
-                        "step_{index} |value I32| -> I32:\n    return {result}\n;\n"
+                        "step_{index} {{value I32  -> I32:\n    return {result}\n}}\n"
                     ));
                 }
-                source.push_str("unrelated |value I32| -> I32:\n");
+                source.push_str("unrelated {value I32  -> I32:\n");
                 for index in 0..unrelated_size {
                     source.push_str(&format!("    local_{index} = value\n"));
                 }
-                source.push_str("    return value\n;\n");
+                source.push_str("    return value\n}\n");
                 reset_ast_counters();
                 let (ast, path_fork, string_table) = parse_single_file_ast(&source);
                 let production_bodies =
@@ -1420,12 +1420,12 @@ fn generic_failure_chain_classification_visits_are_linear_in_authored_bodies() {
 
 #[test]
 fn summary_convergence_keeps_nested_handler_origins_outside_protected_scopes() {
-    let source = "identity type T |value T| -> T:\n    return value\n;\n\
-        producer |value I32| -> I32:\n    return value + 1\n;\n\
-        check |value I32| -> I32:\n\
+    let source = "identity type T {value T  -> T:\n    return value\n}\n\
+        producer {value I32  -> I32:\n    return value + 1\n}\n\
+        check {value I32  -> I32:\n\
             return producer(value) catch:\n\
                 nested = producer(value) catch:\n            then value // value\n        ;\n\
-                then nested\n    ;\n;\n";
+                then nested\n    ;\n}\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
@@ -1459,11 +1459,11 @@ fn summary_convergence_keeps_nested_handler_origins_outside_protected_scopes() {
 
 #[test]
 fn infallible_protected_work_retains_validation_without_executable_handler_failure() {
-    let source = "identity type T |value T| -> T:\n    return value\n;\n\
-        producer |value I8| -> I8:\n    return value + 1\n;\n\
-        check |unsigned U8, signed I8| -> I16:\n\
+    let source = "identity type T {value T  -> T:\n    return value\n}\n\
+        producer {value I8  -> I8:\n    return value + 1\n}\n\
+        check {unsigned U8, signed I8  -> I16:\n\
             return unsigned + signed catch:\n\
-                fallback I16 = cast producer(127)\n        then fallback\n    ;\n;\n";
+                fallback I16 = cast producer(127)\n        then fallback\n    ;\n}\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let body = function_body_by_name(&ast, &path_fork, &string_table, "check");
     let expression = returned_value(body, &ast.expressions);
@@ -1503,11 +1503,11 @@ fn catch_dependencies_batch_activation_before_reclassifying_the_consumer() {
     };
     let _guard = lock_counter_test();
     for count in [8, 32, 128] {
-        let mut source = String::from("identity type T |value T| -> T:\n    return value\n;\n");
+        let mut source = String::from("identity type T {value T  -> T:\n    return value\n}\n");
         source.push_str(
-            "check |value I32| -> Bool:\n\
+            "check {value I32  -> Bool:\n\
                 return step_0(value) is step_1(value) catch:\n\
-                    then value // value > 0\n    ;\n;\n",
+                    then value // value > 0\n    ;\n}\n",
         );
         for index in 0..count {
             let result = if index + 1 == count {
@@ -1516,7 +1516,7 @@ fn catch_dependencies_batch_activation_before_reclassifying_the_consumer() {
                 format!("step_{}(value)", index + 1)
             };
             source.push_str(&format!(
-                "step_{index} |value I32| -> I32:\n    return {result}\n;\n"
+                "step_{index} {{value I32  -> I32:\n    return {result}\n}}\n"
             ));
         }
         let (ast, path_fork, string_table) = parse_single_file_ast(&source);
@@ -1555,7 +1555,7 @@ fn catch_dependencies_batch_activation_before_reclassifying_the_consumer() {
 #[test]
 fn propagated_map_remove_consumes_own_typed_error_summary() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "remove_value |scores ~[String = String]| -> String, Error!:\n    return ~scores.remove(\"key\")!\n;\n",
+        "remove_value {scores ~[String = String]  -> String, Error!:\n    return ~scores.remove(\"key\")!\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "remove_value");
     let expression = returned_value(body, &ast.expressions);
@@ -1648,9 +1648,9 @@ fn classifier_walks_a_4096_deep_runtime_arithmetic_chain_on_a_1_mib_stack() {
 #[test]
 fn statement_collection_loop_step_failure_code_requires_an_explicit_step() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "stepped_statement |values [I32], step I64|:\n    loop values by step:\n    ;\n;\n\
-         literal_statement |values [I32]|:\n    loop values by 2:\n    ;\n;\n\
-         unstepped_statement |values [I32]|:\n    loop values:\n    ;\n;\n",
+        "stepped_statement {values [I32], step I64 :\n    loop values by step:\n    ;\n}\n\
+         literal_statement {values [I32] :\n    loop values by 2:\n    ;\n}\n\
+         unstepped_statement {values [I32] :\n    loop values:\n    ;\n}\n",
     );
     let stepped = function_body_by_name(&ast, &path_fork, &string_table, "stepped_statement");
     let step_span = stepped
@@ -1721,8 +1721,8 @@ fn collection_loop_step_failure_follows_the_header_operand_evaluation() {
     // WHY: the source and step are evaluated before the zero check, so the first failure
     //      witness must be the source call, never the later `by step` guard.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "build |base I32| -> [I32]:\n    doubled = base + base\n    return {doubled}\n;\n\
-         probe |base I32, step I64| -> I32:\n    loop build(base) by step |item|:\n    ;\n    return 0\n;\n",
+        "build {base I32  -> [I32]:\n    doubled = base + base\n    return {doubled}\n}\n\
+         probe {base I32, step I64  -> I32:\n    loop build(base) by step |item|:\n    ;\n    return 0\n}\n",
     );
     let probe = function_body_by_name(&ast, &path_fork, &string_table, "probe");
     let (source_span, step_span) = probe
@@ -2171,9 +2171,9 @@ fn fast_range_loops_contribute_no_recoverable_guard_failures() {
     // from authored header operands and loop bodies stay classified by their own mode.
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "$fast_math\n\
-         fast_float |start F32, end F32, step F32| -> F32:\n    loop start to end by step |i|:\n    ;\n    return start\n;\n\
+         fast_float {start F32, end F32, step F32  -> F32:\n    loop start to end by step |i|:\n    ;\n    return start\n}\n\
          $fast_math\n\
-         fast_int |start U64, end U64, step I64| -> U64:\n    loop start to end by step |i|:\n    ;\n    return start\n;\n",
+         fast_int {start U64, end U64, step I64  -> U64:\n    loop start to end by step |i|:\n    ;\n    return start\n}\n",
     );
     for name in ["fast_float", "fast_int"] {
         let facts = pending_function_failure_facts(

@@ -519,7 +519,7 @@ fn build_single_file_project_includes_reachable_dependency_files() {
         .expect("should write main file");
     fs::write(
         root.join("utils/helper.moth"),
-        "greet||:\n    io.line([: [\"hello\"]])\n;\n",
+        "greet{ :\n    io.line([: [\"hello\"]])\n}\n",
     )
     .expect("should write helper file");
 
@@ -1535,7 +1535,7 @@ fn build_html_project_unreachable_provider_js_import_does_not_emit_runtime_artif
     .expect("should write config");
     fs::write(
         src.join("@entry.moth"),
-        "@drawing.js get_number\nunused || -> I32, Error!:\n    return get_number()!\n;\nvalue = 1\n",
+        "@drawing.js get_number\nunused {  -> I32, Error!:\n    return get_number()!\n}\nvalue = 1\n",
     )
     .expect("should write page");
     fs::write(
@@ -1800,7 +1800,7 @@ fn build_html_project_web_canvas_emits_builtin_js_asset_and_glue() {
     .expect("should write config");
     fs::write(
         src.join("@entry.moth"),
-        "@builder/web/canvas\nrun |id String| -> String, Error!:\n    canvas_ref = canvas.get_canvas(id)!\n    ctx ~= canvas.context_2d(canvas_ref)!\n    canvas.set_line_width(~ctx, 2.0)\n    gradient ~= canvas.create_linear_gradient(ctx, 0.0, 0.0, 10.0, 0.0)!\n    canvas.add_color_stop(~gradient, 0.0, \"red\")!\n    canvas.set_fill_gradient(~ctx, gradient)\n    canvas.fill_rect(~ctx, 0.0, 0.0, 10.0, 10.0)\n    return \"ok\"\n;\nresult = run(\"game\") catch:\n    then \"error\"\n;\nio.line([: [result]])\n",
+        "@builder/web/canvas\nrun {id String  -> String, Error!:\n    canvas_ref = canvas.get_canvas(id)!\n    ctx ~= canvas.context_2d(canvas_ref)!\n    canvas.set_line_width(~ctx, 2.0)\n    gradient ~= canvas.create_linear_gradient(ctx, 0.0, 0.0, 10.0, 0.0)!\n    canvas.add_color_stop(~gradient, 0.0, \"red\")!\n    canvas.set_fill_gradient(~ctx, gradient)\n    canvas.fill_rect(~ctx, 0.0, 0.0, 10.0, 10.0)\n    return \"ok\"\n}\nresult = run(\"game\") catch:\n    then \"error\"\n;\nio.line([: [result]])\n",
     )
     .expect("should write page");
 
@@ -1879,7 +1879,7 @@ fn build_html_project_web_canvas_free_function_import_emits_builtin_js_asset_and
     .expect("should write config");
     fs::write(
         src.join("@entry.moth"),
-        "@builder/web/canvas get_canvas, context_2d\ndraw || -> String, Error!:\n    element = get_canvas(\"game_canvas\")!\n    context = context_2d(element)!\n    return \"ok\"\n;\nresult = draw() catch:\n    then \"error\"\n;\nio.line([: [result]])\n",
+        "@builder/web/canvas get_canvas, context_2d\ndraw {  -> String, Error!:\n    element = get_canvas(\"game_canvas\")!\n    context = context_2d(element)!\n    return \"ok\"\n}\nresult = draw() catch:\n    then \"error\"\n;\nio.line([: [result]])\n",
     )
     .expect("should write page");
 

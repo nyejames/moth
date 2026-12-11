@@ -1,8 +1,8 @@
 @builder/test/optional
 
-absent_text || -> String?:
+absent_text {  -> String?:
     return optional.absent_text()
-;
+}
 
 result = absent_text()
 if result is |text|:

@@ -1,4 +1,64 @@
--- Test that trailing commas in function returns are rejected
-compute |x I32| -> I32, String,:
-    return 42, "result"
-;
+Counter = |value I32|
+
+seed #{-> I32: return 40}
+offset # {-> I32: return 2}
+identity type T {value T -> T: return value}
+
+Box type T = |item T|
+unwrap type T {
+    wrapped Box
+        of
+        T,
+    -> T, Error!,
+:
+    return wrapped.item
+}
+
+wrap type T {item T -> Box of T,: return Box(item)}
+
+read {this Counter -> I32: return this.value}
+set {this ~Counter, next I32,:
+    ~this.value = next
+}
+
+noop {:}
+
+compute {
+    items [
+        I32
+    ] =
+        {seed(), offset()},
+    prefix String = [:result],
+    ->
+    I32,
+    String,
+:
+    first = items.get(0) catch then 0
+    second = items.get(1) catch then 0
+    total = unwrap(wrap(first + second)) catch then 0
+    return identity(total), prefix
+}
+
+sizes {
+    fixed [
+        4
+        I32
+    ],
+    mapped [
+        String
+        =
+        I32
+    ],
+    wrapped Box of [
+        I32
+    ]
+    -> I32:
+    return fixed.length() + mapped.length + wrapped.item.length()
+}
+
+noop()
+value, label = compute()
+counter ~= Counter(0)
+~counter.set(value)
+fixed [4 I32] = {1}
+~[:[label]=[counter.read()]; sizes=[sizes(fixed, {"two" = 2}, Box({3}))]]

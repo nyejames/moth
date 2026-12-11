@@ -1,52 +1,52 @@
-identity_int |value I64| -> I64:
+identity_int {value I64  -> I64:
     return value
-;
+}
 
-identity_float |value F64| -> F64:
+identity_float {value F64  -> F64:
     return value
-;
+}
 
-identity_i8 |value I8| -> I8:
+identity_i8 {value I8  -> I8:
     return value
-;
+}
 
-identity_u16 |value U16| -> U16:
+identity_u16 {value U16  -> U16:
     return value
-;
+}
 
-identity_i64 |value I64| -> I64:
+identity_i64 {value I64  -> I64:
     return value
-;
+}
 
-identity_u64 |value U64| -> U64:
+identity_u64 {value U64  -> U64:
     return value
-;
+}
 
-identity_u32 |value U32| -> U32:
+identity_u32 {value U32  -> U32:
     return value
-;
+}
 
-identity_f32 |value F32| -> F32:
+identity_f32 {value F32  -> F32:
     return value
-;
+}
 
-identity_f64 |value F64| -> F64:
+identity_f64 {value F64  -> F64:
     return value
-;
+}
 
-identity_f16 |value F16| -> F16:
+identity_f16 {value F16  -> F16:
     return value
-;
+}
 
-equal_f16 |left F16, right F16| -> Bool:
+equal_f16 {left F16, right F16  -> Bool:
     return left is right
-;
+}
 
-less_f16 |left F16, right F16| -> Bool:
+less_f16 {left F16, right F16  -> Bool:
     return left < right
-;
+}
 
-rebind_f16 |value F16, replacement F16| -> F16:
+rebind_f16 {value F16, replacement F16  -> F16:
     rebound ~F16 = copy value
     if rebound is value:
         ~rebound = copy replacement
@@ -54,114 +54,114 @@ rebind_f16 |value F16, replacement F16| -> F16:
         ~rebound = copy value
     ;
     return rebound
-;
+}
 
-f16_from_i16 |value I16| -> F16:
+f16_from_i16 {value I16  -> F16:
     converted F16 = cast value
     return converted
-;
+}
 
-add_f16 |left F16, right F16| -> F16:
+add_f16 {left F16, right F16  -> F16:
     return left + right
-;
+}
 
-identity_byte |value Byte| -> Byte:
+identity_byte {value Byte  -> Byte:
     return value
-;
+}
 
-less_i64_u64 |signed I64, unsigned U64| -> Bool:
+less_i64_u64 {signed I64, unsigned U64  -> Bool:
     return signed < unsigned
-;
+}
 
-greater_u64_i64 |unsigned U64, signed I64| -> Bool:
+greater_u64_i64 {unsigned U64, signed I64  -> Bool:
     return unsigned > signed
-;
+}
 
-equal_i64_u64 |signed I64, unsigned U64| -> Bool:
+equal_i64_u64 {signed I64, unsigned U64  -> Bool:
     return signed is unsigned
-;
+}
 
-equal_u64_i64 |unsigned U64, signed I64| -> Bool:
+equal_u64_i64 {unsigned U64, signed I64  -> Bool:
     return unsigned is signed
-;
+}
 
-profile_integer_equals_float |integer I64, real F64| -> Bool:
+profile_integer_equals_float {integer I64, real F64  -> Bool:
     converted F64 = cast integer
     return converted is real
-;
+}
 
-less_i8 |left I8, right I8| -> Bool:
+less_i8 {left I8, right I8  -> Bool:
     return left < right
-;
+}
 
-greater_u16 |left U16, right U16| -> Bool:
+greater_u16 {left U16, right U16  -> Bool:
     return left > right
-;
+}
 
-greater_u32 |left U32, right U32| -> Bool:
+greater_u32 {left U32, right U32  -> Bool:
     return left > right
-;
+}
 
-greater_f32_f64 |single F32, double F64| -> Bool:
+greater_f32_f64 {single F32, double F64  -> Bool:
     return single > double
-;
+}
 
-less_f64_f32 |double F64, single F32| -> Bool:
+less_f64_f32 {double F64, single F32  -> Bool:
     return double < single
-;
+}
 
-equal_f32_f64 |single F32, double F64| -> Bool:
+equal_f32_f64 {single F32, double F64  -> Bool:
     return single is double
-;
+}
 
-less_byte |left Byte, right Byte| -> Bool:
+less_byte {left Byte, right Byte  -> Bool:
     return left < right
-;
+}
 
-equal_byte |left Byte, right Byte| -> Bool:
+equal_byte {left Byte, right Byte  -> Bool:
     return left is right
-;
+}
 
-profile_float_add |left F64, right F64| -> F64:
+profile_float_add {left F64, right F64  -> F64:
     return left + right
-;
+}
 
-profile_float_subtract |left F64, right F64| -> F64:
+profile_float_subtract {left F64, right F64  -> F64:
     return left - right
-;
+}
 
-profile_float_multiply |left F64, right F64| -> F64:
+profile_float_multiply {left F64, right F64  -> F64:
     return left * right
-;
+}
 
-profile_float_divide |left F64, right F64| -> F64:
+profile_float_divide {left F64, right F64  -> F64:
     return left / right
-;
+}
 
-profile_float_remainder |left F64, right F64| -> F64:
+profile_float_remainder {left F64, right F64  -> F64:
     return left % right
-;
+}
 
-profile_float_power |base F64, exponent F64| -> F64:
+profile_float_power {base F64, exponent F64  -> F64:
     return base ^ exponent
-;
+}
 
-profile_float_negate |value F64| -> F64:
+profile_float_negate {value F64  -> F64:
     return -value
-;
+}
 
-profile_int_to_float |value I64| -> F64:
+profile_int_to_float {value I64  -> F64:
     converted F64 = cast value
     return converted
-;
+}
 
-profile_int_divide |numerator I64, denominator I64| -> F64:
+profile_int_divide {numerator I64, denominator I64  -> F64:
     return numerator / denominator
-;
+}
 
-fixed_u64_u32_divide |numerator U64, denominator U32| -> F64:
+fixed_u64_u32_divide {numerator U64, denominator U32  -> F64:
     return numerator / denominator
-;
+}
 
 fixed_i64_above_int32 = identity_i64(2147483648)
 fixed_i64_equal = if fixed_i64_above_int32 is identity_i64(2147483648) then [:fixed-i64-exact] else [:failed-fixed-i64-exact]
@@ -256,8 +256,8 @@ f16_subnormal_marker = if f16_min_subnormal is not identity_f16(0.0) and less_f1
 
 ~[:f16-profile=[f16_direct_marker]/[f16_midpoint_marker]/[f16_rebind_marker]/[f16_integer_cast_marker]/[f16_arithmetic_marker]/[f16_subnormal_marker]]
 
-widened_f16_add |left F16, right F16| -> F32:
+widened_f16_add {left F16, right F16  -> F32:
     widened_left F32 = cast left
     widened_right F32 = cast right
     return widened_left + widened_right
-;
+}

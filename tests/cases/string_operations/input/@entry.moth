@@ -10,9 +10,9 @@ io.line([: [str1] [str2]])
 greeting = [:Hello, World!]
 io.line([: [greeting]])
 
-make_same |suffix String| -> String:
+make_same {suffix String  -> String:
     return [:same[suffix]]
-;
+}
 
 quoted_equals_template = "samex" is make_same("x")
 quoted_differs_from_template = "samex" is not make_same("y")

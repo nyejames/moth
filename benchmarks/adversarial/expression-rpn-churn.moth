@@ -15,32 +15,32 @@ Token = |
     kind Op,
 |
 
-push |value F64| -> Token:
+push {value F64  -> Token:
     return Token(Op::Push(value))
-;
+}
 
-add_token || -> Token:
+add_token {  -> Token:
     return Token(Op::Add)
-;
+}
 
-sub_token || -> Token:
+sub_token {  -> Token:
     return Token(Op::Sub)
-;
+}
 
-mul_token || -> Token:
+mul_token {  -> Token:
     return Token(Op::Mul)
-;
+}
 
-div_token || -> Token:
+div_token {  -> Token:
     return Token(Op::Div)
-;
+}
 
-neg_token || -> Token:
+neg_token {  -> Token:
     return Token(Op::Neg)
-;
+}
 
 -- Evaluates a token stream against a mutable value stack.
-eval_tokens |tokens [Token]| -> F64:
+eval_tokens {tokens [Token]  -> F64:
     stack ~[F64] = {}
     loop tokens |token|:
         if token.kind is:
@@ -66,9 +66,9 @@ eval_tokens |tokens [Token]| -> F64:
         then 0.0
     ;
     return value
-;
+}
 
-apply_binary |stack ~[F64], op_name String|:
+apply_binary {stack ~[F64], op_name String :
     if stack.length() >= 2:
         -- `get` results alias stack storage, so take the operands from `remove`.
         b = ~stack.remove(1) catch:
@@ -80,9 +80,9 @@ apply_binary |stack ~[F64], op_name String|:
         result = compute_binary(a, b, op_name)
         ~stack.push(result)
     ;
-;
+}
 
-compute_binary |a F64, b F64, op_name String| -> F64:
+compute_binary {a F64, b F64, op_name String  -> F64:
     if op_name is "add":
         return a + b
     ;
@@ -99,19 +99,19 @@ compute_binary |a F64, b F64, op_name String| -> F64:
         return a / b
     ;
     return 0.0
-;
+}
 
-apply_neg |stack ~[F64]|:
+apply_neg {stack ~[F64] :
     if stack.length() > 0:
         a = ~stack.remove(0) catch:
             then 0.0
         ;
         ~stack.push(0.0 - a)
     ;
-;
+}
 
 -- Expression: ((3 + 4) * (5 - 2)) / 7
-build_expression_a || -> [Token]:
+build_expression_a {  -> [Token]:
     tokens ~[Token] = {}
     ~tokens.push(push(3.0))
     ~tokens.push(push(4.0))
@@ -123,10 +123,10 @@ build_expression_a || -> [Token]:
     ~tokens.push(push(7.0))
     ~tokens.push(div_token())
     return tokens
-;
+}
 
 -- Expression: -(10 + 6) * 2
-build_expression_b || -> [Token]:
+build_expression_b {  -> [Token]:
     tokens ~[Token] = {}
     ~tokens.push(push(10.0))
     ~tokens.push(push(6.0))
@@ -135,10 +135,10 @@ build_expression_b || -> [Token]:
     ~tokens.push(push(2.0))
     ~tokens.push(mul_token())
     return tokens
-;
+}
 
 -- Longer churn expression.
-build_long_expression || -> [Token]:
+build_long_expression {  -> [Token]:
     tokens ~[Token] = {}
     divisor I32 = 1
     loop 1 to 20 |i|:
@@ -148,10 +148,10 @@ build_long_expression || -> [Token]:
         ;
     ;
     return tokens
-;
+}
 
 -- Entry
-run_rpn_churn ||:
+run_rpn_churn { :
     io.line("expression rpn churn start")
 
     expr_a = build_expression_a()
@@ -167,6 +167,6 @@ run_rpn_churn ||:
     io.line([: long=[result_long] ])
 
     io.line("expression rpn churn complete")
-;
+}
 
 run_rpn_churn()

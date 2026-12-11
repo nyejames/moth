@@ -1,7 +1,7 @@
-mixed |identity String, writer ~String| -> String:
+mixed {identity String, writer ~String  -> String:
     ~writer = "changed"
     return identity
-;
+}
 
 source ~= "before"
 result = mixed(source, ~source)

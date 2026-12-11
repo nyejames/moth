@@ -425,12 +425,12 @@ unit_code! {
         ChoicePayloadDefaultValue = 2,
         CompileTimeParameterDeferred = 3,
         ThisNotAllowed = 4,
-        TrailingComma = 5,
         TraitReceiverMustBeThis = 6,
         TraitMutableThisOnlyFirstParameter = 7,
         TraitBareThisOnlyReceiver = 8,
         TraitRequirementDefaultValue = 9,
         MissingDefaultValue = 10,
+        ExpectedParameter = 11,
     }
 }
 

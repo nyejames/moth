@@ -31,25 +31,25 @@ Pair type A, B = |
 
 -- Generic functions. Each parameter shape wraps one generic application in a
 -- different structural nest, so substitution recurses to a different depth.
-unwrap type T |cell Cell of T| -> T:
+unwrap type T {cell Cell of T  -> T:
     return cell.value
-;
+}
 
-count_cells type T |cells [Cell of T]| -> I32:
+count_cells type T {cells [Cell of T]  -> I32:
     return cells.length()
-;
+}
 
-count_nested type T |cells [[Cell of T]]| -> I32:
+count_nested type T {cells [[Cell of T]]  -> I32:
     return cells.length()
-;
+}
 
-left type A, B |pair Pair of A, B| -> A:
+left type A, B {pair Pair of A, B  -> A:
     return pair.first
-;
+}
 
-right type A, B |pair Pair of A, B| -> B:
+right type A, B {pair Pair of A, B  -> B:
     return pair.second
-;
+}
 
 -- 20 distinct concrete types: each one is a distinct type argument, so
 -- every generic call site below presents a mapping the substitution cache
@@ -136,7 +136,7 @@ Kind0019 = |
 
 -- Instantiation churn: one small driver per concrete type, so statements
 -- per function stay constant and only the type count grows.
-drive0000 || -> I32:
+drive0000 {  -> I32:
     sum ~= 0
     v = Kind0000(0)
     c = Cell(v)
@@ -149,9 +149,9 @@ drive0000 || -> I32:
     nest ~[[Cell of Kind0000]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0001 || -> I32:
+drive0001 {  -> I32:
     sum ~= 0
     v = Kind0001(1)
     c = Cell(v)
@@ -164,9 +164,9 @@ drive0001 || -> I32:
     nest ~[[Cell of Kind0001]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0002 || -> I32:
+drive0002 {  -> I32:
     sum ~= 0
     v = Kind0002(2)
     c = Cell(v)
@@ -179,9 +179,9 @@ drive0002 || -> I32:
     nest ~[[Cell of Kind0002]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0003 || -> I32:
+drive0003 {  -> I32:
     sum ~= 0
     v = Kind0003(3)
     c = Cell(v)
@@ -194,9 +194,9 @@ drive0003 || -> I32:
     nest ~[[Cell of Kind0003]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0004 || -> I32:
+drive0004 {  -> I32:
     sum ~= 0
     v = Kind0004(4)
     c = Cell(v)
@@ -209,9 +209,9 @@ drive0004 || -> I32:
     nest ~[[Cell of Kind0004]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0005 || -> I32:
+drive0005 {  -> I32:
     sum ~= 0
     v = Kind0005(5)
     c = Cell(v)
@@ -224,9 +224,9 @@ drive0005 || -> I32:
     nest ~[[Cell of Kind0005]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0006 || -> I32:
+drive0006 {  -> I32:
     sum ~= 0
     v = Kind0006(6)
     c = Cell(v)
@@ -239,9 +239,9 @@ drive0006 || -> I32:
     nest ~[[Cell of Kind0006]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0007 || -> I32:
+drive0007 {  -> I32:
     sum ~= 0
     v = Kind0007(7)
     c = Cell(v)
@@ -254,9 +254,9 @@ drive0007 || -> I32:
     nest ~[[Cell of Kind0007]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0008 || -> I32:
+drive0008 {  -> I32:
     sum ~= 0
     v = Kind0008(8)
     c = Cell(v)
@@ -269,9 +269,9 @@ drive0008 || -> I32:
     nest ~[[Cell of Kind0008]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0009 || -> I32:
+drive0009 {  -> I32:
     sum ~= 0
     v = Kind0009(9)
     c = Cell(v)
@@ -284,9 +284,9 @@ drive0009 || -> I32:
     nest ~[[Cell of Kind0009]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0010 || -> I32:
+drive0010 {  -> I32:
     sum ~= 0
     v = Kind0010(10)
     c = Cell(v)
@@ -299,9 +299,9 @@ drive0010 || -> I32:
     nest ~[[Cell of Kind0010]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0011 || -> I32:
+drive0011 {  -> I32:
     sum ~= 0
     v = Kind0011(11)
     c = Cell(v)
@@ -314,9 +314,9 @@ drive0011 || -> I32:
     nest ~[[Cell of Kind0011]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0012 || -> I32:
+drive0012 {  -> I32:
     sum ~= 0
     v = Kind0012(12)
     c = Cell(v)
@@ -329,9 +329,9 @@ drive0012 || -> I32:
     nest ~[[Cell of Kind0012]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0013 || -> I32:
+drive0013 {  -> I32:
     sum ~= 0
     v = Kind0013(13)
     c = Cell(v)
@@ -344,9 +344,9 @@ drive0013 || -> I32:
     nest ~[[Cell of Kind0013]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0014 || -> I32:
+drive0014 {  -> I32:
     sum ~= 0
     v = Kind0014(14)
     c = Cell(v)
@@ -359,9 +359,9 @@ drive0014 || -> I32:
     nest ~[[Cell of Kind0014]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0015 || -> I32:
+drive0015 {  -> I32:
     sum ~= 0
     v = Kind0015(15)
     c = Cell(v)
@@ -374,9 +374,9 @@ drive0015 || -> I32:
     nest ~[[Cell of Kind0015]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0016 || -> I32:
+drive0016 {  -> I32:
     sum ~= 0
     v = Kind0016(16)
     c = Cell(v)
@@ -389,9 +389,9 @@ drive0016 || -> I32:
     nest ~[[Cell of Kind0016]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0017 || -> I32:
+drive0017 {  -> I32:
     sum ~= 0
     v = Kind0017(17)
     c = Cell(v)
@@ -404,9 +404,9 @@ drive0017 || -> I32:
     nest ~[[Cell of Kind0017]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0018 || -> I32:
+drive0018 {  -> I32:
     sum ~= 0
     v = Kind0018(18)
     c = Cell(v)
@@ -419,9 +419,9 @@ drive0018 || -> I32:
     nest ~[[Cell of Kind0018]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-drive0019 || -> I32:
+drive0019 {  -> I32:
     sum ~= 0
     v = Kind0019(19)
     c = Cell(v)
@@ -434,9 +434,9 @@ drive0019 || -> I32:
     nest ~[[Cell of Kind0019]] = {}
     ~sum += count_nested(nest)
     return sum
-;
+}
 
-run_generic_scaling ||:
+run_generic_scaling { :
     io.line("generic scaling start")
     sum ~= 0
     ~sum += drive0000()
@@ -461,6 +461,6 @@ run_generic_scaling ||:
     ~sum += drive0019()
     io.line([: total=[sum] ])
     io.line("generic scaling complete")
-;
+}
 
 run_generic_scaling()

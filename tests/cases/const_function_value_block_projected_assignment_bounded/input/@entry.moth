@@ -5,7 +5,7 @@ Nested = |items [I32]|
 Container = |inner Nested|
 Guard = |done Bool|
 
-apply #|limit I32| -> I32:
+apply #{limit I32  -> I32:
     holder ~= Holder(0)
     first ~= Nested({1, 2})
     second ~= Nested({3, 4})
@@ -29,9 +29,9 @@ apply #|limit I32| -> I32:
         ;
     ;
     return holder.value + container.inner.items.length()
-;
+}
 
-read_unchanged #|limit I32| -> I32:
+read_unchanged #{limit I32  -> I32:
     guard ~= Guard(false)
     loop 0 to limit:
         if guard.done:
@@ -39,7 +39,7 @@ read_unchanged #|limit I32| -> I32:
         ;
     ;
     return 1
-;
+}
 
 value #I32 = apply(40000)
 unchanged #I32 = read_unchanged(60000)

@@ -1,7 +1,6 @@
 entry = "."
 
-# An unclosed collection before the function's `;` reports the missing `}` and labels the `{` that
-# owns it, so the report points at authored source instead of only at end of file.
+# At EOF both the callable and collection are open. The innermost `{` owns the diagnostic.
 
 [backends.html]
 mode = "failure"

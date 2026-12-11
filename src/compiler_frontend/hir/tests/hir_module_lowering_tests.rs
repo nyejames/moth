@@ -224,7 +224,7 @@ fn registers_declarations_and_allocates_the_entry_function() {
 #[test]
 fn authored_start_function_stays_a_normal_function_beside_the_entry() {
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(
-        "start || -> I32:\n    return 41\n;\n\nvalue = start()\n~[:Value: [value]]\n",
+        "start {  -> I32:\n    return 41\n}\n\nvalue = start()\n~[:Value: [value]]\n",
     );
     let (module, _) = lower_ast(
         ast,
@@ -304,7 +304,7 @@ fn authored_start_function_stays_a_normal_function_beside_the_entry() {
 #[test]
 fn authored_fn_declaration_and_call_lower_normally() {
     let (ast, mut path_fork, mut string_table) =
-        parse_single_file_ast("fn || -> I32:\n    return 7\n;\n\nvalue = fn()\n");
+        parse_single_file_ast("fn {  -> I32:\n    return 7\n}\n\nvalue = fn()\n");
     let (module, _) = lower_ast(
         ast,
         &mut string_table,
@@ -445,7 +445,7 @@ fn rejects_an_entry_in_an_api_only_root() {
 
 #[test]
 fn repeated_lowering_and_path_remap_keep_the_entry_identity() {
-    let source = "start || -> I32:\n    return 41\n;\n\nvalue = start()\n";
+    let source = "start {  -> I32:\n    return 41\n}\n\nvalue = start()\n";
 
     let lower = || {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);

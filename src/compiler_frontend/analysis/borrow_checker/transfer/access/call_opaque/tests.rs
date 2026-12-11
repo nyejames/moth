@@ -1075,18 +1075,18 @@ fn native_fresh_slot_excludes_actuals_but_can_share_with_another_native_slot() {
     // Author the result destinations through normal multi-bind lowering, then supply registry
     // contracts to exercise the opaque native boundary without requiring a backend adapter.
     let source = "\
-pair |value String| -> String, String:\n\
+pair {value String  -> String, String:\n\
     return value, \"fresh value\"\n\
-;\n\
-forward |value String| -> String, String:\n\
+}\n\
+forward {value String  -> String, String:\n\
     left, right = pair(value)\n\
     return left, right\n\
-;\n\
-probe || -> String:\n\
+}\n\
+probe {  -> String:\n\
     input ~= \"input value\"\n\
     left, right = pair(input)\n\
     return \"done\"\n\
-;";
+}";
     for (mutate_result, observe_retained, accepts) in [
         (false, false, true),
         (false, true, false),
@@ -1278,12 +1278,12 @@ fn unknown_only_referent_reach_refuses_an_unrepresentable_bounded_write() {
 
     let fixture = PreparedHirFixture::new(
         r#"Pair = |flags [Bool]|
-edit |item ~Pair|:
+edit {item ~Pair :
     ~item.flags = {true}
-;
-probe |item ~Pair|:
+}
+probe {item ~Pair :
     edit(~item)
-;
+}
 "#,
     );
     let module = &fixture.hir;

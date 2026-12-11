@@ -1,10 +1,23 @@
-one #|| -> I32:
-    return 1
-;
+Settings = |value I32|
+settings #= Settings(1)
 
-use |value I32 = one()| -> I32:
+one #{value I32 -> I32:
     return value
-;
+}
+
+use {value I32 = one
+    (settings
+        .
+        value),
+    power I32 = 2 ^
+        3,
+    flag Bool = true and false or true
+    -> I32:
+    if flag:
+        return value + power - 8
+    ;
+    return 0
+}
 
 result = use()
 

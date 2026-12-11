@@ -1,14 +1,14 @@
 selected #= false
 
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
-recover |value I32| -> I32:
+recover {value I32  -> I32:
     if selected:
         return identity(value) catch then 0
     ;
     return value
-;
+}
 
 ~[: proof:[recover(3)]]

@@ -4,10 +4,10 @@ Maybe type T ::
 ;
 
 $export
-make_result type T |value T| -> Maybe of T:
+make_result type T {value T  -> Maybe of T:
     return Maybe::Value(value)
-;
+}
 
-label type T |this Maybe of T| -> String:
+label type T {this Maybe of T  -> String:
     return "generic choice receiver"
-;
+}

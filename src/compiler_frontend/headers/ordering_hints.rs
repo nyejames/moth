@@ -316,7 +316,12 @@ pub(super) fn collect_content_source_ordering_hints(
     let mut const_required_ranges = Vec::new();
     for (header_index, header) in headers.iter_mut().enumerate() {
         const_required_ranges.clear();
-        push_const_required_expression_ranges(header, header_index, &mut const_required_ranges);
+        push_const_required_expression_ranges(
+            header,
+            header_index,
+            source_tokens,
+            &mut const_required_ranges,
+        )?;
         for expression_range in &const_required_ranges {
             scan_token_range_for_content_sources(
                 expression_range.range,

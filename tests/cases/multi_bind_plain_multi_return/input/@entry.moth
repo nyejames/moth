@@ -1,6 +1,6 @@
-pair || -> String, I32:
+pair {  -> String, I32:
     return "a", 1
-;
+}
 
 left, right = pair()
 io.line([:pair-left=[left]])

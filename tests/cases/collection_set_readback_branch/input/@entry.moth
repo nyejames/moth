@@ -1,4 +1,4 @@
-render_branch_write || -> String:
+render_branch_write {  -> String:
     values ~= {10, 20, 30}
     if true:
         ~values.set(1, 99) catch:
@@ -8,6 +8,6 @@ render_branch_write || -> String:
         then 0
     ;
     return [:collection_set_readback_branch second=[second]]
-;
+}
 
 ~[:[render_branch_write()]]

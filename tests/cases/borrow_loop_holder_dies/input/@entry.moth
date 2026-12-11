@@ -1,6 +1,6 @@
 Box = |items [I32]|
 
-probe || -> I32:
+probe {  -> I32:
     child ~= {1}
     total ~= 0
     loop 0 to 2 |i|:
@@ -9,6 +9,6 @@ probe || -> I32:
     ;
     ~child.push(2)
     return total + child.length()
-;
+}
 
 ~[:[probe()]]

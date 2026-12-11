@@ -1,49 +1,49 @@
 -- Fast fixed-integer arithmetic wraps at every semantic width. Operands are runtime parameters so
 -- no caller can constant-fold the operation away.
 $fast_math
-add_i32 |left I32, right I32| -> I32:
+add_i32 {left I32, right I32  -> I32:
     return left + right
-;
+}
 
 $fast_math
-add_u32 |left U32, right U32| -> U32:
+add_u32 {left U32, right U32  -> U32:
     return left + right
-;
+}
 
 $fast_math
-add_u64 |left U64, right U64| -> U64:
+add_u64 {left U64, right U64  -> U64:
     return left + right
-;
+}
 
 $fast_math
-subtract_i64 |left I64, right I64| -> I64:
+subtract_i64 {left I64, right I64  -> I64:
     return left - right
-;
+}
 
 $fast_math
-multiply_u32 |left U32, right U32| -> U32:
+multiply_u32 {left U32, right U32  -> U32:
     return left * right
-;
+}
 
 $fast_math
-multiply_i64 |left I64, right I64| -> I64:
+multiply_i64 {left I64, right I64  -> I64:
     return left * right
-;
+}
 
 $fast_math
-negate_i32 |value I32| -> I32:
+negate_i32 {value I32  -> I32:
     return -value
-;
+}
 
 $fast_math
-power_i32 |base I32, exponent I32| -> I32:
+power_i32 {base I32, exponent I32  -> I32:
     return base ^ exponent
-;
+}
 
 $fast_math
-power_u64 |base U64, exponent U64| -> U64:
+power_u64 {base U64, exponent U64  -> U64:
     return base ^ exponent
-;
+}
 
 i32_max I32 = 2147483647
 u32_max U32 = 4294967295

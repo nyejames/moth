@@ -1,20 +1,20 @@
-next_number |calls ~I32, value Dec1| -> Dec1:
+next_number {calls ~I32, value Dec1  -> Dec1:
     ~calls += 1
     return value
-;
-add_number_to_i8 |target ~I8, rhs_calls ~I32, value Dec1| -> I8, Error!:
+}
+add_number_to_i8 {target ~I8, rhs_calls ~I32, value Dec1  -> I8, Error!:
     ~target += next_number(~rhs_calls, value)
     return target
-;
+}
 
-next_exponent |calls ~I32, value I32| -> I32:
+next_exponent {calls ~I32, value I32  -> I32:
     ~calls += 1
     return value
-;
-power_number2 |target ~Dec2, rhs_calls ~I32, exponent I32| -> Dec2, Error!:
+}
+power_number2 {target ~Dec2, rhs_calls ~I32, exponent I32  -> Dec2, Error!:
     ~target ^= next_exponent(~rhs_calls, exponent)
     return target
-;
+}
 
 range_target ~I8 = 100
 range_rhs_calls ~I32 = 0

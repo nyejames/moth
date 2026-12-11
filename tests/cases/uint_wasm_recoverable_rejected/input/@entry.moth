@@ -2,9 +2,9 @@
 -- but stays outside the Wasm capability boundary, which rejects reachable
 -- recoverable numeric failure with a structured diagnostic before lowering.
 
-add_guarded |a U32, b U32| -> U32, Error!:
+add_guarded {a U32, b U32  -> U32, Error!:
     return a + b
-;
+}
 
 top U32 = add_guarded(4294967295, 0) catch:
     then 0

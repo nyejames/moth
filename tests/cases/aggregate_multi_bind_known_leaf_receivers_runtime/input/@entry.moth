@@ -1,13 +1,13 @@
 -- Independent branch sources stay eligible; inline literals retain distinct collection/map shapes.
 
-read_u64 |value U64| -> U64:
+read_u64 {value U64  -> U64:
     return value
-;
-read_f32 |value F32| -> F32:
+}
+read_f32 {value F32  -> F32:
     return value
-;
+}
 
-named_collection |choose_first Bool| -> String, Error!:
+named_collection {choose_first Bool  -> String, Error!:
     left = {18_446_744_073_709_551_613}
     right = {18_446_744_073_709_551_612}
     chosen, count = if choose_first:
@@ -17,9 +17,9 @@ named_collection |choose_first Bool| -> String, Error!:
     ;
     selected = read_u64(chosen.get(0)!)
     return [:selected=[selected] count=[count]]
-;
+}
 
-inline_collection |choose_first Bool| -> String, Error!:
+inline_collection {choose_first Bool  -> String, Error!:
     chosen, count = if choose_first:
         then {18_446_744_073_709_551_611}, 0
     else
@@ -27,9 +27,9 @@ inline_collection |choose_first Bool| -> String, Error!:
     ;
     selected = read_u64(chosen.get(0)!)
     return [:selected=[selected] count=[count]]
-;
+}
 
-named_map |choose_first Bool| -> String, Error!:
+named_map {choose_first Bool  -> String, Error!:
     left = {0 = 18_446_744_073_709_551_609}
     right = {1 = 18_446_744_073_709_551_608}
     chosen, count = if choose_first:
@@ -39,9 +39,9 @@ named_map |choose_first Bool| -> String, Error!:
     ;
     selected = read_u64(chosen.get(count)!)
     return [:selected=[selected] count=[count]]
-;
+}
 
-inline_map |choose_first Bool| -> String, Error!:
+inline_map {choose_first Bool  -> String, Error!:
     chosen, count = if choose_first:
         then {0 = 18_446_744_073_709_551_607}, 0
     else
@@ -49,9 +49,9 @@ inline_map |choose_first Bool| -> String, Error!:
     ;
     selected = read_u64(chosen.get(count)!)
     return [:selected=[selected] count=[count]]
-;
+}
 
-inline_mixed_collection |choose_first Bool| -> String, Error!:
+inline_mixed_collection {choose_first Bool  -> String, Error!:
     chosen, count = if choose_first:
         then {1}, 0
     else
@@ -59,9 +59,9 @@ inline_mixed_collection |choose_first Bool| -> String, Error!:
     ;
     selected = read_f32(chosen.get(0)!)
     return [:selected=[selected] count=[count]]
-;
+}
 
-inline_mixed_map |choose_first Bool| -> String, Error!:
+inline_mixed_map {choose_first Bool  -> String, Error!:
     chosen, count = if choose_first:
         then {0 = 1}, 0
     else
@@ -69,7 +69,7 @@ inline_mixed_map |choose_first Bool| -> String, Error!:
     ;
     selected = read_f32(chosen.get(count)!)
     return [:selected=[selected] count=[count]]
-;
+}
 
 named_first = named_collection(true) catch then "failed"
 named_second = named_collection(false) catch then "failed"

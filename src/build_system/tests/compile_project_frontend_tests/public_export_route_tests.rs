@@ -844,7 +844,7 @@ fn registered_source_package_route_unexported_leaf_reports_selection_site() {
             ("@package.moth", "$export @forms\n@widgets/forms decorate\n"),
             (
                 "widgets/@mod.moth",
-                "$export @forms\ndecorate #|label String| -> String:\n    return label\n;\n",
+                "$export @forms\ndecorate #{label String  -> String:\n    return label\n}\n",
             ),
         ],
         "@builder/test/routepkg/forms missing\n\n[:entry]\n",
@@ -884,7 +884,7 @@ fn registered_source_package_route_rejects_unpublished_paths() {
                 ("@package.moth", "$export @forms\n@widgets/forms decorate\n"),
                 (
                     "widgets/@mod.moth",
-                    "@implementation secret\n$export @forms\ndecorate #|label String| -> String:\n    return [:child:[secret]]\n;\n",
+                    "@implementation secret\n$export @forms\ndecorate #{label String  -> String:\n    return [:child:[secret]]\n}\n",
                 ),
                 ("widgets/implementation.moth", "secret #= \"private\"\n"),
                 ("forms/secret.moth", "secret #= \"private\"\n"),
@@ -3729,7 +3729,7 @@ fn compile_route_reuse_family(
     consumer_route: &str,
 ) -> CompilationResult<ProjectFrontendCompilation> {
     let provider = format!(
-        "$export @{provider_route}\nrender #|label String| -> String:\n    return label\n;\n"
+        "$export @{provider_route}\nrender #{{label String  -> String:\n    return label\n}}\n"
     );
     let consumer =
         format!("@shapes/{consumer_route} render\n\n$export\nrendered #= render(\"route\")\n");
@@ -3846,7 +3846,7 @@ const CONST_GRAPH_PROFILES: [&[Flag]; 2] = [&[], &[Flag::Release]];
 
 const CONST_GRAPH_CONSUMER: &str = r"@builder/test/graphs/forms graph
 
-observe #|source [[I32]]| -> I32:
+observe #{source [[I32]]  -> I32:
     owned ~= copy source
     child ~= ~owned.remove(0) catch:
         return -1
@@ -3856,7 +3856,7 @@ observe #|source [[I32]]| -> I32:
         return -2
     ;
     return sibling.length()
-;
+}
 
 $export @measure
 observed #I32 = observe(graph)
@@ -3865,11 +3865,11 @@ observed #I32 = observe(graph)
 const CONST_GRAPH_ENTRY: &str = r"@builder/test/graphs/forms graph, make
 @consumer/measure observed
 
-run || -> I32:
+run {  -> I32:
     pair ~= make()
     ~pair.first.push(2)
     return pair.second.length()
-;
+}
 
 whole = graph
 outer_length = whole.length()
@@ -4157,20 +4157,20 @@ fn registered_package_const_graph_sharing_changes_the_contract_and_both_consumer
                     r"{padding}$export @forms
 Duo = |first [I32], second [I32]|
 
-pair #|| -> Duo:
+pair #{{  -> Duo:
     items [I32] = {{1}}
     return Duo(first = items, second = {second})
-;
+}}
 
 $export @forms
-make #|| -> Duo:
+make #{{  -> Duo:
     return pair()
-;
+}}
 
-collect #|| -> [[I32]]:
+collect #{{  -> [[I32]]:
     made = pair()
     return {{made.first, made.second}}
-;
+}}
 
 $export @forms
 graph #= collect()
@@ -4241,7 +4241,7 @@ fn registered_package_const_graph_donor_trace_keeps_canonical_source_owners() {
     let package = tempfile::tempdir().expect("should create a registered package root");
     fs::write(
         package.path().join("@package.moth"),
-        "$export @forms\nprobe #|| -> I32:\n    return stale()\n;\nstale #|| -> I32:\n    value ~= 1\n    view = value\n    ~value = 2\n    return view\n;\n",
+        "$export @forms\nprobe #{  -> I32:\n    return stale()\n}\nstale #{  -> I32:\n    value ~= 1\n    view = value\n    ~value = 2\n    return view\n}\n",
     )
     .expect("should write the provider with a private stale access");
     let builder = const_graph_package_builder(package.path());
@@ -4344,13 +4344,13 @@ fn registered_package_const_graph_does_not_admit_a_whole_nominal_constant() {
 /// Compiles one member of the routed private-body family.
 fn compile_routed_private_body(body_line: &str) -> ProjectFrontendCompilation {
     let provider = format!(
-        "$export @forms\nrender |label String| -> String:\n{body_line}    return label\n;\n"
+        "$export @forms\nrender {{label String  -> String:\n{body_line}    return label\n}}\n"
     );
     compile_fixture(&[
         ("src/shapes/@package.moth", provider.as_str()),
         (
             "src/consumer/@mod.moth",
-            "@shapes/forms render\n\n$export\nwrapped |label String| -> String:\n    return render(label)\n;\n",
+            "@shapes/forms render\n\n$export\nwrapped {label String  -> String:\n    return render(label)\n}\n",
         ),
         (
             "src/@entry.moth",
@@ -4397,7 +4397,7 @@ fn private_implementation_body_edit_preserves_the_routed_interface_and_consumer_
 }
 
 /// One routed provider facade exporting every declaration category that must survive a route.
-const ROUTED_SHAPES_FACADE: &str = "$export @forms\nBox = |\n    value I32,\n|\n\npeek |this Box| -> I32:\n    return this.value + 1 catch then 0\n;\n\n$export @forms\ntwice type T |value T| -> T:\n    return value\n;\n\n$export @forms\nROUTE_LABEL #= \"route constant\"\n\n$export @forms\nwrap #|label String| -> String:\n    return label\n;\n\n$export @forms\nCrate as Box\n";
+const ROUTED_SHAPES_FACADE: &str = "$export @forms\nBox = |\n    value I32,\n|\n\npeek {this Box  -> I32:\n    return this.value + 1 catch then 0\n}\n\n$export @forms\ntwice type T {value T  -> T:\n    return value\n}\n\n$export @forms\nROUTE_LABEL #= \"route constant\"\n\n$export @forms\nwrap #{label String  -> String:\n    return label\n}\n\n$export @forms\nCrate as Box\n";
 
 /// One re-exporting facade that republishes the routed declarations under a second route and
 /// aliases their leaf names.
@@ -4627,7 +4627,7 @@ fn namespaced_route_builds_are_deterministic_across_creation_order() {
         (
             "src/alpha/@mod.moth",
             "$export @forms\n\
-             left #|value String| -> String:\n    return [:alpha:[value]]\n;\n\n\
+             left #{value String  -> String:\n    return [:alpha:[value]]\n}\n\n\
              $export @forms\n\
              also #= \"also\"\n",
         ),
@@ -4635,12 +4635,12 @@ fn namespaced_route_builds_are_deterministic_across_creation_order() {
         (
             "src/zeta/inner/@mod.moth",
             "$export @forms\n\
-             left #|value String| -> String:\n    return [:inner:[value]]\n;\n",
+             left #{value String  -> String:\n    return [:inner:[value]]\n}\n",
         ),
         (
             "src/omega/@mod.moth",
             "$export @forms\n\
-             left #|value String| -> String:\n    return [:omega:[value]]\n;\n",
+             left #{value String  -> String:\n    return [:omega:[value]]\n}\n",
         ),
     ];
     let mut reversed = files.to_vec();

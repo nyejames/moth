@@ -2,45 +2,45 @@ Leaf = |item I32|
 Holder = |inner Leaf|
 WithCollections = |list [I32], map [String = I32]|
 
-replace |holder ~Holder| -> I32:
+replace {holder ~Holder  -> I32:
     ~holder = Holder(Leaf(9))
     return 0
-;
+}
 
-observe |number I32, item ~I32| -> I32:
+observe {number I32, item ~I32  -> I32:
     ~item = 7
     return item + number
-;
+}
 
-bump |this ~Leaf, amount I32| -> I32:
+bump {this ~Leaf, amount I32  -> I32:
     ~this.item = this.item + amount
     return this.item
-;
+}
 
-fail |holder ~Holder| -> I32, Error!:
+fail {holder ~Holder  -> I32, Error!:
     ~holder = Holder(Leaf(9))
     return! Error("later argument")
-;
+}
 
-observe_or_fail |item ~I32, number I32, fail_after_write Bool| -> I32, Error!:
+observe_or_fail {item ~I32, number I32, fail_after_write Bool  -> I32, Error!:
     ~item = 8
     if fail_after_write:
         return! Error("outer call")
     ;
     return item + number
-;
+}
 
-probe |left ~Holder, right ~Holder, fail_later Bool| -> I32, Error!:
+probe {left ~Holder, right ~Holder, fail_later Bool  -> I32, Error!:
     if fail_later:
         return observe_or_fail(~left.inner.item, fail(~right)!, false)!
     ;
     return observe_or_fail(~left.inner.item, replace(~right), true)!
-;
+}
 
-slot_write |dest ~I32, source ~I32, unused I32|:
+slot_write {dest ~I32, source ~I32, unused I32 :
     ~dest = source
     ~dest = 6
-;
+}
 
 left ~= Holder(Leaf(2))
 right ~= Holder(Leaf(3))

@@ -1495,7 +1495,7 @@ fn scoped_support_package_is_visible_by_name_to_owner_and_sibling_descendant() {
         .expect("should write owner root");
     fs::write(
         support.join("@package.moth"),
-        "$export\nrender || -> String:\n    return \"support\"\n;\n",
+        "$export\nrender {  -> String:\n    return \"support\"\n}\n",
     )
     .expect("should write support root");
     fs::write(pages.join("@entry.moth"), "@markdown render\n[:page]\n")
@@ -2472,18 +2472,18 @@ fn check_only_qualified_occurrence_reaches_the_same_provider_binding_as_a_clause
     .expect("should write config");
     fs::write(
         first.join("@entry.moth"),
-        "owner || -> I32:\n    return 1\n;\n",
+        "owner {  -> I32:\n    return 1\n}\n",
     )
     .expect("should write owner root");
     // Both sources are owned but unreached, so check-only preparation handles them.
     fs::write(
         first.join("a_clause.moth"),
-        "@child value\nprobe || -> I32:\n    return value\n;\n",
+        "@child value\nprobe {  -> I32:\n    return value\n}\n",
     )
     .expect("should write clause orphan");
     fs::write(
         first.join("b_occurrence.moth"),
-        "probe || -> I32:\n    result = @child value\n    return result\n;\n",
+        "probe {  -> I32:\n    result = @child value\n    return result\n}\n",
     )
     .expect("should write occurrence orphan");
     fs::write(child.join("@mod.moth"), "$export\nvalue #= 7\n").expect("should write child root");
@@ -2573,7 +2573,7 @@ fn write_check_only_template_provider_fixture(root: &Path) -> PathBuf {
     .expect("should write config");
     fs::write(
         child.join("@mod.moth"),
-        "@forms/helper suffix\n\n$export\nbutton #|label String| -> String:\n    return [:button:[label]:[suffix]]\n;\n",
+        "@forms/helper suffix\n\n$export\nbutton #{label String  -> String:\n    return [:button:[label]:[suffix]]\n}\n",
     )
     .expect("should write child root");
     fs::write(
@@ -2926,7 +2926,7 @@ fn check_only_routed_occurrence_publishes_one_binding_without_canonical_membersh
     let child = write_check_only_template_provider_fixture(&root);
     fs::write(
         child.join("@mod.moth"),
-        "@forms/helper suffix\n\n$export @forms\nbutton #|label String| -> String:\n    return [:button:[label]:[suffix]]\n;\n",
+        "@forms/helper suffix\n\n$export @forms\nbutton #{label String  -> String:\n    return [:button:[label]:[suffix]]\n}\n",
     )
     .expect("should write routed child root");
     fs::write(root.join("@entry.moth"), "value = 1\n")

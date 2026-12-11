@@ -1,0 +1,11 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0014"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0014"
+reason = "invalid_type_annotation.expected_type_annotation"
+path = "input/@entry.moth"
+line = 1
+column = 5

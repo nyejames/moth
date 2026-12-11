@@ -29,37 +29,37 @@ Meter = |
     amount U64,
 |
 
-with_amount |this Meter, value U64| -> Meter:
+with_amount {this Meter, value U64  -> Meter:
     return Meter(amount = value)
-;
+}
 
-shift_amount |this Meter, value U64| -> Meter:
+shift_amount {this Meter, value U64  -> Meter:
     return Meter(amount = value)
-;
+}
 
-make_meter |value U64| -> Meter:
+make_meter {value U64  -> Meter:
     return Meter(amount = value)
-;
+}
 
-amounts |this Meter, count U64| -> [I32]:
+amounts {this Meter, count U64  -> [I32]:
     return {1, 2, 3}
-;
+}
 
-make_items |count U64| -> [I32]:
+make_items {count U64  -> [I32]:
     return {1, 2, 3}
-;
+}
 
-make_scores |count U64| -> [String = I32]:
+make_scores {count U64  -> [String = I32]:
     return {"Priya" = 10, "Rob" = 12, "Emmy" = 7}
-;
+}
 
-set_amount |this ~Meter, value U64|:
+set_amount {this ~Meter, value U64 :
     ~this.amount = value
-;
+}
 
-set_free |target ~Meter, value U64|:
+set_free {target ~Meter, value U64 :
     ~target.amount = value
-;
+}
 
 meter = Meter(amount = 0)
 method_value = 7

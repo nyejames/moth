@@ -9,7 +9,7 @@ fn multi_file_parsing_aggregates_headers_const_fragments_and_runtime_count() {
             "src/@entry.moth".to_owned(),
         ),
         (
-            "helper_func || -> I32:\n    return 1\n;\n".to_owned(),
+            "helper_func {  -> I32:\n    return 1\n}\n".to_owned(),
             "src/helper.moth".to_owned(),
         ),
     ];
@@ -82,7 +82,7 @@ fn multi_file_parsing_preserves_warnings_before_later_parse_error() {
             "src/@entry.moth".to_owned(),
         ),
         (
-            "Status_type :: bad_variant;\ndup ||:\n;\ndup ||:\n;\n".to_owned(),
+            "Status_type :: bad_variant;\ndup { :\n}\ndup { :\n}\n".to_owned(),
             "src/helper.moth".to_owned(),
         ),
     ];

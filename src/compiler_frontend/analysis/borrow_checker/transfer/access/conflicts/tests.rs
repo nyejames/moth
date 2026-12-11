@@ -15,9 +15,9 @@ fn an_observer_only_candidate_survives_a_disjoint_plain_origin_candidate() {
     use crate::compiler_frontend::analysis::borrow_checker::transfer::BlockTransferStats;
 
     let fixture = PreparedHirFixture::new(
-        "probe |writer ~[I32], dual [I32], observer [I32]| -> I32:\n\
+        "probe {writer ~[I32], dual [I32], observer [I32]  -> I32:\n\
              ~writer.push(4)\n\
-             return dual.length() + observer.length()\n;",
+             return dual.length() + observer.length()\n}",
     );
     let module = &fixture.hir;
     let function = module

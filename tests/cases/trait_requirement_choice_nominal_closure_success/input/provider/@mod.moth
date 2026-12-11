@@ -20,22 +20,22 @@ Maker = |
 |
 
 $export
-make_maker || -> Maker:
+make_maker {  -> Maker:
     return Maker(label = "maker")
-;
+}
 
 $export
-show type T is KIND_LABEL |value T| -> String:
+show type T is KIND_LABEL {value T  -> String:
     return value.label()
-;
+}
 
-label |this Kind| -> String:
+label {this Kind  -> String:
     return "choice nominal"
-;
+}
 
-kind |this Maker| -> Kind:
+kind {this Maker  -> Kind:
     return Kind::Large
-;
+}
 
 Kind must KIND_LABEL
 Maker must KIND_SOURCE

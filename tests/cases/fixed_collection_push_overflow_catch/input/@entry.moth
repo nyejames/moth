@@ -1,12 +1,12 @@
-push_overflow_message |items ~[1 I32]| -> String:
+push_overflow_message {items ~[1 I32]  -> String:
     ~items.push(2) catch |err|:
         return err.message
     ;
 
     return "not caught"
-;
+}
 
-render_overflow || -> String:
+render_overflow {  -> String:
     items ~[1 I32] = {}
     ~items.push(1) catch:
     ;
@@ -16,6 +16,6 @@ render_overflow || -> String:
         then 0
     ;
     return [:fixed_collection_push_overflow_catch message=[message] length=[len] first=[first]]
-;
+}
 
 ~[:[render_overflow()]]

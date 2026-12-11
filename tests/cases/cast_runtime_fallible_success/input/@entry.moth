@@ -1,29 +1,29 @@
-parse_int |text String| -> I32, Error!:
+parse_int {text String  -> I32, Error!:
     return cast text
-;
+}
 
-parse_float |text String| -> F64, Error!:
+parse_float {text String  -> F64, Error!:
     return cast text
-;
+}
 
-parse_bool |text String| -> Bool, Error!:
+parse_bool {text String  -> Bool, Error!:
     return cast text
-;
+}
 
-parse_char |text String| -> Char, Error!:
+parse_char {text String  -> Char, Error!:
     return cast text
-;
+}
 
-float_to_int |value F64| -> I32, Error!:
+float_to_int {value F64  -> I32, Error!:
     return cast value
-;
+}
 
-int_to_char |value I32| -> Char, Error!:
+int_to_char {value I32  -> Char, Error!:
     return cast value
-;
-parse_private |text String| -> I32:
+}
+parse_private {text String  -> I32:
     return cast text
-;
+}
 
 
 i I32 = parse_int("42") catch:

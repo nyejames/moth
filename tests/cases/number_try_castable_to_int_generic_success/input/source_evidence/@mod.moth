@@ -7,27 +7,27 @@ DomainError ::
     Invalid,
 ;
 $export
-label_from_text |text String| -> Label:
+label_from_text {text String  -> Label:
     return Label(text)
-;
+}
 $export
-label_to_i32 |label Label| -> I32, Error!:
+label_to_i32 {label Label  -> I32, Error!:
     return private_label_to_i32(label)
-;
+}
 $export
-mapped_label_to_i32 |label Label, mapped_code ~U32| -> I32, DomainError!:
+mapped_label_to_i32 {label Label, mapped_code ~U32  -> I32, DomainError!:
     result = private_label_to_i32(label) catch |cast_error|:
         ~mapped_code = copy cast_error.code
         return! DomainError::Invalid
     ;
     return result
-;
+}
 
-try_to_i32 |this Label| -> I32, Error!:
+try_to_i32 {this Label  -> I32, Error!:
     return cast this.text
-;
+}
 Label must TRY_CASTABLE_TO_I32
 
-private_label_to_i32 |label Label| -> I32:
+private_label_to_i32 {label Label  -> I32:
     return cast label
-;
+}

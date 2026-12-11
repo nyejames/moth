@@ -1,64 +1,64 @@
 Duo = |first [I32], second [I32]|
 Bundle = |left Duo, right Duo|
 
-make #|| -> Duo:
+make #{  -> Duo:
     items [I32] = {1}
     return Duo(first = items, second = items)
-;
+}
 
-make_distinct #|| -> Duo:
+make_distinct #{  -> Duo:
     first [I32] = {1}
     second [I32] = {1}
     return Duo(first = first, second = second)
-;
+}
 
-make_slots #|| -> I32, Bundle, I32:
+make_slots #{  -> I32, Bundle, I32:
     duo = make()
     return 7, Bundle(left = duo, right = duo), 3
-;
+}
 
-shared || -> I32:
+shared {  -> I32:
     graph ~= make()
     ~graph.first.push(2)
     return graph.second.length()
-;
+}
 
-equal_distinct || -> I32:
+equal_distinct {  -> I32:
     graph ~= make_distinct()
     ~graph.first.push(2)
     return graph.second.length()
-;
+}
 
-two_sites || -> I32:
+two_sites {  -> I32:
     first ~= make()
     second = make()
     ~first.first.push(2)
     return first.second.length() * 10 + second.second.length()
-;
+}
 
-fresh || -> Duo:
+fresh {  -> Duo:
     return make()
-;
+}
 
-same_site || -> I32:
+same_site {  -> I32:
     first ~= fresh()
     second = fresh()
     ~first.first.push(2)
     return first.second.length() * 10 + second.second.length()
-;
+}
 
-nested_slots || -> I32:
+nested_slots {  -> I32:
     first I32, graph ~Bundle, last I32 = make_slots()
     ~graph.left.first.push(2)
     return first * 100 + last * 10 + graph.right.second.length()
-;
+}
 
-replace_field || -> I32:
+replace_field {  -> I32:
     graph ~= make()
     ~graph.first = {3}
     observed = graph.second
     ~graph.first.push(2)
     return graph.first.length() * 10 + observed.length()
-;
+}
 
 ~[:[shared()]/[equal_distinct()]/[two_sites()]/[same_site()]/[nested_slots()]/[replace_field()]]

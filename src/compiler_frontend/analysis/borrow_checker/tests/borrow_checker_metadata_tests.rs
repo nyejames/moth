@@ -134,9 +134,9 @@ fn cold(fixture: &PreparedHirFixture) -> BorrowCheckReport {
 #[test]
 fn exact_metadata_rebuilds_after_real_remap_and_call_edit() {
     let mut fixture = PreparedHirFixture::new(
-        "leaf || -> I32:\n    return 7\n;\n\
-         other_leaf || -> I32:\n    return 8\n;\n\
-         caller || -> I32:\n    return leaf()\n;\n",
+        "leaf {  -> I32:\n    return 7\n}\n\
+         other_leaf {  -> I32:\n    return 8\n}\n\
+         caller {  -> I32:\n    return leaf()\n}\n",
     );
     let leaf = function(&fixture, "leaf");
     let other = function(&fixture, "other_leaf");
@@ -225,22 +225,22 @@ fn i7_partial_block_remap_preserves_relay_schema_with_indexed_recursive_helper()
 
     let mut fixture = PreparedHirFixture::new(
         r#"Holder = |tag I32|
-helper |choose Bool| -> I32:
+helper {choose Bool  -> I32:
     if choose:
         return 7
     ;
     return helper(choose)
-;
-gate |left Holder, right Holder|:
+}
+gate {left Holder, right Holder :
     return
-;
-relay |left Holder, right Holder, choose Bool| -> I32:
+}
+relay {left Holder, right Holder, choose Bool  -> I32:
     gate(left, right)
     return helper(choose)
-;
-padding || -> I32:
+}
+padding {  -> I32:
     return 8
-;
+}
 "#,
     );
     let helper = function(&fixture, "helper");
@@ -376,7 +376,7 @@ padding || -> I32:
 #[test]
 fn inferred_failure_and_allocation_survive_validation_of_a_generated_root() {
     let mut fixture =
-        PreparedHirFixture::new("failer || -> I32:\n    value ~I32 = 2\n    return value * 2\n;\n");
+        PreparedHirFixture::new("failer {  -> I32:\n    value ~I32 = 2\n    return value * 2\n}\n");
     let root = function(&fixture, "failer");
     let identity = generated("failer");
     fixture
@@ -458,11 +458,11 @@ fn inferred_failure_and_allocation_survive_validation_of_a_generated_root() {
 #[test]
 fn dependency_ready_exact_work_extracts_acyclic_bodies_once_and_revisits_a_cycle() {
     let fixture = PreparedHirFixture::new(
-        "top || -> I32:\n    return middle()\n;\n\
-         middle || -> I32:\n    return leaf()\n;\n\
-         leaf || -> I32:\n    return 7\n;\n\
-         left |choose Bool| -> I32:\n    if choose:\n        return 1\n    ;\n    return right(choose)\n;\n\
-         right |choose Bool| -> I32:\n    return left(choose)\n;\n",
+        "top {  -> I32:\n    return middle()\n}\n\
+         middle {  -> I32:\n    return leaf()\n}\n\
+         leaf {  -> I32:\n    return 7\n}\n\
+         left {choose Bool  -> I32:\n    if choose:\n        return 1\n    ;\n    return right(choose)\n}\n\
+         right {choose Bool  -> I32:\n    return left(choose)\n}\n",
     );
     let mut report = seed(&fixture);
     let top = function(&fixture, "top");
@@ -494,10 +494,10 @@ fn generated_result_delivery_keeps_the_solved_caller_schema() {
     let mut fixture = PreparedHirFixture::new(
         "Inner = |item I32, other I32|\n\
          Outer = |inner Inner|\n\
-         provider |value Outer| -> I32:\n    return value.inner.item\n;\n\
-         relay |value Outer, fallback Bool| -> I32:\n\
-             if fallback:\n        return 0\n    ;\n    return provider(value)\n;\n\
-         caller |value Outer, fallback Bool| -> I32:\n    return relay(value, fallback)\n;\n",
+         provider {value Outer  -> I32:\n    return value.inner.item\n}\n\
+         relay {value Outer, fallback Bool  -> I32:\n\
+             if fallback:\n        return 0\n    ;\n    return provider(value)\n}\n\
+         caller {value Outer, fallback Bool  -> I32:\n    return relay(value, fallback)\n}\n",
     );
     let provider = function(&fixture, "provider");
     let relay = function(&fixture, "relay");
@@ -577,9 +577,9 @@ fn generated_result_delivery_keeps_the_solved_caller_schema() {
 #[test]
 fn equal_ports_do_not_allow_support_count_to_shrink_or_return_to_bottom() {
     let fixture = PreparedHirFixture::new(
-        "leaf || -> I32:\n    return 7\n;\n\
-         sink || -> I32:\n    return sink()\n;\n\
-         cycle || -> I32:\n    return sink()\n;\n",
+        "leaf {  -> I32:\n    return 7\n}\n\
+         sink {  -> I32:\n    return sink()\n}\n\
+         cycle {  -> I32:\n    return sink()\n}\n",
     );
     let leaf = function(&fixture, "leaf");
     let cycle = function(&fixture, "cycle");
@@ -618,7 +618,7 @@ fn equal_ports_do_not_allow_support_count_to_shrink_or_return_to_bottom() {
 
 #[test]
 fn entry_port_growth_requires_a_graph_reset_even_from_known_bottom() {
-    let fixture = PreparedHirFixture::new("leaf |value ~I32|:\n    return\n;\n");
+    let fixture = PreparedHirFixture::new("leaf {value ~I32 :\n    return\n}\n");
     let declaration = seed(&fixture)
         .analysis
         .public_call_summaries
@@ -694,7 +694,7 @@ fn entry_port_growth_requires_a_graph_reset_even_from_known_bottom() {
 
 #[test]
 fn a_fixed_support_must_contain_every_old_result_alternative() {
-    let fixture = PreparedHirFixture::new("leaf |x I32, y I32| -> I32:\n    return x\n;\n");
+    let fixture = PreparedHirFixture::new("leaf {x I32, y I32  -> I32:\n    return x\n}\n");
     let declaration = seed(&fixture)
         .analysis
         .public_call_summaries
@@ -868,12 +868,12 @@ fn assert_typed_transition_rejected(fixture: &PreparedHirFixture, report: &mut B
 #[test]
 fn editing_a_body_resets_all_reverse_dependants_before_extraction() {
     let mut fixture = PreparedHirFixture::new(concat!(
-        "leaf || -> I32:\n",
+        "leaf {  -> I32:\n",
         "    scratch ~I32 = 0\n",
         "    ~scratch = 1\n",
-        "    return 7\n;\n",
-        "caller || -> I32:\n    return leaf()\n;\n",
-        "top || -> I32:\n    return caller()\n;\n",
+        "    return 7\n}\n",
+        "caller {  -> I32:\n    return leaf()\n}\n",
+        "top {  -> I32:\n    return caller()\n}\n",
     ));
     let leaf = function(&fixture, "leaf");
     let caller = function(&fixture, "caller");
@@ -954,12 +954,12 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
         let probe_error = if invoke { ", I32!" } else { "" };
         let fixture = PreparedHirFixture::new(&format!(
             "Holder = |item I32|\n\
-             marker || -> I32:\n    return 5\n;\n\
-             gate |slot ~I32, left Holder, right Holder, stamp I32|{gate_result}:\n{gate_body}    return\n;\n\
-             probe |slot ~I32, left Holder, right Holder, written ~Holder, rhs I32| -> I32{probe_error}:\n\
+             marker {{  -> I32:\n    return 5\n}}\n\
+             gate {{slot ~I32, left Holder, right Holder, stamp I32 {gate_result}:\n{gate_body}    return\n}}\n\
+             probe {{slot ~I32, left Holder, right Holder, written ~Holder, rhs I32  -> I32{probe_error}:\n\
                  gate(~slot, left, right, {stamp}){propagate}\n\
                  ~written.item = rhs\n\
-                 return written.item\n;\n",
+                 return written.item\n}}\n",
         ));
         let gate = function(&fixture, "gate");
         let probe = function(&fixture, "probe");
@@ -1231,8 +1231,8 @@ fn i7_rvalue_terminal_does_not_remove_a_returning_presentation() {
     use std::rc::Rc;
 
     let fixture = PreparedHirFixture::new(
-        "gate |p I32, temporary I32, input I32| -> I32:\n    return input\n;\n\
-         probe |p I32, a I32, b I32, input I32| -> I32:\n    return gate(p, 8, input)\n;\n",
+        "gate {p I32, temporary I32, input I32  -> I32:\n    return input\n}\n\
+         probe {p I32, a I32, b I32, input I32  -> I32:\n    return gate(p, 8, input)\n}\n",
     );
     let gate = function(&fixture, "gate");
     let probe = function(&fixture, "probe");
@@ -1399,9 +1399,9 @@ fn i7_uniform_reach_widening_preserves_exact_downstream_replacements() {
 
     let fixture = PreparedHirFixture::new(
         "Holder = |tag I32|\nSlot = |item Holder|\n\
-         gate |p Holder, q Holder|:\n    return\n;\n\
-         probe |p Holder, a Holder, b Holder, out ~Slot| -> Holder:\n\
-             gate(p, a)\n    ~out.item = p\n    return out.item\n;\n",
+         gate {p Holder, q Holder :\n    return\n}\n\
+         probe {p Holder, a Holder, b Holder, out ~Slot  -> Holder:\n\
+             gate(p, a)\n    ~out.item = p\n    return out.item\n}\n",
     );
     let gate = function(&fixture, "gate");
     let probe = function(&fixture, "probe");
@@ -1578,13 +1578,13 @@ fn i7_scalar_result_pair_and_terminal_keep_one_provenance() {
         guard::{Predicate, Role},
     };
     let mut fixture = PreparedHirFixture::new(
-        r#"provider |dst ~Bool, a Bool, b Bool, left_loan [Bool], right_loan [Bool]|:
+        r#"provider {dst ~Bool, a Bool, b Bool, left_loan [Bool], right_loan [Bool] :
     ~dst = a
-;
-relay |dst ~Bool, a Bool, b Bool, left_loan [Bool], right_loan [Bool]| -> Bool, Bool:
+}
+relay {dst ~Bool, a Bool, b Bool, left_loan [Bool], right_loan [Bool]  -> Bool, Bool:
     provider(~dst, a, b, left_loan, right_loan)
     return dst, dst
-;
+}
 "#,
     );
     let provider = function(&fixture, "provider");
@@ -1712,21 +1712,21 @@ fn i7_scalar_entry_choice_follows_distinct_receiving_cells_and_terminal() {
 
     for independent in [false, true] {
         let mut fixture = PreparedHirFixture::new(
-            r#"seed_choice |dest ~Bool, low Bool, high Bool, low_loan [Bool], high_loan [Bool]|:
+            r#"seed_choice {dest ~Bool, low Bool, high Bool, low_loan [Bool], high_loan [Bool] :
     ~dest = low
-;
-transport |dest ~Bool, first Bool, second Bool, extra [Bool]| -> Bool, Bool:
+}
+transport {dest ~Bool, first Bool, second Bool, extra [Bool]  -> Bool, Bool:
     ~dest = first
     return first, second
-;
-relay |dest ~Bool, low Bool, high Bool, low_loan [Bool], high_loan [Bool], extra [Bool]| -> Bool, Bool:
+}
+relay {dest ~Bool, low Bool, high Bool, low_loan [Bool], high_loan [Bool], extra [Bool]  -> Bool, Bool:
     first_source ~= false
     second_source ~= false
     seed_choice(~first_source, low, high, low_loan, high_loan)
     seed_choice(~second_source, low, high, low_loan, high_loan)
     first, second = transport(~dest, first_source, second_source, extra)
     return first, second
-;
+}
 "#,
         );
         let seed_id = function(&fixture, "seed_choice");
@@ -1915,25 +1915,25 @@ fn i7_opaque_result_routes_keep_their_nested_sources_through_a_relay() {
         let arguments = "left, right, reserved, left_loan, right_loan";
         let mut fixture = PreparedHirFixture::new(&format!(
             r#"Pack = {pack}
-provider |{parameters}| -> Pack, Pack:
+provider {{{parameters}  -> Pack, Pack:
     return {build_left}, {build_right}
-;
-relay |{parameters}| -> Pack, Pack:
+}}
+relay {{{parameters}  -> Pack, Pack:
     first, second = provider({arguments})
     return first, second
-;
-direct |{parameters}| -> String, String:
+}}
+direct {{{parameters}  -> String, String:
     first, second = provider({arguments})
     a = {read_first}
     b = {read_second}
     return a, b
-;
-forwarded |{parameters}| -> String, String:
+}}
+forwarded {{{parameters}  -> String, String:
     first, second = relay({arguments})
     a = {read_first}
     b = {read_second}
     return a, b
-;
+}}
 "#
         ));
         let provider = function(&fixture, "provider");
@@ -2098,13 +2098,13 @@ fn i7_second_varying_store_changes_replay_with_fixed_schema() {
     assert_store_replay_orders(
         r#"
 Holder = |item I32|
-provider |left ~Holder, right ~Holder, a I32, b I32|:
+provider {left ~Holder, right ~Holder, a I32, b I32 :
     return
-;
-relay |left ~Holder, right ~Holder, a I32, b I32| -> I32, I32:
+}
+relay {left ~Holder, right ~Holder, a I32, b I32  -> I32, I32:
     provider(~left, ~right, a, b)
     return left.item, right.item
-;
+}
 "#,
         false,
     );
@@ -2115,18 +2115,18 @@ fn i7_second_varying_store_changes_replay_with_fixed_schema_on_invoke() {
     assert_store_replay_orders(
         r#"
 Holder = |item I32|
-provider |left ~Holder, right ~Holder, a I32, b I32| -> I32!:
+provider {left ~Holder, right ~Holder, a I32, b I32  -> I32!:
     if a is 0:
         return! a
     ;
     return
-;
-relay |left ~Holder, right ~Holder, a I32, b I32| -> I32, I32, I32!:
+}
+relay {left ~Holder, right ~Holder, a I32, b I32  -> I32, I32, I32!:
     provider(~left, ~right, a, b) catch:
         return! a
     ;
     return left.item, right.item
-;
+}
 "#,
         true,
     );
@@ -2469,18 +2469,18 @@ fn assert_store_replay_orders(source: &str, invoke: bool) {
 #[test]
 fn i7_recursive_requeue_cannot_drop_a_nonbottom_alternative() {
     let fixture = PreparedHirFixture::new(
-        r#"left |first I32, second I32, choose Bool| -> I32:
+        r#"left {first I32, second I32, choose Bool  -> I32:
     if choose:
         return first
     ;
     return right(first, second, choose)
-;
-right |first I32, second I32, choose Bool| -> I32:
+}
+right {first I32, second I32, choose Bool  -> I32:
     if choose:
         return second
     ;
     return left(first, second, choose)
-;
+}
 "#,
     );
     let left = function(&fixture, "left");
@@ -2727,13 +2727,13 @@ fn stabilized(source: &str) -> (PreparedHirFixture, BorrowCheckReport) {
 #[test]
 fn validation_role_selection_covers_direct_and_forwarded_retarget() {
     let (direct, direct_report) =
-        stabilized("f |dest ~[I32]|:\n    source ~= {1}\n    ~dest = source\n;\n");
+        stabilized("f {dest ~[I32] :\n    source ~= {1}\n    ~dest = source\n}\n");
     let direct_roles = roles_of(&direct_report, function(&direct, "f"));
     assert_eq!(direct_roles, [0]);
 
     let (forwarded, forwarded_report) = stabilized(
-        "set |dest ~[I32], source ~[I32]|:\n    ~dest = source\n;\n\
-         f |dest ~[I32]|:\n    source ~= {1}\n    set(~dest, ~source)\n;\n",
+        "set {dest ~[I32], source ~[I32] :\n    ~dest = source\n}\n\
+         f {dest ~[I32] :\n    source ~= {1}\n    set(~dest, ~source)\n}\n",
     );
     assert_eq!(
         roles_of(&forwarded_report, function(&forwarded, "f")),
@@ -2747,26 +2747,26 @@ fn validation_role_selection_covers_direct_and_forwarded_retarget() {
     );
 
     let (result, report) = stabilized(
-        r#"pick |source ~[I32]| -> [I32]:
+        r#"pick {source ~[I32]  -> [I32]:
     return source
-;
-both |source [I32]| -> [I32], I32:
+}
+both {source [I32]  -> [I32], I32:
     return source, 1
-;
-maybe |source [I32]| -> [I32], Error!:
+}
+maybe {source [I32]  -> [I32], Error!:
     return source
-;
-call |dest ~[I32], source ~[I32]|:
+}
+call {dest ~[I32], source ~[I32] :
     ~dest = pick(~source)
-;
-multi |dest ~[I32]|:
+}
+multi {dest ~[I32] :
     source ~= {1}
     ~dest, n = both(source)
-;
-recover |dest ~[I32]|:
+}
+recover {dest ~[I32] :
     source ~= {1}
     ~dest = maybe(source) catch then source
-;
+}
 "#,
     );
     assert_eq!(roles_of(&report, function(&result, "call")), [0, 1]);
@@ -2820,10 +2820,10 @@ recover |dest ~[I32]|:
 #[test]
 fn field_updates_with_and_without_a_loop_have_no_role_demand() {
     for source in [
-        "Leaf = |item I32|\nf |metric ~Leaf|:\n    ~metric.item = metric.item + 1\n;\n",
-        "Box = |items [I32]|\nf |metric ~Box|:\n    ~metric.items = {1}\n;\n",
-        "Leaf = |item I32|\nf |metric ~Leaf, limit I32|:\n\
-             loop metric.item < limit:\n        ~metric.item = metric.item + 1\n    ;\n;\n",
+        "Leaf = |item I32|\nf {metric ~Leaf :\n    ~metric.item = metric.item + 1\n}\n",
+        "Box = |items [I32]|\nf {metric ~Box :\n    ~metric.items = {1}\n}\n",
+        "Leaf = |item I32|\nf {metric ~Leaf, limit I32 :\n\
+             loop metric.item < limit:\n        ~metric.item = metric.item + 1\n    ;\n}\n",
     ] {
         let (fixture, report) = stabilized(source);
         assert!(
@@ -2836,7 +2836,7 @@ fn field_updates_with_and_without_a_loop_have_no_role_demand() {
 #[test]
 fn validation_rejects_missing_or_stale_role_index() {
     let mut fixture =
-        PreparedHirFixture::new("f |dest ~[I32]|:\n    source ~= {1}\n    ~dest = source\n;\n");
+        PreparedHirFixture::new("f {dest ~[I32] :\n    source ~= {1}\n    ~dest = source\n}\n");
     // Keep a leading unowned block until after indexing so compaction moves the body.
     let mut unused = fixture.hir.blocks[0].clone();
     unused.id = BlockId(fixture.hir.blocks.len() as u32);
@@ -2896,12 +2896,12 @@ fn i7_partial_binding_relay_bounds_unenumerated_link_targets() {
 
     let mut fixture = PreparedHirFixture::new(
         r#"
-provider |dest ~I32, origin ~I32, spare ~I32, value_only I32|:
+provider {dest ~I32, origin ~I32, spare ~I32, value_only I32 :
     return
-;
-relay |dest ~I32, origin ~I32, spare ~I32, value_only I32|:
+}
+relay {dest ~I32, origin ~I32, spare ~I32, value_only I32 :
     provider(~dest, ~origin, ~spare, value_only)
-;
+}
 "#,
     );
     let provider = function(&fixture, "provider");
@@ -3073,23 +3073,23 @@ Inner = |tag Bool, item {item}|
 Source = |inner Inner|
 Saved = |item {item}|
 Outer = |link Saved|
-put |dst ~Saved, src Source|:
+put {{dst ~Saved, src Source :
     ~dst.item = src.inner.item
-;
-relay |dst ~Saved, src Source| -> Saved:
+}}
+relay {{dst ~Saved, src Source  -> Saved:
     put(~dst, src)
     return dst
-;
-top |dst ~Saved, src Source| -> {item}:
+}}
+top {{dst ~Saved, src Source  -> {item}:
     forwarded = relay(~dst, src)
     return forwarded.item
-;
-local_write |src Source, initial {item}| -> Saved:
+}}
+local_write {{src Source, initial {item}  -> Saved:
     holder ~= Saved(initial)
     scratch ~= Outer(holder)
     ~scratch.link.item = src.inner.item
     return holder
-;
+}}
 "#
         ));
         let put = function(&fixture, "put");
@@ -3208,7 +3208,7 @@ fn imported_writable_reach_updates_both_descendants() {
     use std::convert::Infallible;
 
     let fixture = ImportedCallFixture::new(
-        "$export\nPair = |left Bool, right Bool|\n$export\neffect |pair ~Pair|:\n    return\n;\n",
+        "$export\nPair = |left Bool, right Bool|\n$export\neffect {pair ~Pair :\n    return\n}\n",
     );
     let effect = function(&fixture.donor, "effect");
     let mut summary = seed(&fixture.donor).analysis.public_call_summaries[&effect].clone();
@@ -3248,7 +3248,7 @@ fn imported_writable_reach_updates_both_descendants() {
     let relay = fixture.lower_relay(
         effect,
         summary,
-        "@donor Pair, effect\nrelay |pair ~Pair| -> Bool, Bool:\n    effect(~pair)\n    return pair.left, pair.right\n;\n",
+        "@donor Pair, effect\nrelay {pair ~Pair  -> Bool, Bool:\n    effect(~pair)\n    return pair.left, pair.right\n}\n",
     );
     let report = cold(&relay);
     let replay = report.analysis.public_call_summaries[&function(&relay, "relay")]
@@ -3288,7 +3288,7 @@ fn imported_call_keeps_permission_on_the_written_equal_sibling() {
 
     let fixture = ImportedCallFixture::new(
         "$export\nItem = |text String|\n$export\nHolder = |item Item, other Item|\n\
-         $export\neffect |holder ~Holder, incoming Item|:\n    ~holder.item = incoming\n;\n",
+         $export\neffect {holder ~Holder, incoming Item :\n    ~holder.item = incoming\n}\n",
     );
     let effect = function(&fixture.donor, "effect");
     let donor = cold(&fixture.donor);
@@ -3298,10 +3298,10 @@ fn imported_call_keeps_permission_on_the_written_equal_sibling() {
         r#"
 @donor Item, Holder, effect
 Outer = |inner Holder|
-write_below |holder ~Holder, incoming Item, left Item, outer ~Outer, marker String, watch ~Item|:
+write_below {holder ~Holder, incoming Item, left Item, outer ~Outer, marker String, watch ~Item :
     ~holder.item.text = marker
     effect(~holder, incoming)
-;
+}
 "#,
     );
     let report = cold(&relay);
@@ -3427,28 +3427,28 @@ fn i7_indexed_guard_only_call_gates_the_downstream_store_and_result() {
         let mut fixture = PreparedHirFixture::new(&format!(
             r#"Holder = |tag I32|
 Saved = |item I32|
-marker || -> I32:
+marker {{  -> I32:
     return 5
-;
-gate |left Holder, right Holder, stamp I32|{gate_result}:
+}}
+gate {{left Holder, right Holder, stamp I32 {gate_result}:
 {gate_body}    return
-;
-same |left Holder, dst ~Saved, rhs I32| -> I32{caller_error}:
+}}
+same {{left Holder, dst ~Saved, rhs I32  -> I32{caller_error}:
     gate(left, left, {stamp}){propagate}
     ~dst.item = rhs
     return dst.item
-;
-disjoint |left Holder, dst ~Saved, rhs I32| -> I32{caller_error}:
+}}
+disjoint {{left Holder, dst ~Saved, rhs I32  -> I32{caller_error}:
     other = Holder(2)
     gate(left, other, {stamp}){propagate}
     ~dst.item = rhs
     return dst.item
-;
-symbolic |left Holder, right Holder, dst ~Saved, rhs I32| -> I32{caller_error}:
+}}
+symbolic {{left Holder, right Holder, dst ~Saved, rhs I32  -> I32{caller_error}:
     gate(left, right, {stamp}){propagate}
     ~dst.item = rhs
     return dst.item
-;
+}}
 "#
         ));
         let gate = function(&fixture, "gate");
@@ -3577,21 +3577,21 @@ Holder = |item Leaf|
 Root = |left Holder, right Holder|
 Loan = |flag Bool|
 View = |item Loan|
-marker || -> I32:
+marker {{  -> I32:
     return 5
-;
-gate |actual Leaf, expected Leaf, stamp I32|:
+}}
+gate {{actual Leaf, expected Leaf, stamp I32 :
     return
-;
-borrow_view |value Loan, receiver [Bool]| -> Loan:
+}}
+borrow_view {{value Loan, receiver [Bool]  -> Loan:
     return value
-;
-relay |root ~Root, replacement Leaf, value Loan, receiver [Bool]| -> View:
+}}
+relay {{root ~Root, replacement Leaf, value Loan, receiver [Bool]  -> View:
     ~root.left.item = replacement
     gate(root.right.item, replacement, {stamp})
     selected = borrow_view(value, receiver)
     return View(selected)
-;
+}}
 "#
         ));
         let gate = function(&fixture, "gate");

@@ -278,26 +278,26 @@ const ACCEPTED_ENTRY: &str = r#"@core/text length
 
 LIMIT #= 4
 
-doubled #|value I32| -> I32:
+doubled #{value I32  -> I32:
     return value * 2
-;
+}
 
-divisor || -> I32:
+divisor {  -> I32:
     return 2
-;
+}
 
 $infallible
-literal_half |value I32| -> I32:
+literal_half {value I32  -> I32:
     return value // 2
-;
+}
 
-guarded |value I32| -> I32:
+guarded {value I32  -> I32:
     if false:
         assert(false)
     ;
     q I32 = value // divisor() catch then 0
     return q
-;
+}
 
 folded #= doubled(LIMIT)
 [: limit=[LIMIT] folded=[folded]]
@@ -317,47 +317,47 @@ package_value = from_package(divisor())
 "#;
 
 const HELPERS: &str = r#"$export
-scaled |value I32| -> I32:
+scaled {value I32  -> I32:
     return value * 3 catch then 0
-;
+}
 
 $export
-show_value type T is CASTABLE_TO_STRING |value T| -> String:
+show_value type T is CASTABLE_TO_STRING {value T  -> String:
     return cast value
-;
+}
 "#;
 
-const SOURCE_PACKAGE: &str = r#"identity type T |value T| -> T:
+const SOURCE_PACKAGE: &str = r#"identity type T {value T  -> T:
     return value
-;
+}
 
 $export
-from_package |value I32| -> I32:
+from_package {value I32  -> I32:
     if value is 0:
         return 1
     ;
     return identity(value)
-;
+}
 "#;
 
 /// Ordinary call results must not discharge `$infallible` evidence in either profile.
-const REJECTED_ENTRY: &str = r#"divisor || -> I32:
+const REJECTED_ENTRY: &str = r#"divisor {  -> I32:
     return 2
-;
+}
 
 $infallible
-probe_local |value I32| -> I32:
+probe_local {value I32  -> I32:
     d I32 = divisor()
     result I32 = value // d catch:
         assert(false)
     ;
     return result
-;
+}
 
 $infallible
-probe_direct |value I32| -> I32:
+probe_direct {value I32  -> I32:
     return value // divisor()
-;
+}
 
 ~[:[probe_local(4)] [probe_direct(6)]]
 "#;
@@ -565,22 +565,22 @@ fn assert_ordinary_local_target(
 const NAMED_CAPACITY_USE: &str = r#"
 size #I32 = capacity()
 Items as [size I32]
-probe || -> I32:
+probe {  -> I32:
     items Items = {1, 2}
     return items.length()
-;
+}
 
 ~[:[probe()]]
 "#;
 
-const VALID_CAPACITY: &str = "capacity #|| -> I32:\n    return 2\n;\n";
+const VALID_CAPACITY: &str = "capacity #{  -> I32:\n    return 2\n}\n";
 
-const STALE_CAPACITY: &str = r#"capacity #|| -> I32:
+const STALE_CAPACITY: &str = r#"capacity #{  -> I32:
     items ~[I32] = {1}
     observer = items
     ~items.push(2)
     return observer.length()
-;
+}
 "#;
 
 #[test]
@@ -625,7 +625,7 @@ fn required_capacity_initializer_and_default_report_the_same_stale_donor() {
     for consumer in [
         NAMED_CAPACITY_USE,
         "\nfolded #I32 = capacity()\n[:[folded]]\n",
-        "\nprobe |value I32 = capacity()| -> I32:\n    return value\n;\n~[:[probe()]]\n",
+        "\nprobe {value I32 = capacity()  -> I32:\n    return value\n}\n~[:[probe()]]\n",
     ] {
         let dev = assert_diagnostic_parity(&format!("{STALE_CAPACITY}{consumer}"));
         let lines = dev.lines().collect::<Vec<_>>();
@@ -662,7 +662,7 @@ fn required_capacity_initializer_and_default_report_the_same_stale_donor() {
 #[test]
 fn direct_const_call_in_collection_capacity_keeps_the_existing_grammar() {
     let source = format!(
-        "{VALID_CAPACITY}\nprobe || -> I32:\n    items [capacity() I32] = {{}}\n    return items.length()\n;\n~[:[probe()]]\n"
+        "{VALID_CAPACITY}\nprobe {{  -> I32:\n    items [capacity() I32] = {{}}\n    return items.length()\n}}\n~[:[probe()]]\n"
     );
     let reports = assert_diagnostic_parity(&source);
     let lines = reports.lines().collect::<Vec<_>>();
@@ -684,12 +684,12 @@ fn direct_const_call_in_collection_capacity_keeps_the_existing_grammar() {
 
 const GRAPH_ENTRY: &str = r#"@builder/test/parity package_graph, packaged, graph_source
 
-local_graph #|| -> [[I32]]:
+local_graph #{  -> [[I32]]:
     child ~= {1}
     return {child, child}
-;
+}
 
-observe #|source [[I32]]| -> I32:
+observe #{source [[I32]]  -> I32:
     owned ~= copy source
     child ~= ~owned.remove(0) catch:
         return -1
@@ -702,11 +702,11 @@ observe #|source [[I32]]| -> I32:
         return -3
     ;
     return sibling.length() * 10 + original.length()
-;
+}
 
-runtime_length |items [[I32]]| -> I32:
+runtime_length {items [[I32]]  -> I32:
     return items.length()
-;
+}
 
 local_count #= observe(local_graph())
 called_count #= observe(package_graph(true))
@@ -721,25 +721,25 @@ imported_value = packaged
 ~[:[runtime_length(local_value)]/[runtime_length(called_value)]/[runtime_length(imported_value)]]
 "#;
 
-const GRAPH_PACKAGE: &str = r#"private_graph #|shared Bool| -> [[I32]]:
+const GRAPH_PACKAGE: &str = r#"private_graph #{shared Bool  -> [[I32]]:
     if shared:
         child ~= {1}
         return {child, child}
     ;
     return {{1}, {1}}
-;
+}
 
 $export
-package_graph #|shared Bool| -> [[I32]]:
+package_graph #{shared Bool  -> [[I32]]:
     return private_graph(shared)
-;
+}
 
 $export
 GraphSource = |shared Bool|
 
-graph #|this GraphSource| -> [[I32]]:
+graph #{this GraphSource  -> [[I32]]:
     return private_graph(this.shared)
-;
+}
 
 $export
 graph_source #= GraphSource(true)
@@ -875,19 +875,19 @@ const STRUCTURAL_ENTRY: &str = r#"@project name
 $config
 label #String = "logo"
 
-relay #|value String| -> String:
+relay #{value String  -> String:
     return value
-;
+}
 
 Caption = |text String|
 
-render #|this Caption| -> String:
+render #{this Caption  -> String:
     return relay(this.text)
-;
+}
 
-caption || -> String:
+caption {  -> String:
     return Caption([:[name]/[label]/[@assets/logo.svg]/[@/]]).render()
-;
+}
 
 [:[Caption([:[@assets/logo.svg][@/]]).render()]]
 ~[:[caption()]]

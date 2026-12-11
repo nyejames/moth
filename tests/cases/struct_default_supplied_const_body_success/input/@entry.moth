@@ -1,9 +1,9 @@
 observed #I32 = choose()
 
-choose #|| -> I32:
+choose #{  -> I32:
     trio = Trio(z = 3, y = 7, x = 1)
     return trio.y
-;
+}
 
 Trio = |x I32, y I32 = observed, z I32|
 fallback = Trio(1, z = 3)

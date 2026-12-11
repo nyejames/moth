@@ -19,10 +19,10 @@ fn production_entry_routes_do_not_query_reaching_writers() {
     let fixture = ResultFixture::new(
         r#"
 Cell = |items [I32]|
-relay |holder ~Cell, value [I32]| -> [I32]:
+relay {holder ~Cell, value [I32]  -> [I32]:
     ~holder.items = value
     return holder.items
-;
+}
 "#,
     );
     let mut checker = fixture.checker();
@@ -72,13 +72,13 @@ fn repeated_observation_enrols_each_typed_place_in_the_same_support() {
     use super::{DemandBuilder, IndexedPlace, Snapshot};
 
     let fixture = ResultFixture::new(
-        r#"relay || -> I32:
+        r#"relay {  -> I32:
     left ~= 0
     right ~= 0
     ~left = 1
     ~right = 2
     return left
-;
+}
 "#,
     );
     let (checker, indices) = fixture.indexed();
@@ -133,18 +133,18 @@ fn resultless_projected_write_through_call_result_keeps_descendant_provenance() 
         r#"Leaf = |value I32|
 Source = |inner Leaf|
 Target = |item Leaf|
-borrow_dst |dst ~Target| -> Target:
+borrow_dst {dst ~Target  -> Target:
     return dst
-;
-relay |dst ~Target, src Source|:
+}
+relay {dst ~Target, src Source :
     writer ~= borrow_dst(~dst)
     ~writer.item = src.inner
     return
-;
-top |dst ~Target, src Source| -> I32:
+}
+top {dst ~Target, src Source  -> I32:
     relay(~dst, src)
     return dst.item.value
-;
+}
 "#,
     );
     let (checker, indices) = fixture.indexed();
@@ -179,20 +179,20 @@ fn routing_only_holder_does_not_erase_exact_written_selector_guard() {
         r#"
 Holder = |items [I32]|
 
-provider |spare [Holder]|:
+provider {spare [Holder] :
     unused = spare
-;
+}
 
-plain |left ~Holder, right Holder, incoming [I32]| -> [I32]:
+plain {left ~Holder, right Holder, incoming [I32]  -> [I32]:
     ~left.items = incoming
     return right.items
-;
+}
 
-routed |left ~Holder, right Holder, incoming [I32], spare [Holder]| -> [I32]:
+routed {left ~Holder, right Holder, incoming [I32], spare [Holder]  -> [I32]:
     provider(spare)
     ~left.items = incoming
     return right.items
-;
+}
 "#,
     );
     let mut checker = fixture.checker();
@@ -282,11 +282,11 @@ fn local_cycle_saturates_the_named_child_below_a_collapsed_selector() {
         r#"
 Holder = |items [I32], sibling [I32]|
 
-even |again Bool, holders [Holder], fallback [I32]| -> [I32]:
+even {again Bool, holders [Holder], fallback [I32]  -> [I32]:
     return odd(again, holders, fallback)
-;
+}
 
-odd |again Bool, holders [Holder], fallback [I32]| -> [I32]:
+odd {again Bool, holders [Holder], fallback [I32]  -> [I32]:
     if again:
         return even(false, holders, fallback)
     ;
@@ -294,7 +294,7 @@ odd |again Bool, holders [Holder], fallback [I32]| -> [I32]:
         return fallback
     ;
     return holder.items
-;
+}
 "#,
     );
     let (checker, indices) = fixture.indexed();
@@ -347,18 +347,18 @@ odd |again Bool, holders [Holder], fallback [I32]| -> [I32]:
 fn recursive_relay_rebases_reaching_sources_at_each_dispatch() {
     let fixture = ResultFixture::new(
         r#"
-first |steps I32, left [I32], right [I32]| -> [I32]:
+first {steps I32, left [I32], right [I32]  -> [I32]:
     if steps <= 0:
         return left
     ;
     return second(steps - 1, left, right)
-;
-second |steps I32, left [I32], right [I32]| -> [I32]:
+}
+second {steps I32, left [I32], right [I32]  -> [I32]:
     return third(steps, right, left)
-;
-third |steps I32, left [I32], right [I32]| -> [I32]:
+}
+third {steps I32, left [I32], right [I32]  -> [I32]:
     return first(steps, left, right)
-;
+}
 "#,
     );
     let mut checker = fixture.checker();
@@ -411,16 +411,16 @@ fn two_member_cycle_has_the_same_canonical_rows_in_both_worklist_orders() {
 
     let fixture = ResultFixture::new(
         r#"
-first |steps I32, left [I32], right [I32]| -> [I32]:
+first {steps I32, left [I32], right [I32]  -> [I32]:
     if steps <= 0:
         return left
     ;
     return second(steps - 1, left, right)
-;
+}
 
-second |steps I32, left [I32], right [I32]| -> [I32]:
+second {steps I32, left [I32], right [I32]  -> [I32]:
     return first(steps, right, left)
-;
+}
 "#,
     );
     let mut checker = fixture.checker();
@@ -469,27 +469,27 @@ second |steps I32, left [I32], right [I32]| -> [I32]:
 fn mixed_recursive_and_acyclic_rows_settle_in_either_schedule() {
     let fixture = ResultFixture::new(
         r#"
-first |done Bool, left [I32], right [I32]| -> [I32]:
+first {done Bool, left [I32], right [I32]  -> [I32]:
     if done:
         return right
     ;
     return second(done, left, {1})
-;
+}
 
-second |done Bool, left [I32], right [I32]| -> [I32]:
+second {done Bool, left [I32], right [I32]  -> [I32]:
     if done:
         return left
     ;
     return first(done, left, right)
-;
+}
 
-identity |value [I32]| -> [I32]:
+identity {value [I32]  -> [I32]:
     return value
-;
+}
 
-relay |value [I32]| -> [I32]:
+relay {value [I32]  -> [I32]:
     return identity(value)
-;
+}
 "#,
     );
     let mut checker = fixture.checker();
@@ -531,26 +531,26 @@ relay |value [I32]| -> [I32]:
 fn recursive_effectful_relay_agrees_with_one_unrolled_step() {
     let fixture = ResultFixture::new(
         r#"
-recursive |stop Bool, output ~I32, value String| -> String:
+recursive {stop Bool, output ~I32, value String  -> String:
     if stop:
         ~output = 1
         return value
     ;
     return recursive(true, ~output, value)
-;
+}
 
-finish |output ~I32, value String| -> String:
+finish {output ~I32, value String  -> String:
     ~output = 1
     return value
-;
+}
 
-unrolled |stop Bool, output ~I32, value String| -> String:
+unrolled {stop Bool, output ~I32, value String  -> String:
     if stop:
         ~output = 1
         return value
     ;
     return finish(~output, value)
-;
+}
 "#,
     );
     let mut checker = fixture.checker();
@@ -593,16 +593,16 @@ unrolled |stop Bool, output ~I32, value String| -> String:
 fn local_dispatch_keeps_coupled_scalar_results_in_one_witness() {
     let fixture = ResultFixture::new(
         r#"
-provider |take_left Bool, left I32, right I32| -> I32, I32:
+provider {take_left Bool, left I32, right I32  -> I32, I32:
     if take_left:
         return left, right
     ;
     return right, 0
-;
+}
 
-relay |take_left Bool, left I32, right I32| -> I32, I32:
+relay {take_left Bool, left I32, right I32  -> I32, I32:
     return provider(take_left, right, left)
-;
+}
 "#,
     );
     fixture.with_results(|function, checker| {
@@ -643,14 +643,14 @@ fn dispatched_fresh_result_and_projected_store_share_one_retained_object() {
         r#"
 Link = |items [I32]|
 Holder = |child Link|
-build |items [I32]| -> Link:
+build {items [I32]  -> Link:
     return Link(items)
-;
-relay |holder ~Holder, items [I32]| -> Link:
+}
+relay {holder ~Holder, items [I32]  -> Link:
     fresh = build(items)
     ~holder.child = fresh
     return fresh
-;
+}
 "#,
     );
     fixture.with_results(|function, checker| {
@@ -699,21 +699,21 @@ fn sparse_supports_couple_shared_control_without_merging_independent_diamonds() 
 LeftHolder = |items [I32]|
 RightHolder = |items [I32]|
 
-shared_choice |left ~LeftHolder, right ~RightHolder, take Bool|:
+shared_choice {left ~LeftHolder, right ~RightHolder, take Bool :
     if take:
         ~left.items = {1}
         ~right.items = {2}
     ;
-;
+}
 
-independent_choices |left ~LeftHolder, right ~RightHolder, take_left Bool, take_right Bool|:
+independent_choices {left ~LeftHolder, right ~RightHolder, take_left Bool, take_right Bool :
     if take_left:
         ~left.items = {1}
     ;
     if take_right:
         ~right.items = {2}
     ;
-;
+}
 "#;
     let fixture = ResultFixture::new(source);
     let (checker, indices) = fixture.indexed();
@@ -735,19 +735,19 @@ fn sparse_collection_get_preserves_the_selected_tail_and_receiver() {
     let source = r#"
 Item = |item [I32], count I32|
 
-read_item |items [Item]| -> [I32]:
+read_item {items [Item]  -> [I32]:
     selected = items.get(0) catch:
         return {0}
     ;
     return selected.item
-;
+}
 
-read_count |items [Item]| -> I32:
+read_count {items [Item]  -> I32:
     selected = items.get(0) catch:
         return 0
     ;
     return selected.count
-;
+}
 "#;
     let fixture = ResultFixture::new(source);
     let (checker, indices) = fixture.indexed();
@@ -772,23 +772,23 @@ fn sparse_ordinary_call_results_preserve_a_selected_path_through_actuals() {
 Saved = |item I32, count I32|
 Envelope = |saved Saved|
 
-relay |saved Saved| -> Saved:
+relay {saved Saved  -> Saved:
     return saved
-;
+}
 
-unwrap_saved |wrapped Envelope| -> Saved:
+unwrap_saved {wrapped Envelope  -> Saved:
     return wrapped.saved
-;
+}
 
-read_item |saved Saved| -> I32:
+read_item {saved Saved  -> I32:
     forwarded = relay(saved)
     return forwarded.item
-;
+}
 
-read_count |wrapped Envelope| -> I32:
+read_count {wrapped Envelope  -> I32:
     forwarded = unwrap_saved(wrapped)
     return forwarded.count
-;
+}
 "#;
     let fixture = ResultFixture::new(source);
     let mut checker = fixture.checker();
@@ -840,24 +840,24 @@ fn sparse_selected_results_follow_fresh_constructor_fields_to_the_right_actual()
 Saved = |item I32, count I32|
 Envelope = |saved Saved, spare Saved|
 
-wrap |saved Saved, spare Saved| -> Envelope:
+wrap {saved Saved, spare Saved  -> Envelope:
     return Envelope(saved, spare)
-;
+}
 
-relay |saved Saved, spare Saved| -> Envelope:
+relay {saved Saved, spare Saved  -> Envelope:
     forwarded = wrap(saved, spare)
     return forwarded
-;
+}
 
-read_item |saved Saved, spare Saved| -> I32:
+read_item {saved Saved, spare Saved  -> I32:
     forwarded = wrap(saved, spare)
     return forwarded.saved.item
-;
+}
 
-read_count |saved Saved, spare Saved| -> I32:
+read_count {saved Saved, spare Saved  -> I32:
     forwarded = relay(saved, spare)
     return forwarded.spare.count
-;
+}
 "#;
     let fixture = ResultFixture::new(source);
     let (checker, indexes) = fixture.indexed();
@@ -888,13 +888,13 @@ fn nested_actual_parameter_paths_substitute_without_root_widening() {
 Pair = |left [I32], right [I32]|
 Outer = |pair Pair|
 
-make_pair |left [I32], right [I32]| -> Pair:
+make_pair {left [I32], right [I32]  -> Pair:
     return Pair(left, right)
-;
+}
 
-forward |outer Outer| -> Pair:
+forward {outer Outer  -> Pair:
     return make_pair(outer.pair.left, outer.pair.right)
-;
+}
 "#,
         |function, checker| {
             let a = &[CallField::Field(0), CallField::Field(0)];
@@ -913,19 +913,19 @@ fn only_projected_writes_reachable_from_a_result_change_its_sources() {
 Link = |items [I32]|
 Outer = |link Link|
 
-unreturned_scratch |incoming [I32]| -> Link:
+unreturned_scratch {incoming [I32]  -> Link:
     child ~= {0}
     scratch ~= Link(child)
     ~scratch.items = incoming
     return Link(child)
-;
+}
 
-retained_holder |incoming [I32]| -> Link:
+retained_holder {incoming [I32]  -> Link:
     holder ~= Link({0})
     scratch ~= Outer(holder)
     ~scratch.link.items = incoming
     return holder
-;
+}
 "#,
         |function, checker| {
             let items = [CallField::Field(0)];

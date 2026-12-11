@@ -4,9 +4,9 @@
 -- child reference's wrapper-context overlay. Both the constant composition path
 -- and a genuinely runtime named contribution must render the value in <tr>'s
 -- opening tag.
-identity |value String| -> String:
+identity {value String  -> String:
     return value
-;
+}
 
 row_wrap #= [$before [$html:<tr style="[$slot row_style]">], $after [$html:</tr>]:[:row]]
 table #= [$html:<table>[row_wrap]</table>[$slot]]

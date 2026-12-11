@@ -4,7 +4,7 @@
 -- builtin Error! channel.
 @bad_float.js unsafe_float, float_payload, fallible_payload
 
-load_code || -> I32, Error!:
+load_code {  -> I32, Error!:
     value = unsafe_float()
 
     if value > 0.0:
@@ -12,7 +12,7 @@ load_code || -> I32, Error!:
     ;
 
     return 0
-;
+}
 
 code ~U32 = 0
 ignored = load_code() catch |err|:
@@ -22,7 +22,7 @@ ignored = load_code() catch |err|:
 
 io.line([: external_native_float64_nonfinite code=[code]])
 
-payload_code |selector U32| -> U32, Error!:
+payload_code {selector U32  -> U32, Error!:
     value = float_payload(selector)
     if value is 1.5:
         return 1
@@ -40,23 +40,23 @@ payload_code |selector U32| -> U32, Error!:
         return 5
     ;
     return 6
-;
+}
 
-payload_class |selector U32| -> U32:
+payload_class {selector U32  -> U32:
     classified = payload_code(selector) catch:
         then 0
     ;
     return classified
-;
+}
 
-payload_failure |selector U32| -> U32:
+payload_failure {selector U32  -> U32:
     failure ~U32 = 0
     ignored = payload_code(selector) catch |err|:
         ~failure = copy err.code
         then 0
     ;
     return failure
-;
+}
 
 nan_code = payload_failure(5)
 positive_inf_code = payload_failure(6)
@@ -69,12 +69,12 @@ zero_class = payload_class(8)
 
 io.line([: external_native_float64_nonfinite raw-class=[half_class]/[tenth_class]/[large_class]/[maximum_class]/[zero_class] raw-codes=[nan_code]/[positive_inf_code]/[negative_inf_code]])
 
-forward |value F64| -> F64:
+forward {value F64  -> F64:
     return value
-;
+}
 
 -- Each consumer receives a runtime host call, not a foldable numeric expression.
-observe |selector U32, consumer I32| -> I32, Error!:
+observe {selector U32, consumer I32  -> I32, Error!:
     if consumer is 1:
         stored [F64] = {float_payload(selector)}
         return stored.length()
@@ -106,9 +106,9 @@ observe |selector U32, consumer I32| -> I32, Error!:
         return 1
     ;
     return 0
-;
+}
 
-observation_code |selector U32, consumer I32| -> U32:
+observation_code {selector U32, consumer I32  -> U32:
     code ~U32 = 0
     ignored = observe(selector, consumer) catch |err|:
         if selector is 9:
@@ -121,7 +121,7 @@ observation_code |selector U32, consumer I32| -> U32:
         assert(ignored is 1)
     ;
     return code
-;
+}
 
 loop 1 to & 5 |consumer|:
     finite = observation_code(1, consumer)

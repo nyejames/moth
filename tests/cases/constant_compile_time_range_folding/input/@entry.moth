@@ -11,9 +11,9 @@
 
 span #= 1 to 10
 
-copied || -> I32:
+copied {  -> I32:
     local = span
     return 1
-;
+}
 
 ~[:[copied()]]

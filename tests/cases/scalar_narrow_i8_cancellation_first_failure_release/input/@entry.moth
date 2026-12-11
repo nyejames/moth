@@ -2,13 +2,13 @@
 -- fails first at the selected I8 width. The reassociated order fits and
 -- succeeds, proving the failure belongs to the earlier operation order.
 -- Operands arrive through parameters so nothing folds or reassociates.
-cancel_i8 |left I8, right I8| -> I8, Error!:
+cancel_i8 {left I8, right I8  -> I8, Error!:
     return (left + right) - right
-;
+}
 
-reassociate_i8 |left I8, right I8| -> I8, Error!:
+reassociate_i8 {left I8, right I8  -> I8, Error!:
     return (left - right) + right
-;
+}
 
 cancel_code ~U32 = 0
 cancel_value = cancel_i8(127, 1) catch |cancel_error|:

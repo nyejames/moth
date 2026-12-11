@@ -1,5 +1,5 @@
-start || -> String:
+start {  -> String:
     return "authored"
-;
+}
 
 io.line([: [start()]])

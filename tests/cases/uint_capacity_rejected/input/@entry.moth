@@ -4,7 +4,7 @@
 
 cap #U32 = 4
 
-render || -> String:
+render {  -> String:
     values ~[cap String] = {}
     return ""
-;
+}

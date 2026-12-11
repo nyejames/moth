@@ -10,20 +10,20 @@ Maker = |
     label String,
 |
 
-helper_for |this Maker| -> Helper:
+helper_for {this Maker  -> Helper:
     return Helper(text = this.label)
-;
+}
 
 Maker must HELPER_SOURCE
 
-make_maker || -> Maker:
+make_maker {  -> Maker:
     return Maker(label = "maker")
-;
+}
 
 Box type T = |
     value T,
 |
 
-render type T is HELPER_SOURCE |this Box of T| -> String:
+render type T is HELPER_SOURCE {this Box of T  -> String:
     return this.value.helper_for().text
-;
+}

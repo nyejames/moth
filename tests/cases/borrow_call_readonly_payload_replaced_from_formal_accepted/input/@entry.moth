@@ -1,7 +1,7 @@
 Box = |items [I32]|
-f |right ~Box, other [I32]|:
+f {right ~Box, other [I32] :
     ~right.items = other
-;
+}
 audit_items = {0}
 audit_other = {1}
 audit_box ~= Box(audit_items)

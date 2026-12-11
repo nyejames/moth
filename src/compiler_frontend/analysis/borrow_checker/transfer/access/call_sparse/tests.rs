@@ -1450,9 +1450,9 @@ Outer = |child Holder|
 Pair = |left Holder, right Holder, tail Holder, branch Outer, peer Outer|
 Branch = |left Outer, right Outer|
 Spare = |mark Bool|
-probe |p ~Pair, h ~Holder, n ~Node, o ~Outer, b ~Branch, x ~Spare, y ~Holder, z ~Holder| -> Pair:
+probe {p ~Pair, h ~Holder, n ~Node, o ~Outer, b ~Branch, x ~Spare, y ~Holder, z ~Holder  -> Pair:
     return p
-;
+}
 "#,
     );
     let module = &fixture.hir;
@@ -3073,21 +3073,21 @@ Holder = |f Box|
 TwoHolders = |left Holder, right Holder|
 Outer = |child TwoHolders|
 Pair = |branch Outer|
-replace_twice |target ~TwoHolders, amount I32| -> I32:
+replace_twice {target ~TwoHolders, amount I32  -> I32:
     ~target.left.f = Box(1)
     ~target.right.f = Box(2)
     return 7
-;
-later |flag Bool| -> I32, Error!:
+}
+later {flag Bool  -> I32, Error!:
     if flag:
         return! Error("later")
     ;
     return 1
-;
-probe |pair ~Pair, outer ~Outer, spare ~Outer, flag Bool| -> I32:
+}
+probe {pair ~Pair, outer ~Outer, spare ~Outer, flag Bool  -> I32:
     value = replace_twice(~pair.branch.child, later(flag)) catch then 0
     return value
-;
+}
 "#,
     );
     let module = &fixture.hir;

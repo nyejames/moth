@@ -6,23 +6,23 @@ Point = |
     y I32,
 |
 
-build #|| -> Point:
+build #{  -> Point:
     values ~= {1}
     ~values.push(2)
     made ~= Point(x = 3, y = 4)
     ~made.x = 7
     return made
-;
+}
 
-render #|values [I32]| -> String:
+render #{values [I32]  -> String:
     return [: [loop values |value|:[value];] ]
-;
+}
 
-grow #|| -> [I32]:
+grow #{  -> [I32]:
     values ~= {1}
     ~values.push(2)
     return values
-;
+}
 
 point #Point = build()
 items #[I32] = grow()

@@ -543,7 +543,7 @@ fn build_project_late_backend_infrastructure_discards_frontend_warnings() {
     fs::write(src.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         package.join("@package.moth"),
-        "$export\nwarn || -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n;\n",
+        "$export\nwarn {  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n}\n",
     )
     .expect("should write warning package root");
 
@@ -709,12 +709,12 @@ fn diagnosed_module_prevents_project_compilation_from_reaching_backend() {
     .expect("should write cutoff config");
     fs::write(
         cutoff_src.join("first/@entry.moth"),
-        "first || -> I32:\n    return missing_one\n;\n",
+        "first {  -> I32:\n    return missing_one\n}\n",
     )
     .expect("should write first failing module root");
     fs::write(
         cutoff_src.join("second/@entry.moth"),
-        "second || -> I32:\n    return missing_two\n;\n",
+        "second {  -> I32:\n    return missing_two\n}\n",
     )
     .expect("should write second failing module root");
 
@@ -1561,7 +1561,7 @@ fn build_project_preserves_frontend_signature_diagnostic_source_position() {
 
     fs::write(
         root.join("main.moth"),
-        "use_missing |value Missing|:\n    return value\n;\n",
+        "use_missing {value Missing :\n    return value\n}\n",
     )
     .expect("should write source file");
 
@@ -1616,13 +1616,13 @@ fn selected_package_facade_escape_retains_the_installed_source_excerpt() {
     .expect("package config");
     fs::write(
         installation.join("@package.moth"),
-        "@view read_name\n$export\nshow || -> String:\n    return read_name()\n;\n",
+        "@view read_name\n$export\nshow {  -> String:\n    return read_name()\n}\n",
     )
     .expect("package facade");
-    let declaration = "read_name || -> String:";
+    let declaration = "read_name {  -> String:";
     fs::write(
         module.join("@mod.moth"),
-        format!("@project name\n$export\n{declaration}\n    return name\n;\n"),
+        format!("@project name\n$export\n{declaration}\n    return name\n}}\n"),
     )
     .expect("package module");
 
@@ -1730,7 +1730,7 @@ fn assert_max_size_exact_package_outputs(name: String) {
     fs::write(
         installation.join("@package.moth"),
         format!(
-            "@{script_name} shade\n$export\nstylesheet #= @{stylesheet_name}\n$export\ndraw || -> I32:\n    return shade(4)\n;\n"
+            "@{script_name} shade\n$export\nstylesheet #= @{stylesheet_name}\n$export\ndraw {{  -> I32:\n    return shade(4)\n}}\n"
         ),
     )
     .expect("package facade");
@@ -1815,10 +1815,10 @@ fn assert_max_size_exact_package_outputs(name: String) {
 #[cfg(unix)]
 #[test]
 fn selected_package_resource_output_rejection_uses_the_package_source() {
-    assert_package_resource_diagnostic_source("draw || -> String", "draw()");
+    assert_package_resource_diagnostic_source("draw {  -> String", "draw()");
     // The project graph owns this instantiation, but the invalid path is in its package donor.
     assert_package_resource_diagnostic_source(
-        "draw type T |name T| -> String",
+        "draw type T {name T  -> String",
         "draw(\"preview\")",
     );
 }
@@ -1852,7 +1852,7 @@ fn assert_package_resource_diagnostic_source(signature: &str, call: &str) {
     let resource_line = "    return [: [@COM¹.css]]";
     fs::write(
         &facade,
-        format!("$export\n{signature}:\n{resource_line}\n;\n"),
+        format!("$export\n{signature}:\n{resource_line}\n}}\n"),
     )
     .expect("package facade");
     fs::write(installation.join("COM¹.css"), "main {}").expect("package CSS");

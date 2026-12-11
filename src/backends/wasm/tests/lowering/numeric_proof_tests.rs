@@ -837,25 +837,25 @@ fn operation_for<'a>(
 #[test]
 fn infallible_statement_mode_lowers_proven_safe_with_an_empty_table() {
     let source = "\
-mixed_add |left I32, right U32| -> I64:
+mixed_add {left I32, right U32  -> I64:
     return left + right
-;
+}
 
-mixed_multiply |left I32, right U32| -> I64:
+mixed_multiply {left I32, right U32  -> I64:
     return left * right
-;
+}
 
-discharged_multiply |left I16, right U16| -> I32:
+discharged_multiply {left I16, right U16  -> I32:
     return left * right
-;
+}
 
-checked_multiply |left I32, right I32| -> I32:
+checked_multiply {left I32, right I32  -> I32:
     return left * right
-;
+}
 
-overflow_add |left I32, right I32| -> I32:
+overflow_add {left I32, right I32  -> I32:
     return left + right
-;
+}
 ";
     let fixture = lower_source_integer_fixture(source);
 

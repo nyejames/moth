@@ -1147,14 +1147,13 @@ pub enum InvalidSignatureMemberReason {
     ChoicePayloadDefaultValue,
     CompileTimeParameterDeferred,
     ThisNotAllowed,
-    TrailingComma,
     TraitReceiverMustBeThis,
     TraitMutableThisOnlyFirstParameter,
     TraitBareThisOnlyReceiver,
     TraitRequirementDefaultValue,
-    /// An authored `=` introduced a parameter or struct-field default but no value
-    /// followed it before a top-level comma, closing pipe, newline, block end or EOF.
+    /// An authored `=` was not followed by a default expression before the enclosing boundary.
     MissingDefaultValue,
+    ExpectedParameter,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1163,9 +1162,6 @@ pub enum InvalidFunctionSignatureReason {
     UnexpectedEndAfterParameters,
     MissingReturnType,
     MissingTraitRequirementReturnType,
-    TrailingCommaInReturns,
-    UnexpectedEndAfterComma,
-    UnexpectedEndInReturns,
     MissingColonAfterReturns,
     UnexpectedArrowInReturns,
     MissingCommaOrColon { found: DiagnosticToken },
@@ -1208,7 +1204,7 @@ pub enum InvalidScopeLayoutReason {
     AdditionalCloserOnLine,
 }
 
-/// The authored source construct whose closing `;` the file ended without.
+/// The authored source construct that was left open at its enclosing boundary.
 ///
 /// WHAT: names the still-open construct that an end-of-file report must describe.
 /// WHY: the parser that recognises the opener already knows which construct it began. Carrying
@@ -1216,7 +1212,7 @@ pub enum InvalidScopeLayoutReason {
 ///      construct from the surrounding tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SourceScopeConstruct {
-    /// A function body opened by the signature `:`.
+    /// A named callable implementation opened by `{`.
     FunctionBody,
     /// An `if` body opened by its header `:`.
     IfBlock,

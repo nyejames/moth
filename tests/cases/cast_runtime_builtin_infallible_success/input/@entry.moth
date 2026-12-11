@@ -1,34 +1,34 @@
-as_float |source I32| -> F64:
+as_float {source I32  -> F64:
     return cast source
-;
+}
 
-as_string_int |source I32| -> String:
+as_string_int {source I32  -> String:
     return cast source
-;
+}
 
-as_string_float |source F64| -> String:
+as_string_float {source F64  -> String:
     return cast source
-;
+}
 
-as_string_bool |source Bool| -> String:
+as_string_bool {source Bool  -> String:
     return cast source
-;
+}
 
-as_string_char |source Char| -> String:
+as_string_char {source Char  -> String:
     return cast source
-;
+}
 
-as_int_char |source Char| -> I32:
+as_int_char {source Char  -> I32:
     return cast source
-;
+}
 
-as_error |source String| -> Error:
+as_error {source String  -> Error:
     return cast source
-;
+}
 
-as_string_error |source Error| -> String:
+as_string_error {source Error  -> String:
     return cast source
-;
+}
 octet U8 = 7
 handler_ran ~= false
 caught_wide U16 = cast octet catch |catch_error|:

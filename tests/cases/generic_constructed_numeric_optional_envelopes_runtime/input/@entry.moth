@@ -19,60 +19,60 @@ NestedMapSlot type T = |values [String = [T?]]|
 Sibling type T = |value T?, marker U64|
 Tagged type T = |value T?, marker T|
 
-read_u64 |value U64| -> String:
+read_u64 {value U64  -> String:
     return cast value
-;
-read_i32 |value I32| -> String:
+}
+read_i32 {value I32  -> String:
     return cast value
-;
-read_optional_u64 |value U64?| -> String:
+}
+read_optional_u64 {value U64?  -> String:
     return if value is:
         |present| => then read_u64(present)
         none => then "missing"
     ;
-;
-read_branch_u64 |branch Branch of U64| -> String:
+}
+read_branch_u64 {branch Branch of U64  -> String:
     return if branch is:
         Some(value as payload) => then read_optional_u64(payload)
         Empty => then "missing"
     ;
-;
-read_packet_optional |packet WidePacket?| -> String:
+}
+read_packet_optional {packet WidePacket?  -> String:
     return if packet is:
         |present| => then read_u64(present.value)
         none => then "missing"
     ;
-;
-read_collection_u64 |values [U64?]| -> String:
+}
+read_collection_u64 {values [U64?]  -> String:
     element = values.get(0) catch:
         then none
     ;
     return read_optional_u64(element)
-;
-read_map_u64 |values [String = U64?]| -> String:
+}
+read_map_u64 {values [String = U64?]  -> String:
     element = values.get("value") catch:
         then none
     ;
     return read_optional_u64(element)
-;
-read_choice_u64 |choice ChoiceSlots of U64| -> String:
+}
+read_choice_u64 {choice ChoiceSlots of U64  -> String:
     return if choice is:
         Some(values as payload) => then read_collection_u64(payload)
         Empty => then "missing"
     ;
-;
-read_nested_u64 |values [[U64?]]| -> String:
+}
+read_nested_u64 {values [[U64?]]  -> String:
     inner_values [U64?] = values.get(0) catch:
         then {}
     ;
     return read_collection_u64(inner_values)
-;
-read_nested_map_u64 |values [String = [U64?]]| -> String:
+}
+read_nested_map_u64 {values [String = [U64?]]  -> String:
     inner_values [U64?] = values.get("values") catch:
         then {}
     ;
     return read_collection_u64(inner_values)
-;
+}
 
 slot = Slot(4294967319)
 slot_text String = if slot.value is |payload| then read_u64(payload) else "none"

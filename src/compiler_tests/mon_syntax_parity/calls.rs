@@ -16,7 +16,7 @@ use super::support::{MonExpectation, SourceExpectation, assert_fixture, fixture}
 #[test]
 fn positional_then_named_call_arguments_keep_their_parameter_slots() {
     let _guard = lock_counter_test();
-    let source = "consume |first I32, second F64, third Dec2, fourth I32|:\n;\n\nconsume(10, fourth = 40, second = -0.0, third = 1.20)\n";
+    let source = "consume {first I32, second F64, third Dec2, fourth I32 :\n}\n\nconsume(10, fourth = 40, second = -0.0, third = 1.20)\n";
     let arguments = observe_start_body_call_arguments(source, "consume");
 
     assert_eq!(arguments.len(), 4);
@@ -59,9 +59,9 @@ fn positional_then_named_call_arguments_keep_their_parameter_slots() {
 fn ordinary_call_arguments_keep_values_across_layout_boundaries() {
     let _guard = lock_counter_test();
     let source = concat!(
-        "consume |first I32, second I32| -> I32:\n",
+        "consume {first I32, second I32  -> I32:\n",
         "    return first + second\n",
-        ";\n\n",
+        "}\n\n",
         "consume(\n",
         "    first\u{00a0}= \n",
         "        1,\n",

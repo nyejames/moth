@@ -2,6 +2,6 @@ value #= "shared-helper"
 
 Message = | text String |
 
-label |this Message| -> String:
+label {this Message  -> String:
     return this.text
-;
+}

@@ -90,7 +90,7 @@ fn assert_labels(diagnostic: DiagnosticView<'_>, expected: &[(ExpectedLabelRole,
 
 #[test]
 fn missing_function_closer_names_the_function_body() {
-    let source = "compute || -> I32:\n    return 1\n";
+    let source = "compute {-> I32:\n    return 1\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     let errors = expect_header_error(result, "a missing function closer should be rejected");
 
@@ -101,14 +101,14 @@ fn missing_function_closer_names_the_function_body() {
         "unclosed_source_scope.function_body",
         &[(
             ExpectedLabelRole::UnclosedScopeStartsHere,
-            source_span_for(source, ":", 0),
+            source_span_for(source, "{", 0),
         )],
     );
 }
 
 #[test]
 fn missing_inner_if_closer_names_the_if_block() {
-    let source = "compute || -> I32:\n    if ready:\n        return 1\n";
+    let source = "compute {-> I32:\n    if ready:\n        return 1\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     let errors = expect_header_error(result, "a missing inner closer should be rejected");
 
@@ -128,27 +128,40 @@ fn missing_inner_if_closer_names_the_if_block() {
 
 #[test]
 fn stolen_function_closer_names_the_function_body_and_the_inner_closer() {
-    let source =
-        "ready ~= true\ncompute || -> I32:\n    if ready:\n        return 1\n    return 0\n;\n";
-    let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-    let errors = expect_header_error(result, "a stolen function closer should be rejected");
+    let cases = [
+        (
+            "ready ~= true\ncompute {-> I32:\n    if ready:\n        return 1\n    return 0\n;\n",
+            0,
+        ),
+        // The grouped semicolon precedes the misplaced multiline if closer. Header capture
+        // must not report that later layout error instead of the unclosed callable.
+        (
+            "run {:\n    io.line(1; 2)\n    if ready:\n        io.line(\"x\");\n",
+            1,
+        ),
+    ];
+    for (source, child_closer) in cases {
+        let result =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, "a stolen function closer should be rejected");
 
-    assert_unclosed_scope(
-        &errors,
-        source,
-        SourceScopeConstruct::FunctionBody,
-        "unclosed_source_scope.function_body",
-        &[
-            (
-                ExpectedLabelRole::UnclosedScopeStartsHere,
-                source_span_for(source, ":", 0),
-            ),
-            (
-                ExpectedLabelRole::InnerBlockCloser,
-                source_span_for(source, ";", 0),
-            ),
-        ],
-    );
+        assert_unclosed_scope(
+            &errors,
+            source,
+            SourceScopeConstruct::FunctionBody,
+            "unclosed_source_scope.function_body",
+            &[
+                (
+                    ExpectedLabelRole::UnclosedScopeStartsHere,
+                    source_span_for(source, "{", 0),
+                ),
+                (
+                    ExpectedLabelRole::InnerBlockCloser,
+                    source_span_for(source, ";", child_closer),
+                ),
+            ],
+        );
+    }
 }
 
 #[test]
@@ -189,7 +202,7 @@ fn unclosed_choice_names_the_choice_declaration() {
 
 #[test]
 fn unclosed_declared_region_names_the_region() {
-    let source = "run ||:\n    request:\n        x = 1\n";
+    let source = "run {:\n    request:\n        x = 1\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     let errors = expect_header_error(result, "an unclosed declared region should be rejected");
 
@@ -210,7 +223,7 @@ fn unclosed_declared_region_names_the_region() {
 
 #[test]
 fn unclosed_parenthesis_before_a_function_closer_stays_a_delimiter_error() {
-    let source = "compute || -> I32:\n    return (1 + 2\n;\n";
+    let source = "compute {-> I32:\n    return (1 + 2\n}\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     let errors = expect_header_error(result, "an unclosed call should be rejected");
 
@@ -226,7 +239,7 @@ fn unclosed_parenthesis_before_a_function_closer_stays_a_delimiter_error() {
 #[test]
 fn a_direct_child_closer_is_labelled_below_the_innermost_open_scope() {
     let source =
-        "compute || -> I32:\n    if ready:\n        loop ready:\n            return 1\n    ;\n";
+        "compute {-> I32:\n    if ready:\n        loop ready:\n            return 1\n    ;\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     let errors = expect_header_error(result, "the unclosed scopes should be rejected");
 
@@ -246,32 +259,6 @@ fn a_direct_child_closer_is_labelled_below_the_innermost_open_scope() {
             (
                 ExpectedLabelRole::InnerBlockCloser,
                 source_span_for(source, ";", 0),
-            ),
-        ],
-    );
-}
-
-#[test]
-fn grouped_semicolon_precedes_a_later_invalid_inner_closer() {
-    let source = "run ||:\n    io.line(1; 2)\n    if ready:\n        io.line(\"x\");\n";
-    let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-    let errors = expect_header_error(result, "the unclosed function should be rejected");
-
-    // The `;` inside the call is an earlier authored error that only the grouped AST path can
-    // name, so the later misplaced inner closer must not take its place.
-    assert_unclosed_scope(
-        &errors,
-        source,
-        SourceScopeConstruct::FunctionBody,
-        "unclosed_source_scope.function_body",
-        &[
-            (
-                ExpectedLabelRole::UnclosedScopeStartsHere,
-                source_span_for(source, ":", 0),
-            ),
-            (
-                ExpectedLabelRole::InnerBlockCloser,
-                source_span_for(source, ";", 1),
             ),
         ],
     );

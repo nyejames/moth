@@ -1,4 +1,4 @@
 $export
-narrow |text String| -> U8:
+narrow {text String  -> U8:
     return cast text
-;
+}

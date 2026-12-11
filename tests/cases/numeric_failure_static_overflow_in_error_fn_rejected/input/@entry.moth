@@ -1,6 +1,6 @@
-overflow || -> I32, Error!:
+overflow {  -> I32, Error!:
     return 2147483647 + 1
-;
+}
 
 recovered = overflow() catch:
     then 0

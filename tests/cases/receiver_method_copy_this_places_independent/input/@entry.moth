@@ -2,15 +2,15 @@ Bucket = |
     values [I32],
 |
 
-snapshot |this Bucket| -> Bucket:
+snapshot {this Bucket  -> Bucket:
     return copy this
-;
+}
 
-snapshot_values |this Bucket| -> [I32]:
+snapshot_values {this Bucket  -> [I32]:
     return copy this.values
-;
+}
 
-run || -> String, Error!:
+run {  -> String, Error!:
     original ~= Bucket({1})
     whole_copy ~= original.snapshot()
     field_copy ~= original.snapshot_values()
@@ -23,6 +23,6 @@ run || -> String, Error!:
     whole_copy_value = whole_copy.values.get(0)!
     field_copy_value = field_copy.get(0)!
     return [:[original_value]|[whole_copy_value]|[field_copy_value]]
-;
+}
 
 ~[:[run()!]]

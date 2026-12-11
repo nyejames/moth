@@ -4,11 +4,11 @@
 
 present #I32? = 7
 
-describe || -> I32:
+describe {  -> I32:
     if present is |value|:
         return value
     ;
     return 0
-;
+}
 
 ~[:[describe()]]

@@ -4,9 +4,9 @@
 quiet #= [$html:<i[$supplied tick:[" tick"]]>[$slot]</i>]
 loud #= [$html:<i>[$slot tick]</i>]
 
-probe |condition Bool| -> String:
+probe {condition Bool  -> String:
     assert(condition)
     return "x"
-;
+}
 
 ~[:unused=[quiet:[$in tick:[probe(false)]]seen]|used=[loud:[$in tick:[probe(true)]]]]

@@ -4,9 +4,9 @@
 card #= [:<h1>[$slot text]</h1>]
 
 $fast_math $safe_math
-render_dead_step |limit I32| -> String:
+render_dead_step {limit I32  -> String:
     assert(false)
     return [card:[$in text: [loop 0 to limit by 2 |item|:<p>[item]</p>;] ]]
-;
+}
 
 ~[render_dead_step(2)]

@@ -1,11 +1,11 @@
-multiply |left I32, right I32| -> I32:
+multiply {left I32, right I32  -> I32:
     return left * right
-;
+}
 
-first |left I32, right I32| -> I32:
+first {left I32, right I32  -> I32:
     return multiply(left, right)
-;
+}
 
-product |left I32, right I32| -> I32:
+product {left I32, right I32  -> I32:
     return first(left, right)
-;
+}

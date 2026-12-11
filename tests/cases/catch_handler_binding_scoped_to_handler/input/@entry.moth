@@ -1,19 +1,19 @@
-non_negative |count I32| -> I32, Error!:
+non_negative {count I32  -> I32, Error!:
     if count < 0:
         return! Error("negative")
     ;
     return count
-;
+}
 
 -- Sibling handlers in one function each own their binding.
-recover_pair |left I32, right I32| -> String:
+recover_pair {left I32, right I32  -> String:
     first = non_negative(left) catch |err|:
         io.line([:first=[err.message]])
         then 0
     ;
     second = non_negative(right) catch |err| then 1
     return [:[first]/[second]]
-;
+}
 
 -- Top-level sibling handlers, then an ordinary local reusing the name.
 top_first = non_negative(-1) catch |err|:

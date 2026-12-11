@@ -6,35 +6,35 @@ Bag = |
     values [I32],
 |
 
-read_score |this User| -> I32:
+read_score {this User  -> I32:
     return this.score
-;
+}
 
-method_left || -> I32:
+method_left {  -> I32:
     io.line("method-left")
     return 1
-;
+}
 
-collection_left || -> I32:
+collection_left {  -> I32:
     io.line("collection-left")
     return 2
-;
+}
 
-load_user || -> User, Error!:
+load_user {  -> User, Error!:
     return! Error("missing user")
-;
+}
 
-load_bag || -> Bag, Error!:
+load_bag {  -> Bag, Error!:
     return! Error("missing bag")
-;
+}
 
-method_compute || -> I32, Error!:
+method_compute {  -> I32, Error!:
     return method_left() + load_user()!.read_score()
-;
+}
 
-collection_compute || -> I32, Error!:
+collection_compute {  -> I32, Error!:
     return collection_left() + load_bag()!.values.length()
-;
+}
 
 method_value = method_compute() catch:
 

@@ -4,27 +4,27 @@
 -- Immediate I64, [I64] or [String = I64] results solve the generic, so raw leaves beside I32 `base` take I64.
 -- An immediate `Packet of [I64]` result reaches the same leaves directly and through `identity`.
 
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
-pair type A, B |first A, second B| -> A, B:
+}
+pair type A, B {first A, second B  -> A, B:
     return first, second
-;
-identity_map type T |values [String = T]| -> [String = T]:
+}
+identity_map type T {values [String = T]  -> [String = T]:
     return values
-;
+}
 
-wrap_optional type T |value T| -> T?:
+wrap_optional type T {value T  -> T?:
     return value
-;
+}
 
-first_element type T |values [T]| -> T, Error!:
+first_element type T {values [T]  -> T, Error!:
     return values.get(0)!
-;
+}
 
-bounded_identity type T is CASTABLE_TO_F16 |value T| -> T:
+bounded_identity type T is CASTABLE_TO_F16 {value T  -> T:
     return value
-;
+}
 
 Packet type T = |value T|
 Outcome type T ::
@@ -32,144 +32,144 @@ Outcome type T ::
     Empty,
 ;
 
-wrap_packet type T |value T| -> Packet of T:
+wrap_packet type T {value T  -> Packet of T:
     return Packet(value)
-;
-wrap_outcome type T |value T| -> Outcome of T:
+}
+wrap_outcome type T {value T  -> Outcome of T:
     return Outcome::Some(value)
-;
-relay_packet type T |value Packet of T| -> Packet of T:
+}
+relay_packet type T {value Packet of T  -> Packet of T:
     return value
-;
-wrap_collection type T |values [T]| -> Packet of [T]:
+}
+wrap_collection type T {values [T]  -> Packet of [T]:
     return Packet(values)
-;
+}
 
-split type T |value T| -> T, [T]:
+split type T {value T  -> T, [T]:
     return value, {value}
-;
-split_reverse type T |value T| -> [T], T:
+}
+split_reverse type T {value T  -> [T], T:
     return {value}, value
-;
+}
 
 Duo type T, U = |floating T, whole U|
-mixed type T, U |floating T, whole U| -> T, [Duo of T, U]:
+mixed type T, U {floating T, whole U  -> T, [Duo of T, U]:
     return floating, {Duo(floating, whole)}
-;
+}
 
-choose_same type T |left T, right T| -> T:
+choose_same type T {left T, right T  -> T:
     return left
-;
+}
 
-same_pair type T |first T, second T| -> T, T:
+same_pair type T {first T, second T  -> T, T:
     return first, second
-;
+}
 
-get_value type T |this Packet of T| -> T:
+get_value type T {this Packet of T  -> T:
     return this.value
-;
+}
 
-choose_value type T |this Packet of T, replacement T| -> T:
+choose_value type T {this Packet of T, replacement T  -> T:
     return replacement
-;
+}
 
-read_u64 |value U64| -> String:
+read_u64 {value U64  -> String:
     return cast value
-;
-read_float |value F32| -> String:
+}
+read_float {value F32  -> String:
     return cast value
-;
-read_decimal |value Dec2| -> String:
+}
+read_decimal {value Dec2  -> String:
     return cast value
-;
-read_i64 |value I64| -> String:
+}
+read_i64 {value I64  -> String:
     return cast value
-;
-read_map_u64 |values [String = U64]| -> String, Error!:
+}
+read_map_u64 {values [String = U64]  -> String, Error!:
     value = values.get("max")!
     return cast value
-;
+}
 
-read_map_i64 |values [String = I64]| -> String, Error!:
+read_map_i64 {values [String = I64]  -> String, Error!:
     value = values.get("max")!
     return cast value
-;
+}
 
-read_optional_u64 |value U64?| -> String:
+read_optional_u64 {value U64?  -> String:
     return if value is:
         |present| => then read_u64(present)
         none => then "missing"
     ;
-;
+}
 
-read_packet_u64 |value Packet of U64| -> String:
+read_packet_u64 {value Packet of U64  -> String:
     return read_u64(value.value)
-;
+}
 
-read_packet_collection_u64 |value Packet of [U64]| -> String, Error!:
+read_packet_collection_u64 {value Packet of [U64]  -> String, Error!:
     element = value.value.get(0)!
     return cast element
-;
+}
 
-read_outcome_u64 |value Outcome of U64| -> String:
+read_outcome_u64 {value Outcome of U64  -> String:
     return if value is:
         Some(value as payload) => then read_u64(payload)
         Empty => then "missing"
     ;
-;
+}
 
-read_second_u64 |values [U64]| -> String, Error!:
+read_second_u64 {values [U64]  -> String, Error!:
     second = values.get(1)!
     return cast second
-;
+}
 
-read_scalar_forward || -> String:
+read_scalar_forward {  -> String:
     raw_value = identity(4294967296)
     copied = copy raw_value
     return read_u64(copied)
-;
+}
 
-read_collection_forward || -> String, Error!:
+read_collection_forward {  -> String, Error!:
     numbers = identity({1, 4294967300})
     text = read_second_u64(numbers)!
     return text
-;
+}
 
-read_first_forward || -> String, Error!:
+read_first_forward {  -> String, Error!:
     numbers = {4294967297, 2}
     first = first_element(numbers)!
     return read_u64(first)
-;
+}
 
-read_independent_forward || -> String:
+read_independent_forward {  -> String:
     source U64 = 4294967298
     doubled = identity(source + source)
     return read_u64(doubled)
-;
+}
 
-immediate_probe |base I32| -> I64:
+immediate_probe {base I32  -> I64:
     result I64 = identity(base + 1)
     return result
-;
+}
 
-immediate_collection_probe |base I32| -> [I64]:
+immediate_collection_probe {base I32  -> [I64]:
     result [I64] = identity({base + 1})
     return result
-;
+}
 
-immediate_map_probe |base I32| -> [String = I64]:
+immediate_map_probe {base I32  -> [String = I64]:
     result [String = I64] = identity({"max" = base + 1})
     return result
-;
+}
 
-nominal_collection_probe |base I32| -> String, Error!:
+nominal_collection_probe {base I32  -> String, Error!:
     direct Packet of [I64] = Packet({base + 1})
     relayed Packet of [I64] = identity(Packet({base + 1}))
     direct_first = direct.value.get(0)!
     relayed_first = relayed.value.get(0)!
     text = [:[read_i64(direct_first)]/[read_i64(relayed_first)]]
     return text
-;
+}
 
 scalar = read_scalar_forward()
 collection = read_collection_forward() catch then "failed"

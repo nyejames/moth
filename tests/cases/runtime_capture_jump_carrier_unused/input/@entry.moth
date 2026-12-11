@@ -1,11 +1,11 @@
 Bucket = |scores [String = I32]|
 
-change |scores ~[String = I32]| -> I32:
+change {scores ~[String = I32]  -> I32:
     ~scores.clear()
     return 0
-;
+}
 
-probe |flag Bool| -> I32, Error!:
+probe {flag Bool  -> I32, Error!:
     bucket ~= Bucket({"k" = 1})
     score = bucket.scores.get("k")!
     first, second = if flag:
@@ -14,7 +14,7 @@ probe |flag Bool| -> I32, Error!:
         then 0, 0
     ;
     return first + second
-;
+}
 
 value = probe(true) catch then 5
 ~[:[value]]

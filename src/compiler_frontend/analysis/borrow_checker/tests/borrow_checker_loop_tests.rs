@@ -85,9 +85,9 @@ loop items by 2 |item|:
 #[test]
 fn collection_loop_mutable_helper_call_on_iterable_reports_shared_mutable_conflict() {
     let source = r#"
-mutate |values ~[I32]|:
+mutate {values ~[I32] :
 ~values.push(4)
-;
+}
 items ~[I32] = {1, 2, 3}
 loop items |item|:
 mutate(~items)
@@ -221,17 +221,17 @@ loop items |item|:
 #[test]
 fn collection_loop_item_call_borrows_source_while_iterable_carrier_is_live() {
     let source = r#"
-render_card |card String| -> String:
+render_card {card String  -> String:
 return [: [card]]
-;
+}
 
-render_listing |cards [String]| -> String:
+render_listing {cards [String]  -> String:
 output ~= [: <section>]
 loop cards |card|:
     ~output = [: [output][render_card(card)]]
 ;
 return [: [output]</section>]
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -296,17 +296,17 @@ Listing = |
 cards [String],
 |
 
-render_card |card String| -> String:
+render_card {card String  -> String:
 return [: [card]]
-;
+}
 
-render_listing |listing Listing| -> String:
+render_listing {listing Listing  -> String:
 output ~= [: <section>]
 loop listing.cards |card|:
     ~output = [: [output][render_card(card)]]
 ;
 return [: [output]</section>]
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -383,7 +383,7 @@ fn loop_body_rebinding_its_alias_allows_source_mutation() {
     // mutation is dead on every path, including the one that arrives over the back-edge.
     borrow_check_source(
         r#"
-accumulate |keys [String]| -> [String = I32], Error!:
+accumulate {keys [String]  -> [String = I32], Error!:
 totals ~[String = I32] = {}
 loop keys |key|:
     current = totals.get(key) catch then 0
@@ -391,14 +391,14 @@ loop keys |key|:
     ~totals.set(key, next)!
 ;
 return totals
-;
+}
 "#,
     );
 }
 
 #[test]
 fn loop_definition_replaces_a_carried_alias_with_fresh_slot() {
-    let source = r#"probe || -> I32:
+    let source = r#"probe {  -> I32:
 left ~[I32] = {1}
 writer ~= left
 again ~= true
@@ -408,7 +408,7 @@ sentinel ~= 0
 ~again = false
 ;
 return 0
-;"#;
+}"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let (mut hir, type_environment) = lower_ast(ast, &mut string_table, &mut path_fork, &registry)

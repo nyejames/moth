@@ -103,7 +103,7 @@ fn expected_source_span(source: &str, text: &str) -> SourceSpan {
 
 #[test]
 fn signature_member_ast_diagnostic_retains_exact_member_anchor() {
-    let source = "bad |items [F64 = I32]|:\n;\n";
+    let source = "bad {items [F64 = I32] :\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -118,9 +118,9 @@ fn signature_member_ast_diagnostic_retains_exact_member_anchor() {
 
 #[test]
 fn template_nonconstant_reference_in_struct_default_keeps_invalid_default_classification() {
-    let source = "runtime || -> String:\n\
+    let source = "runtime {  -> String:\n\
     return \"dynamic\"\n\
-;\n\
+}\n\
 Widget = |\n\
     content String = [: [runtime()]],\n\
 |\n";
@@ -671,7 +671,7 @@ fn unknown_type_name_suggests_close_visible_candidates() {
         ),
         (
             "close generic parameter",
-            "identity type A |value A| -> Aa:\n    return value\n;\n",
+            "identity type A {value A  -> Aa:\n    return value\n}\n",
             Some("Did you mean 'A'"),
         ),
         ("unrelated name", "x Xyzzy = 1\n", None),
@@ -1306,9 +1306,9 @@ fn function_return_bare_capacity_constant_folds_to_type_id() {
     let source = r#"
 capacity #I32 = 3
 
-make || -> [capacity I32]:
+make {  -> [capacity I32]:
     assert(false, "signature only")
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
 
@@ -1340,9 +1340,9 @@ make || -> [capacity I32]:
 #[test]
 fn never_return_contract_resolves_without_a_return_type_id() {
     let source = r#"
-fatal || -> !:
+fatal {  -> !:
     assert(false, "unreachable")
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
 
@@ -1451,9 +1451,9 @@ Payload ::
     WithMap | values NestedScores |
 ;
 
-use_maps |scores StringScores, direct [Bool = [String = I32]]| -> [Char = StringScores]:
+use_maps {scores StringScores, direct [Bool = [String = I32]]  -> [Char = StringScores]:
     assert(false, "signature only")
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let builtins = *ast.type_environment.builtins();
@@ -1533,27 +1533,27 @@ use_maps |scores StringScores, direct [Bool = [String = I32]]| -> [Char = String
 #[test]
 fn map_type_syntax_rejects_invalid_source_key_types() {
     assert_source_invalid_map_type(
-        "bad |items [F64 = I32]|:\n;\n",
+        "bad {items [F64 = I32] :\n}\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for F64 keys",
     );
     assert_source_invalid_map_type(
-        "User = |\n    id I32,\n|\n\nbad |items [User = I32]|:\n;\n",
+        "User = |\n    id I32,\n|\n\nbad {items [User = I32] :\n}\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for struct keys",
     );
     assert_source_invalid_map_type(
-        "bad |items [[String] = I32]|:\n;\n",
+        "bad {items [[String] = I32] :\n}\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for collection keys",
     );
     assert_source_invalid_map_type(
-        "bad |items [[String = I32] = I32]|:\n;\n",
+        "bad {items [[String = I32] = I32] :\n}\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for map keys",
     );
     assert_source_invalid_map_type(
-        "bad |items [String = [String = [String = I32]]]|:\n;\n",
+        "bad {items [String = [String = [String = I32]]] :\n}\n",
         "invalid_map_type.excessive_inline_nesting",
         "ExcessiveInlineNesting for depth-three inline maps",
     );
@@ -2038,7 +2038,7 @@ fn const_heavy_declaration_graph_compiles_on_the_test_stack() {
     let mut source = String::new();
     for index in 0..count {
         source.push_str(&format!(
-            "calc{index} #|value I32| -> I32:\n    return value + 1\n;\n"
+            "calc{index} #{{value I32  -> I32:\n    return value + 1\n}}\n"
         ));
         source.push_str(&format!("folded{index} #I32 = calc{index}({index})\n"));
     }

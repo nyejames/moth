@@ -690,11 +690,11 @@ MatrixSpec = |
     offset I32,
 |
 
-compute_score |this BenchmarkBlock, index I32| -> I32:
+compute_score {this BenchmarkBlock, index I32  -> I32:
     return (this.seed * (index + 3)) + (index * index) + 17
-;
+}
 
-render |this BenchmarkBlock, index I32| -> String:
+render {this BenchmarkBlock, index I32  -> String:
     tone ~= "even"
     residue = this.compute_score(index) % 3
     if residue is 1:
@@ -718,18 +718,18 @@ render |this BenchmarkBlock, index I32| -> String:
             <div>emphasis [emphasis]</div>
         </article>
     ]
-;
+}
 
-bump |this ~RuntimeMetric, amount I32|:
+bump {this ~RuntimeMetric, amount I32 :
     ~this.base = this.base + amount
     ~this.stride = this.stride + 1
-;
+}
 
-value_at |this RuntimeMetric, index I32| -> I32:
+value_at {this RuntimeMetric, index I32  -> I32:
     return this.base + ((index + 1) * this.stride) + (index * index)
-;
+}
 
-render_row |this RuntimeMetric, index I32| -> String:
+render_row {this RuntimeMetric, index I32  -> String:
     row_class ~= "even"
     if index % 2 is not 0:
         ~row_class = "odd"
@@ -749,9 +749,9 @@ render_row |this RuntimeMetric, index I32| -> String:
             <span>index [index]</span>
         </div>
     ]
-;
+}
 
-render_matrix |this MatrixSpec| -> String:
+render_matrix {this MatrixSpec  -> String:
     matrix ~= [:
         <div class="matrix">
     ]
@@ -792,15 +792,15 @@ render_matrix |this MatrixSpec| -> String:
     ]
 
     return matrix
-;
+}
 
-pair_values |seed I32| -> I32, I32:
+pair_values {seed I32  -> I32, I32:
     left = (seed * 3) + 7
     right = (seed * seed) + 11
     return left, right
-;
+}
 
-build_runtime_grid || -> String:
+build_runtime_grid {  -> String:
     items = {
         BenchmarkBlock("Runtime alpha", "Exercises collections, loops, receiver methods, and template construction.", 17, "core"),
         BenchmarkBlock("Runtime beta", "Builds up runtime strings by repeatedly wrapping previous content.", 23, "core"),
@@ -833,9 +833,9 @@ build_runtime_grid || -> String:
     ]
 
     return grid
-;
+}
 
-build_runtime_rows || -> String:
+build_runtime_rows {  -> String:
     latency ~= RuntimeMetric("latency", 13, 5)
     throughput ~= RuntimeMetric("throughput", 21, 7)
     cache_hit ~= RuntimeMetric("cache-hit", 34, 4)
@@ -874,14 +874,14 @@ build_runtime_rows || -> String:
     ]
 
     return rows
-;
+}
 
-build_runtime_matrix || -> String:
+build_runtime_matrix {  -> String:
     spec = MatrixSpec(16, 12, 13)
     return spec.render_matrix()
-;
+}
 
-build_runtime_summary || -> String:
+build_runtime_summary {  -> String:
     summary ~= [:
         <div class="summary-grid">
     ]
@@ -906,9 +906,9 @@ build_runtime_summary || -> String:
     ]
 
     return summary
-;
+}
 
-build_mutation_probe || -> String:
+build_mutation_probe {  -> String:
     numbers ~= {3, 5, 8, 13, 21}
     ~numbers.push(34)
     ~numbers.push(55)
@@ -967,9 +967,9 @@ build_mutation_probe || -> String:
     ]
 
     return probe
-;
+}
 
-build_descending_series || -> String:
+build_descending_series {  -> String:
     series ~= [:
         <div class="runtime-table">
     ]
@@ -1000,9 +1000,9 @@ build_descending_series || -> String:
     ]
 
     return series
-;
+}
 
-build_pair_panels || -> String:
+build_pair_panels {  -> String:
     pairs ~= [:
         <div class="pair-grid">
     ]
@@ -1027,7 +1027,7 @@ build_pair_panels || -> String:
     ]
 
     return pairs
-;
+}
 
 runtime_grid = build_runtime_grid()
 runtime_rows = build_runtime_rows()

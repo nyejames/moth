@@ -8,7 +8,7 @@ palette #= Palette()
 other #= palette
 nested #= (primary = palette)
 
-copies || -> String:
+copies {  -> String:
     named = "ordinary"
     runtime = Palette()
     direct = copy other.red
@@ -18,16 +18,16 @@ copies || -> String:
     box = Box("generic")
     generic_copy = copy box.value
     return [:direct=[direct] nested=[deeper] named=[named_copy] runtime=[runtime_copy] generic=[generic_copy]]
-;
+}
 
 collection_record #= (items = {1, 2})
 
-copied_lengths || -> I32:
+copied_lengths {  -> I32:
     first ~= copy collection_record.items
     second ~= copy collection_record.items
     ~first.push(3)
     return first.length() * 10 + second.length()
-;
+}
 
 io.line([: const_record_constant_copy_success copy=other.red value=[other.red]])
 io.line(copies())

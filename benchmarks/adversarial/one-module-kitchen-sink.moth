@@ -38,28 +38,28 @@ DESCRIBED must:
 ;
 
 -- Receiver methods (one trait method name per file, so Point owns describe)
-describe |this Point| -> String:
+describe {this Point  -> String:
     return [: ([this.x], [this.y])]
-;
+}
 
-measure |this Point| -> F64:
+measure {this Point  -> F64:
     return (this.x * this.x) + (this.y * this.y)
-;
+}
 
 Point must DESCRIBED
 
 -- Generic helpers
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
-make_pair type A, B |left A, right B| -> Pair of A, B:
+make_pair type A, B {left A, right B  -> Pair of A, B:
     return Pair(left, right)
-;
+}
 
-render type Item is DESCRIBED |item Item| -> String:
+render type Item is DESCRIBED {item Item  -> String:
     return item.describe()
-;
+}
 
 Pair type A, B = |
     first A,
@@ -85,7 +85,7 @@ slot_shell #= [:
 
 title_insert #= [$in title: Kitchen Sink]
 
-status_badge |status Status| -> String:
+status_badge {status Status  -> String:
     if status is:
         Pending => return [: <span>pending</span>]
         Running => return [: <span>running</span>]
@@ -93,10 +93,10 @@ status_badge |status Status| -> String:
         Failed(code) => return [: <span>error [code]</span>]
     ;
     return "unknown"
-;
+}
 
 -- Collection and map helpers
-build_points || -> [Point]:
+build_points {  -> [Point]:
     points ~[Point] = {}
     loop 0 to 8 |i|:
         x = i / 1
@@ -104,9 +104,9 @@ build_points || -> [Point]:
         ~points.push(Point(x, y))
     ;
     return points
-;
+}
 
-score_total |scores ~[String = I32]| -> I32:
+score_total {scores ~[String = I32]  -> I32:
     map_size = scores.length
     removed = ~scores.remove("key-0") catch:
         then 0
@@ -115,19 +115,19 @@ score_total |scores ~[String = I32]| -> I32:
         then 0
     ;
     return map_size * 10 + value + removed
-;
+}
 
 -- Borrow-aware helpers
-increment |this ~Counter|:
+increment {this ~Counter :
     ~this.value = this.value + 1
-;
+}
 
 Counter = |
     value I32,
 |
 
 -- Main runtime entry
-run_kitchen_sink ||:
+run_kitchen_sink { :
     io.line("kitchen sink start")
 
     -- Structs and generics
@@ -184,6 +184,6 @@ run_kitchen_sink ||:
     io.line([: [output] ])
 
     io.line("kitchen sink complete")
-;
+}
 
 run_kitchen_sink()

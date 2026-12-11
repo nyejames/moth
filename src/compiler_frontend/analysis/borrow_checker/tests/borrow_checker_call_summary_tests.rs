@@ -129,12 +129,12 @@ fn assert_retained_call_permission(
 fn replacement_does_not_require_old_referent_permission() {
     check_place_access_source(
         r#"Box = |items [I32]|
-replace |right ~Box|:
+replace {right ~Box :
     ~right.items = {5}
-;
-forward |right ~Box|:
+}
+forward {right ~Box :
     replace(~right)
-;
+}
 items = {0}
 box ~= Box(items)
 forward(~box)
@@ -147,9 +147,9 @@ io.line([:[items.length()]])
 #[test]
 fn mutating_a_retained_referent_requires_actual_authority() {
     let source = r#"Box = |items [I32]|
-push |right ~Box|:
+push {right ~Box :
     ~right.items.push(5)
-;
+}
 items = {0}
 box ~= Box(items)
 push(~box)
@@ -164,9 +164,9 @@ io.line([:[items.length()]])
 #[test]
 fn retained_call_permission_does_not_name_a_fresh_actual_temporary() {
     let source = r#"Box = |items [I32]|
-push |right ~Box|:
+push {right ~Box :
     ~right.items.push(5)
-;
+}
 original = {0}
 box ~= Box(original)
 push(Box(original))
@@ -186,10 +186,10 @@ io.line([:[original.length()]])
 fn replace_then_mutate_does_not_require_entry_payload() {
     check_place_access_source(
         r#"Box = |items [I32]|
-replace_then_push |right ~Box|:
+replace_then_push {right ~Box :
     ~right.items = {9}
     ~right.items.push(1)
-;
+}
 items = {0}
 box ~= Box(items)
 replace_then_push(~box)
@@ -202,18 +202,18 @@ io.line([:[items.length()]])
 #[test]
 fn may_preserve_requires_entry_payload() {
     let source = r#"Box = |items [I32]|
-maybe_replace_then_push |replace Bool, right ~Box|:
+maybe_replace_then_push {replace Bool, right ~Box :
     if replace:
         ~right.items = {9}
     ;
     ~right.items.push(1)
-;
-probe |replace Bool|:
+}
+probe {replace Bool :
     items = {0}
     box ~= Box(items)
     maybe_replace_then_push(replace, ~box)
     io.line([:[items.length()]])
-;
+}
 "#;
     let error = check_place_access_source(source).expect_err("one path keeps the read-only child");
     assert_retained_call_permission(error, source, "~box");
@@ -222,10 +222,10 @@ probe |replace Bool|:
 #[test]
 fn joined_actual_requires_authority_for_every_retained_referent() {
     let source = r#"Box = |items [I32]|
-push |right ~Box|:
+push {right ~Box :
     ~right.items.push(5)
-;
-probe |replace Bool|:
+}
+probe {replace Bool :
     items = {0}
     box ~= Box(items)
     if replace:
@@ -233,7 +233,7 @@ probe |replace Bool|:
     ;
     push(~box)
     io.line([:[items.length()]])
-;
+}
 "#;
     let error = check_place_access_source(source).expect_err("one actual arm is read-only");
     assert_retained_call_permission(error, source, "~box");
@@ -243,11 +243,11 @@ probe |replace Bool|:
 fn permission_check_ignores_retained_paths_excluded_by_the_identity_guard() {
     let source = r#"Inner = |items [I32]|
 Pair = |left Inner, right Inner|
-update |pair ~Pair|:
+update {pair ~Pair :
     ~pair.left.items = {2}
     ~pair.right.items.push(3)
-;
-probe |separate Bool|:
+}
+probe {separate Bool :
     original = {0}
     holder ~= Inner(original)
     pair ~= Pair(holder, holder)
@@ -256,7 +256,7 @@ probe |separate Bool|:
     ;
     update(~pair)
     io.line([:[original.length()]])
-;
+}
 probe(false)
 probe(true)
 "#;
@@ -283,13 +283,13 @@ fn equal_entry_holders_keep_the_authority_of_each_written_route() {
         let source = format!(
             r#"Inner = |items [I32]|
 Pair = |writable Inner, readonly Inner|
-replace |choice ~Inner|:
+replace {{choice ~Inner :
     ~choice.items = {{3}}
-;
-mutate |pair ~Pair|:
+}}
+mutate {{pair ~Pair :
     ~pair.writable.items = {{2}}
     {write}
-;
+}}
 inner ~= Inner({{1}})
 shared = inner
 pair ~= Pair(inner, shared)
@@ -314,19 +314,19 @@ mutate(~pair)
 #[test]
 fn terminal_write_requires_authority_on_forwarding() {
     let source = r#"Box = |items [I32]|
-push_forever |right ~Box| -> !:
+push_forever {right ~Box  -> !:
     ~right.items.push(5)
     loop true:
         io.line("busy")
     ;
-;
-forward_forever |right ~Box| -> !:
+}
+forward_forever {right ~Box  -> !:
     push_forever(~right)
-;
-probe |items [I32]| -> !:
+}
+probe {items [I32]  -> !:
     box ~= Box(items)
     forward_forever(~box)
-;
+}
 "#;
     let error = check_place_access_source(source).expect_err("the write precedes nonreturn");
     assert_retained_call_permission(error, source, "~box");
@@ -337,12 +337,12 @@ probe |items [I32]| -> !:
 #[test]
 fn imported_call_keeps_retained_path_authority() {
     let source = r#"Box = |items [I32]|
-push |right ~Box|:
+push {right ~Box :
     ~right.items.push(5)
-;
-forward |right ~Box|:
+}
+forward {right ~Box :
     push(~right)
-;
+}
 items = {0}
 box ~= Box(items)
 forward(~box)
@@ -819,12 +819,12 @@ fn public_call_summary_keeps_mutable_but_unwritten_call_path_read_only() {
 
 #[test]
 fn public_call_summary_tracks_mixed_argument_access_by_position() {
-    let source = r#"mutator |shared I32, mutable ~I32|:
-;
+    let source = r#"mutator {shared I32, mutable ~I32 :
+}
 
-wrapper |shared I32, mutable ~I32|:
+wrapper {shared I32, mutable ~I32 :
 mutator(shared, ~mutable)
-;"#;
+}"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
         .try_intern_portable_path("@entry.moth", &mut string_table)
@@ -873,10 +873,10 @@ fn parameter_alias_definition_does_not_publish_a_parameter_write() {
     // Issuing a mutation-capable alias records an exclusive access on the source parameter.
     // A definition cannot write the parameter, so the summary must stay read-only even when the
     // parameter is mutable and the alias is the only thing that touches it.
-    let source = r#"reader |divisor ~I32| -> I32:
+    let source = r#"reader {divisor ~I32  -> I32:
     n ~I32 = divisor
     return n
-;"#;
+}"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
         .try_intern_portable_path("@entry.moth", &mut string_table)
@@ -923,22 +923,22 @@ fn parameter_alias_definition_does_not_publish_a_parameter_write() {
 #[test]
 fn mutable_alias_acquisition_rejects_read_only_source_places() {
     for source in [
-        r#"reader |divisor I32| -> I32:
+        r#"reader {divisor I32  -> I32:
     n ~I32 = divisor
     return n
-;"#,
-        r#"reader |divisor ~I32| -> I32:
+}"#,
+        r#"reader {divisor ~I32  -> I32:
     shared = divisor
     n ~= shared
     return n
-;"#,
-        r#"reader || -> I32:
+}"#,
+        r#"reader {  -> I32:
     total ~= 0
     loop 1 to 3 |value, ordinal|:
         ~total = ordinal
     ;
     return total
-;"#,
+}"#,
     ] {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
         let external_package_registry = default_external_package_registry(&mut string_table);
@@ -956,11 +956,11 @@ fn mutable_alias_acquisition_rejects_read_only_source_places() {
 
 #[test]
 fn mutable_scalar_reborrow_distinguishes_overlap_from_immutable_provenance() {
-    let source = r#"identity |value I32| -> I32:
+    let source = r#"identity {value I32  -> I32:
     return value
-;
+}
 
-read_join |condition Bool| -> I32:
+read_join {condition Bool  -> I32:
     original = 5
     slot ~= 0
     candidate ~= 0
@@ -970,18 +970,18 @@ read_join |condition Bool| -> I32:
     ;
     writer ~= candidate
     return writer
-;"#;
+}"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(ast, &mut string_table, &mut path_fork, &registry);
     run_borrow_checker(&hir, &registry, &path_fork, &string_table)
         .expect("both reaching source cells are mutable");
 
-    let source = r#"identity |value I32| -> I32:
+    let source = r#"identity {value I32  -> I32:
     return value
-;
+}
 
-read_view || -> I32:
+read_view {  -> I32:
     original = 5
     slot ~= 0
     ~slot = identity(original)
@@ -989,7 +989,7 @@ read_view || -> I32:
     writer ~= slot
     snapshot = copy writer
     return snapshot + view
-;"#;
+}"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(ast, &mut string_table, &mut path_fork, &registry);
@@ -1057,8 +1057,8 @@ fn local_call_mutation_summary_in_order(
     callee_body: &str,
     callee_declared_first: bool,
 ) -> (PublicCallMutationEffect, PublicCallMutationEffect) {
-    let callee = format!("mutator |input ~I32|:\n{callee_body}\n;\n");
-    let wrapper = "wrapper |value ~I32|:\n    mutator(~value)\n;\n";
+    let callee = format!("mutator {{input ~I32 :\n{callee_body}\n}}\n");
+    let wrapper = "wrapper {value ~I32 :\n    mutator(~value)\n}\n";
     let source = if callee_declared_first {
         format!("{callee}\n{wrapper}")
     } else {
@@ -1114,7 +1114,7 @@ fn slot_rebind_of_mutable_parameter_publishes_no_write() {
 fn projected_alias_write_at_join_publishes_parameter_mutation() {
     let source = r#"Pair = | first I32, second I32 |
 
-shape |flag Bool, pair ~Pair|:
+shape {flag Bool, pair ~Pair :
     cell ~= 0
     writer ~= 0
     if flag:
@@ -1123,9 +1123,9 @@ shape |flag Bool, pair ~Pair|:
         ~writer = pair.first
     ;
     ~writer = 6
-;
+}
 
-control |flag Bool, pair ~Pair| -> I32:
+control {flag Bool, pair ~Pair  -> I32:
     cell ~= 0
     writer ~= 0
     if flag:
@@ -1135,7 +1135,7 @@ control |flag Bool, pair ~Pair| -> I32:
     ;
     ~writer = 6
     return pair.first
-;"#;
+}"#;
     let mutations = named_function_parameter_mutations(source, &["shape", "control"]);
     let (shape, control) = (mutations[0].as_slice(), mutations[1].as_slice());
 
@@ -1166,24 +1166,24 @@ control |flag Bool, pair ~Pair| -> I32:
 fn projected_write_through_call_returned_holder_publishes_parameter_mutation() {
     let source = r#"Pair = | first [I32], second [I32] |
 
-identity |value Pair| -> Pair:
+identity {value Pair  -> Pair:
     return value
-;
+}
 
-mutator |input ~Pair|:
+mutator {input ~Pair :
     holder ~= identity(input)
     writer ~= holder.first
     ~writer = {2, 3}
-;
+}
 
-rebind |input ~Pair|:
+rebind {input ~Pair :
     holder ~= identity(input)
     ~holder = Pair({2}, {3})
-;
+}
 
-wrapper |value ~Pair|:
+wrapper {value ~Pair :
     mutator(~value)
-;"#;
+}"#;
     let mutations = named_function_parameter_mutations(source, &["mutator", "rebind", "wrapper"]);
 
     assert_eq!(mutations[0], [PublicCallMutationEffect::Writes]);
@@ -1193,10 +1193,10 @@ wrapper |value ~Pair|:
 
 #[test]
 fn public_call_summary_map_set_only_writes_receiver_parameter() {
-    let source = r#"mutate |scores ~[String = String], key String, value String|:
+    let source = r#"mutate {scores ~[String = String], key String, value String :
 ~scores.set(key, value) catch:
 ;
-;"#;
+}"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
         .try_intern_portable_path("@entry.moth", &mut string_table)
@@ -1340,10 +1340,10 @@ fn immutable_shared_parameter_optional_transfer_remains_legal() {
 
 #[test]
 fn path_dependent_optional_call_records_transfer_or_borrow_without_invalidating_source() {
-    let source = r#"inspect |value String|:
-;
+    let source = r#"inspect {value String :
+}
 
-optional_transfer |flag Bool, op_name String|:
+optional_transfer {flag Bool, op_name String :
 if flag:
     inspect(op_name)
 else
@@ -1351,7 +1351,7 @@ else
     retained = op_name
 ;
 sentinel = 0
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -1430,13 +1430,13 @@ sentinel = 0
 #[test]
 fn unused_alias_before_final_shared_call_falls_back_to_borrow() {
     let source = r#"
-inspect |value String|:
-;
+inspect {value String :
+}
 
-check |source String|:
+check {source String :
 alias = source
 inspect(source)
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -1628,9 +1628,9 @@ fn slot_backed_alias_result_rebinding_to_another_alias_detaches_old_root() {
 x I32,
 |
 
-identity |value Point| -> Point:
+identity {value Point  -> Point:
 return value
-;
+}
 
 original ~= Point(1)
 returned ~= identity(original)
@@ -2164,9 +2164,9 @@ fn multi_return_fallible_external_preserves_ordered_contract() {
 #[test]
 fn checked_numeric_return_local_retains_fresh_alias_summary() {
     let source = r#"
-increment |input I32| -> I32, Error!:
+increment {input I32  -> I32, Error!:
 return input + 1
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
@@ -2211,9 +2211,9 @@ return input + 1
 #[test]
 fn map_remove_return_local_retains_fresh_alias_summary() {
     let source = r#"
-remove_value |scores ~[String = String]| -> String, Error!:
+remove_value {scores ~[String = String]  -> String, Error!:
 return ~scores.remove("key")!
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
@@ -2326,15 +2326,15 @@ if populate:
     ] {
         let fixture = PreparedHirFixture::new(&format!(
             r#"Pair = |flags [Bool]|
-edit |item ~Pair|:
+edit {{item ~Pair :
     ~item.flags = {{true}}
-;
-probe |populate Bool| -> Pair, Error!:
+}}
+probe {{populate Bool  -> Pair, Error!:
     {setup}
     item ~= {remove}
     edit(~item)
     return item
-;
+}}
 "#
         ));
         let function_id = |name| {
@@ -2423,17 +2423,17 @@ Point = |
 x I32,
 |
 
-pair |left Point, right Point| -> Point, Point:
+pair {left Point, right Point  -> Point, Point:
 return left, right
-;
+}
 
-duplicate |value Point| -> Point, Point:
+duplicate {value Point  -> Point, Point:
 return value, value
-;
+}
 
-copy_one |value Point| -> Point, Point:
+copy_one {value Point  -> Point, Point:
 return value, copy value
-;
+}
 "#;
     let fixture = PreparedHirFixture::new(source);
     let hir = &fixture.hir;
@@ -2493,9 +2493,9 @@ return value, copy value
 #[test]
 fn nonreturning_recursive_cycle_does_not_create_a_fresh_result() {
     let source = r#"
-recursive |value I32| -> I32:
+recursive {value I32  -> I32:
 return recursive(value)
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -2773,13 +2773,13 @@ fn mutable_user_argument_is_accepted_without_false_shared_conflict() {
 #[test]
 fn mutable_call_uses_rvalue_backed_binding_as_its_access_actor() {
     let source = r#"
-make_values || -> [I32]:
+make_values {  -> [I32]:
 return {1}
-;
+}
 
-mutate |values ~[I32]|:
+mutate {values ~[I32] :
 ~values.push(2)
-;
+}
 
 items ~= make_values()
 mutate(~items)
@@ -2800,13 +2800,13 @@ mutate(~items)
 #[test]
 fn checked_decimal_result_can_initialize_a_fresh_mutable_argument() {
     let source = r#"
-produce |divisor Dec2| -> Dec2:
+produce {divisor Dec2  -> Dec2:
 return 1.00 / divisor
-;
+}
 
-replace |value ~Dec2|:
+replace {value ~Dec2 :
 ~value = 4.00
-;
+}
 
 replace(produce(2.00))
 "#;
@@ -2861,22 +2861,22 @@ fn call_reservations_distinguish_projected_cells_and_fresh_values() {
     ] {
         let source = format!(
             "Pair = |left I32, right I32|\n\
-             update |first ~I32, second ~I32|:\n\
+             update {{first ~I32, second ~I32 :\n\
              ~first = 3\n\
              ~second = 4\n\
-             ;\n\
-             update_holder |field ~I32, holder ~Pair|:\n\
+             }}\n\
+             update_holder {{field ~I32, holder ~Pair :\n\
              ~field = 3\n\
              ~holder = Pair(4, 5)\n\
-             ;\n\
-             update_and_read |target ~I32, observed I32|:\n\
+             }}\n\
+             update_and_read {{target ~I32, observed I32 :\n\
              ~target = copy observed\n\
-             ;\n\
-             probe || -> I32:\n\
+             }}\n\
+             probe {{  -> I32:\n\
              pair ~= Pair(1, 2)\n\
              {call}\n\
              return pair.left\n\
-             ;"
+             }}"
         );
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
         let registry = default_external_package_registry(&mut string_table);
@@ -2929,13 +2929,13 @@ fn builtin_receiver_edit_checks_a_live_lookup_on_a_sibling_receiver() {
     for (right, shared) in [("{2}", false), ("items", true)] {
         let source = format!(
             "Pair = |left [I32], right [I32]|\n\
-             probe || -> I32, Error!:\n\
+             probe {{  -> I32, Error!:\n\
              items ~= {{1}}\n\
              pair ~= Pair(items, {right})\n\
              observed = pair.left.get(0)!\n\
              {edit}\n\
              return observed\n\
-             ;"
+             }}"
         );
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
         let registry = default_external_package_registry(&mut string_table);
@@ -4471,13 +4471,13 @@ fn short_circuit_rhs_mutable_call_with_later_merge_use_borrows_instead_of_moving
 
 #[test]
 fn catch_private_call_return_alias_unions_success_and_parameter_derived_handler() {
-    let source = "load |value String, trigger I32| -> String:\n\
+    let source = "load {value String, trigger I32  -> String:\n\
                   numeric_result = trigger + 2147483647\n\
-                  return value\n;\n\
-                  recover |fallback String, success String, trigger I32| -> String:\n\
+                  return value\n}\n\
+                  recover {fallback String, success String, trigger I32  -> String:\n\
                   return load(success, trigger) catch:\n\
                       return fallback\n\
-                  ;\n;\n";
+                  ;\n}\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
         .try_intern_portable_path("@entry.moth", &mut string_table)
@@ -4541,24 +4541,24 @@ fn catch_private_call_return_alias_unions_success_and_parameter_derived_handler(
 #[test]
 fn catch_join_preserves_fresh_scalar_results_and_reference_parameter_union() {
     let source = r#"
-fresh_numeric |value ~I32| -> I32:
+fresh_numeric {value ~I32  -> I32:
     return value + 1 catch then 0
-;
+}
 
-fresh_cast |value ~I32| -> U8:
+fresh_cast {value ~I32  -> U8:
     return cast value catch then 0
-;
+}
 
-maybe_reference |value String, trigger I32| -> String, Error!:
+maybe_reference {value String, trigger I32  -> String, Error!:
     if trigger is 0:
         return! Error("missing")
     ;
     return value
-;
+}
 
-retained_reference |value ~String, fallback String, trigger I32| -> String:
+retained_reference {value ~String, fallback String, trigger I32  -> String:
     return maybe_reference(value, trigger) catch then fallback
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
@@ -4613,9 +4613,9 @@ fn call_clear_effect_live() {
     let source = r#"
 Scores as [String = I32]
 
-edit |scores ~Scores|:
+edit {scores ~Scores :
     ~scores.clear()
-;
+}
 
 scores ~Scores = {"k" = 7}
 score = scores.get("k")!
@@ -4628,9 +4628,9 @@ edit(~scores)
 #[test]
 fn call_mutable_actual_observes() {
     let source = r#"
-show |value ~I32|:
+show {value ~I32 :
     io.line([:[value]])
-;
+}
 
 scores ~[String = I32] = {"k" = 7}
 score ~= scores.get("k")!
@@ -4689,9 +4689,9 @@ fn identity_call_transports_both_scalar_and_heap_lookup_values() {
         let fixture = |before, after| {
             format!(
                 r#"
-identity |value {ty}| -> {ty}:
+identity {{value {ty}  -> {ty}:
     return value
-;
+}}
 scores ~[String = {ty}] = {{"k" = {payload}}}
 score = scores.get("k")!
 forwarded = identity(score)
@@ -4740,9 +4740,9 @@ fn summary_scalar_descriptors_limit_dependencies_to_selected_source() {
             true,
         ),
         (
-            r#"fresh |value I32| -> I32:
+            r#"fresh {value I32  -> I32:
     return 3
-;
+}
 scores ~[String = I32] = {"k" = 7}
 score = scores.get("k") catch then 0
 forwarded = fresh(score)
@@ -4755,9 +4755,9 @@ forwarded = fresh(score)
             false,
         ),
         (
-            r#"count_of |value I32| -> I32:
+            r#"count_of {value I32  -> I32:
     return 0
-;
+}
 scores ~[String = I32] = {"k" = 7}
 score = scores.get("k") catch then 0
 n = count_of(score)
@@ -4771,9 +4771,9 @@ n = count_of(score)
         ),
         (
             r#"Saved = |item I32, count I32|
-pack |item I32| -> Saved:
+pack {item I32  -> Saved:
     return Saved(item, 3)
-;
+}
 scores ~[String = I32] = {"k" = 7}
 score = scores.get("k")!
 saved = pack(score)
@@ -4787,9 +4787,9 @@ saved = pack(score)
         ),
         (
             r#"Saved = |item I32, count I32|
-pack |item I32, count I32| -> Saved:
+pack {item I32, count I32  -> Saved:
     return Saved(item, count)
-;
+}
 scores ~[String = I32] = {"k" = 7}
 score = scores.get("k") catch then 0
 saved = pack(score, 3)
@@ -4907,7 +4907,7 @@ saved = pack(score, 3)
             .unwrap();
         let selected_error = format!(
             r#"{declarations}
-probe || -> I32:
+probe {{  -> I32:
     scores ~{initial}
     score = scores.get("k") catch:
         fallback = 0
@@ -4915,7 +4915,7 @@ probe || -> I32:
         return {observation}
     ;
     return score
-;
+}}
 "#
         );
         check_place_access_source(&selected_error)
@@ -4926,10 +4926,10 @@ probe || -> I32:
         format!(
             r#"
 Saved = |item I32|
-store |dst ~Saved, item I32|:
+store {{dst ~Saved, item I32 :
     ~dst.item = item
-;
-probe |replace Bool| -> I32:
+}}
+probe {{replace Bool  -> I32:
     scores ~[String = I32] = {{"k" = 7}}
     score = scores.get("k") catch then 0
     saved ~= Saved(3)
@@ -4937,7 +4937,7 @@ probe |replace Bool| -> I32:
     {write}
     ~scores.clear()
     return saved.item
-;
+}}
 "#
         )
     };
@@ -4957,9 +4957,9 @@ fn resultless_relay_through_constructed_call_alias_preserves_descendant_source()
         // Writing below `link` mutates the holder captured from `dst`.
         ("", "~forwarded.link.item = src.inner", 1, 1),
         (
-            r#"put |dst ~Holder, src Source|:
+            r#"put {dst ~Holder, src Source :
     ~dst.item = src.inner
-;
+}
 
 "#,
             "put(~forwarded.link, src)",
@@ -4969,9 +4969,9 @@ fn resultless_relay_through_constructed_call_alias_preserves_descendant_source()
         // Replacing `link` itself mutates only the constructor-owned cell.
         ("", "~forwarded.link = Holder(src.inner)", 0, 0),
         (
-            r#"replace |dst ~Holder, src Source|:
+            r#"replace {dst ~Holder, src Source :
     ~dst = Holder(src.inner)
-;
+}
 
 "#,
             "replace(~forwarded.link, src)",
@@ -4985,21 +4985,21 @@ Holder = |item Leaf|
 Outer = |link Holder|
 Source = |tag Bool, inner Leaf|
 
-borrow_outer |input ~Outer| -> Outer:
+borrow_outer {{input ~Outer  -> Outer:
     return input
-;
+}}
 
-{callees}relay |dst ~Holder, src Source|:
+{callees}relay {{dst ~Holder, src Source :
     outer ~= Outer(dst)
     forwarded ~= borrow_outer(~outer)
     {write}
     return
-;
+}}
 
-top |dst ~Holder, src Source| -> I32:
+top {{dst ~Holder, src Source  -> I32:
     relay(~dst, src)
     return dst.item.value
-;
+}}
 "#
         ));
         let report = summarize_prepared_call_allocations(&fixture)
@@ -5045,11 +5045,11 @@ fn exported_fresh_receiver_loans_do_not_depend_on_field_order() {
             format!(
                 r#"
 Saved = |{fields}|
-pack |seed [I32]| -> Saved:
+pack {{seed [I32]  -> Saved:
     box ~= copy seed
     score = {score}
     return Saved({values})
-;
+}}
 seed ~= {{7}}
 saved ~= pack(seed)
 seen = saved.item
@@ -5070,13 +5070,13 @@ fn summary_lookup_dependencies_survive_scalar_forwarding_and_catch() {
     let fixture = |success_before, success_after| {
         format!(
             r#"
-lookup |scores [String = I32]| -> I32, Error!:
+lookup {{scores [String = I32]  -> I32, Error!:
     return scores.get("k")!
-;
-forward |scores [String = I32]| -> I32, Error!:
+}}
+forward {{scores [String = I32]  -> I32, Error!:
     return lookup(scores)!
-;
-probe |scores ~[String = I32]| -> I32:
+}}
+probe {{scores ~[String = I32]  -> I32:
     value = forward(scores) catch:
         ~scores.clear()
         return 0
@@ -5086,7 +5086,7 @@ probe |scores ~[String = I32]| -> I32:
     io.line([:[seen]])
     {success_after}
     return 1
-;
+}}
 "#
         )
     };
@@ -5100,9 +5100,9 @@ fn summary_import_only_scalar_lookup_activates_observation() {
     use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
     let source = r#"
 Scores as [String = I32]
-lookup |scores Scores| -> I32:
+lookup {scores Scores  -> I32:
     return scores.get("k") catch then 0
-;
+}
 scores ~Scores = {"k" = 7}
 score = lookup(scores)
 ~scores.clear()
@@ -5122,9 +5122,9 @@ fn call_missing_scalar_paths_do_not_taint_explicit_parameter_subtree() {
             r#"
 Saved = |item I32|
 Wrapped = |plain Saved, dependent I32|
-pack |plain Saved, value I32| -> Wrapped:
+pack {{plain Saved, value I32  -> Wrapped:
     return Wrapped(plain, value)
-;
+}}
 scores ~[String = I32] = {{"k" = 7}}
 score = scores.get("k")!
 plain = Saved(3)
@@ -5144,12 +5144,12 @@ fn summary_transport_keeps_raw_permission_but_restricts_new_shared_edge() {
     use super::borrow_checker_fact_tests::check_place_access_source;
     let declarations = r#"
 Link = |items [I32]|
-raw |items [I32]| -> [I32]:
+raw {items [I32]  -> [I32]:
     return items
-;
-wrap |items [I32]| -> Link:
+}
+wrap {items [I32]  -> Link:
     return Link(items)
-;
+}
 "#;
     let raw = format!("{declarations}\nitems ~= {{1}}\nwriter ~= raw(items)\n~writer.push(2)\n");
     check_place_access_source(&raw)
@@ -5180,10 +5180,10 @@ fn summary_clear_refill_transports_new_members_and_kills_old_members() {
             let source = format!(
                 r#"
 Scores as [String = I32]
-refill |dst ~Scores, value I32| -> Error!:
+refill {{dst ~Scores, value I32  -> Error!:
     ~dst.clear()
     ~dst.set("k", value)!
-;
+}}
 src ~Scores = {{"k" = 7}}
 score = src.get("k")!
 dst ~Scores = {{"old" = {initial}}}
@@ -5219,19 +5219,19 @@ fn summary_refill_preserves_duplicate_child_occurrences() {
         };
         let source = format!(
             r#"
-refill |dst ~[String = [I32]]| -> Error!:
+refill {{dst ~[String = [I32]]  -> Error!:
     ~dst.clear()
     child ~= {{1}}
     ~dst.set("first", child)!
     {second}
-;
-probe || -> I32, Error!:
+}}
+probe {{  -> I32, Error!:
     entries ~[String = [I32]] = {{"old" = {{0}}}}
     refill(~entries)!
     detached ~= ~entries.remove("first") catch then {{0}}
     ~detached.push(2)
     {observe}
-;
+}}
 "#
         );
         if duplicate {
@@ -5251,11 +5251,11 @@ fn a_refill_failure_erases_old_members_without_importing_success_members() {
         format!(
             r#"
 Scores as [String = I32]
-refill |dst ~Scores, item I32, ready Bool| -> I32, Error!:
+refill {{dst ~Scores, item I32, ready Bool  -> I32, Error!:
     ~dst.clear()
     {body}
-;
-probe |ready Bool| -> I32:
+}}
+probe {{ready Bool  -> I32:
     src ~Scores = {{"k" = 7}}
     score = src.get("k") catch then 0
     dst ~Scores = {{"old" = score}}
@@ -5265,7 +5265,7 @@ probe |ready Bool| -> I32:
     ;
     {success_clear}
     return dst.get("k") catch then status
-;
+}}
 "#
         )
     };
@@ -5313,19 +5313,19 @@ fn cold_and_refresh_scope_receipts_match_for_each_outcome() {
         ("    return later(n)!\n", [false, false]),
     ] {
         let source = format!(
-            r#"observe |target ~I32, amount I32| -> I32:
+            r#"observe {{target ~I32, amount I32  -> I32:
     return target + amount
-;
-later |n I32| -> I32, Error!:
-{body};
-probe |slot ~I32, n I32| -> I32:
+}}
+later {{n I32  -> I32, Error!:
+{body}}}
+probe {{slot ~I32, n I32  -> I32:
     result = observe(~slot, later(n)) catch:
         ~slot = 3
         then 0
     ;
     ~slot = 4
     return result
-;
+}}
 "#
         );
         let fixture = PreparedHirFixture::new(&source);

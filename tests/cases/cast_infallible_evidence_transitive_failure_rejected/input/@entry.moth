@@ -1,12 +1,12 @@
 Count = |value U8|
 
-double |value U8| -> U8:
+double {value U8  -> U8:
     return value + value
-;
+}
 
-to_u8 |this Count| -> U8:
+to_u8 {this Count  -> U8:
     return double(this.value)
-;
+}
 
 Count must CASTABLE_TO_U8
 

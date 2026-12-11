@@ -1,4 +1,4 @@
-render_mutable_push || -> String:
+render_mutable_push {  -> String:
     items ~[2 I32] = {}
     ~items.push(1) catch:
     ;
@@ -12,6 +12,6 @@ render_mutable_push || -> String:
     ;
     len = items.length()
     return [:fixed_collection_mutable_empty_push_success length=[len] first=[first] second=[second]]
-;
+}
 
 ~[:[render_mutable_push()]]

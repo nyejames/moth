@@ -1,4 +1,4 @@
-render || -> String:
+render {  -> String:
     colors = {"red", "green"}
     value #= [loop 0 to 2 |outer|:
         [loop colors |color|:
@@ -6,6 +6,6 @@ render || -> String:
         ]
     ]
     return value
-;
+}
 
 [:ok]

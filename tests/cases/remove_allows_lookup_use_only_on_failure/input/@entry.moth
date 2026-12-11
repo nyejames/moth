@@ -1,4 +1,4 @@
-map_probe |key String| -> I32:
+map_probe {key String  -> I32:
     receiver ~[String = I32] = {"k" = 7}
     value = receiver.get("k") catch:
         return 0
@@ -7,8 +7,8 @@ map_probe |key String| -> I32:
         return value + 1
     ;
     return removed
-;
-collection_probe |index I32| -> I32:
+}
+collection_probe {index I32  -> I32:
     receiver ~= {7, 8}
     value = receiver.get(0) catch:
         return 0
@@ -17,5 +17,5 @@ collection_probe |index I32| -> I32:
         return value + 1
     ;
     return removed
-;
+}
 ~[:[map_probe("k")]/[map_probe("missing")]/[collection_probe(0)]/[collection_probe(99)]]

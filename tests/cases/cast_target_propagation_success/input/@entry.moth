@@ -2,9 +2,9 @@ Cell = |
     label String,
 |
 
-prefix |s String| -> String:
+prefix {s String  -> String:
     return [:[s]|]
-;
+}
 
 maybe String? = cast 1
 labels [String] = { cast 'A', cast true }

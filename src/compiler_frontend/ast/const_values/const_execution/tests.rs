@@ -73,11 +73,11 @@ fn const_collection_mutation_reports_retained_read_only_reference() {
     assert_const_retained_reference_error(
         "\
 Holder = |values [I32]|\n\
-invalid #|input [I32]| -> I32:\n\
+invalid #{input [I32]  -> I32:\n\
     holder ~= Holder(input)\n\
     ~holder.values.push(2)\n\
     return holder.values.length()\n\
-;\n\
+}\n\
 result #I32 = invalid({1})\n",
         "@entry.moth/invalid/holder",
     );
@@ -89,11 +89,11 @@ fn const_collection_mutation_preserves_the_restriction_through_nested_projection
         "\
 Inner = |values [I32]|\n\
 Holder = |inner Inner|\n\
-invalid #|input Inner| -> I32:\n\
+invalid #{input Inner  -> I32:\n\
     holder ~= Holder(input)\n\
     ~holder.inner.values.push(2)\n\
     return holder.inner.values.length()\n\
-;\n\
+}\n\
 result #I32 = invalid(Inner({1}))\n",
         "@entry.moth/invalid/holder",
     );
@@ -104,12 +104,12 @@ fn const_collection_mutation_preserves_the_restriction_through_a_mutable_alias()
     assert_const_retained_reference_error(
         "\
 Holder = |values [I32]|\n\
-invalid #|input [I32]| -> I32:\n\
+invalid #{input [I32]  -> I32:\n\
     holder ~= Holder(input)\n\
     items ~= holder.values\n\
     ~items.push(2)\n\
     return items.length()\n\
-;\n\
+}\n\
 result #I32 = invalid({1})\n",
         "@entry.moth/invalid/items",
     );

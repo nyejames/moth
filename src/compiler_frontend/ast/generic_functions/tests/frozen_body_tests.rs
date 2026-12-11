@@ -1657,9 +1657,9 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
     let source = concat!(
         "suffix #String = \"retained\"\n",
         "$fast_math\n",
-        "draw type T |name T, fallback String = [:donor-default[$slot]]| -> String:\n",
+        "draw type T {name T, fallback String = [:donor-default[$slot]]  -> String:\n",
         "    return suffix\n",
-        ";\n",
+        "}\n",
     );
     let (mut build_result, donor_paths, donor_strings) =
         parse_single_file_ast_build_result(source).expect("generic source should build");
@@ -2001,9 +2001,9 @@ fn resource_default_materialisation_fixture(
     const_template_default: bool,
 ) -> ResourceDefaultMaterialisationFixture {
     let source = if const_template_default {
-        "draw type T |name T, suffix String = [:donor-prefix[$slot]]| -> String:\n    return suffix\n;\n"
+        "draw type T {name T, suffix String = [:donor-prefix[$slot]]  -> String:\n    return suffix\n}\n"
     } else {
-        "draw type T |name T, suffix String = \"fallback\"| -> String:\n    return \"ok\"\n;\n"
+        "draw type T {name T, suffix String = \"fallback\"  -> String:\n    return \"ok\"\n}\n"
     };
     let (mut build_result, path_fork, string_table) =
         parse_single_file_ast_build_result(source).expect("generic source should build");
@@ -2162,7 +2162,7 @@ struct ResourceBodyMaterialisationFixture {
 }
 
 fn resource_body_materialisation_fixture() -> ResourceBodyMaterialisationFixture {
-    let source = "draw type T |name T| -> String:\n    return \"placeholder\"\n;\n";
+    let source = "draw type T {name T  -> String:\n    return \"placeholder\"\n}\n";
     let (mut build_result, mut path_fork, string_table) =
         parse_single_file_ast_build_result(source).expect("generic source should build");
 
@@ -3753,14 +3753,14 @@ HANDLER must:
     handle |This, request Request| -> String
 ;
 
-keep type T |value T| -> T:
+keep type T {value T  -> T:
     return value
-;
+}
 
 $export
-show type T |value T| -> T:
+show type T {value T  -> T:
     return keep(value)
-;
+}
 "#,
             "provider/@mod.moth",
         )
@@ -3882,8 +3882,8 @@ show type T |value T| -> T:
 fn callable_only_nominal_signature_retains_private_blueprint() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
         "Packet = |text String|\n",
-        "make || -> Packet:\n    return Packet(text = \"retained\")\n;\n",
-        "draw type T |value T| -> String:\n    return make().text\n;\n",
+        "make {  -> Packet:\n    return Packet(text = \"retained\")\n}\n",
+        "draw type T {value T  -> String:\n    return make().text\n}\n",
     ))
     .expect("private callable nominal source should build");
     let preparation = prepare_closure_fixture(build_result, &path_fork);
@@ -4075,7 +4075,7 @@ fn detached_generic_retains_only_installed_string_constants_after_store_release(
     // The required constant's value is inlined from its sibling, not a retained path edge.
     source.push_str(concat!(
         "required #String = fixture_constant_0000\n",
-        "probe type T |value T| -> String:\n    return required\n;\n",
+        "probe type T {value T  -> String:\n    return required\n}\n",
     ));
     let (build_result, paths, mut strings) =
         parse_single_file_ast_build_result(&source).expect("string constants should build");
@@ -4159,7 +4159,7 @@ fn no_generic_preparation_retains_no_local_folded_payload() {
     let source = format!(
         "unused #String = \"{text}\"\n\
          TextAlias as String\n\
-         echo |value String = unused| -> String:\n    return value\n;\n",
+         echo {{value String = unused  -> String:\n    return value\n}}\n",
     );
     let (build_result, paths, _) =
         parse_single_file_ast_build_result(&source).expect("non-generic source should build");
@@ -4189,8 +4189,8 @@ fn no_generic_preparation_retains_no_local_folded_payload() {
 fn nested_template_retains_helper_only_constant_after_declaring_capture_release() {
     let (build_result, paths, strings) = parse_single_file_ast_build_result(concat!(
         "hidden #String = \"inner-only\"\n",
-        "inner type T |value T, suffix String = [:[hidden][$slot]]| -> String:\n    return hidden\n;\n",
-        "outer type T |value T| -> String:\n    return inner(value)\n;\n",
+        "inner type T {value T, suffix String = [:[hidden][$slot]]  -> String:\n    return hidden\n}\n",
+        "outer type T {value T  -> String:\n    return inner(value)\n}\n",
     ))
     .expect("nested generic source should build");
     assert_nested_closure_materialises(build_result, paths, strings, false);
@@ -4321,11 +4321,11 @@ fn nested_template_retains_distinct_source_dependency_visibility() {
         ("@entry.moth", "@outer outer\n"),
         (
             "outer.moth",
-            "@inner inner\nouter type T |value T| -> String:\n    return inner(value)\n;\n",
+            "@inner inner\nouter type T {value T  -> String:\n    return inner(value)\n}\n",
         ),
         (
             "inner.moth",
-            "@secret hidden\ninner type T |value T, suffix String = [:[hidden][$slot]]| -> String:\n    return hidden\n;\n",
+            "@secret hidden\ninner type T {value T, suffix String = [:[hidden][$slot]]  -> String:\n    return hidden\n}\n",
         ),
         ("secret.moth", "hidden #String = \"inner-only\"\n"),
     ]);
@@ -4355,8 +4355,8 @@ fn lower_closure_request(
 fn callable_only_choice_signature_retains_private_hir_shell() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
         "Signal ::\n    Ready,\n    Waiting,\n;\n",
-        "make || -> Signal:\n    return Signal::Ready\n;\n",
-        "draw type T |value T| -> Bool:\n    return make() is make()\n;\n",
+        "make {  -> Signal:\n    return Signal::Ready\n}\n",
+        "draw type T {value T  -> Bool:\n    return make() is make()\n}\n",
     ))
     .expect("private callable choice source should build");
     let preparation = prepare_closure_fixture(build_result, &path_fork);
@@ -4405,12 +4405,12 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             concat!(
                 "@label DISPLAY_TEXT, Label\n@box Box\n",
                 "LabelBox as Box of Label\n",
-                "inner type InnerValue is DISPLAY_TEXT |value InnerValue| -> String:\n",
-                "    return value.display()\n;\n",
-                "middle type MiddleValue is DISPLAY_TEXT |value MiddleValue| -> String:\n",
-                "    return inner(value)\n;\n",
-                "outer type OuterValue is DISPLAY_TEXT |value OuterValue| -> String:\n",
-                "    return middle(value)\n;\n",
+                "inner type InnerValue is DISPLAY_TEXT {value InnerValue  -> String:\n",
+                "    return value.display()\n}\n",
+                "middle type MiddleValue is DISPLAY_TEXT {value MiddleValue  -> String:\n",
+                "    return inner(value)\n}\n",
+                "outer type OuterValue is DISPLAY_TEXT {value OuterValue  -> String:\n",
+                "    return middle(value)\n}\n",
                 "result = outer(Box(Label(\"ok\")))\n",
             ),
         ),
@@ -4419,7 +4419,7 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             concat!(
                 "DISPLAY_TEXT must:\n    display |This| -> String\n;\n",
                 "Label = |text String|\n",
-                "display |this Label| -> String:\n    return this.text\n;\n",
+                "display {this Label  -> String:\n    return this.text\n}\n",
                 "Label must DISPLAY_TEXT\n",
             ),
         ),
@@ -4428,8 +4428,8 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             concat!(
                 "@label DISPLAY_TEXT\n",
                 "Box type T is DISPLAY_TEXT = |value T|\n",
-                "display type T is DISPLAY_TEXT |this Box of T| -> String:\n",
-                "    return this.value.display()\n;\n",
+                "display type T is DISPLAY_TEXT {this Box of T  -> String:\n",
+                "    return this.value.display()\n}\n",
                 "Box must DISPLAY_TEXT\n",
             ),
         ),
@@ -4760,11 +4760,11 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
 #[test]
 fn materialised_generic_body_does_not_republish_local_docs() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
-        "draw type T |value T| -> String:\n",
+        "draw type T {value T  -> String:\n",
         "    $doc [:Authored local docs.]\n",
         "    text #String = \"x\"\n",
         "    return text\n",
-        ";\n",
+        "}\n",
     ))
     .expect("the generic declaration should build");
     let mut paths = path_fork;
