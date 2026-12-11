@@ -192,9 +192,11 @@ pub(crate) fn validate_no_recursive_runtime_structs(
 
 /// Reject a non-generic variant payload that names the declaring nominal.
 ///
-/// The reach matches the retired syntax walk: a direct nominal reference, or the same reference
-/// through an option, a collection or the arguments of an applied type. Maps and the applied head
-/// itself stay outside that reach. Generic declarations keep `RecursiveGenericType`.
+/// For non-generic declarations the reach matches the retired syntax walk: a direct nominal
+/// reference, or the same reference through an option, a collection or the arguments of an
+/// applied type. Maps and the applied head itself stay outside that reach. A generic declaration
+/// that applies itself reports `RecursiveGenericType`. A bare self-reference without type
+/// arguments fails earlier as missing type arguments, because resolution owns arity.
 pub(crate) fn validate_no_non_generic_payload_self_reference(
     declaration_path: &PathId,
     field_type_id: TypeId,

@@ -49,8 +49,10 @@ pub struct BuiltinTypeDefinition {
 /// One nominal Custom Type: ordered common fields and an optional closed variant set.
 ///
 /// Empty `variants` is field-only. An empty variant payload is a bare variant. Variants have no
-/// `TypeId`, and constness is not a type flag. An unresolved shell keeps both slices empty until
-/// strict completion writes the final members.
+/// `TypeId`, and constness is not a type flag. A shell carries its variant names and tags from
+/// registration, while payloads and common fields stay unpublished until strict completion. The
+/// nominal registration owns that completion state, read through `fields_for`, `variants_for` and
+/// `custom_members_published`.
 #[derive(Debug, Clone)]
 pub struct CustomTypeDefinition {
     pub id: NominalTypeId,

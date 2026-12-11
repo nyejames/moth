@@ -127,7 +127,7 @@ pub struct TypeEnvironment {
     // Nominal definition storage.
     // `NominalTypeId.0 - inherited_nominal_count()` indexes the local registrations.
     // The pointed-to `TypeId` owns the single canonical custom payload in `types`.
-    nominal_type_ids: Vec<NominalRegistration>,
+    nominal_registrations: Vec<NominalRegistration>,
 
     // Generic parameter list storage (indexed by GenericParameterListId.0).
     generic_parameter_lists: Vec<GenericParameterList>,
@@ -294,7 +294,7 @@ impl TypeEnvironment {
             generic_instance_ids: FxHashMap::default(),
             canonical_type_ids: FxHashMap::default(),
             canonical_identities: FxHashMap::default(),
-            nominal_type_ids: Vec::new(),
+            nominal_registrations: Vec::new(),
             generic_parameter_lists: Vec::new(),
             generic_parameter_ids: FxHashMap::default(),
             trait_bounds_by_generic_parameter_id: FxHashMap::default(),
@@ -379,7 +379,7 @@ impl TypeEnvironment {
             generic_instance_ids: FxHashMap::default(),
             canonical_type_ids: FxHashMap::default(),
             canonical_identities: FxHashMap::default(),
-            nominal_type_ids: Vec::new(),
+            nominal_registrations: Vec::new(),
             generic_parameter_lists: Vec::new(),
             generic_parameter_ids: FxHashMap::default(),
             trait_bounds_by_generic_parameter_id: FxHashMap::default(),
@@ -406,7 +406,7 @@ impl TypeEnvironment {
     }
 
     fn nominal_count(&self) -> usize {
-        self.inherited_nominal_count() + self.nominal_type_ids.len()
+        self.inherited_nominal_count() + self.nominal_registrations.len()
     }
 
     fn inherited_generic_parameter_list_count(&self) -> usize {
@@ -1122,7 +1122,7 @@ impl TypeEnvironment {
         definition.id = nominal_id;
         let canonical_path = definition.path;
         let type_id = self.insert_definition(TypeDefinition::Custom(definition));
-        self.nominal_type_ids.push(NominalRegistration {
+        self.nominal_registrations.push(NominalRegistration {
             type_id,
             members_published,
         });
@@ -1166,7 +1166,7 @@ impl TypeEnvironment {
         cached.fields = fields;
         cached.variants = variants;
         let local_index = nominal_id.0 as usize - self.inherited_nominal_count();
-        self.nominal_type_ids[local_index].members_published = true;
+        self.nominal_registrations[local_index].members_published = true;
         self.refresh_generic_instance_substitutions_for_nominal(nominal_id);
     }
 
@@ -1274,6 +1274,10 @@ impl TypeEnvironment {
             .map(|registration| registration.type_id)
     }
 
+    /// Whether strict completion has published this Custom Type's members.
+    ///
+    /// Shells already carry variant identities, so shape queries work early. Field and payload
+    /// views stay unpublished until completion, because an unresolved shell is not a completed type.
     pub(crate) fn custom_members_published(&self, id: TypeId) -> bool {
         self.custom_type_for(id)
             .is_some_and(|definition| self.nominal_members_published(definition.id))
@@ -1290,7 +1294,7 @@ impl TypeEnvironment {
         if index < inherited_count {
             return self.base.as_ref()?.nominal_registration(id);
         }
-        self.nominal_type_ids.get(index - inherited_count)
+        self.nominal_registrations.get(index - inherited_count)
     }
 
     /// Registers one exact stable identity for a consumer-local type handle.

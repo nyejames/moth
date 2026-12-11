@@ -1938,6 +1938,13 @@ contract = "language.generics.missing_type_arguments_rejected"
 role = "primary"
 
 [[case]]
+id = "generic_choice_bare_self_reference_requires_type_arguments"
+path = "generic_choice_bare_self_reference_requires_type_arguments"
+tags = ["integration","generics","choices","diagnostics"]
+contract = "language.generics.missing_type_arguments_rejected"
+role = "boundary"
+
+[[case]]
 id = "generic_nongeneric_of_rejected"
 path = "generic_nongeneric_of_rejected"
 tags = ["integration","generics","diagnostics"]
