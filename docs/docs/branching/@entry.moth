@@ -32,10 +32,9 @@ listed = sync_navigation(sidebar_id)!
     `else:` catches the cases that remain. Unguarded patterns can instead cover
     every variant, both option shapes or the common fields of an exact Custom Type.
 
-    A subjectless `if { ... }` selects among independent predicates in order.
-    See @#pattern-matching (Pattern matching).
-    Use `select { ... }` to choose fairly among ready channel offers. See
-    @../async (Channels and readiness).
+    With no subject, `if` uses `case` arms to test independent predicates in
+    order or `when` arms to choose fairly among ready channel operations.
+    See @#pattern-matching (Pattern matching) and @../async (Channels and readiness).
 ]
 
 [section:

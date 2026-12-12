@@ -20,8 +20,8 @@ then reports a missing-input error, while an optional input resolves to absence.
 ### Declaration forms
 
 [codeblock, $code "moth":
-    name #= value
-    name #Type = value
+    width #= 80
+    height #I32 = 24
 ]
 
 Every ordinary constant must have an initializer.
@@ -42,6 +42,9 @@ category has been resolved. See
 @../language-overview/#comments-and-naming (Comments and naming).
 
 `#` controls compile-time evaluation. It does not control visibility.
+A generic declaration such as `Item = ANY` describes a limit and has no
+value to fold. It always uses `=`. See @../generics/#generic-declarations
+(Generic declarations).
 
 Top-level constants follow ordinary module and public-surface visibility rules.
 

@@ -115,7 +115,7 @@ Slot identity alone proves no fresh allocation, disjointness or ownership transf
 Refresh the delivered Channels implementation and validated memory handoff
 before selecting Wasm LIR, continuation representation or cross-target
 wrappers. Consume compiler-inferred suspension, explicit task-dispatch and
-select/send/receive CFG outcomes, native result slots, bounded task/queue
+readiness, send and receive CFG outcomes, native result slots, bounded task/queue
 lifetimes, semantic endpoint release and planned cancellation cleanup. No
 source-level async types, independent scheduler or universal dispatcher
 for synchronous bodies. Require portable suspend/resume and host wakeup

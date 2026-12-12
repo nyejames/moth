@@ -22,7 +22,7 @@
     sidebar_id
 
 [$in title:["Traits"]]
-[$in description:["Static trait contracts, explicit conformance and generic bounds in Moth."]]
+[$in description:["Static trait contracts, explicit conformance and generic limits in Moth."]]
 [$in head:[language_theme_head]]
 
 [navbar]
@@ -33,8 +33,11 @@ listed = sync_navigation(sidebar_id)!
 
     A trait names a set of methods. A type declares that it provides those
     methods with `must`. A generic function can then use the trait as a
-    @#generic-trait-bounds (bound) and call those methods on its argument.
+    @#generic-trait-bounds (limit) and call those methods on its argument.
     Moth checks each concrete argument type at compile time.
+
+    Every eligible generic argument satisfies the builtin trait `ANY`.
+    This is the only trait with universal implicit conformance.
 
     The @#core-cast-traits (core cast traits) use the same mechanism to let
     `cast` convert a Custom Type to a builtin type.
@@ -73,7 +76,7 @@ listed = sync_navigation(sidebar_id)!
 [section:
     [doc_level:
         [$in key:generic-trait-bounds]
-        [$in title:Generic trait bounds]
+        [$in title:Generic trait limits]
         [$in advanced:[generic_trait_bounds]]
 
         [generic_trait_bounds_basic]

@@ -215,18 +215,18 @@ specialisation. Corresponding children of `Envelope of String` and
 are concrete.
 
 [codeblock, $code "moth":
-    Envelope type T = (
+    T = ANY
+    Envelope of T = (
         payload = (
             value T,
         ),
     )
 
-    envelope = Envelope(payload = (value = "Hello"))
+    envelope Envelope of String = Envelope(payload = (value = "Hello"))
 ]
 
-The declared relationship between `payload.value` and `T` supports
-ordinary immediate inference of `String`. It does not infer undeclared
-structure or inspect a function body. A contextual literal in a generic body
+The receiving type fixes `T` as `String` before Moth checks `payload.value`.
+The constructor arguments alone cannot establish `T`. A contextual literal in a generic body
 receives the specialised declaration identity rather than defining a new one. See
 @../generics/#generic-inference (Generic inference).
 

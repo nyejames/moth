@@ -1,33 +1,22 @@
-A generic bound says: this placeholder type must provide a specific trait.
-
-### One bound
+Use a trait as the limit when a generic function needs a particular method.
 
 [codeblock, $code "moth":
     DISPLAY_TEXT = {
         display {This -> String},
     }
 
-    render type Item is DISPLAY_TEXT {
-        item Item -> String
+    Textual = DISPLAY_TEXT
+
+    render {
+        item Textual -> String
     :
         return item.display()
     }
 ]
 
-Inside `render`, `Item` is known to have a `display` method.
+`Textual = DISPLAY_TEXT` gives `render` permission to call `display`.
+Writing `Textual = ANY` would accept more argument types but leave that
+call invalid.
 
-### Several bounds
-
-[codeblock, $code "moth":
-    NAMED = {
-        name {This -> String},
-    }
-
-    render_named type Item is DISPLAY_TEXT and NAMED {
-        item Item -> String
-    :
-        return item.display()
-    }
-]
-
-`and` adds another bound to the same parameter.
+Each generic has one limit. If a function needs two methods, name both
+requirements in one trait.

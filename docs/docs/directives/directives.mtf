@@ -144,8 +144,8 @@ This directive changes evaluation placement, not mutability or access.
 ### Region directive
 
 `$region name` declares a named lifetime for each directly owned executable
-body of the following standalone runtime plain scope, loop, statement
-conditional, match or `select`. It takes exactly one bare
+body of the following standalone runtime plain scope, loop or statement
+`if`, including a match or readiness selection. It takes exactly one bare
 `snake_case` identifier, not a constant expression. The identifier introduces
 the label rather than looking up a value. `_`, quoted strings, calls, named
 operands and extra operands are
@@ -159,10 +159,10 @@ invalid. The ordinary word `region` remains an identifier.
     }
 ]
 
-Each entered iteration has a fresh region. A conditional, match or `select` enters only
+Each entered iteration has a fresh region. A statement `if` enters only
 its selected body's region. Headers run before entry, and membership requires
 explicit `into name`. The directive cannot attach directly to a function,
-closure, catch, value-producing control, individual `case` or `else`, type, trait or
+closure, catch, value-producing control, individual `case`, `when` or `else`, type, trait or
 template. It never searches inside an unsuitable target for eligible braces.
 An annotated plain scope inside a runtime body provides a local region there.
 Regions remain unavailable in const bodies, config and other non-runtime

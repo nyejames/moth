@@ -87,7 +87,9 @@ summary {
 
 Task must SUMMARY
 
-summaries type Item is SUMMARY {
+Item = SUMMARY
+
+summaries {
     items [Item] -> [String]
 :
     return [loop items |item|:

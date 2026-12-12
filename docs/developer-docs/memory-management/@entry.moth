@@ -73,7 +73,7 @@ listed = sync_navigation(sidebar_id)!
 
     The compiler rejects illegal sibling sharing and cross-region cycles on every backend. GC is a permitted representation for a statically legal topology, not a way to accept invalid retained edges.
 
-    `$region name` gives each directly owned body of a runtime scope, loop, statement conditional, statement match or `select` its own hard lifetime. Only the selected body enters a region. A loop starts a fresh region on every iteration. Use `into name` for explicit placement. A plain `{ ... }` scope limits lexical visibility. Direct reference cycles require one declared region. See @./declared-regions (Declared regions) for the source contract and @./lifetime-regions-and-escape-validation (Lifetime regions and escape validation) for the general topology model.
+    `$region name` gives each directly owned body of a runtime scope, loop or statement `if` (including `when` arms) its own hard lifetime. Only the selected body enters a region. A loop starts a fresh region on every iteration. Use `into name` for explicit placement. A plain `{ ... }` scope limits lexical visibility. Direct reference cycles require one declared region. See @./declared-regions (Declared regions) for the source contract and @./lifetime-regions-and-escape-validation (Lifetime regions and escape validation) for the general topology model.
 ]
 
 [section, $md:

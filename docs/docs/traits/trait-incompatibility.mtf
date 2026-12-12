@@ -18,6 +18,8 @@ Trait incompatibility records that two traits cannot both be claimed by the same
 
 - Incompatibility is trait metadata.
 - It is symmetric.
+- `ANY` cannot appear on either side of `must not` because every eligible
+  type satisfies it.
 - A concrete type cannot explicitly conform to both sides.
 - Several incompatible traits may be listed.
 - It affects conformance validation only.

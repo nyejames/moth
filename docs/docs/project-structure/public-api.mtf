@@ -40,6 +40,9 @@ evaluated, not whether it is public.
 
 Runtime bindings, mutable bindings, executable statements, templates, page
 fragments, trait conformances and incompatibilities cannot be exported.
+A reusable generic such as `Item = ANY` also stays file-private. Exporting
+a generic function or Custom Type publishes its parameters and their
+limits. Any user trait used as a public limit must be accessible.
 Receiver methods are exposed through their public receiver type, not exported
 independently. A routed receiver type carries its methods for callers.
 

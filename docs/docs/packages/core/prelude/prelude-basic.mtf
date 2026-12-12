@@ -8,7 +8,8 @@ The `io` namespace comes available in normal source files. It exposes Core IO he
     io.line("Hello from the prelude")
 ]
 
-Moth also provides the type names `String` and `Error` without an import.
+Moth provides the type names `String` and `Error` and the trait `ANY`
+without an import. Write `Item = ANY` to accept any eligible type.
 
 ### What still needs a dependency clause
 
