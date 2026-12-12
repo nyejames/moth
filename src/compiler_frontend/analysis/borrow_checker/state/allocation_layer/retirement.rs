@@ -163,7 +163,13 @@ impl AllocationLayer {
         let mut pending = Vec::with_capacity(cells.len());
         for cell in cells {
             if let Some(values) = self.contents.remove(&cell) {
-                self.dependency_cells -= usize::from(Self::carries_dependencies(&values));
+                Self::update_carrier_counts(
+                    &mut self.dependency_cells,
+                    &mut self.retained_key_cells,
+                    cell,
+                    &values,
+                    &[],
+                );
                 Self::edit_cell_incidence(&table, &mut self.cells_by_base, cell, &values, false);
                 pending.push((cell, values));
             }
@@ -174,14 +180,20 @@ impl AllocationLayer {
             Self::edit_cell_incidence(&table, &mut self.cells_by_base, cell, &alternatives, true);
             match self.contents.entry(cell) {
                 std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    self.dependency_cells += usize::from(
-                        Self::carries_dependencies(&alternatives)
-                            && !Self::carries_dependencies(entry.get()),
-                    );
+                    let (before_deps, before_keys) = Self::carrier_counts(cell, entry.get());
                     merge_alternatives(entry.get_mut(), alternatives);
+                    let (after_deps, after_keys) = Self::carrier_counts(cell, entry.get());
+                    self.dependency_cells += after_deps - before_deps;
+                    self.retained_key_cells += after_keys - before_keys;
                 }
                 std::collections::btree_map::Entry::Vacant(entry) => {
-                    self.dependency_cells += usize::from(Self::carries_dependencies(&alternatives));
+                    Self::update_carrier_counts(
+                        &mut self.dependency_cells,
+                        &mut self.retained_key_cells,
+                        cell,
+                        &[],
+                        &alternatives,
+                    );
                     entry.insert(alternatives);
                 }
             }
@@ -392,8 +404,13 @@ impl BorrowState {
         let layer = &self.layer;
         let root = AllocBase::Root(local as u32);
         let current = WrapperId::current(local);
-        let slot_has_carrier =
-            |slot| AllocationLayer::carries_dependencies(layer.contents(CellId::Slot(slot)));
+        let slot_has_carrier = |slot| {
+            let cell = CellId::Slot(slot);
+            layer
+                .contents(cell)
+                .iter()
+                .any(|value| !value.deps.is_empty())
+        };
         if layer.cells_by_base.contains_key(&root) || slot_has_carrier(current) {
             return true;
         }

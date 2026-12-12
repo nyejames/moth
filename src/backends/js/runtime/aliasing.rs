@@ -15,13 +15,14 @@ impl<'hir> JsEmitter<'hir> {
     /// WHY: Moth has distinct borrow-assign and value-assign semantics that must map to
     /// distinct JS operations — conflating them would silently break aliasing.
     pub(crate) fn emit_runtime_alias_helpers(&mut self) {
-        self.emit_line("function __moth_assign_borrow(binding, ref) {");
+        self.emit_line("function __moth_assign_borrow(binding, ref, read = __moth_read_storage) {");
         self.with_indent(|emitter| {
             // If the binding is already an alias, write through to the existing target rather
             // than rebinding — this preserves the observable aliasing contract.
             emitter.emit_line("if (binding.__moth_mode === \"alias\") {");
-            emitter
-                .with_indent(|em| em.emit_line("return __moth_write(binding, __moth_read(ref));"));
+            emitter.with_indent(|em| {
+                em.emit_line("return __moth_write(binding, read(ref));");
+            });
             emitter.emit_line("}");
             // Rebinding a slot to itself, including through an existing alias, would install a
             // cyclic alias chain that `__moth_resolve` cannot terminate.
@@ -35,14 +36,7 @@ impl<'hir> JsEmitter<'hir> {
 
         self.emit_line("function __moth_assign_value(binding, value) {");
         self.with_indent(|emitter| {
-            // If the binding is an alias, write through so the aliased location gets the value.
-            emitter.emit_line("if (binding.__moth_mode === \"alias\") {");
-            emitter.with_indent(|em| em.emit_line("return __moth_write(binding, value);"));
-            emitter.emit_line("}");
-            // Slot mode: clear any stale alias target and write directly.
-            emitter.emit_line("binding.__moth_mode = \"slot\";");
-            emitter.emit_line("binding.__moth_target = null;");
-            emitter.emit_line("binding.__moth_slot.value = value;");
+            emitter.emit_line("__moth_write(binding, value);");
             emitter.emit_line("return binding;");
         });
         self.emit_line("}");

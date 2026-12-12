@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "true|x!/x!\nlinked\nHi!/Hi!/Hi|Hi!/Hi!/Hi|Hi!/Hi!/Hi|Hi!/Hi/Hi|Hi!/Hi/Hi|Hi!/Hi/Hi\nxxx/3|fresh/1\n5/1|10/0\nHi!/Hi!/Hi|foreign!/foreign!/foreign\nxxx/0"

@@ -59,7 +59,7 @@ fn builtin_seeding_creates_all_expected_ids() {
     );
     assert_eq!(
         env.type_kind(builtins.string),
-        Some(super::super::queries::TypeKind::Builtin)
+        Some(super::super::queries::TypeKind::Constructed)
     );
     assert_eq!(
         env.type_kind(builtins.char),
@@ -621,9 +621,10 @@ fn receiver_key_queries_use_type_id_semantics() {
         None,
         "fixed scalars have no member receiver"
     );
+    assert_eq!(env.receiver_key_for_type_id(env.builtins().string), None);
     assert_eq!(
-        env.receiver_key_for_type_id(env.builtins().string),
-        Some(ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::String))
+        env.receiver_key_for_type_id(env.builtins().char),
+        Some(ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char))
     );
 
     let mut path_builder = PathInternerBuilder::new();

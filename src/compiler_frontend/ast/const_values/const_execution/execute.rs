@@ -36,7 +36,8 @@ use crate::compiler_frontend::ast::const_eval::{
     OwnedConstCallSite,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstValueId, ConstValueMetadata, ConstValuePayload, ConstValueStore,
+    ConstStringValue, ConstTextCursor, ConstValueId, ConstValueMetadata, ConstValuePayload,
+    ConstValueStore, PlainTextCursor,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView, PlaceId, SuccessShape,
@@ -106,6 +107,7 @@ enum ExecFrame {
 /// One active collection-loop frame.
 struct CollectionFrame {
     iterable: LiveValue,
+    text_cursor: ConstTextCursor,
     next: usize,
     end: usize,
     span: Option<SourceSpan>,
@@ -756,16 +758,17 @@ impl ConstInterpreter<'_> {
         let Some(iterable) = self.evaluate_expression(iterable, bindings)? else {
             return Ok(());
         };
-        let Some(ConstValuePayload::Collection(_)) = self.constants.payload(iterable.shape) else {
+        if !matches!(
+            self.constants.payload(iterable.shape),
+            Some(ConstValuePayload::Collection(_) | ConstValuePayload::String(_))
+        ) {
             return Err(unsupported_error(
                 labels::COLLECTION_LOOP,
                 span,
                 self.string_table,
             ));
-        };
-        let end = iterable.allocation.map_or(0, |allocation| {
-            self.state.storage.children(allocation).len()
-        });
+        }
+        let end = self.live_collection_length(iterable, span)?;
         if end != 0 {
             // An item cursor retains shared access between visits. A count-only
             // loop uses just the already captured length.
@@ -777,6 +780,7 @@ impl ConstInterpreter<'_> {
             frames.push(
                 ExecFrame::Collection(CollectionFrame {
                     iterable,
+                    text_cursor: Default::default(),
                     next: 0,
                     end,
                     span,
@@ -966,11 +970,13 @@ impl ConstInterpreter<'_> {
         let count = self.constants.value_count();
         if let Some(item) = &frame.loop_bindings.item {
             self.budget.span = frame.span;
-            self.validate_live_value(frame.iterable, frame.span)?;
-            let place = self
-                .state
-                .storage
-                .project(frame.iterable, frame.next)?
+            let value = self
+                .live_collection_next_item(
+                    frame.iterable,
+                    frame.next,
+                    &mut frame.text_cursor,
+                    frame.span,
+                )?
                 .ok_or_else(|| {
                     unsupported_error(
                         labels::COLLECTION_BOUNDS_ERROR,
@@ -978,7 +984,6 @@ impl ConstInterpreter<'_> {
                         self.string_table,
                     )
                 })?;
-            let value = self.read_place(place, frame.span)?;
             self.bind_slot(bindings, item.id, value, Permission::ReadOnly)?;
         }
         self.bind_iteration_index(&frame.loop_bindings, frame.next, bindings)?;
@@ -1557,7 +1562,7 @@ impl ConstInterpreter<'_> {
                 let value =
                     constants.insert_value(metadata, ConstValuePayload::String(string_value))?;
                 charge_new_value_text(constants, string_table, value_count, budget)?;
-                Ok(Some(LiveValue::leaf(value, Permission::Writable)))
+                Ok(Some(self.materialize_value(value, Permission::Writable)?))
             }
         }
     }
@@ -1569,6 +1574,31 @@ impl ConstInterpreter<'_> {
     ) -> Result<LiveValue, ConstantFoldError> {
         for item in &items {
             self.validate_live_value(item.0, metadata.span)?;
+        }
+        if metadata.type_id == crate::compiler_frontend::datatypes::builtin_type_ids::STRING {
+            self.budget
+                .check_text_bytes(items.len().saturating_mul(4), metadata.span)?;
+            let mut text = String::with_capacity(items.len());
+            for item in items {
+                let Some(ConstValuePayload::Char(scalar)) = self.constants.payload(item.0.shape)
+                else {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::ConstantEvaluation,
+                        "Ordered text retained a non-character element.",
+                    )
+                    .into());
+                };
+                text.push(*scalar);
+            }
+            let value = ConstStringValue::Text(self.string_table.get_or_intern(text));
+            let shape = super::values::publish_live_ordered_string(
+                self.constants,
+                self.string_table,
+                self.budget,
+                metadata,
+                value,
+            )?;
+            return self.materialize_value(shape, Permission::Writable);
         }
         self.precharge_live_constructor(
             items.len(),
@@ -1591,6 +1621,10 @@ impl ConstInterpreter<'_> {
 pub(crate) struct TirCollectionCapture {
     value: LiveValue,
     expression: ExprId,
+    text_cursor: Option<(
+        crate::compiler_frontend::symbols::string_interning::StringId,
+        PlainTextCursor,
+    )>,
     pub(crate) len: usize,
     pub(crate) provenance: SyntheticInterfaceProvenance,
 }
@@ -1746,13 +1780,7 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
             };
             interpreter.validate_live_value(value, span)?;
             let count = if splice {
-                let allocation = value.allocation.ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::ConstantEvaluation,
-                        "Ordered splice did not produce a live collection.",
-                    )
-                })?;
-                interpreter.state.storage.children(allocation).len()
+                interpreter.live_collection_length(value, span)?
             } else {
                 1
             };
@@ -1780,6 +1808,22 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
             },
             |interpreter, _| {
                 interpreter.validate_live_value(source.0, span)?;
+                if interpreter.is_live_text(source.0) {
+                    let text = interpreter.observed_text(source.0, span)?;
+                    let mut offset = 0;
+                    for _ in 0..count {
+                        interpreter.budget.step()?;
+                        let scalar = interpreter.string_table.resolve(text)[offset..]
+                            .chars()
+                            .next()
+                            .expect("the validated text member count bounds traversal");
+                        offset += scalar.len_utf8();
+                        let id = interpreter.insert_char(scalar, span)?;
+                        destination
+                            .push(TirOrderedValue(LiveValue::leaf(id, Permission::Writable)));
+                    }
+                    return Ok(());
+                }
                 let allocation = source
                     .0
                     .allocation
@@ -1827,17 +1871,24 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
             self.budget.span,
             ValueMode::ImmutableOwned,
         );
-        let value = publish_live_ordered_string(
-            inputs.const_values,
-            inputs.string_table,
-            self.budget,
-            metadata,
-            value,
-        )?;
-        Ok(TirOrderedValue(LiveValue::leaf(
-            value,
-            Permission::Writable,
-        )))
+        self.with_bindings(
+            TirSiteInputs {
+                bindings: &[],
+                ..inputs
+            },
+            |interpreter, _| {
+                let value = publish_live_ordered_string(
+                    interpreter.constants,
+                    interpreter.string_table,
+                    interpreter.budget,
+                    metadata,
+                    value,
+                )?;
+                Ok(TirOrderedValue(
+                    interpreter.materialize_value(value, Permission::Writable)?,
+                ))
+            },
+        )
     }
 
     fn rewrite_site(
@@ -1908,7 +1959,7 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
             };
             if !matches!(
                 interpreter.constants.payload(value.shape),
-                Some(ConstValuePayload::Collection(_))
+                Some(ConstValuePayload::Collection(_) | ConstValuePayload::String(_))
             ) {
                 let span = interpreter.builder.view(expression)?.span();
                 return Err(ConstantFoldError::Diagnostic(invalid_template_structure(
@@ -1916,10 +1967,8 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
                     span,
                 )));
             };
-            let len = value.allocation.map_or(0, |allocation| {
-                interpreter.state.storage.children(allocation).len()
-            });
             let span = interpreter.builder.view(expression)?.span();
+            let len = interpreter.live_collection_length(value, span)?;
             let provenance = interpreter
                 .constants
                 .metadata(value.shape)
@@ -1928,9 +1977,18 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
             if needs_items && len != 0 {
                 value = interpreter.acquire_shared_value(value, span)?;
             }
+            let text_cursor = if needs_items && interpreter.is_live_text(value) {
+                Some((
+                    interpreter.observed_text(value, span)?,
+                    PlainTextCursor::default(),
+                ))
+            } else {
+                None
+            };
             Ok(Some(TirCollectionCapture {
                 value,
                 expression,
+                text_cursor,
                 len,
                 provenance,
             }))
@@ -1939,7 +1997,7 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
 
     fn collection_item(
         &mut self,
-        capture: &TirCollectionCapture,
+        capture: &mut TirCollectionCapture,
         index: usize,
         span: Option<SourceSpan>,
         provenance: &SyntheticInterfaceProvenance,
@@ -1947,18 +2005,23 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
     ) -> Result<TirLiveItem, ConstantFoldError> {
         self.with_bindings(inputs, |interpreter, _| {
             let span = span.or(interpreter.builder.view(capture.expression)?.span());
-            interpreter.validate_live_value(capture.value, span)?;
-            let place = interpreter
-                .state
-                .storage
-                .project(capture.value, index)?
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::ConstantEvaluation,
-                        "TIR collection index left the captured source",
-                    )
-                })?;
-            let value = interpreter.read_place(place, span)?;
+            let value = if let Some((text, cursor)) = &mut capture.text_cursor {
+                interpreter.live_collection_seek_text_item(
+                    capture.value,
+                    index,
+                    *text,
+                    cursor,
+                    span,
+                )
+            } else {
+                interpreter.live_collection_item(capture.value, index, span)
+            }?
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::ConstantEvaluation,
+                    "TIR collection index left the captured source",
+                )
+            })?;
             Self::live_item(interpreter, value, span, provenance)
         })
     }

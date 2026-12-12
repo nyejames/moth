@@ -43,7 +43,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{DiagnosticPlace, InvalidMutableAccessReason};
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -384,7 +384,9 @@ fn freeze_staged(
         children.push(child.root);
     }
     let budget = &mut *publication.execution;
-    let payload = candidate.payload(value.shape).ok_or_else(value_invariant)?;
+    let payload = candidate
+        .payload(storage.current_shape(value))
+        .ok_or_else(value_invariant)?;
     let bytes = match payload {
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => fields
             .len()
@@ -691,7 +693,8 @@ impl ConstInterpreter<'_> {
         let count = child_count(payload);
         let compound = matches!(
             payload,
-            ConstValuePayload::Collection(_)
+            ConstValuePayload::String(_)
+                | ConstValuePayload::Collection(_)
                 | ConstValuePayload::Record(_)
                 | ConstValuePayload::Choice { .. }
                 | ConstValuePayload::Coerced(_)
@@ -807,6 +810,9 @@ impl ConstInterpreter<'_> {
             self.state
                 .storage
                 .allocate(value.shape, children.iter().copied(), self.budget)?;
+        self.state
+            .storage
+            .copy_text_contents(allocation, copy.allocation.expect("a copied allocation"));
         let copy = Subtree { root: copy, height };
         copies.insert(allocation, copy);
         Ok(copy)
@@ -963,11 +969,13 @@ impl ConstInterpreter<'_> {
         let span = self.builder.view(expression)?.span();
         for (operand, &child) in operands.iter_mut().zip(children) {
             self.validate_live_value(child, span)?;
-            *operand = Some(child.shape);
+            *operand = Some(self.state.storage.current_shape(child));
         }
         // These completed constructors allocate one staged row and a known-size payload.
         // Charge before the folder builds them, then exclude the promoted row from the scan.
         let view = self.builder.view(expression)?;
+        let is_text =
+            matches!(view.success_shape(), SuccessShape::One(ty) if ty == builtin_type_ids::STRING);
         let constructor_slots = match view.operation() {
             ExpressionOperationView::Collection(_) => {
                 Some((children.len(), std::mem::size_of::<ConstValueId>()))
@@ -982,7 +990,8 @@ impl ConstInterpreter<'_> {
             } => Some((1, std::mem::size_of::<ConstValueId>())),
             _ => None,
         };
-        let constructor_slots = if matches!(view.success_shape(), SuccessShape::One(_)) {
+        let constructor_slots = if !is_text && matches!(view.success_shape(), SuccessShape::One(_))
+        {
             constructor_slots
         } else {
             None
@@ -1029,6 +1038,7 @@ impl ConstInterpreter<'_> {
         // Constructors retain their ordered live children. The folded row owns
         // type and provenance, not a snapshot of the current allocation graph.
         let value = match self.builder.view(expression)?.operation() {
+            _ if is_text => self.materialize_value(shape, Permission::Writable)?,
             ExpressionOperationView::Struct { .. }
             | ExpressionOperationView::Choice { .. }
             | ExpressionOperationView::Collection(_)

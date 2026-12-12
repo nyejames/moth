@@ -1,9 +1,9 @@
 //! Allocation and occurrence-graph copying.
 
-use super::super::BorrowState;
+use super::super::{BorrowState, merge_alternatives};
 use super::AllocationLayer;
 use super::graph::Edge;
-use super::identity::{AllocBase, AllocId, AllocKey, AllocTable, FieldKey};
+use super::identity::{AllocBase, AllocId, AllocKey, AllocTable, CellId, FieldKey};
 use super::places::ResolvedPlace;
 use super::sharing::ordered_pair;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -434,8 +434,24 @@ impl BorrowState {
             self.invalidate_detachments();
         }
         copied.sort_unstable_by_key(Edge::sort_key);
-        for edge in copied {
-            self.layer.insert_edge(edge, false);
+        for group in copied.chunk_by(|a, b| a.holder == b.holder && a.key == b.key) {
+            let first = group[0];
+            // Lookup loans are not copied. The copied key protects the copied referent.
+            if first.key == FieldKey::MapKey {
+                let cell = CellId::Projected(first.holder, first.key);
+                let mut keys = self.layer.contents(cell).to_vec();
+                merge_alternatives(
+                    &mut keys,
+                    group
+                        .iter()
+                        .filter(|edge| edge.held != AllocId::EMPTY)
+                        .map(Edge::value_alternative),
+                );
+                self.layer.set_contents(cell, keys);
+            }
+            for &edge in group {
+                self.layer.insert_edge(edge, false);
+            }
         }
         roots
     }

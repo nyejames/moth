@@ -147,6 +147,10 @@ pub(crate) fn is_folded_collection_capacity_erasure(
     source: TypeId,
     target: TypeId,
 ) -> bool {
+    if target == type_environment.builtins().string {
+        return false;
+    }
+
     matches!(
         (type_environment.collection_shape(source), type_environment.collection_shape(target)),
         (Some(source), Some(target))

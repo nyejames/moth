@@ -7,7 +7,7 @@ pub(crate) mod validation;
 #[cfg(test)]
 use self::guard::Predicate;
 use self::guard::{Guard, ProjectionCongruence};
-use self::lane::Lane;
+use self::lane::{Lane, ReturningFactor};
 use self::validation::Shape;
 use super::{CallField, CallParameterPath, CallResultPath, PublicCallParameterAccess};
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
@@ -551,6 +551,101 @@ impl TypedCallAllocationFacts {
 
     pub(crate) fn lane(&self, error: bool) -> &Lane {
         if error { &self.error } else { &self.success }
+    }
+
+    /// Project identities exported directly or through an owned result edge. The boolean
+    /// following the slot distinguishes a retained child from a direct result.
+    pub(crate) fn return_alias_slots(&self) -> Vec<(usize, bool, usize, bool)> {
+        let mut slots = Vec::new();
+        let parameter = |value: &ValueRef| {
+            let ValueSource::Allocation(ObjectRef::Entry(port)) = value.source else {
+                return None;
+            };
+            match &self.ports[port.0 as usize] {
+                EntryPort::Value { parameter, path } if path.is_empty() => Some(*parameter),
+                _ => None,
+            }
+        };
+        let result_slot = |holder: &ObjectRef| match holder {
+            ObjectRef::Exact(ExportPort::Result(path))
+            | ObjectRef::RoutedFamily(ExportPort::Result(path), _) => Some(path.slot),
+            _ => None,
+        };
+        for (error, lane) in [(false, &self.success), (true, &self.error)] {
+            // Visiting physical leaves neither recomposes the joint relation nor evaluates guards.
+            let _: Result<(), std::convert::Infallible> =
+                lane.visit_returning_factors(|_, factor| {
+                    let ReturningFactor::Snapshot(product) = factor else {
+                        return Ok(());
+                    };
+                    for post in product
+                        .components()
+                        .iter()
+                        .flat_map(|part| &part.alternatives)
+                    {
+                        for (slot, result) in &post.results {
+                            if let Some(parameter) = parameter(result) {
+                                slots.push((parameter, error, *slot, false));
+                            }
+                        }
+                        for (cell, post) in &post.cells {
+                            let CellPort::Edge(holder, _) = cell else {
+                                continue;
+                            };
+                            if let Some(slot) = result_slot(holder) {
+                                let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = post;
+                                slots.extend(values.iter().flatten().filter_map(|value| {
+                                    Some((parameter(value)?, error, slot, true))
+                                }));
+                            }
+                        }
+                        for (family, post) in &post.families {
+                            if let Some(slot) = result_slot(&family.receiver) {
+                                let (FamilyPost::Extend(values) | FamilyPost::ReplaceAll(values)) =
+                                    post;
+                                slots.extend(values.iter().filter_map(|(value, _)| {
+                                    Some((parameter(value)?, error, slot, true))
+                                }));
+                            }
+                        }
+                        for clause in post.coverage.clauses() {
+                            let destination = match &clause.destination {
+                                OpaqueDestination::Location(OutputPort::Result(slot)) => {
+                                    Some((*slot, false))
+                                }
+                                OpaqueDestination::Location(OutputPort::Cell(CellPort::Edge(
+                                    holder,
+                                    _,
+                                ))) => result_slot(holder).map(|slot| (slot, true)),
+                                OpaqueDestination::Location(OutputPort::Family(family)) => {
+                                    result_slot(&family.receiver).map(|slot| (slot, true))
+                                }
+                                _ => None,
+                            };
+                            if let Some((slot, nested)) = destination {
+                                for source in &clause.sources.values {
+                                    let roots = match source {
+                                        OpaqueSource::Value(port) => std::slice::from_ref(port),
+                                        OpaqueSource::Reach(reach) => &reach.roots,
+                                    };
+                                    for port in roots {
+                                        slots.push((
+                                            port.parameter(&self.ports),
+                                            error,
+                                            slot,
+                                            nested,
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Ok(())
+                });
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        slots
     }
 
     pub(super) fn success_can_return(&self) -> bool {

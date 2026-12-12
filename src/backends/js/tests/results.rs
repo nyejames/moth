@@ -635,16 +635,19 @@ fn fallible_alias_return_defines_fresh_success_binding() {
         "success edges create a separate caller binding"
     );
     assert!(!body.contains(&format!("__moth_assign_borrow({result_name},")));
-    let callee_body = helper_source(
-        &output.source,
-        &expected_dev_function_name("aliasing_fallible", 0),
-    );
-    assert!(callee_body.contains("return { tag: \"ok\", value: __moth_read("));
-    assert!(!callee_body.contains("__moth_clone_value(__moth_read("));
     assert_runtime_output(
         &output.source,
-        &format!("{}(\"shared\")", expected_dev_function_name("main", 1)),
-        r#"{"tag":"ok","value":"shared"}"#,
+        &format!(
+            "(() => {{
+                const argument = __moth_binding('shared');
+                const result = {}(argument);
+                const returned = __moth_binding(result.value);
+                __moth_rewrite_text(returned, 'shared!');
+                return [result.tag, __moth_read(argument), __moth_read(returned)];
+            }})()",
+            expected_dev_function_name("main", 1),
+        ),
+        r#"["ok","shared!","shared!"]"#,
     );
 }
 

@@ -1703,7 +1703,7 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
 fn spread_diagnostics_keep_frozen_types_and_repairs_in_terminal_and_terse() {
     use InvalidTemplateStructureReason as Reason;
     let mut types = TypeEnvironment::new();
-    let letters = types.intern_collection(builtin_type_ids::CHAR, None);
+    let numbers = types.intern_collection(builtin_type_ids::fixed_scalar(FixedScalar::I32), None);
     let strings = StringTable::new();
     let paths = PathInternerFork::empty().snapshot_table();
     let cases = [
@@ -1715,9 +1715,9 @@ fn spread_diagnostics_keep_frozen_types_and_repairs_in_terminal_and_terse() {
             "A spread needs a non-optional ordered collection or String. Found Bool.",
         ),
         (
-            Reason::SpreadRequiresString { type_id: letters },
+            Reason::SpreadRequiresString { type_id: numbers },
             "invalid_template_structure.spread_requires_string",
-            "A spread into text needs a String. Found [Char].",
+            "A spread into text needs a String. Found [I32].",
         ),
         (
             Reason::SpreadInSlotArgument,

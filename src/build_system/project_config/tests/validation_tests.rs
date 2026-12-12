@@ -108,7 +108,7 @@ fn record(fields: Vec<(&str, PublicFoldedValue)>) -> PublicFoldedValue {
             .into_iter()
             .map(|(name, value)| PublicFoldedField {
                 name: name.to_owned(),
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 value,
             })
             .collect(),
@@ -141,11 +141,7 @@ fn optional_i32_type() -> CanonicalTypeIdentity {
 /// A grouped project record that explicitly disables one diagnostic limit.
 fn project_with_disabled_limit(field: &str) -> PublicFoldedValue {
     record_with_types(vec![
-        (
-            "name",
-            text("docs"),
-            CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
-        ),
+        ("name", text("docs"), CanonicalTypeIdentity::string()),
         (field, PublicFoldedValue::OptionNone, optional_i32_type()),
     ])
 }

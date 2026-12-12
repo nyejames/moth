@@ -16,6 +16,10 @@ A quoted literal, a list of characters and a text template can all produce
 the same string. Switching the type spelling requires no cast and makes
 no copy. Use `["[Char]"]` when you want to draw attention to the elements.
 The usual rules for shared access and mutation apply to both spellings.
+JavaScript keeps text in native strings. A field, collection element or map
+value retains text through a shared cell. Other bindings can share the cell
+when they need to observe the same edits. Wasm uses compact UTF-8 text.
+At compile time, text can retain resource segments until output placement.
 
 ### Strings in generic code
 
@@ -69,10 +73,10 @@ character have different types.
 ]
 
 Length and collection positions count Unicode scalar values. A displayed
-symbol can contain several scalars. A fresh literal or template can fill
-a fixed collection such as `["[16 Char]"]` when the compiler can prove it
-fits. An existing string keeps its type. See
-@../collections/#fixed-collections (Fixed collections).
+symbol can contain several scalars. A fixed collection such as
+`["[16 Char]"]` is a character buffer, not a string. Copy its characters
+into a string with `["[..buffer]"]` or interpolate the buffer in a text body.
+See @../collections/#fixed-collections (Fixed collections).
 
 ### Joining text
 
@@ -84,10 +88,10 @@ fits. An existing string keeps its type. See
     greeting = [:[first][second]!]      -- "Hello, world!"
 ]
 
-Each unspread head item contributes one element. `..` adds the elements of a
-collection. In a text body, each text contribution already contributes its
-characters. Spreading `parts` gives two texts again because spread opens only
-one level. The `+` operator accepts numbers only.
+A text head takes characters and strings. Spread with `..` to contribute the
+members of a character collection. In a text body, insert a string directly to
+include its characters. Spreading `parts` at `["[String]"]` gives two strings
+because spread opens only one level. The `+` operator accepts numbers only.
 
 Use `""` for empty text. An empty ordinary template body is invalid even
 when the result type is known. See @../templates (Templates) for interpolation,
@@ -122,8 +126,10 @@ You can also replace the whole value.
     ~text = "Hello"        -- "Hello"
 ]
 
-Mutation needs exclusive access. If a map still needs the text as a key,
-use `copy` when storing the key to keep editing the original independently.
+Mutation needs exclusive access. An edit computes new text and writes it
+back through the place you accessed, including a field or mutable alias.
+A failed edit leaves the original text intact. If a map still needs the
+text as a key, store a `copy` to keep editing the original independently.
 See @../collections/#hash-maps (Hash maps) for examples.
 
 ### Formatting a value in a body

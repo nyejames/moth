@@ -1,0 +1,4 @@
+@donor asset
+
+result #String = [loop asset |ch|:[ch]]
+~[:[result]]

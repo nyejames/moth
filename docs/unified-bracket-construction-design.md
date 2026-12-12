@@ -151,7 +151,9 @@ An ordinary head stores one element regardless of how it was produced. A map or 
 
 Spreading is shallow. Use an explicit `copy` on an eligible place for independent referents. Preserve element order, access, sharing, lifetime obligations and resource origins, including fixed-to-growable construction. Never copy opaque browser-owned objects or resolve URLs as a side effect of storing or spreading their values. Coalesce allocations only when the validated memory contract permits it and no observable difference remains.
 
-All `[T]` template outputs share typed construction from individual elements, element runs and sequence contributions, with common slot, wrapper and control-flow semantics. Completed constructions produce ordinary collections. Preserve compact text storage and cheap flat-collection paths without requiring a tree representation for every value.
+All `[T]` template outputs share typed construction from individual elements, element runs and sequence contributions, with common slot, wrapper and control-flow semantics. Completed constructions produce ordinary collections.
+
+`String` and growable `[Char]` name the same type. Changing the spelling does not copy a value. JavaScript keeps native text and uses a shared text cell when another binding or a retained edge needs to observe edits to the same referent. Wasm keeps compact UTF-8 handles. A mutation requires exclusive access and writes the replacement text through the receiver place on success. Failure leaves the referent unchanged. Fixed `[N Char]` keeps its ordinary fixed collection layout.
 
 Deferred producers remain compiler-owned and are limited to `Char` in this model. Resource and site-root anchors produce deferred character segments, never placeholder `Char` elements. Other element types can use ordinary const or runtime composition, but gain no deferred producer or custom body parser from this generalisation.
 

@@ -10,6 +10,7 @@ impl<'hir> JsEmitter<'hir> {
     pub(crate) fn emit_runtime_string_helpers(&mut self, emitted_code_uses_maps: bool) {
         self.emit_line("function __moth_value_to_string(value) {");
         self.with_indent(|emitter| {
+            emitter.emit_line("value = __moth_unwrap_text(value);");
             emitter.emit_line("if (value === undefined || value === null) {");
             emitter.with_indent(|em| em.emit_line("return \"\";"));
             emitter.emit_line("}");

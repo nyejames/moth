@@ -301,6 +301,27 @@ pub(crate) enum WasmLirStmt {
         buffer: WasmLirLocalId,
         handle: WasmLirLocalId,
     },
+    /// Convert an I32 Unicode scalar into a finalised UTF-8 handle.
+    StringFromChar {
+        dst: WasmLirLocalId,
+        scalar: WasmLirLocalId,
+    },
+    /// Count Unicode scalars, not UTF-8 bytes.
+    StringScalarLength {
+        dst: WasmLirLocalId,
+        handle: WasmLirLocalId,
+    },
+    /// Decode a scalar at an index already bounded by the compiler-owned iteration guard.
+    /// A violated guard is an invariant failure, not a recoverable collection error.
+    /// Updates the per-capture scalar index and byte offset to the selected scalar. The
+    /// capture's length snapshot initialises both to zero before the first selection.
+    StringScalarAt {
+        dst: WasmLirLocalId,
+        handle: WasmLirLocalId,
+        index: WasmLirLocalId,
+        cursor_index: WasmLirLocalId,
+        cursor_offset: WasmLirLocalId,
+    },
     /// Convert a signed integer carrier to a finalized decimal string handle.
     /// The emitter sign-extends I32 carriers; I64 carriers pass directly.
     StringFromI64 {

@@ -55,28 +55,29 @@ pub(crate) struct SourceBuildConfigContract {
 /// contract syntax lets source-header preparation and declaration-owned resolution share exactly
 /// the same type boundary.
 pub(crate) fn build_input_type_from_parsed(parsed: &ParsedTypeRef) -> Option<BuildInputType> {
-    let primitive = match parsed {
+    if let ParsedTypeRef::Optional { inner, .. } = parsed {
+        return primitive_build_input_type(inner).map(BuildInputType::Optional);
+    }
+    primitive_build_input_type(parsed).map(BuildInputType::Primitive)
+}
+
+fn primitive_build_input_type(parsed: &ParsedTypeRef) -> Option<PrimitiveBuildInputType> {
+    Some(match parsed {
         ParsedTypeRef::BuiltinString { .. } => PrimitiveBuildInputType::String,
+        ParsedTypeRef::Collection {
+            element,
+            fixed_capacity: None,
+            ..
+        } if matches!(element.as_ref(), ParsedTypeRef::BuiltinChar { .. }) => {
+            PrimitiveBuildInputType::String
+        }
         ParsedTypeRef::BuiltinFixedScalar { scalar, .. } => {
             PrimitiveBuildInputType::from_fixed_scalar(*scalar)?
         }
         ParsedTypeRef::BuiltinBool { .. } => PrimitiveBuildInputType::Bool,
         ParsedTypeRef::BuiltinChar { .. } => PrimitiveBuildInputType::Char,
-        ParsedTypeRef::Optional { inner, .. } => {
-            let primitive = match inner.as_ref() {
-                ParsedTypeRef::BuiltinString { .. } => PrimitiveBuildInputType::String,
-                ParsedTypeRef::BuiltinFixedScalar { scalar, .. } => {
-                    PrimitiveBuildInputType::from_fixed_scalar(*scalar)?
-                }
-                ParsedTypeRef::BuiltinBool { .. } => PrimitiveBuildInputType::Bool,
-                ParsedTypeRef::BuiltinChar { .. } => PrimitiveBuildInputType::Char,
-                _ => return None,
-            };
-            return Some(BuildInputType::Optional(primitive));
-        }
         _ => return None,
-    };
-    Some(BuildInputType::Primitive(primitive))
+    })
 }
 
 /// Return the canonical source spelling for a build-input contract type.

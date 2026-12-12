@@ -12,7 +12,7 @@ use super::return_alias::support::ProjectedSupport;
 use super::state::allocation_layer::bindings::BindingTarget;
 #[cfg(test)]
 use super::state::allocation_layer::identity::WrapperId;
-use super::state::allocation_layer::identity::{AllocId, CellId};
+use super::state::allocation_layer::identity::{AllocId, CellId, FieldKey};
 use super::state::layout::{FunctionLayout, OrderKey};
 use super::state::store::TypedStore;
 use super::state::{BorrowState, LocalState};
@@ -21,9 +21,9 @@ use super::transfer::access::overlap::{AccessFootprint, PlaceUse};
 use super::transfer::call_publication::{
     CapturedCallBatch, CapturedLane, apply_captured_call_batch_from,
 };
-use super::transfer::facts::{Carrier, Demand, ValueFactBuffer};
+use super::transfer::facts::{Carrier, CarrierValue, Demand, ValueFactBuffer};
 use super::transfer::observations::{
-    ObservationBoundary, ObservationCheckpoint, ValueObservations,
+    ObservationBoundary, ObservationCheckpoint, ReadDemand, ValueObservations, join_witness,
 };
 use super::transfer::{
     BlockTransferStats, BorrowTransferContext, InlineVec, InvokeTransfer, OperationView,
@@ -56,6 +56,7 @@ use crate::compiler_frontend::instrumentation::add_frontend_counter_lazy;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_call_summary::typed::guard::{GuardFacts, Role};
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 #[cfg(feature = "detailed_timers")]
@@ -148,7 +149,12 @@ impl FunctionObservations {
     fn solve<'s>(
         &'s self,
         layout: &FunctionLayout,
-    ) -> Option<(BlockId, &'s ObservationCheckpoint, &'s Carrier)> {
+    ) -> Option<(
+        BlockId,
+        &'s ObservationCheckpoint,
+        &'s Carrier,
+        Option<SourceSpan>,
+    )> {
         if !self
             .blocks
             .values()
@@ -187,36 +193,52 @@ impl FunctionObservations {
             .chain(self.edges.keys().map(|&(block, _)| block))
             .collect();
         let mut worklist: VecDeque<_> = pending.iter().copied().collect();
-        let mut entry_demand = FxHashMap::<BlockId, Demand>::default();
-        let mut conflict: Option<(BlockId, &ObservationCheckpoint, &Carrier)> = None;
+        let mut entry_demand = FxHashMap::<BlockId, ReadDemand>::default();
+        let mut conflict: Option<(
+            BlockId,
+            &ObservationCheckpoint,
+            &Carrier,
+            Option<SourceSpan>,
+        )> = None;
         while let Some(block) = worklist.pop_front() {
             pending.remove(&block);
-            let mut check = |checkpoint: &'s ObservationCheckpoint, demand: &Demand| {
+            let mut check = |checkpoint: &'s ObservationCheckpoint, demand: &ReadDemand| {
                 let offender = checkpoint
                     .candidates
                     .iter()
                     .filter(|carrier| {
-                        demand.contains(*carrier) || checkpoint.pending.contains(*carrier)
+                        demand.contains(carrier) || checkpoint.pending.contains(carrier)
                     })
                     .min();
-                if let Some(offender) = offender
-                    && conflict.is_none_or(|(prior_block, prior, prior_offender)| {
-                        (checkpoint.order, checkpoint.span, block.0, offender)
-                            < (prior.order, prior.span, prior_block.0, prior_offender)
-                    })
-                {
-                    conflict = Some((block, checkpoint, offender));
+                if let Some(offender) = offender {
+                    let witness = join_witness(
+                        demand.witness(offender),
+                        checkpoint.pending.witness(offender),
+                    );
+                    let rank = (checkpoint.order, checkpoint.span, block.0, offender);
+                    match &mut conflict {
+                        Some((prior_block, prior, prior_offender, prior_witness))
+                            if rank
+                                == (prior.order, prior.span, prior_block.0, *prior_offender) =>
+                        {
+                            *prior_witness = join_witness(*prior_witness, witness);
+                        }
+                        Some((prior_block, prior, prior_offender, _))
+                            if rank > (prior.order, prior.span, prior_block.0, *prior_offender) => {
+                        }
+                        _ => conflict = Some((block, checkpoint, offender, witness)),
+                    }
                 }
             };
-            let mut demand = Demand::default();
+            let mut demand = ReadDemand::default();
             for (edge, successor) in successors(block) {
                 let next = entry_demand.get(&successor);
                 if let Some(summary) = self.edges.get(&(block, edge)) {
                     let mut edge_demand = next.cloned().unwrap_or_default();
                     summary.backward(&mut edge_demand, &mut check);
-                    demand.extend(edge_demand);
+                    demand.merge(&edge_demand);
                 } else if let Some(next) = next {
-                    demand.extend(next.iter().cloned());
+                    demand.merge(next);
                 }
             }
             if let Some(summary) = self.blocks.get(&block) {
@@ -971,7 +993,7 @@ impl<'a> BorrowChecker<'a> {
         }
 
         // The verdict uses final executable edges and cannot change forward state.
-        if let Some((_, at, carrier)) = observations.solve(layout) {
+        if let Some((_, at, carrier, witness)) = observations.solve(layout) {
             let local = match carrier {
                 Carrier::Cell(CellId::Slot(slot), ..) | Carrier::Route(slot, ..) => {
                     Some(slot.local)
@@ -982,6 +1004,20 @@ impl<'a> BorrowChecker<'a> {
             };
             let diagnostics = &transfer_context.diagnostics;
             let name = |local: usize| diagnostics.local_place(layout.local_ids[local]);
+            if let Carrier::Cell(
+                CellId::Projected(_, FieldKey::MapKey),
+                CarrierValue::Allocation(_),
+                _,
+            ) = carrier
+            {
+                return Err(diagnostics.invalid_mutable_access(
+                    at.actor.map_or(DiagnosticPlace::Unknown, name),
+                    InvalidMutableAccessReason::RetainedMapKey,
+                    None,
+                    witness,
+                    at.span,
+                ));
+            }
             return Err(diagnostics.invalid_mutable_access(
                 at.actor.map_or(DiagnosticPlace::Unknown, name),
                 InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
@@ -1679,7 +1715,7 @@ impl<'a> BorrowChecker<'a> {
                     }
                     let mut access = AccessFootprint::cells(resolved.address, PlaceUse::Read);
                     access.content = resolved.content;
-                    observations.tail.observe(successor_input, &access, true, Some(source_index));
+                    observations.tail.observe(successor_input, &access, true, Some(source_index), None);
                 }
                 let payload = successor_input.capture_jump_value(
                     source_index,

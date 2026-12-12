@@ -15,7 +15,7 @@ use crate::compiler_frontend::hir::terminators::{HirJumpArgument, HirTerminator}
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ControlFlowStrategy {
+pub(super) enum ControlFlowStrategy {
     Structured,
     Dispatcher,
 }
@@ -27,10 +27,12 @@ enum BranchTermination {
 }
 
 impl<'hir> JsEmitter<'hir> {
-    pub(crate) fn emit_function(
+    pub(super) fn emit_function(
         &mut self,
         function: &'hir HirFunction,
+        declaration_blocks: &[BlockId],
         live_blocks: &[BlockId],
+        strategy: ControlFlowStrategy,
     ) -> Result<(), InfrastructureFailure> {
         let function_name = self.function_name(function.id)?.to_owned();
 
@@ -47,11 +49,9 @@ impl<'hir> JsEmitter<'hir> {
 
         self.indent += 1;
 
-        let declaration_blocks = self.collect_declaration_blocks(function.entry)?;
-        self.emit_function_local_declarations(function, &declaration_blocks)?;
+        self.emit_function_local_declarations(function, declaration_blocks)?;
         self.emit_parameter_binding_setup(function)?;
 
-        let strategy = self.choose_control_flow_strategy(function)?;
         self.current_function = Some(function);
         let emit_body_result = match strategy {
             ControlFlowStrategy::Structured => self.emit_structured_function_body(function),
@@ -60,6 +60,7 @@ impl<'hir> JsEmitter<'hir> {
             }
         };
         self.current_function = None;
+        self.text_storage = Default::default();
         emit_body_result?;
 
         self.indent -= 1;
@@ -122,9 +123,8 @@ impl<'hir> JsEmitter<'hir> {
     ) -> Result<(), InfrastructureFailure> {
         for parameter_local in &function.params {
             let parameter_name = self.local_name(*parameter_local)?;
-            self.emit_line(&format!(
-                "{parameter_name} = __moth_param_binding({parameter_name});"
-            ));
+            let setup = self.text_parameter_binding(*parameter_local);
+            self.emit_line(&format!("{parameter_name} = {setup}({parameter_name});"));
         }
 
         if !function.params.is_empty() {
@@ -134,7 +134,7 @@ impl<'hir> JsEmitter<'hir> {
         Ok(())
     }
 
-    fn choose_control_flow_strategy(
+    pub(super) fn choose_control_flow_strategy(
         &self,
         function: &HirFunction,
     ) -> Result<ControlFlowStrategy, InfrastructureFailure> {
@@ -177,19 +177,23 @@ impl<'hir> JsEmitter<'hir> {
 
         let mut captured_values = Vec::with_capacity(args.len());
         for argument in args {
-            let source_name = self.local_name(argument.source)?.to_owned();
+            // Jump producers stage identity at the earlier definition. Their edge only consumes
+            // that staged value, so a fresh compact string needs no new retained cell here.
             let captured_name = self.next_temp_identifier("__jump_arg");
+            let source = self.local_name(argument.source)?;
             self.emit_line(&format!(
-                "const {captured_name} = __moth_read({source_name});"
+                "const {captured_name} = __moth_read_storage({source});"
             ));
             captured_values.push(captured_name);
         }
 
         for (argument, captured_name) in args.iter().zip(captured_values) {
-            let destination_name = self.local_name(argument.destination)?.to_owned();
-            self.emit_line(&format!(
-                "{destination_name} = __moth_binding({captured_name});"
-            ));
+            self.emit_value_destination(
+                crate::compiler_frontend::hir::statements::HirLocalDestination::Define(
+                    argument.destination,
+                ),
+                &captured_name,
+            )?;
         }
 
         Ok(())

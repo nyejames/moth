@@ -294,6 +294,7 @@ pub enum InvalidMutableAccessReason {
     ImmutablePlace,
     OverlappingAccess,
     AliasedValueRequiresExclusiveAccess,
+    RetainedMapKey,
 }
 
 /// Why an access is no longer valid during const execution.
@@ -360,9 +361,7 @@ impl UnsupportedBackendFeatureReason {
             Self::StructRangeVariantPayloadExpressions => {
                 "struct literals, ranges, and variant payload reads"
             }
-            Self::TemplateChunkTypes => {
-                "string template chunks of type Bool, Char, Byte, float, or unit"
-            }
+            Self::TemplateChunkTypes => "string template chunks of type Bool, Byte, float or unit",
             Self::ProjectedPlaces => "projected place reads",
             Self::LinkedFunctionTargets => "module-private and generated function calls",
             Self::MatchTerminators => "match control flow",

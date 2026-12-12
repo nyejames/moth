@@ -125,6 +125,26 @@ impl AllocTable {
         }
     }
 
+    pub(super) fn call_family_counterparts(&self, id: AllocId) -> impl Iterator<Item = AllocId> {
+        let backing = self.call_family_backing(id);
+        backing
+            .and_then(|backing| self.call_routes.get(&backing))
+            .into_iter()
+            .flat_map(CallRoutes::roots)
+            .chain(backing)
+            .filter_map(move |root| self.existing_corresponding_child(id, root))
+            .filter(move |&counterpart| counterpart != id)
+    }
+
+    fn existing_corresponding_child(&self, id: AllocId, root: AllocId) -> Option<AllocId> {
+        if let Some((parent, key)) = self.parent(id) {
+            let parent = self.existing_corresponding_child(parent, root)?;
+            self.index.get(&AllocKey::Child(parent, key)).copied()
+        } else {
+            Some(root)
+        }
+    }
+
     fn corresponding_child(&mut self, id: AllocId, root: AllocId) -> AllocId {
         if let Some((parent, key)) = self.parent(id) {
             let parent = self.corresponding_child(parent, root);

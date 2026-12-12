@@ -879,7 +879,7 @@ fn exactly_one_operand_is_plain_string(
 }
 
 fn is_plain_string(types: &TypeDisplaySnapshot, type_id: TypeDisplayId) -> bool {
-    matches!(types.shape(type_id), TypeDisplayShape::String)
+    crate::compiler_frontend::datatypes::display::is_text_type(types, type_id)
 }
 
 /// The generic parameter an operand names, if its captured type snapshot records one.

@@ -365,10 +365,7 @@ pub(crate) fn render_compile_time_evaluation_error(
 }
 
 fn unsupported_template_head_type_message(type_name: &str) -> String {
-    format!(
-        "Template head expressions only accept final scalar or textual values. Found: {}",
-        type_name
-    )
+    format!("A value of type {type_name} cannot contribute text at this position.")
 }
 
 /// Names one side of a rejected head-item pair: a directive with its `$` marker, or `an

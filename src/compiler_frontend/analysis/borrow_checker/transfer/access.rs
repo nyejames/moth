@@ -487,6 +487,7 @@ fn check_assignment(
                 &footprint(resolved, PlaceUse::Acquire),
                 false,
                 Some(acquisition.source),
+                check.span,
             );
         }
     }

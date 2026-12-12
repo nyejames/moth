@@ -631,6 +631,7 @@ pub(crate) struct HirSideTable {
     // -------------------------------------------------------------------------
     local_names: FxHashMap<LocalId, PathId>,
     local_origins: FxHashMap<LocalId, HirLocalOrigin>,
+    guarded_text_iterations: FxHashSet<LocalId>,
     /// Authored place text for call-operand captures, such as `holder.items`. Kept apart from
     /// `local_names`, which also feeds backend identifiers.
     operand_capture_displays: FxHashMap<LocalId, PathId>,
@@ -664,6 +665,7 @@ impl HirSideTable {
         self.local_names.clear();
         self.terminator_spans.clear();
         self.local_origins.clear();
+        self.guarded_text_iterations.clear();
         self.operand_capture_displays.clear();
         self.call_operands.rows = None;
         self.function_names.clear();
@@ -727,6 +729,8 @@ impl HirSideTable {
         };
         self.local_names.retain(|id, _| live_locals.contains(id));
         self.local_origins.retain(|id, _| live_locals.contains(id));
+        self.guarded_text_iterations
+            .retain(|id| live_locals.contains(id));
         self.operand_capture_displays
             .retain(|id, _| live_locals.contains(id));
         self.ast_to_hir = std::mem::take(&mut self.ast_to_hir)
@@ -1050,6 +1054,15 @@ impl HirSideTable {
     #[inline]
     pub(crate) fn local_origin_kind(&self, local_id: LocalId) -> Option<HirLocalOriginKind> {
         self.local_origin(local_id).map(|origin| origin.kind)
+    }
+
+    /// Mark the immutable source captured by a loop whose CFG guards every scalar index.
+    pub(crate) fn record_guarded_text_iteration(&mut self, source: LocalId) {
+        self.guarded_text_iterations.insert(source);
+    }
+
+    pub(crate) fn is_guarded_text_iteration(&self, source: LocalId) -> bool {
+        self.guarded_text_iterations.contains(&source)
     }
 
     /// Returns the interned path for a function.

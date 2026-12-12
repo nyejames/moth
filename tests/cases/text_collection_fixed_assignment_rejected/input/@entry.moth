@@ -1,0 +1,3 @@
+fixed [4 Char] = ['A']
+text String = fixed
+~[:unreachable]

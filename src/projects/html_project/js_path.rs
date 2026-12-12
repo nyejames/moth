@@ -140,7 +140,7 @@ pub(crate) fn compile_html_module_js(
     } = input;
     let structural_string_urls = structural_url_renderer
         .lowering_map(&module.executable.resource_table, input.reachability)?;
-    let js_lowering_config = JsLoweringConfig::html_page_bundle(
+    let mut js_lowering_config = JsLoweringConfig::html_page_bundle(
         input.build_profile.is_release(),
         Arc::clone(&input.external_package_registry),
         input.reachability.backend_selection().clone(),
@@ -148,7 +148,9 @@ pub(crate) fn compile_html_module_js(
         Arc::clone(&module_private_function_names),
         Arc::clone(&generated_function_names),
     )
-    .with_structural_string_urls(Arc::clone(&structural_string_urls));
+    .with_structural_string_urls(Arc::clone(&structural_string_urls))
+    .with_borrow_facts(input.borrow_facts);
+    js_lowering_config.shared_text_cell_set = !linked_modules.is_empty();
 
     let mut js_module = {
         timing_scope!(
@@ -172,7 +174,7 @@ pub(crate) fn compile_html_module_js(
                 &linked.module.executable.resource_table,
                 linked.reachability,
             )?;
-            let linked_config = JsLoweringConfig::html_page_bundle(
+            let mut linked_config = JsLoweringConfig::html_page_bundle(
                 input.build_profile.is_release(),
                 Arc::clone(&linked.module.link_facts.external_package_registry),
                 linked.reachability.backend_selection().clone(),
@@ -180,7 +182,9 @@ pub(crate) fn compile_html_module_js(
                 Arc::clone(&module_private_function_names),
                 Arc::clone(&linked.generated_function_names),
             )
-            .with_structural_string_urls(linked_structural_string_urls);
+            .with_structural_string_urls(linked_structural_string_urls)
+            .with_borrow_facts(linked.module.executable.borrow_analysis.borrow_facts());
+            linked_config.shared_text_cell_set = true;
             let linked_js = {
                 timing_scope!(
                     timing_guard_backend_js_lower_linked,
@@ -317,7 +321,7 @@ fn assemble_isolated_module_sources(
     shared_names.sort();
     shared_names.dedup();
 
-    let mut source = String::new();
+    let mut source = String::from(crate::backends::js::JS_TEXT_CELL_SET);
     if !shared_names.is_empty() {
         source.push_str("let ");
         source.push_str(&shared_names.join(", "));

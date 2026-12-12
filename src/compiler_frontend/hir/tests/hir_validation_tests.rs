@@ -2086,12 +2086,12 @@ fn validator_rejects_string_append_with_non_string_result() {
     assert!(
         error
             .message
-            .contains("StringAppend must produce a String from a String accumulator")
+            .contains("StringAppend must produce String with String or Char on the left")
     );
 }
 
 #[test]
-fn validator_rejects_string_append_with_non_string_accumulator() {
+fn validator_rejects_string_append_with_non_text_left_operand() {
     let (string_table, mut module, type_environment) = minimal_lowered_hir_module();
     let span = None;
     let expression = append_expression_for_validation(
@@ -2116,11 +2116,11 @@ fn validator_rejects_string_append_with_non_string_accumulator() {
         &type_environment,
         &ExternalPackageRegistry::new(),
     )
-    .expect_err("StringAppend with a non-String accumulator should fail validation");
+    .expect_err("StringAppend with a non-text left operand should fail validation");
     assert!(
         error
             .message
-            .contains("StringAppend must produce a String from a String accumulator")
+            .contains("StringAppend must produce String with String or Char on the left")
     );
 }
 

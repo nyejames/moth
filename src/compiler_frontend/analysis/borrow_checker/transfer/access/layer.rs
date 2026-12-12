@@ -244,32 +244,6 @@ fn visit_construction_children<T>(
     }
 }
 
-/// Follow values carried by the expression, not operands consumed to compute it.
-pub(super) fn visit_retained_places(
-    expressions: &HirExpressionStore,
-    value: HirValueId,
-    visit: &mut impl FnMut(&HirPlace, HirValueId) -> Result<(), BorrowCheckError>,
-) -> Result<(), BorrowCheckError> {
-    let expression = expressions.expression(value);
-    match &expression.kind {
-        HirExpressionKind::Load(place) if expression.value_kind != ValueKind::Const => {
-            visit(place, value)
-        }
-        HirExpressionKind::VariantPayloadGet { source, .. }
-        | HirExpressionKind::Cast {
-            source,
-            policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
-        } => visit_retained_places(expressions, *source, visit),
-        kind if kind.is_aggregate_construction() => {
-            visit_construction_children(expressions, kind, |_, child| {
-                visit_retained_places(expressions, child, visit).err()
-            })
-            .map_or(Ok(()), Err)
-        }
-        _ => Ok(()),
-    }
-}
-
 fn payload_key(variant: usize, field: usize) -> FieldKey {
     FieldKey::Payload {
         variant: variant as u32,

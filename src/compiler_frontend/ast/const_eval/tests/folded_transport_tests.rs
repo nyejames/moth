@@ -629,11 +629,11 @@ fn folded_graph_round_trips_shared_coercions_and_shared_inner_allocations() {
 }
 
 fn folded_collection_identity(
-    element: CanonicalBuiltinType,
+    element: CanonicalTypeIdentity,
     fixed_capacity: Option<usize>,
 ) -> CanonicalTypeIdentity {
     CanonicalTypeIdentity::Collection {
-        element: Box::new(CanonicalTypeIdentity::Builtin(element)),
+        element: Box::new(element),
         fixed_capacity,
     }
 }
@@ -678,16 +678,19 @@ fn folded_import_rejects_shared_collection_coercions_that_change_capacity_or_ele
         type_environment: TypeEnvironment::new(),
         path_fork: PathInternerFork::empty(),
     };
-    let fixed = folded_collection_identity(CanonicalBuiltinType::String, Some(2));
-    let growable = folded_collection_identity(CanonicalBuiltinType::String, None);
+    let fixed = folded_collection_identity(CanonicalTypeIdentity::string(), Some(2));
+    let growable = folded_collection_identity(CanonicalTypeIdentity::string(), None);
     for (source, target) in [
         (
             &fixed,
-            folded_collection_identity(CanonicalBuiltinType::String, Some(4)),
+            folded_collection_identity(CanonicalTypeIdentity::string(), Some(4)),
         ),
         (
             &fixed,
-            folded_collection_identity(CanonicalBuiltinType::Bool, None),
+            folded_collection_identity(
+                CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool),
+                None,
+            ),
         ),
         (&growable, fixed.clone()),
     ] {
@@ -724,8 +727,8 @@ fn folded_import_rejects_shared_collection_coercions_that_change_capacity_or_ele
 
 #[test]
 fn folded_import_rejects_mixed_collection_views_only_when_their_backing_is_shared() {
-    let fixed = folded_collection_identity(CanonicalBuiltinType::String, Some(2));
-    let growable = folded_collection_identity(CanonicalBuiltinType::String, None);
+    let fixed = folded_collection_identity(CanonicalTypeIdentity::string(), Some(2));
+    let growable = folded_collection_identity(CanonicalTypeIdentity::string(), None);
     // Either view can author the backing allocation. An equal-type transparent wrapper must
     // not conceal a fixed occurrence, or itself look like an exposed use under the erasure.
     for (erased_first, shared) in [(false, true), (true, true), (false, false), (true, false)] {
@@ -807,8 +810,8 @@ fn folded_import_rejects_mixed_collection_views_only_when_their_backing_is_share
 
 #[test]
 fn folded_import_collection_view_preserves_wasm_collection_capability() {
-    let fixed = folded_collection_identity(CanonicalBuiltinType::String, Some(2));
-    let growable = folded_collection_identity(CanonicalBuiltinType::String, None);
+    let fixed = folded_collection_identity(CanonicalTypeIdentity::string(), Some(2));
+    let growable = folded_collection_identity(CanonicalTypeIdentity::string(), None);
     let registry = ExternalPackageRegistry::new();
     for items in [
         vec![],
@@ -1899,6 +1902,10 @@ fn folded_slot_types_survive_constant_storage_export_and_import() {
         let body = js_imported_body(&js.source);
         let expected_return = match (optional, present) {
             (false, _) => format!("return {};", leaf.js_literal()),
+            (true, true) if matches!(leaf, SlotLeaf::Text) => format!(
+                "return {{ tag: \"some\", \"value\": __moth_retained_text({}) }};",
+                leaf.js_literal()
+            ),
             (true, true) => format!(
                 "return {{ tag: \"some\", \"value\": {} }};",
                 leaf.js_literal()

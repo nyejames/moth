@@ -690,6 +690,7 @@ fn copy_tir_node_with_active_slot_plan(
                     origin,
                     output,
                     receiver_witness,
+                    text_body_interpolation,
                 } => {
                     copy_state.record_dynamic_expression();
 
@@ -703,6 +704,7 @@ fn copy_tir_node_with_active_slot_plan(
                         origin,
                         output,
                         receiver_witness,
+                        text_body_interpolation,
                     }
                 }
 

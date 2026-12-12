@@ -129,7 +129,7 @@ fn check_typed_lookup(copied: bool) {
         ),
         &mut CallActuals::new(&args),
         Some(HirLocalDestination::Define(receiving)),
-        CallStorage::Get,
+        CallStorage::Get { map: false },
         None,
     )
     .unwrap()

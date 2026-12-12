@@ -10,9 +10,7 @@ use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::{
     Ast, AstBuildContext, AstBuildInput, FileValueResolutionServices,
 };
-use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalTypeIdentity,
-};
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::{
     CompilationOutcome, CompilationResult, InfrastructureErrors,
 };
@@ -488,7 +486,7 @@ fn core_prelude_interface_with_root_and_nested_constant(
         origin: nested_origin,
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+            type_identity: CanonicalTypeIdentity::string(),
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                 nested_text.to_owned(),
             )),
@@ -530,7 +528,7 @@ fn constant_core_prelude_interface(
             origin: constant_origin,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     folded_text.to_owned(),
                 )),
@@ -2120,7 +2118,7 @@ fn same_package_constant_reexport_enters_the_flat_prelude() {
             origin: constant_origin,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     "from css constants".to_owned(),
                 )),

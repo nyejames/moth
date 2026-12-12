@@ -722,9 +722,7 @@ fn effective_project_fields_share_optional_types_values_and_fingerprints() {
     let version = &fields[1];
     let author = &fields[2];
     let private_input = &fields[4];
-    let optional_string = CanonicalTypeIdentity::Option(Box::new(CanonicalTypeIdentity::Builtin(
-        CanonicalBuiltinType::String,
-    )));
+    let optional_string = CanonicalTypeIdentity::Option(Box::new(CanonicalTypeIdentity::string()));
     assert_eq!(version.type_identity, optional_string);
     assert_eq!(
         version.value,

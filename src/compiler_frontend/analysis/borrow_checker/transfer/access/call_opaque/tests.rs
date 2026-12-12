@@ -551,7 +551,7 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
             (
                 TypeId(1),
                 ReachType {
-                    identity: Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
+                    identity: Some(CanonicalTypeIdentity::string()),
                     allocation: true,
                     children: vec![(inside, TypeId(2))],
                 },

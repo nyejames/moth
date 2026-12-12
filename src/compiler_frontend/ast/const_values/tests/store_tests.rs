@@ -243,6 +243,7 @@ fn ingest_template(folded: ConstStringValue) -> (ConstValueStore, ConstValueId) 
         .ingest_view(
             builder.view(root).expect("bound root"),
             &TypeEnvironment::default(),
+            &mut StringTable::default(),
             &mut |_| {
                 Ok(ConstTemplateValue::Folded {
                     value: folded.clone(),
@@ -633,6 +634,7 @@ fn ingest_view_reads_a_deep_expression_chain_without_recursion() {
                 .ingest_view(
                     builder.view(expression).expect("bound root"),
                     &TypeEnvironment::default(),
+                    &mut StringTable::default(),
                     &mut |_| {
                         Err(InfrastructureFailure::internal(
                             CompilerStage::ConstantEvaluation,
@@ -763,7 +765,7 @@ fn insert_graph_collection(
         )
         .unwrap();
     if shared {
-        store.mark_imported_allocation(id).unwrap();
+        store.mark_owned_allocation(id).unwrap();
     }
     id
 }

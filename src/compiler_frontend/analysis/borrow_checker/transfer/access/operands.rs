@@ -330,11 +330,13 @@ fn prepare_held_operand(
         check.tracker.report(&plan.roots, plan.access.usage.kind());
         check.stats.conflicts_checked += 1;
         if check.state.has_dependency_carriers() {
-            check
-                .stats
-                .observations
-                .tail
-                .observe(check.state, &plan.access, false, actor);
+            check.stats.observations.tail.observe(
+                check.state,
+                &plan.access,
+                false,
+                actor,
+                check.span,
+            );
         }
     }
     Ok(HeldCallOperand {
@@ -896,6 +898,7 @@ pub(super) fn check_call_arguments(
     mut plans: InlineVec<Option<EvaluatedCallOperand>>,
     storage: CallStorage,
     mut retains_argument: impl FnMut(usize) -> bool,
+    key_writes: Option<Vec<super::super::observations::ObservationCheckpoint>>,
     on_edge: bool,
 ) -> Result<Vec<crate::compiler_frontend::analysis::borrow_checker::transfer::observations::ObservationCheckpoint>, BorrowCheckError>{
     let mut operand_index = None;
@@ -1024,8 +1027,12 @@ pub(super) fn check_call_arguments(
             validation.tracker,
             input.current_order,
             input.location,
-            storage.reaches_children(),
-            on_edge && !storage.reaches_children(),
+            super::super::observations::CallObservationEffects {
+                user_call: storage.reaches_children(),
+                reads_map_entries: storage.observes_map_keys(),
+                key_writes,
+                defer_writes: on_edge && !storage.reaches_children(),
+            },
         )
     } else {
         Vec::new()

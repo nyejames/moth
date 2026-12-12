@@ -96,6 +96,7 @@ unit_code! {
         ImmutablePlace = 1,
         OverlappingAccess = 2,
         AliasedValueRequiresExclusiveAccess = 3,
+        RetainedMapKey = 4,
     }
 }
 
@@ -322,6 +323,12 @@ pub(crate) fn invalid_mutable_access(
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
     let draft = invalid_mutable_access_draft(place, reason, conflicting_place, None, span);
+    if reason == InvalidMutableAccessReason::RetainedMapKey {
+        return match conflicting_span {
+            Some(span) => draft.with_label(Some(span), Some(LabelDraftMessage::MapKeyUse)),
+            None => draft,
+        };
+    }
     with_conflicting_access_label(draft, conflicting_span)
 }
 
@@ -594,7 +601,7 @@ diagnostic_family! {
             related_place: OptPlaceFact,
             read_only_access: OptUnitFact<ReadOnlyAccess>,
         ],
-        labels: [LabelMessageCode::CONFLICTING_ACCESS],
+        labels: [LabelMessageCode::CONFLICTING_ACCESS, LabelMessageCode::MAP_KEY_USE],
         extra: None,
         ctor: manual,
         reason_key: reason,

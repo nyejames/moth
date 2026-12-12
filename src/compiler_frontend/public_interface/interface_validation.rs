@@ -523,7 +523,7 @@ fn core_trait_requirement(
     let (requirement_name, success_type, error_type) = match identity {
         CanonicalCoreTraitIdentity::Displayable => (
             DISPLAYABLE_REQUIREMENT_NAME,
-            CanonicalBuiltinType::String,
+            CanonicalTypeIdentity::string(),
             None,
         ),
         CanonicalCoreTraitIdentity::Castable {
@@ -544,16 +544,14 @@ fn core_trait_requirement(
 
             (
                 metadata.requirement_name,
-                canonical_builtin_for_cast_target(target),
+                canonical_type_for_cast_target(target),
                 error_type,
             )
         }
     };
 
     let return_contract = PublicTraitReturnContract::Returns {
-        success: vec![TraitSurfaceTypeIdentity::Concrete(Box::new(
-            CanonicalTypeIdentity::Builtin(success_type),
-        ))],
+        success: vec![TraitSurfaceTypeIdentity::Concrete(Box::new(success_type))],
         error: error_type.map(|error_type| {
             TraitSurfaceTypeIdentity::Concrete(Box::new(CanonicalTypeIdentity::Builtin(error_type)))
         }),
@@ -567,15 +565,15 @@ fn core_trait_requirement(
     })
 }
 
-fn canonical_builtin_for_cast_target(target: BuiltinCastTarget) -> CanonicalBuiltinType {
-    match target {
+fn canonical_type_for_cast_target(target: BuiltinCastTarget) -> CanonicalTypeIdentity {
+    CanonicalTypeIdentity::Builtin(match target {
+        BuiltinCastTarget::String => return CanonicalTypeIdentity::string(),
         BuiltinCastTarget::Bool => CanonicalBuiltinType::Bool,
-        BuiltinCastTarget::String => CanonicalBuiltinType::String,
         BuiltinCastTarget::Char => CanonicalBuiltinType::Char,
         BuiltinCastTarget::Error => CanonicalBuiltinType::Error,
         BuiltinCastTarget::Fixed(scalar) => CanonicalBuiltinType::FixedScalar(scalar),
         BuiltinCastTarget::Number(scale) => CanonicalBuiltinType::Number(scale),
-    }
+    })
 }
 
 fn validate_evidence_method_shape(
@@ -1475,9 +1473,7 @@ fn has_canonical_allocation_surface(ty: &CanonicalTypeIdentity) -> bool {
             | CanonicalBuiltinType::None
             | CanonicalBuiltinType::FixedScalar(_)
             | CanonicalBuiltinType::Number(_) => false,
-            CanonicalBuiltinType::String
-            | CanonicalBuiltinType::Range
-            | CanonicalBuiltinType::Error => true,
+            CanonicalBuiltinType::Range | CanonicalBuiltinType::Error => true,
         },
         CanonicalTypeIdentity::AnonymousConstRecord
         | CanonicalTypeIdentity::GenericParameter(_) => false,

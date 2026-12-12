@@ -295,6 +295,7 @@ fn structural_string_round_trips_through_public_projection_and_import_materialis
     let PublicDeclarationSemantics::Constant(constant) = &draft.declarations[0].semantics else {
         panic!("expected the projected declaration to be a constant");
     };
+    assert_eq!(constant.type_identity, CanonicalTypeIdentity::string());
     let PublicFoldedValue::String(OwnedFoldedString::Pieces(projected_pieces)) =
         &constant.folded_value
     else {
@@ -311,8 +312,11 @@ fn structural_string_round_trips_through_public_projection_and_import_materialis
 
     let mut consumer_materialiser = ConsumerFoldedValueMaterialiser::new();
     assert!(consumer_materialiser.module_resources.origins().is_empty());
-    let consumer_string_type_id = consumer_materialiser.type_environment.builtins().string;
     let mut consumer_string_table = StringTable::new();
+    let consumer_string_type_id = consumer_materialiser
+        .intern_canonical_type(&constant.type_identity, &mut consumer_string_table)
+        .unwrap();
+    assert_eq!(consumer_string_type_id, builtin_type_ids::STRING);
     let mut consumer_constants = ConstValueStore::default();
     let _path_fork = PathInternerFork::empty();
     let materialised = materialize_public_folded_value(
@@ -816,7 +820,7 @@ fn named_struct_record_import_keeps_the_struct_instance_path() {
     let folded = PublicFoldedValue::Record(vec![
         PublicFoldedField {
             name: "title".to_owned(),
-            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+            type_identity: CanonicalTypeIdentity::string(),
             value: PublicFoldedValue::String(OwnedFoldedString::Text("Moth".to_owned())),
         },
         PublicFoldedField {
@@ -1001,6 +1005,60 @@ fn folded_graph_import_remaps_definitions_per_root_and_keeps_occurrence_provenan
         import(),
         "separate imports must own separate definitions"
     );
+}
+
+#[test]
+fn folded_text_import_retains_shared_and_distinct_allocations() {
+    let mut importer = ConsumerFoldedValueMaterialiser::new();
+    let mut strings = StringTable::new();
+    let mut constants = ConstValueStore::default();
+    let text = importer
+        .intern_canonical_type(&CanonicalTypeIdentity::string(), &mut strings)
+        .unwrap();
+    let outer = importer.type_environment.intern_collection(text, None);
+    let definition = |index| PublicFoldedValue::AllocationDefinition {
+        index,
+        definition: Box::new(FoldedAllocationDefinition {
+            type_identity: CanonicalTypeIdentity::string(),
+            value: PublicFoldedValue::String(OwnedFoldedString::Text("λ🙂".to_owned())),
+            provenance: SyntheticInterfaceProvenance::empty(),
+        }),
+    };
+    let folded = PublicFoldedValue::Collection(vec![
+        definition(0),
+        PublicFoldedValue::AllocationReference {
+            index: 0,
+            provenance: SyntheticInterfaceProvenance::empty(),
+        },
+        definition(1),
+    ]);
+    let root = materialize_public_folded_value(
+        &mut importer,
+        &folded,
+        outer,
+        &mut constants,
+        &mut strings,
+        None,
+    )
+    .unwrap();
+    let Some(ConstValuePayload::Collection(items)) = constants.payload(root) else {
+        panic!("the imported outer collection must retain its members");
+    };
+    let [first, alias, independent] = items.as_slice() else {
+        panic!("the imported allocation graph must retain three occurrences");
+    };
+    let first_definition = constants.shared_allocation(*first).unwrap();
+    assert_eq!(constants.shared_allocation(*alias), Some(first_definition));
+    assert_ne!(
+        constants.shared_allocation(*independent).unwrap(),
+        first_definition
+    );
+    for &item in items {
+        assert!(matches!(
+            constants.payload(item),
+            Some(ConstValuePayload::String(ConstStringValue::Text(id))) if strings.resolve(*id) == "λ🙂"
+        ));
+    }
 }
 
 #[test]

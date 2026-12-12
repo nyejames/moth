@@ -863,7 +863,7 @@ fn authored_empty_value_matches_field_type(
 /// Project a schema leaf shape onto the folded-value type identity that owns it.
 fn canonical_identity_for_shape(shape: &ConfigFieldShape) -> Option<CanonicalTypeIdentity> {
     let builtin = match shape {
-        ConfigFieldShape::String => CanonicalBuiltinType::String,
+        ConfigFieldShape::String => return Some(CanonicalTypeIdentity::string()),
         ConfigFieldShape::FixedScalar(scalar) => CanonicalBuiltinType::FixedScalar(*scalar),
         ConfigFieldShape::Bool => CanonicalBuiltinType::Bool,
         ConfigFieldShape::Char => CanonicalBuiltinType::Char,

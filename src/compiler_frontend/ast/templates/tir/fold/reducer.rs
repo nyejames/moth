@@ -1782,34 +1782,47 @@ fn contribute_ordered_constant(
         _ => None,
     };
     let id = id.ok_or_else(|| non_foldable_ordered_operand(expression_span))?;
-    Ok(output_state.append_ordered_items(ordered_operand_items(
-        role,
-        &id,
-        fold_context.const_values,
-    )?)?)
-}
-
-fn ordered_operand_items<'a>(
-    role: OrderedContributionRole,
-    id: &'a ConstValueId,
-    constants: &'a ConstValueStore,
-) -> Result<&'a [ConstValueId], TemplateError> {
-    match role {
-        OrderedContributionRole::StoreOne => Ok(std::slice::from_ref(id)),
-        OrderedContributionRole::SpliceElements => ordered_splice_items(constants.payload(*id)),
+    if role == OrderedContributionRole::StoreOne {
+        return Ok(output_state.append_ordered_items(std::slice::from_ref(&id))?);
     }
-}
-
-fn ordered_splice_items(
-    payload: Option<&ConstValuePayload>,
-) -> Result<&[ConstValueId], TemplateError> {
-    match payload {
-        Some(ConstValuePayload::Collection(items)) => Ok(items),
-        _ => Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "TIR fold: splice contribution lost its collection payload.",
-        )
-        .into()),
+    match fold_context.const_values.payload(id) {
+        Some(ConstValuePayload::Collection(items)) => Ok(output_state.append_ordered_items(items)?),
+        Some(payload @ ConstValuePayload::String(_)) => {
+            use crate::compiler_frontend::ast::const_eval::{
+                ConstStringRequirement, concrete_payload_text,
+            };
+            let text = concrete_payload_text(
+                payload,
+                expression_span,
+                ConstStringRequirement::CharacterObservation,
+                fold_context.string_table,
+            )?
+            .ok_or_else(ordered_lane_mismatch)?;
+            let work = fold_context
+                .template_work
+                .as_ref()
+                .ok_or_else(ordered_lane_mismatch)?;
+            let mut budget = EagerOrderedPublication::new(work, expression_span);
+            let chars = fold_context.string_table.resolve(text).chars();
+            let destination = output_state.reserve_ordered_items(chars.clone().count())?;
+            for scalar in chars {
+                budget.step()?;
+                let metadata = ConstValueMetadata::resolved(
+                    builtin_type_ids::CHAR,
+                    expression_span,
+                    ValueMode::ImmutableOwned,
+                );
+                let member = fold_context.const_values.insert_budgeted_value(
+                    metadata,
+                    ConstValuePayload::Char(scalar),
+                    &mut budget,
+                )?;
+                destination.values.push(member);
+            }
+            budget.commit();
+            Ok(())
+        }
+        _ => Err(ordered_lane_mismatch().into()),
     }
 }
 
@@ -1855,6 +1868,7 @@ fn ingest_ordered_aggregate(
     let result = context.const_values.ingest_staged_view(
         context.expression_builder.view(root)?,
         types,
+        context.string_table,
         &mut |_| {
             templates.next().ok_or_else(|| {
                 InfrastructureFailure::internal(
@@ -1888,6 +1902,9 @@ fn ingest_ordered_aggregate(
 /// Nominal and other opaque types take the general template-aware path.
 fn type_may_hold_text_template(types: &TypeEnvironment, mut type_id: TypeId) -> bool {
     loop {
+        if type_id == builtin_type_ids::STRING {
+            return true;
+        }
         if let Some(element) = types
             .collection_shape(type_id)
             .map(|shape| shape.element_type)
@@ -1895,8 +1912,7 @@ fn type_may_hold_text_template(types: &TypeEnvironment, mut type_id: TypeId) -> 
         {
             type_id = element;
         } else {
-            return type_id == builtin_type_ids::STRING
-                || !matches!(types.get(type_id), Some(TypeDefinition::Builtin(_)));
+            return !matches!(types.get(type_id), Some(TypeDefinition::Builtin(_)));
         }
     }
 }
@@ -2005,6 +2021,7 @@ fn append_ordered_child(
                 let destination = output.reserve_ordered_items(1)?;
                 let id = publish_eager_ordered(
                     context.const_values,
+                    context.string_table,
                     ConstValueMetadata::resolved(collection_type, span, ValueMode::ImmutableOwned),
                     items,
                 )?;

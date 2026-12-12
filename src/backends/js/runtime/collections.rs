@@ -7,6 +7,7 @@
 //!
 //! Collection representations:
 //! - Growable collections are plain JS arrays.
+//! - Growable character collections use primitive JS strings.
 //! - Fixed collections are branded `{ __moth_kind, items, fixedCapacity }` wrappers created by
 //!   `__moth_fixed_collection`.
 //!
@@ -102,6 +103,56 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
     return Number.isInteger(index) && index >= 0 && index < items.length;
 }"#
             .to_owned(),
+        },
+        CollectionJsHelper {
+            name: "__moth_char_collection_offset",
+            source: r#"function __moth_char_collection_offset(text, index) {
+    if (index < 0 || !Number.isInteger(index)) return -1;
+    for (let offset = 0; offset < text.length;) {
+        if (index === 0) return offset;
+        offset += text.codePointAt(offset) > 0xffff ? 2 : 1;
+        index -= 1;
+    }
+    return -1;
+}"#.to_owned(),
+        },
+        CollectionJsHelper {
+            name: "__moth_char_collection_push",
+            source: r#"function __moth_char_collection_push(place, value) {
+    __moth_rewrite_text(place, __moth_read(place) + value);
+}"#.to_owned(),
+        },
+        CollectionJsHelper {
+            name: "__moth_char_collection_set",
+            source: format!(r#"function __moth_char_collection_set(place, index, value) {{
+    const text = __moth_read(place);
+    const start = __moth_char_collection_offset(text, index);
+    if (start < 0) return {out_of_bounds_error};
+    const previous = text.codePointAt(start);
+    const end = start + (previous > 0xffff ? 2 : 1);
+    const replacement = previous === value.codePointAt(0) ? text : text.slice(0, start) + value + text.slice(end);
+    __moth_rewrite_text(place, replacement);
+    return {{ tag: "ok", value: null }};
+}}"#),
+        },
+        CollectionJsHelper {
+            name: "__moth_char_collection_remove",
+            source: format!(r#"function __moth_char_collection_remove(place, index) {{
+    const text = __moth_read(place);
+    const start = __moth_char_collection_offset(text, index);
+    if (start < 0) return {out_of_bounds_error};
+    const end = start + (text.codePointAt(start) > 0xffff ? 2 : 1);
+    __moth_rewrite_text(place, text.slice(0, start) + text.slice(end));
+    return {{ tag: "ok", value: text.slice(start, end) }};
+}}"#),
+        },
+        CollectionJsHelper {
+            name: "__moth_char_collection_get",
+            source: format!(r#"function __moth_char_collection_get(text, index) {{
+    const offset = __moth_char_collection_offset(text, index);
+    if (offset < 0) return {out_of_bounds_error};
+    return {{ tag: "ok", value: String.fromCodePoint(text.codePointAt(offset)) }};
+}}"#),
         },
         CollectionJsHelper {
             name: "__moth_collection_get",

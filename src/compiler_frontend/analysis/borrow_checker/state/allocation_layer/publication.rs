@@ -25,6 +25,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(in super::super::super) type StoreReceipt = PublicationCarriers;
 
+/// Map keys protect the stored allocation even when they carry no receiver loan.
+pub(in super::super::super) fn retained_map_key(cell: CellId, value: &ValueAlt) -> Option<AllocId> {
+    match (cell, value.kind) {
+        (CellId::Projected(_, FieldKey::MapKey), ValueKind::Allocation(value)) => Some(value.id),
+        _ => None,
+    }
+}
+
+pub(in super::super::super) fn tracks_observation(cell: CellId, value: &ValueAlt) -> bool {
+    !value.deps.is_empty() || retained_map_key(cell, value).is_some()
+}
+
 /// Keep entry and exit coordinates separate: the same key can name two occurrences.
 #[derive(Debug, Default)]
 pub(in super::super::super) struct PublicationCarriers {
@@ -47,14 +59,15 @@ impl PublicationCarriers {
             Self::add(
                 &mut self.definite_old,
                 entry_cell,
-                old.iter().filter(|alt| !alt.deps.is_empty()),
+                old.iter().filter(|alt| tracks_observation(entry_cell, alt)),
             );
         }
         Self::add(
             &mut self.introduced,
             exit_cell,
             incoming.iter().filter(|alt| {
-                !alt.deps.is_empty() && (definite || !old.iter().any(|old| old.same_carrier(alt)))
+                tracks_observation(exit_cell, alt)
+                    && (definite || !old.iter().any(|old| old.same_carrier(alt)))
             }),
         );
     }
@@ -245,8 +258,29 @@ enum CellPublication {
 }
 
 impl AllocationLayer {
-    pub(super) fn carries_dependencies(values: &[ValueAlt]) -> bool {
-        values.iter().any(|value| !value.deps.is_empty())
+    pub(super) fn carrier_counts(cell: CellId, values: &[ValueAlt]) -> (usize, usize) {
+        (
+            usize::from(values.iter().any(|value| !value.deps.is_empty())),
+            usize::from(
+                matches!(cell, CellId::Projected(_, FieldKey::MapKey))
+                    && values
+                        .iter()
+                        .any(|value| retained_map_key(cell, value).is_some()),
+            ),
+        )
+    }
+
+    pub(super) fn update_carrier_counts(
+        dependency_cells: &mut usize,
+        retained_key_cells: &mut usize,
+        cell: CellId,
+        before: &[ValueAlt],
+        after: &[ValueAlt],
+    ) {
+        let (before_deps, before_keys) = Self::carrier_counts(cell, before);
+        let (after_deps, after_keys) = Self::carrier_counts(cell, after);
+        *dependency_cells = *dependency_cells + after_deps - before_deps;
+        *retained_key_cells = *retained_key_cells + after_keys - before_keys;
     }
 
     pub(super) fn contents(&self, cell: CellId) -> &[ValueAlt] {
@@ -257,7 +291,13 @@ impl AllocationLayer {
     pub(super) fn take_contents(&mut self, cell: CellId) -> Option<(CellId, ValueAlternatives)> {
         increment_frontend_counter(FrontendCounter::BorrowRetirementCellRows);
         let row = self.contents.remove_entry(&cell)?;
-        self.dependency_cells -= usize::from(Self::carries_dependencies(&row.1));
+        Self::update_carrier_counts(
+            &mut self.dependency_cells,
+            &mut self.retained_key_cells,
+            cell,
+            &row.1,
+            &[],
+        );
         Self::edit_cell_incidence(
             &self.table.borrow(),
             &mut self.cells_by_base,
@@ -297,9 +337,16 @@ impl AllocationLayer {
         let table = self.table.borrow();
         self.cells_by_base.clear();
         self.dependency_cells = 0;
+        self.retained_key_cells = 0;
         for (&cell, values) in &contents {
             Self::edit_cell_incidence(&table, &mut self.cells_by_base, cell, values, true);
-            self.dependency_cells += usize::from(Self::carries_dependencies(values));
+            Self::update_carrier_counts(
+                &mut self.dependency_cells,
+                &mut self.retained_key_cells,
+                cell,
+                &[],
+                values,
+            );
         }
         self.contents = contents;
     }
@@ -307,10 +354,17 @@ impl AllocationLayer {
     pub(super) fn retain_contents(&mut self, keep: impl Fn(CellId, &AllocTable) -> bool) {
         let table = self.table.borrow();
         let dependency_cells = &mut self.dependency_cells;
+        let retained_key_cells = &mut self.retained_key_cells;
         self.contents.retain(|&cell, values| {
             let keeps = keep(cell, &table);
             if !keeps {
-                *dependency_cells -= usize::from(Self::carries_dependencies(values));
+                Self::update_carrier_counts(
+                    dependency_cells,
+                    retained_key_cells,
+                    cell,
+                    values,
+                    &[],
+                );
                 Self::edit_cell_incidence(&table, &mut self.cells_by_base, cell, values, false);
             }
             keeps
@@ -322,7 +376,13 @@ impl AllocationLayer {
         alternatives.dedup();
         self.take_contents(cell);
         if !alternatives.is_empty() {
-            self.dependency_cells += usize::from(Self::carries_dependencies(&alternatives));
+            Self::update_carrier_counts(
+                &mut self.dependency_cells,
+                &mut self.retained_key_cells,
+                cell,
+                &[],
+                &alternatives,
+            );
             Self::edit_cell_incidence(
                 &self.table.borrow(),
                 &mut self.cells_by_base,
@@ -464,7 +524,15 @@ impl BorrowState {
     }
 
     pub(in super::super::super) fn has_dependency_carriers(&self) -> bool {
+        self.has_lookup_dependency_carriers() || self.has_retained_map_keys()
+    }
+
+    pub(in super::super::super) fn has_lookup_dependency_carriers(&self) -> bool {
         self.layer.dependency_cells != 0 || self.layer.route_rows != 0
+    }
+
+    pub(in super::super::super) fn has_retained_map_keys(&self) -> bool {
+        self.layer.retained_key_cells != 0
     }
 
     pub(super) fn invalidate_observation_routes(
@@ -1077,6 +1145,16 @@ impl BorrowState {
         publication: CellPublication,
         receipt: Option<&mut StoreReceipt>,
     ) {
+        let implicit_keys;
+        let incoming = if incoming.is_empty()
+            && !values.is_empty()
+            && matches!(cell, CellId::Projected(_, FieldKey::MapKey))
+        {
+            implicit_keys = compact_alternatives(values.iter().copied());
+            implicit_keys.as_slice()
+        } else {
+            incoming
+        };
         let old = self.layer.contents(cell);
         let exact = matches!(publication, CellPublication::Replace);
         let append = matches!(publication, CellPublication::Append);
@@ -1376,11 +1454,8 @@ impl BorrowState {
         receipt
     }
 
-    /// Remove an element or map entry after a successful removal.
-    ///
-    /// WHAT: a single holder whose group holds exactly one allocation, once, is left empty.
-    /// WHY: that group had one element, so the removal took it. Any other shape may leave a
-    ///      copy behind, so the group stays as it was.
+    /// A successful removal empties a singular holder when one complete family proves the
+    /// entry was its only member. Map keys can witness this even for scalar map values.
     pub(in super::super::super) fn remove_alloc_element(
         &mut self,
         holders: &[AllocId],
@@ -1390,11 +1465,14 @@ impl BorrowState {
         let [holder] = holders else {
             return StoreReceipt::default();
         };
-        let group = self.layer.edges.group(*holder, FieldKey::Elem);
-        if let [edge] = group
-            && edge.single
-            && edge.held != AllocId::EMPTY
-            && self.alloc_singular(*holder)
+        let singleton = |key| {
+            matches!(
+                self.layer.edges.group(*holder, key),
+                [edge] if edge.single && edge.held != AllocId::EMPTY
+            )
+        };
+        if self.alloc_singular(*holder)
+            && (singleton(FieldKey::Elem) || map && singleton(FieldKey::MapKey))
         {
             let holder = *holder;
             let receipt = self.reset_family_members(

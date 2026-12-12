@@ -943,6 +943,10 @@ impl<'a> HirDisplayContext<'a> {
             return format!("t{}", ty.0);
         }
 
+        if ty == type_environment.builtins().string {
+            return "String".to_owned();
+        }
+
         let Some(definition) = type_environment.get(ty) else {
             return format!("t{}", ty.0);
         };
@@ -952,7 +956,6 @@ impl<'a> HirDisplayContext<'a> {
                 BuiltinTypeKey::Bool => "Bool".to_owned(),
                 BuiltinTypeKey::Number(scale) => scale.to_string(),
                 BuiltinTypeKey::Char => "Char".to_owned(),
-                BuiltinTypeKey::String => "String".to_owned(),
                 BuiltinTypeKey::Range => "Range".to_owned(),
                 BuiltinTypeKey::None => "()".to_owned(),
                 BuiltinTypeKey::FixedScalar(scalar) => scalar.name().to_owned(),

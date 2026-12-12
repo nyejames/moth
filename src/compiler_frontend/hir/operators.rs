@@ -5,7 +5,7 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HirBinOp {
-    /// Compiler-owned append used only by runtime template lowering.
+    /// Append an already lowered text chunk to a String or Char, producing String.
     StringAppend,
     Eq,
     Ne,

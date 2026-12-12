@@ -54,7 +54,7 @@ fn holder_identity() -> CanonicalTypeIdentity {
 }
 
 fn box_identity() -> CanonicalTypeIdentity {
-    identity(CanonicalBuiltinType::String)
+    CanonicalTypeIdentity::string()
 }
 
 fn other_identity() -> CanonicalTypeIdentity {

@@ -818,13 +818,28 @@ impl<'a> HirBuilder<'a> {
         Ok(emission)
     }
 
-    fn append_template_chunk_to_accumulator(
+    pub(super) fn append_template_chunk_to_accumulator(
         &mut self,
         chunk: HirValueId,
         accumulator: LocalId,
         span_ref: &Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
         let string_ty = builtin_type_ids::STRING;
+        let chunk_type = self.module.expressions.expression(chunk).ty;
+        if chunk_type != string_ty
+            && self.type_environment.collection_element_type(chunk_type)
+                == Some(builtin_type_ids::CHAR)
+        {
+            return self.lower_collection_splice_with_element_emitter(
+                chunk,
+                chunk_type,
+                builtin_type_ids::CHAR,
+                span_ref,
+                |builder, element| {
+                    builder.append_template_chunk_to_accumulator(element, accumulator, span_ref)
+                },
+            );
+        }
         let region = self.current_region_or_error()?;
         let accumulated = self.make_expression(
             span_ref,

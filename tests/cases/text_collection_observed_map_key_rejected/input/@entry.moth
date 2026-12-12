@@ -1,0 +1,10 @@
+Graph = |text String, table [String = I32]|
+run {seed String -> String:
+    key = [..seed]
+    graph = Graph(key, [key = 1])
+    owned ~= copy graph
+    map_view = owned.table
+    ~owned.text.push('!')
+    return [:[map_view.contains(seed)]/[owned.text]]
+}
+~[:[run("Hi")]]

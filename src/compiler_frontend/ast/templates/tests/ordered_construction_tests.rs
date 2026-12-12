@@ -1159,6 +1159,27 @@ fn eager_aggregate_folds_nested_text_with_the_selected_loop_binding() {
 }
 
 #[test]
+fn const_text_loop_counts_scalars_within_the_default_step_budget() {
+    let source = format!(
+        "count #{{source String -> I32:\n    total ~I32 = 0\n    loop source |ch|:\n        if ch is '🙂':\n            ~total += 1\n        ;\n    ;\n    return total\n}}\nresult #I32 = count(\"{}\")\nvalue = result\n",
+        "é🙂".repeat(750)
+    );
+    let (ast, _, _) = parse_single_file_ast(&source);
+    assert_eq!(folded_result_i32(&ast), i32_value(750));
+}
+
+#[test]
+fn known_character_list_and_quoted_map_keys_compare_by_content() {
+    let source = "bad = [\"Hi\" = 1, ['H', 'i'] = 2]\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0033",
+        Some("invalid_map_literal.duplicate_known_key"),
+    );
+}
+
+#[test]
 fn eager_ordered_loop_rows_read_resolved_module_constants() {
     for construction in ["[[a, b], [a, b]]", "[loop 0 to 2 |i|:[[a, b]]]"] {
         let source =
@@ -1326,7 +1347,7 @@ fn conflicting_spreads_keep_both_witnesses_and_types() {
         ),
         (
             "left #[Bool] = [true]\nright #String = \"x\"\n",
-            ["[Bool]", "String"],
+            ["Bool", "Char"],
         ),
     ] {
         let source = format!("{declarations}items #= [..left, ..right]\n");
@@ -1419,7 +1440,7 @@ fn spread_reports_open_wrappers_and_names_the_expected_sequence() {
     assert!(ast_error_label_spans(diagnostic).is_empty());
     let message = ast_first_error_rendered_message(&failure);
     assert!(
-        message.contains("[I32]") && message.contains("String"),
+        message.contains("expected I32") && message.contains("found Char"),
         "{message}"
     );
 }
@@ -1482,7 +1503,7 @@ fn spread_rejections_name_the_operand_destination_or_slot() {
             "spread_requires_collection",
         ),
         (
-            "letters [Char] = ['a']\nbad String = [..letters]\n",
+            "numbers [I32] = [1]\nbad String = [..numbers]\n",
             "..",
             "spread_requires_string",
         ),

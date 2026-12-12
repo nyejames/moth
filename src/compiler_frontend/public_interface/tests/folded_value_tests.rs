@@ -101,13 +101,14 @@ impl ConstFixture {
             .builder
             .view_owned(value)
             .expect("fixture expression is a bound row");
-        self.constants.ingest_view(view, env, &mut |_| {
-            Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "folded-value fixtures contain no templates",
-            )
-            .into())
-        })
+        self.constants
+            .ingest_view(view, env, &mut StringTable::default(), &mut |_| {
+                Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "folded-value fixtures contain no templates",
+                )
+                .into())
+            })
     }
 
     /// Ingest one module-constant initializer and bind it to its exact defining path.
@@ -1131,7 +1132,7 @@ fn provider_with_nested_graph(
                 ("second", "first")
             };
             let definition = insert_child(&mut constants, owner);
-            constants.mark_imported_allocation(definition).unwrap();
+            constants.mark_owned_allocation(definition).unwrap();
             let alias = constants
                 .insert_imported_allocation_reference(
                     definition,
@@ -1150,8 +1151,8 @@ fn provider_with_nested_graph(
             let first = insert_child(&mut constants, "first");
             let second = insert_child(&mut constants, "second");
             if mark_children {
-                constants.mark_imported_allocation(first).unwrap();
-                constants.mark_imported_allocation(second).unwrap();
+                constants.mark_owned_allocation(first).unwrap();
+                constants.mark_owned_allocation(second).unwrap();
             }
             vec![first, second]
         }

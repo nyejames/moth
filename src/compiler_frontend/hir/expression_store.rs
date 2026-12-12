@@ -432,6 +432,31 @@ impl HirExpressionStore {
         }
     }
 
+    /// Visit places whose value is carried by this expression, not inputs consumed to compute it.
+    pub(crate) fn try_visit_retained_places<E>(
+        &self,
+        value: HirValueId,
+        visit: &mut impl FnMut(&HirPlace, HirValueId) -> Result<(), E>,
+    ) -> Result<(), E> {
+        use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
+        use crate::compiler_frontend::hir::expressions::ValueKind;
+        let expression = self.expression(value);
+        match &expression.kind {
+            HirExpressionKind::Load(place) if expression.value_kind != ValueKind::Const => {
+                visit(place, value)
+            }
+            HirExpressionKind::VariantPayloadGet { source, .. }
+            | HirExpressionKind::Cast {
+                source,
+                policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+            } => self.try_visit_retained_places(*source, visit),
+            kind if kind.is_aggregate_construction() => self
+                .child_values(value)
+                .try_for_each(|child| self.try_visit_retained_places(child, visit)),
+            _ => Ok(()),
+        }
+    }
+
     /// Defers the later children of `id` onto `stack`, reversed so that popping visits them in
     /// source order, and returns the first child mapped through `to_step` for the caller to visit
     /// next. Returns `None` for a childless row and leaves `stack` untouched.

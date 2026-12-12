@@ -99,16 +99,17 @@ fn validate_template_head_value_type(
     expression: ExpressionView<'_>,
     span: Option<SourceSpan>,
     type_environment: &TypeEnvironment,
+    body_interpolation: bool,
 ) -> HeadExpressionResult<()> {
     let type_id = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
 
-    // Template head values must be simple scalar types that can render as
-    // text. Templates and paths are handled by separate code paths, so this
-    // function only sees non-template, non-path expression values.
-    //
-    // Use the shared renderability classifier so the policy lives in one
-    // AST-template-owned place and uses semantic TypeId identity.
-    if is_template_renderable_type(type_id, type_environment) {
+    let builtins = type_environment.builtins();
+    if type_id == builtins.char
+        || type_id == builtins.string
+        || body_interpolation
+            && (is_template_renderable_type(type_id, type_environment)
+                || type_environment.collection_element_type(type_id) == Some(builtins.char))
+    {
         return Ok(());
     }
 
@@ -137,6 +138,7 @@ pub(super) fn try_handle_template_value_in_template_head(
     construction_context: &mut TemplateConstructionContext,
     authored_name: Option<StringId>,
     span: Option<SourceSpan>,
+    mut known_receiver: Option<bool>,
 ) -> HeadExpressionResult<bool> {
     let template_kind = {
         let store = context.template_ir_store.borrow();
@@ -177,15 +179,18 @@ pub(super) fn try_handle_template_value_in_template_head(
     if (ordered || construction_context.waiting_for_head_spread)
         && !matches!(template_kind, TemplateType::SlotInsert(_))
     {
-        let reference = value.tir_reference;
-        let store = context.template_ir_store.borrow();
-        let layout =
-            crate::compiler_frontend::ast::templates::tir::collect_tir_slot_layout_with_context(
-                &store,
-                reference.root,
-                reference.context,
-            )?;
-        if !layout.schema.has_any_slots() {
+        if known_receiver.is_none() {
+            let reference = value.tir_reference;
+            let store = context.template_ir_store.borrow();
+            let layout =
+                crate::compiler_frontend::ast::templates::tir::collect_tir_slot_layout_with_context(
+                    &store,
+                    reference.root,
+                    reference.context,
+                )?;
+            known_receiver = Some(layout.schema.has_any_slots());
+        }
+        if known_receiver == Some(false) {
             // A completed value remains one operand if a later spread commits to Ordered.
             return Ok(false);
         }
@@ -217,7 +222,8 @@ pub(super) fn try_handle_template_value_in_template_head(
             child_reference,
             TemplateSegmentOrigin::Head,
             span,
-        );
+            known_receiver,
+        )?;
     }
 
     Ok(true)
@@ -260,6 +266,9 @@ fn retain_template_head_numeric_deferral(
     span: Option<SourceSpan>,
 ) -> HeadExpressionResult<()> {
     let deferral = error.take_numeric_deferral("a template head expression")?;
+    let routed_to_text_slot = spread_span.is_none()
+        && !target.construction_context.output().is_ordered()
+        && target.construction_context.head_routes_to_text_slot();
 
     target
         .construction_context
@@ -274,6 +283,7 @@ fn retain_template_head_numeric_deferral(
             },
             TemplateSegmentOrigin::Head,
             spread_span,
+            routed_to_text_slot,
         )?;
 
     Ok(())
@@ -296,6 +306,7 @@ pub(super) fn push_template_head_expression(
             target.construction_context,
             None,
             span,
+            None,
         )?
     {
         return Ok(());
@@ -368,20 +379,54 @@ pub(super) fn push_template_head_expression(
             }
         }
 
-        match validate_inferred_text_head_item(expression, span, target.type_environment, witness) {
-            Err(TemplateError::Diagnostic(diagnostic))
-                if target.construction_context.receiverless_interpolation =>
-            {
-                let type_id = expression.value_type_id()?;
-                if let Some(shape) = target.type_environment.collection_shape(type_id) {
-                    return Err(TemplateError::ReceiverlessCollection {
-                        type_id: shape.element_type,
-                        diagnostic,
-                    });
+        let type_id = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
+        let body_interpolation = target.construction_context.text_body_interpolation;
+        let unformatted_scalar = !body_interpolation
+            && ![
+                target.type_environment.builtins().char,
+                target.type_environment.builtins().string,
+            ]
+            .contains(&type_id)
+            && is_template_renderable_type(type_id, target.type_environment);
+        let fixed_character_buffer = !body_interpolation
+            && target
+                .type_environment
+                .collection_shape(type_id)
+                .is_some_and(|shape| {
+                    shape.fixed_capacity.is_some()
+                        && shape.element_type == target.type_environment.builtins().char
+                });
+        let routed_to_text_slot = (unformatted_scalar || fixed_character_buffer)
+            && witness.is_none()
+            && target.construction_context.head_routes_to_text_slot();
+        if witness.is_none() && unformatted_scalar && !routed_to_text_slot {
+            // Close the structural head before rejecting a scalar. Empty-body repairs can route
+            // this value into the surrounding body, and malformed delimiters own their errors.
+            target
+                .construction_context
+                .unrouted_head_scalar
+                .get_or_insert((type_id, span));
+        } else {
+            match validate_inferred_text_head_item(
+                expression,
+                span,
+                target.type_environment,
+                witness,
+                body_interpolation || routed_to_text_slot,
+            ) {
+                Err(TemplateError::Diagnostic(diagnostic))
+                    if target.construction_context.receiverless_interpolation =>
+                {
+                    if let Some(shape) = target.type_environment.collection_shape(type_id) {
+                        return Err(TemplateError::ReceiverlessCollection {
+                            type_id: shape.element_type,
+                            diagnostic,
+                        });
+                    }
+                    return Err(TemplateError::Diagnostic(diagnostic));
                 }
-                return Err(TemplateError::Diagnostic(diagnostic));
+                result => result?,
             }
-            result => result?,
         }
     }
 
@@ -466,10 +511,11 @@ pub(crate) fn validate_inferred_text_head_item(
     span: Option<SourceSpan>,
     environment: &TypeEnvironment,
     witness: Option<SourceSpan>,
+    body_interpolation: bool,
 ) -> HeadExpressionResult<()> {
     if witness.is_some()
         && let [type_id] = expression.success_types()
-        && !is_template_renderable_type(*type_id, environment)
+        && ![environment.builtins().char, environment.builtins().string].contains(type_id)
     {
         return Err(spread_witness_mismatch(
             environment.builtins().char,
@@ -478,7 +524,7 @@ pub(crate) fn validate_inferred_text_head_item(
             witness,
         ));
     }
-    validate_template_head_value_type(expression, span, environment)
+    validate_template_head_value_type(expression, span, environment, body_interpolation)
 }
 
 pub(crate) fn validate_head_spread(
@@ -491,30 +537,22 @@ pub(crate) fn validate_head_spread(
 ) -> HeadExpressionResult<Option<OrderedContributionRole>> {
     let type_id = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
     match output {
-        ConstructionOutput::Ordered {
-            collection_type, ..
-        } => {
-            // Before V4, String has no collection shape but supplies distinct sequence evidence.
-            if type_id == environment.builtins().string {
-                return Err(spread_witness_mismatch(
-                    collection_type,
-                    type_id,
-                    span,
-                    witness,
-                ));
-            }
-            output
-                .contribution_role(
-                    type_id,
-                    ContributionPosition::Spread,
-                    environment,
-                    context,
-                    span,
-                )
-                .map(Some)
-                .map_err(|error| with_spread_witness(error, witness))
+        ConstructionOutput::Ordered { .. } => output
+            .contribution_role(
+                type_id,
+                ContributionPosition::Spread,
+                environment,
+                context,
+                span,
+            )
+            .map(Some)
+            .map_err(|error| with_spread_witness(error, witness)),
+        ConstructionOutput::Text
+            if environment.collection_element_type(type_id)
+                == Some(environment.builtins().char) =>
+        {
+            Ok(None)
         }
-        ConstructionOutput::Text if type_id == environment.builtins().string => Ok(None),
         ConstructionOutput::Text => {
             if environment.collection_element_type(type_id).is_some() && witness.is_some() {
                 return Err(spread_witness_mismatch(

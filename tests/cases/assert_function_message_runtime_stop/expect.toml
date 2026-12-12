@@ -7,7 +7,4 @@ runtime_error_contains = ["function message"]
 [[backends.html.artifact_assertions]]
 path = "index.html"
 kind = "html"
-must_contain = [
-    "let __assert_message_0 = { tag: \"some\", \"value\": __moth_read(",
-]
 must_contain_exactly_once = ["__moth_private_fn_0());"]

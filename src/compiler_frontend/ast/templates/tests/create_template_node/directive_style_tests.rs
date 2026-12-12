@@ -1257,7 +1257,7 @@ fn non_formatter_and_formatter_directives_can_coexist() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[1, $md:\n# Hello\n]",
+        "['!', $md:\n# Hello\n]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,

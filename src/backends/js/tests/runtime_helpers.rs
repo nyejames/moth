@@ -728,6 +728,10 @@ fn emitted_error_producers_preserve_u32_codes() {
     );
     // Collection positions are exactly I32, so the driver passes Number indexes.
     let (zero_index, out_of_bounds_index) = ("0", "1");
+    let message_field = format!(
+        "{:?}",
+        crate::backends::js::builtin_error_message_js_field_name(false)
+    );
     let driver = r#"
 delete globalThis.window;
 delete globalThis.document;
@@ -744,7 +748,8 @@ const results = [
     __moth_map_get(__moth_map_new([]), "missing"),
     __moth_map_remove(null, "missing"),
     __moth_map_remove(__moth_map_new([["present", 1]]), "missing"),
-    __moth_io_input_new()
+    __moth_io_input_new(),
+    { tag: "err", value: { [ERROR_MESSAGE_FIELD]: __moth_retained_text("authored text"), [ERROR_CODE_FIELD]: 503 } }
 ];
 for (const result of results) {
     const error = result.value;
@@ -762,6 +767,7 @@ for (const result of results) {
 "#
     .replace("INDEX_ZERO", zero_index)
     .replace("INDEX_OUT_OF_BOUNDS", out_of_bounds_index)
+    .replace("ERROR_MESSAGE_FIELD", &message_field)
     .replace("ERROR_CODE_FIELD", &code_field);
 
     let output = run_javascript(&format!("{source}\n{driver}"));
@@ -778,6 +784,7 @@ for (const result of results) {
             r#"["err","Map operation expects an ordered map","number","110","number","111",110]"#,
             r#"["err","Map key not found","number","111","number","112",111]"#,
             r#"["err","Unsupported operation","number","1","number","2",1]"#,
+            r#"["err","authored text","number","503","number","504",503]"#,
         ],
         "generated error records must retain U32-number codes"
     );

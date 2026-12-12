@@ -1,0 +1,13 @@
+negative_index #{removed Char -> I32:
+    code I32 = cast removed
+    return code - 73
+}
+
+stale #{-> Char:
+    text ~= "Hi"
+    view = text
+    return view.get(negative_index((~text.remove(0)))) catch then '?'
+}
+
+result #Char = stale()
+~[:[result]]

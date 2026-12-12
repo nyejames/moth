@@ -105,7 +105,8 @@ pub(crate) fn compile_html_module_wasm(
         Arc::clone(&input.external_package_registry),
         input.reachability.backend_selection().clone(),
     )
-    .with_structural_string_urls(Arc::clone(&structural_string_urls));
+    .with_structural_string_urls(Arc::clone(&structural_string_urls))
+    .with_borrow_facts(input.borrow_facts);
     let js_module = lower_hir_to_js(
         input.hir_module,
         input.numeric_proofs,

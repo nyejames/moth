@@ -123,10 +123,11 @@ kept ~[I32] = [42]
 effects ~I32 = 0
 recovered = replace(~kept, ~effects, 0) catch then 99
 example = navigation.get(2) catch then "missing"
-strings = join(["Moth"], ["docs"])
-text = strings.get(1) catch then "missing"
+text = join("Moth", "docs")
+generic_pages = join(sections, ["Examples"])
+generic_page = generic_pages.get(2) catch then "missing"
 row_seed [I32] = [8, 9]
 row_tail [[I32]] = [[10]]
 rows = prepend(row_seed, row_tail)
 wrapped = rows.get(0) catch then []
-~[:const=[render(joined)] observed=[render(observed)] nav=[example] | [observe_runtime(first, second, right)] | generic=[text]/[render(wrapped)] | failure=[recovered] kept=[render(kept)] calls=[effects] | local=[recover_here(0)] return=[return_ordinary(0)]/[return_spread(0)]/[return_colon(0)]/[return_text(9)] controls=[recover_controls(9)] guard=[render(recover_step(0))]/[render(recover_step(2))] cast=[render(cast_member(7))] argument=[recover_argument_step(0)]/[recover_argument_step(2)]]
+~[:const=[render(joined)] observed=[render(observed)] nav=[example] | [observe_runtime(first, second, right)] | generic=[text]/[generic_page]/[render(wrapped)] | failure=[recovered] kept=[render(kept)] calls=[effects] | local=[recover_here(0)] return=[return_ordinary(0)]/[return_spread(0)]/[return_colon(0)]/[return_text(9)] controls=[recover_controls(9)] guard=[render(recover_step(0))]/[render(recover_step(2))] cast=[render(cast_member(7))] argument=[recover_argument_step(0)]/[recover_argument_step(2)]]

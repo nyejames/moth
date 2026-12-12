@@ -142,6 +142,7 @@ pub(crate) enum TemplatePosition {
     BodyChild {
         ordered_scalar: bool,
         receiverless_interpolation: bool,
+        text_body_interpolation: bool,
         infer_generic_element: bool,
     },
     EntryFragment,
@@ -442,6 +443,13 @@ impl Template {
                 ..
             },
         );
+        construction_context.text_body_interpolation = matches!(
+            position,
+            TemplatePosition::BodyChild {
+                text_body_interpolation: true,
+                ..
+            },
+        );
         construction_context.infer_generic_element = matches!(
             position,
             TemplatePosition::BodyChild {
@@ -457,7 +465,9 @@ impl Template {
             _ => None,
         };
 
-        if entry.is_some() {
+        if entry.is_some()
+            || specialised_inferred_element == Some(type_interner.environment().builtins().char)
+        {
             construction_context.set_output(ConstructionOutput::Text);
         } else if let Some(element_type) = specialised_inferred_element {
             let collection_type = type_interner
@@ -525,6 +535,13 @@ impl Template {
                     position,
                 },
             )?;
+            if let Some((type_id, span)) = construction_context.unrouted_head_scalar {
+                return Err(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::UnsupportedTypeInTemplateHead { type_id },
+                    span,
+                )
+                .into());
+            }
             apply_default_style_if_needed(&mut build_state, &parsed_head, default_style.as_ref());
             (
                 parsed_head,

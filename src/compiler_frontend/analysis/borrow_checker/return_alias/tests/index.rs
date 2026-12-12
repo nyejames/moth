@@ -2387,22 +2387,37 @@ relay {{holder ~{ty} :
             .for_presentation(distinct_slot)
             .expect("slot presentation");
         let mut seen = false;
+        let mut seen_text_family = false;
         for post in slot
             .components()
             .iter()
             .flat_map(|group| &group.alternatives)
         {
+            for (target, edit) in &post.families {
+                assert_eq!(target.selector, CallField::Elem);
+                let FamilyPost::Extend(members) = edit else {
+                    panic!("the unknown suffix must not replace the entire family");
+                };
+                if selector == CallField::Elem && target.receiver == receiver {
+                    seen |= members.iter().any(|(value, _)| is_readonly_backing(value));
+                } else {
+                    assert!(matches!(&target.receiver,
+                        ObjectRef::RoutedFamily(
+                            ExportPort::Cell(CallParameterPath { index: 0, path }), _
+                        ) if path.as_slice() == [selector]
+                    ));
+                    assert!(
+                        !members.is_empty()
+                            && members
+                                .iter()
+                                .all(|(member, _)| matches!(member.source, ValueSource::Scalar(_)))
+                    );
+                    seen_text_family = true;
+                }
+            }
             if selector == CallField::Elem {
                 assert!(post.cells.is_empty(), "{post:#?}");
-                for (target, edit) in &post.families {
-                    assert_eq!((&target.receiver, target.selector), (&receiver, selector));
-                    let FamilyPost::Extend(members) = edit else {
-                        panic!("the unknown suffix must not replace the entire family");
-                    };
-                    seen |= members.iter().any(|(value, _)| is_readonly_backing(value));
-                }
             } else {
-                assert!(post.families.is_empty(), "{post:#?}");
                 for (target, edit) in &post.cells {
                     assert_eq!(*target, CellPort::Edge(receiver.clone(), selector));
                     let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
@@ -2410,7 +2425,7 @@ relay {{holder ~{ty} :
                 }
             }
         }
-        assert!(seen, "{ty}: {facts:#?}");
+        assert!(seen && seen_text_family, "{ty}: {facts:#?}");
         let mut selected = facts
             .permissions
             .iter()

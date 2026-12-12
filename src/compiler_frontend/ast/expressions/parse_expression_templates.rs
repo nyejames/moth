@@ -228,6 +228,7 @@ pub(super) fn parse_template_expression(
                 } => (
                     publish_eager_ordered(
                         const_values,
+                        string_table,
                         ConstValueMetadata::resolved(collection_type, template_span, *value_mode),
                         items,
                     )?,

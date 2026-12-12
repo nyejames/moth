@@ -8,6 +8,7 @@
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::field_access::project_explicit_const_record_field;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, StatementExpression,
 };
@@ -30,6 +31,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -304,6 +306,30 @@ pub(crate) fn parse_loop_suffix(
             step_marker_span,
             pending_item,
         } => {
+            // Select stored text before TIR classifies the header, preserving the
+            // authored field span and the projected constant's provenance.
+            let iterable = match iterable {
+                StatementExpression::Built(source)
+                    if expression_builder.view(source)?.success_types()
+                        == [builtin_type_ids::STRING] =>
+                {
+                    let original = expression_builder.own(source);
+                    let projected = project_explicit_const_record_field(
+                        original,
+                        context,
+                        path_fork,
+                        expression_builder,
+                        const_values,
+                    )?;
+                    StatementExpression::Built(match projected {
+                        Some(projected) => expression_builder
+                            .preserve_authored_metadata(projected, original)?
+                            .id(),
+                        None => source,
+                    })
+                }
+                other => other,
+            };
             let retained_step = step
                 .as_ref()
                 .is_some_and(|slot| matches!(slot, StatementExpression::Retained(_)));

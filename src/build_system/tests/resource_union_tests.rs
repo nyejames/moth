@@ -9,9 +9,7 @@ use crate::build_system::resource_unions::{
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::analysis::numeric_proofs::NumericProofs;
 use crate::compiler_frontend::builder_root_slots::{BuilderRootSlotName, ConstFragmentDestination};
-use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalTypeIdentity,
-};
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
@@ -178,7 +176,7 @@ fn shared_folded_definition_contributes_its_structural_resources_in_authored_ord
             index: 0,
             definition: Box::new(FoldedAllocationDefinition {
                 type_identity: CanonicalTypeIdentity::Collection {
-                    element: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
+                    element: Box::new(CanonicalTypeIdentity::string()),
                     fixed_capacity: None,
                 },
                 value: PublicFoldedValue::Collection(vec![string(first.clone())]),
@@ -256,9 +254,7 @@ fn package_exported_folded_resource_is_selected_but_private_unused_origin_is_not
                 origin: OriginDeclarationId::Constant(exported_constant.clone()),
                 synthetic_interface_provenance: Default::default(),
                 semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                    type_identity: CanonicalTypeIdentity::Builtin(
-                        crate::compiler_frontend::canonical_type_identity::CanonicalBuiltinType::String,
-                    ),
+                    type_identity: CanonicalTypeIdentity::string(),
                     folded_value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
                         OwnedFoldedStringPiece::Resource(exported_resource.clone()),
                     ])),
@@ -268,9 +264,7 @@ fn package_exported_folded_resource_is_selected_but_private_unused_origin_is_not
                 origin: OriginDeclarationId::Constant(private_constant),
                 synthetic_interface_provenance: Default::default(),
                 semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                    type_identity: CanonicalTypeIdentity::Builtin(
-                        crate::compiler_frontend::canonical_type_identity::CanonicalBuiltinType::String,
-                    ),
+                    type_identity: CanonicalTypeIdentity::string(),
                     folded_value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
                         OwnedFoldedStringPiece::Resource(private_resource.clone()),
                     ])),

@@ -26,6 +26,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 };
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrId, TemplateIrNodeId};
+use crate::compiler_frontend::ast::templates::tir::is_tir_receiver;
 use crate::compiler_frontend::ast::templates::tir::node::{
     RetainedNumericIntakeRole, TemplateBranchSelectorKind, TemplateIr, TemplateIrNode,
     TemplateIrNodeKind, TemplateLoopHeaderExpressionSites,
@@ -41,6 +42,7 @@ use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::summary::summarize_existing_root;
 use crate::compiler_frontend::ast::templates::tir::view::TemplateTirPhase;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::SourceConstraintSet;
 use crate::compiler_frontend::symbols::string_interning::StringId;
@@ -50,6 +52,7 @@ pub(crate) struct TemplateConstructionContext {
     store: Rc<RefCell<TemplateIrStore>>,
     children: Vec<TemplateIrNodeId>,
     head_node_count: u32,
+    preceding_text_receiver: bool,
     control_flow_node_id: Option<TemplateIrNodeId>,
     span: Option<SourceSpan>,
     /// Lexical source constraints active while this template is parsed.
@@ -67,6 +70,9 @@ pub(crate) struct TemplateConstructionContext {
     pub(in crate::compiler_frontend::ast::templates) ordered_spread_receiver:
         Option<OrderedLiteralReceiver>,
     pub(in crate::compiler_frontend::ast::templates) receiverless_interpolation: bool,
+    pub(in crate::compiler_frontend::ast::templates) text_body_interpolation: bool,
+    pub(in crate::compiler_frontend::ast::templates) unrouted_head_scalar:
+        Option<(TypeId, Option<SourceSpan>)>,
     pub(in crate::compiler_frontend::ast::templates) infer_generic_element: bool,
 }
 
@@ -90,6 +96,7 @@ impl TemplateConstructionContext {
             store,
             children: Vec::new(),
             head_node_count: 0,
+            preceding_text_receiver: false,
             control_flow_node_id: None,
             span,
             source_constraints: SourceConstraintSet::default(),
@@ -99,8 +106,15 @@ impl TemplateConstructionContext {
             classified_head_spread: None,
             ordered_spread_receiver: None,
             receiverless_interpolation: false,
+            text_body_interpolation: false,
+            unrouted_head_scalar: None,
             infer_generic_element: false,
         }
+    }
+
+    /// A preceding open receiver routes subsequent head operands into its loose text slots.
+    pub(in crate::compiler_frontend::ast::templates) fn head_routes_to_text_slot(&self) -> bool {
+        self.preceding_text_receiver
     }
 
     /// Records the lexical source-constraint set active while this template is parsed.
@@ -144,6 +158,7 @@ impl TemplateConstructionContext {
     ) {
         // Only leading layout preceded the first declared generic element.
         self.children.clear();
+        self.preceding_text_receiver = false;
         self.set_output(output);
     }
 
@@ -310,6 +325,7 @@ impl TemplateConstructionContext {
         deferred: DeferredNumericExpression,
         origin: TemplateSegmentOrigin,
         spread_span: Option<SourceSpan>,
+        routed_to_text_slot: bool,
     ) -> Result<(), InfrastructureFailure> {
         let DeferredNumericExpression {
             items,
@@ -327,6 +343,9 @@ impl TemplateConstructionContext {
                     origin,
                     output: self.output(),
                     receiver_witness: self.first_spread_witness,
+                    text_body_interpolation: self.text_body_interpolation
+                        || origin == TemplateSegmentOrigin::Body
+                        || routed_to_text_slot,
                 }),
                 spread_span.or(span),
             );
@@ -360,7 +379,8 @@ impl TemplateConstructionContext {
         child_reference: &TemplateTirReference,
         origin: TemplateSegmentOrigin,
         span: Option<SourceSpan>,
-    ) -> TemplateIrNodeId {
+        known_receiver: Option<bool>,
+    ) -> Result<TemplateIrNodeId, TemplateError> {
         let node_id = {
             let mut store = self.store.borrow_mut();
             let occurrence_id = store.next_child_template_occurrence_id();
@@ -378,9 +398,15 @@ impl TemplateConstructionContext {
             ))
         };
 
+        if origin == TemplateSegmentOrigin::Head && !self.preceding_text_receiver {
+            self.preceding_text_receiver = match known_receiver {
+                Some(receiver) => receiver,
+                None => is_tir_receiver(&self.store.borrow(), node_id)?.is_some(),
+            };
+        }
         self.children.push(node_id);
         self.note_head_origin(origin);
-        node_id
+        Ok(node_id)
     }
 
     pub(crate) fn set_ordered_role(

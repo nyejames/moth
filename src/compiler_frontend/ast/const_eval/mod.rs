@@ -40,7 +40,7 @@ pub(crate) use crate::compiler_frontend::datatypes::const_budget::{
     ConstBudgetCategory, ConstBudgetUnit,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::datatypes::number::{NumberArithmeticError, NumberValue};
 use crate::compiler_frontend::datatypes::numeric_operators::{
     NumericComparisonDomain, NumericOperator,
@@ -228,6 +228,7 @@ pub(crate) enum ConstStringRequirement {
     CompileTimeMapKey,
     DuplicateKeyValidation,
     ExternalCall,
+    CharacterObservation,
 }
 
 impl ConstStringRequirement {
@@ -238,6 +239,7 @@ impl ConstStringRequirement {
             Self::CompileTimeMapKey => "compile-time map key",
             Self::DuplicateKeyValidation => "duplicate map-key validation",
             Self::ExternalCall => "Core Text operation",
+            Self::CharacterObservation => "character access",
         }
     }
 }
@@ -335,8 +337,13 @@ pub(super) fn concrete_payload_text(
     requirement: ConstStringRequirement,
     strings: &mut StringTable,
 ) -> Result<Option<StringId>, DiagnosticDraft> {
-    let ConstValuePayload::String(value) = payload else {
-        return Ok(None);
+    let value = match payload {
+        ConstValuePayload::String(value)
+        | ConstValuePayload::Template {
+            folded: Some(value),
+            ..
+        } => value,
+        _ => return Ok(None),
     };
     match value {
         ConstStringValue::Text(text) => Ok(Some(*text)),
@@ -346,18 +353,26 @@ pub(super) fn concrete_payload_text(
                 match piece {
                     ConstStringPiece::Text(part) => text.push_str(strings.resolve(*part)),
                     ConstStringPiece::Resource(_) | ConstStringPiece::SiteRoot => {
-                        let operation = strings.intern(requirement.operation_name());
-                        return Err(choices_control_flow::compile_time_evaluation_error(
-                            CompileTimeEvaluationErrorReason::StructuralStringRequiresFinalText,
-                            Some(operation),
-                            span,
-                        ));
+                        return Err(unavailable_text_diagnostic(requirement, span, strings));
                     }
                 }
             }
             Ok(Some(strings.get_or_intern(text)))
         }
     }
+}
+
+pub(crate) fn unavailable_text_diagnostic(
+    requirement: ConstStringRequirement,
+    span: Option<SourceSpan>,
+    strings: &mut StringTable,
+) -> DiagnosticDraft {
+    let operation = strings.intern(requirement.operation_name());
+    choices_control_flow::compile_time_evaluation_error(
+        CompileTimeEvaluationErrorReason::StructuralStringRequiresFinalText,
+        Some(operation),
+        span,
+    )
 }
 
 use crate::compiler_frontend::ast::expressions::expression_rewrite::rewrite_expression_children;
@@ -761,7 +776,10 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                     [value.id()],
                 );
             }
-            Operation::Collection(items) if self.boundary.folds_composites() => {
+            Operation::Collection(items)
+                if self.boundary.folds_composites()
+                    || expression.success_types() == [builtin_type_ids::STRING] =>
+            {
                 walk.defer(
                     FoldStep::Complete {
                         expression: expression.id(),
@@ -1004,7 +1022,32 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                 };
                 return self.insert(expression, payload, ConstValueKind::Composite, None);
             }
-            Operation::Collection(_) if self.boundary.folds_composites() => {
+            Operation::Collection(_)
+                if self.boundary.folds_composites()
+                    || expression.success_types() == [builtin_type_ids::STRING] =>
+            {
+                if expression.value_type_id()? == builtin_type_ids::STRING {
+                    let mut text = String::with_capacity(children.len());
+                    for value in children {
+                        let Some(value) = value else { return Ok(None) };
+                        let Some(ConstValuePayload::Char(scalar)) = self.values.payload(*value)
+                        else {
+                            return Err(InfrastructureFailure::internal(
+                                CompilerStage::ConstantEvaluation,
+                                "Text construction retained a non-character element.",
+                            )
+                            .into());
+                        };
+                        text.push(*scalar);
+                    }
+                    let text = self.strings.get_or_intern(text);
+                    return self.insert(
+                        expression,
+                        ConstValuePayload::String(ConstStringValue::Text(text)),
+                        ConstValueKind::Composite,
+                        None,
+                    );
+                }
                 let Some(values) = children.iter().copied().collect::<Option<Vec<_>>>() else {
                     return Ok(None);
                 };

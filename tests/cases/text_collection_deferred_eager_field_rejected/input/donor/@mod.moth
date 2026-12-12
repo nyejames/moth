@@ -1,0 +1,4 @@
+@impl asset_source
+
+$export
+asset #String = asset_source

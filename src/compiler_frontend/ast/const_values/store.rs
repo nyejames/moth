@@ -38,7 +38,7 @@ use crate::compiler_frontend::module_compilation::ConstExecutionLimits;
 use crate::compiler_frontend::paths::module_resources::ResourceId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
-use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::FixedScalarValue;
@@ -243,6 +243,84 @@ pub(crate) enum ConstStringPiece {
     SiteRoot,
 }
 
+/// Byte position in a compact text value. Resource pieces have no observable character width.
+#[derive(Default)]
+pub(crate) struct ConstTextCursor {
+    piece: usize,
+    offset: usize,
+}
+
+pub(crate) struct ConstTextScalar {
+    pub(crate) piece: usize,
+    pub(crate) text: StringId,
+    pub(crate) offset: usize,
+    pub(crate) character: char,
+}
+
+pub(crate) struct DeferredTextPiece;
+
+impl ConstTextCursor {
+    pub(crate) fn next(
+        &mut self,
+        value: &ConstStringValue,
+        strings: &StringTable,
+    ) -> Result<Option<ConstTextScalar>, DeferredTextPiece> {
+        loop {
+            let text = match value {
+                ConstStringValue::Text(text) => *text,
+                ConstStringValue::Pieces(parts) => match parts.get(self.piece) {
+                    Some(ConstStringPiece::Text(text)) => *text,
+                    Some(ConstStringPiece::Resource(_) | ConstStringPiece::SiteRoot) => {
+                        return Err(DeferredTextPiece);
+                    }
+                    None => return Ok(None),
+                },
+            };
+            if let Some(character) = strings.resolve(text)[self.offset..].chars().next() {
+                let selected = ConstTextScalar {
+                    piece: self.piece,
+                    text,
+                    offset: self.offset,
+                    character,
+                };
+                self.offset += character.len_utf8();
+                return Ok(Some(selected));
+            }
+            if matches!(value, ConstStringValue::Text(_)) {
+                return Ok(None);
+            }
+            self.piece += 1;
+            self.offset = 0;
+        }
+    }
+}
+
+/// Seek between scalar indices in a concrete UTF-8 string without rescanning from its start.
+/// The cursor is relative to one immutable text snapshot.
+#[derive(Default)]
+pub(crate) struct PlainTextCursor {
+    index: usize,
+    offset: usize,
+}
+
+impl PlainTextCursor {
+    pub(crate) fn distance_to(&self, index: usize) -> usize {
+        self.index.abs_diff(index)
+    }
+
+    pub(crate) fn seek(&mut self, text: &str, index: usize) -> Option<char> {
+        while self.index < index {
+            self.offset += text[self.offset..].chars().next()?.len_utf8();
+            self.index += 1;
+        }
+        while self.index > index {
+            self.offset -= text[..self.offset].chars().next_back()?.len_utf8();
+            self.index -= 1;
+        }
+        text[self.offset..].chars().next()
+    }
+}
+
 /// Payload variants stored in the module-local value graph.
 #[derive(Clone, Debug)]
 pub(crate) enum ConstValuePayload {
@@ -282,6 +360,16 @@ pub(crate) struct ConstValue {
 }
 
 impl ConstValue {
+    /// A stored text payload owns its allocation independently of its interned bytes.
+    /// Projections and provenance copies carry its row identity into later occurrences.
+    fn owned(id: ConstValueId, metadata: ConstValueMetadata, payload: ConstValuePayload) -> Self {
+        Self {
+            metadata,
+            shared_allocation: matches!(payload, ConstValuePayload::String(_)).then_some(id),
+            payload: Some(payload),
+        }
+    }
+
     /// A new occurrence clones only an ordinary owned payload, not a shared allocation.
     pub(crate) fn payload_for_occurrence_copy(&self) -> Option<&ConstValuePayload> {
         if self.shared_allocation.is_some() {
@@ -571,11 +659,7 @@ impl ConstValueCandidate<'_> {
         let index =
             checked_const_value_index(self.prefix.values.len(), self.values.len(), metadata.span)?;
         let id = ConstValueId(index);
-        self.values.push(ConstValue {
-            metadata,
-            payload: Some(payload),
-            shared_allocation: None,
-        });
+        self.values.push(ConstValue::owned(id, metadata, payload));
         Ok(id)
     }
 
@@ -1447,11 +1531,7 @@ impl ConstValueStore {
         validate_payload_children(&payload, |id| self.value(id).is_some())?;
         let index = checked_const_value_index(self.values.len(), 0, metadata.span)?;
         let id = ConstValueId(index);
-        self.push_value(ConstValue {
-            metadata,
-            payload: Some(payload),
-            shared_allocation: None,
-        });
+        self.push_value(ConstValue::owned(id, metadata, payload));
         Ok(id)
     }
 
@@ -1468,28 +1548,28 @@ impl ConstValueStore {
         let index = checked_const_value_index(self.values.len(), 0, metadata.span)
             .map_err(ConstValueStoreError::from)?;
         self.prepare_row_destination(self.values.len() + 1, budget)?;
-        self.values.push(ConstValue {
-            metadata,
-            payload: Some(payload),
-            shared_allocation: None,
-        });
-        Ok(ConstValueId(index))
+        let id = ConstValueId(index);
+        self.values.push(ConstValue::owned(id, metadata, payload));
+        Ok(id)
     }
 
-    /// Mark a newly imported payload row as an allocation definition in this store.
-    pub(crate) fn mark_imported_allocation(
+    /// Mark an owned payload row as the unique definition of its allocation.
+    pub(crate) fn mark_owned_allocation(
         &mut self,
         id: ConstValueId,
     ) -> Result<(), ConstValueStoreError> {
         let value = self
             .values
             .get_mut(id.index())
-            .ok_or_else(|| ingest_invariant("Imported allocation definition is missing."))?;
-        if value.shared_allocation.is_some()
+            .ok_or_else(|| ingest_invariant("Owned allocation definition is missing."))?;
+        if value
+            .shared_allocation
+            .is_some_and(|definition| definition != id)
             || !matches!(
                 value.payload.as_ref(),
                 Some(
-                    ConstValuePayload::Collection(_)
+                    ConstValuePayload::String(_)
+                        | ConstValuePayload::Collection(_)
                         | ConstValuePayload::Record(_)
                         | ConstValuePayload::Choice { .. }
                         | ConstValuePayload::Coerced(_)
@@ -1498,7 +1578,7 @@ impl ConstValueStore {
             )
         {
             return Err(ingest_invariant(
-                "Imported allocation must own a fresh payload.",
+                "Allocation definition must own a fresh payload.",
             ));
         }
         value.shared_allocation = Some(id);
@@ -1660,11 +1740,13 @@ impl ConstValueStore {
         &mut self,
         expression: ExpressionView<'_>,
         type_environment: &TypeEnvironment,
+        strings: &mut StringTable,
         template_builder: &mut impl FnMut(&Template) -> Result<ConstTemplateValue, ConstValueStoreError>,
     ) -> Result<ConstValueId, ConstValueStoreError> {
         match IngestDestination::Direct(self).ingest(
             expression,
             type_environment,
+            strings,
             template_builder,
             false,
         )? {
@@ -1675,10 +1757,15 @@ impl ConstValueStore {
         }
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "staged template ingestion borrows the type and text owners independently of its transaction"
+    )]
     pub(crate) fn ingest_staged_view(
         &mut self,
         expression: ExpressionView<'_>,
         types: &TypeEnvironment,
+        strings: &mut StringTable,
         template_builder: &mut impl FnMut(&Template) -> Result<ConstTemplateValue, ConstValueStoreError>,
         budget: &mut impl StagedValueBudget<TemplateError>,
         splice: bool,
@@ -1688,6 +1775,7 @@ impl ConstValueStore {
             let root = IngestDestination::Staged { candidate, budget }.ingest(
                 expression,
                 types,
+                strings,
                 template_builder,
                 splice,
             )?;
@@ -1739,6 +1827,7 @@ impl IngestDestination<'_, '_> {
         &mut self,
         expression: ExpressionView<'_>,
         type_environment: &TypeEnvironment,
+        strings: &mut StringTable,
         template_builder: &mut impl FnMut(&Template) -> Result<ConstTemplateValue, ConstValueStoreError>,
         splice: bool,
     ) -> Result<IngestedOrderedOperand, TemplateError> {
@@ -1774,7 +1863,13 @@ impl IngestDestination<'_, '_> {
                 IngestFrame::Finish {
                     expression,
                     pending,
-                } => self.ingest_finish(expression, pending, type_environment, &mut results)?,
+                } => self.ingest_finish(
+                    expression,
+                    pending,
+                    type_environment,
+                    strings,
+                    &mut results,
+                )?,
             };
             self.reserve(&mut results, 1)?;
             results.push(id);
@@ -1927,6 +2022,7 @@ impl IngestDestination<'_, '_> {
         expression: ExpressionView<'_>,
         pending: IngestPending,
         type_environment: &TypeEnvironment,
+        strings: &mut StringTable,
         results: &mut Vec<ConstValueId>,
     ) -> Result<ConstValueId, TemplateError> {
         self.step()?;
@@ -1940,9 +2036,43 @@ impl IngestDestination<'_, '_> {
                 let ExpressionOperationView::Collection(items) = expression.operation() else {
                     return Err(ingest_invariant("Collection row lost its expression.").into());
                 };
-                self.charge(items.len() * std::mem::size_of::<ConstValueId>())?;
                 let start = child_start(results, items.len())?;
-                ConstValuePayload::Collection(results.drain(start..).collect())
+                if expression.value_type_id()? == type_environment.builtins().string {
+                    let bytes = results[start..].iter().try_fold(0usize, |bytes, &id| {
+                        let payload = match self {
+                            Self::Direct(store) => store.payload(id),
+                            Self::Staged { candidate, .. } => candidate.payload(id),
+                        };
+                        match payload {
+                            Some(ConstValuePayload::Char(scalar)) => {
+                                Ok(bytes.saturating_add(scalar.len_utf8()))
+                            }
+                            _ => Err(ingest_invariant(
+                                "Text construction retained a non-character member.",
+                            )),
+                        }
+                    })?;
+                    self.charge(bytes)?;
+                    let mut text = String::with_capacity(bytes);
+                    for id in results.drain(start..) {
+                        self.step()?;
+                        let payload = match self {
+                            Self::Direct(store) => store.payload(id),
+                            Self::Staged { candidate, .. } => candidate.payload(id),
+                        };
+                        let Some(ConstValuePayload::Char(scalar)) = payload else {
+                            return Err(ingest_invariant(
+                                "Text construction retained a non-character member.",
+                            )
+                            .into());
+                        };
+                        text.push(*scalar);
+                    }
+                    ConstValuePayload::String(ConstStringValue::Text(strings.get_or_intern(text)))
+                } else {
+                    self.charge(items.len() * std::mem::size_of::<ConstValueId>())?;
+                    ConstValuePayload::Collection(results.drain(start..).collect())
+                }
             }
             IngestPending::Record => {
                 let ExpressionOperationView::Struct { fields } = expression.operation() else {

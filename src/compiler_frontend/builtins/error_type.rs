@@ -48,10 +48,12 @@ impl ErrorFieldType {
     }
 
     fn canonical_type(&self) -> CanonicalTypeIdentity {
-        CanonicalTypeIdentity::Builtin(match *self {
-            Self::String => CanonicalBuiltinType::String,
-            Self::Unsigned { scalar, .. } => CanonicalBuiltinType::FixedScalar(scalar),
-        })
+        match *self {
+            Self::String => CanonicalTypeIdentity::string(),
+            Self::Unsigned { scalar, .. } => {
+                CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(scalar))
+            }
+        }
     }
 }
 

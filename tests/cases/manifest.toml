@@ -9565,8 +9565,141 @@ role = "primary"
 [[case]]
 id = "receiver_method_scalar_string_rejected"
 path = "receiver_method_scalar_string_rejected"
-tags = ["integration", "receiver-methods", "scalars"]
-contract = "language.structs.receiver_method_on_scalar_rejected"
+tags = ["integration", "receiver-methods", "collections"]
+contract = "language.structs.receiver_unsupported_type_rejected"
+role = "boundary"
+
+[[case]]
+id = "text_collection_unicode"
+path = "text_collection_unicode"
+tags = ["integration", "collections", "text", "wasm-backend", "js-backend"]
+contract = "language.strings.collection_identity"
+role = "primary"
+
+[[case]]
+id = "text_collection_mutation"
+path = "text_collection_mutation"
+tags = ["integration", "collections", "text", "const-functions", "js-backend"]
+contract = "language.strings.place_rewriting"
+role = "primary"
+
+[[case]]
+id = "text_collection_stale_const"
+path = "text_collection_stale_const"
+tags = ["integration", "collections", "text", "const-functions", "diagnostics"]
+contract = "language.strings.place_rewriting"
+role = "boundary"
+
+[[case]]
+id = "text_collection_stale_negative_get"
+path = "text_collection_stale_negative_get"
+tags = ["integration", "collections", "text", "const-functions", "diagnostics"]
+contract = "language.strings.place_rewriting"
+role = "boundary"
+
+[[case]]
+id = "text_collection_nonchar_head"
+path = "text_collection_nonchar_head"
+tags = ["integration", "collections", "text", "diagnostics"]
+contract = "language.strings.head_contribution"
+role = "boundary"
+
+[[case]]
+id = "text_collection_wasm_get_rejected"
+path = "text_collection_wasm_get_rejected"
+tags = ["integration", "collections", "text", "wasm-backend", "diagnostics"]
+contract = "backend.html_wasm.external_collection_calls_unsupported"
+role = "boundary"
+
+[[case]]
+id = "text_collection_wasm_set_rejected"
+path = "text_collection_wasm_set_rejected"
+tags = ["integration", "collections", "text", "wasm-backend", "diagnostics"]
+contract = "backend.html_wasm.external_collection_calls_unsupported"
+role = "boundary"
+
+[[case]]
+id = "text_collection_wasm_remove_rejected"
+path = "text_collection_wasm_remove_rejected"
+tags = ["integration", "collections", "text", "wasm-backend", "diagnostics"]
+contract = "backend.html_wasm.external_collection_calls_unsupported"
+role = "boundary"
+
+[[case]]
+id = "text_collection_wasm_projection_rejected"
+path = "text_collection_wasm_projection_rejected"
+tags = ["integration", "collections", "text", "wasm-backend", "diagnostics"]
+contract = "backend.html_wasm.projected_places_unsupported"
+role = "boundary"
+
+[[case]]
+id = "text_collection_deferred_spread"
+path = "text_collection_deferred_spread"
+tags = ["integration", "text", "collections", "paths", "const-functions"]
+contract = "language.strings.deferred_spread"
+role = "primary"
+
+[[case]]
+id = "text_collection_deferred_observation"
+path = "text_collection_deferred_observation"
+tags = ["integration", "text", "collections", "paths", "const-functions", "diagnostics"]
+contract = "language.strings.deferred_spread"
+role = "boundary"
+
+[[case]]
+id = "text_collection_deferred_eager_loop_rejected"
+path = "text_collection_deferred_eager_loop_rejected"
+tags = ["integration", "text", "collections", "paths", "const-functions", "diagnostics"]
+contract = "language.strings.deferred_spread"
+role = "boundary"
+
+[[case]]
+id = "text_collection_deferred_eager_field_rejected"
+path = "text_collection_deferred_eager_field_rejected"
+tags = ["integration", "text", "collections", "paths", "const-functions", "diagnostics"]
+contract = "language.strings.deferred_spread"
+role = "boundary"
+
+[[case]]
+id = "text_collection_long_literal"
+path = "text_collection_long_literal"
+tags = ["integration", "text", "collections", "js-backend"]
+contract = "language.strings.collection_identity"
+role = "boundary"
+
+[[case]]
+id = "text_collection_compact_transfer"
+path = "text_collection_compact_transfer"
+tags = ["integration", "text", "collections", "js-backend"]
+contract = "language.strings.place_rewriting"
+role = "boundary"
+
+[[case]]
+id = "text_collection_host_retention"
+path = "text_collection_host_retention"
+tags = ["integration", "text", "collections", "js-backend"]
+contract = "language.strings.collection_identity"
+role = "boundary"
+
+[[case]]
+id = "text_collection_fixed_assignment_rejected"
+path = "text_collection_fixed_assignment_rejected"
+tags = ["integration", "text", "collections", "diagnostics"]
+contract = "language.strings.fixed_buffer_not_text"
+role = "boundary"
+
+[[case]]
+id = "text_collection_fixed_equality_rejected"
+path = "text_collection_fixed_equality_rejected"
+tags = ["integration", "text", "collections", "diagnostics"]
+contract = "language.strings.fixed_buffer_not_text"
+role = "boundary"
+
+[[case]]
+id = "text_collection_fixed_config_rejected"
+path = "text_collection_fixed_config_rejected"
+tags = ["integration", "text", "collections", "config", "diagnostics"]
+contract = "language.configuration.source_config_unsupported_type_rejected"
 role = "boundary"
 
 [[case]]
@@ -25256,3 +25389,73 @@ path = "callback_nested_default_dependency_cycle"
 tags = ["integration","diagnostics","functions","const","dependencies"]
 contract = "language.functions.nested_callback_default_adds_const_prerequisite"
 role = "primary"
+
+[[case]]
+id = "text_collection_copied_map_key_rejected"
+path = "text_collection_copied_map_key_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "primary"
+
+[[case]]
+id = "text_collection_observed_map_key_rejected"
+path = "text_collection_observed_map_key_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_live_key_get_rejected"
+path = "text_collection_live_key_get_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_live_key_set_rejected"
+path = "text_collection_live_key_set_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_live_key_remove_rejected"
+path = "text_collection_live_key_remove_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_live_key_call_rejected"
+path = "text_collection_live_key_call_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_key_exact_effects"
+path = "text_collection_key_exact_effects"
+tags = ["integration", "language", "borrow", "text"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_key_remove_multiple_rejected"
+path = "text_collection_key_remove_multiple_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_key_witness_branch_rejected"
+path = "text_collection_key_witness_branch_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_key_witness_call_rejected"
+path = "text_collection_key_witness_call_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"

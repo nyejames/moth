@@ -28,3 +28,14 @@ read_private #{shared Bool  -> [[I32]]:
     selected_distinct #= private_distinct
     return selected_distinct
 }
+
+TextBox = |text String|
+text_holder #TextBox = TextBox("a")
+$export
+text_projected #[String] = [text_holder.text, text_holder.text]
+
+text_child #[Char] = ['a']
+$export
+text_shared #[String] = [text_child, text_child]
+$export
+text_distinct #[String] = [['a'], ['a']]

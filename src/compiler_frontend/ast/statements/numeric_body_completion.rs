@@ -452,6 +452,7 @@ impl Completion<'_, '_> {
                     output,
                     origin,
                     receiver_witness,
+                    text_body_interpolation,
                     ..
                 } = role
                 else {
@@ -496,8 +497,14 @@ impl Completion<'_, '_> {
                     Some(role)
                 } else {
                     if !matches!(expression.operation_id(), ExpressionOp::Template(_)) {
-                        validate_inferred_text_head_item(expression, span, environment, witness)
-                            .map_err(ExpressionParseError::from)?;
+                        validate_inferred_text_head_item(
+                            expression,
+                            span,
+                            environment,
+                            witness,
+                            text_body_interpolation,
+                        )
+                        .map_err(ExpressionParseError::from)?;
                     }
                     None
                 };

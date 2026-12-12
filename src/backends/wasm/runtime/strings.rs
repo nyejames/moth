@@ -30,6 +30,10 @@ pub(crate) enum WasmRuntimeHelper {
     StringLen,
     /// Compare two finalized string handles by their UTF-8 byte contents.
     StringEqual,
+    /// Encode one Unicode scalar as a UTF-8 string handle.
+    StringFromChar,
+    /// Count scalars (`index = -1`) or decode one guarded scalar index.
+    StringScan,
     /// Convert one finite F32 value to its rounded binary16 bit pattern.
     F32ToF16Bits,
     /// Convert a finite binary16 bit pattern to its exact F32 carrier.

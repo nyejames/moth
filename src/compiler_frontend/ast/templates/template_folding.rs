@@ -117,7 +117,7 @@ pub(crate) trait RequiredCallSiteRewriter {
 
     fn collection_item(
         &mut self,
-        capture: &TirCollectionCapture,
+        capture: &mut TirCollectionCapture,
         index: usize,
         span: Option<SourceSpan>,
         provenance: &SyntheticInterfaceProvenance,

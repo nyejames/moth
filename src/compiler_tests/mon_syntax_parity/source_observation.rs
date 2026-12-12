@@ -1049,6 +1049,9 @@ fn observe_fields(
 }
 
 fn source_type_identity(type_id: TypeId, context: &ObservationContext<'_>) -> SourceTypeIdentity {
+    if type_id == context.ast.type_environment.builtins().string {
+        return SourceTypeIdentity::String;
+    }
     let Some(definition) = context.ast.type_environment.get(type_id) else {
         return SourceTypeIdentity::Other(format!("unknown TypeId {type_id:?}"));
     };
@@ -1056,7 +1059,6 @@ fn source_type_identity(type_id: TypeId, context: &ObservationContext<'_>) -> So
     match definition {
         TypeDefinition::Builtin(builtin) => match builtin.key {
             BuiltinTypeKey::Bool => SourceTypeIdentity::Bool,
-            BuiltinTypeKey::String => SourceTypeIdentity::String,
             BuiltinTypeKey::Char => SourceTypeIdentity::Char,
             BuiltinTypeKey::None => SourceTypeIdentity::None,
             BuiltinTypeKey::Number(scale) => SourceTypeIdentity::Number(scale.get()),

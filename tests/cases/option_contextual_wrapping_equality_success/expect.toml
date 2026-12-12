@@ -8,4 +8,4 @@ rendered_output_contains = ["option_contextual_wrapping_equality_success same=tr
 [[backends.html.artifact_assertions]]
 path = "index.html"
 kind = "html"
-must_contain = ["{ tag: \"some\", \"value\": \"Ana\" }", ".tag === \"some\"", ".tag === \"none\""]
+must_contain = [".tag === \"some\"", ".tag === \"none\""]

@@ -900,6 +900,12 @@ fn validate_expression_result_type(
     let Some(expected_type_id) = expected_type.known_type_id() else {
         return Ok(());
     };
+    if expected_type_id == type_environment.builtins().string {
+        // Text now has a collection identity, so the contextual type is visible while parsing
+        // brackets. The enclosing assignment, argument or directive still checks its type
+        // boundary and owns dedicated syntax diagnostics such as direct option fallback.
+        return Ok(());
+    }
 
     if is_type_compatible(expected_type_id, actual_type_id, type_environment) {
         return Ok(());

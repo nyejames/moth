@@ -26,7 +26,6 @@ pub enum BuiltinTypeKey {
     Bool,
     /// One arbitrary-precision `Dec` scale identity; scale zero is the `Dec` alias.
     Number(NumberScale),
-    String,
     Char,
     Range,
     FixedScalar(FixedScalar),
@@ -136,7 +135,6 @@ fn display_type_identity_key_with_resolver<R: PathNameResolver>(
         TypeIdentityKey::Builtin(builtin) => match builtin {
             BuiltinTypeKey::Bool => "Bool".to_owned(),
             BuiltinTypeKey::Number(scale) => scale.to_string(),
-            BuiltinTypeKey::String => "String".to_owned(),
             BuiltinTypeKey::Char => "Char".to_owned(),
             BuiltinTypeKey::Range => "Range".to_owned(),
             BuiltinTypeKey::FixedScalar(scalar) => scalar.name().to_owned(),
@@ -153,6 +151,9 @@ fn display_type_identity_key_with_resolver<R: PathNameResolver>(
                 "[{cap} {}]",
                 display_type_identity_key_with_resolver(inner, path_reader, string_table)
             ),
+            None if **inner == TypeIdentityKey::Builtin(BuiltinTypeKey::Char) => {
+                String::from(super::display::STRING_TYPE_SPELLING)
+            }
             None => format!(
                 "[{}]",
                 display_type_identity_key_with_resolver(inner, path_reader, string_table)
@@ -192,7 +193,6 @@ pub(crate) fn type_identity_key_to_type_id(
         TypeIdentityKey::Builtin(builtin) => Some(match builtin {
             BuiltinTypeKey::Bool => type_environment.builtins().bool,
             BuiltinTypeKey::Number(scale) => type_environment.intern_number(*scale),
-            BuiltinTypeKey::String => type_environment.builtins().string,
             BuiltinTypeKey::Char => type_environment.builtins().char,
             BuiltinTypeKey::Range => type_environment.builtins().range,
             BuiltinTypeKey::FixedScalar(scalar) => builtin_type_ids::fixed_scalar(*scalar),

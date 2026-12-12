@@ -7,7 +7,7 @@ use super::super::call_publication::{
     CapturedCallBatch, CapturedDetachment, CapturedEdit, CapturedLane, CapturedPost, CapturedResult,
 };
 use super::super::call_semantics::ArgEffect;
-use super::super::facts::{Demand, selected_members};
+use super::super::facts::{Demand, collect_selected_members};
 use super::CallTransferContext;
 use super::call::{call_result_index, capture_call_destinations};
 use super::call_capture::{CallActuals, capture_graph_values};
@@ -60,6 +60,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) enum CallStorage {
     Native,
     /// A builtin edits only its receiver's own contents.
     Builtin,
+    MapContains,
     /// A builtin stores these argument positions into its receiver, argument 0.
     Store(&'static [(usize, FieldKey)]),
     ClearMap,
@@ -68,7 +69,9 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) enum CallStorage {
         map: bool,
     },
     /// A builtin returns one of its receiver's elements.
-    Get,
+    Get {
+        map: bool,
+    },
 }
 
 pub(in crate::compiler_frontend::analysis::borrow_checker) fn call_member_result(
@@ -76,7 +79,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn call_member_result
 ) -> Option<usize> {
     matches!(
         CallStorage::for_target(target),
-        CallStorage::Get | CallStorage::Remove { .. }
+        CallStorage::Get { .. } | CallStorage::Remove { .. }
     )
     .then_some(0)
 }
@@ -104,7 +107,7 @@ impl CallStorage {
             }
             Some(CollectionBuiltinOp::Set) => Self::Store(&[(2, FieldKey::Elem)]),
             Some(CollectionBuiltinOp::Remove) => Self::Remove { map: false },
-            Some(CollectionBuiltinOp::Get) => Self::Get,
+            Some(CollectionBuiltinOp::Get) => Self::Get { map: false },
             Some(_) => Self::Builtin,
             None => Self::Native,
         }
@@ -116,8 +119,17 @@ impl CallStorage {
             HirMapOp::Set => Self::Store(&[(1, FieldKey::MapKey), (2, FieldKey::Elem)]),
             HirMapOp::Clear => Self::ClearMap,
             HirMapOp::Remove => Self::Remove { map: true },
-            HirMapOp::Get => Self::Get,
+            HirMapOp::Get => Self::Get { map: true },
+            HirMapOp::Contains => Self::MapContains,
             _ => Self::Builtin,
+        }
+    }
+
+    pub(super) fn observes_map_keys(self) -> bool {
+        match self {
+            Self::MapContains | Self::Get { map: true } | Self::Remove { map: true } => true,
+            Self::Store(positions) => positions.iter().any(|&(_, key)| key == FieldKey::MapKey),
+            _ => false,
         }
     }
 
@@ -132,6 +144,7 @@ impl CallStorage {
     ) -> PlaceUse {
         let receiver = slot == 0 && !matches!(self, Self::User | Self::Native | Self::Plain);
         match (writes, receiver) {
+            (false, false) if slot == 1 && self.observes_map_keys() => PlaceUse::ReadValue,
             (false, false) => PlaceUse::Read,
             (false, true) => PlaceUse::ReadEntries,
             (true, true) => PlaceUse::WriteEntries,
@@ -213,14 +226,14 @@ fn capture_builtin_element(
     let heap_result = result
         .and_then(|result| input.view.index_of(result.local()))
         .is_some_and(|index| input.view.local_has_in_place_mutation_surface[index]);
-    if !heap_result && input.state.layer_is_empty() && !matches!(storage, CallStorage::Get) {
+    if !heap_result && input.state.layer_is_empty() && !matches!(storage, CallStorage::Get { .. }) {
         return BuiltinElementCapture::default();
     }
     let Some(mut elements) = receiver else {
         return BuiltinElementCapture::default();
     };
     if input.validation.is_some() && input.state.has_dependency_carriers() {
-        member_reads.extend(selected_members(input.state, &elements));
+        collect_selected_members(input.state, &elements, member_reads);
     }
     let holders = if matches!(storage, CallStorage::Remove { .. })
         && elements.holder_coverage() == Coverage::Complete
@@ -229,7 +242,7 @@ fn capture_builtin_element(
     } else {
         Vec::new()
     };
-    let lookup = matches!(storage, CallStorage::Get);
+    let lookup = matches!(storage, CallStorage::Get { .. });
     let value =
         if result.is_some_and(|_| lookup || heap_result || input.state.has_value_alternatives()) {
             let dependency = lookup.then(|| ReceiverDependency {
@@ -305,16 +318,17 @@ pub(super) fn capture_typed_builtin_element_batch(
     };
     // A proven empty family has no member to return or detach on success.
     // Leave implicit and partial families alone: they can still supply a member.
-    if matches!(storage, CallStorage::Get | CallStorage::Remove { .. })
-        && receiver.as_ref().is_some_and(|receiver| {
-            receiver.holder_coverage() == Coverage::Complete
-                && !receiver.ids.is_empty()
-                && receiver
-                    .ids
-                    .iter()
-                    .all(|&holder| input.state.alloc_group_proves_empty(holder, FieldKey::Elem))
-        })
-    {
+    if matches!(
+        storage,
+        CallStorage::Get { .. } | CallStorage::Remove { .. }
+    ) && receiver.as_ref().is_some_and(|receiver| {
+        receiver.holder_coverage() == Coverage::Complete
+            && !receiver.ids.is_empty()
+            && receiver
+                .ids
+                .iter()
+                .all(|&holder| input.state.alloc_group_proves_empty(holder, FieldKey::Elem))
+    }) {
         input.consume_site(site);
         return Ok(None);
     }
@@ -322,7 +336,7 @@ pub(super) fn capture_typed_builtin_element_batch(
     input.consume_site(site);
     let mut post = CapturedPost::default();
     if let Some(destination) = result {
-        let (roots, derivation) = if matches!(storage, CallStorage::Get) {
+        let (roots, derivation) = if matches!(storage, CallStorage::Get { .. }) {
             let receiver = actuals.expression(0).ok_or_else(|| {
                 input
                     .context

@@ -1,8 +1,8 @@
 $config
-author_input #String = "Ada"
+author_input #[Char] = "Ada"
 
 $config
-version_input #String? = "1.2.3"
+version_input #[Char]? = "1.2.3"
 
 $config
 license_input #String?

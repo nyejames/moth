@@ -251,8 +251,6 @@ fn receiver_key_for_resolved_parameter(
         ));
     }
 
-    // Exact numeric scalars are builtin scalar values, like Bool, String and Char, even though
-    // they have no receiver-method key of their own.
     if type_environment.fixed_scalar(receiver_type_id).is_some() {
         return Err(generics_traits_api::invalid_receiver_declaration(
             InvalidReceiverDeclarationReason::BuiltinScalarType,

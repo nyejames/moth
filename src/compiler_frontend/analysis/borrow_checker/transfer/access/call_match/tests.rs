@@ -481,6 +481,7 @@ fn executed_matcher_permission_waits_for_the_complete_incoming_prerequisite() {
                     replay: Some(&replay),
                     foreign: None,
                     conditioned: &mut stats.conditioned_permissions,
+                    key_writes: None,
                 }),
                 |_, _, _| {},
             )

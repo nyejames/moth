@@ -8,7 +8,9 @@
 
 use crate::ast_log;
 use crate::compiler_frontend::ast::ScopeContext;
-use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstStringValue, ConstValuePayload, ConstValueStore,
+};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::expressions::parse_expression::create_expression_with_trailing_newline_policy;
@@ -46,6 +48,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidExpressionReason, InvalidTemplateStructureReason, OrderedConstructionRestriction,
     ValueReceiverContext,
 };
+use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
@@ -634,6 +637,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 receiverless_interpolation: !construction_context.output_is_committed()
                     && single_expression_child
                     && head.closing_position.is_some(),
+                text_body_interpolation: single_expression_child && head.closing_position.is_some(),
                 infer_generic_element: single_expression_child
                     && head.closing_position.is_some()
                     && input.context.generic_template_validation
@@ -756,7 +760,8 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                         &child_template.tir_reference,
                         TemplateSegmentOrigin::Body,
                         child_template.span,
-                    );
+                        None,
+                    )?;
                     let parent_output = construction_context.output();
                     if parent_output.is_ordered() && !structural_control {
                         let environment = self.type_interner.environment();
@@ -910,11 +915,14 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             {
                 return Err(types_borrows_targets::empty_collection_type_ambiguity(span).into());
             }
-            let constant = self.const_values.insert_resolved(
-                element_type,
-                ConstValuePayload::Collection(Vec::new()),
-                span,
-            )?;
+            let payload = if element_type == builtin_type_ids::STRING {
+                ConstValuePayload::String(ConstStringValue::Text(self.string_table.intern("")))
+            } else {
+                ConstValuePayload::Collection(Vec::new())
+            };
+            let constant = self
+                .const_values
+                .insert_resolved(element_type, payload, span)?;
             Ok(self.expression_builder.constant(
                 constant,
                 element_type,
@@ -975,6 +983,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                     },
                     TemplateSegmentOrigin::Body,
                     None,
+                    false,
                 )?;
                 return Ok(());
             }

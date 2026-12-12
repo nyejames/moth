@@ -7,8 +7,8 @@
 use super::*;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity,
-    CanonicalTraitIdentity, CanonicalTypeIdentity,
+    CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity, CanonicalTraitIdentity,
+    CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -1995,7 +1995,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let identity = CanonicalEvidenceIdentity::new(
-        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+        CanonicalTypeIdentity::string(),
         CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
     );
     let alpha_origin = StableModuleOriginIdentity::from_portable_path(
@@ -2021,7 +2021,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             origin: alpha_value,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     "alpha".to_owned(),
                 )),
@@ -2058,7 +2058,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             origin: beta_value,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text("beta".to_owned())),
             }),
         }],
@@ -2180,7 +2180,7 @@ fn constant_provider(prefix: &str, names: &[&str]) -> PublicSemanticInterface {
             origin,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     (*name).to_owned(),
                 )),
@@ -2195,7 +2195,7 @@ fn constant_provider(prefix: &str, names: &[&str]) -> PublicSemanticInterface {
         declarations,
         reusable_evidence: vec![PublicEvidenceRecord {
             identity: CanonicalEvidenceIdentity::new(
-                CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                CanonicalTypeIdentity::string(),
                 CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
             ),
             ownership: PublicEvidenceOwnership::SourceCanonical,
@@ -2231,7 +2231,7 @@ fn alias_provider(prefix: &str, name: &str) -> PublicSemanticInterface {
             origin,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::TransparentAlias(PublicAliasSemantics {
-                target_type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                target_type_identity: CanonicalTypeIdentity::string(),
             }),
         }],
         reusable_evidence: Vec::new(),
@@ -3605,7 +3605,7 @@ fn differing_provider_declarations_with_one_origin_fail_as_infrastructure_failur
         origin: origin.clone(),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+            type_identity: CanonicalTypeIdentity::string(),
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Text("first".to_owned())),
         }),
     };
@@ -3669,7 +3669,7 @@ fn differing_evidence_records_with_one_identity_fail_as_infrastructure_failure()
         ModuleRootRole::Normal,
     );
     let identity = CanonicalEvidenceIdentity::new(
-        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+        CanonicalTypeIdentity::string(),
         CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
     );
     let first = PublicEvidenceRecord {

@@ -201,20 +201,22 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         let runtime_slot_plan = template.runtime_slot_plan;
         let conditional_child_wrapper_set = template.conditional_child_wrapper_set;
         let root = template.root;
-        if let ConstructionOutput::Ordered {
-            collection_type,
-            element_type,
-        } = template.output
-        {
-            let body =
-                self.materialize_node_with_injection(view, root, active_slot_plan, injection)?;
-            return Ok(OwnedRuntimeTemplateHandoff {
-                body: OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Ordered {
-                    collection_type,
-                    element_type,
-                    body: Box::new(body),
-                }),
-            });
+        match template.output {
+            ConstructionOutput::Text => {}
+            ConstructionOutput::Ordered {
+                collection_type,
+                element_type,
+            } => {
+                let body =
+                    self.materialize_node_with_injection(view, root, active_slot_plan, injection)?;
+                return Ok(OwnedRuntimeTemplateHandoff {
+                    body: OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Ordered {
+                        collection_type,
+                        element_type,
+                        body: Box::new(body),
+                    }),
+                });
+            }
         }
 
         let body = if let Some(slot_plan_id) = runtime_slot_plan {

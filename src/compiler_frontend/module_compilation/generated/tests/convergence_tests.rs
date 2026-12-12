@@ -3840,7 +3840,7 @@ fn active_and_inert_generic_message_share_one_completed_service_identity() {
         assert_eq!(message.identity.declaration().defining_name(), "message");
         assert_eq!(
             message.identity.type_arguments(),
-            [CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)]
+            [CanonicalTypeIdentity::string()]
         );
         let root = message.module.executable.hir.function_ids_by_generated[&message.identity];
         assert!(

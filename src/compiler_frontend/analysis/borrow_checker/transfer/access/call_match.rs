@@ -10,6 +10,7 @@ use super::super::call_publication::{
     OrderedFresh, OrderedFreshStep, OrderedFreshStorage, OrderedScalar, OrderedScalarStep,
     RefinedCallTuple, union_optional_roots, weaken_product_collisions,
 };
+use super::super::observations::{ObservationCheckpoint, extend_map_key_candidates};
 use super::super::{
     BorrowTransferContext, PermissionSink, ReplayEntry, ReplayReach, SparsePermissionPrerequisite,
     SparsePermissions,
@@ -291,13 +292,24 @@ fn project_entry_value(
     })
 }
 
+pub(super) fn permission_may_edit_map_key(target: &typed::PermissionTarget) -> bool {
+    match target {
+        typed::PermissionTarget::Cell(_) => false,
+        typed::PermissionTarget::Referent(_) => true,
+        typed::PermissionTarget::Reach(bound) => {
+            bound.region == typed::ReachKind::Referent
+                && bound.types.iter().any(|ty| ty.is_string())
+        }
+    }
+}
+
 pub(super) fn account_permissions(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     facts: &typed::TypedCallAllocationFacts,
     entries: &[EntryCapture],
     args: &[CallArgumentTransfer],
     site: Option<CallOperandSiteId>,
-) -> Result<(), BorrowCheckError> {
+) -> Result<Vec<ObservationCheckpoint>, BorrowCheckError> {
     let context = input.context;
     let mutable = input.view.local_mutable;
     let congruence = ProjectionCongruence::new(&facts.ports);
@@ -316,6 +328,8 @@ pub(super) fn account_permissions(
         .and_then(|site| site.authored_slots());
     let mut first_error: Option<(usize, usize, Option<usize>, super::layer::Restriction)> = None;
     let mut layout = None;
+    let mut key_writes = Vec::new();
+    let check_keys = input.validation.is_some() && input.state.has_retained_map_keys();
     let projection = input.projected_call;
     if let Some(projection) = projection {
         for condition in &projection.observed {
@@ -350,7 +364,9 @@ pub(super) fn account_permissions(
             foreign = None;
             requirement
         };
+        let checks_key = check_keys && permission_may_edit_map_key(&requirement.target);
         if input.permissions.is_none()
+            && !checks_key
             && crate::compiler_frontend::analysis::borrow_checker::transfer::access::operands::root_permission_already_checked(
                 &requirement.target,
                 &facts.ports,
@@ -368,6 +384,11 @@ pub(super) fn account_permissions(
             replay: input.event_entry,
             foreign,
             conditioned: &mut input.stats.conditioned_permissions,
+            key_writes: checks_key.then_some((
+                &mut key_writes,
+                input.current_order,
+                input.location,
+            )),
         };
         visit_permission_restrictions(
             &matched,
@@ -426,7 +447,7 @@ pub(super) fn account_permissions(
                 .into()
         });
     }
-    Ok(())
+    Ok(key_writes)
 }
 
 /// Admission of a physically seeded entry uses the same guarded write
@@ -522,6 +543,11 @@ struct PermissionRecording<'a, 'entry> {
     replay: Option<&'a ReplayEntry<'entry>>,
     foreign: Option<&'a typed::lane::Lane>,
     conditioned: &'a mut SparsePermissions,
+    key_writes: Option<(
+        &'a mut Vec<ObservationCheckpoint>,
+        i32,
+        Option<crate::compiler_frontend::source::SourceSpan>,
+    )>,
 }
 
 fn visit_permission_restrictions(
@@ -550,6 +576,33 @@ fn visit_permission_restrictions(
             let projected = project_permission_entry(presentation, ports, port)?;
             let entry = required(projected.as_ref().or_else(|| presentation.entry(port)))?;
             let ty = required(entry.ty)?;
+            if let Some((writes, order, span)) = recording
+                .as_mut()
+                .and_then(|record| record.key_writes.as_mut())
+            {
+                let deep = matches!(requirement.target, PermissionTarget::Reach(_));
+                if deep || ty == crate::compiler_frontend::datatypes::builtin_type_ids::STRING {
+                    let mut candidates = Default::default();
+                    let ids: InlineVec<_> =
+                        entry.value.values.iter().map(|value| value.id).collect();
+                    extend_map_key_candidates(
+                        matched.state,
+                        &ids,
+                        &entry.value.views,
+                        deep,
+                        &mut candidates,
+                    );
+                    if !candidates.is_empty() {
+                        writes.push(ObservationCheckpoint {
+                            order: *order,
+                            actor: entry.authority.actor,
+                            span: *span,
+                            candidates,
+                            pending: Default::default(),
+                        });
+                    }
+                }
+            }
             let restriction = match &requirement.target {
                 PermissionTarget::Cell(_) => {
                     let address = required(entry.address.as_ref())?;

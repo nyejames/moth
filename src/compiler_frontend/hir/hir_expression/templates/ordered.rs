@@ -37,13 +37,14 @@ impl HirBuilder<'_> {
         let element_type = self.lower_type_id(element_type)?;
         let local = self.allocate_temp_local(collection_type, None)?;
         let region = self.current_region_or_error()?;
-        let empty = self.make_expression(
-            span,
-            HirExpressionKind::Collection(HirValueRange::empty()),
-            collection_type,
-            ValueKind::RValue,
-            region,
-        )?;
+        let empty_kind =
+            if collection_type == crate::compiler_frontend::datatypes::builtin_type_ids::STRING {
+                HirExpressionKind::StringLiteral(String::new())
+            } else {
+                HirExpressionKind::Collection(HirValueRange::empty())
+            };
+        let empty =
+            self.make_expression(span, empty_kind, collection_type, ValueKind::RValue, region)?;
         self.emit_statement_kind(
             HirStatementKind::Write {
                 target: HirWriteTarget::DefineLocal(local),
@@ -150,6 +151,15 @@ impl HirBuilder<'_> {
             OrderedContributionRole::StoreOne => self.emit_ordered_push(accumulator, value, span),
             OrderedContributionRole::SpliceElements => {
                 let source_type = self.module.expressions.expression(value).ty;
+                if source_type == crate::compiler_frontend::datatypes::builtin_type_ids::STRING
+                    && accumulator.collection_type == source_type
+                {
+                    return self.append_template_chunk_to_accumulator(
+                        value,
+                        accumulator.local,
+                        span,
+                    );
+                }
                 self.lower_collection_splice_with_element_emitter(
                     value,
                     source_type,

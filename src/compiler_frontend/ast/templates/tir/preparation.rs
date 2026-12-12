@@ -42,6 +42,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -1520,17 +1521,24 @@ impl PreparationWalk<'_> {
                 })
             }
             TemplateLoopHeader::Collection { iterable, step, .. } => {
-                let iterable_facts =
-                    self.walk_expression(view, *iterable, loop_binding_paths, role)?;
+                let source = self.expressions.view(*iterable)?;
+                let iterable_span = source.span().or(loop_span);
+                // Named text reaches the scalar cursor through its canonical folded value,
+                // including imported text. General named collection sources keep their boundary.
+                let iterable_facts = if source.success_types() == [builtin_type_ids::STRING]
+                    && let ExpressionOperationView::Reference(path) = source.operation()
+                    && self.const_values.value_for_path(&path).is_some()
+                {
+                    PreparationFacts::const_value()
+                } else {
+                    self.walk_expression(view, *iterable, loop_binding_paths, role)?
+                };
                 let iterable_const = iterable_facts.const_evaluable;
                 facts.merge(iterable_facts);
-                let iterable_span = self.expressions.view(*iterable)?.span().or(loop_span);
                 let mut header_const = iterable_const;
                 let mut step_span = None;
                 if let Some(step) = step {
-                    // A collection step may name a module constant exactly like a range step, so
-                    // it classifies with the same expression-local constant bindings. The source
-                    // keeps its own classification: a named collection source stays rejected.
+                    // A collection step may name a module constant exactly like a range step.
                     let const_binding_paths = self.const_binding_paths_for_operands(
                         &[self.expressions.view(*step)?],
                         loop_binding_paths,

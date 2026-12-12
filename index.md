@@ -257,6 +257,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [borrow_checker](src/compiler_frontend/analysis/borrow_checker/): HIR side-table access and advisory optional-transfer facts. kw — exclusivity, optional transfer, aliases.
     - [engine.rs](src/compiler_frontend/analysis/borrow_checker/engine.rs): fixed-point flow.
     - [transfer.rs](src/compiler_frontend/analysis/borrow_checker/transfer.rs), [transfer/](src/compiler_frontend/analysis/borrow_checker/transfer/): access policy.
+        - [transfer/observations.rs](src/compiler_frontend/analysis/borrow_checker/transfer/observations.rs): mutation checkpoints and backward demand for retained map keys and lookup results.
         - [transfer/tests/invoke_edge_tests.rs](src/compiler_frontend/analysis/borrow_checker/transfer/tests/invoke_edge_tests.rs): selected-edge initialisation and retirement of previous `Invoke` outcomes.
     - [state.rs](src/compiler_frontend/analysis/borrow_checker/state.rs): lattice.
     - [diagnostics.rs](src/compiler_frontend/analysis/borrow_checker/diagnostics.rs).
@@ -271,6 +272,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [shared backend error surface](src/backends/backend_feature_validation.rs)
 - [JS backend](src/backends/js/): HIR → JS. kw — readable JS, GC baseline, reachable emission.
     - [emitter.rs](src/backends/js/emitter.rs), [js_expr.rs](src/backends/js/js_expr.rs), [js_statement.rs](src/backends/js/js_statement.rs), [js_function.rs](src/backends/js/js_function.rs), [js_calls.rs](src/backends/js/js_calls.rs), [output.rs](src/backends/js/output.rs), [reachability.rs](src/backends/js/reachability.rs)
+    - [value_use.rs](src/backends/js/value_use.rs): pre-emission text storage planning and value transport across Moth and host boundaries.
     - [runtime/numeric.rs](src/backends/js/runtime/numeric.rs): demand-emitted numeric helpers, including explicit-precision external binary-float validation with carrier rejection before rounding.
     - [runtime](src/backends/js/runtime/): helpers for strings/maps/casts.
         - [float_power.js](src/backends/js/runtime/float_power.js): demand-emitted fdlibm binary64 power shared by checked Float32/Float64 operations.
@@ -283,6 +285,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
         - [checked_float.rs](src/backends/wasm/emit/checked_float.rs): precision-specific float arithmetic, zero-divisor checks and finite-result traps.
         - [float_power.rs](src/backends/wasm/emit/float_power.rs): portable binary64 power helper using fdlibm high/low arithmetic.
         - [float_remainder.rs](src/backends/wasm/emit/float_remainder.rs): exact dividend-sign binary64 remainder using integer significands.
+        - [text_helpers.rs](src/backends/wasm/emit/text_helpers.rs): UTF-8 scalar counting, encoding and cursor iteration.
     - [runtime](src/backends/wasm/runtime/): imports/memory/strings.
 - [HTML-Wasm artifact plan](src/projects/html_project/wasm/): bootstrap/export roots.
 

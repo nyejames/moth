@@ -6,6 +6,11 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### All-targets Clippy reports needless borrows in header tests
+
+- Found during the syntax Phase 4 gates. `cargo clippy --all-targets` reports two pre-existing `needless_borrow` lints in `src/compiler_frontend/headers/tests/parse_file_headers_declaration_tests.rs` near lines 985 and 1005. `just clippy` does not lint those test targets, so it stays green.
+- Remove the borrows and consider whether `just clippy` should cover test targets.
+
 ### Unmatched value bracket reports an internal compiler error
 
 - Found in the V1 value-bracket audit. Both the base and V1 report an internal compiler error for `v = ]` instead of diagnosing the unmatched `]`.
@@ -35,9 +40,111 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 - Found: Syntax Phase 3 Comments audit by source trace. The comment in `src/compiler_frontend/ast/module_ast/finalization/normalize_ast.rs` above runtime output preparation calls the policy HIR-owned even though AST/TIR prepares the typed output and HIR consumes it.
 
-### Alpha collection progress overstates the HTML-Wasm refusal
+### JavaScript text may allocate cells on a final named handoff
 
-- Found: Syntax Phase 3 Documentation audit by source trace. `docs/docs/progress/@entry.moth` says HTML-Wasm rejects collection lowering. Backend validation has a narrow empty Alpha String collection exception. Document the exact supported case independently of the verified rejection of nonempty folded collections.
+- Found in the V4.1 r5 storage audit. Each named form below makes four text cells over three iterations. Inline the template or put it directly in the `if` branches and the builder needs no cells. The existing optional-transfer facts do not prove either named handoff, so lowering keeps the conservative storage class to preserve sharing.
+
+```moth
+id {value String -> String:
+    return value
+}
+named_call {n I32 -> String:
+    out ~= ""
+    loop 0 to n:
+        new_text = [:x[out]]
+        ~out = id(new_text)
+    ;
+    return out
+}
+named_branch {n I32, flag Bool -> String:
+    out ~= ""
+    loop 0 to n:
+        new_text = [:x[out]]
+        ~out = if flag then new_text else new_text
+    ;
+    return out
+}
+~[:[named_call(3)]|[named_branch(3, true)]]
+```
+
+Replace the two loop bodies with `~out = id([:x[out]])` and `~out = if flag then [:x[out]] else [:x[out]]`, respectively.
+
+### A call may conservatively keep a map key live across its last use
+
+- A mutable call must preserve a retained map key if the caller or callee may still look it up. The checker does not yet distinguish the order of key observations and writes inside a callee. It therefore rejects `edit(~owned, seed)` below even though `contains` runs before the mutation and the caller never uses the table again. Ordered key-observation summaries could distinguish this from the unsafe reversed order.
+
+```moth
+Graph = |text String, table [String = I32]|
+edit {graph ~Graph, seed String -> Bool:
+    found = graph.table.contains(seed)
+    ~graph.text.push('!')
+    return found
+}
+run {seed String -> String:
+    key = [..seed]
+    graph = Graph(key, [key = 1])
+    owned ~= copy graph
+    found = edit(~owned, seed)
+    return [:[found]/[owned.text]]
+}
+~[:[run("Hi")]]
+```
+
+The checker also assumes a callee may read keys whenever it receives the map. It rejects each call below even though `count` reads only the entry count and `ignore` reads nothing. A helper that only clears the map has the same gap. A per-parameter key-observation summary could rule out those reads without requiring ordering information for these helpers.
+
+```moth
+Graph = |text String, table [String = I32]|
+count {table [String = I32] -> I32:
+    return table.length
+}
+ignore {table [String = I32]:
+}
+run {seed String -> I32:
+    key = [..seed]
+    graph = Graph(key, [key = 1])
+    owned ~= copy graph
+    ~owned.text.push('!')
+    ignore(owned.table)
+    return count(owned.table)
+}
+~[:[run("Hi")]]
+```
+
+Remove either call to reproduce the rejection with the other one alone. If you remove `count`, return `0` instead.
+
+### Disjoint edits check unrelated locals when an allocation edge exists
+
+In `transfer/access/conflicts.rs`, `matches_plain_origin` accepts every live plain local with nonempty value roots once the state has any allocation edge. Final borrow validation still runs the full overlap test for each candidate. This is conservative but can make a run of disjoint edits quadratic.
+
+For example, repeat each numbered line below for `0` through `255`, keeping the five groups in order. Include every `readN` in the returned template so the tables stay live through the edits.
+
+```moth
+run {seed String -> String:
+    key0 = [..seed]
+    tab0 = [key0 = 0]
+    edit0 ~= [..seed]
+    ~edit0.push('!')
+    read0 = tab0.contains(seed)
+    return [:[read0]]
+}
+~[:[run("Hi")]]
+```
+
+On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap calls and 413 ms in final borrow validation. The scalar-key control produced 769 calls and 64 ms. Non-text edges already trigger the same fallback on `f6fc85d51`: 64 `tabN [[I32]] = [keyN]` bindings, with `keyN [I32] = [seed]`, independent `[I32]` pushes and later `tabN.length()` reads produced 4,161 overlap calls, versus 65 with flat `[I32]` bindings holding scalar keys. Investigate indexing alias candidates by reachable allocation and retaining the existing fallback where provenance is incomplete.
+
+### A local constant accepts a mutable runtime dependency
+
+On `f6fc85d51`, the compiler accepts this local `#` declaration and renders `old?`. The initialiser depends on a runtime binding, so the compiler should reject it rather than fold the binding's old initialiser.
+
+```moth
+run {-> String:
+    text ~= [:old]
+    ~text = "new"
+    captured #String = [text:?]
+    return captured
+}
+~[:[run()]]
+```
 
 ### Const freeze comment conflates access and result type validation
 

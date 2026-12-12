@@ -101,7 +101,12 @@ fn view_classifies_each_definition_kind() {
 
     let cases: Vec<(TypeId, TypeDisplayShape<TypeId>)> = vec![
         (bool_type, TypeDisplayShape::Bool),
-        (string_type, TypeDisplayShape::String),
+        (
+            string_type,
+            TypeDisplayShape::Collection {
+                fixed_capacity: None,
+            },
+        ),
         (char_type, TypeDisplayShape::Char),
         (range_type, TypeDisplayShape::Range),
         (none_type, TypeDisplayShape::NoneType),

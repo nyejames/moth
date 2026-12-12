@@ -327,6 +327,20 @@ impl ExecutionBudget {
         Ok(())
     }
 
+    pub(super) fn check_text_bytes(
+        &self,
+        bytes: usize,
+        span: Option<SourceSpan>,
+    ) -> Result<(), ConstantFoldError> {
+        let meter = self.meter.borrow();
+        Self::check_memory_bytes(
+            &meter,
+            self.attempt.memory_bytes.get().saturating_add(bytes),
+            meter.retained_memory_bytes.saturating_add(bytes),
+            span,
+        )
+    }
+
     fn check_memory_bytes(
         meter: &ConstExecutionMeter,
         attempt: usize,

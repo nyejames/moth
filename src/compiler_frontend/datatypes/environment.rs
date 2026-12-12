@@ -315,7 +315,6 @@ impl TypeEnvironment {
 
         // Seed builtins. The order here is arbitrary but deterministic.
         let bool_id = env.intern_builtin_key(BuiltinTypeKey::Bool);
-        let string_id = env.intern_builtin_key(BuiltinTypeKey::String);
         let char_id = env.intern_builtin_key(BuiltinTypeKey::Char);
         let range_id = env.intern_builtin_key(BuiltinTypeKey::Range);
         let none_id = env.intern_builtin_key(BuiltinTypeKey::None);
@@ -333,6 +332,13 @@ impl TypeEnvironment {
                 "fixed scalar seeding order must match builtin_type_ids::fixed_scalar"
             );
         }
+
+        let string_id = env.intern_collection(char_id, None);
+        debug_assert_eq!(bool_id, builtin_type_ids::BOOL);
+        debug_assert_eq!(char_id, builtin_type_ids::CHAR);
+        debug_assert_eq!(range_id, builtin_type_ids::RANGE);
+        debug_assert_eq!(none_id, builtin_type_ids::NONE);
+        debug_assert_eq!(string_id, builtin_type_ids::STRING);
 
         env.builtins = BuiltinTypes {
             bool: bool_id,
@@ -1631,17 +1637,14 @@ impl TypeEnvironment {
             return self.supports_runtime_equality_with_visited(inner, visited_choices);
         }
 
-        if self.fixed_scalar(id).is_some() {
+        if id == self.builtins.string || self.fixed_scalar(id).is_some() {
             return true;
         }
 
         match self.get(id) {
             Some(TypeDefinition::Builtin(builtin)) => matches!(
                 builtin.key,
-                BuiltinTypeKey::Bool
-                    | BuiltinTypeKey::Char
-                    | BuiltinTypeKey::Number(_)
-                    | BuiltinTypeKey::String
+                BuiltinTypeKey::Bool | BuiltinTypeKey::Char | BuiltinTypeKey::Number(_)
             ),
 
             Some(TypeDefinition::Custom(definition)) if definition.has_variants() => {
@@ -1839,9 +1842,6 @@ impl TypeEnvironment {
                 BuiltinTypeKey::Bool => {
                     Some(ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Bool))
                 }
-                BuiltinTypeKey::String => {
-                    Some(ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::String))
-                }
                 BuiltinTypeKey::Char => {
                     Some(ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char))
                 }
@@ -1876,9 +1876,6 @@ impl TypeEnvironment {
         match self.get(id)? {
             TypeDefinition::Builtin(builtin) => match builtin.key {
                 BuiltinTypeKey::Bool => Some(TypeIdentityKey::Builtin(BridgeBuiltinTypeKey::Bool)),
-                BuiltinTypeKey::String => {
-                    Some(TypeIdentityKey::Builtin(BridgeBuiltinTypeKey::String))
-                }
                 BuiltinTypeKey::Char => Some(TypeIdentityKey::Builtin(BridgeBuiltinTypeKey::Char)),
                 BuiltinTypeKey::Range => {
                     Some(TypeIdentityKey::Builtin(BridgeBuiltinTypeKey::Range))

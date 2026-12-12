@@ -1,0 +1,17 @@
+Cell = |text String|
+
+$export
+preserve_text {text String -> String:
+    retained = Cell(text)
+    return retained.text
+}
+
+$export
+id_generic type T {value T -> T:
+    return value
+}
+
+$export
+wrap_generic type T {value T -> [T]:
+    return [id_generic(value)]
+}

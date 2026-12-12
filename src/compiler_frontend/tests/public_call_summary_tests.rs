@@ -367,15 +367,15 @@ fn formerly_coupled_stores_keep_each_guarded_row_on_one_schema() {
 
     struct SplitLayout;
     impl Layout for SplitLayout {
-        type Type = CanonicalBuiltinType;
+        type Type = CanonicalTypeIdentity;
 
         fn parameter(&self, index: usize) -> Option<CallEndpoint<Self::Type>> {
             let ty = match index {
-                0..=2 => CanonicalBuiltinType::Bool,
-                3 => CanonicalBuiltinType::String,
+                0..=2 => CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool),
+                3 => CanonicalTypeIdentity::string(),
                 _ => return None,
             };
-            self.stable(&CanonicalTypeIdentity::Builtin(ty))
+            self.stable(&ty)
         }
 
         fn result(&self, _: bool, _: usize) -> Option<CallEndpoint<Self::Type>> {
@@ -387,12 +387,9 @@ fn formerly_coupled_stores_keep_each_guarded_row_on_one_schema() {
         }
 
         fn stable(&self, ty: &CanonicalTypeIdentity) -> Option<CallEndpoint<Self::Type>> {
-            let CanonicalTypeIdentity::Builtin(ty) = ty else {
-                return None;
-            };
             Some(CallEndpoint {
-                ty: *ty,
-                allocation: *ty == CanonicalBuiltinType::String,
+                ty: ty.clone(),
+                allocation: ty.is_string(),
             })
         }
 
@@ -616,7 +613,7 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
         FamilyPort, FamilyPost, Occurrence, validation::Layout,
     };
     let boolean = || Type::Builtin(Builtin::Bool);
-    let string = || Type::Builtin(Builtin::String);
+    let string = Type::string;
     struct FixtureLayout(Type, std::cell::Cell<usize>);
     impl Layout for FixtureLayout {
         type Type = Type;
@@ -644,7 +641,7 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
         fn stable(&self, ty: &Type) -> Option<CallEndpoint<Type>> {
             Some(CallEndpoint {
                 ty: ty.clone(),
-                allocation: matches!(ty, Type::OrderedMap { .. } | Type::Builtin(Builtin::String)),
+                allocation: matches!(ty, Type::OrderedMap { .. }) || ty.is_string(),
             })
         }
         fn children(&self, ty: &Type, visit: &mut dyn FnMut(CallEndpoint<Type>)) {
@@ -1870,7 +1867,7 @@ fn typed_support_ownership_includes_own_slots_and_bounded_reaches() {
             destination: OpaqueDestination::WritableReach(ReachBound {
                 roots: vec![PortId(root)],
                 region,
-                types: vec![CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)],
+                types: vec![CanonicalTypeIdentity::string()],
             }),
             sources: OpaqueSources::default(),
         }]),
@@ -1957,7 +1954,7 @@ fn typed_reach_uses_guarded_equality_of_a_holder_ancestor() {
                     destination: OpaqueDestination::WritableReach(ReachBound {
                         roots: vec![PortId(0)],
                         region: ReachKind::Referent,
-                        types: vec![CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)],
+                        types: vec![CanonicalTypeIdentity::string()],
                     }),
                     sources: OpaqueSources::default(),
                 }]),
@@ -2090,10 +2087,7 @@ fn typed_projected_routes_keep_their_own_loans_and_retained_derivation() {
             (ObjectRef::Entry(PortId(0)), route(3)),
             (ObjectRef::Entry(PortId(1)), route(4)),
         ],
-        retained: vec![(
-            anchor.clone(),
-            Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
-        )],
+        retained: vec![(anchor.clone(), Some(CanonicalTypeIdentity::string()))],
         ..Post::default()
     };
     assert_ne!(post.bindings[0].1, post.bindings[1].1);

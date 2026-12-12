@@ -53,7 +53,9 @@ pub(crate) const CORE_TEXT_JS_HELPERS: &[CoreJsHelper] = &[
 impl<'hir> JsEmitter<'hir> {
     pub(crate) fn emit_core_text_helpers(&mut self) {
         for helper in CORE_TEXT_JS_HELPERS {
-            if self.referenced_external_runtime_function(helper.name) {
+            if (helper.name == "__moth_text_length" && self.used_collection_text_length)
+                || self.referenced_external_runtime_function(helper.name)
+            {
                 self.emit_javascript_source(helper.source);
             }
         }

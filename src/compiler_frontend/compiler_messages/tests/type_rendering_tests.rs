@@ -602,7 +602,10 @@ fn type_mismatch_constructor_carries_type_facts_without_rendering() {
         view.types().shape(facts.expected),
         TypeDisplayShape::FixedScalar(FixedScalar::I32)
     );
-    assert_eq!(view.types().shape(facts.found), TypeDisplayShape::String);
+    assert!(crate::compiler_frontend::datatypes::display::is_text_type(
+        view.types(),
+        facts.found
+    ));
 }
 
 #[test]

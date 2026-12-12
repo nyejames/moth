@@ -1781,7 +1781,7 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
 
     let string_identity = GeneratedFunctionIdentity::new(
         identity.declaration().clone(),
-        Box::new([CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)]),
+        Box::new([CanonicalTypeIdentity::string()]),
         Box::new([]),
     );
     for (use_frozen_provider, identity, expected_type) in [
@@ -1901,7 +1901,7 @@ fn published_siblings_materialise_independently_and_leave_the_retained_context_f
         .clone();
     let string_identity = GeneratedFunctionIdentity::new(
         declaration_identity,
-        Box::new([CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)]),
+        Box::new([CanonicalTypeIdentity::string()]),
         Box::new([]),
     );
     let materialise = |identity: &GeneratedFunctionIdentity| {

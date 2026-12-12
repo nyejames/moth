@@ -32,6 +32,7 @@ pub(crate) struct GenericSubstitutionDiagnostic {
 pub(crate) enum LabelDraftMessage {
     PreviousDeclaration,
     ConflictingAccess,
+    MapKeyUse,
     ConstReferenceAcquired,
     ConstInvalidatingWrite,
     #[cfg(test)]
@@ -128,6 +129,7 @@ impl LabelMessageCode {
     pub(super) const CONSTRAINT_CALL_HOP: Self = Self(35);
     pub(super) const CONST_REFERENCE_ACQUIRED: Self = Self(36);
     pub(super) const CONST_INVALIDATING_WRITE: Self = Self(37);
+    pub(super) const MAP_KEY_USE: Self = Self(38);
 
     /// Whether the label keeps a row in `label_data`. Config origin, substitutions, typed failure producers
     /// and write-back origins carry data; the rest never read the row.
@@ -154,6 +156,7 @@ impl LabelMessageCode {
             Self::NONE => "NONE",
             Self::PREVIOUS_DECLARATION => "PREVIOUS_DECLARATION",
             Self::CONFLICTING_ACCESS => "CONFLICTING_ACCESS",
+            Self::MAP_KEY_USE => "MAP_KEY_USE",
             Self::CONST_REFERENCE_ACQUIRED => "CONST_REFERENCE_ACQUIRED",
             Self::CONST_INVALIDATING_WRITE => "CONST_INVALIDATING_WRITE",
             #[cfg(test)]
@@ -261,6 +264,7 @@ pub(super) fn encode_label(
     Ok(match message {
         LabelDraftMessage::PreviousDeclaration => plain(LabelMessageCode::PREVIOUS_DECLARATION),
         LabelDraftMessage::ConflictingAccess => plain(LabelMessageCode::CONFLICTING_ACCESS),
+        LabelDraftMessage::MapKeyUse => plain(LabelMessageCode::MAP_KEY_USE),
         LabelDraftMessage::ConstReferenceAcquired => {
             plain(LabelMessageCode::CONST_REFERENCE_ACQUIRED)
         }
@@ -445,6 +449,7 @@ impl LabelWord {
             LabelMessageCode::NONE => DurableLabelMessage::None,
             LabelMessageCode::PREVIOUS_DECLARATION => DurableLabelMessage::PreviousDeclaration,
             LabelMessageCode::CONFLICTING_ACCESS => DurableLabelMessage::ConflictingAccess,
+            LabelMessageCode::MAP_KEY_USE => DurableLabelMessage::MapKeyUse,
             LabelMessageCode::CONST_REFERENCE_ACQUIRED => {
                 DurableLabelMessage::ConstReferenceAcquired
             }
@@ -584,6 +589,7 @@ pub(crate) enum DurableLabelMessage<'a> {
     None,
     PreviousDeclaration,
     ConflictingAccess,
+    MapKeyUse,
     ConstReferenceAcquired,
     ConstInvalidatingWrite,
     #[cfg(test)]

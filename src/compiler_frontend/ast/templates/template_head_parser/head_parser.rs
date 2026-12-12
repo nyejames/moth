@@ -52,7 +52,9 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::styles::whitespace::{
     TemplateWhitespacePassProfile, is_template_body_boundary_layout,
 };
-use crate::compiler_frontend::ast::templates::template::{BodyWhitespacePolicy, Style, Template};
+use crate::compiler_frontend::ast::templates::template::{
+    BodyWhitespacePolicy, Style, Template, TemplateType,
+};
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBodyParseMode, TemplateControlFlowValidationMode,
@@ -474,7 +476,7 @@ fn validate_empty_template_body(
         return Ok(());
     }
 
-    if head_state.has_unproven_receiver {
+    if head_state.has_unproven_receiver || construction_context.head_routes_to_text_slot() {
         return Ok(());
     }
     if has_ordinary_head {
@@ -557,29 +559,73 @@ enum InlinableHeadTemplate {
     ImportedConstant(ConstValueId),
 }
 
-fn should_inline_template_head_reference(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeadTemplateReferenceUse {
+    Read,
+    Inline,
+    InlineOpenReceiver,
+}
+
+fn classify_template_head_reference_use(
     token_stream: &AstCursor,
     context: &ScopeContext,
     declaration: &Declaration,
     expression_builder: &AstExpressionBuilder,
-) -> bool {
-    match StoredInsertUse::head_item_terminator(token_stream) {
-        Some(TokenTag::TEMPLATE_CLOSE) => {}
-        Some(_) => return true,
-        None => return false,
+    source: &InlinableHeadTemplate,
+) -> TemplateHeadResult<HeadTemplateReferenceUse> {
+    use HeadTemplateReferenceUse::{Inline, InlineOpenReceiver, Read};
+    // Mutable storage contributes its current value, not the initializer's construction recipe.
+    if declaration.value_mode.is_mutable() {
+        return Ok(Read);
     }
 
+    let Some(terminator) = StoredInsertUse::head_item_terminator(token_stream) else {
+        return Ok(Read);
+    };
+
     if context.kind.is_constant_context() {
-        return true;
+        return Ok(Inline);
+    }
+
+    let mut inline = Inline;
+    if let InlinableHeadTemplate::Authored(template) = source {
+        let store = context.template_ir_store.borrow();
+        let reference = template.tir_reference;
+        let ir = store.get_template(reference.root).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Template head reference has no local TIR root.",
+            )
+        })?;
+        if matches!(ir.kind, TemplateType::StringFunction) {
+            // An immutable binding may hold output sampled from mutable inputs. Only an open
+            // wrapper still has composition to perform at this use site.
+            let layout =
+                crate::compiler_frontend::ast::templates::tir::collect_tir_slot_layout_with_context(
+                    &store,
+                    reference.root,
+                    reference.context,
+                )?;
+            if !layout.schema.has_any_slots() {
+                return Ok(Read);
+            }
+            inline = InlineOpenReceiver;
+        }
+    }
+    if terminator != TokenTag::TEMPLATE_CLOSE {
+        return Ok(inline);
     }
 
     // Head-only runtime template references are value reads, not receiver
     // applications. Runtime slot handoffs already carry the composition-owned
     // wrapper/source plan, so copying an already-materialized template would
     // lose that plan when the surrounding template later crosses into HIR.
-    !declaration.value.initializer().is_some_and(|initializer| {
+    if declaration.value.initializer().is_some_and(|initializer| {
         expression_contains_runtime_slot_handoff(initializer, context, expression_builder)
-    })
+    }) {
+        return Ok(Read);
+    }
+    Ok(inline)
 }
 
 fn expression_contains_runtime_slot_handoff(
@@ -1027,14 +1073,27 @@ pub fn parse_template_head(
                             }
                         }
                     };
-                    should_inline_template_head_reference(
+                    Some((declaration, source))
+                });
+                let mut known_receiver = None;
+                let inlinable_reference = if let Some((declaration, source)) = inlinable_reference {
+                    match classify_template_head_reference_use(
                         token_stream,
                         context,
                         declaration,
                         expression_builder,
-                    )
-                    .then_some(source)
-                });
+                        &source,
+                    )? {
+                        HeadTemplateReferenceUse::Read => None,
+                        HeadTemplateReferenceUse::Inline => Some(source),
+                        HeadTemplateReferenceUse::InlineOpenReceiver => {
+                            known_receiver = Some(true);
+                            Some(source)
+                        }
+                    }
+                } else {
+                    None
+                };
 
                 let inlined_template = match inlinable_reference {
                     Some(InlinableHeadTemplate::Authored(template)) => Some(template),
@@ -1062,6 +1121,7 @@ pub fn parse_template_head(
                         construction_context,
                         Some(name),
                         value_span,
+                        known_receiver,
                     )?
                 {
                     head_state.has_unproven_receiver |= binding_role_is_unproven;
@@ -1795,16 +1855,17 @@ fn parse_spread_head_item(
             }
         };
         let environment = type_interner.environment_mut_for_derived_types();
-        let output = if type_id == environment.builtins().string {
-            ConstructionOutput::Text
-        } else if let Some(element_type) = environment.collection_element_type(type_id) {
-            ConstructionOutput::Ordered {
-                collection_type: environment.intern_collection(element_type, None),
-                element_type,
-            }
-        } else {
-            return Err(spread_operand_error(type_id, false, Some(spread)));
-        };
+        let output =
+            if environment.collection_element_type(type_id) == Some(environment.builtins().char) {
+                ConstructionOutput::Text
+            } else if let Some(element_type) = environment.collection_element_type(type_id) {
+                ConstructionOutput::Ordered {
+                    collection_type: environment.intern_collection(element_type, None),
+                    element_type,
+                }
+            } else {
+                return Err(spread_operand_error(type_id, false, Some(spread)));
+            };
         construction.commit_head_spread_output(output, spread, |expression, span| {
             let expression = expression_builder.view(expression)?;
             if output.is_ordered() {
@@ -1818,7 +1879,13 @@ fn parse_spread_head_item(
                 )
                 .map(Some)
             } else {
-                validate_inferred_text_head_item(expression, span, environment, Some(spread))?;
+                validate_inferred_text_head_item(
+                    expression,
+                    span,
+                    environment,
+                    Some(spread),
+                    false,
+                )?;
                 Ok(None)
             }
         })?;

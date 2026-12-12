@@ -165,6 +165,9 @@ pub(crate) fn render_invalid_mutable_access(
                 "Cannot mutably access {place_name} because {conflicting_name} may alias the same value."
             )
         }
+        InvalidMutableAccessReason::RetainedMapKey => format!(
+            "Cannot mutably access {place_name} because the value is still used as a map key."
+        ),
     };
     RenderedPayload {
         message,

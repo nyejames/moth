@@ -2,10 +2,12 @@
 
 use crate::compiler_frontend::ast::ast_nodes::RangeLoopSpec;
 use crate::compiler_frontend::ast::const_eval::{
-    BindingFold, ConstantFoldError, ConstantFoldOutcome, ConstantFoldRefusalReason,
-    FoldRequirement, FoldServices, constant_fold, fold_expression_with_bindings,
+    BindingFold, ConstStringRequirement, ConstantFoldError, ConstantFoldOutcome,
+    ConstantFoldRefusalReason, FoldRequirement, FoldServices, concrete_payload_text, constant_fold,
+    fold_expression_with_bindings,
 };
 use crate::compiler_frontend::ast::const_values::const_execution::TirCollectionCapture;
+use crate::compiler_frontend::ast::const_values::store::PlainTextCursor;
 use crate::compiler_frontend::ast::const_values::{
     ConstValueId, ConstValuePayload, ConstValueStore,
 };
@@ -32,9 +34,11 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
 use super::estimate::{
@@ -457,6 +461,7 @@ pub(super) fn fold_tir_conditional_with_insertion(
 enum TirCollectionSource {
     Live(TirCollectionCapture),
     Folded(Vec<ExprId>),
+    Text(StringId, PlainTextCursor),
 }
 
 /// Folds a TIR loop node, including its aggregate wrapper.
@@ -670,7 +675,7 @@ pub(super) fn fold_tir_loop(
             ))?;
             // Capture the live source before resolving the step. The host-only path still
             // extracts immutable expressions, but the executor must not freeze unvisited edges.
-            let (source, source_len, resolved_iterable_provenance) = if let Some(rewriter) =
+            let (mut source, source_len, resolved_iterable_provenance) = if let Some(rewriter) =
                 fold_context
                     .required_call_rewriter
                     .as_mut()
@@ -695,18 +700,65 @@ pub(super) fn fold_tir_loop(
                         .union(&capture.provenance);
                 (TirCollectionSource::Live(capture), len, provenance)
             } else {
-                let resolved_iterable =
-                    resolve_fold_bindings_in_expression(iterable_ref, fold_context)?.expression;
-                let provenance =
-                    expression_provenance(fold_context.expression_builder.view(resolved_iterable)?)
-                        .clone();
-                let items = const_collection_items(
-                    resolved_iterable,
-                    fold_context.expression_builder,
-                    &*fold_context.const_values,
-                )?;
-                let len = items.len();
-                (TirCollectionSource::Folded(items), len, provenance)
+                let resolved = resolve_fold_bindings_in_expression(iterable_ref, fold_context)?;
+                if let Some(reason) = resolved.refusal {
+                    output_state.refusal = Some(reason);
+                    return Ok(());
+                }
+                let resolved_iterable = resolved.expression;
+                let view = fold_context.expression_builder.view(resolved_iterable)?;
+                let mut provenance = expression_provenance(view).clone();
+                let text = if view.success_types() == [builtin_type_ids::STRING] {
+                    let id = match view.operation() {
+                        ExpressionOperationView::Constant(id) => Some(id),
+                        ExpressionOperationView::Reference(path) => {
+                            fold_context.const_values.value_for_path(&path)
+                        }
+                        _ => None,
+                    };
+                    if let Some(id) = id
+                        && let Some(payload) = fold_context.const_values.payload(id)
+                    {
+                        if let Some(metadata) = fold_context.const_values.metadata(id) {
+                            provenance = provenance.union(&metadata.synthetic_interface_provenance);
+                        }
+                        match concrete_payload_text(
+                            payload,
+                            fold_context.expression_builder.view(iterable_ref)?.span(),
+                            ConstStringRequirement::CharacterObservation,
+                            fold_context.string_table,
+                        ) {
+                            Ok(text) => text,
+                            Err(diagnostic) => {
+                                output_state.refusal =
+                                    Some(ConstantFoldRefusalReason::StructuralTextUnavailable(
+                                        diagnostic,
+                                    ));
+                                return Ok(());
+                            }
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(text) = text {
+                    let len = fold_context.string_table.resolve(text).chars().count();
+                    (
+                        TirCollectionSource::Text(text, PlainTextCursor::default()),
+                        len,
+                        provenance,
+                    )
+                } else {
+                    let items = const_collection_items(
+                        resolved_iterable,
+                        fold_context.expression_builder,
+                        &*fold_context.const_values,
+                    )?;
+                    let len = items.len();
+                    (TirCollectionSource::Folded(items), len, provenance)
+                }
             };
             output_state.record_selected_provenance(&resolved_iterable_provenance)?;
             // The authored step position is the header's own expression span. Substitution
@@ -786,8 +838,12 @@ pub(super) fn fold_tir_loop(
                 FoldOutputState::bounded(estimated_aggregate, fold_context, fold_input);
 
             while let Some(index) = cursor.next_index()? {
-                let item = match &source {
-                    TirCollectionSource::Live(_) if bindings.item.is_none() => None,
+                let item = match &mut source {
+                    TirCollectionSource::Live(_) | TirCollectionSource::Text(..)
+                        if bindings.item.is_none() =>
+                    {
+                        None
+                    }
                     TirCollectionSource::Live(capture) => {
                         let item = fold_context
                             .required_call_rewriter
@@ -814,6 +870,31 @@ pub(super) fn fold_tir_loop(
                             )?;
                         output_state.record_selected_provenance(&item.provenance)?;
                         Some(TemplateBindingValue::Live(item))
+                    }
+                    TirCollectionSource::Text(text, cursor) => {
+                        let scalar = cursor
+                            .seek(fold_context.string_table.resolve(*text), index)
+                            .ok_or_else(|| {
+                                InfrastructureFailure::internal(
+                                    CompilerStage::AstConstruction,
+                                    "TIR fold: text cursor left its captured source.",
+                                )
+                            })?;
+                        let value = fold_context
+                            .const_values
+                            .insert_resolved(
+                                builtin_type_ids::CHAR,
+                                ConstValuePayload::Char(scalar),
+                                loop_span,
+                            )
+                            .map_err(TemplateError::from)?;
+                        let expression = fold_context.expression_builder.constant(
+                            value,
+                            builtin_type_ids::CHAR,
+                            loop_span,
+                            crate::compiler_frontend::value_mode::ValueMode::ImmutableOwned,
+                        )?;
+                        Some(TemplateBindingValue::Folded(expression.id()))
                     }
                     TirCollectionSource::Folded(items) => {
                         let item = *items.get(index).ok_or_else(|| {

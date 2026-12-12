@@ -700,14 +700,14 @@ fn parser_tir_records_string_literal_head_before_body_with_head_origin() {
 }
 
 #[test]
-fn parser_tir_records_numeric_head_as_dynamic_expression_with_head_origin() {
+fn parser_tir_records_char_head_as_dynamic_expression_with_head_origin() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[42: body]",
+        "['x': body]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1175,7 +1175,7 @@ fn head_expression_folds_through_tir_formatter() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, _store) = parse_template(
-        "[42, $md:Body]",
+        "['x', $md:Body]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1190,10 +1190,11 @@ fn head_expression_folds_through_tir_formatter() {
         "setup: head-expression markdown template must have a Formatted TIR reference"
     );
     assert_eq!(
-        folded_template_output("[42, $md:Body]"),
-        "42<p>Body</p>",
+        folded_template_output("['x', $md:Body]"),
+        "x<p>Body</p>",
         "head-expression output must fold correctly through the TIR formatter"
     );
+    assert_eq!(folded_template_output("[$md:[42]Body]"), "<p>42Body</p>");
 }
 
 // -------------------------

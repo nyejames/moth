@@ -551,7 +551,7 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
                 root,
                 allocations,
             )?;
-            const_values.mark_imported_allocation(id)?;
+            const_values.mark_owned_allocation(id)?;
             allocations.definitions[*index] = Some(id);
             Ok(id)
         }

@@ -124,7 +124,12 @@ fn fold_test_module_constant(
             })
         };
     let value = const_values
-        .ingest_view(view, type_environment, &mut template_builder)
+        .ingest_view(
+            view,
+            type_environment,
+            &mut StringTable::default(),
+            &mut template_builder,
+        )
         .expect("fixture constant folds into the const store");
     const_values
         .bind_module_constant(declaration.id, value)

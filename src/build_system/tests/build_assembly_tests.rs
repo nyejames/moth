@@ -23,9 +23,7 @@ use crate::builder_surface::PackageOrigin;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::analysis::numeric_proofs::NumericProofs;
 use crate::compiler_frontend::builder_root_slots::ConstFragmentDestination;
-use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalTypeIdentity,
-};
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::{
     BoundaryAccumulator, SuccessfulWarningBoundary, SuccessfulWarningPosition,
 };
@@ -394,7 +392,7 @@ fn const_declaration(
         )),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+            type_identity: CanonicalTypeIdentity::string(),
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
                 OwnedFoldedStringPiece::Resource(resource_origin),
             ])),
@@ -1136,7 +1134,7 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
                 parameters: Vec::new(),
                 return_contract: PublicCallableReturnContract::Returns {
                     success: vec![PublicReturnTypeSlot {
-                        type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                        type_identity: CanonicalTypeIdentity::string(),
                     }],
                     error: None,
                 },

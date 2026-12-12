@@ -1540,7 +1540,8 @@ impl<'a> HirBuilder<'a> {
         };
 
         // Allocation order is observable in HIR snapshots and must remain stable.
-        let iterable = self.allocate_temp_local(types.iterable, None)?;
+        // The cursor reads a captured source. It never writes through that capture.
+        let iterable = self.allocate_read_only_temp_local(types.iterable)?;
         let length = self.allocate_temp_local(types.index, None)?;
         let index = self.allocate_temp_local(types.index, None)?;
 
@@ -1648,6 +1649,10 @@ impl<'a> HirBuilder<'a> {
             },
             span_ref,
         )?;
+        if runtime.types.iterable == crate::compiler_frontend::datatypes::builtin_type_ids::STRING {
+            self.side_table
+                .record_guarded_text_iteration(runtime.locals.iterable);
+        }
 
         let length_region = self.current_region_or_error()?;
         let iterable_for_length = self.emit_loop_local_load(

@@ -135,6 +135,7 @@ pub(crate) fn reserve_ordered_members(
 
 pub(crate) fn publish_eager_ordered(
     constants: &mut ConstValueStore,
+    strings: &mut StringTable,
     mut metadata: ConstValueMetadata,
     items: FoldedOrderedMembers,
 ) -> Result<ConstValueId, TemplateError> {
@@ -146,6 +147,34 @@ pub(crate) fn publish_eager_ordered(
     })?;
     metadata.value_kind = ConstValueKind::Composite;
     let mut publication = EagerOrderedPublication::new(work, metadata.span);
+    if metadata.type_id == builtin_type_ids::STRING {
+        use crate::compiler_frontend::ast::const_values::store::StagedValueBudget;
+        let mut text = String::new();
+        for &item in &items.values {
+            publication.step()?;
+            let Some(ConstValuePayload::Char(scalar)) = constants.payload(item) else {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::ConstantEvaluation,
+                    "Ordered text retained a non-character member.",
+                )
+                .into());
+            };
+            let required = text.len() + scalar.len_utf8();
+            if required > text.capacity() {
+                let capacity = required.max(text.capacity() * 2);
+                publication.charge_scratch(capacity - text.capacity())?;
+                text.reserve_exact(capacity - text.len());
+            }
+            text.push(*scalar);
+        }
+        let value = ConstStringValue::Text(strings.get_or_intern(text));
+        publication.charge_scratch(
+            metadata
+                .synthetic_interface_provenance
+                .owned_allocation_bytes(),
+        )?;
+        return publication.publish(constants, metadata, ConstValuePayload::String(value));
+    }
     publication.charge_scratch(
         metadata
             .synthetic_interface_provenance

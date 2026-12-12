@@ -32,7 +32,9 @@ impl<'hir> JsEmitter<'hir> {
                 em.with_indent(|inner| inner.emit_line("return base[field];"));
                 em.emit_line("},");
                 em.emit_line("__moth_set(value) {");
-                em.with_indent(|inner| inner.emit_line("base[field] = value;"));
+                em.with_indent(|inner| {
+                    inner.emit_line("base[field] = __moth_replace_edge(base[field], value);")
+                });
                 em.emit_line("}");
             });
             emitter.emit_line("};");
@@ -44,7 +46,34 @@ impl<'hir> JsEmitter<'hir> {
         // the base slot cannot retarget this place. I32 indices already use JS Number.
         self.emit_line("function __moth_index(baseRef, index) {");
         self.with_indent(|emitter| {
-            emitter.emit_line("const base = __moth_collection_items(__moth_read(baseRef));");
+            emitter.emit_line("const collection = __moth_read(baseRef);");
+            emitter.emit_line("if (typeof collection === \"string\") {");
+            emitter.with_indent(|inner| {
+                inner.emit_line("let offset = baseRef.__moth_scalar_cursor_offset ?? 0;");
+                inner.emit_line("let position = baseRef.__moth_scalar_cursor_index ?? 0;");
+                inner.emit_line("if (baseRef.__moth_scalar_cursor_value !== collection) { offset = 0; position = 0; }");
+                inner.emit_line("while (position < index) { offset += collection.codePointAt(offset) > 0xffff ? 2 : 1; position += 1; }");
+                inner.emit_line("while (position > index) {");
+                inner.with_indent(|seek| {
+                    seek.emit_line("offset -= 1;");
+                    seek.emit_line("const unit = collection.charCodeAt(offset);");
+                    seek.emit_line("if (unit >= 0xdc00 && unit <= 0xdfff && offset > 0) {");
+                    seek.with_indent(|prev| {
+                        prev.emit_line("const high = collection.charCodeAt(offset - 1);");
+                        prev.emit_line("if (high >= 0xd800 && high <= 0xdbff) offset -= 1;");
+                    });
+                    seek.emit_line("}");
+                    seek.emit_line("position -= 1;");
+                });
+                inner.emit_line("}");
+                inner.emit_line("baseRef.__moth_scalar_cursor_value = collection;");
+                inner.emit_line("baseRef.__moth_scalar_cursor_index = index;");
+                inner.emit_line("baseRef.__moth_scalar_cursor_offset = offset;");
+                inner.emit_line("const scalar = String.fromCodePoint(collection.codePointAt(offset));");
+                inner.emit_line("return { __moth_ref: true, __moth_kind: \"computed\", __moth_get() { return scalar; } };");
+            });
+            emitter.emit_line("}");
+            emitter.emit_line("const base = __moth_collection_items(collection);");
             emitter.emit_line("return {");
             emitter.with_indent(|em| {
                 em.emit_line("__moth_ref: true,");
@@ -53,7 +82,7 @@ impl<'hir> JsEmitter<'hir> {
                 em.with_indent(|inner| inner.emit_line("return base[index];"));
                 em.emit_line("},");
                 em.emit_line("__moth_set(value) {");
-                em.with_indent(|inner| inner.emit_line("base[index] = value;"));
+                em.with_indent(|inner| inner.emit_line("base[index] = __moth_replace_edge(base[index], value);"));
                 em.emit_line("}");
             });
             emitter.emit_line("};");

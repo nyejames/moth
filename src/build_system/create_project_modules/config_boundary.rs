@@ -436,12 +436,13 @@ pub(super) fn build_project_globals_interface(
 
 fn canonical_type_identity_for_build_input(value_type: BuildInputType) -> CanonicalTypeIdentity {
     let primitive = match value_type.primitive() {
-        PrimitiveBuildInputType::String => CanonicalBuiltinType::String,
-        PrimitiveBuildInputType::Fixed(scalar) => CanonicalBuiltinType::FixedScalar(scalar),
-        PrimitiveBuildInputType::Bool => CanonicalBuiltinType::Bool,
-        PrimitiveBuildInputType::Char => CanonicalBuiltinType::Char,
+        PrimitiveBuildInputType::String => CanonicalTypeIdentity::string(),
+        PrimitiveBuildInputType::Fixed(scalar) => {
+            CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(scalar))
+        }
+        PrimitiveBuildInputType::Bool => CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool),
+        PrimitiveBuildInputType::Char => CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Char),
     };
-    let primitive = CanonicalTypeIdentity::Builtin(primitive);
     if value_type.is_optional() {
         CanonicalTypeIdentity::Option(Box::new(primitive))
     } else {

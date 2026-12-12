@@ -232,7 +232,10 @@ fn type_identity_keys_distinguish_nominal_generic_arguments() {
         .try_intern_portable_path("Pair", &mut string_table)
         .expect("test path fits");
     let int_key = TypeIdentityKey::Builtin(BuiltinTypeKey::FixedScalar(FixedScalar::I32));
-    let string_key = TypeIdentityKey::Builtin(BuiltinTypeKey::String);
+    let string_key = TypeIdentityKey::Collection {
+        element: Box::new(TypeIdentityKey::Builtin(BuiltinTypeKey::Char)),
+        fixed_capacity: None,
+    };
 
     let int_instance = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
         base_path: box_path.to_owned(),
@@ -244,19 +247,19 @@ fn type_identity_keys_distinguish_nominal_generic_arguments() {
     });
     let string_instance = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
         base_path: box_path,
-        arguments: vec![string_key],
+        arguments: vec![string_key.clone()],
     });
     let pair_int_string = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
         base_path: pair_path.to_owned(),
         arguments: vec![
             TypeIdentityKey::Builtin(BuiltinTypeKey::FixedScalar(FixedScalar::I32)),
-            TypeIdentityKey::Builtin(BuiltinTypeKey::String),
+            string_key.clone(),
         ],
     });
     let pair_string_int = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
         base_path: pair_path,
         arguments: vec![
-            TypeIdentityKey::Builtin(BuiltinTypeKey::String),
+            string_key,
             TypeIdentityKey::Builtin(BuiltinTypeKey::FixedScalar(FixedScalar::I32)),
         ],
     });

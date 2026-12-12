@@ -402,6 +402,7 @@ pub(crate) enum RetainedNumericIntakeRole {
         origin: TemplateSegmentOrigin,
         output: ConstructionOutput,
         receiver_witness: Option<SourceSpan>,
+        text_body_interpolation: bool,
     },
 
     /// A conditional loop header whose boolean condition is retained: completion installs the

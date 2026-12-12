@@ -131,19 +131,24 @@ pub(crate) fn resolve_const_expression_content(
         )?;
         projections.insert(identity, projected);
     }
-    constants.ingest_view(builder.view(root)?, type_environment, &mut |template| {
-        let identity = template_projection_identity(template, &store)?;
-        let projected = projections
-            .get(&identity)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::ConstantEvaluation,
-                    "Constant ingestion has no exact-view template projection.",
-                )
-            })?
-            .clone();
-        const_template_value_from_projection(projected, template)
-    })
+    constants.ingest_view(
+        builder.view(root)?,
+        type_environment,
+        strings,
+        &mut |template| {
+            let identity = template_projection_identity(template, &store)?;
+            let projected = projections
+                .get(&identity)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::ConstantEvaluation,
+                        "Constant ingestion has no exact-view template projection.",
+                    )
+                })?
+                .clone();
+            const_template_value_from_projection(projected, template)
+        },
+    )
 }
 
 /// Choose the initializer finalization reads for a compile-time declaration once its content is bound.
@@ -358,7 +363,7 @@ pub(crate) fn complete_initializer_template(
             .union(&result.provenance);
         let span = original.span();
         let mode = original.value_mode();
-        let value = publish_eager_ordered(constants, metadata, items)?;
+        let value = publish_eager_ordered(constants, strings, metadata, items)?;
         let replacement = builder.constant(value, collection_type, span, mode)?;
         return Ok(builder
             .with_synthetic_interface_provenance(replacement, result.provenance)?

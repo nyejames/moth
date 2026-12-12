@@ -210,6 +210,7 @@ define_stable_reason_keys! {
     &InvalidMutableAccessReason::ImmutablePlace => "invalid_mutable_access.immutable_place",
     &InvalidMutableAccessReason::OverlappingAccess => "invalid_mutable_access.overlapping_access",
     &InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess => "invalid_mutable_access.aliased_value_requires_exclusive_access",
+    &InvalidMutableAccessReason::RetainedMapKey => "invalid_mutable_access.retained_map_key",
     },
 
     InvalidConstAccessReason => {
