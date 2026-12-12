@@ -276,17 +276,20 @@ distinction from a return with no values.
 
 ### Generic functions
 
-Declaration-site generic parameters appear after the function name.
+Declare a reusable generic at file level. Its first use in a function's
+signature introduces a parameter for that function.
 
 [codeblock, $code "moth":
-    identity type A {
+    A = ANY
+
+    identity {
         value A -> A
     :
         return value
     }
 ]
 
-Generic inference and bounds are documented by @../generics (Generics).
+Generic inference and limits are documented by @../generics (Generics).
 
 ### Function values
 

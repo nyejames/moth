@@ -1,74 +1,132 @@
-Unconstrained generic code can move values around but cannot assume type-specific behaviour.
+A generic body must work for every type its limit admits. Moth checks
+operations, literals, calls and results against that promise even if no
+caller uses the function. Neither a body nor its callers can narrow a limit.
 
-### What unconstrained generic code may do
+### The unrestricted limit
 
-- pass values through
-- return them
-- store them in generic Custom Types
-- forward them to another generic function when immediate evidence solves the call
-- use generic parameters in local annotations
+`Item = ANY` accepts every type already eligible as a generic argument.
+You can receive an `Item`, use it in local annotations, store it in a
+generic Custom Type, return it or forward it to another function whose
+limit it satisfies. Every more specific limit implies `ANY`. The reverse
+doesn't hold.
 
-### What unconstrained generic code cannot assume
+`ANY` promises no arithmetic, comparison, field access, formatting, IO,
+copyability or methods. It adds no dynamic type or runtime conversion.
+A standalone hidden anonymous value still cannot serve as an arbitrary
+generic argument. A named type containing such a child remains eligible.
+See @../custom-types/#anonymous-custom-types (Anonymous Custom Types).
 
-- arithmetic
-- equality or ordering
-- field access
-- string-like template interpolation
-- external or IO behaviour
-- arbitrary receiver methods
+### Trait limits
 
-A trait bound may enable the unique receiver behaviour provided by its static contract.
+An ordinary trait limit such as `Textual = DISPLAY_TEXT` permits calls to
+the trait's required methods. Only the declared requirements count, even
+when every known implementation happens to provide another method.
+See @../traits/#generic-trait-bounds (Generic trait limits).
+
+### Numeric families
+
+These exact names identify closed families. User types cannot declare
+membership. Transparent aliases keep their underlying type's membership.
+
+[table:
+    [th: [: Limit] [: Members]]
+    [td: [: `NUMERIC`] [: All members of `INTEGER`, `FLOAT` and `DEC`]]
+    [td: [: `INTEGER`] [: `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32` and `U64`]]
+    [td: [: `SIGNED_INTEGER`] [: `I8`, `I16`, `I32` and `I64`]]
+    [td: [: `FLOAT`] [: `F16`, `F32` and `F64`]]
+    [td: [: `DEC`] [: `Dec0` through `Dec256`, with `Dec` identical to `Dec0`]]
+    [td: [: `INT_16_PLUS`] [: `I16`, `I32`, `I64`, `U16`, `U32` and `U64`]]
+    [td: [: `INT_32_PLUS`] [: `I32`, `I64`, `U32` and `U64`]]
+    [td: [: `FLOAT_32_PLUS`] [: `F32` and `F64`]]
+]
+
+`Byte`, `Char` and `Bool` belong to none of these families. A parameter
+limited to `INTEGER` can go to a `NUMERIC` parameter because every member
+qualifies. The reverse requires a guarantee that `NUMERIC` doesn't give.
+A limit cannot convert an `I32` argument to make a `FLOAT` call valid.
+
+### Operator results
+
+Every operation, including an intermediate one, must produce the same
+concrete type or follow the same existing parameter for every admitted
+substitution. The ordinary @../numbers/#operators (operator rules) apply.
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT = {
-        display {This -> String},
+    Number = NUMERIC
+    Whole = INTEGER
+    Real = FLOAT
+
+    add {
+        left Number, right Number -> Number, Error!
+    :
+        return left + right
     }
 
-    render type Item is DISPLAY_TEXT {
-        item Item -> String
+    greater {
+        left Number, right Number -> Bool
     :
-        return item.display()
+        return left > right
+    }
+
+    ratio {
+        left Whole, right Whole -> F64, Error!
+    :
+        return left / right
+    }
+
+    divide {
+        left Real, right Real -> Real, Error!
+    :
+        return left / right
     }
 ]
 
-### Forms Moth rejects
+`add` and `greater` reuse `Number` independently. Each call takes two
+arguments of one exact type. You could give `greater` its own name for
+the same limit, such as `Measure = NUMERIC`, without changing its contract.
 
-- explicit call-site generic syntax
-- inline generic parameter sugar such as `value type A`
-- recursive generic types
-- receiver methods on concrete instances
-- nested inline `of` applications
-- public `Option`/`Result` constructors
+Taking two independent `FLOAT` parameters would make `left + right`
+invalid in the generic body. Either parameter could have the wider type.
+With one shared `FLOAT` parameter, addition and division both preserve
+that parameter. Integer `/` always gives `F64` for equal operand types.
+A shared `DEC` parameter still cannot support `/` because `Dec0` forbids
+it. Negating a `NUMERIC` parameter fails because it might be unsigned.
 
-### Custom Types
+### Numeric literals
 
-Standalone hidden anonymous values cannot serve as arbitrary generic arguments.
-A named type can contain declaration-owned anonymous children and still serve
-as an ordinary generic argument. Inline children inherit the enclosing type
-parameters. Their defaults must be semantically independent of those parameters.
-See @../custom-types/#anonymous-custom-types (Anonymous custom types) and
-@../custom-types/#construction-and-fields (Construction and fields).
+An eligible generic numeric receiver or peer can supply a raw literal's
+type only if every admitted type can receive its spelling.
 
-### Other limits
+[codeblock, $code "moth":
+    Number = NUMERIC
 
-- generic function values
-- higher-order polymorphism
-- type values
-- type-returning functions
-- type-level `#if`
-- compile-time type inspection
-- `where` clauses
-- file-local evidence-backed bound dispatch
-- parameterized aliases
-- partial type application
-- higher-kinded types
-- user const generics beyond fixed collection capacity
-- lifetime parameters
-- specialization
-- associated types
+    increment {
+        value Number -> Number, Error!
+    :
+        return value + 1
+    }
+]
 
-A @../closures/ (closure) takes its signature from a declared callback slot.
+`1` works for every `NUMERIC` member. `256` fails for `INTEGER` because it
+doesn't fit `I8`. `1_000` works for `INT_16_PLUS` and `1_000_000` for
+`INT_32_PLUS`. These guarantees cover the literal alone. The addition
+can still overflow at the selected width.
 
-### Concepts related to generic limits
+Moth materialises the literal directly at the selected type, with the usual
+rounding and range checks. Already typed bindings and constants keep their
+types. `ANY` cannot supply numeric context. See
+@../numbers/#numeric-literals (Numeric literals).
 
-- For trait bounds see @../traits/#generic-trait-bounds (Generic trait bounds).
+### Other restrictions
+
+Moth excludes generic function values, higher-order polymorphism, type
+values, type-returning functions, compile-time type inspection, type-level
+`#if` and `where` clauses. A @../closures/ (closure) takes its signature
+from a declared callback slot.
+
+Generic declarations cannot be copied, aliased or combined. Parameterised
+aliases, partial type application, higher-kinded types, user const generics
+beyond fixed collection capacity, lifetime parameters, specialisation
+and associated types are outside the language. A cast cannot target
+a type parameter. See @#type-application (Type application) and
+@#generic-instances (Generic instances) for construction and method limits.

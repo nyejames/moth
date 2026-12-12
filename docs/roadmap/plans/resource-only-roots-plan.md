@@ -1,266 +1,133 @@
-# Resource-only Roots Implementation Plan
+# Resource-only roots implementation plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan task by task. Track work with `- [ ]` checkboxes. Every phase has a mandatory correctness audit, redundancy and style review and validation gate.
+**Goal** Share selected files with nearby modules through a comment-only `@resources.moth`. A site can display and offer a deliberately invalid Moth example for download without compiling it or exposing private source.
 
-**Status:** Queued at its normal roadmap position. Requires delivered namespaced public export paths and the profile-independent semantic foundation. Core Math fast counterparts follows this plan.
+**Architecture** Stage 0 assigns physical ownership before source discovery. It authorises file requests using the existing support-package visibility rule. The compiler and builder consume the same resolved file values, resource origins and output plans they already use for module-owned files.
 
-**Goal:** Let a deliberately marked directory expose ordinary file resources to its scoped sibling modules and descendants through existing explicit-extension `@` paths, without a facade, export declarations or relaxed source-module privacy.
+**Spec** The contract below extends ownership in `docs/docs/resources/file-paths.mtf` and `docs/docs/resources/file-values.mtf`. Those pages own selector syntax, results, collection rules and evaluation costs. Promote the marker rules to the permanent references during implementation.
 
-**Architecture:** `@resources.moth` is a comment-only directory marker discovered by Stage 0. It creates a scoped resource namespace and a physical-resource ownership boundary, but no semantic module, public interface, entry, package assembly or compiled declarations. Reuse the support-package consumer-visibility and collision policies, the existing resolved file-reference handoff and the existing resource origin, byte-source, URL, output and invalidation pipeline.
+| Status | Current slice | Blockers | Next action |
+|---|---|---|---|
+| Queued | None | Explicit file selection, direct collections and static site planning | Verify prerequisites in Phase 0 |
 
-**Tech stack:** Rust, Stage 0 source tree and module namespaces, frontend retained path/file-value facts, resource linking, Moth HTML builder and `tests/cases` integration runner.
+## Accepted contract
 
-**Accepted specification:** The accepted contract below records the project lead's decisions. Promote its enduring rules into the canonical references in Phase 5. The existing authorities are `docs/build-system-design.md` (project topology, source sets, physical resolution, resource linking), `docs/compiler-design-overview.md` (Stage 2 and Stage 4 file values), `docs/docs/resources/file-paths.mtf`, `file-values.mtf`, `docs/docs/packages/project-local-packages.mtf`, `module-visibility.mtf`, `dependency-paths.mtf` and `docs/docs/project-structure/module-roots.mtf`. The delivered namespaced public export work must be in the baseline before implementation, but its plan is not a semantic dependency or enduring authority.
+### Assign the directory before interpreting its files
 
-## Global constraints and implementation policy
+An exact, case-sensitive regular file called `@resources.moth` marks its containing directory. Accept whitespace and ordinary `--` comments only. Validate the marker even when nobody uses the directory. Reject every other token. A marker cannot be executed, imported, selected directly or downloaded. The marker creates no semantic module, declarations, compiler job, entry, page, package assembly or provider registration.
 
-- Read `AGENTS.md`, the complete `docs/developer-docs/style-guide/style-guide.mtf`, the Moth cheatsheet, relevant canonical unsuffixed language references and routed sections of both design authorities. Read `testing.mtf` and `validation.mtf` before choosing checks. Inspect the implementation and current progress matrices rather than assuming this plan's likely file paths remain exact.
-- Use the normal sequenced roadmap. Activate this plan only after the public export path work is delivered on the branch being developed. Resolve any namespace ownership or collision changes from that work in Phase 0. Do not implement either feature through a parallel resolver.
-- Moth has one source index and one path-resolution authority. Reuse existing resource facts, source identity and diagnostics. Do not introduce a generic virtual filesystem, resource import provider, public-resource interface, builder-specific directory scan or second parser.
-- Prefer deletion and extension of existing owners over new structures. Avoid generic abstraction, compatibility shims, transitional paths, speculative configuration, parallel caches, whole-project implicit imports and changes to package acquisition.
-- Preserve direct paths and qualified declaration imports as distinct syntax classes. Resource references always use explicit file extensions. A resource root never adds symbols to local scope or imports files as source declarations.
-- Keep project/package graph ownership, stable origins, path containment, symlink and case validation, output conflicts, project-relative resource placement and demand-driven emission. Changes to visibility must not change resource bytes, URLs or module interfaces for already legal references.
-- Treat non-resource source-kind paths exactly as today unless a resolved path is explicitly within an eligible resource-only root. A `.moth` path outside this surface still has `MothFileHasNoValue`. A `.mtf` or `.md` path outside it still means compiled content.
-- All user-authored failures are typed diagnostics with relevant file and use-site spans. No user-caused panic. No silent resolution fallback, provider priority or accepted case-only ambiguity.
-- Use red/green tests per independently testable task, focused tests at each stable commit and documented phase gates. Do not commit skipped, permanently failing or acceptance-only tests where stronger assertions are possible.
+The directory name supplies the scoped root. There is no special `@resources` import. A consumer can write `@examples/hello.moth` for `site/examples/hello.moth` when `site/examples/@resources.moth` exists. A marker at the selected build root affects ownership but publishes no name. Selecting a different build root establishes its own boundary. Neither `@/` nor a checked site link grants file access. Keep rejecting `@/examples/hello.moth`, absolute paths and parent traversal.
 
-## Accepted user-visible contract
+| How the file is reached | Eligible files | Access |
+|---|---|---|
+| Owning semantic module, with or without a marker | Existing local assets and content | Ordinary file rules. Local `.md` and `.mtf` retain explicit `Content` where supported. Semantic `.moth` stays inaccessible as a value. |
+| Exclusively resource-owned directory | Ordinary files including `.moth`, `.mtf` and `.md` examples | Raw access only |
+| Scoped resource name beside any of `@mod.moth`, `@entry.moth`, `@package.moth` or reserved `@config.moth` | Ordinary assets only. Protect all three source extensions, even from metadata lookup. | Raw access only |
 
-### Marker, scope and spelling
+Raw access permits a tracked URL, metadata, strict UTF-8 and bytes through the established selectors. Reject `Content` even within a mixed request. Raw examples need no renderer. They contribute no helpers, semantic sources, orphan checks, nested references or prelude names. Config remains build-only and cannot read files.
 
-- An exact, case-sensitive file named `@resources.moth` declares a resource-only root for its containing directory. It may contain whitespace and ordinary Moth code comments (`--`), including comment-only lines. Any other source tokens, directives, declarations, runtime code or template syntax are diagnosed. It is never executed, imported, read as a resource or made part of a semantic source set. No configurable content language or aliases are introduced.
-- Plain `{ ... }` scopes, external controls, `$region name` annotations and callable bodies remain source constructs, so the comment-only marker rejects them through its existing token validation. Raw resource bytes retain their own content, including braces and embedded languages.
-- This is a reserved marker outside the three semantic root roles (`@mod.moth`, `@package.moth`, `@entry.moth`) and outside build-only `@config.moth`. It does not create a `ModuleId`, a public semantic interface, `start`, a route, a source package or a fourth compiler compilation lane. Recognize its exact spelling before the generic invalid-`@*.moth` check. Invalid case variants retain the existing invalid-root diagnostic family.
-- The directory name supplies the public root name. For example, `site/assets/@resources.moth` makes `@assets/logo.svg` and `@assets/fonts/body.woff2` available to eligible consumers. Ordinary nested directories below the resource root remain traversable. Do not add a reserved `@resources` import, a project-relative alias or a second URL syntax.
-- A resource root is scoped exactly like a structural `@package.moth` support surface: use the nearest normal-position ancestor and the established consumer-position rules for its owning project or source-package boundary. It is visible to that owner and eligible normal sibling branches and their descendants, not to ancestors outside the scope, unrelated branches, private implementation branches that support visibility excludes or consumers in a different package compilation boundary.
-- At the selected build root there is no named resource-root path to publish. The marker is legal and may affect local resource ownership, but it creates no anonymous global import and gives descendant modules no implicit project-root access. The normal ergonomic shape is a named child directory such as `assets/`.
-- A `@resources.moth` directory may coexist with `@mod.moth`, `@package.moth` or `@entry.moth`. File-value syntax selects the resource surface and dependency/qualified-symbol syntax selects the applicable semantic facade. This exact co-location is a deliberate disambiguation, not permission for different directories to claim an overlapping visible name. Keep existing public-route and source-package collision rules, including case-only collisions and reserved Core/Builder roots. Reject ambiguous distinct visible claims with both locations, never first-match precedence.
+Apply the table to exact paths and direct collections before opening a target or enumerating a directory. An external `@examples/*.mtf::File()` against a paired root fails even without matches. In a purely raw directory `@examples/*.moth::File(Utf8)` skips the marker and can return an empty collection. All reserved markers, config files and their canonical targets are inaccessible. Diagnose unknown or malformed special names during structural discovery. Reject aliases that disguise a forbidden target or cross an ownership boundary.
 
-### Which files are exposed
+### Authorise the consumer once per use
 
-- The resource surface exposes eligible ordinary files directly and through its unrooted subdirectories. Exposure is by a *referenced path*, not eager compilation or copying of every file. An ordinary file keeps its bytes and extension. Missing files, directory targets, excluded `_` directories, containment escapes and symlink escapes retain the established diagnostic/skip policies.
-- In a **resource-only** directory, `.moth`, `.mtf` and `.md` are ordinary raw resource files when reached through the resource namespace, always with the full extension. Their contents are neither compiled, type checked, Markdown-rendered nor returned to source code. The `String` is a tracked resource URL anchor and the builder copies the original bytes. This does not implement source-file reflection or runtime file-content reads.
-- If the **same directory** also contains `@mod.moth`, `@package.moth` or `@entry.moth`, `.moth`, `.mtf` and `.md` files owned by that semantic module are **not exposed as resources** through that directory's resource surface. They retain ordinary source/content semantics in their own valid contexts and may be exposed via separately authored facade declarations, never by implicit raw-resource access. Apply the same protective rule to a co-located reserved build-only `@config.moth` without making that file a module root. Other ordinary resource extensions remain exposable in the paired directory.
-- Compiler marker files (`@resources.moth`, `@mod.moth`, `@package.moth`, `@entry.moth`, `@config.moth`) are never resource targets. Unknown special `@*.moth` marker spellings remain invalid source structure where current discovery diagnoses them and cannot be laundered as raw assets. Do not expose an invalid marker to avoid its diagnostic.
-- A nested semantic module, support package or independently marked resource root ends an enclosing resource root's traversal. A parent cannot import a nested private file via an explicit-extension suffix. The nested root has its own normal scoped visibility when eligible. Unmarked subdirectories do not establish a boundary.
-- A `.moth`, `.mtf` or `.md` file exclusively owned by a resource-only root is not also a normal helper, semantic content source or check-only orphan of its nearest ancestor module. Co-located semantic roots keep their normal owned/check-only source classification. This ownership rule prevents raw example files from unexpectedly acquiring compiler errors.
-- Preserve the existing compiler source roots and dependency clause rules. A path into a resource root cannot bind `content`, import declarations, be resolved extensionlessly or produce a fallback provider. An internal package's resources do not become directly importable across an external project/source-package graph boundary: expose their anchored strings through the package's explicit facade where required.
+- Use the same scope as a structural support package. Its nearest ancestor with `@mod.moth` or `@entry.moth` and eligible normal sibling branches and their descendants may consume the root. For a support consumer require its own nearest normal owner to be a strict descendant of the resource owner's normal ancestor. Exclude same-scope support siblings, the marked directory's own private subtree, ancestors above the owner and unrelated branches. Shared helpers must satisfy every consuming role.
+- Ordinary subdirectories remain within the owner. A nested semantic root, support package or independent resource marker stops traversal. Resolve a nested root only through its own eligible name. Preserve lexical and canonical checks for hidden `_` directories, exact package libraries, registered source trees, outputs and other excluded paths.
+- Keep package compilation boundaries closed. A facade may export a selected value under ordinary public-value rules. Its consumer gains no filesystem access. Retain synthetic scope in direct-file and standalone template modes. Respect encountered boundaries without searching above the selected root or constructing a project namespace.
+- Only semantic and resource surfaces of the same directory may share the root claim. A file expression selects file access. Dependency clauses, qualified occurrences, re-exports and registered provider requests retain their own rules. A marker alone can satisfy none of them. Reject overlapping distinct visible claims, including case-only matches. Preserve disjoint scopes, existing ambiguous-facade handling and legal private directories. A failed lookup ends at its selected owner.
 
-### Values, output and identity
+## Acceptance scenario
 
-- A resource-only-root path is one ordinary `String` with a structural Resource piece, identical to an ordinary static asset path. It has one stable canonical physical source, owner-relative logical resource origin and authored use location. Multiple consumers of the same physical logical asset resolve to the same semantic origin. Do not key it to the importing module, the spelling alias, page route or absolute host path.
-- Referencing it establishes a Stage 0 input/watch interest. Only an origin reachable through selected entry/package exports, functions, fragments or builder slots causes emission. Unreachable assets are not read, hashed or copied. The output remains at its project-relative path for project-local resources and existing package-prefixed path for source/dependency package resources.
-- The builder resolves a URL relative to the consuming output artefact. For example, an asset at `site/assets/logo.svg` used in `site/page/about/index.html` renders as `../../assets/logo.svg`. Ordinary site-root `@/` retains its separate origin-aware navigation semantics, and `@/assets/logo.svg` remains invalid as a file path.
-- Byte changes invalidate affected output without forcing semantic recompilation where only resource bytes changed. Missing-target watch interests, resource unions, output conflict checks and dev-server rebuilds use existing owners. No eager resource tree enumeration, separate copy loop or resource-specific generated HTML.
-
-### Explicitly outside this plan
-
-- `@config.moth` lists of global asset folders, arbitrary project-root/ancestor access, `..`, absolute filesystem paths and a new general import language.
-- Alias maps, `include`/`ignore` lists, per-extension configuration, resource transforms, globs, directory values, automatic directory copying, content-based URLs or resource glob exports.
-- Importing raw resource bytes into Moth as text, source reflection, parsing resource `.md`/`.mtf`, executing `.moth` under resource-only ownership, or turning resources into module declarations.
-- Hidden/special marker import, dynamic `String`-to-path lookup, live runtime file IO, recursive namespace records and new cross-package acquisition or reexport privileges.
-- Automatic registration of public routes into the `.mtf` prelude or an implicit flattening of namespaced public export paths.
-
-## Concrete acceptance example
-
-```text
-site/
-  @entry.moth
-  assets/
-    @resources.moth           -- optional comments inside
-    logo.svg
-    example.moth
-    guide.md
-    views/sample.mtf
-  page/about/@entry.moth
-```
-
-`site/page/about/@entry.moth` may use all four resource paths as tracked URLs:
+Create a homepage at `site/@entry.moth` and a blog at `site/blog/@entry.moth`. In `site/examples/` put a marker, `picture.png`, a valid UTF-8 but syntactically broken `hello.moth` and `views/card.mtf` with a broken qualified reference. Use the following in the blog entry.
 
 ```moth
-logo = @assets/logo.svg
-source_sample = @assets/example.moth
-guide = @assets/guide.md
-sample = @assets/views/sample.mtf
+@builder/web/site Route
 
-[$html:<img src="[logo]" alt="Site logo">]
+samples #= @examples/*.moth::File(Utf8)
+posts #= @posts/*.mtf::File(Content)
+
+[loop samples |example|:
+    [if example.utf8 is |source|:
+        [: [example.metadata.path] [source.length()]]
+    ]
+]
+
+[$in routes, loop posts |post|:
+    [if post.content is |body|:
+        [Route::Page(path = post.metadata.stem, body = body)]
+    ]
+]
 ```
 
-The `.moth`, `.md` and `.mtf` files in this example are emitted unchanged as file resources and do not contribute declarations or compiled content. Adding `site/assets/@mod.moth` must make those three source-kind files unavailable *as raw resources* while retaining `logo.svg` as an accessible resource. It must not make the other module's private declarations visible to the page.
+Keep `blog/posts/` unmarked. Use this expression in both `blog/posts/first.mtf` and the homepage.
 
-## Likely owners and test locations
+```moth
+[$html:<img src="[@examples/picture.png]" alt="Picture">]
+```
 
-Confirm after the prerequisite merges. Reuse these existing entry points and tests rather than introducing a parallel subsystem.
+Under the default trailing-slash policy expect `./examples/picture.png` on the homepage and `../../examples/picture.png` in `blog/first/index.html`. Verify one identical image, the example path `hello.moth` and its character count on the blog index. No original source or marker is copied. Add a live download link to `@examples/hello.moth` and expect exactly one extra file at `examples/hello.moth` with the original bytes.
 
-- Marker discovery, reserved-name validation, ownership and source/check set: `src/build_system/create_project_modules/source_tree_index.rs`, `module_inventory.rs`, `project_roots.rs`, `discovery_traversal.rs`, `source_discovery.rs`, `discovery_owned_source.rs` and `project_structure_diagnostics.rs`.
-- Scoped visibility and exact path claims: `src/build_system/create_project_modules/module_namespace/mod.rs`, its route publication and collision owner `module_namespace/route_publication.rs`, `source_tree_index.rs`, `project_module_graph.rs` and the existing source-package namespace collision checks. Consume the *delivered* namespaced public export route lookup without treating resource roots as those routes.
-- Retained reference kinds and physical validation: `src/compiler_frontend/headers/file_parser.rs`, frontend path/token ownership, `src/build_system/create_project_modules/file_reference_resolution.rs`, `resource_inputs.rs`, `prepared_source.rs` and the current AST file-value resolver. Keep one resolved outcome rather than another resolver in AST.
-- Linking and output: `src/build_system/resource_unions.rs`, `src/build_system/output/`, HTML project builder's resource plan and the existing dev-server resource watching logic.
-- Unit tests: `src/build_system/tests/create_project_modules_source_tree_index_tests.rs`, `create_project_modules_structure_collision_tests.rs`, `create_project_modules_file_reference_tests.rs`, `create_project_modules_source_discovery_tests.rs`, `build_dependency_tests.rs`, `resource_inputs_tests.rs` and `resource_union_tests.rs`. Use existing frontend file-value tests and diagnostic families when a frontend fact changes.
-- End-to-end tests: a compact resource-root case plus focused rejection cases under `tests/cases/`, registered in `tests/cases/manifest.toml` with observable HTML output, copied file byte content, absence and targeted diagnostic assertions. Prefer extending existing fixtures if they own the same contract.
+## Delivery rules
 
-## Review focus
+Follow `AGENTS.md` for language, style, testing and validation. Track the checkboxes in order. Read the affected compiler, build and data-layout authorities. Inspect existing owners before editing. Use native paths for IO and portable logical names for metadata. Keep display text out of identity. Use a hard cutover. Delete superseded checks and fixtures with their callers. Add no migration diagnostics, compatibility paths, parallel parsers, registries or scans.
 
-The phase tasks below must explicitly test these five high-risk boundaries:
+Start each task with a failing assertion in its primary test owner. Run it again after implementation. At every phase boundary independently review correctness, privacy, diagnostics, stage ownership, duplication, Rust style and assertion strength. Preserve typed source diagnostics with authored spans, related sites and frozen context. Keep operational failures in ordered infrastructure errors. Reserve `compiler_bug!` for proven internal impossibilities.
 
-1. **Source-kind laundering:** `.moth`, `.mtf` and `.md` under an unpaired resource root are raw assets, not compiled or check-only sources, while paired-root and ordinary-source paths keep their old meaning.
-2. **Private module bypass:** Nested module roots, scoped support packages and source-package compilation boundaries cannot be traversed to expose private files or declarations.
-3. **Scope and collision drift:** Support consumer-position rules, case-only collisions, co-located role disambiguation and newly delivered virtual public export paths never introduce precedence/fallback or a duplicate graph owner.
-4. **Resource identity and emission:** One asset used by multiple entries or through multiple legal paths has one origin and output, correct page-relative URLs, no unused emission and correct byte-only invalidation.
-5. **Diagnostic/source lifetime:** Invalid marker content, special filenames, symlink escapes, missing files and output conflicts preserve typed diagnostics, source spans, watches and deterministic order.
+Record exact commands, selections, results and blockers in working notes. Require non-empty test selections. Fix findings and rerun affected checks before proceeding. Commit only coherent passing slices. Keep changes together if separating them would expose private files. Update support evidence with verified behaviour. These reviews confer no formal audit coverage.
 
----
+## Phase 0. Verify the activation tree
 
-## Phase 0: Baseline, merge prerequisite and implementation map
+- [ ] Mark the existing roadmap bullet active in place. Check both progress matrices against working examples of explicit content, raw values, direct collections, const publication and generated pages. Confirm public export collisions and exact package isolation. Resolve prerequisite gaps at their owner before integrating dependent work.
+- [ ] Trace one request from `src/compiler_frontend/paths/file_references.rs` through `src/build_system/create_project_modules/`, the compiler value resolver, resource publication and HTML placement. Locate directory and synthetic resolution, check-only preparation and dev watches. Use `index.md` to find moved owners. Identify any early extension rejection to replace.
+- [ ] Run `cargo test -p moth create_project_modules_file_reference`, `cargo test -p moth resource_inputs` and `cargo run --quiet -- tests --case html_resource_relative_basic --terse`. Select scoped visibility and export controls from `cargo run --quiet -- tests --list`. Record the baseline and confirm the owner map.
 
-**Deliverable:** A verified post-export-path baseline and a narrow change map. No new observable language behaviour.
+## Phase 1. Index the marker and partition ownership
 
-### Task 0.1: Read the exact owners
+- [ ] In `src/build_system/tests/create_project_modules_source_tree_index_tests.rs` cover empty markers, CRLF comments, invalid UTF-8, braces, directives, templates, wrong case, unknown special names, non-regular files and escaping or aliased markers. Check typed reasons and locations. A marker alone adds zero jobs and entries.
+- [ ] In `source_tree_index.rs` recognise the marker before generic invalid-root rejection. Reuse sorted traversal, regular-file and root-alias checks, the source loader and lexer. Establish directory ownership from the current entries before `source_stem_from_file_name` can reserve a helper name. Avoid a second tree walk. Continue structural validation beneath raw roots.
+- [ ] Exclude raw candidates before provider and helper claims, owned sets and orphan detection. Trace `module_inventory.rs` and `source_discovery.rs` for downstream assumptions. Preserve paired semantic membership. Test a raw sample beside a same-stem directory, then add a semantic root and expect ordinary helper checks. Exercise each root role, multiple roles together, config protection, nested boundaries and the selected build root. Verify entryless check and HTML build policy.
+- [ ] Name focused tests with `resource_root`. Run `cargo test -p moth resource_root`, existing discovery controls, `cargo check -p moth` and `just fmt-check`.
 
-- [ ] Confirm Namespaced public export paths is merged into the target branch and its new route/collision facts are the sole namespace authority. If not, stop feature implementation and retain this queued plan.
-- [ ] Read the global routed references and the current `AGENTS.md` Slice review policy. Walk source index creation, module ownership, scoped package namespace construction, retained physical references, resource source publication and output emission from a real existing fixture.
-- [ ] Document which existing types represent directory root claims, consumer positions, file-reference outcomes and resource origins. Identify which are extended or replaced and which code is removed. Do not create a second path classification table.
-- [ ] Check `docs/docs/progress/@entry.moth`, `docs/docs/progress/packages-and-builders/@entry.moth` and current `tests/cases/manifest.toml` for baseline feature status and coverage. Do not infer implementation from canonical design prose.
+## Phase 2. Resolve scoped claims
 
-### Task 0.2: Record baseline checks
+- [ ] In `project_module_graph.rs` separate the consumer-position check in `support_is_visible_for_role` from the support-facade precondition. Keep that precondition for declaration lookups. Supply the actual nearest normal ancestor and exclude the marked subtree even when the marker lacks a `ModuleId`. Reuse role checks in `module_inventory.rs`. Never manufacture a module or semantic edge.
+- [ ] In `module_namespace/mod.rs` and `module_namespace/route_publication.rs` check the scoped claim alongside existing collisions. Extend `create_project_modules_structure_collision_tests.rs` for competing markers, helper and facade claims, aliases, concrete public routes, package prefixes and reserved `core` or `builder` names. Assert both locations in stable order. Cover legal co-location, disjoint scopes and an unmarked `core/` asset directory. Keep the existing registered source-path exclusion.
+- [ ] Test the visibility contract by role including an entry-only parent, paired helper and nested support consumer. Repeat within a source-package boundary and deny traversal across exact external builds, even under a visible alias. Reject declaration access through a marker alone and fallback to a different local folder. Reverse privileged and denied lookups to catch cached grants. Cover nested content and check-only requests.
+- [ ] Run `cargo test -p moth resource_root` and the selected namespace, export and package controls. Compare graph jobs and public surfaces with the unmarked control.
 
-- [ ] Run focused source-tree, module namespace, source-kind/file-value, resource input/output and namespaced export path tests. Record commands and results in branch working notes (not hard-coded commit IDs in this queued plan).
-- [ ] Define red/green cases for a resource-only directory, one paired module/resource directory and one invalid boundary. Do not commit permanently failing tests before their implementing phase.
+## Phase 3. Resolve files under the authorised owner
 
-**Phase 0 mandatory audit / style / validation gate**
+- [ ] In `file_reference_resolution.rs` use the retained request and scope to classify eligibility before physical lookup. Replace any unconditional early `.moth` rejection while preserving `MothFileHasNoValue` without probing ordinary source. Check permission before reusing a cached target. Validate case, containment, canonical ownership and actual file kind per member. Apply boundary checks in `SingleFileReferenceResolver` too. Reject a marker as direct input. Test an explicit document, a missing nested lookup and a marked child directory. Preserve the existing owner-relative resolver for unmarked local files.
+- [ ] Extend `create_project_modules_file_reference_tests.rs` for every table row. Exercise denied empty collections, marker-only matches, hidden paths, nested owners, disguised source aliases and escaping symlinks. Test an invalid UTF-8 binary through metadata, bytes and a failing mixed UTF-8 selection. Assert no partial result. Request `@examples/views/card.mtf::Utf8` and verify `views/card.mtf` as the logical path with no nested lookup. Move the card to ordinary ownership and request `Content`. Expect its bad reference to fail.
+- [ ] In `src/compiler_frontend/paths/resource_identity.rs` preserve paired assets' module origins. For a pure owner use stable package identity plus boundary-relative directory and an owner-relative `PortableResourcePath`. Extend `StableResourceOwnerId` only if needed. Update exhaustive encoding, remapping, placement and diagnostic consumers. Exclude aliases, consumers, absolute paths, rendered URLs and hashes from origin identity.
+- [ ] Reuse `module_resources.rs`, `resource_inputs.rs` and folded-value publication. Equal origins must agree on canonical byte sources. Preserve occurrence spans even when requests share bytes. Publish associations only on success. Run `cargo test -p moth resource_root`, `cargo test -p moth resource_identity` and direct-template, collection and package identity controls.
 
-- [ ] Review ownership, drift from merged export routes, test gaps and proposed new structures. Independently challenge whether an existing helper can own every new fact and whether any unneeded public API would be introduced.
-- [ ] Review the implementation map against the style guide and the code-review guide; remove speculative abstractions. Confirm baseline focused tests and unchanged diff. Record pass/fail evidence, limitations and the next phase's owner map. Stop on an unresolved authority conflict.
+## Phase 4. Verify output and rebuilds
 
-## Phase 1: Marker discovery, lexical validation and source ownership
+- [ ] Extend a primary case or register `resource_root_shared_files` in `tests/cases/manifest.toml` for the acceptance scenario. Assert rendered text, exact copies and absences. Add focused rejection cases for marker content, paired source exposure, private traversal and raw conversion. Check diagnostic family, reason and use sites.
+- [ ] Trace `src/build_system/resource_unions.rs`, `src/projects/html_project/resource_output_plan.rs` and `src/build_system/output/`. Reuse reachability, package prefix encoding, URL contexts and managed cleanup. Retain project-relative placement and injective exact package prefixes across re-export and aliasing. Distinguish provider-generated origins. Verify a paired asset used locally and through the scoped name produces one copy. Exercise entry metadata, standalone CSS, configured origins and mixed browser bases. Give a paired entry a generated file matching a live asset, even with equal bytes. Expect both sites in a conflict before emission. Cover file/directory and portable case collisions.
+- [ ] Extend `resource_inputs_tests.rs`, `resource_union_tests.rs` and the dev harness under `src/projects/dev_server/`. Use `src/compiler_tests/` for cross-build assertions beyond the runner. Compare each successful edit with a clean build. Check input dependencies directly where dev recompiles. Avoid adding caches to prove reuse.
 
-**Deliverable:** Stage 0 recognises comment-only `@resources.moth` markers with correct ownership and no API/entry side effects. Existing resource paths are not yet cross-module visible.
+| Edit | Expected result |
+|---|---|
+| Change only bytes behind a URL or metadata request | No semantic byte dependency. Refresh live copies only. No emission read or hash for unused URLs. |
+| Change selected text or bytes | Refresh dependent semantic values. A live download retains the original bytes. |
+| Add, rename or remove a match | Refresh ordered membership. Ignore unrelated edits. Remove obsolete managed outputs after success. |
+| Remove a directory, recreate it empty and add a match | Distinguish missing, empty and populated results. Recover under both notify and polling without restart. Remove and restore a required file too. |
+| Add, invalidate or remove a marker or semantic root | Recompute ownership and privileges. Verify diagnostics, recovery watches and unchanged last successful output on failure. |
+| Drop successive consumers | Keep one copy until the last live use disappears. Preserve unmanaged files. |
 
-### Task 1.1: Recognise and validate the marker
+- [ ] Run the registered cases with `cargo run --quiet -- tests --case <case-id> --terse`, focused Rust tests, HTML-JS, supported static HTML-Wasm and affected feature lanes. Verify non-emitting checks enforce scope without writing. Exercise target-specific placement in builds. Compare reversed creation order and debug/release semantics. Run `just validate`.
 
-- [ ] Add failing focused tests for an empty marker, whitespace and several `--` comment lines, with valid marker content accepted at any eligible source-tree depth. Add rejection tests for a constant, a template, a directive, invalid UTF-8, a case variant such as `@Resources.moth` and a marker symlink outside the selected boundary. Assert typed diagnostics with useful marker spans.
-- [ ] Extend the existing reserved file classifier to recognise exactly `@resources.moth`, before generic special filename validation. Validate permitted content using the existing compiler tokenizer/lexical comment rules, not a new line/comment parser or special template mode. Keep marker source snapshot and diagnostic ownership correct.
-- [ ] Reuse existing root-claim and canonical-path machinery, but publish a resource-only directory fact rather than a new semantic module root. Assert no `ModuleId`, public interface, semantic source record, entry or route appears solely because of the marker.
+## Phase 5. Preserve the contract and retire the plan
 
-### Task 1.2: Establish exclusive resource ownership
+- [ ] In `docs/docs/resources/{file-paths,file-values}.mtf` add the access table, marker exclusions and raw example beside a compiled article. Replace unconditional source-kind restrictions. Keep selector definitions in one place. Align Basic examples, navigation and cheatsheet where affected.
+- [ ] Under `docs/docs/` update `project-structure/{module-roots,project-layout}.mtf` and `packages/{project-local-packages,module-visibility,dependency-paths}.mtf` for ownership, visibility, collisions and package isolation. Preserve the three semantic roles and the separate build-only config.
+- [ ] Update `docs/build-system-design.md` for source sets, topology, physical resolution, resource placement and invalidation. Update `docs/compiler-design-overview.md` for retained references, Stage 4 and stable origins. Revise the data-layout authority where stored facts change.
+- [ ] In `docs/docs/progress/@entry.moth` update file paths and discovery. Add a resource-only roots row only if needed to distinguish scope. In `docs/docs/progress/packages-and-builders/@entry.moth` update project-local packages, source file kinds and HTML/dev coverage. Record actual cases, tested targets, rejections and unsupported lanes. Keep proposals out of both matrices. Require passing privacy cases before narrowing any blanket restriction.
+- [ ] In `docs/roadmap/roadmap.md` remove stale deferrals for delivered direct collections and explicit reads. Preserve existing deferrals for encodings, recursive searches and runtime work once. Keep global folders, alias and filter configuration, automatic copying, transforms, raw source execution, reflection and package traversal outside this contract. Add no speculative tasks or placeholders.
+- [ ] Update `index.md` for moved or fundamentally changed owners. Mark materially affected rows in `docs/roadmap/audit-log.md` stale. Record unrelated concrete issues in `docs/bug-reports.md`. Delete this file and its roadmap bullet together in the completion commit. Clear the completed prerequisite from Core Math fast counterparts and preserve its position.
 
-- [ ] Add failing tests for a resource-only tree containing `.moth`, `.mtf`, `.md`, `.svg` and nested unrooted folders. Assert source/check-only sets exclude the three source-like files until a co-located semantic root explicitly owns them. Assert known module roots nested inside the tree remain independent boundaries.
-- [ ] Teach `OwnedSourceSet`, `SemanticSourceSet` and check-only inventory classification about resource-only ownership. Do not eagerly register every asset as an input. Existing source declaration discovery elsewhere must remain unchanged.
-- [ ] Cover co-located `@entry.moth`, `@mod.moth`, `@package.moth` and project-root `@config.moth`, preserving semantic ownership and stopping accidental raw exposure of source-kind files. Cover hidden `_` subtree skip, canonical symlinks and invalid `@*.moth` markers without silencing existing diagnostics.
+## Final Slice review
 
-**Phase 1 mandatory audit / style / validation gate**
-
-- [ ] Perform correctness and regression audit of marker diagnostics, root classification and source/check-only ownership. Perform a redundancy and style-guide review of touched discovery code, new allocations, comments, failure lanes and test honesty. Remove duplicate scans or unused state.
-- [ ] Run `cargo fmt --all -- --check`, `cargo check -p moth`, focused source-tree/index/structure tests and affected integration controls. Record exact commands/results and commit only a stable green slice. Do not start Phase 2 with unresolved findings.
-
-## Phase 2: Scoped resource namespace and collision enforcement
-
-**Deliverable:** Consumers can resolve a visible resource root by its directory name without getting declarations, a synthetic public interface or broader filesystem access.
-
-### Task 2.1: Reuse support scope rules
-
-- [ ] Add failing cases for `site/assets/@resources.moth` used from `site/@entry.moth`, `site/page/about/@entry.moth`, a normal sibling module and a nested eligible consumer. Add rejected cases for an unrelated branch, ancestor above the nearest normal owner, a support-private subtree and a separately compiled source/dependency package.
-- [ ] Extend namespace inventory with the resource-only claim as a distinct target category, reusing the established support consumer-position computation. Resolve the exact resource-root identity and physical owner before any file-kind result. Preserve stable resource identity across consumers and avoid a public facade, graph compilation job or provider-supplied symbol table.
-- [ ] Require explicit-extension resource syntax. Assert bare `@assets` clauses, `@assets name` qualified selection, `@assets/child` extensionless paths and `@/assets/logo.svg` never gain resource namespace meaning. Ordinary source/provider syntax stays as currently documented.
-
-### Task 2.2: Enforce boundaries and ambiguity policy
-
-- [ ] Add failing collision tests for two distinct resource roots whose importable claims overlap, case-only duplicates, a visible normal/support module with the same claim, a virtual public export route and reserved `core`/`builder` names. Assert both locations and deterministic outcomes. Add positive co-location tests for one directory with both `@resources.moth` and each existing semantic root role.
-- [ ] Reuse namespace collision validation from the post-export-path implementation. Keep exact co-located root roles distinguishable by file-value versus symbol/dependency syntax. Do not allow identical names in different physical directories through fallback or precedence.
-- [ ] Add negative traversal tests for nested normal modules, nested support packages, nested resource markers, symlink aliases and foreign canonical paths. Reuse existing path containment, case and ownership checks; never jump through a nested boundary just because the target extension is a resource extension.
-
-**Phase 2 mandatory audit / style / validation gate**
-
-- [ ] Audit the new claim against the namespaced export path resolver, interface privacy, case folding, source-package boundaries and deterministic diagnostics. Inspect every consumer of the namespace enum for a forgotten default/fallback branch.
-- [ ] Review code size, duplicate lookup maps, clear ownership comments and source-database lifetimes against the style guide. Run focused namespace/collision/dependency tests, `cargo check -p moth` and formatting checks. Record evidence and commit a green slice before Phase 3.
-
-## Phase 3: Contextual source-kind classification and raw file values
-
-**Deliverable:** An explicitly extended path resolved through an eligible resource root yields the existing structural Resource `String`, including `.moth`, `.mtf` and `.md` where the directory is resource-only.
-
-### Task 3.1: Preserve one path fact through Stage 2 and Stage 0
-
-- [ ] Add failing tests that compare `@assets/sample.moth`, `@assets/page.mtf` and `@assets/guide.md` against ordinary `@sample.moth`, `@page.mtf` and `@guide.md`. Assert the former are raw Resource anchors only when the selected root is resource-only and the latter keep `MothFileHasNoValue` or compiled `content` semantics.
-- [ ] Change retained path classification only as needed to allow owner-aware resolution before the final file-value kind is committed. In particular, the current unconditional `.moth` `SourceKindNoFileValue` shortcut must remain for ordinary paths but must not discard a candidate that Stage 0 can prove belongs to an eligible resource-only root. Do not start physically probing ordinary `.moth` paths that remain invalid by syntax.
-- [ ] Produce one validated resolved reference outcome with owner, resource origin and use span. Route it through the existing AST Resource-piece projection. Do not create a second URL type, a new content wrapper or separate HIR/backend lowering.
-
-### Task 3.2: Defend paired roots and source-kind invariants
-
-- [ ] Add rejection tests showing all three source-kind extensions in a directory paired with `@entry`, `@mod` or `@package` are inaccessible *as raw resources*, even when imported from another eligible module. For each, prove that an ordinary non-source asset in that same directory still works.
-- [ ] Assert `@resources.moth` and all compiler root/config markers never become resource file values. Assert a nested normal module cannot be traversed for `any.ext`, even if its filename looks ordinary.
-- [ ] Check whether the source index would still compile, check or source-watch raw `.moth`/`.mtf`/`.md` files in an exclusively resource-owned subtree. Remove any overlapping semantic membership, preserving only physical-resource input/watch interest for authored references. Test real invalid Moth syntax stored in `sample.moth` succeeds as a copied resource, not as source.
-
-**Phase 3 mandatory audit / style / validation gate**
-
-- [ ] Audit file-kind precedence, stage ownership, raw-content noncompilation, source IDs/remapping, missing-file diagnostics and config-file prohibitions. Audit cases where source type and resource type disagree before and after a co-located-root edit.
-- [ ] Review the smallest possible change to existing classification and resolver code. Run focused frontend file-value tests, file-reference discovery tests, `cargo check -p moth`, formatting and direct `.mtf`/`.md` controls. Commit only after all phase failures and review findings are resolved.
-
-## Phase 4: Resource output, incremental behaviour and adversarial integration
-
-**Deliverable:** Shared resources behave identically to existing tracked assets through output, URL contexts, reuse and diagnostics.
-
-### Task 4.1: Prove output semantics and stable identity
-
-- [ ] Add a single rich multi-entry HTML integration case where an asset in `assets/@resources.moth` is used by `@entry.moth`, `page/about/@entry.moth`, a static template and a builder slot. Assert one emitted asset at `assets/logo.svg`, correct root-page and nested-page `src` values, exact bytes and no duplicate output/manifest entry.
-- [ ] Include `.moth`, `.mtf` and `.md` raw resource copies in that scenario and assert byte-for-byte output, including markup and source syntax that would be invalid if parsed. Verify they are not emitted when unused. Add a separate negative integration case for a paired root and nested private resource boundary.
-- [ ] Confirm the existing output/resource linker consumes the same stable origin and physical byte source. Reuse the existing conflict checks when a generated output claims the same path. Keep output placement project-relative and source-package resources package-prefixed.
-
-### Task 4.2: Incremental, error and platform lanes
-
-- [ ] Add focused rebuild tests that first establish actual semantic/physical reuse, then change only resource bytes, delete/recreate a referenced resource and change `@resources.moth` or co-located root status. Assert correct invalidation, missing-file watch interest, updated copies, no stale origin and no needless consumer semantic recompilation for byte-only edits.
-- [ ] Test resource path collision, output conflict, invalid canonical symlink, case mismatch, invalid marker source and nested root denial. Assert diagnostic codes/reasons and primary/related source locations where defined. Repeat representative discovery in reversed creation/inventory order to check determinism.
-- [ ] Exercise the JS/HTML path and any other builder path that already accepts ordinary resource references, without inventing new backend support. Run selected feature lanes under the current validation policy. Verify source-package and project graphs do not share a resource claim by accident.
-
-**Phase 4 mandatory audit / style / validation gate**
-
-- [ ] Independently audit identity stability, end-to-end privacy, emitted files, incremental invalidation, missing watches, conflict ordering and diagnostics. Perform a code-bloat/style audit against current resource owners, deleting redundant paths introduced during earlier phases.
-- [ ] Run the focused integration cases (`cargo run --quiet -- tests --case <case-id> --backend html`), resource and output subsystem tests, `just validate` at this cross-system checkpoint and affected feature lanes. Record commands/results, findings and any explicitly unrun targets. Commit a green integrated slice.
-
-## Phase 5: Permanent documentation, matrix and completion
-
-**Deliverable:** One permanent documented resource-root contract, honest implementation coverage and a reviewed merge-ready branch.
-
-### Task 5.1: Update canonical references (required when implementation lands)
-
-- [ ] Update `docs/docs/resources/file-paths.mtf` and `file-values.mtf` with the exact marker, comment-only content, scoped `@assets/foo.ext` syntax, raw `.moth`/`.mtf`/`.md` exception, co-located-root exclusion, nested boundary rules, byte copying, URL rendering and the continuing invalidity of `@/assets/foo.ext`. Replace any statement that says every explicit `.moth` file value is always rejected without qualifying the resource-root exception.
-- [ ] Update `docs/docs/project-structure/module-roots.mtf` and `project-layout.mtf` to recognize the marker outside the three normal roots and outside `@config`, including its non-module ownership and co-location policy. Update `docs/docs/packages/project-local-packages.mtf`, `module-visibility.mtf` and `dependency-paths.mtf` for the support-like scope, file-only export, nested boundaries and collision policy. Include a public source example, not a new language/import syntax.
-- [ ] Update `docs/build-system-design.md` in `Architectural invariants`, `Source indexing and source sets`, `Project and package topology`, `Physical reference resolution` and `Resource linking and output placement`. Update `docs/compiler-design-overview.md` in Stage 2 retained reference classification and Stage 4 `File values and resources`. Ensure each fact has one owner and old unconditional source-kind assertions are rewritten, not contradicted in a later paragraph.
-- [ ] Update `docs/docs/cheatsheet/moth-language-cheatsheet.mtf` only if a short example of the new legal file path is justified. Update the user-facing documentation navigation and its Basic pair only where necessary for existing site structure. Do not edit generated HTML under `docs/_release/**` directly. Check `index.md` for a real moved/new module owner, not merely documentation changes.
-
-### Task 5.2: Record current and deferred status precisely
-
-- [ ] Update the `Resource`/file-value and source discovery rows in `docs/docs/progress/@entry.moth`, or add a narrowly titled `Resource-only roots` row if existing rows cannot express this feature clearly. Mark **Supported** only for delivered and tested frontend/project/HTML behaviour, with actual targeted/broad coverage and any genuinely unsupported builder/backend lanes. Do not mark source reflection or runtime file reading as delivered.
-- [ ] Update `docs/docs/progress/packages-and-builders/@entry.moth` in existing project-local package/HTML resources rows only when their coverage or runtime support changes. The new marker is not a general package or registered source-package implementation. Keep matrices factual for the merged tree and do not add speculative features as supported.
-- [ ] Keep the optional marker content features (aliases, allow/ignore lists and file-type filtering), configurable global folders, arbitrary ancestor paths, globs, raw text reads, resource transforms and new package semantics **deliberately deferred/outside this implementation**. Document these as excluded in the permanent resource language pages. Record deferred implementation in Progress only for an agreed language contract. Do not create implementation placeholders, matrix rows for every idea or a speculative roadmap task without an approved use case.
-- [ ] During implementation, mark this plan active at its existing roadmap position. Do not let Core Math fast counterparts run ahead. When all phases and the final gates pass, remove this plan file **and its roadmap bullet in the same finishing commit**. Core Math fast counterparts then becomes the next normal sequenced item, with its dependency wording updated only if necessary. Preserve accepted semantics in canonical documents before deleting the plan.
-
-### Task 5.3: Final validation and mandatory Slice review
-
-- [ ] Run the documentation gate: `moth check docs --terse` and `moth build docs --release` (or the documented Cargo alternative). Inspect changed routes, links and examples. Ensure generated output is produced only by the compiler.
-- [ ] Run final targeted unit and registered integration cases, formatting, `just validate` and **`just validate-full`** for the final integrated tree before recommending merge. Re-run invalidated gates after later changes. Record exact commands, counts, failures, platform limits and validation evidence rather than claiming a gate that did not run.
-- [ ] Perform the `AGENTS.md` Slice review across all phases: compare the final diff to every accepted rule, audit source/privacy boundary correctness, stage ownership, duplicate state/resolvers, errors/source spans, real test assertions and Rust style. Review `docs/bug-reports.md`, the audit log's stale-row rules and the status matrices. Resolve in-scope issues before claiming completion. Record concrete unrelated leads without expanding scope.
-
-**Phase 5 mandatory audit / style / validation gate**
-
-- [ ] Obtain an independent correctness/regression review and a redundancy/style review of the final diff where reviewer tooling is available. Reconcile every finding against the project authorities and the accepted contract. Do not substitute green tests for an architecture/privacy review.
-- [ ] Confirm documentation release output, all selected final gates and the full-validation gate on the same final tree. Check only the intended files changed, including the final roadmap retirement. Report any unrun gate as unrun. Then finish the branch and request final PR review.
-
-## Mandatory gate protocol for every phase
-
-A phase is incomplete until its audit, style and validation checks pass. At every phase boundary:
-
-1. Run a **correctness and regression audit** of the touched ownership boundary, including a negative/hostile test review, diagnostics and stage handoff. Challenge apparent bugs against the accepted design and existing coverage.
-2. Run a **redundancy and style-guide audit**: review the touched Rust against `docs/developer-docs/style-guide/style-guide.mtf` and `moth-code-review-guide.md` if available, remove parallel implementations and stale paths, and confirm comments explain ownership and non-obvious reasons.
-3. Run the **applicable validation** from `docs/developer-docs/style-guide/validation.mtf` with an explicit scope and recorded outcome. Use focused checks for intermediate slices, `just validate` for broad integration and `just validate-full` for final merge readiness. Review test assertions against `testing.mtf`.
-4. Fix all in-scope findings before proceeding. Record actual checks, pass/fail evidence and deferred/blocked issues in working notes or the repo's required issue lane. If a **formal structured audit** is separately invoked, follow `docs/roadmap/audit-guide.md` and its read-only audit/report workflow; do not mislabel the phase Slice reviews as formal audit-log coverage.
-5. Commit only a coherent reviewed slice, with no failing/skipped regression fixtures or redundant scaffolding. Do not start the next phase on an unresolved blocker.
-
-## Final acceptance criteria
-
-- A named `@resources.moth` directory exposes ordinary referenced static assets to exactly its scoped eligible consumers without a package facade or export declarations.
-- Empty and code-comment-only markers are accepted, invalid content produces a typed diagnostic and the marker is not importable or executable.
-- `.moth`, `.mtf` and `.md` are raw tracked resource files under an unpaired resource-only root when spelled with their extensions. Co-located semantic root files protect these source kinds from raw-resource exposure.
-- Nested root boundaries, private module paths, cross-package graph isolation, reserved names, case collisions and symlink containment cannot be bypassed.
-- No new semantic module, public interface, backend string type, global asset configuration, parser, registry or copying loop is introduced.
-- Resource origins, demand-driven emission, URL rendering, byte-only invalidation and diagnostics reuse the existing pipeline with integration evidence.
-- Canonical documents and progress matrices reflect delivered behaviour, speculative extensions remain explicitly outside scope and the roadmap advances only after the final reviewed and validated implementation.
+- [ ] Independently trace an authorised example, a denied paired request and a compiled article through the final diff. Review diagnostics, role checks, semantic membership, origin sharing, emission and recovery. Remove redundant paths, state and fixtures. Seek independent correctness and style review where available. Resolve findings before completion.
+- [ ] Run `moth check docs --terse` and `moth build docs --release` with the current compiler or documented Cargo equivalents. Inspect generated changes, links, tables and examples. Never edit generated pages manually. Rerun affected gates after fixes. Require passing `just validate-full` on the final integrated tree before merge into main. Report exact results, platform limits and unrun gates.

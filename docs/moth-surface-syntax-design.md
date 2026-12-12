@@ -29,18 +29,18 @@ transparent alias for `[Char]`. For example, `[String]` is `[[Char]]` and
 | `(field = value)` | Const anonymous value or runtime construction under an established anonymous receiver |
 | `[T]`, `[N T]`, `[K = V]` | Sequence and map types |
 | `[...]`, `[head: body]` | Collection or map construction under its receiving contract |
-| `select { ... }` | Fair channel readiness selection |
+| `if { ... }` | Ordered predicates with `case` or fair channel readiness with `when` |
 | `\|names\|` | Contextual loop, pattern or catch captures |
 
 Braces enclose executable scopes or signatures. Control headers precede their bodies, and plain scopes contain statements directly. A callable places its head inside braces and separates that head from its implementation with a colon, even when either is empty. Callback signatures and trait requirement lists have no implementation separator. Colon presence alone does not classify a brace pair.
 
-Parentheses support calls, construction, grouped expressions and Custom Type declarations. Brackets support collection/map types and collection and map construction. Pipes bind values supplied by loops, patterns and catches. Colons also separate variants from common fields, template bodies from their heads and arm bodies from `case` or `else` headers. Each enclosing form owns its nested punctuation.
+Parentheses support calls, construction, grouped expressions and Custom Type declarations. Brackets support collection/map types and collection and map construction. Pipes bind values supplied by loops, patterns and catches. Colons also separate variants from common fields, template bodies from their heads and arm bodies from `case`, `when` or `else` headers. Each enclosing form owns its nested punctuation.
 
 Opening braces stay on the same logical line as their introducer or name and modifiers. Inside callable and trait heads, newlines are whitespace, not separators. Parameters, ordinary result slots and trait requirements use commas, with optional trailing commas at their list boundaries, including before an outer arrow or colon. Whole Never `-> !` is not a result list. Canonical named-function layout starts the signature on a new line after `{` and puts the implementation colon on its own line. When the head is empty, with no parameters and no return contract, keep the colon beside the opening brace as `name {:`. These are formatting conventions. The grammar also accepts a nonempty head and colon on the opening line. Short receiving signatures may remain inline.
 
 External control headers use ordinary logical-line expression continuation. Their body begins at the opening brace at the control's own nesting depth. A closure argument inside a call or constructor retains its nested braces and colon. Parsing uses those existing boundaries without semantic or casing guesses. A `$region` directive on the preceding line attaches to a complete statement, so the opening brace of a plain scope needs no introducer on that line.
 
-Body statements retain ordinary logical-line boundaries. An empty or single-statement body may share its header's line. Closing braces may follow a statement or another closer, and enclosing punctuation may follow a closer. Binary `else:` and match arm headers begin logical lines. Indentation is formatting, not grammar. Literal text, comments and embedded languages keep their own punctuation.
+Body statements retain ordinary logical-line boundaries. An empty or single-statement body may share its header's line. Closing braces may follow a statement or another closer, and enclosing punctuation may follow a closer. Binary `else:` and all arm headers begin logical lines. Indentation is formatting, not grammar. Literal text, comments and embedded languages keep their own punctuation.
 
 ## 2. Named functions and callable bodies
 
@@ -67,7 +67,9 @@ double #{
     return value * 2
 }
 
-identity type T {
+T = ANY
+
+identity {
     value T -> T
 :
     return value
@@ -79,7 +81,7 @@ greeting = greet("Priya")
 
 The const marker stays independent of the head/body colon. `name #{...}` is canonical and same-line whitespace between `#` and `{` is permitted. Existing const eligibility and bounded execution rules remain. Ordinary functions remain runtime functions in every profile.
 
-Functions, methods and generic functions share this head grammar. Receiver methods remain top-level functions in their named type's file, beginning with `this Type` or `this ~Type`. Existing declaration placement remains. Plain scopes do not enable nested named definitions or executable config bodies. The separately planned generic redesign does not follow merely from the delimiter change.
+Functions, methods and generic functions share this head grammar. Receiver methods remain top-level functions in their named type's file, beginning with `this Type` or `this ~Type`. Existing declaration placement remains. Plain scopes do not enable nested named definitions or executable config bodies. A [reusable generic declaration](docs/generics/generic-declarations.mtf) binds a file-private name to one limit with `=`. Use `T = ANY` for unrestricted arguments, `Number = NUMERIC` for a closed numeric family or `Textual = DISPLAY_TEXT` for a trait. Each function takes its own parameters from its signature. A generic Custom Type lists them explicitly, as in `Box of T = (value T)`. Neither `#=` nor a type annotation declares a generic.
 
 Returns are explicit. Ordinary callable result contracts admit zero or more success slots and an optional final typed error slot, or whole Never `-> !`. Multiple results remain separate slots. `then` supplies a value-producing control's result, while `return` exits its callable. [Function declarations](docs/functions/function-declarations.mtf) and [returns](docs/functions/returns-and-multiple-values.mtf) own those rules.
 
@@ -145,7 +147,7 @@ The [closure reference](docs/closures/closures.mtf) owns contextual admission, s
 ## 4. Traits
 
 ```moth
-DISPLAYABLE = {
+DISPLAY_TEXT = {
     display {This -> String},
 }
 
@@ -157,12 +159,14 @@ display {
     return this.text
 }
 
-Label must DISPLAYABLE
+Label must DISPLAY_TEXT
 
 MARKER = {}
 ```
 
 A trait declaration uses `=` followed by a head-only, comma-separated set of method requirements. Empty marker traits use `MARKER = {}`. This remains a static declaration, with no runtime trait value or assignable trait object. Remove the declaration-opening `must`, while retaining conformance `Type must TRAIT` and incompatibility `A must not B`. Structural classification precedes naming validation. Existing `This` and `~This` requirement rules remain. [Traits](docs/traits/trait-declarations.mtf)
+
+`ANY` is the only trait every eligible type satisfies automatically. It supplies no operations. Matching the shape of a user trait never grants conformance, even for an empty marker.
 
 ## 5. Custom Types and anonymous values
 
@@ -268,17 +272,19 @@ Ordinary Bool or single-pattern predicates run in source order and select the fi
 ### Channel readiness selection
 
 ```moth
-select {
-    case incoming = << reader if listening:
+if {
+    when incoming = << reader if listening:
         handle(incoming)
-    case pending >> writer:
+    when pending >> writer:
         io.line("sent")
     else:
         io.line("nothing ready")
 }
 ```
 
-A standalone `select` statement offers at least one channel operation. Visit the arms in source order. Evaluate the guard of each arm once, then prepare its operands once if enabled. Preparation cannot suspend. The receive binding is available only in its winning body. Arbitration is fair and commits at most one operation atomically. An optional final `else:` runs immediately when no operation is ready. Omit it to wait. A receive inside an ordinary `if` predicate executes when reached and may wait. It cannot probe readiness. See [Channels](docs/async/channels.mtf) for errors, lifetime and cancellation.
+The first arm of a subjectless `if` chooses the mode. A line-initial `when` starts a statement-only readiness selection. Require one or more `when` arms, each with one send or receive, an optional guard and a nonempty body. The first starts on the next logical line. Use the same arm boundaries and recovery as for `case`. Reject mixing the two at the same depth, using `when` with a subject or using a readiness selection as a value. Repeat it with an explicit `if` inside `loop { ... }`. Prefix `>> fetch()` still dispatches a task.
+
+Visit the arms in source order. Evaluate the guard of each arm once, then prepare its operands once if enabled. Preparation cannot suspend. The receive binding is available only in its winning body. Arbitration is fair and commits at most one operation atomically. An optional final `else:` runs immediately when no operation is ready. Omit it to wait. A receive inside an ordinary `if` predicate executes when reached and may wait. It cannot probe readiness. See [Channels](docs/async/channels.mtf) for errors, lifetime and cancellation.
 
 ## 7. Loops and recovery
 
@@ -342,7 +348,7 @@ Plain scopes reuse lexical visibility and no-shadowing. They preserve surroundin
 
 `$region` takes one bare `snake_case` name and follows ordinary source-directive attachment. It introduces a label, rather than evaluating an operand. Its immediate target must be a standalone runtime plain scope, loop, statement conditional/match or readiness selection. It does not search inside a declaration, assignment or expression for a body. Functions, closures, catches, value-producing controls, individual arms, types and templates are not direct targets. An eligible annotated plain scope inside an executable body remains available.
 
-Each directly owned body gets its own declared-region identity. A plain scope enters once, a loop enters a fresh activation on each iteration and a conditional, match or `select` enters only its selected body. Header, source, subject, pattern, guard and offer evaluation happen before entry and cannot name the new region. Their values keep ordinary ownership and any required backing lifetimes. The annotation does not recursively turn nested bodies into regions. For a lifetime spanning an entire loop, annotate an enclosing plain scope.
+Each directly owned body gets its own declared-region identity. A plain scope enters once, a loop enters a fresh activation on each iteration and a statement `if` enters only its selected body. Header, source, subject, pattern, guard and offer evaluation happen before entry and cannot name the new region. Their values keep ordinary ownership and any required backing lifetimes. The annotation does not recursively turn nested bodies into regions. For a lifetime spanning an entire loop, annotate an enclosing plain scope.
 
 Only explicit `into name` places fresh storage or an independent copy there. Current-body placement is valid. Ancestor placement remains invalid when a conditional, repeated or callable boundary lies strictly between the declaration and destination body. Straight-line plain scopes remain transparent to permitted placement and destination visibility. Check label collisions in each body's environment, including its captures. One unused-region warning belongs to the directive only when none of its labelled bodies contains a valid authored placement targeting it.
 
@@ -359,7 +365,7 @@ Region exits preserve bulk cleanup, cycle and escape rules. An iteration ends be
 
 Structural and semantic classification precedes hard naming validation. Case may rank suggestions for malformed input, but does not select the interpretation of valid code. Every ordinary constant follows snake_case, including top-level constants. Core Math exposes `pi`, `tau`, `e`, `sqrt_2`, `ln_2` and `ln_10` with unchanged F64 values and explicit imports. No uppercase aliases are retained. Host identifiers retain their own language's naming.
 
-Unicode lexical validity and reserved-name rules remain shared with MON. Reserve `case`, `into`, `through` and `select` across ASCII case and leading underscores. Quoted text keys are data. `async`, `checked` and `yield` are ordinary names. Moth predefines the exact alias `String`, so a declaration or import cannot shadow it. This is a name lookup rule. Lowercase `string` and `_string` remain available and MON permits all three spellings as names. Case checks apply to cased letters, including the first cased letter for PascalCase. Fully uncased scripts are allowed in structurally determined categories. Do not add Unicode normalisation or impose source category casing on literal MON names. Type-like generic metadata remains distinct from ordinary value constants. [Naming](docs/language-overview/comments-and-naming.mtf)
+Unicode lexical validity and reserved-name rules remain shared with MON. Reserve `case`, `into`, `through` and `when` across ASCII case and leading underscores. Quoted text keys are data. `async`, `checked`, `yield`, `on`, `select` and `type` are ordinary names. Moth resolves the exact trait `ANY` by name. `any` and `Any` remain available, and MON accepts all three. Moth predefines the exact alias `String`, so a declaration or import cannot shadow it. This is a name lookup rule. Lowercase `string` and `_string` remain available and MON permits all three spellings as names. Case checks apply to cased letters, including the first cased letter for PascalCase. Fully uncased scripts are allowed in structurally determined categories. Do not add Unicode normalisation or impose source category casing on literal MON names. Type-like generic metadata remains distinct from ordinary value constants. [Naming](docs/language-overview/comments-and-naming.mtf)
 
 MON remains literal data decoded against a prepared schema. Its Custom Type schemas preserve common/payload defaults, nominal qualifiers and explicit `none`. Compiler-derived anonymous defaults arrive as ordinary validated defaults, without codec inference or evaluation of Moth source. Bracket sequences and maps cut over with Moth. Encode `String` (including the spelling `[Char]`) as quoted text, including empty text, map keys and defaults. Use `[]` for an empty collection of texts and `[""]` for one empty text. [MON](docs/mon/mon-format.mtf)
 
@@ -367,7 +373,9 @@ MON remains literal data decoded against a prepared schema. Its Custom Type sche
 
 One retained grammar owner handles each delimiter/head. Reuse ordinary callable bodies, signature members and lexical scopes. A closure resets callable control/numeric ownership, while a plain scope preserves surrounding control. Keep the foreign ABI parser bounded. Later stages consume resolved types, places, operation modes and lifetime facts without reparsing source.
 
-The coordinated implementation removes old collection delimiters, colon/semicolon bodies, parenthesised declared parameters, callback pipes, Moth `=>`, outer-match `is`, declaration `must`, trait declarations without `=`, inclusive `to &`, runtime fragment `~[...]` and both earlier named-region brace spellings. Runtime entry fragments instead use the parameterless source directive `$runtime` on the preceding line. Bare fragments stay const-required and mixed fragments retain source-order assembly. The superseded all-braced control heads and colon-prefixed plain scopes are not alternate syntax. Keep contextual pipes, callable head/body colons, conformance `must`, inline if/catch and bracket template controls. Raw content and embedded languages retain their bytes. The shared lexical cutover reserves `case`, `into`, `through` and `select` and releases obsolete bare `async`, `yield` and `checked` reservations without enabling their old grammar. Neither `$region` nor `$runtime` adds a bare keyword. Replace the separate string type with the predefined `String` alias. Keep the name out of shared lexical reservation. Present it as a type in Moth listings.
+The coordinated implementation removes old collection delimiters, colon/semicolon bodies, parenthesised declared parameters, callback pipes, Moth `=>`, outer-match `is`, declaration `must`, trait declarations without `=`, inclusive `to &`, runtime fragment `~[...]` and both earlier named-region brace spellings. Runtime entry fragments instead use the parameterless source directive `$runtime` on the preceding line. Bare fragments stay const-required and mixed fragments retain source-order assembly. The superseded all-braced control heads and colon-prefixed plain scopes are not alternate syntax. Keep contextual pipes, callable head/body colons, conformance `must`, inline if/catch and bracket template controls. Raw content and embedded languages retain their bytes. The shared lexical cutover reserves `case`, `into`, `through` and `when` and releases obsolete bare `async`, `yield` and `checked` reservations without enabling their old grammar. Neither `$region` nor `$runtime` adds a bare keyword. Replace the separate string type with the predefined `String` alias. Keep the name out of shared lexical reservation. Present it as a type in Moth listings.
+
+The grammar migration introduces `when` and keeps `select` available. The reusable generics migration separately retires the declaration-local `type` introducer and its shared reservation. The final grammar gives neither `type` nor `Type` a special role.
 
 | Accepted case | Nearest rejected case or required distinction |
 |---|---|
@@ -378,7 +386,9 @@ The coordinated implementation removes old collection delimiters, colon/semicolo
 | Nested callbacks and ordinary input defaults | Callback-slot default literal, nonlocal control exit or inherited formation-site fast mode |
 | Full match with logical-line cases | Missing case colon, nested case stealing an outer arm or a nested closure brace ending the outer control header |
 | Ordered subjectless predicates | Missing fallback, no cases or mixed channel offers |
-| `select` with one or more offers and optional fallback | Reject `if select`, `if <>`, bare predicate arms, missing offers and guards reading the prospective binding |
+| Subjectless statement `if` with `when` offers and optional fallback | Reject a subject, `if <>`, bare predicates, missing offers and guards reading the prospective binding |
+| `if select { run() }` for a Bool named `select` | No special readiness opener. Only `when` in a subjectless `if` introduces an offer |
+| `Item = ANY`, `Box of Item = (value Item)` and `box Box of String = Box("Moth")` | Reject `Item #= ANY`, an omitted limit and inferring the applied type from constructor arguments alone |
 | `[first, second]`, `[..first, ..second]` and `[:[first][second]]` with text inputs | Two texts versus one joined text. Reject ordinary `[:]` and a trailing empty body on ordinary values |
 | `[img, logo:Alt]` and `[img, [..base, ..file]:Alt]` | Reject `[img, ..logo:Alt]` at the direct slot spread |
 | `loop {}` and `loop true {}` | Captures without a source, malformed range or `[loop: ...]` |

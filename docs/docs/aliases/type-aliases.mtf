@@ -45,7 +45,10 @@ An alias target may be:
 - a fully concrete generic instance such as `Box of String`
 - a dependency-bound type, dependency-bound type alias or external package type
 
-Concrete generic aliases are supported. Parameterized aliases and partial generic application are outside the current language scope.
+An alias such as `TextBox as Box of String` supplies every argument.
+Aliases cannot declare parameters. After `Item = ANY`, `Item` names a
+reusable generic. It supplies neither a concrete type for `Other as Item`
+nor a limit for `Other = Item`.
 
 Hidden anonymous types have no independently writable type name or alias-target
 spelling. A named type can contain anonymous children while remaining an

@@ -13,7 +13,7 @@ Declared regions use `$region name` and `into name` for count-free bulk lifetime
 - Invariant: a declared region is a hard, count-free semantic lifetime boundary that cannot be silently widened, and its storage is never released individually
 
 `$region name` labels the directly owned bodies of a standalone runtime plain
-scope, loop, statement conditional, statement match or `select`. Each selected body has its own
+scope, loop or statement `if` (including `when` arms). Each selected body has its own
 region, with a fresh activation for every loop iteration. Headers run before
 entry. Membership still requires `into name`. One unused-region warning covers
 the annotation when none of its bodies has a valid authored placement.

@@ -22,10 +22,12 @@ The bare `io` namespace behaves as a compile-time alias to `@core/io`. It does n
 
 ### Compiler-owned bare symbols
 
-Moth defines `String` and `Error` independently of the prelude. You can
+Moth defines `String`, `Error` and `ANY` independently of the prelude. You can
 use `String`, the built-in alias for `["[Char]"]`, without importing
 `@core/text`. Import that package for helpers such as `text.contains`.
 See @../../../errors (Errors, options and assertions) for `Error!`.
+Use `Item = ANY` without an import. Only the exact name `ANY` denotes
+the builtin @../../../traits/ (trait).
 
 ### Collision policy
 

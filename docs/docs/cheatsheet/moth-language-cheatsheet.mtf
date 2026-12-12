@@ -165,9 +165,10 @@ See @../custom-types (Custom Types).
 ## Branches and loops @#control
 
 `if` tests a condition. A subject followed by `case` arms matches a value.
-With no subject, `if` tests predicates in order and requires a final
-`else:`. Start the first case on the next line. `then` supplies a result
-to the enclosing expression. `return` leaves the function.
+With no subject, `case` tests predicates in order and requires a final
+`else:`. Use `when` for @#channels (channel readiness). Start the first arm
+on the next logical line. `then` supplies a result to the enclosing
+expression. `return` leaves the function.
 
 [codeblock, $code "moth":
     label = if ready then "ready" else "waiting"
@@ -204,8 +205,8 @@ A loop uses the same pipes to name values that enter its body.
 
 `to` excludes the end and `through` includes it. `continue` starts the next
 iteration. A plain brace pair limits local names. `$region scratch` on
-a scope, loop, statement conditional, statement match or `select` gives
-each entered body a lifetime. Use `into scratch` on a fresh allocation to place it there.
+a scope, loop or statement `if` gives each entered body a lifetime.
+Use `into scratch` on a fresh allocation to place it there.
 See @../branching (Branching), @../loops (Loops) and
 @../memory/#declared-regions (Declared regions).
 
@@ -310,13 +311,45 @@ See @../templates (Templates) and @../template-directives (Template directives).
 
 ## Reusing behaviour @#reuse
 
-An alias gives a type another name. A generic introduces a type parameter.
-A trait names the operations a generic can use.
+An alias gives a type another name. A file-private generic declaration
+uses `=` to name one limit. It has no value to fold with `#=`.
+`ANY` accepts every eligible type and promises no operations. `NUMERIC`
+limits the choice to numbers. A trait like `DISPLAY_TEXT` requires
+explicit conformance. Each function signature introduces its own
+parameters. A generic Custom Type lists its parameters after `of`.
+Its constructor needs a receiving type even when all the arguments have
+known types.
 
 [codeblock, $code "moth":
     UserId as I32
-    Box type Item = (value Item)
-    example Box of String = Box("Moth")
+    Item = ANY
+    Other = ANY
+    Pair of Item, Other = (first Item, second Other)
+    pair Pair of String, I32 = Pair("count", 3)
+    -- Rejected: missing = Pair("count", 3)
+
+    Maybe of Item = (:
+        Some = (value Item),
+        Empty,
+    )
+    empty {
+        -> Maybe of Item
+    :
+        return Maybe::Empty
+    }
+    result Maybe of String = empty()
+]
+
+The receiving type tells `empty()` which `Item` to use. In `greater`, the
+two arguments must agree on one concrete numeric type.
+
+[codeblock, $code "moth":
+    Number = NUMERIC
+    greater {
+        left Number, right Number -> Bool
+    :
+        return left > right
+    }
 
     DISPLAY_TEXT = {
         display {This -> String},
@@ -330,11 +363,14 @@ A trait names the operations a generic can use.
     }
     Label must DISPLAY_TEXT
 
-    render type Item is DISPLAY_TEXT {
-        item Item -> String
+    Textual = DISPLAY_TEXT
+    render {
+        item Textual -> String
     :
         return item.display()
     }
+
+    title = render(Label("Moth"))
 ]
 
 Write `MARKER = {}` for a trait without requirements. A callback also
@@ -369,22 +405,25 @@ an eligible `copy` to keep using the original. Scalars pass by value.
     loop << reader is |name| { io.line(name) }
 ]
 
-Use `select` to offer operations without committing to the first one.
+Use `when` arms in a subjectless `if` to offer channel operations.
+This form is statement-only. To repeat it, put the `if` inside a loop.
 
 [codeblock, $code "moth":
-    select {
-        case incoming = << input if listening:
+    if {
+        when incoming = << input if listening:
             if incoming is |name| { io.line(name) }
-        case pending >> output:
+        when pending >> output:
             io.line("Sent")
         else:
             io.line("Nothing ready")
     }
 ]
 
-The guard enables an offer. Selection is fair and commits at most one ready operation.
-Omit `else:` to wait. A receive in an ordinary `if` runs when reached
-and may wait. See @../async (Channels and tasks).
+Moth checks each guard before preparing that offer. Only the winning
+receive can bind `incoming`. Selection is fair and commits at most one
+ready operation. If none are ready, `else:` runs immediately. Omit it to
+wait. Keep `when` and `case` in separate blocks. A receive in a `case`
+predicate runs when reached and may wait. See @../async (Channels and tasks).
 
 ## Files and projects @#projects
 

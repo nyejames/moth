@@ -31,8 +31,8 @@ Put `$region` immediately above a runtime statement that owns a body.
     [td: [: Plain scope] [: One activation when the scope runs]]
     [td: [: Statement loop] [: Fresh activation for each entered iteration]]
     [td: [: Binary statement `if`] [: The selected branch only]]
-    [td: [: Statement match or subjectless `if`] [: The selected arm only]]
-    [td: [: `select`] [: The chosen offer's arm or the `else:` body]]
+    [td: [: Statement `if` with `case` arms] [: The selected arm only]]
+    [td: [: Statement `if` with `when` arms] [: The chosen offer's arm or the `else:` body]]
 ]
 
 Each directly owned body gets its own region. Nested bodies do not receive
@@ -54,7 +54,7 @@ condition. A zero-iteration loop enters no region. To retain storage across
 the entire loop, annotate a plain scope containing that loop instead.
 
 The directive follows the ordinary @../directives (attachment rules). It
-cannot attach directly to `case`, `else`, functions, closures, catches or
+cannot attach directly to `case`, `when`, `else`, functions, closures, catches or
 value-producing controls, and never searches inside an initializer for a
 body. Those runtime bodies can contain an annotated plain scope:
 
@@ -156,7 +156,7 @@ A declaration can target an outer region through straight-line code.
 
 - A declaration targeting an ancestor declared region is legal through straight-line nested declared regions and plain lexical scopes that execute at most once
 - A declaration may target its current body region, including an annotated loop body or selected branch
-- Ancestor placement is invalid when a conditional, repeated or callable boundary lies strictly between the declaration and the destination body, including intervening `if` branches, match or `select` arms, `catch` branches, loops and closure bodies
+- Ancestor placement is invalid when a conditional, repeated or callable boundary lies strictly between the declaration and the destination body, including intervening `if` branches, `case` or `when` arms, `catch` branches, loops and closure bodies
 - A statically known `if true { ... }` is still conditional syntax for this rule and does not make ancestor placement legal
 - Conditional production must use one declaration in the destination scope whose initializer is a value-producing `if`, match or `catch`
 - A statement loop can fill a collection already owned by the destination region through ordinary exclusive access

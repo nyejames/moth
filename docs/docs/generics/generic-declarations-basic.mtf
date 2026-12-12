@@ -1,33 +1,42 @@
-A generic declaration can use the same code with more than one type. Here `A` stands for the concrete type a caller will use.
-
-### A generic Custom Type
-
-[codeblock, $code "moth":
-    Box type A = (
-        value A,
-    )
-]
-
-In a `Box of I32`, the field `value` holds an I32. In a `Box of String`, it holds a string.
-
-### A generic function
+Use `Item = ANY` to declare a generic that accepts any eligible type.
+Each call chooses a concrete type for `Item`.
 
 [codeblock, $code "moth":
-    identity type A {
-        value A -> A
+    Item = ANY
+
+    identity {
+        value Item -> Item
     :
         return value
     }
-]
 
-The type parameter `A` connects the parameter `value` to the return type.
-
-[codeblock, $code "moth":
+    count I32 = identity(42)
     word = identity("Moth")
 ]
 
-The string argument determines `A` for this call, so `word` also holds a string.
+The argument and result use the same name, so each call returns a value
+of the type it received. The first call uses `I32` and the second uses
+`String`.
 
-### The placeholder is scoped
+### Reusing the name
 
-The parameter name is meaningful only inside that declaration. You cannot use `A` as a value or refer to it from another declaration.
+In the same file you can also use `Item` to declare a Custom Type.
+List the generic after `of` and give the constructor a receiving type.
+
+[codeblock, $code "moth":
+    Box of Item = (value Item)
+    label Box of String = Box("Moth")
+]
+
+`Box` has its own parameter. The calls to `identity` don't affect it.
+
+### Choosing a limit
+
+Write one limit after `=`. For example, `Number = NUMERIC` allows arithmetic
+that works for every member of the numeric family. `Item = ANY` promises
+no such operations. Use `#=` for a constant value such as `width #= 80`.
+Writing `Item #= ANY` is invalid because a trait isn't a value.
+
+The generic declaration stays private to the file. You can export
+`identity` from a facade. A caller imports the function without importing
+`Item`.

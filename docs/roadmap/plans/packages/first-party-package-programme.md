@@ -227,16 +227,20 @@ private numeric evaluator or signed-error compatibility lane. Byte operations
 beyond the accepted primitive are not designed here. A Core package for bitwise
 or byte operations remains undecided rather than an implied programme commitment.
 
-Later generics and type-parametric Core binding work owns explicit compiler-defined closed bounds
-for every visibility and forwarding an already-concrete expected type into a nested generic call.
-Neither capability was delivered by numeric-origin inference. Consume the canonical D15 operator
-table, including fixed-integer `/ -> F64`, binary-float `//` rejection, unsigned/Byte negation
-rejection and Dec scale, integer-mixing and `I32` exponent exceptions. Keep body-inferred
+Later generics and type-parametric Core binding work gives each reusable parameter one explicit
+limit at every visibility. Use `Item = ANY` when the contract needs no operations, a closed numeric
+family for numeric capabilities or a visible trait for its requirements. That work also forwards
+an already concrete expected type into a nested generic call. Use the canonical operator table,
+including fixed-integer `/ -> F64`, binary-float `//` rejection, unsigned/Byte negation rejection
+and Dec scale, integer-mixing and `I32` exponent exceptions. Keep body-inferred
 capabilities, operator overloading and conditional error signatures outside that work.
 
 ### Final shape or defer
 
 Current external signature or language limits must not force a temporary public API.
+The syntax migration reserves `when` for readiness arms and keeps `on` and `select` available.
+The reusable generics migration releases `type`. Use these milestones when checking package
+names and named arguments against the compiler.
 
 When the correct package contract needs a value shape that Moth or the binding boundary cannot
 represent yet:

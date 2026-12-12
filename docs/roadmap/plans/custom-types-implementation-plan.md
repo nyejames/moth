@@ -106,7 +106,7 @@ Every variant contains the common fields before the colon. Callback slots show a
 
 | Form | Rule |
 | --- | --- |
-| `Name [type parameters] = (members)` | Named declaration, including empty `Marker = ()` |
+| `Name [of parameters] = (members)` | Named declaration, including empty `Marker = ()`. See section 4.6 for generic migration timing |
 | No colon | Common fields only |
 | One colon | Introduces a non-empty closed variant section, including `Direction = (: North, South)` |
 | `name Type [= constant_expression]` | Ordinary field |
@@ -144,7 +144,9 @@ describe {
     return [:[prefix]: [subject]]
 }
 
-identity type T {
+T = ANY
+
+identity {
     value T -> T
 :
     return value
@@ -188,9 +190,9 @@ An immediate declared callback slot supplies the literal's types, access and res
 
 Consume the shared [block grammar](../../docs/language-overview/blocks-and-statements.mtf). Control headers precede their body braces, with no opening head/body colon. Binary conditionals use `if condition { ... }`, full matches use `if subject { ... }` without outer `is` and ordered subjectless predicates use `if { ... }` with a required fallback. Single-pattern predicates keep `is`. The first case starts on the next logical line after the opening brace. Later case headers and `else:` start logical lines. Binary `else:` stays inside the same brace pair. Statement loops use `loop source |captures| { ... }`, and `loop { ... }` has the same semantics as `loop true { ... }`. Ranges use exclusive `to` and inclusive `through`. Recovery uses `catch |err| { ... }` or `catch { ... }`. Inline if/catch and bracket controls retain their host grammar.
 
-The standalone `select` statement owns fair channel-readiness selection. Preserve the [Channels](../../docs/async/channels.mtf) offer, guard and lifetime rules. A receive inside an ordinary predicate executes when reached and may wait.
+A subjectless `if` statement beginning with `when` offers channel operations for fair readiness selection. A final `else:` is optional. Never mix `case` and `when` at one depth. Preserve the [Channels](../../docs/async/channels.mtf) offer, guard and lifetime rules. A receive inside an ordinary predicate executes when reached and may wait.
 
-Plain `{ ... }` scopes preserve enclosing control targets and create no declared region or task join. The shared directive owner supplies `$region name` on eligible standalone runtime scopes, loops, statement conditionals, matches and `select` statements. Each directly owned body has its own declared identity, with a fresh activation per loop iteration. Conditions, loop sources, subjects, pattern tests, guards and offers precede body entry, while captures keep their ordinary ownership and backing lifetimes. [Declared regions](../../docs/memory/declared-regions.mtf) owns placement and lifetime rules. This plan preserves that handoff without enabling region execution or duplicating its grammar tests. `::` selects variants in values/patterns, never declarations. Parentheses introduce neither tuples nor a universal unit type.
+Plain `{ ... }` scopes preserve enclosing control targets and create no declared region or task join. The shared directive owner supplies `$region name` on eligible standalone runtime scopes, loops, statement conditionals, matches and readiness selections. Each directly owned body has its own declared identity, with a fresh activation per loop iteration. Conditions, loop sources, subjects, pattern tests, guards and offers precede body entry, while captures keep their ordinary ownership and backing lifetimes. [Declared regions](../../docs/memory/declared-regions.mtf) owns placement and lifetime rules. This plan preserves that handoff without enabling region execution or duplicating its grammar tests. `::` selects variants in values/patterns, never declarations. Parentheses introduce neither tuples nor a universal unit type.
 
 ## 4. Nominal identity and anonymous types
 
@@ -249,11 +251,12 @@ Replace blanket transitive anonymous escape rejection with this matrix. Reachabl
 Inline declarations inherit enclosing parameters without their own generic list. Every hidden child's identity includes the enclosing concrete specialisation, even if that child's fields are concrete.
 
 ~~~moth
-Envelope type T = (payload = (value T))
-envelope = Envelope(payload = (value = "Hello"))
+T = ANY
+Envelope of T = (payload = (value T))
+envelope Envelope of String = Envelope(payload = (value = "Hello"))
 ~~~
 
-Declared `payload.value` supplies immediate evidence for `T = String`. This uses known structure, not function-body or shape inference. Resolve bounded numeric leaves before completing canonical hidden types or HIR.
+The final [generic syntax](../../docs/generics/generic-declarations.mtf) above uses the receiving type to fix `T = String` before checking `payload.value`. Use that explicit receiver for the durable test. During the earlier Custom Type cutover, executable fixtures still use declaration-local `type`. Preserve the existing argument-only inference control for that checkpoint. Its later removal belongs to reusable generics. Resolve bounded numeric leaves before completing canonical hidden types or HIR.
 
 ## 5. Construction and defaults
 
@@ -696,7 +699,7 @@ Declared-region delivery consumes the existing arm boundaries established here. 
 
 #### Task 5C: Reuse patterns in hosts and receiver replacement
 
-- [ ] Route statement/value predicates, full matches, ordered subjectless predicate arms and conditional template heads through shared resolution/capture lowering. Preserve each host's admission, authored evaluation order and effects. Keep TIR local and preserve the distinction between ordered predicates and fair channel-readiness selection. Route `select` through the dedicated statement form in section 3.6.
+- [ ] Route statement/value predicates, full matches, ordered subjectless predicate arms and conditional template heads through shared resolution/capture lowering. Preserve each host's admission, authored evaluation order and effects. Keep TIR local and preserve the distinction between ordered predicates and fair channel-readiness selection. Route `when` offers through the statement mode in section 3.6.
 - [ ] Consume the coordinator's retained external repeated-predicate header. Its depth-aware classification distinguishes `is` pattern captures from collection suffixes and retains nested expressions. The control's own body brace ends the header, while a closure nested inside a call keeps its own delimiters. Keep `loop { ... }` / `loop true { ... }` equivalence, range/collection syntax and bracket-loop restrictions with that shared grammar/control owner.
 - [ ] Reuse `lower_while_with_body_emitter`, nearest-loop targets and normal return/error edges. Each success defines new bindings, not updates to prior aliases. Reuse prepared const frames for eligible const loops. Add no predicate-loop backend instruction, capture-retirement pass or separate evaluator.
 - [ ] Route mutable `this` through existing assignment receiving/access validation and `HirWriteTarget::AssignPlace`. Reuse JS write-through and ordinary fallible RHS-before-write lowering, without a receiver-specific replacement/copy-back operation.
@@ -770,7 +773,7 @@ The interview closed after 14 questions. These are accepted decisions, not quest
 | Q9. Pattern hosts | Extend the shared single-pattern model to loops and template heads | Section 7, Task 5C |
 | Q10. Callback captures | Borrow callable slots under existing closure constraints. Deliver with closures | Sections 7.7 and 16.3 |
 | Q11. Guard mutation | Allow proved disjoint mutations. Captures are read-only until guard success and subject/tag validity is protected | Section 7.4, Task 5B |
-| Q12. Nested generics | Inherit enclosing parameters and specialise hidden identity. Use declared nested shape for immediate inference | Section 4.6, Tasks 3B and 4C |
+| Q12. Nested generics | Inherit enclosing parameters and specialise hidden identity. Check nested fields against the enclosing applied type | Section 4.6, Tasks 3B and 4C |
 | Q13. Default variant | Inline variant-bearing fields remain required. Revisit explicit syntax only if practical demand emerges | Section 5.6, Task 3C |
 | Q14. Consolidated delivery | One phased Custom Types plan absorbs overlapping anonymous-record work, coordinates syntax and leaves closures separate | Sections 1 and 12 |
 
@@ -790,7 +793,7 @@ The earlier accepted decisions also remain binding: one common-field/variant typ
 | Colon/semicolon callable bodies or callable implementations without a head/body colon | Braced callable heads with a mandatory implementation colon |
 | All-braced control heads such as `if {condition: ... }` or `loop {source: ... }` | External control headers followed by body braces, with no opening colon |
 | Inclusive ranges written `to and` or `to &` | `through` for inclusive bounds, with exclusive `to` unchanged |
-| Readiness inferred from cases inside bare `if { ... }` or proposed `if <>` | Standalone `select { ... }` for readiness. Ordered subjectless `if` remains accepted |
+| Readiness inferred from cases inside bare `if { ... }` or proposed `if <>` | Subjectless `if` uses `when` for readiness and `case` for ordered predicates |
 | Colon-prefixed plain scopes or named-region brace syntax | Plain `{ ... }` scopes and `$region name` on an eligible following statement |
 | Positional, all-fields, declaration-order payload captures | Named selective pipe captures |
 | Choice payloads are always immutable | Ordinary shared/mutable projection access |
@@ -844,10 +847,10 @@ Map families to actual case IDs, module filters and targets at activation. Selec
 | CT-03 | `custom_type_nested_defaults`: verify the three Window constructions produce 1280x720, 1280x720 and 1920x720. Mutating one default application leaves another unchanged. Deliberate sharing inside one default survives | Missing deep width names the full path, optional without default remains required, named Size field remains required, inline single variant remains required, invalid unused default, generic-dependent empty/none default, nested/inactive default dependencies and bounded deep/shared graph failure | 3C derivation, 4B import |
 | CT-04 | `custom_type_anonymous_identity`: contextual runtime construction, assignment and branch results preserve established identities, including recursively received empties. Const sites retain identity across materialisation, aliases and copies. Named parents cross functions/modules with projectable hidden children. Named/inline empty declarations remain valid | Unreceived runtime literals fail at each node whether empty, nonempty or wholly foldable. Ordinary bindings do not become const contexts. Separate const sites, declaration paths and concrete specialisations remain incompatible, runtime branch-only shape agreement supplies no receiver and unsupported standalone exposure/generic uses fail | 3B local, 4B public, 4C generic |
 | CT-05 | `custom_type_constant_materialisation`: whole local/imported/re-exported constants preserve type identity. Separate runtime occurrences are independent, while repeated children within one occurrence share. Verify values and alias-sensitive borrow behaviour | Runtime-ineligible nested content names its path, readonly runtime inputs cannot gain authority, equal independent allocations do not merge, producer-local handles do not escape and graph expansion fails boundedly | 4A graphs, 4B import |
-| CT-06 | `custom_type_generic_members`: nested declared payload infers `String`, concrete defaults survive specialisation, early shell completion refreshes generic views, retained numeric constructors complete once, named methods and explicit conformance behave normally | Unused parameter even when carried in hidden identity, independent hidden child mismatch, generic-dependent defaults, per-variant generics/methods, imported extension method and any field/method name collision | 2B refresh, 3B/4C inference and methods |
+| CT-06 | `custom_type_generic_members`: nested payload receives `String` from the applied type, concrete defaults survive specialisation, early shell completion refreshes generic views, retained numeric constructors complete once, named methods and explicit conformance behave normally | Unused parameter even when carried in hidden identity, independent hidden child mismatch, generic-dependent defaults, per-variant generics/methods, imported extension method and any field/method name collision | 2B refresh, 3B/4C inference and methods |
 | CT-07 | `custom_type_state_machine`: use common fields, two variants, bare tag tests, out-of-order/renamed captures, common-only destructuring, mutable payload writes and whole receiver replacement. Assert final state and preserved/defaulted fields | Unknown/repeated capture field, duplicate local name, shadowing, direct payload dot access, immutable capture write, mutable temporary capture, shared receiver replacement and a live capture invalidated by replacement | 5A resolution, 5B places, 5C replacement |
 | CT-08 | `custom_type_guard_access`: subject call count is one, only matching guards run, false-guard effects persist, a later unguarded arm completes coverage and mutable captures activate only on success. Include a proved disjoint common-field mutation | Guard writes through a requested mutable capture, captured-field mutation, shared-child overlap through another route, subject/tag replacement during guard, missing unguarded coverage and invalid const generation witness at the guarded-selection boundary | 5A coverage, 5B guard/access |
-| CT-09 | `custom_type_pattern_hosts`: option capture writes through, ordered subjectless arms share capture/guard semantics and skip later subjects after success, predicate loops stop on mismatch, continue reevaluates once, retained provenance outlives a binding and template heads produce expected text/no-output | Nested patterns, full template multiarm match, wrong option/custom capture interpretation, premature loan retirement, forbidden const/template effect and computed-subject mutable capture. Shared control tests require the ordered fallback and reject channel-offer arms in ordered predicates. Test `select` separately from ordered predicate cases | 5C with shared control owner |
+| CT-09 | `custom_type_pattern_hosts`: option capture writes through, ordered subjectless arms share capture/guard semantics and skip later subjects after success, predicate loops stop on mismatch, continue reevaluates once, retained provenance outlives a binding and template heads produce expected text/no-output | Nested patterns, full template multiarm match, wrong option/custom capture interpretation, premature loan retirement, forbidden const/template effect and computed-subject mutable capture. Shared control tests require the ordered fallback and reject channel-offer arms in ordered predicates. Test `when` offers separately from ordered predicate cases | 5C with shared control owner |
 | CT-10 | `custom_type_value_operations`: equality varies independently with tag, common field and active payload. Same-identity anonymous/empty values compare normally. Explicit copy preserves internal sharing and separates mutable source storage | Different nominal types, unsupported inactive field, equality on maps or collections other than `String` and recursive equality extension. Closure delivery later adds inactive callback/noncopyable whole-type controls | 5D |
 | CT-11 | `custom_type_backend_layout`: execute common/payload writes, aliases, replacement and equality with an authored `tag` field and any permitted backend-sensitive key. Confirm exact result/order | Reachable unsupported Wasm aggregate/access has the precise target diagnostic, unreachable unsupported code does not poison a supported entry and builtin Error/option/value channels retain their established representation | 6B |
 | CT-12 | Existing `mon_syntax_parity` and codec API tests decode, complete, encode and round-trip common-plus-payload defaults. Include anonymous variant schemas, received empty records, explicit none, bare-with-common fields, exact numerics and lexical names unrestricted by source category casing | Unknown/duplicate label, duplicate schema variant, common/payload collision, wrong qualifier, missing deep field, expression in literal data, default budget exhaustion, host `Field::required` remains required and a bare variant is not a document root | 6A |

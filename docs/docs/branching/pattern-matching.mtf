@@ -132,7 +132,7 @@ block form uses `else:` inside the same brace pair.
 
 ### Subjectless ordered predicates
 
-An `if` without a subject selects among independent conditions:
+An `if` without a subject can use `case` arms to test independent conditions.
 
 [codeblock, $code "moth":
     action = if {
@@ -147,10 +147,11 @@ An `if` without a subject selects among independent conditions:
     }
 ]
 
-Every subjectless decision requires at least one `case`. This form requires
-a final `else:` even when a condition is statically true. A statement fallback
-may be empty. Value-producing forms keep the closed
-receiving sites and completeness rules in @#value-producing-if
+Start the first `case` on the next logical line after `if {`. An ordered
+decision requires at least one `case` and a final `else:`, even when a
+condition is statically true. A statement fallback may be empty.
+Value-producing forms keep the closed receiving sites and completeness
+rules in @#value-producing-if
 (Value-producing if).
 
 Arms run in authored order until one succeeds. A condition must be Bool or an
@@ -161,12 +162,11 @@ the same read-only guard views, delayed mutable activation and false-guard
 effect rules described above. Ordinary failures propagate rather than
 counting as false conditions.
 
-The standalone `select { ... }` statement chooses fairly among ready send or
-receive offers. It commits at most one operation and allows an immediate
-fallback. An ordinary subjectless `if` cannot contain channel offers. See
-@../async (Channels and readiness).
+A receive in a predicate such as `case (<< reader) is |message|:` runs when
+reached and may wait. To choose fairly among ready channel operations,
+begin the subjectless `if` with a `when` arm. This form is statement-only
+and allows an optional fallback. See @../async (Channels and readiness).
 
-A receive inside an ordinary condition, such as
-`case (<< reader) is |message|:`, is an ordinary potentially waiting receive.
-It does not become a readiness offer because the expression mentions a
-channel. Subjectless `if { statements }` without any case is invalid.
+The first significant token inside a subjectless `if` must be `case` or
+`when`. All arms before the fallback use the same keyword. An `if` with a
+subject never accepts `when` arms.

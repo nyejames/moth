@@ -1,4 +1,6 @@
-A type does not satisfy a trait because it happens to have the right methods. It must say so explicitly.
+Use `must` to declare that a type satisfies a trait you define.
+Matching methods alone are insufficient. Moth supplies `ANY` automatically
+for every eligible type, so `Label must ANY` is invalid.
 
 ### Method plus conformance
 

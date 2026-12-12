@@ -95,7 +95,9 @@ Each selected entry can have its own alias. A clause-level `as` is mutually excl
 - traits
 - compile-time constants
 
-Runtime top-level bindings are not bindable. See @#module-visibility (Module visibility).
+Runtime top-level bindings and file-private generic declarations cannot be
+selected. Import a generic function or Custom Type directly. Its parameter
+limits travel with it. See @#module-visibility (Module visibility).
 
 ### Namespaced access
 

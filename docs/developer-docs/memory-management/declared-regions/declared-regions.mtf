@@ -136,12 +136,12 @@ body receives a separate declared region:
     [td: [: Plain `{ ... }` scope] [: One activation when the scope runs]]
     [td: [: Statement loop] [: Fresh activation for each entered iteration]]
     [td: [: Binary statement `if`] [: The selected branch only]]
-    [td: [: Subject or subjectless statement match] [: The selected arm only]]
-    [td: [: `select`] [: The selected offer or fallback body only]]
+    [td: [: Statement `if` with `case` arms] [: The selected arm only]]
+    [td: [: Statement `if` with `when` arms] [: The selected offer or fallback body only]]
 ]
 
 An annotation does not recursively label nested bodies. It does not attach to
-individual `case` or `else` headers, functions, closures, catches,
+individual `case`, `when` or `else` headers, functions, closures, catches,
 value-producing controls, types, traits or templates. It never searches through an
 initializer or expression for a body. Those runtime bodies may contain an
 annotated plain scope instead. Such a scope preserves enclosing `then`,

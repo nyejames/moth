@@ -105,6 +105,10 @@ Const-inferred literals and named child fields do not gain it.
 
 ### Defaults and generics
 
+A generic constructor needs a receiving type that already supplies all its
+type arguments, as in `box Box of String = Box("Moth")`. Field values alone
+cannot determine the type arguments.
+
 A default cannot depend on a generic parameter for its type, evaluation or
 value construction. Concrete defaults remain valid inside a generic
 declaration. An entirely concrete inline subtree can derive a default, with

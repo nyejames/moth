@@ -16,8 +16,13 @@ A binding gives a value a visible name.
 - Without an annotation, the initializer supplies its shape and numeric-literal family. A retained literal origin can wait for eligible exact receivers in the same body before defaulting.
 - An explicit annotation supplies an exact receiving type. Raw literals can materialise directly in it, while already typed values need exact compatibility.
 - Ordinary bindings are immutable by default.
-- `=` creates a binding when the name is new.
+- `=` binds a value to a new name.
 - An existing mutable place requires `~` before the whole target for a direct or compound write, as in `~count = 1` or `~point.x += 1`.
+
+At file scope, a single trait or numeric family on the right of `=`
+declares a reusable generic. For example, `Item = ANY` gives `Item` a
+limit and creates no runtime value. See @../generics/#generic-declarations
+(Generic declarations).
 
 ### Numeric inference in a runtime body
 

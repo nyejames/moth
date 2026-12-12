@@ -15,7 +15,7 @@ falls outside Moth's design. See @../closures/ (Closures).
 ### No dynamic trait values
 
 Dynamic trait values need runtime dispatch and hidden wrappers. Moth uses
-Custom Type variants for runtime variety and generic bounds for static reuse.
+Custom Type variants for runtime variety and generic limits for static reuse.
 
 ### No operator overloading
 
@@ -42,8 +42,8 @@ annotations.
 ### Scopes and control-flow labels
 
 Plain lexical scopes use `{ ... }`, including empty `{}`. `$region name`
-labels the bodies of an eligible runtime scope, loop, statement
-conditional, statement match or `select`. Explicit `into name` places storage there. A plain scope
+labels the bodies of an eligible runtime scope, loop or statement
+`if`, including readiness selection. Explicit `into name` places storage there. A plain scope
 creates no declared allocation region or task join. Anonymous declared regions
 and `into _` are invalid.
 

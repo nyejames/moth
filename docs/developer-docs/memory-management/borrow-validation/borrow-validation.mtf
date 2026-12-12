@@ -234,7 +234,7 @@ Inferred transfer is optional. When safe transfer isn't proven on every relevant
 
 Ordinary function calls have no move keyword, consuming parameter spelling or owned signature variant.
 
-An optional transfer can never cause a use-after-consumption diagnostic. A successful channel send commits a mandatory transfer. A failed send or losing `select` arm preserves the graph, including when a wrapper sends a parameter.
+An optional transfer can never cause a use-after-consumption diagnostic. A successful channel send commits a mandatory transfer. A failed send or losing `when` arm preserves the graph, including when a wrapper sends a parameter.
 
 Internal inconsistent-analysis or impossible metadata uses `InfrastructureFailure`.
 

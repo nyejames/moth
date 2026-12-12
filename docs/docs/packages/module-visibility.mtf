@@ -81,6 +81,10 @@ Shared code belongs in ordinary helper files. Each root may depend on those help
 
 Direct dependency paths to root filenames or `@config.moth` are invalid. Depend on the module directory or a shared source file instead. See @../project-structure/#module-roots (Module roots).
 
+A reusable generic such as `Item = ANY` stays in its declaring file, even
+inside one module. Another file can declare its own `Item` independently.
+See @../generics/#generic-declarations (Generic declarations).
+
 ### Separate public surfaces
 
 `@mod.moth` publishes the normal module API. `@package.moth` publishes a scoped support package API or the external project package API at the project root. `@entry.moth` has no importable public surface and only its selected entry executes.

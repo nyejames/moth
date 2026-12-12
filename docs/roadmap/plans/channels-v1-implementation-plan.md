@@ -1,6 +1,6 @@
 # Channels V1 implementation plan
 
-- **Status** Queued, accepted V1 semantics and standalone `select` syntax
+- **Status** Queued, accepted V1 semantics and subjectless `if` with `when` arms
 - **Current slice** None
 - **Blockers** Delivered post-retirement grammar, unified Custom Type construction/pattern places and constrained-closure foundations, final memory compatibility brief, production memory safety foundations and shared repeated statement predicate loops with option capture.
 - **Next action** Verify the activation evidence below, then review the Phase 0 decisions.
@@ -13,17 +13,19 @@ own the handoffs. V1 includes a tested portable Wasm handoff. Collector-free
 physical memory implementation and full Wasm execution follow on the roadmap.
 
 Consume the shared [block grammar](../../docs/language-overview/blocks-and-statements.mtf)
-for external control headers, line-initial cases and plain `{ ... }` scopes.
+for external control headers, line-initial arms and plain `{ ... }` scopes.
 The syntax cutover owns `$region` binding and direct-target admission.
 [Declared-region](../../docs/memory/declared-regions.mtf) metadata, activation
 and cleanup retain their separate memory delivery gate.
 
 ## Readiness grammar handoff
 
-The coordinated syntax cutover reserves `select` in Moth and MON, parses
-`select { ... }` as a statement and retains the offer, guard, fallback and
-body scopes. MON consumes only the shared reservation. Until Channels is
-available, well-formed selection receives the deferred-capability diagnostic.
+The coordinated syntax cutover reserves `when` in Moth and MON and leaves
+`select` available as an identifier. MON consumes only the shared reservation.
+The subjectless `if` parser distinguishes `when` offers from ordered `case`
+predicates by the first significant body token. It retains each offer, guard,
+fallback and body scope. Until Channels is available, well-formed readiness
+selection receives the deferred-capability diagnostic.
 Channels consumes the same bodies and source spans for checking and execution.
 Use the [Channels reference](../../docs/async/channels.mtf) for the grammar.
 
@@ -63,7 +65,7 @@ memory and runtime owners accept them.
 | --- | --- |
 | Language and memory | Apply the settled non-negative compile-time `I32` capacity rule. Cover zero, omitted, positive, negative, out-of-range, runtime-dependent and already-typed unsigned arguments under the ordinary numeric receiving rules. Set exact endpoint type positions, whether local aliasing is allowed and whether supplying the same endpoint to two formals acquires one or two obligations or is rejected. Start with constructor locals and scoped parameters only. Write expected results for forwarding, early close, partial argument evaluation and attempted escape through results, aggregates, messages or retained callback captures. |
 | Memory | Start dispatch arguments with scalars, independent graphs and proven transfers. Admit a scoped immutable loan only with a demonstrated use case and a production lifetime proof that covers joins, cancellation and retained children. Ordinary cross-task mutable loans and independent transfers from declared regions are excluded. Record allowed message types, including nominal wrappers for optional payloads and the rejection of top-level optional payloads. |
-| Language and compiler | Verify the shared `select` parser. Reuse line-initial `case ...:` and `else:` arms, with the first case on the next logical line. Preserve fair atomic at-most-one commitment and an optional fallback. Ordinary subjectless predicates retain ordered first-success selection and a required fallback, and channel offers cannot select readiness implicitly. Apply the other canonical Channels operator rules: receive arguments and eligible runtime template expressions, postfix `?` on the received optional value and `catch` on a send. Reject chained sends and Never dispatch. Pin the guard-then-enabled-operands order with effects, a preparation error and non-suspending proof. Check direct receiver calls and ordinary mutable argument access. |
+| Language and compiler | Verify the shared `if` parser recognises line-initial `when` offers and an optional final `else:`. Preserve fair atomic commitment of at most one offer. Ordered `case` predicates still require a fallback. Apply the other canonical Channels operator rules for receive arguments and eligible runtime template expressions, postfix `?` on the received optional value and `catch` on a send. Reject chained sends and Never dispatch. Pin the guard-then-enabled-operands order with effects, a preparation error and non-suspending proof. Check direct receiver calls and ordinary mutable argument access. |
 | Runtime and host | Write one turn-by-turn trace for immediate success, a waiting operation, child failure during join, cancellation racing commit and two simultaneously ready arms. Specify which operations yield, fairness between continuously ready arms/tasks and how a yielding guest gives the host a turn. For timer, browser event and asynchronous request completion, fix public names, exact types, host capability, registration lifetime, bounded ingress and overflow behaviour. |
 | Compiler, memory and backend | Compare explicit resumable frames with scheduler-driven JS generators on nested calls, deep recursion, synchronous cost, retained bytes and cancellation. Validate a portable suspend/return/resume mechanism with authored Wasm. Optional stack switching can be compared where available. Record the chosen continuation and versioned host handoff, supported target edges and measurements. |
 
@@ -100,18 +102,19 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   `hir/hir_expression/calls.rs` and the fallible path. An out-of-order named
   dispatch such as `>> worker(second = record(2), first = record(1))` records
   2 then 1. A failure in the latter argument publishes no child or new lease.
-- [ ] Consume `select` through the shared statement parser. Check that
-  `select` has at least one `case` and only an optional final `else:`. Each case
-  must be a complete send/receive offer. Ordinary subjectless Bool and
-  single-pattern predicates keep ordered selection with a required final
-  `else:`. A receive inside an ordinary predicate executes when reached and
-  may wait, rather than registering an offer. Reuse the migrated line-initial
-  `case` and colon arm-boundary owner, ordinary arm scopes and loop targets.
-  Keep readiness statement-only. Preserve the existing statement option-capture loop,
-  `loop << reader is |message| { ... }`, including break, continue, early
+- [ ] Consume the existing subjectless `if` statement with at least one
+  `when` offer and an optional final `else:`. Reuse the line-initial arm and
+  colon boundaries, ordinary arm scopes and enclosing loop targets. Check
+  bound and discarded receives, sends and guards. Only the winning receive
+  body sees its binding. A receive in an ordered `case` predicate executes
+  when reached and may wait. Check diagnostics at the authored spans for a
+  malformed offer or guard, mixed `case` and `when` arms, a subject with `when`,
+  a value-producing readiness selection and a misplaced fallback.
+- [ ] Test repeated selection with an explicit `if` inside `loop` and a
+  `break` on closure. Keep `when` out of loop headers and direct loop arms.
+  Preserve `loop << reader is |message| { ... }` with break, continue, early
   return and stream exhaustion. Reuse external `catch |err| { ... }` or
-  `catch { ... }` for send recovery. Reject mixed header forms, malformed guards,
-  misplaced defaults, `if select`, `if <>` and offers in ordinary `if` cases at authored spans.
+  `catch { ... }` for send recovery.
 - [ ] Use dense HIR operations, stable call targets and existing native
   success/error destinations in `hir/terminators.rs`. Make dispatch, wait,
   commit, release and invocation exit explicit. Suspension preserves the live
@@ -247,7 +250,7 @@ Paths below `src/compiler_frontend/` are relative to that directory.
 
 ## Phase 6. Select atomically and diagnose global deadlock
 
-Run the reference `select` examples as source fixtures with and without a
+Run the reference `when` examples as source fixtures with and without a
 fallback. Pair scheduler tests with observed effects and cleanup in compiled code.
 
 Declared-region delivery consumes the selection boundaries established here.

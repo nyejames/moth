@@ -16,7 +16,7 @@ declaration becomes owned by that region only when it uses `into request`.
 The directive takes one bare `snake_case` name. An ordinary declaration inside
 the body keeps normal inferred lifetime behaviour.
 
-The annotation can also target a loop, statement `if` or `select`. Each
+The annotation can also target a loop or any statement `if`. Each
 selected body gets its own region. A loop creates a fresh region for each
 entered iteration and closes it before advancing. Headers
 run before region entry, and their values and captures keep ordinary ownership.

@@ -1,46 +1,50 @@
-Generic calls use ordinary syntax. Immediate evidence selects generic types.
-An existing numeric origin can also stay linked through a generic signature
-until an exact receiving use resolves it within the same body.
-
-### Inference from an argument
+A function call can get a type from its arguments or from the place
+that receives its result.
 
 [codeblock, $code "moth":
-    identity type A {
-        value A -> A
+    Item = ANY
+
+    identity {
+        value Item -> Item
     :
         return value
     }
 
-    value = identity(42)
-]
-
-With no other exact numeric constraint in the body, the whole-number origin
-defaults to `I32`, so `A` resolves to `I32`.
-
-### Inference from the result type
-
-[codeblock, $code "moth":
-    empty type A {
-        -> [A]
+    empty {
+        -> [Item]
     :
         return []
     }
 
+    word = identity("Moth")
     items [I32] = empty()
 ]
 
-The immediate receiving type says the result is `["[I32]"]`, so `A` becomes `I32`.
+The argument to `identity` supplies `String`. The annotation on `items`
+supplies `I32` for `empty`. Writing `items = empty()` would leave the
+element type unknown.
 
-### Inference through a declared child
+### Passing a call directly
+
+A parameter with a known type can supply the same information. With
+`empty` from above, this call creates an empty collection of integers.
 
 [codeblock, $code "moth":
-    Envelope type T = (
-        payload = (value T),
-    )
+    consume {
+        values [I32]
+    :
+    }
 
-    envelope = Envelope(payload = (value = "Hello"))
+    consume(empty())
 ]
 
-The declared field relates `payload.value` to `T`. Supplying a string therefore
-selects `Envelope of String`. Moth uses that declaration, not a guess from
-another value's shape.
+A generic Custom Type also needs a receiving type. Its constructor
+arguments alone cannot choose the type.
+
+[codeblock, $code "moth":
+    Item = ANY
+    Envelope of Item = (payload = (value Item))
+
+    envelope Envelope of String = Envelope(payload = (value = "Hello"))
+    -- Rejected: missing = Envelope(payload = (value = "Hello"))
+]

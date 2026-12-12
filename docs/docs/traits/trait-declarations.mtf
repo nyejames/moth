@@ -11,7 +11,7 @@ of method signatures in braces.
 The signature stops before the colon. The type that declares conformance
 supplies the body. A matching method alone doesn't establish conformance.
 
-Use `Type must TRAIT` to make that promise and `must not` to declare
+Use `Label must DISPLAY_TEXT` to make that promise and `must not` to declare
 incompatibility. Traits and their requirements have no generic parameters.
 See @../language-overview/#blocks-and-statements (Blocks and statements)
 for declaration placement.
@@ -24,9 +24,23 @@ for declaration placement.
 
 A marker trait carries no requirements but still represents a deliberate contract that a type may declare.
 
+### The builtin trait `ANY`
+
+Every eligible generic argument satisfies `ANY` implicitly. This is
+the only universal trait. It has no requirements and provides no methods.
+A user-defined marker trait still requires explicit conformance even
+though its requirement list is empty.
+
+Moth supplies `ANY` directly. You cannot redeclare, import, export, alias
+or shadow it. Only that exact spelling names the builtin. Names such as
+`Any`, `any` and `_ANY` follow the ordinary naming rules. MON has no such
+binding. See @#generic-trait-bounds (Generic trait limits).
+
 ### Traits are not value types
 
-A trait name may appear in trait declarations, conformance declarations and generic bounds. It is invalid as an ordinary variable, parameter, field, return, collection element, variant payload or alias target type.
+Use a trait name as a generic limit. It cannot serve as a concrete type
+argument or as the type of a variable, parameter, field, return, collection
+element, variant payload or alias target.
 
 ### Concepts related to trait declarations
 

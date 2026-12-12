@@ -36,7 +36,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Const foundation integration](./plans/const-functions-evaluation-foundation-and-semantics-plan.md) - **Required before source cutover.** Verify profile-independent semantics, bounded const storage, C4 graph publication, C5 integration and production provenance/access on the actual syntax activation tree. Verify direct and re-exported callable-built named aggregates separately from exported collection graphs. Runtime static borrow checking remains separate from const dynamic access validation. The [completed preparation handoff](./evidence/frontend-preparation-findings.md#pre-syntax-closeout-and-syntax-activation-handoff) assigns the activation checks without claiming they passed.
 
-- [Moth syntax migration](./plans/moth-new-syntax-implementation-plan.md) - **Active. Phase 3 verified under the current Alpha grammar; Phase 4 is next.** The [activation baseline](./evidence/syntax-activation-baseline.md) verifies Wiring removal, profile-independent const graph publication and production access. [Phase 3 evidence](./evidence/syntax-phase-3-publication-and-operands.md) records the local operand and runtime handoff checkpoint. This is the sole grammar and corpus coordinator for braced callable heads, external control headers, plain `{ ... }` scopes, `$region name` binder/attachment, Custom Type declarations, brackets, MON, traits, contextual closures and hard source-category naming. Rename the Moth-facing Core Math constants to snake_case in that cutover. Closure execution and later runtime capabilities keep their separate gates. Use `String` as the predefined transparent alias for growable `[Char]`. Preserve explicit `..` head spread, receiving-type body and slot composition and compiler-owned deferred character content. Reserve `select` in source and MON and parse its statement form during cutover.
+- [Moth syntax migration](./plans/moth-new-syntax-implementation-plan.md) - **Active. Phase 3 verified under the current Alpha grammar; Phase 4 is next.** The [activation baseline](./evidence/syntax-activation-baseline.md) verifies Wiring removal, profile-independent const graph publication and production access. [Phase 3 evidence](./evidence/syntax-phase-3-publication-and-operands.md) records the local operand and runtime handoff checkpoint. This is the sole grammar and corpus coordinator for braced callable heads, external control headers, plain `{ ... }` scopes, `$region name` binder/attachment, Custom Type declarations, brackets, MON, traits, contextual closures and hard source-category naming. Rename the Moth-facing Core Math constants to snake_case in that cutover. Closure execution and later runtime capabilities keep their separate gates. Use `String` as the predefined transparent alias for growable `[Char]`. Preserve explicit `..` head spread, receiving-type body and slot composition and compiler-owned deferred character content. Reserve `when` in Moth and MON. Parse subjectless `if` by its first arm, with `case` for ordered predicates and `when` for fair offers. Keep `select` available. Retain declaration-local `type` until the reusable generics migration.
 
 - [Custom Types](./plans/custom-types-implementation-plan.md) - **Documentation prepared, implementation queued.** In the coordinated syntax work, consume shared retained declarations and consolidate nominal identity, common fields, variants, anonymous values, defaults, const/runtime materialisation, mutation, named pattern places and repeated predicate loops. Ordered subjectless predicates reuse the same pattern and guard owners. Require an established receiver for every runtime anonymous literal node, preserving declaration-owned children and const-owned identities with eligible runtime materialisation. Implementation consumes the delivered bounded const graph, production provenance/borrow and compact typed-construction capabilities on the primary development branch. Callable grammar and corpus migration stay with the syntax coordinator. Closures, Channels execution and full Wasm aggregates retain their own gates.
 
@@ -46,13 +46,15 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Constrained closures](./plans/constrained-closures.md) - Queued after the coordinated grammar, unified Custom Type construction/publication and pattern-place capabilities. Reuse ordinary callable bodies for contextual callbacks with complete result/error contracts, finite nested receiving signatures and ordinary input defaults. Deliver call-bounded callbacks and owner-retained handlers, including declared common/payload slots and borrowed slot captures. Exposing either form requires validated call effects, independent callable control/numeric ownership and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries. The shared grammar is already owned by the syntax cutover.
 
-- [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after the profile-independent semantic foundation gates: Add comment-only `@resources.moth` markers that expose scoped, explicitly extended file resources without a package facade, preserving source ownership and the existing resource pipeline.
+- [Compile-time file selection and generated routes](./plans/compile-time-file-selection-and-generated-routes-plan.md) - Queued after the coordinated syntax, Custom Type and const preparation work. Generalise the attached `::` path selector without changing exact package builds. Give module-owned files explicit representations and one-directory collections. Let a directory entry contribute checked static pages and files through the HTML builder.
+
+- [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after explicit file selection, direct collections and static output planning. Add scoped, comment-only `@resources.moth` markers. Share raw files through the existing selectors while protecting semantic sources and retaining one resource identity per logical asset.
 
 - [Core Math fast counterparts](./plans/core-math-fast-counterparts-plan.md) - Queued after resource-only roots: Evaluate and implement a small, benchmark-justified set of explicit `fast_*` Core Math helpers, including the distinct `fast_hypot` algorithm. Reuse trusted package contracts and existing lowering machinery without changing ordinary Math.
 
 - [Official foreign-binding trust and constraint evidence](./plans/official-foreign-binding-trust-and-constraints-foundation-plan.md) - Queued: secure the compiler-controlled distinction between user foreign packages and approved vendored implementations. Extend the existing Core-only per-callable evidence through registration, linking and public summaries so `$safe_math` and `$infallible` remain accurate across foreign calls.
 
-- [Reusable generics, type-parametric Core bindings and file-backed JS/WAT](./plans/generics-core-bindings-and-file-backed-js-wat-plan.md) - Queued: file-private reusable generic declarations, closed numeric-family limits, bounded nested-call context, trusted scalar-parametric Core bindings and file-backed JS/WAT implementations. Deliver generic min, max, clamp and uniformly fallible abs. Consume exact numeric semantics and existing backend capabilities without waiting for the later mixed-Wasm implementation.
+- [Reusable generics, type-parametric Core bindings and file-backed JS/WAT](./plans/generics-core-bindings-and-file-backed-js-wat-plan.md) - Queued. Replace declaration-local `type` with file-private declarations such as `Item = ANY`, `Number = NUMERIC` and `Textual = DISPLAY_TEXT`. Use `=` and one limit. Only the builtin trait `ANY` admits all eligible types automatically. Release `type` in Moth and MON. Deliver closed numeric-family limits, bounded nested-call context, trusted scalar-parametric Core bindings and file-backed JS/WAT implementations. Deliver generic min, max, clamp and uniformly fallible abs. Consume exact numeric semantics and existing backend capabilities without waiting for the later mixed-Wasm implementation.
 
 - TODO plan: Custom Type layout directives. Consume the delivered numeric scalar sizes, natural alignment and element strides. Define compiler-owned $layout contracts, permitted field types, aggregate alignment/padding, target validation and semantic/interface fingerprints before physical memory-layout decisions and Wasm aggregate lowering consume them. The nominal type model stays unchanged.
 
@@ -60,7 +62,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Memory safety foundations](./plans/final-memory-management-redesign-and-implementation-plan.md#pre-channels-design-and-safety-foundation-checkpoint) - Deliver production borrow/last-use, provenance, retention and mandatory local/link lifetime topology proof plus the conservative validated JS memory handoff. Review and validate before Channels activation. Boracle research informs this work; no alternate channel checker.
 
-- [Channels V1](./plans/channels-v1-implementation-plan.md) - Deliver structured function-owned tasks, inferred suspension, typed channels, bounded buffering, selection, cancellation, error propagation, host-integrated HTML-JS and a validated portable Wasm handoff. Consume delivered Custom Type message construction, repeated statement predicates, contextual case grammar and memory safety foundations. Consume the parsed `select` statement for fair atomic offers with an optional nonblocking fallback. Ordered subjectless `if` keeps its required fallback. The Channels runtime owns stream-draining, suspension, exhaustion and invocation joins. Plain scopes add no task join. No full-control collector-free or full Wasm implementation prerequisite.
+- [Channels V1](./plans/channels-v1-implementation-plan.md) - Deliver structured function-owned tasks, inferred suspension, typed channels, bounded buffering, selection, cancellation, error propagation, host-integrated HTML-JS and a validated portable Wasm handoff. Consume delivered Custom Type message construction, repeated statement predicates, shared arm grammar and memory safety foundations. Consume the parsed `when` arms of a subjectless `if` statement for fair atomic offers with an optional nonblocking fallback. Ordered `case` predicates keep their required fallback. The Channels runtime owns stream-draining, suspension, exhaustion and invocation joins. Plain scopes add no task join. No full-control collector-free or full Wasm implementation prerequisite.
 
 - [Memory management implementation](../developer-docs/memory-management) - Review the delivered Channels runtime and its lifetime/cleanup facts, then complete physical memory planning, declared-region and REC lowering, precision and collector-free verification before full Wasm backend implementation. Reuse the completed memory safety foundations. Declared regions consume the syntax coordinator's `$region name` attachment and retained body structure. Memory phases 7-8 own placement, per-body lifetime metadata and exit requirements. Phases 9-10 validate physical plans and deliver runtime activation and cleanup, while plain scopes retain their ordinary lexical meaning.
 
@@ -122,12 +124,29 @@ on the Never return contracts row.
 
 ## Builder slot and template constraints
 
-Runtime top-level named builder slots remain unsettled. The current contract
-routes direct const root inserts only; it does not register runtime resources.
-`$required` is a much later candidate whose value and exact behaviour need
-reconsideration; `$unique` is also deferred. Neither is accepted or implemented.
-Loop-level uniqueness is excluded, and const-function implementation is outside
-the builder slots work. A typed component tree reaches an HTML entry only through explicit rendering to `String`. A stylesheet insert still contributes one tracked CSS origin, and head deduplication compares each complete rendered contribution. Arbitrary typed builder output, multi-resource stylesheet inserts and finer head deduplication need separate design.
+Runtime top-level named builder slots remain unsettled. Direct const root inserts
+supply the builder's declared destinations. The queued HTML `routes` destination
+accepts `[Route]`. Its pages still receive explicitly rendered `String` bodies.
+Other typed destinations need separate design. A stylesheet insert contributes
+one tracked CSS origin and head deduplication compares each complete rendered
+contribution. Multiple resources per stylesheet insert and finer head
+deduplication remain open.
+
+`$required` is a later candidate whose value and exact behaviour need
+reconsideration. `$unique` is deferred. Neither is accepted or implemented.
+Loop-level uniqueness is excluded. Const-function implementation stays separate
+from builder slots.
+
+## File selection and static route follow-ups
+
+- Consider `Utf16` only when a real input needs it. Specify byte order, BOM
+  handling and malformed-input behaviour before adding another decoder.
+- Keep direct collections to a single `*.ext` component. Richer search needs a
+  readable traversal design with explicit scope and dependency tracking.
+- Treat binary generated outputs separately from reading `[Byte]` and copying
+  original assets. Decide how authors supply bytes and how builders serve them.
+- Runtime routing, server-rendered requests and client-side navigation need
+  separate builder contracts. Static outputs require no runtime router.
 
 ## Compiler data-layout follow-ups
 
@@ -344,7 +363,7 @@ until their contracts are settled.
 - The [generics plan](plans/generics-core-bindings-and-file-backed-js-wat-plan.md)
   owns closed numeric capabilities, immediate concrete context for nested
   calls and type-parametric bindings. Preserve real division, decimal scale
-  and declared failure boundaries. Avoid body-inferred bounds, arbitrary
+  and declared failure boundaries. Avoid body-inferred limits, arbitrary
   result-based inference and conditional generic error signatures.
 - Moth-native MON should share lexical policy, constructor syntax and the
   standalone codec. Keep traversal and escape decoding local to MON. The

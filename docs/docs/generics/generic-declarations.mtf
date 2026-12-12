@@ -1,84 +1,143 @@
-Generics form declaration-site type abstractions for top-level Custom Types and free functions. A generic parameter acts as a compile-time placeholder that stands for a concrete type selected later.
+A reusable generic declaration gives a name to one limit. Each free
+function or Custom Type that uses the name gets its own type parameter.
+A receiver method aligns with the parameters of its Custom Type.
 
-### Generic declaration syntax
+### Declaring a generic
 
 [codeblock, $code "moth":
-    identity type A {
-        value A -> A
-    :
-        return value
+    DISPLAY_TEXT = {
+        display {This -> String},
     }
 
-    Box type A = (
-        value A,
-    )
-
-    Maybe type A = (:
-        Some = (value A),
-        Empty,
-    )
+    Item = ANY
+    Number = NUMERIC
+    Textual = DISPLAY_TEXT
 ]
 
-Generic parameters follow the declaration name after `type`. Multiple parameters are separated by commas.
+`ANY` accepts every eligible generic argument. `NUMERIC` names a closed
+numeric family. `DISPLAY_TEXT` requires conformance to the visible trait.
+See @#generic-limits (Generic limits) for the operations each permits.
 
-The colon begins the variant section of `Maybe`. Generic parameters do not
-change the ordinary @../custom-types/#custom-type-declarations (Custom Type grammar).
+Write a single limit name after `=`. Lists, `and`, `or` and expressions
+cannot combine or compute limits. Omitting the limit never implies `ANY`.
+A generic declaration has no runtime value or folded constant. It cannot
+use `#=` or `~=`, be reassigned or supply the target of an alias.
+Neither `type` nor `Type` has a special meaning here.
 
-### Exact generic declaration contract
+Moth resolves the limit before checking the declaration's `PascalCase`
+name and the ordinary no-shadowing rules. A visible value on the right of
+`=` keeps its ordinary value semantics. Capitalising the left side cannot
+make it a generic.
 
-- Generic parameters are introduced with `type` after the declaration name.
-- Supported declaration owners are top-level Custom Types and free functions.
-- Parameter names use type-name casing.
-- Parameters are scoped to the declaration.
-- Parameters are compile-time placeholders, not runtime values.
-- Each parameter name must be unique within the declaration.
-- Parameters cannot collide with visible concrete types, type aliases, external package types, builtins or other type-position names.
-- A generic body may use active parameters in local type annotations.
-- Inline anonymous field declarations inherit the enclosing type parameters and have no separate generic header.
-- Inline parameter sugar such as `value type A` is rejected.
-- Generic parameters do not create type values.
-- The body must work for every type permitted by its bounds.
-- Implicit failure follows the closed module boundary: an exported generic without an error slot must handle it locally, while a private generic propagates it within the same module. See @../errors (Errors).
-- A generic function may declare `-> !`. The contract is exact after
-  specialisation, like any other callable.
-
-### Multiple parameters
+### Function parameters
 
 [codeblock, $code "moth":
-    Pair type A, B = (
-        first A,
-        second B,
-    )
-]
+    Item = ANY
+    Other = ANY
 
-### Unused parameters
-
-A generic parameter must be used in the public type shape of the declaration. An unused parameter is rejected.
-
-[codeblock, $code "moth":
-    -- Error: parameter 'A' is declared but never used
-    identity type A {
-        value String -> String
-    :
-        return value
-    }
-]
-
-### No inline parameter sugar
-
-Generic parameters belong in the declaration header, not inside ordinary parameter lists.
-
-[codeblock, $code "moth":
-    -- Error
     identity {
-        value type A -> A
+        value Item -> Item
+    :
+        result Item = value
+        return result
+    }
+
+    pick {
+        left Item, right Item -> Item
+    :
+        return left
+    }
+
+    first {
+        left Item, right Other -> Item
+    :
+        return left
+    }
+
+    count I32 = identity(42)
+    word = identity("Moth")
+    choice = pick("Priya", "Rob")
+    mixed = first(count, word)
+    same = first(word, word)
+    -- Rejected: pick(count, word) needs one type for both arguments.
+]
+
+Moth reads the signature in order, starting with the receiver when present,
+then the parameters, success results and final error slot. The first use
+of a generic name in a permitted type position introduces a parameter.
+Each later use in that signature refers to the same parameter, including
+uses inside a collection or another declared type.
+
+`identity`, `pick` and `first` each have their own `Item`. Within `first`,
+`Other` can take the same type as `Item` or a different type. Each concrete
+call resolves the parameters independently. A limit alone never chooses
+a concrete type.
+
+A body can use its signature's parameters in local annotations, as in
+`result Item = value`. Writing `result Other = value` in `identity` would
+fail because `Other` is absent from that signature. A body or ordinary
+top-level value declaration cannot introduce a type parameter.
+
+A generic function can declare `-> !`. Its contract stays exact after
+specialisation. Exported callables without an error slot must discharge
+implicit failure. See @../functions/#returns-and-multiple-values (Returns and multiple values).
+
+### Custom Type parameters
+
+[codeblock, $code "moth":
+    First = ANY
+    Second = ANY
+
+    Pair of First, Second = (
+        first First,
+        second Second,
+    )
+
+    item Pair of I32, String = Pair(42, "Moth")
+]
+
+A generic Custom Type lists its parameters explicitly after `of`.
+The list fixes argument order even if the fields change order. Each entry
+must name a distinct reusable generic in the file. Every listed parameter
+must occur in a common field, variant payload or inline child, and every
+generic used there must appear in the list. Inline children inherit the
+parameters. Defaults, methods and constructor calls cannot add parameters.
+See @#type-application (Type application) and @#generic-instances (Generic instances).
+
+### File scope and public signatures
+
+Declare generics at the top level of a `.moth` file that permits declarations,
+including a module or package facade. Configuration, templates and executable
+scopes cannot declare them. They are visible throughout
+their file, regardless of order. A good place for a single-use declaration
+is immediately above its consumer. Each file may declare its own `Item = ANY`.
+
+A reusable generic cannot be imported, exported, re-exported or selected
+through a namespace, even within one module. A public declaration exposes
+its own parameters and resolved limits. Each ordinary trait limit must be
+public at its owner. See @../traits/#generic-trait-bounds (Generic trait limits).
+
+For example, the facade `helpers/@mod.moth` publishes `identity`.
+
+[codeblock, $code "moth":
+    Item = ANY
+
+    $export
+    identity {
+        value Item -> Item
     :
         return value
     }
 ]
 
-### Concepts related to generic declarations
+A caller in the parent directory can use the function directly.
 
-- For applying concrete type arguments see @#type-application (Type application).
-- For call-site inference see @#generic-inference (Generic inference).
-- For trait bounds see @../traits/#generic-trait-bounds (Generic trait bounds).
+[codeblock, $code "moth":
+    @helpers identity
+
+    title = identity("Moth")
+    -- Rejected: @helpers Item
+]
+
+See @#generic-inference (Generic inference) for how the caller selects the
+concrete type.

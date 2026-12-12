@@ -20,4 +20,6 @@ use `UPPER_CASE`.
     SERIALIZABLE = {}
 ]
 
-A marker trait has no methods. It is still a real contract that a type can explicitly adopt.
+A marker trait has no methods. A type still needs to declare conformance
+with `must`. The builtin `ANY` is the sole exception. Every eligible
+generic argument satisfies it automatically.

@@ -166,7 +166,7 @@ binding is immutable, visible only in the handler and cannot shadow another
 visible name. Its type follows the compatible producers described above.
 
 Moth checks a handler even when it can prove the handler cannot run.
-Names, types, access, casts, generic bounds, required constants and all-path
+Names, types, access, casts, generic limits, required constants and all-path
 returns must still be valid. For example, a handler cannot hide an invalid
 cast or a statically invalid arithmetic operation.
 
@@ -201,7 +201,7 @@ a successfully transferred graph is no longer usable by the sender. This
 does not roll back operand IO or other earlier effects. A caller can catch
 an owning invocation's recoverable child error after its cleanup and join.
 A catch on an unrelated operation does not intercept asynchronous sibling
-failure or forced cancellation. Subjectless `if { ... }` tests predicates
-in order. The separate `select { ... }` statement handles channel readiness.
+failure or forced cancellation. In a subjectless `if`, `case` tests predicates
+in order and `when` offers channel operations for fair selection.
 Neither statement is a grouped catch form. See
 @../branching/#pattern-matching (Pattern matching).

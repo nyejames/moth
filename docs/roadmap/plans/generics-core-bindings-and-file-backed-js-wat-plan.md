@@ -8,7 +8,7 @@
 
 **Technology:** safe idiomatic Rust, existing compiler-owned type/expression/numeric stores, Moth source fixtures, JavaScript, WebAssembly text and binary validation, the current Cargo/just tooling and the existing Node integration harness.
 
-**Specification:** Sections 2 through 8 contain the approved design and the explicit operational rules needed to implement it. The decision ledger identifies the interview decisions and their supersession. Phase 0 publishes the new contracts into permanent language and architecture owners before implementation relies on them. The worker does not need the originating conversation.
+**Specification:** Sections 2 through 8 contain the approved design and the explicit operational rules needed to implement it. The decision ledger identifies the interview decisions and their supersession. Phase 0 checks the permanent language and architecture references and publishes any missing contracts before implementation relies on them. The worker does not need the originating conversation.
 
 **Intended repository path:** `docs/roadmap/plans/generics-core-bindings-and-file-backed-js-wat-plan.md`
 
@@ -67,16 +67,16 @@ Required permanent owners include:
 
 Consume these capabilities when they are delivered at activation:
 
-1. Exact numeric types and D15 type-preserving operator semantics, bounded numeric-origin inference, unified cast and stable safety catch.
+1. Exact numeric types and the operator rules in section 4.3, bounded numeric-origin inference, unified cast and stable safety catch.
 2. The earlier typed-expression, dense-HIR and native-result contracts, including source-owned spans and concrete generated-function publication. Refresh actual implementation rather than assuming an old node representation.
 3. The previously scheduled diagnostic and directive foundations, with their current failure lanes and source syntax.
 4. Never return contracts and their established terminality rules.
 5. Existing external-provider registration, artifact ownership, target validation and supported Wasm scalar execution.
-6. The coordinated braced callable heads and ordinary bodies, hard category naming and unified Custom Type definitions, hidden origins, constructor field views, defaults and pattern places. Consume [final surface syntax](../../moth-surface-syntax-design.md), [Custom Type declarations](../../docs/custom-types/custom-type-declarations.mtf), [anonymous types](../../docs/custom-types/anonymous-custom-types.mtf) and [construction](../../docs/custom-types/construction-and-fields.mtf) without restoring separate struct/choice semantic families. The syntax prerequisite retains declaration-local `type` parameters and current inference until this plan delivers G07-G12. Shared closure grammar adds no foreign callback or runtime capability by itself.
+6. The coordinated braced callable heads and ordinary bodies, hard category naming and unified Custom Type definitions, hidden origins, constructor field views, defaults and pattern places. Consume [final surface syntax](../../moth-surface-syntax-design.md), [Custom Type declarations](../../docs/custom-types/custom-type-declarations.mtf), [anonymous types](../../docs/custom-types/anonymous-custom-types.mtf) and [construction](../../docs/custom-types/construction-and-fields.mtf) without restoring separate struct/choice semantic families. The intermediate compiler retains declaration-local `type` parameters and argument-only nominal inference until this plan delivers G07-G12. Shared closure grammar adds no foreign callback or runtime capability by itself.
 
 Consume any delivered trusted Core constant evaluator without constructing another evaluator. Adding evaluation of arbitrary Moth, JavaScript or WAT source is outside this plan.
 
-The explicit user-approved changes below supersede old generic declaration syntax, constructor-only inference and the previous exclusion of closed compiler-owned numeric limits when this later work activates. Until then, Custom Types retains the established generic headers and declared-structure constructor inference. The later G11/G12 cutover changes generic introduction and receiving requirements, while preserving the unified nominal model, contextual anonymous construction and hidden-child identity. It does not supersede unrelated numeric, memory, result, visibility or source-selection contracts.
+The [generic declaration](../../docs/generics/generic-declarations.mtf) and [trait limit](../../docs/traits/generic-trait-bounds.mtf) references define the accepted syntax. This plan owns its implementation, including retirement of the old `type` introducer and argument-only generic construction. Preserve the unified nominal model, contextual anonymous construction, hidden-child identity and unrelated numeric, memory, result, visibility and source-selection contracts.
 
 ### 1.2 Global implementation constraints
 
@@ -117,8 +117,8 @@ Every code-bearing slice ends with the repository Slice review. Structured audit
 | G05 | Forward already concrete expected types into nested generic calls, including information independently supplied by sibling arguments. Preserve source evaluation order. | Phase 4, I01-I18 |
 | G06 | New trusted parametric bindings are scalar-numeric initially, with concrete supporting slots and uniform declared error contracts. Generic containers remain ordinary Moth-source capabilities, not a new binding ABI. | Phase 6, B01-B04 |
 | G07 | Replace signature-local generic introduction with reusable declarations at file scope. The declarations are always file-private. | Phases 1/2, D09, D15-D22, P01-P07 |
-| G08 | `Item #Type`, `Number = NUMERIC` and `Number #Type = NUMERIC` are valid declaration forms. `Type` without compile-time mode is diagnosed. | Phase 1, D01-D06 |
-| G09 | V1 permits zero or one limit. No trait lists, alternatives, conjunctions, generic copying or generic aliasing. | Phases 1/5, D07-D08, N15 |
+| G08 | Use `Name = LIMIT` for every reusable generic. Only the builtin trait `ANY` admits all eligible arguments automatically. No spelling of `type` has a special role. | Phases 1-3, D01-D06, D14, D23-D26 |
+| G09 | V1 requires exactly one named limit. No trait lists, alternatives, conjunctions, generic copying or generic aliasing. | Phases 1/5, D07-D08, N15 |
 | G10 | A repeated generic name means the same parameter within one signature. Different names mean independent parameters, even with identical limits. Each owning declaration and concrete instantiation is independent. | Phase 2, D15-D20, P07 |
 | G11 | Custom Types use an explicit ordered list: `Pair of First, Second = (...)` or `Maybe of Item = (: ...)`. | Phases 2/5, N01-N05, N14-N16 |
 | G12 | A generic constructor needs an explicitly applied receiving type. Argument-only generic construction is removed. `of` stays in type positions, not function-call type arguments. | Phase 5, N06-N13 |
@@ -145,24 +145,24 @@ Superseded discussion is not an alternate implementation option:
 
 ### 3.1 Grammar and classification
 
-The accepted forms are:
+Every reusable generic names one limit using `=`.
 
 ```moth
-Item #Type
+Item = ANY
 Number = NUMERIC
-OtherNumber #Type = NUMERIC
-Textual #Type = DISPLAY_TEXT
+Textual = DISPLAY_TEXT
 ```
 
-`DISPLAY_TEXT` in the final line denotes one ordinarily visible trait, not a value. A single limit may be a compiler-owned numeric family or a visible ordinary trait. The limit initializer is one resolved name under existing trait-name/dependency-binding rules, not an arbitrary expression.
+The right side names the builtin trait `ANY`, a closed numeric family or a visible trait such as `DISPLAY_TEXT`. Use ordinary trait name and dependency binding rules. A reusable generic is compile-time metadata. It has no runtime representation or folded value. The limit itself never becomes a first-class value or a MON schema type.
 
-`#Type` is a declaration annotation with no runtime type or value representation. It does not produce an ordinary folded constant. An inferred limit declaration has the same compile-time-only status even without an explicit `#Type` annotation.
+A bare name on the right can also refer to a value. Bind the retained declaration against the completed file scope before checking category naming. Only a visible trait or closed numeric family establishes a reusable generic. Preserve ordinary value handling otherwise. For example, after `count = 1` in an entry body, `other = count` reads the earlier local. Header binding cannot reject that read just because `count` is absent from file scope. Keep local lookup and its diagnostics in Stage 4. Never choose by capitalisation or by retrying the parser.
 
-Reject:
+Each of these attempts to declare a generic is invalid.
 
 ```moth
-Item Type
-Number Type = NUMERIC
+Item #= ANY
+Item #Type
+Number #Type = NUMERIC
 Number = FLOAT, INT_32_PLUS
 Number = SIGNED_INTEGER and INT_32_PLUS
 Number = FLOAT or DEC
@@ -171,19 +171,19 @@ Alias as Number
 Number as Alias
 ```
 
-The first two diagnostics explain that `Type` is compile-time-only and suggest `#Type`. The list/conjunction/alternative diagnostics identify the one-limit V1 rule. The final three reject copying or aliasing a reusable generic declaration rather than treating it as an ordinary value or concrete type alias.
+The first three cannot declare a generic. Use `Item = ANY` or `Number = NUMERIC`. The next three violate the single-limit rule. The last three try to copy or alias a reusable declaration.
 
-A declaration without a limit requires `#Type`. Empty parentheses, `none`, a concrete type such as `I32`, a function call and a runtime expression cannot initialise one. Mutable generic declarations, assignment after declaration, destructuring and declaration modifiers that imply input/runtime values are invalid.
-
-This extension neither creates first-class traits nor permits `Type`-valued fields, parameters, returns, options, collections, maps, config inputs or MON values. A generic name is usable only in the type positions described below.
+A missing limit never defaults to `ANY`. Empty parentheses, `none`, a concrete type, a call and a runtime expression cannot supply a limit. Mutable forms, reassignment, destructuring and input or value modifiers cannot introduce generics. Ordinary bindings and constants keep their own rules, including `value #Type = ...` when a user has declared a suitable type called `Type`.
 
 ### 3.2 Names, locality and visibility
 
-Generic declarations are type-like metadata and use `PascalCase`, including `Item #Type` and `Number = NUMERIC`. Resolve their structural and semantic category before applying hard naming and no-shadowing rules. Ordinary value constants use `snake_case`, regardless of `#`. Preserve Unicode lexical validity and fully uncased names in structurally determined categories. Family identifiers are recognised at their exact uppercase spellings and cannot be redefined as user families or conformed to by user types. Adding them reserves no lowercase or title-case equivalents. Keep the existing Dec-family name protection while making `DEC` a legal limit reference. `Decimal` and `DECIMAL` gain no new reservation.
+Generic declarations use `PascalCase`. Resolve the category before checking naming and shadowing. Preserve Unicode lexical validity and fully uncased names. Ordinary value constants use `snake_case`.
 
-`Type` is recognised as the compile-time generic declaration annotation. Removing the old `type` introducer does not justify deleting `is` or `and` from unrelated language constructs. Equality, matching and Boolean syntax keep their current owners.
+Remove `type` from the shared word and reserved-name inventories. Moth and MON permit `type`, `Type`, `TYPE` and leading-underscore variants under their usual naming rules. Keep `is`, `and` and `of` in their other roles.
 
-Reusable generic declarations exist only at top level in ordinary source files that permit declarations. They are not declared inside functions, closures, plain scopes, fields, loops, branches, templates, config or export declaration groups. They produce no root runtime work. They are available through the file's header/declaration binding, not an executable-order lookup or a value initialiser evaluation. There is no adjacency rule or new textual-before-use rule for these metadata declarations. Retained local ordering resolves their referenced limits before use.
+Resolve exact `ANY` through Moth's existing core trait lookup and protection against shadowing. Leave `any`, `Any` and `_ANY` available. MON has no trait bindings and permits all these names, including `ANY`. Numeric family names keep their exact uppercase spellings. Preserve existing Dec-family protection while recognising the `DEC` limit. Neither `Decimal` nor `DECIMAL` gains a reservation.
+
+Reusable generic declarations exist only at the top level of `.moth` files that permit declarations, including module and package facades. They are not declared inside functions, closures, plain scopes, fields, loops, branches, templates, config or export declaration groups. They produce no root runtime work. They are available through the file's header/declaration binding, not an executable-order lookup or a value initialiser evaluation. There is no adjacency rule or new textual-before-use rule for these metadata declarations. Retained local ordering resolves their referenced limits before use.
 
 They cannot be imported, exported, re-exported, selected from a namespace or injected into sibling-file visibility, including within the same module. Two files may each declare `Number = NUMERIC` independently. Each file needing a generic declares it locally.
 
@@ -197,7 +197,7 @@ There are three distinct concepts:
 
 | Concept | Identity and lifetime |
 |---|---|
-| Reusable declaration | File-local name and immutable optional limit metadata |
+| Reusable declaration | File-local name and one immutable resolved limit |
 | Parameter of a function or nominal type | Canonical identity owned by that declaration and its parameter slot |
 | Concrete specialisation | The owning declaration plus its concrete canonical arguments and any required evidence |
 
@@ -206,8 +206,8 @@ The reusable declaration itself never becomes concrete. Its use creates or refer
 Within one signature, all occurrences of the same reusable declaration refer to one parameter. Different reusable declarations remain different parameters even when their limits match. Independence permits different concrete types but does not require them to differ.
 
 ```moth
-Left #Type
-Right #Type
+Left = ANY
+Right = ANY
 
 first {
     left Left, right Right -> Left
@@ -220,14 +220,14 @@ This signature relates the result to `Left`, not to `Right`. It can be instantia
 
 A reusable declaration used by two functions creates independent parameters in those functions. One function being instantiated as I32 does not constrain another function, nor a later instantiation of the first function.
 
-A runtime call's arguments are selected at compile time for that concrete call. V1 introduces no dynamic type selection, type erasure or runtime trait dispatch.
+The compiler determines each call's type arguments at compile time. V1 introduces no dynamic type selection, type erasure or runtime trait dispatch.
 
 ### 3.4 Function signatures and bodies
 
 Functions collect their owner-local parameters from the declared signature, including permitted nested type shapes and the optional error type. Scan parameters in their declared order, including an existing hidden receiver slot where applicable, then success returns and the error slot. First occurrence establishes a deterministic internal slot and later occurrences reuse it. This order is metadata, not new call-site type-argument syntax.
 
 ```moth
-Item #Type
+Item = ANY
 
 identity {
     value Item -> Item
@@ -270,11 +270,11 @@ Ordinary source traits continue to use their established `This` and method requi
 
 ### 3.5 Generic Custom Types
 
-Nominal declarations explicitly list previously declared generics in order:
+A nominal declaration lists its file's reusable generics in type argument order.
 
 ```moth
-First #Type
-Second #Type
+First = ANY
+Second = ANY
 
 Pair of First, Second = (
     first First,
@@ -285,7 +285,7 @@ item Pair of I32, String = Pair(42, "hello")
 ```
 
 ```moth
-Item #Type
+Item = ANY
 
 Maybe of Item = (:
     Some = (value Item),
@@ -307,7 +307,7 @@ Existing nested-inline-`of` restrictions remain. A concrete alias can name a ful
 Aligned receiver methods continue to use the nominal's corresponding parameter contract, with exact position/limit alignment and no extra independently generic receiver parameters. For example:
 
 ```moth
-Item #Type
+Item = ANY
 
 Box of Item = (
     value Item,
@@ -373,7 +373,7 @@ The converted generic documentation must show, with positive and negative exampl
 - One name repeated versus two fresh names with the same limit.
 - One reusable declaration used by several functions versus one function instantiated several times.
 - Function signature ownership versus nominal ordered parameter ownership.
-- Unrestricted `#Type`, numeric-family limits and an ordinary trait limit.
+- The universal `ANY` trait, a numeric family and an ordinary trait as limits.
 - A generic body using T versus a body-only generic that is absent from the signature.
 - File-local declarations used by exported functions versus forbidden import/export of those declarations.
 - Explicit contextual nominal construction versus inferred generic function calls.
@@ -396,7 +396,7 @@ Use standalone examples with their necessary declarations. Do not explain locali
 | `INT_32_PLUS` | I32, U32, I64, U64 |
 | `FLOAT_32_PLUS` | F32, F64 |
 
-The names are closed compiler-owned families, not ordinary traits with implementable requirements. User nominal numeric wrappers do not join them through fields, conversion methods or matching operator-like methods. Transparent aliases of concrete members retain the existing underlying identity.
+The compiler owns these closed families. Users cannot redefine them or declare conformance to them. User nominal numeric wrappers do not join them through fields, conversion methods or matching operator-like methods. Transparent aliases of concrete members retain the existing underlying identity.
 
 Byte, Char and Bool are excluded. Numeric comparisons produce ordinary Bool values, which can use Boolean operators normally. The families add no truthiness or Boolean operator overloading.
 
@@ -408,7 +408,7 @@ V1 has one limit per declaration. There is no user-defined union, intersection, 
 
 A body is valid only if its operations, required literal materialisations, call relationships and declared results are valid for every type admitted by its explicit limit. Invalid work diagnoses the declaration with the limiting operation and a useful counterexample type. It does not reduce the declared set.
 
-An unrestricted `#Type` permits only the existing unconstrained generic operations. An ordinary trait limit permits its established method/evidence behaviour. Neither automatically becomes a numeric family because of the body or the types used by existing callers.
+`Item = ANY` lets a body pass, return, store or forward an `Item` under the usual rules. It promises no arithmetic, comparison, fields, receiver methods, formatting or copying. An ordinary trait limit permits the operations its contract supplies. Neither grants numeric operations based on the body or current callers.
 
 A declared limit validates selected call types rather than selecting them. Keep the exact-numeric rule that trait availability, limit membership, runtime value range, error handling and target capabilities do not choose a concrete type. An independently selected I32 argument passed to a FLOAT-only generic is rejected, not converted or retried as F64.
 
@@ -504,7 +504,9 @@ The family admits the embedded constant but does not prove all products fit. Thi
 | NUMERIC | `0.5` | Invalid because integer members cannot receive decimal spelling |
 | DEC | `0.5` | Invalid because scale zero cannot fit it exactly |
 | FLOAT | A spelling outside F16's finite materialisable range | Invalid over FLOAT even if it fits F32/F64 |
-| Unrestricted #Type | A literal requiring unknown T materialisation | Invalid without another legal concrete receiver |
+| ANY | A literal requiring unknown T materialisation | Invalid without another legal concrete receiver |
+
+Passing `1` to `identity` at a call site can select a concrete numeric type. Returning `1` as an arbitrary `Item` in the body of a function with `Item = ANY` would require every admissible type to accept the literal.
 
 Do not confuse the universal literal bound with runtime range. INTEGER does not make every I64 instantiation an eight-bit calculation. The embedded literal must be admissible everywhere, while operations use the instantiated type.
 
@@ -512,13 +514,17 @@ An ordinary constant or already typed binding retains its concrete type. It does
 
 The generic validator may retain a compact symbolic operation/literal obligation in its own template construction state. It must not insert a fake concrete numeric TypeId or retain a whole per-type AST. Reuse family extrema, scale rules and direct materialisation checks. Avoid enumerating combinations of unrelated generic parameters.
 
-### 4.6 Ordinary trait limits and closed family implication
+### 4.6 Trait limits and closed family implication
+
+Only `ANY` has universal conformance. Check ordinary generic argument eligibility first. A named type can contain hidden children, but a standalone hidden anonymous value still cannot serve as an arbitrary argument. Prove `ANY` directly for each eligible argument. No per-type registration, method search or runtime witness is needed. Reject explicit `must ANY` and either use of `ANY` in a `must not` pair.
+
+A parameter with any valid limit can be forwarded where `ANY` is required. An `ANY` parameter alone cannot satisfy a narrower limit. Repeated uses of one parameter still require one exact type. `ANY` cannot serve as a value, concrete type argument or type annotation.
 
 Ordinary user traits remain explicit same-file nominal conformance with ordinary visibility and canonical evidence. No method-name matching substitutes for evidence. A single trait limit does not gain numeric operators because some currently visible implementations happen to be numeric.
 
 Closed family implication is an internal, deterministic membership relation. A FLOAT_32_PLUS parameter can be forwarded to a FLOAT parameter and an INTEGER parameter to a NUMERIC parameter. NUMERIC cannot be forwarded to INTEGER without an independently valid relationship that covers every admitted type. No callee body is inspected to relax its declared limit.
 
-The same declared-limit rules apply to free functions, nominal types, aligned receivers and trusted parametric bindings. Public interfaces retain limit kind explicitly, distinguishing a builtin family from a canonical user trait identity.
+Apply the same limit checks to free functions, nominal types and aligned receivers. Public interfaces distinguish closed families from canonical trait identities, including the core identity of `ANY`. Trusted parametric bindings use the same checks within their scalar-numeric profile.
 
 ## 5. Bounded generic inference and concrete completion
 
@@ -835,10 +841,10 @@ Inspection of the newly pushed main established these starting points. They are 
 
 | Finding | Concrete inspected owner | Consequence for this plan |
 |---|---|---|
-| Exact numeric semantics are now on main and the old numeric plan is retired | Canonical numeric/generic references and roadmap | Consume delivered D15 and numeric-origin inference rather than reimplementing them |
+| Exact numeric semantics are now on main and the old numeric plan is retired | Canonical numeric/generic references and roadmap | Reuse the operator rules in section 4.3 and delivered numeric-origin inference |
 | Generic calls have ready and retained lanes | `ast/generic_functions/calls.rs` | Extend `ParsedCallArguments`, retained calls and completion rather than reverting to eager calls |
 | Source generic calls and nominal construction share numeric-origin linking | `ast/generic_functions/numeric_origins.rs` | Preserve shared known-shape substitution while removing argument-only nominal inference |
-| Nested concrete expected-type forwarding is still explicitly excluded | `docs/docs/generics/generic-inference.mtf` and `GenericCallExpectedContext` | This plan owns the deliberate extension and corresponding negative-test conversion |
+| The inspected implementation excluded nested concrete expected-type forwarding | `docs/docs/generics/generic-inference.mtf` and `GenericCallExpectedContext` | This plan owns the deliberate extension and corresponding negative-test conversion |
 | Shared host signatures still use JS-specific parser data and diagnostics | `external_js/parser/signature_parser.rs` and `parsed_js_module.rs` | Extract the semantic signature layer while keeping host scanners local |
 | Ordinary JS numeric annotations have a narrower adapter profile than Moth numerics | `packages/external-binding-contracts.mtf` | Preserve that boundary when trusted Core gains broader representations |
 | Math is a homogeneous concrete F64 registration with inline JS | `builder_surface/core_packages/math.rs` | Replace only the four selected public signatures and their implementation path |
@@ -860,7 +866,7 @@ Paths beginning with `ast/`, `datatypes/`, `headers/`, `hir/` or `public_interfa
 | Calls and waiting work | `ast/expressions/{call_arguments.rs,call_argument.rs,call_validation.rs,source_function_calls.rs,function_calls.rs}`, `ast/generic_functions/{calls.rs,numeric_origins.rs}` |
 | Numeric construction and shapes | `ast/numeric_construction.rs`, `ast/numeric_known_shape.rs` and their current submodules |
 | Numeric operators and literals | `datatypes/numeric_operators.rs`, `ast/expressions/eval_expression/`, `ast/const_eval/`, `numeric_text/`, shared lexical numeric leaves |
-| Traits and evidence | `traits/`, `ast/generic_bounds.rs`, generic receiver/bound-method resolution and core cast evidence |
+| Traits and evidence | `traits/environment.rs`, `ast/generic_bounds.rs`, `canonical_type_identity.rs`, generic receiver and bound-method resolution, core cast evidence and `module_compilation/generated/requests.rs` |
 | Template and generated ownership | `ast/generic_functions/{templates.rs,body_rules.rs,instances.rs,materialisation/}`, `module_compilation/generated/` |
 | Published APIs | `public_interface/`, `semantic_identity.rs`, `canonical_type_identity.rs`, public call summaries and import projection |
 | Binding metadata | `external_packages/{abi.rs,definitions.rs,registry.rs}`, canonical binding identity and capability validation |
@@ -879,7 +885,7 @@ Refresh all paths at activation. The table records inspected pre-cutover owners.
 
 ### 9.3 New responsibilities, not speculative structures
 
-The expected new responsibilities are a reusable generic declaration record, a closed numeric-family classifier, bounded waiting-call completion, a parametric binding signature/instance record, a shared annotation-signature parser and a WAT provider with validated asset facts.
+Reuse the core trait and canonical identity owners for `ANY`. The expected new responsibilities are a reusable generic declaration record, a closed numeric-family classifier, bounded waiting-call completion, a parametric binding signature/instance record, a shared annotation-signature parser and a WAT provider with validated asset facts.
 
 Before adding a file or type, find the existing owner that can absorb the responsibility. Suggested placements are within the compiler's declaration/generic/binding modules, a shared external-signature module below the provider clients and an HTML WAT provider beside the current JS provider. These are placement candidates, not a requirement to create six broad frameworks.
 
@@ -919,9 +925,9 @@ Package/provider work then builds on that frontend. The complete plan finishes w
 - [ ] Read the current repository rules and routed authorities. Verify that the prerequisite capabilities are actually delivered at activation, distinguishing accepted design from implementation status.
 - [ ] Establish the working-tree, branch, toolchain and effective feature/parallelism configuration. Preserve unrelated uncommitted work and accepted earlier checkpoints. Record the activation revision in untracked working notes.
 - [ ] At activation, confirm the foreign-binding trust foundation is available and mark the existing roadmap entry active in place.
-- [ ] Remove the exact old `## Generics, type-parametric Core bindings and file-backed JS/WAT` placeholder section. Stop deletion at the next same-level heading. Preserve the optional catch advisory and all unrelated notes.
-- [ ] Transfer the placeholder's D15, numeric-origin, explicit-limit and exclusion facts into the permanent generic/design-scope/architecture references. Keep the existing `Numeric and generic extensions` heading as the stable handoff.
-- [ ] Publish Sections 3 through 8 into the appropriate permanent semantic owners. Mark implementation support separately. Replace contradictory old exclusions only within the approved scope.
+- [ ] Remove the exact old `## Generics, type-parametric Core bindings and file-backed JS/WAT` placeholder section if it still exists. Stop deletion at the next same-level heading. Preserve the optional catch advisory and all unrelated notes.
+- [ ] Verify the operator rules in section 4.3, numeric-origin inference, explicit limits and exclusions in the permanent generic, design-scope and architecture references. Keep the existing `Numeric and generic extensions` heading as the stable handoff.
+- [ ] Check Sections 3 through 8 against their permanent semantic owners and publish any missing contracts. Mark implementation support separately. Replace contradictory old exclusions only within the approved scope.
 - [ ] Inventory every old generic introducer, multiple-bound use, constructor-only inference case, generic public projection and annotated signature path. Separate ordinary `type`/`is`/`and` text from retired grammar.
 - [ ] Create the assertion-level migration ledger from Section 11. Include syntax, imports, defaults, mutable arguments, optional/error results, constructors, retained generic semantic contexts, numeric origins, MON and first-party package tests.
 - [ ] Record current JS/Wasm success and rejection matrices. Identify the minimum memory-independent WAT execution route so no dependency on later mixed-Wasm work is introduced.
@@ -936,15 +942,16 @@ Package/provider work then builds on that frontend. The complete plan finishes w
 
 **Produces:** immutable file-local generic declaration descriptors with exact spans and resolved declaration roles.
 
-- [ ] Add positive and negative source cases D01-D14 from Section 12 before implementing the grammar.
-- [ ] Add `#Type` and single-limit declaration forms through the ordinary retained declaration syntax owner. Parse the source once. Do not turn the generic initializer into a general constant expression.
+- [ ] Add D01-D14 and D23-D24 from Section 12 before implementing the grammar.
+- [ ] Parse `name = reference` once. Classify file-scope limits as in section 3.1 before category checks, ordering and entry work. Preserve entry-local reads for ordinary Stage 4 lookup.
 - [ ] Retain a typed distinction between a reusable generic declaration, a concrete type/alias, a trait and an ordinary constant/value. Diagnose misuse at the correct source position.
-- [ ] Enforce file scope, compile-time-only mode and zero/one limit. Reject mutable forms, Type without `#`, lists, conjunction, alternatives and generic copying/aliasing.
+- [ ] Require file scope, `=` and exactly one named limit. Reject generic annotations, `#=`, mutable forms, lists, conjunctions, alternatives, copying and aliasing.
+- [ ] Register exact `ANY` with the core trait owner. Reject attempts to shadow it, declare conformance to it or list it in incompatibility metadata. Keep ordinary marker traits explicit.
 - [ ] Recognise exact-case family names without introducing case-folded reservations. Integrate `DEC` with its existing reservation rules and keep `Decimal`/`DECIMAL` free from new reservation.
 - [ ] Exclude generic declarations from dependency-bindable/exportable file surfaces. Add same-module sibling imports, explicit export and namespace-selection rejection tests.
 - [ ] Resolve forward metadata references with retained header/order facts rather than a second discovery scan. Preserve ordinary constant source-order rules separately.
-- [ ] Remove the retired signature-local `type` parser/reservation path once consumers migrate. Preserve `is`, `and` and `of` uses outside the replaced grammar.
-- [ ] Update source-word highlighting and shared identifier tests, including standalone MON consumers where the lexical inventory is shared.
+- [ ] Remove the signature-local `type` grammar and shared lexical reservation in the same cutover. Preserve `is`, `and` and `of` uses outside the replaced grammar.
+- [ ] Update highlighting, shared identifier tests, standalone MON cases and lexical compatibility metadata. Migrate both `identity type A` and `render type Item is DISPLAY_TEXT` in `tests/cases/html_code_highlighting/`. Use `Element = ANY` and `Item = DISPLAY_TEXT`, update their signatures and replace both `type` keyword assertions. Keep the independent `A = {}` marker trait. Exercise a `select` helper with a `type` parameter through declaration, import and named call. No spelling of `type` or `ANY` belongs in the shared reserved-word table.
 
 **Validation:** declaration/word/visibility tests and real source fixtures. Confirm that no runtime statement, constant payload or bogus TypeId is produced for a generic declaration.
 
@@ -957,16 +964,17 @@ Package/provider work then builds on that frontend. The complete plan finishes w
 - [ ] Add independent-owner, repeated-name and multi-instantiation tests before changing parameter registration.
 - [ ] Build function parameter lists from declared signature references only. Use stable first-occurrence ordering and preserve ordinary type/return/error/access structure.
 - [ ] Register each owner-local parameter independently of the reusable file-local declaration. Keep the declaration's source link for diagnostics without using it as the substitution identity across functions.
-- [ ] Implement `TypeName of GenericNames = (common_fields : variants)` through the delivered Custom Type declaration owner using previously declared generics. Diagnose missing, duplicate, non-generic and unused list entries.
+- [ ] Implement `TypeName of GenericNames = (common_fields : variants)` through the delivered Custom Type declaration owner using the file's reusable generics regardless of source order. Diagnose missing, duplicate, non-generic and unused list entries.
 - [ ] Preserve explicit positional type application independently of field/variant order. Do not infer nominal list order from body scanning.
 - [ ] Carry limits into public interfaces, canonical generic keys, receiver contracts and imported template materialisation. Exported generic APIs must not export their reusable declaration symbols.
+- [ ] Preserve `ANY` by canonical core trait identity. Prove it from argument eligibility in both local and imported calls, without synthesising conformance records or routing it through builtin cast evidence.
 - [ ] Check private-trait leakage independently from reusable-generic privacy. Preserve ordinary visible evidence and source-private implementation closure.
 - [ ] Update aligned receiver binding to the nominal parameter contract. Reject extra receiver generics, concrete-instance methods and incompatible limit alignment.
 - [ ] Preserve generic body annotations and reject body-only generic parameter creation. Do not interpret an ordinary local annotation as a new generic owner.
 - [ ] Update fingerprints so parameter relationships and resolved limits are semantic. Local generic spelling and diagnostic spans must not become arbitrary backend identity inputs.
 - [ ] Rebase and round-trip interfaces through independent source-package contexts with colliding names and local IDs. Failed projection leaves no partial published interface.
 
-**Validation:** D15-D22, P01-P10, existing alias/nominal/receiver tests and generated-sidecar remap tests. Check field reorder versus parameter order with an observable construction/access result.
+**Validation:** D15-D22, D25-D26 for traits, P01-P10, existing alias/nominal/receiver tests and generated-sidecar remap tests. Check field reorder versus parameter order with an observable construction/access result.
 
 ### Phase 3 - numeric families, operators and generic literals
 
@@ -975,17 +983,17 @@ Package/provider work then builds on that frontend. The complete plan finishes w
 **Produces:** universally validated symbolic numeric operations and literal recipes with no inferred limit narrowing.
 
 - [ ] Add the family inventory, exact-case and subset-forwarding tests. Canonicalise Dec/Dec0 once and preserve Byte/Char/Bool exclusion.
-- [ ] Implement a closed typed limit representation that distinguishes a builtin family from a canonical user trait. Use one membership/implication owner across source and trusted bindings.
+- [ ] Distinguish builtin families from canonical core and user traits in the limit representation. Use one membership/implication owner across source and trusted bindings.
 - [ ] Check operator admissibility and its uniform result relationship against the authored family. Produce an existing parameter or concrete result, never a public computed type.
 - [ ] Validate all intermediate operations. Reject mixed independent generic widths where no uniform result can be represented, even if a later comparison returns Bool.
-- [ ] Preserve D15, integer real division, Dec scale/exponent rules, exact comparisons and per-operation F16 completion. Reuse the actual operator owner rather than a second approximate table.
+- [ ] Preserve the operator rules in section 4.3, including integer real division, Dec scale/exponent rules, exact comparisons and per-operation F16 completion. Reuse the actual operator owner rather than a second approximate table.
 - [ ] Validate raw literals against every admitted type using shared lexical/numeric rules. Retain spelling for selected-type materialisation and preserve direct F16/F32 rounding.
 - [ ] Distinguish raw literals from typed constants and prior bindings. Reject an out-of-family literal at declaration time without shrinking the limit.
 - [ ] Permit ordinary Bool combinations of comparison results without creating Boolean polymorphism or truthiness.
-- [ ] Preserve ordinary trait method/evidence behaviour. No user conformance to numeric families, implicit primitive trait declarations or generic cast targets.
+- [ ] Check forwarding to `ANY` from numeric families and reject the reverse. Preserve explicit user conformance, existing builtin cast evidence and the exclusions on user conformance to numeric families and generic cast targets.
 - [ ] Add targeted counterexample diagnostics for unsupported operations, invalid result relationships and family-wide literal failure. Point to the declaration, limit and offending source operation where useful.
 
-**Validation:** L01-L24 and the preserved numeric suites. Compare each supported concrete specialisation's result type and behaviour with the corresponding ordinary concrete expression. Template validation must not instantiate every member.
+**Validation:** D26 for numeric families, L01-L24 and the preserved numeric suites. Compare each supported concrete specialisation's result type and behaviour with the corresponding ordinary concrete expression. Template validation must not instantiate every member.
 
 ### Phase 4 - concrete expected context and sibling inference
 
@@ -1148,7 +1156,7 @@ Create an assertion-level ledger under `tmp/generics/coverage-ledger.md` before 
 | Decision | The rule in this plan that justifies an intentional behaviour change |
 | Evidence | Commands, executed scope, resulting tree and observed outcome |
 
-Migrate existing generic syntax to explicit reusable declarations without weakening its relationships. A formerly local `type T` parameter becomes a file-local reusable declaration plus an owner-local parameter established by its signature. Use fresh names where one file's older functions declared unrelated same-spelled parameters with different limits. Never merge their identities merely to minimise line changes.
+Migrate existing generic syntax to explicit reusable declarations without weakening its relationships. Convert `type T` to `T = ANY` and `type T is DISPLAY_TEXT` to `T = DISPLAY_TEXT`. The signature establishes the owner-local parameter. Use fresh names where one file's older functions declared unrelated same-spelled parameters with different limits. Never merge their identities merely to minimise line changes.
 
 A fixture that previously succeeded through argument-only nominal inference changes in two ways. Preserve its original constructor, field, default, ownership or backend assertion using an explicit applied receiver, then add or identify a negative case for the now-rejected inference form. Replacing a whole successful construction test with a syntax rejection loses its previous coverage.
 
@@ -1205,12 +1213,12 @@ The matrix records required outcomes, not a count of new fixtures. Each row need
 
 | ID | Case | Required result |
 |---|---|---|
-| D01 | `Item #Type` | One unbounded file-private reusable generic declaration, no runtime/constant value |
-| D02 | `Number = NUMERIC` | Infer the declaration category from one valid limit name |
-| D03 | `Number #Type = NUMERIC` | Same limit semantics as D02 with explicit compile-time annotation |
-| D04 | `Item Type` or `Number Type = NUMERIC` | Compile-time-only diagnostic with the `#Type` correction |
-| D05 | A declaration with no limit and no `#Type` | Ordinary missing/invalid declaration diagnostic, never an implicit generic |
-| D06 | Limit given as a concrete type, `none`, call, template or arbitrary expression | Reject non-limit initialisation rather than evaluate a type value |
+| D01 | `Item = ANY` | File-private reusable declaration with a resolved universal trait limit and no runtime or folded value |
+| D02 | `Number = NUMERIC` | Resolve the numeric family through the same declaration syntax |
+| D03 | `Textual = DISPLAY_TEXT` with a forward or imported trait, compared with entry statements `count = 1` then `other = count` | Classify limits before naming, including fully uncased names. Emit no entry work for a generic. Resolve the earlier local in statement order |
+| D04 | `Item #= ANY`, `Item Type`, `Item #Type` or `Number #Type = NUMERIC` | Reject as generics. Preserve ordinary `value #Type = ...` with a declared concrete `Type` |
+| D05 | Missing or unknown limit and ordinary entry-local self or forward reads | Diagnose missing syntax or an unresolved name. Preserve local read diagnostics. Never infer `ANY` |
+| D06 | Limit given as a concrete type, `none`, call, template or arbitrary expression | Cannot establish a generic. Validate ordinary value bindings by their own rules |
 | D07 | Two limits separated by comma, `and` or `or` | Reject the one-limit V1 violation without a partial accepted declaration |
 | D08 | Copy/alias attempts involving a reusable declaration | Reject `A = Number` and generic `as` forms, preserving concrete aliases separately |
 | D09 | Generic declaration inside a function, closure, plain scope, template, config, field or export group | File-scope/file-private placement diagnostic with useful source context |
@@ -1218,7 +1226,7 @@ The matrix records required outcomes, not a count of new fixtures. Each row need
 | D11 | Family spelling and ordinary names in other cases | Exact uppercase family recognition, no new lowercase/title-case reservation |
 | D12 | `DEC`, `Dec`, `Decimal` and `DECIMAL` | Correct family/type distinction, existing Dec protection retained, latter names not newly reserved |
 | D13 | Duplicate reusable names and collisions with visible types/traits | Existing no-shadowing rules and both declaration locations |
-| D14 | Old function `type` introducer and old bound list syntax | Deliberate removed-syntax diagnostics, without changing `is`/`and` elsewhere |
+| D14 | Former `identity type T` header and old bound list | Reject retired grammar while accepting ordinary `type` identifiers and unrelated `is` and `and` uses |
 | D15 | One generic name repeated in two parameters and the result | One shared owner-local parameter, equal exact types required per call |
 | D16 | Two freshly declared names with identical limits | Independent parameters, equal and different concrete choices both permitted |
 | D17 | One reusable name used in two different functions | Independent parameter owners and independent specialisations |
@@ -1226,13 +1234,17 @@ The matrix records required outcomes, not a count of new fixtures. Each row need
 | D19 | A third generic name only in a return slot | Independent return parameter, not a computed common type |
 | D20 | Generic referenced only inside a body, absent from its signature | Reject undeclared body parameter rather than change the public signature |
 | D21 | Valid reusable declaration placed away from or after its consumer | Header/local ordering resolves metadata without an adjacency rule |
-| D22 | Generic declarations in a support module or ordinary source file | No synthetic runtime activity and no leaked dependency-bindable generic symbols |
+| D22 | Generic declarations in `@mod.moth`, `@package.moth` and ordinary source files | Admit the metadata without root runtime activity or leaked generic symbols. A value binding in a facade still fails the runtime placement check |
+| D23 | Moth and MON identifiers `type`, `Type`, `TYPE`, `_type`, `any`, `Any`, `_ANY` and `ANY` | Apply normal naming rules. Only exact `ANY` is taken in Moth. MON permits all of them |
+| D24 | `ANY = {}`, `Label must ANY`, `must not` with `ANY` on either side, `ANY` as a type or value | Reject each misuse. A user marker still requires explicit conformance |
+| D25 | Local and imported functions using `Item = ANY` with a scalar, collection and named type containing hidden children. Also import a function whose signature uses both `Item` and a separate `Convertible` declared with `Convertible = CASTABLE_TO_STRING` | Preserve exact types. Require evidence only for the cast trait and reject a missing conformance. Reject a standalone hidden argument |
+| D26 | Forward a parameter limited by an ordinary trait or numeric family to an `ANY` parameter and vice versa | Accept forwarding to `ANY`. Reject the reverse without narrowing by caller or body |
 
 ### 12.2 Public contracts and cross-package ownership
 
 | ID | Case | Required result |
 |---|---|---|
-| P01 | Exported function using a file-private numeric generic | Publish callable-owned parameter and limit, not the reusable symbol |
+| P01 | Exported functions using file-private `ANY` and numeric generics | Publish callable-owned parameters and canonical limits without the reusable symbols |
 | P02 | Import/select/re-export the reusable generic itself | Reject even between files of one module |
 | P03 | Two files both declaring `Number = NUMERIC` | No collision or shared substitution across their file-local declarations |
 | P04 | Public callable with a private ordinary trait limit | Public-surface leak diagnostic, no concealment through generic privacy |
@@ -1249,7 +1261,7 @@ The matrix records required outcomes, not a count of new fixtures. Each row need
 |---|---|---|
 | L01 | Complete membership of all eight named families | Exact approved fixed types/scales and alias identity, no Byte/Char/Bool leakage |
 | L02 | User attempts to implement, redefine or extend a numeric family | Reject without structural or method-shape conformance |
-| L03 | Unbounded generic used in arithmetic/ordering | Missing explicit limit diagnostic, not a body-inferred family |
+| L03 | `ANY` parameter used for arithmetic or ordering | Diagnose the unsupported operation. Never infer a narrower limit |
 | L04 | One NUMERIC parameter used twice by `+`, `-` or `*` with result T | Validate the uniform T relationship and normal possible failure |
 | L05 | Same INTEGER parameter with `/` | Concrete F64 result, rejecting a promised T result |
 | L06 | Same INTEGER parameter with `//`, `%` or `^` | Uniform T result with established divisor/exponent failures |
@@ -1262,17 +1274,17 @@ The matrix records required outcomes, not a count of new fixtures. Each row need
 | L13 | Independent SIGNED_INTEGER parameters in addition | Reject computed result relationship even though every pair has a concrete operation |
 | L14 | Rejected varying arithmetic used inside a comparison | Reject the intermediate computation, not only inspect final Bool |
 | L15 | SIGNED_INTEGER parameter with concrete I64 arithmetic operand | Concrete I64 result when the complete declared family proves that relationship |
-| L16 | Concrete mixed-width operations inside a generic body | Ordinary D15 policy, no blanket ban merely because the containing function is generic |
+| L16 | Concrete mixed-width operations inside a generic body | Apply section 4.3 even inside a generic function |
 | L17 | Comparisons combined by `and`, `or` and `not` | Normal Bool result and short-circuit evaluation, no numeric truthiness |
 | L18 | Passing a narrower family to a callee with a broader family | Prove declared family inclusion without source conjunction or body inspection |
 | L19 | Passing NUMERIC to a FLOAT-limited callee without a narrower declaration | Reject at template validation, never select types from downstream requirements |
 | L20 | Generic-context `1`, INTEGER `127` and INTEGER `128`/`256` | Universal success for valid leaves and an I8 range counterexample for invalid ones |
 | L21 | INT_16_PLUS `1_000` and INT_32_PLUS `1_000_000` | Universal literal materialisation, arithmetic still checked in each selected type |
 | L22 | FLOAT `0.1` and a literal overflowing F16 but not F32 | Precision-specific legal rounding in the first case, declaration rejection in the second |
-| L23 | DEC `0.5`, NUMERIC `0.5` and an unbounded generic numeric literal | Reject according to scale, spelling or absent numeric guarantee without narrowing limits |
+| L23 | DEC `0.5`, NUMERIC `0.5` and a generic body returning `1` as `Item` under `Item = ANY` | Reject according to scale, spelling or absent numeric guarantee without narrowing limits |
 | L24 | Concrete binding/literal distinction and generic cast target attempt | Bound constants retain exact types, raw literal recipes stay contextual, generic cast targets remain excluded |
 
-Use separate witness assertions within L04 and L11 for I8, U8 and F16. A declaration validated using I32/F64 only cannot establish universal correctness. Test ordinary trait limits separately from families, including method dispatch, a missing conformance and the absence of numeric operator permission.
+Exercise L04 separately with `I8`, `U8` and `F16`. Exercise L11 with `I8` and `F16`. Use `U8` as a counterexample for L10 because unsigned negation is invalid, even for zero. Checking only `I32` and `F64` misses these cases. Test ordinary trait limits separately from families, including method dispatch, a missing conformance and the absence of numeric operator permission.
 
 ### 12.4 Bounded call completion
 
@@ -1428,21 +1440,21 @@ Beyond the named rows, preserve these properties wherever the new paths touch th
 
 ### 13.1 Permanent semantic and architecture owners
 
-Publish final-design contracts in their permanent owners during Phase 0 and keep implementation claims in the progress matrices. Migrate teaching examples as the executable syntax becomes available. The plan is a temporary delivery owner, not a permanent second language reference.
+Verify final contracts in their permanent owners during Phase 0. Fill any gaps and keep implementation claims in the progress matrices. Migrate teaching examples as the executable syntax becomes available. The plan is a temporary delivery owner, not a permanent second language reference.
 
 | Owner | Required edit |
 |---|---|
-| `docs/docs/generics/generic-declarations.mtf` and its Basic companion | Replace signature-local `type` introduction with all three reusable declaration forms, one-limit rules, compile-time-only `#Type`, file privacy and near-use style guidance |
+| `docs/docs/generics/generic-declarations.mtf` and its Basic companion | One `Name = LIMIT` declaration form, explicit `ANY`, file privacy and near-use style guidance |
 | `docs/docs/generics/generic-inference.mtf` and its Basic companion | Explain immediate concrete receivers, sibling evidence, numeric-origin sharing, unresolved calls and the exact absence of body/trait/backend type search |
 | `docs/docs/generics/type-application.mtf` | Distinguish nominal `of` parameter introduction from applied type use, preserve ordered arguments and document required constructor receiving context |
 | `docs/docs/generics/generic-instances.mtf` | Owner-local parameter identity, independent instances, aligned receiver methods, explicit construction and public nominal contracts |
-| `docs/docs/generics/generic-limits.mtf` | Eight exact-case numeric families, ordinary single trait limit, universal operator/result/literal rules and V1 exclusions |
+| `docs/docs/generics/generic-limits.mtf` | Universal `ANY`, eight exact-case numeric families, ordinary traits, universal operation and literal rules and V1 exclusions |
 | Generic `@entry.moth` and Basic page composition | Present the learning sequence below and link the detailed rules without duplicating a second capability catalogue |
-| `docs/docs/traits/generic-trait-bounds.mtf` and relevant trait pages | Convert source syntax and terminology to reusable generic declarations with one trait limit, preserve explicit conformance and explain that numeric families are compiler-owned limits rather than implementable traits |
+| `docs/docs/traits/generic-trait-bounds.mtf` and relevant trait pages | Explain why only `ANY` has universal conformance. Preserve explicit user conformance and distinguish numeric families from traits |
 | Custom Type, function and receiver references | Reusable generic headers on the existing unified declarations, applied constructor receivers, signature-derived function parameters and aligned receivers. Preserve hidden-child identity, recursive inline defaults and named pattern access. |
 | `docs/docs/aliases/type-aliases.mtf` | Preserve concrete aliases and explain that reusable generic copying/aliasing is excluded, with no reversal of ordinary alias syntax |
-| Binding and constant references | Separate generic declaration metadata from ordinary runtime or folded values, including the specific `#Type` role and invalid `Type` forms |
-| Numeric, cast and error references | Show generic uses of existing exact semantics without changing D15, generic-cast exclusions or ordinary explicit call-error handling |
+| Binding and constant references | Distinguish generic metadata declared with `=` from runtime bindings and ordinary `#` constants |
+| Numeric, cast and error references | Show generic uses of existing exact semantics without changing the operator rules in section 4.3, generic-cast exclusions or ordinary explicit call-error handling |
 | `docs/docs/design-scope/deferred-and-outside-scope.mtf` | Check Numeric and generic extensions against the precise capability and inference limits. Keep coverage in Progress and open extensions in the roadmap |
 | `docs/docs/design-scope/excluded-language-families.mtf` | Narrow previous blanket exclusions only for this closed design, retaining user-defined type-set languages, generic aliases, reflection, body-inferred limits, operator overloading and conditional error signatures as excluded/outside this work |
 | `docs/docs/packages/external-binding-contracts.mtf` | Common annotation semantics, ordinary JS/WAT capability profiles, trusted registration distinction, explicit adapters and exact failure/integrity boundaries |
@@ -1455,8 +1467,8 @@ Publish final-design contracts in their permanent owners during Phase 0 and keep
 | `docs/developer-docs/language/overview.mtf` and compiler/build teaching pages | Route to the new permanent owners and remove stale signature-local generic examples |
 | `docs/docs/cheatsheet/moth-language-cheatsheet.mtf` | Compact complete examples for declarations, numeric limits, Pair/Maybe `of`, contextual calls and rejected shorthand, with no implementation-status clutter |
 | Both progress matrices | Distinguish accepted syntax, implemented limits/inference, Core binding support, actual JS/WAT execution and unsupported representation/target cases |
-| Standalone lexical/MON documentation and tests | Describe only relevant shared naming changes, without claiming that `#Type` or generic declarations are MON data |
-| Highlighter, editor grammar, source-word tables and docs code blocks | Update `#Type`, family names and `of` context, remove old generic keyword presentation and add enough WAT highlighting for readable examples without semantic inference in the formatter |
+| Standalone lexical/MON documentation and tests | Restore ordinary `type` names and preserve `ANY` as a legal MON name. Only Moth looks up traits |
+| Highlighter, editor grammar, source-word tables and docs code blocks | Remove `type` keyword styling. Cover `ANY`, families, `of` and WAT examples without semantic inference in the formatter |
 | `README.md`, contributor/agent routes, examples, scaffolds and `index.md` | Correct changed syntax and real owner paths, preserving unrelated project guidance |
 
 Preserve ordinary trait declaration/conformance terminology where it remains accurate. The public generic restriction is called a **limit**, while existing Rust owner names containing `bound` may remain when renaming them would add churn without clarifying a changed responsibility.
@@ -1465,7 +1477,7 @@ Preserve ordinary trait declaration/conformance terminology where it remains acc
 
 Expand generic documentation with complete examples rather than only a new syntax table. Each example must show or identify the declarations and receiving contracts that make it valid.
 
-1. An unbounded identity function using `Item #Type`, called for a concrete integer and a string. Explain that the declaration remains reusable.
+1. An identity function using `Item = ANY`, called for a concrete integer and a string. Explain that the declaration remains reusable.
 2. A same-name two-parameter function and a conflicting-type call. Contrast it with two fresh names that can select different types or the same type.
 3. Reuse one numeric declaration in several functions without sharing their concrete instantiations. Show a fresh nearby declaration with the same limit as a readability alternative.
 4. NUMERIC addition with Error!, INTEGER real division returning F64, FLOAT division and a universally invalid operation rejected at the generic declaration.
@@ -1476,7 +1488,7 @@ Expand generic documentation with complete examples rather than only a new synta
 9. A small provider/consumer package example. The provider exports a generic function, the consumer calls it, and neither imports the provider's reusable generic declaration.
 10. A source-authored NUMERIC helper calling generic Core Math, including explicit handling of abs. Explain that file-backed implementation is invisible to the ordinary source contract.
 
-Show file-local generic privacy and invalid `Type` at least once in the Basic material, not only buried in the advanced reference. Keep deeper result-relation restrictions and ABI details in focused advanced sections.
+Show file-local generic privacy and the distinction between `Item = ANY` and an ordinary constant in the Basic material. Keep deeper result-relation restrictions and ABI details in focused advanced sections.
 
 ### 13.3 Roadmap and later-owner coordination
 
@@ -1611,7 +1623,7 @@ type T, type A, GenericTraitBound, trait_bounds
 GenericParameter, GenericParameterList, GenericCallExpectedContext
 numeric_origins, numeric_known_shape, DeferredGenericCall
 GenericFunctionInstanceKey, GeneratedFunctionIdentity
-Type, #Type, NUMERIC, INTEGER, SIGNED_INTEGER, FLOAT, DEC
+SourceWord::Type, #Type, #= ANY, ANY, NUMERIC, INTEGER, SIGNED_INTEGER, FLOAT, DEC
 INT_16_PLUS, INT_32_PLUS, FLOAT_32_PLUS
 BINARY_FLOAT, DECIMAL, generic copying, generic alias
 ExternalSignatureType, ExternalFunctionSpec, ExternalFunctionLowerings
@@ -1621,14 +1633,16 @@ RuntimeAssetIdentity, RequiredRuntimeImport, BuilderRuntimePackageMetadata
 min, max, clamp, abs, Error!
 ```
 
-Classify every hit. A Rust type, English word, host-language keyword, historical evidence, concrete alias or deliberate negative fixture is not an obsolete feature merely because its spelling matches. Remove old supported generic grammar and duplicate signature parsers, not unrelated language or host syntax.
+Classify every hit. Preserve legitimate identifiers such as `type` and `Type`, typed constants, Rust types, ordinary prose, historical evidence and deliberate negative fixtures. Remove old supported generic grammar and duplicate signature parsers, not unrelated language or host syntax.
 
 Inspect unused wrappers, stale "generic external calls are unsupported" diagnostics, embedded algorithm strings and target adapters along with their consumers. Keep direct instruction lowerings and small literal metadata when they serve the selected implementation, rather than forcing all compiler logic into an implementation file.
 
 ### 15.2 Final conditions
 
 - [ ] Every decision G01-G18 has a permanent semantic contract, implementation owner and verified evidence.
-- [ ] All three reusable declaration forms work, bare Type is diagnosed and no generic becomes a runtime or ordinary folded value.
+- [ ] Every reusable generic uses `=` with one resolved limit. No generic becomes a runtime or folded value.
+- [ ] `type` has no keyword or reservation role. Only exact `ANY` names the builtin Moth trait. MON accepts both names.
+- [ ] Only `ANY` has universal conformance. Ordinary trait evidence, argument eligibility and exact type relationships survive separate compilation.
 - [ ] File-private reusable identities remain separate from owner-local parameters and concrete specialisations.
 - [ ] Repeated names, independent names, owner reuse and aligned receiver identity match the documented examples.
 - [ ] One-limit V1 restrictions are enforced, including rejection of conjunctions, alternatives and generic copying/aliasing.
@@ -1672,7 +1686,7 @@ Body-inferred limits, user-defined numeric families, operator overloading, unres
 
 Repository inspection for this document used the live GitHub connector after the user's latest push. The observed `main` revision was `36156b40849eecad12e69b8d4e62388672a1ecff`, committed on 12 October 2026. This is a research receipt, not the future activation baseline or a pinned prerequisite.
 
-The revision contains the exact numeric cutover and D15 contract. Focused reads confirmed the new ready/retained generic-call path, numeric-origin signature linker, fixed-scalar external metadata, F64 Core Math registration and the retained later-generics roadmap placeholder.
+The revision contains the exact numeric cutover and operator contract in section 4.3. Focused reads confirmed the new ready/retained generic-call path, numeric-origin signature linker, fixed-scalar external metadata, F64 Core Math registration and the retained later-generics roadmap placeholder.
 
 GitHub code search still returned some paths from the older indexed parent during this inspection. Those results were used as locators only. Critical current facts were checked by fetching the observed main revision explicitly. The implementation agent must repeat current repository-wide searches at activation, including files created or moved since this receipt.
 
@@ -1686,8 +1700,8 @@ GitHub code search still returned some paths from the older indexed parent durin
 | R04 | `docs/developer-docs/style-guide/{style-guide,testing,validation}.mtf` | Small coherent changes, primary test ownership, assertion preservation and final gate policy |
 | R05 | `src/compiler_frontend/ast/generic_functions/calls.rs` | Shared instance/template-validation lanes, ready/retained arguments, deferred requests and source-ordered tickets |
 | R06 | `src/compiler_frontend/ast/generic_functions/numeric_origins.rs` | Signature-only numeric origins, known-shape relationships, receiver evidence and deferred nominal linking |
-| R07 | Generic declaration, instance, inference, limit and type-application references plus canonical generic parameter/template owners | Old syntax, current nominal inference and stable declaration-owned parameter identities |
-| R08 | `docs/docs/numbers/operators.mtf` and exact numeric handoff references | D15 invariants and arithmetic exceptions consumed rather than redesigned |
+| R07 | Generic declaration, instance, inference, limit and type-application references plus canonical generic parameter/template owners | Original syntax, pre-cutover nominal inference and stable declaration-owned parameter identities |
+| R08 | `docs/docs/numbers/operators.mtf` and exact numeric handoff references | Reuse the operator invariants and arithmetic exceptions in section 4.3 |
 | R09 | `src/builder_surface/core_packages/math.rs` and `docs/docs/packages/core/math/math.mtf` | Current 31-function F64 registration, six constants, clamp/zero/failure contracts and missing Wasm implementations |
 | R10 | `src/projects/html_project/external_js/parser/` and `signature_parser.rs` | Shared-parser extraction opportunity and intentionally restricted ordinary foreign signature |
 | R11 | `docs/docs/packages/external-binding-contracts.mtf` | Current JS annotation subset, exact adapters, constant-only assets and fatal versus declared Error delivery |

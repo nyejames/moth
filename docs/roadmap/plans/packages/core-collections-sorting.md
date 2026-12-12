@@ -107,7 +107,7 @@ Use the delivered mixed-backend owners rather than preserving any path named onl
 The declaration-like contract is:
 
 ```moth
-T #Type
+T = ANY
 
 sort {
     this ~[T],
@@ -116,7 +116,8 @@ sort {
 }
 ```
 
-This is a compiler-owned member rather than a source function copied into each module. The same
+This compiler-owned member checks the concrete element ordering separately.
+`ANY` alone provides no ordering guarantee. The same
 member is available on fixed `[N T]` collections. A fixed collection sorts only its logical occupied
 range and keeps its capacity.
 
@@ -233,18 +234,18 @@ comparisons rather than subtraction, which can overflow or lose precision.
 Positive and negative float zero compare equal. Stable sorting preserves their
 relative order and moves their existing values without rerounding them. Sorting
 F16 storage through an f32 carrier does not change the element type or stride.
-Sorting moves values without arithmetic or rerounding. D15's per-operation
-F16 completion remains the arithmetic owner's contract, not a sorting step.
+Sorting moves values without arithmetic or rerounding. The arithmetic owner
+still handles per-operation F16 completion.
 
 Initial ineligible types include `Bool`, Custom Types, options, collections, maps,
-external opaque types and unconstrained generic parameters.
+external opaque types and generic parameters limited only by `ANY`.
 
 A mutable `String` is a `[Char]` and can sort its individual characters. A `[String]`
 cannot sort its strings because Moth defines no natural text ordering.
 Do not silently pick UTF-8 byte, Unicode scalar, locale or JavaScript code-unit order.
 
 A generic body may call `sort` only when the compiler can prove a natural order under the accepted
-generic contract. V1 has no source ordering bound, so an unconstrained generic element is rejected.
+generic contract. `T = ANY` guarantees no ordering. V1 has no trait for natural ordering.
 A later static ordering design may remove this restriction.
 
 The unsupported-element diagnostic carries the semantic element `TypeId`, the `sort` operation and
@@ -521,7 +522,7 @@ Create one complete backend-neutral sort operation and its analysis facts.
 - [ ] Add one target-independent natural-order query over semantic `TypeId`.
 - [ ] Reuse delivered numeric, Byte and Char comparison semantics and normalise transparent aliases.
 - [ ] Admit required scalar types and reject unsupported types with one typed diagnostic family.
-- [ ] Reject unconstrained generic elements without adding an ordering trait.
+- [ ] Reject `sort` on elements declared with `T = ANY` without adding an ordering trait.
 - [ ] Carry collection shape, element type, order and source policy in typed AST.
 - [ ] Add or extend the single HIR representation chosen in Phase 0.
 - [ ] Add HIR validation, display, remap, side-table and debug handling.

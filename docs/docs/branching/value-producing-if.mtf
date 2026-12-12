@@ -57,7 +57,11 @@ The block form supports the same option and Custom Type patterns:
 
 These are single-predicate value matches. Each block form requires `else:`,
 including an irrefutable common-field pattern. The inline form keeps bare
-`else`. Full matches instead use their exhaustiveness rules.
+`else`. Full matches use their exhaustiveness rules.
+
+A subjectless `if` can produce values with ordered `case` arms and a final
+`else:`. Channel readiness with `when` arms is statement-only. See
+@#pattern-matching (Pattern matching) and @../async (Channels).
 
 ### Receiving sites
 

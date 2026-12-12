@@ -2,11 +2,9 @@ Moth traits stay static. They name behaviour before runtime begins and stay out 
 
 ### Static model
 
-Trait names are valid in:
-
-- trait declarations
-- conformance declarations
-- generic bounds
+Ordinary traits appear in declarations, conformance declarations,
+incompatibilities and generic limits. Use the builtin `ANY` only as a
+generic limit.
 
 Trait names are invalid as ordinary:
 
@@ -19,12 +17,14 @@ Trait names are invalid as ordinary:
 - variant payloads
 - alias targets
 
-Use a generic bound for static reuse. Use a Custom Type with variants for
+Use a generic limit for static reuse. Use a Custom Type with variants for
 runtime heterogeneity.
 
 [codeblock, $code "moth":
     -- Static reuse
-    render type Item is DISPLAY_TEXT {
+    Item = DISPLAY_TEXT
+
+    render {
         item Item -> String
     :
         return item.display()
@@ -50,10 +50,10 @@ runtime heterogeneity.
 - downcasting and reflection
 - output coercion
 - operator integration
-- automatic primitive conformance
+- automatic conformance to user traits, including for primitive types
 - derive-style hashing, ordering, formatting, iteration or serialization families
 
 ### Concepts related to trait design scope
 
 - For runtime heterogeneity see @../custom-types (Custom Types).
-- For generic bounds see @#generic-trait-bounds (Generic trait bounds).
+- For generic limits see @#generic-trait-bounds (Generic trait limits).

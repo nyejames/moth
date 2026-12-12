@@ -103,9 +103,11 @@ Moth and MON share the lexical identifier and reserved-name rules from
 apply Moth source declaration-category casing. The shared rules cover record
 labels, named arguments and nominal qualifiers. They also
 cover Custom Type and variant names, schema field and payload names, supplied values and defaults.
-The format rejects invalid names such as `__LoOp`, `_Select`,
+The format rejects invalid names such as `__LoOp`, `_When`,
 `_U64`, `dec01` and `dec257`.
-`String`, `string` and `_string` are ordinary MON identifiers. Their spelling
+`On`, `select`, `type`, `ANY`, `Any` and `any` are valid MON names. Moth resolves
+the builtin trait `ANY` separately. `String`, `string` and `_string` are
+ordinary MON identifiers. Their spelling
 does not give a field a text schema.
 
 An invalid name reports `InvalidIdentifier` in data, `InvalidSchema` in a schema and `InvalidDefault` in a default value.

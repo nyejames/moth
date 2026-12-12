@@ -65,7 +65,7 @@ explicit casts. Interpolation never calls a custom cast on its own.
 ### Conformance and failure
 
 Moth supplies the core trait names. Use them directly in a conformance
-declaration or a generic bound. They can't serve as values and you can't
+declaration or a generic limit. They can't serve as values and you can't
 redeclare, import, export, alias or shadow them. A matching method needs
 an explicit conformance declaration before `cast` can select it.
 

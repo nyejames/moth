@@ -158,10 +158,11 @@ ordinary import binding rules. See @../aliases/#type-aliases (Type aliases).
 
 ### Generic Custom Types
 
-A named declaration can introduce generic parameters:
+List the reusable generics after `of` in parameter order.
 
 [codeblock, $code "moth":
-    Envelope type T = (
+    T = ANY
+    Envelope of T = (
         payload = (
             value T,
         ),

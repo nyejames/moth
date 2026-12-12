@@ -18,4 +18,5 @@ Some trait contracts are mutually exclusive. A type cannot claim both.
 
 ### Symmetric
 
-The relation goes both ways. Saying `A must not B` also means `B must not A` in effect.
+The relation goes both ways. Saying `A must not B` also means `B must not A`.
+Every eligible type satisfies `ANY`, so neither side can name it.

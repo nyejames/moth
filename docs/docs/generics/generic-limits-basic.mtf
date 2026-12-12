@@ -1,29 +1,40 @@
-Generic code can move an unknown type around, but it needs a bound before calling type-specific behaviour.
+Choose a limit that covers the operations in your function. `ANY` lets
+you accept, store and return a value without knowing anything about its
+methods or fields.
 
-### Moving values around
+### Adding two numbers
 
 [codeblock, $code "moth":
-    identity type A {
-        value A -> A
+    Number = NUMERIC
+
+    add {
+        left Number, right Number -> Number, Error!
     :
-        return value
+        return left + right
     }
+
+    total I32 = add(2, 3)!
 ]
 
-`identity` does not need to know anything about `A`. It returns what it got.
+Both arguments use the same `Number`, so both have the same concrete type.
+`NUMERIC` allows addition for that pair. Checked addition can still fail.
+Using `ANY` here would be an error because some types have no `+` operation.
 
-### Needing a bound
+### Calling a method
 
 [codeblock, $code "moth":
     DISPLAY_TEXT = {
         display {This -> String},
     }
 
-    render type Item is DISPLAY_TEXT {
-        item Item -> String
+    Textual = DISPLAY_TEXT
+
+    render {
+        item Textual -> String
     :
         return item.display()
     }
 ]
 
-`render` can call `.display()` because the bound promises that `Item` provides it.
+`render` can call `display` because its limit requires that method. See
+@../traits/#generic-trait-bounds (Generic trait limits).
