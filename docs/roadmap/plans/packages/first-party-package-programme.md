@@ -573,9 +573,9 @@ programs. WebGL belongs to `@builder/web/graphics`.
 
 #### HTML and CSS templates
 
-Use this working inventory for the next design review. Implementation stays
-paused. Move the decisions into each living package plan on activation and
-update the public references, examples and tests with the corresponding code.
+Use this v1 inventory for design review. Implementation stays paused. On
+activation, move the decisions into each living package plan and update the
+public references, examples and tests with the corresponding code.
 
 Both packages are MothSource. Keep each `@package.moth` easy to scan. Introduce
 the package and its sections with `$doc` on the relevant declarations and use
@@ -584,6 +584,10 @@ such as `attributes.moth`, `forms.moth` and `tables.moth`. Check the two sets of
 facade names together against the [fixed template prelude](../../../docs/moth-templates/template-scope.mtf).
 Regular `.moth` callers import the names they use. Follow the
 [template layout conventions](../../../moth-formatter.md#template-layout).
+
+In v1 each element declares its own slots and presence guards. Repeat the
+common declarations in the same order so readers can compare elements
+directly. Callers can reuse inserts such as `checked` and `items.center`.
 
 **HTML building blocks**
 
@@ -610,10 +614,12 @@ controls muted autoplay media_loop playsinline submit
 - Keep `bold`, `italic`, `underline` and `strikethrough` for `b`, `i`, `u` and `s`.
   Keep `strong` and `em` distinct. Replace uses of the nonstandard `large`
   element with an appropriate element and `text.larger`.
-- Use `id`, `class`, `style` and `attributes` as common named slots. Use the HTML
-  attribute name for element-specific values. Supply scalar values once by
-  convention. Repeated inserts concatenate in order with no implicit separator.
-  Use `$supplied` to emit each optional attribute once. Omit an absent `value`
+- On single elements, declare `id` and `class` first, followed by element-specific
+  named slots, `style` and finally `attributes`. Use the HTML attribute name
+  for each key. Supply scalar values once by convention. Repeated inserts
+  concatenate in order without a separator. Put a list of classes in one
+  insert such as `[$in class:signup compact]`.
+- Use `$supplied` to emit each optional attribute once. Omit an absent `value`
   on `option` so the label supplies the value. `[$in value:]` requests `value=""`.
 - Require the strengthened `$escape_html` before relying on it for quoted
   values and plain text. Encode at the receiving element. Treat CSS and raw
@@ -631,15 +637,15 @@ controls muted autoplay media_loop playsinline submit
   (`[$in type:submit]`). Use plain text for option labels and textarea bodies.
 - Declare each supported boolean only on relevant elements. For example,
   `checked #= [$in checked:]` activates `[$supplied checked:checked]` on
-  checkboxes and radios. Omit the marker to turn it off. Use `media_loop`
-  as the key and marker for HTML `loop`. Unknown keys receive ordinary slot
-  diagnostics. A generic input cannot enforce every combination of type and
-  attributes.
+  checkboxes and radios. Omit the entire insert to turn the marker off.
+  Even `[$in checked:false]` supplies the key. Use `media_loop` as the key
+  and marker for HTML `loop`. Unknown keys receive ordinary slot diagnostics.
+  A generic input cannot enforce every combination of type and attributes.
 - Keep `table`, `tr`, `th` and `td` literal. Migrate the existing automatic
   tables in the docs to `table_rows`. It wraps each row in `tr`. Within a row,
   `headers` wraps each child in `th scope="col"` and `cells` wraps each in `td`.
-  Keep `header_style` for the first row and `row_style` for subsequent rows.
-  Use literal elements for mixed cells, spans or explicit table sections.
+  Apply `header_style` to the first row by position and `row_style` to the
+  remaining rows. The choice of `headers` or `cells` determines cell markup.
 
 ```moth
 [table_rows:
@@ -648,6 +654,12 @@ controls muted autoplay media_loop playsinline submit
     [cells:[:Rob] [:28]]
 ]
 ```
+
+Give `table_rows` the common slots on the table itself. Limit `headers` and
+`cells` to `style` for the repeated cells. A shared `id` would repeat on every
+cell. Use literal elements for individual attributes, spans or mixed cells.
+A direct child loop forms one group. For one row per iteration, put `tr`
+inside the loop in a literal `table`.
 
 Start with these element-specific slots for links, images and common controls.
 Omit `action` and `method` to use the browser defaults. A label can wrap a
@@ -706,9 +718,27 @@ items #= (
 style_text #String = [:[$slot style]]
 ```
 
+Wrap the result of `style_text` in a named insert to reuse a group of
+declarations in a template head. This `@entry.moth` example keeps the
+destination on `toolbar`.
+
+```moth
+@core/html div
+@core/css flex, items, style_text
+
+toolbar #= [$in style:
+    [style_text, flex, items.center:]
+]
+
+[div, toolbar:Tools]
+```
+
 Exercise both packages together in a form. Check the same inserts through
 explicit imports and the template prelude, including projection from a group,
 source order, absent and explicitly empty values and unsupported markers.
+Verify one `style` attribute on the form with the display, direction and gap
+declarations in that order. The input receives `required` and the button
+receives the submit type. Neither contribution belongs to the form.
 
 ```moth
 [form, flex, flex_col:

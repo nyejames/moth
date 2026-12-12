@@ -107,8 +107,13 @@ These requirements constrain future style decisions without choosing a line widt
 
 Keep one or two short contributions inline. When an element has three or
 more attribute contributions or any one has substantial nesting, put each
-on its own line. Indent nested templates one level and align a multiline
-closing bracket with its opener.
+on its own line. Indent each nested body one level and align its closing
+bracket with the start of the line that opened it.
+
+Keep a short presence marker on one line. When a guard contains another
+template, give its body a line of its own. Separate neighbouring multiline
+guards with a blank line where the markup permits it. Keep a short slot
+inside its quoted value. The following examples use trusted literals.
 
 ```moth
 clip #= [$html:
@@ -118,13 +123,50 @@ clip #= [$html:
         [$supplied playsinline:playsinline]
     >[$slot]</video>
 ]
+
+panel #= [$html:
+    <div
+        [$supplied id:
+            id="[$slot id]"
+        ]
+
+        [$supplied class:
+            class="[$slot class]"
+        ]
+
+        [$supplied style:
+            style="[$slot style]"
+        ]
+
+        [$slot attributes]
+    >[$slot]</div>
+]
 ```
 
-Here the newlines fall inside the start tag. Moving `[$slot]` to its own
-line would add text around the content. Apply these authoring conventions
-automatically only where the result is unchanged. Preserve literal text
-in attributes, inline prose and implicit `.mtf` bodies, even when a browser
-would display the same page.
+The newlines fall inside the start tag. Moving the content slot to its
+own line would add text around the content. Breaking the line inside
+`class="..."` would change the value.
+
+For a literal class name, write `[$in class:signup]`. When a value needs
+several parts, a local name can make the insert easier to read. Keep each
+spread with its operand in the construction that builds the string. Pass
+the finished string to the slot.
+
+```moth
+modifier #= "compact"
+classes #= [.."signup", ' ', ..modifier]
+
+signup_panel #= [panel:
+    [$in id:updates]
+    [$in class:[classes]]
+    [$in style, $css "inline":display:flex;]
+]
+```
+
+These conventions guide authors and documentation examples. The formatter
+preserves the exact result, including literal text in attributes, inline
+prose and implicit `.mtf` bodies. It leaves significant whitespace alone
+and never extracts a binding to simplify an expression.
 
 ### Nested callable layout
 
