@@ -1018,7 +1018,6 @@ define_stable_reason_keys! {
         &DeferredFeatureCode::AsyncBlock => "deferred_feature.async_block",
         &DeferredFeatureCode::RuntimeAnonymousRecord => "deferred_feature.runtime_anonymous_record",
         &DeferredFeatureCode::CallbackSlot => "deferred_feature.callback_slot",
-        &DeferredFeatureCode::OrderedConstruction => "deferred_feature.ordered_construction",
     },
 
     InvalidHtmlSlotContributionReason => {

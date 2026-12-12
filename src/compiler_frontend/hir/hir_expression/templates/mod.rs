@@ -6,8 +6,9 @@
 //!
 //! Submodule map:
 //! - `append_context`: shared append target and runtime slot source/site context.
-//! - `render`: lowers every owned runtime-template render tree through one accumulator path.
-//! - `render_append`: owned-node appending and string coercion shared by runtime paths.
+//! - `render`: dispatches owned render roots to the appropriate accumulator.
+//! - `render_append`: text appending, string coercion and shared template control flow.
+//! - `ordered`: constructs ordinary `[T]` values in authored order.
 //! - `option_capture`: option-present template `if` capture lowering.
 //! - `aggregate`: shared aggregate wrapping after a loop or child emitted output.
 //! - `slot_application`: AST-planned runtime slots lowered through slot accumulators.
@@ -25,6 +26,7 @@ use super::LoweredExpression;
 mod aggregate;
 mod append_context;
 mod option_capture;
+mod ordered;
 mod render;
 mod render_append;
 mod slot_application;

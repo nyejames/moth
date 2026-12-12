@@ -477,6 +477,9 @@ fn expect_template_diagnostic(error: TemplateError) -> CompactDiagnosticBagForTe
         | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
             compact_template_diagnostic(diagnostic)
         }
+        TemplateError::InferredGenericElement { .. } => {
+            TemplateError::unconsumed_inferred_generic_element()
+        }
         TemplateError::Diagnostics(batch) => compact_bag_for_test(batch, None),
         TemplateError::Budget(exhaustion) => {
             compact_template_diagnostic(exhaustion.into_diagnostic())

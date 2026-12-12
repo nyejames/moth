@@ -685,9 +685,19 @@ fn expand_owned_runtime_template_node<'a>(
     out: &mut Vec<Step<'a>>,
 ) -> Result<(), InfrastructureFailure> {
     match node {
-        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } => {
+        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => {
             push_expression(*expression, context, out);
             Ok(())
+        }
+
+        OwnedRuntimeTemplateNode::Ordered {
+            collection_type,
+            element_type,
+            ..
+        } => {
+            validate_type_id(*collection_type, context)?;
+            validate_type_id(*element_type, context)
         }
 
         OwnedRuntimeTemplateNode::Conditional { selector, .. } => {
@@ -702,6 +712,7 @@ fn expand_owned_runtime_template_node<'a>(
         | OwnedRuntimeTemplateNode::Text { .. }
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::ChildTemplate { .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { .. }
         | OwnedRuntimeTemplateNode::ConditionalWrapper { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::AggregateOutput

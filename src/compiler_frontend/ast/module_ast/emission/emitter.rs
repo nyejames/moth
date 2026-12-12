@@ -22,6 +22,7 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::function_body_to_ast;
+use crate::compiler_frontend::ast::generic_functions::construction_facts::GenericConstructionContext;
 use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionBodyValidationInput, GenericFunctionInstance, GenericFunctionInstanceKey,
     GenericFunctionInstantiationRequest, GenericInstantiationDiagnosticContext, GenericRequestSlot,
@@ -1238,6 +1239,12 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             )
             .with_active_generic_type_context(generic_type_context)
             .with_generic_function_instantiation_stack(active_instance_stack.clone());
+        if let Some(facts) = body.construction_facts() {
+            context.generic_construction = Some(GenericConstructionContext::Replay {
+                facts: Arc::clone(facts),
+                arguments: Rc::from(request.key.type_arguments.as_ref()),
+            });
+        }
         if let Some(facts) = body.resolution_facts() {
             let Some(services) = self.context.file_value_resolution.as_ref() else {
                 return Err(self.error_messages(
@@ -2108,6 +2115,9 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             | TemplateError::ReceiverlessCollection { diagnostic, .. }
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 self.diagnostic_messages(diagnostic, string_table)
+            }
+            TemplateError::InferredGenericElement { .. } => {
+                TemplateError::unconsumed_inferred_generic_element()
             }
             TemplateError::Diagnostics(diagnostics) => {
                 self.diagnostic_bag_messages(diagnostics, string_table)

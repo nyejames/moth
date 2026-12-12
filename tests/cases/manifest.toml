@@ -2771,6 +2771,41 @@ contract = "language.collections.ordered_runtime_operations"
 role = "boundary"
 
 [[case]]
+id = "ordered_construction_runtime_parity"
+path = "ordered_construction_runtime_parity"
+tags = ["integration", "collections", "templates", "js-backend"]
+contract = "language.collections.ordered_structural_construction"
+role = "primary"
+
+[[case]]
+id = "ordered_construction_retained_row_conflict"
+path = "ordered_construction_retained_row_conflict"
+tags = ["integration", "collections", "borrows", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "ordered_construction_wasm_rejected"
+path = "ordered_construction_wasm_rejected"
+tags = ["integration", "collections", "wasm-backend"]
+contract = "language.collections.ordered_structural_construction"
+role = "backend"
+
+[[case]]
+id = "ordered_construction_wasm_splice_rejected"
+path = "ordered_construction_wasm_splice_rejected"
+tags = ["integration", "collections", "wasm-backend"]
+contract = "language.collections.ordered_structural_construction"
+role = "backend"
+
+[[case]]
+id = "ordered_construction_generic_roles"
+path = "ordered_construction_generic_roles"
+tags = ["integration", "collections", "generics", "imports"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
 id = "fixed_collection_js_runtime_capacity"
 path = "fixed_collection_js_runtime_capacity"
 tags = ["integration", "collections", "js-backend", "fixed-collections"]

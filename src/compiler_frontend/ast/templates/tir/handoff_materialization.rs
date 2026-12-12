@@ -20,6 +20,7 @@ use crate::compiler_frontend::ast::templates::runtime_handoff::{
     OwnedRuntimeTemplateBody, OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
 };
 use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::preparation::{
     TemplatePreparation, TemplatePreparationOutcome,
 };
@@ -200,6 +201,22 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         let runtime_slot_plan = template.runtime_slot_plan;
         let conditional_child_wrapper_set = template.conditional_child_wrapper_set;
         let root = template.root;
+        if let ConstructionOutput::Ordered {
+            collection_type,
+            element_type,
+        } = template.output
+        {
+            let body =
+                self.materialize_node_with_injection(view, root, active_slot_plan, injection)?;
+            return Ok(OwnedRuntimeTemplateHandoff {
+                body: OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Ordered {
+                    collection_type,
+                    element_type,
+                    body: Box::new(body),
+                }),
+            });
+        }
+
         let body = if let Some(slot_plan_id) = runtime_slot_plan {
             OwnedRuntimeTemplateBody::RuntimeSlotApplication(Box::new(
                 self.materialize_runtime_slot_application_by_parts(
@@ -386,7 +403,14 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     .effective_expression_for_site(self.expressions, *site_id)?
                     .unwrap_or(self.expressions.view(*expression)?);
 
-                if let ExpressionOperationView::Constant(id) = effective_expression.operation()
+                if let Some(role) = node.ordered_role {
+                    Ok(OwnedRuntimeTemplateNode::OrderedExpression {
+                        expression: effective_expression.id(),
+                        role,
+                        span: node.span,
+                    })
+                } else if let ExpressionOperationView::Constant(id) =
+                    effective_expression.operation()
                     && let Some(ConstValuePayload::String(value @ ConstStringValue::Pieces(_))) =
                         self.const_values.payload(id)
                 {
@@ -418,16 +442,25 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     node.span,
                 )?;
 
-                if let Some(context) = wrapper_context {
+                let child = if let Some(context) = wrapper_context {
                     self.apply_wrapper_context_overlay_to_child_handoff(
                         view,
                         context,
                         child_handoff,
                         active_slot_plan,
-                    )
+                    )?
                 } else {
-                    Ok(child_handoff)
-                }
+                    child_handoff
+                };
+
+                Ok(match node.ordered_role {
+                    Some(role) => OwnedRuntimeTemplateNode::OrderedChild {
+                        child: Box::new(child),
+                        role,
+                        span: node.span,
+                    },
+                    None => child,
+                })
             }
 
             TemplateIrNodeKind::Conditional {

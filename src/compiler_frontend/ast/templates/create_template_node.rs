@@ -57,10 +57,8 @@ use crate::compiler_frontend::ast::numeric_construction::BodyDraft;
 use crate::compiler_frontend::ast::statements::numeric_body_completion::complete_numeric_body;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::{
-    DeferredFeatureReason, InvalidTemplateSlotReason, InvalidTemplateStructureReason,
-    OrderedConstructionRestriction,
+    InvalidTemplateSlotReason, InvalidTemplateStructureReason, OrderedConstructionRestriction,
 };
 use crate::compiler_frontend::instrumentation::{
     AstCounter, FrontendCounter, add_ast_counter, increment_frontend_counter,
@@ -144,6 +142,7 @@ pub(crate) enum TemplatePosition {
     BodyChild {
         ordered_scalar: bool,
         receiverless_interpolation: bool,
+        infer_generic_element: bool,
     },
     EntryFragment,
     BuilderRoot,
@@ -443,9 +442,29 @@ impl Template {
                 ..
             },
         );
+        construction_context.infer_generic_element = matches!(
+            position,
+            TemplatePosition::BodyChild {
+                infer_generic_element: true,
+                ..
+            },
+        );
+
+        let specialised_inferred_element = match (&context.generic_construction, opening_span) {
+            (Some(facts), Some(span)) => facts.inferred_element(span)?,
+            _ => None,
+        };
 
         if entry.is_some() {
             construction_context.set_output(ConstructionOutput::Text);
+        } else if let Some(element_type) = specialised_inferred_element {
+            let collection_type = type_interner
+                .environment_mut_for_derived_types()
+                .intern_collection(element_type, None);
+            construction_context.set_output(ConstructionOutput::Ordered {
+                collection_type,
+                element_type,
+            });
         } else {
             match resolve_construction_output(
                 receiving,
@@ -467,19 +486,6 @@ impl Template {
                 }
                 Err(OrderedReceiverRejection::RetainedPayload(error)) => return Err(error.into()),
             }
-        }
-        if construction_context.output().is_ordered()
-            && ((matches!(
-                control_flow_validation,
-                TemplateControlFlowValidationMode::RuntimeCapable
-            ) && !context.is_const_body())
-                || context.generic_template_validation)
-        {
-            return Err(names_declarations::deferred_feature_reason(
-                DeferredFeatureReason::OrderedConstruction,
-                construction_span,
-            )
-            .into());
         }
 
         // ---------------------

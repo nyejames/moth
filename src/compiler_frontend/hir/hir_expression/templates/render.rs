@@ -26,6 +26,21 @@ impl<'a> HirBuilder<'a> {
         anchor: ExpressionView<'_>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
+        if let OwnedRuntimeTemplateNode::Ordered {
+            collection_type,
+            element_type,
+            body,
+        } = node
+        {
+            return self.lower_ordered_template_expression(
+                *collection_type,
+                *element_type,
+                body,
+                anchor,
+                span_ref,
+            );
+        }
+
         let accumulator = self.initialize_runtime_template_accumulator(span_ref)?;
         self.append_owned_runtime_template_node_to_accumulator(
             node,

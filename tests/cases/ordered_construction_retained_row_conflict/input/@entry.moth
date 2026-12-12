@@ -1,0 +1,6 @@
+row ~[I32] = [1]
+source [[I32]] = [row]
+result [[I32]] = [:[source]]
+~row.push(9)
+retained = result.get(0) catch then [0]
+~[:[retained.length()]]

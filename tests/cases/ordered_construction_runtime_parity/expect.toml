@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "numbers=1,2,7,3,4,5,6,8,9,11, calls=1 source=3 const=1,2,3, literal=1,2,3, | rows=4 first=1 words=word/value 5 items=5,8 | rows=1 first=0 words=word/value 5 items=5,8 | copied=2 source=3 | recovered=99 kept=42 effects=1 bucket=9, call=10, optional=1 fresh=12,13,"

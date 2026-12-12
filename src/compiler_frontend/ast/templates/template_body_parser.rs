@@ -10,7 +10,7 @@ use crate::ast_log;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::expressions::parse_expression::create_expression_with_trailing_newline_policy;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources, OrderedLiteralReceiver,
@@ -19,6 +19,7 @@ use crate::compiler_frontend::ast::templates::create_template_node::{
     TemplatePathTables, TemplatePosition,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
     SlotPlaceholder, Style, Template, TemplateSegmentOrigin, TemplateType,
 };
@@ -42,7 +43,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 use crate::compiler_frontend::compiler_messages::{
     InvalidTemplateStructureReason, OrderedConstructionRestriction, ValueReceiverContext,
 };
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::keywords::token_tag_for_source_word;
 use crate::compiler_frontend::source::SourceSpan;
@@ -416,13 +419,18 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         let conditional_span = input.span;
         let mut body_construction_context =
             tir_only_body_construction_context(construction_context.span(), &input.then_context);
-        inherit_ordered_output(construction_context, &mut body_construction_context);
+        inherit_control_body_output(
+            construction_context,
+            &mut body_construction_context,
+            &input.then_context,
+        );
         let parse_input = BodyParseInput {
             context: &input.then_context,
             build_state,
             inherited_wrappers: InheritedChildWrapperPolicy::Skip,
         };
         self.parse_content(parse_input, &mut body_construction_context, self.end_policy)?;
+        adopt_control_body_output(construction_context, body_construction_context.output());
 
         let body_node_id = finalize_tir_body_builder(
             build_state.style.clone(),
@@ -469,7 +477,11 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
     ) -> BodyParseResult<()> {
         let mut body_construction_context =
             tir_only_body_construction_context(construction_context.span(), &input.body_context);
-        inherit_ordered_output(construction_context, &mut body_construction_context);
+        inherit_control_body_output(
+            construction_context,
+            &mut body_construction_context,
+            &input.body_context,
+        );
         let parse_input = BodyParseInput {
             context: &input.body_context,
             build_state,
@@ -481,6 +493,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             &mut body_construction_context,
             TemplateBodyEndPolicy::RequireClose,
         )?;
+        adopt_control_body_output(construction_context, body_construction_context.output());
 
         let body_node_id = finalize_tir_body_builder(
             build_state.style.clone(),
@@ -590,6 +603,15 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             )?;
 
         let nested_direct_child_wrappers = input.build_state.child_wrappers.to_owned();
+        let retained_role = input
+            .context
+            .generic_construction
+            .as_ref()
+            .and_then(|facts| facts.retained_role(Some(self.token_stream.current_span())));
+        let parent_committed = construction_context.output_is_committed()
+            || structural_control
+                && input.context.generic_template_validation
+                && !construction_context.can_infer_generic_element();
 
         let parse_options = NestedTemplateParseOptions {
             control_flow_validation: self.control_flow_validation,
@@ -602,12 +624,17 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 receiverless_interpolation: !construction_context.output_is_committed()
                     && single_expression_child
                     && head.closing_position.is_some(),
+                infer_generic_element: single_expression_child
+                    && head.closing_position.is_some()
+                    && input.context.generic_template_validation
+                    && construction_context.can_infer_generic_element(),
             },
             receiving: nested_child_receiving(
                 construction_context.output(),
-                construction_context.output_is_committed(),
+                parent_committed,
                 structural_control,
                 child_establishes_text,
+                retained_role,
                 self.type_interner.environment(),
             ),
         };
@@ -627,6 +654,19 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             },
         );
         let child_construction = match child_construction {
+            Err(TemplateError::InferredGenericElement {
+                expression,
+                element_type,
+                parameter,
+            }) => {
+                return self.complete_inferred_generic_interpolation(
+                    input.context,
+                    construction_context,
+                    expression,
+                    element_type,
+                    parameter,
+                );
+            }
             Err(error @ TemplateError::ReceiverlessCollection { .. }) => {
                 let close = head
                     .closing_position
@@ -652,6 +692,22 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                     ))
                 })?
         };
+
+        // A nested control contributes directly to its parent, so its inferred receiver
+        // also belongs to that parent. Independent child values never establish it.
+        if structural_control
+            && !construction_context.output_is_committed()
+            && let ConstructionOutput::Ordered { element_type, .. } = child_output
+            && let Some(TypeDefinition::GenericParameter(parameter)) =
+                self.type_interner.environment().get(element_type)
+            && let (Some(facts), Some(span)) = (
+                &input.context.generic_construction,
+                construction_context.span(),
+            )
+        {
+            facts.record_inferred_element(span, parameter.id, self.type_interner.environment())?;
+            construction_context.infer_ordered_output(child_output);
+        }
 
         let stored_insert_contributions = {
             let store = construction_context.store();
@@ -701,6 +757,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                             child_type,
                             false,
                             environment,
+                            input.context,
                             child_template.span,
                         )?;
                         construction_context.set_ordered_role(node, role)?;
@@ -761,6 +818,48 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         // TIR-owned: `record_parser_tir_child_template` above recorded the
         // child reference in parser TIR, and the TIR fold/format/handoff
         // pipeline owns composition, folding, and runtime handoff.
+        Ok(())
+    }
+
+    fn complete_inferred_generic_interpolation(
+        &mut self,
+        scope: &ScopeContext,
+        construction: &mut TemplateConstructionContext,
+        expression: ExprId,
+        element_type: TypeId,
+        parameter: GenericParameterId,
+    ) -> BodyParseResult<()> {
+        let contribution_span = self.expression_builder.view(expression)?.span();
+        if self.token_stream.current_tag() != TokenTag::TEMPLATE_CLOSE {
+            return Err(templates::missing_closing_bracket(
+                Some(self.token_stream.current_span()),
+                contribution_span,
+            )
+            .into());
+        }
+        self.token_stream.advance();
+
+        // The ordinary parser already supplied the declared element. Retain its role now so
+        // replay won't reinterpret it as a splice when the type argument is a collection.
+        let collection_type = self
+            .type_interner
+            .environment_mut_for_derived_types()
+            .intern_collection(element_type, None);
+        let role = OrderedContributionRole::StoreOne;
+        if let (Some(facts), Some(span)) = (&scope.generic_construction, construction.span()) {
+            facts.record_inferred_element(span, parameter, self.type_interner.environment())?;
+            facts.record_role(contribution_span, role);
+        }
+        construction.infer_ordered_output(ConstructionOutput::Ordered {
+            collection_type,
+            element_type,
+        });
+        construction.record_dynamic_expression(
+            expression,
+            TemplateSegmentOrigin::Body,
+            Some(role),
+            contribution_span,
+        );
         Ok(())
     }
 
@@ -868,6 +967,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             contributed,
             false,
             self.type_interner.environment(),
+            input.context,
             contribution_span,
         )?;
         construction.record_dynamic_expression(
@@ -910,13 +1010,22 @@ fn tir_only_body_construction_context(
         .with_source_constraints(context.source_constraints())
 }
 
-fn inherit_ordered_output(
+fn inherit_control_body_output(
     parent: &TemplateConstructionContext,
     body: &mut TemplateConstructionContext,
+    scope: &ScopeContext,
 ) {
     let output = parent.output();
     if output.is_ordered() {
         body.set_output(output);
+    } else if scope.generic_template_validation && !parent.can_infer_generic_element() {
+        body.set_output(ConstructionOutput::Text);
+    }
+}
+
+fn adopt_control_body_output(parent: &mut TemplateConstructionContext, body: ConstructionOutput) {
+    if !parent.output_is_committed() && body.is_ordered() {
+        parent.infer_ordered_output(body);
     }
 }
 
@@ -1097,6 +1206,7 @@ fn nested_child_receiving(
     parent_committed: bool,
     structural_control: bool,
     child_establishes_text: bool,
+    retained_role: Option<OrderedContributionRole>,
     environment: &TypeEnvironment,
 ) -> TemplateReceivingEvidence {
     if !parent_committed {
@@ -1109,7 +1219,9 @@ fn nested_child_receiving(
     else {
         return TemplateReceivingEvidence::text();
     };
-    if structural_control {
+    // A structural body shares its parent's receiver. A declared splice also needs that
+    // receiver, even when specialisation makes the element itself a collection or text.
+    if structural_control || retained_role == Some(OrderedContributionRole::SpliceElements) {
         return TemplateReceivingEvidence::known(collection_type);
     }
     if child_establishes_text || element_type == environment.builtins().string {

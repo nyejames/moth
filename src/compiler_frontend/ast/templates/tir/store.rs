@@ -25,6 +25,7 @@ mod store_support;
 
 use crate::compiler_frontend::arena::capacity::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::const_values::ConstValueId;
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{SlotPlaceholder, TemplateType};
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
 use crate::compiler_frontend::ast::templates::tir::ids::{
@@ -724,7 +725,7 @@ impl TemplateIrStore {
     pub(crate) fn set_ordered_role(
         &mut self,
         node_id: TemplateIrNodeId,
-        role: super::construction_output::OrderedContributionRole,
+        role: OrderedContributionRole,
     ) -> Result<(), InfrastructureFailure> {
         self.node_mut(node_id)?.ordered_role = Some(role);
         Ok(())

@@ -165,7 +165,7 @@ struct CollectionLoopBlocks {
 /// `RangeCandidate` per iteration. The variants are mutually exclusive by construction, so
 /// lowering matches this field once per seam instead of re-checking independent option fields.
 #[derive(Clone, Copy)]
-enum CollectionLoopMode {
+enum CollectionLoopMode<'source> {
     Default {
         /// Repeated header. Stepped loops commit the candidate and re-enter the body without
         /// re-testing a header.
@@ -173,7 +173,7 @@ enum CollectionLoopMode {
     },
     Stepped {
         /// Authored step expression, evaluated exactly once after the source and length snapshot.
-        step: ExprId,
+        step: ExpressionView<'source>,
         blocks: CollectionLoopStepBlocks,
         locals: CollectionLoopSteppedLocals,
     },
@@ -220,10 +220,10 @@ struct CollectionLoopTypes {
 }
 
 #[derive(Clone, Copy)]
-struct CollectionLoopRuntime {
+struct CollectionLoopRuntime<'source> {
     blocks: CollectionLoopBlocks,
     locals: CollectionLoopLocals,
-    mode: CollectionLoopMode,
+    mode: CollectionLoopMode<'source>,
     types: CollectionLoopTypes,
 }
 
@@ -1413,10 +1413,66 @@ impl<'a> HirBuilder<'a> {
         // Generated collection spills: the iterable/length/index temps, the length call, step
         // evaluation and jump edges are compiler scaffolding and stay spanless. Authored spans
         // stay on the header/emptiness check and on loop-step failures.
-        let runtime = self.create_collection_loop_runtime(iterable, step, span_ref)?;
-        self.capture_collection_loop_source_and_length(iterable, runtime, span_ref)?;
+        let types = self.collection_iteration_types(iterable)?;
+        let step = step.map(|step| iterable.bind(step)).transpose()?;
+        let runtime = self.create_collection_loop_runtime(types, step, span_ref)?;
+        let source = self.lower_expression_value_to_current_block(iterable)?;
+        self.lower_collection_loop_from_value(
+            source,
+            runtime,
+            span_ref,
+            span.or(iterable.span()),
+            None,
+            |builder, runtime| {
+                let visible_bindings =
+                    builder.emit_collection_loop_bindings(bindings, runtime, span_ref)?;
+                builder
+                    .with_temporary_local_bindings(visible_bindings, |builder| emit_body(builder))
+            },
+        )
+    }
 
-        let header_span = span.or(iterable.span());
+    /// A splice is an ordinary default-stride loop with a compiler-generated body.
+    pub(crate) fn lower_collection_splice_with_element_emitter(
+        &mut self,
+        source: HirValueId,
+        source_type: TypeId,
+        element_type: TypeId,
+        span: &Option<SourceSpan>,
+        mut emit_element: impl FnMut(
+            &mut HirBuilder<'_>,
+            HirValueId,
+        ) -> Result<(), HirConstructionFailure>,
+    ) -> Result<(), HirConstructionFailure> {
+        let runtime =
+            self.create_collection_loop_runtime((source_type, element_type), None, span)?;
+        // If the target rejects the length call, point to the splice that required it.
+        self.lower_collection_loop_from_value(
+            source,
+            runtime,
+            span,
+            *span,
+            *span,
+            |builder, runtime| {
+                let element = builder.emit_collection_loop_element(runtime, span)?;
+                emit_element(builder, element)
+            },
+        )
+    }
+
+    fn lower_collection_loop_from_value(
+        &mut self,
+        source: HirValueId,
+        runtime: CollectionLoopRuntime<'_>,
+        span_ref: &Option<SourceSpan>,
+        header_span: Option<SourceSpan>,
+        length_span: Option<SourceSpan>,
+        mut emit_body: impl FnMut(
+            &mut HirBuilder<'_>,
+            CollectionLoopRuntime<'_>,
+        ) -> Result<(), HirConstructionFailure>,
+    ) -> Result<(), HirConstructionFailure> {
+        self.capture_collection_loop_source_and_length(source, runtime, span_ref, length_span)?;
         match runtime.mode {
             CollectionLoopMode::Default { header } => {
                 self.emit_collection_loop_default_seed(runtime, header, span_ref, header_span)?;
@@ -1426,9 +1482,8 @@ impl<'a> HirBuilder<'a> {
                 blocks,
                 locals,
             } => {
-                let step_view = iterable.store().view(step)?;
                 self.emit_collection_loop_stepped_prefix(
-                    step_view,
+                    step,
                     runtime,
                     blocks,
                     locals,
@@ -1438,12 +1493,8 @@ impl<'a> HirBuilder<'a> {
             }
         }
 
-        let step_block_is_reachable = self.lower_collection_loop_body_with_emitter(
-            bindings,
-            runtime,
-            span_ref,
-            &mut emit_body,
-        )?;
+        let step_block_is_reachable =
+            self.lower_collection_loop_body_with_emitter(runtime, span_ref, &mut emit_body)?;
         if step_block_is_reachable {
             match runtime.mode {
                 CollectionLoopMode::Default { header } => {
@@ -1455,7 +1506,7 @@ impl<'a> HirBuilder<'a> {
                     locals,
                 } => {
                     // The authored step position anchors the candidate that a target may reject.
-                    let step_span = iterable.store().view(step)?.span();
+                    let step_span = step.span();
                     self.emit_collection_loop_stepped_step(
                         runtime, blocks, locals, span_ref, &step_span,
                     )?;
@@ -1468,20 +1519,18 @@ impl<'a> HirBuilder<'a> {
         Ok(self.set_current_block(runtime.blocks.exit)?)
     }
 
-    fn create_collection_loop_runtime(
+    fn create_collection_loop_runtime<'source>(
         &mut self,
-        iterable: ExpressionView<'_>,
-        step: Option<ExprId>,
+        (iterable_type, element_type): (TypeId, TypeId),
+        step: Option<ExpressionView<'source>>,
         span_ref: &Option<SourceSpan>,
-    ) -> Result<CollectionLoopRuntime, HirConstructionFailure> {
-        let expressions = iterable.store();
+    ) -> Result<CollectionLoopRuntime<'source>, HirConstructionFailure> {
         let parent_region = self.current_region_or_error()?;
         let body_region = self.create_child_region(parent_region);
         let body = self.create_block(body_region, span_ref, "loop-collection-body");
         let step_block = self.create_block(parent_region, span_ref, "loop-collection-step");
         let exit = self.create_block(parent_region, span_ref, "loop-collection-exit");
 
-        let (iterable_type, element_type) = self.collection_iteration_types(iterable)?;
         let types = CollectionLoopTypes {
             iterable: iterable_type,
             element: element_type,
@@ -1497,9 +1546,7 @@ impl<'a> HirBuilder<'a> {
 
         let mode = match step {
             Some(step) => {
-                let step_view = expressions.view(step)?;
-                let (step_type, step_scalar) =
-                    self.resolve_collection_loop_step_types(step_view)?;
+                let (step_type, step_scalar) = self.resolve_collection_loop_step_types(step)?;
                 let last = self.allocate_temp_local(types.index, None)?;
                 let step_local = self.allocate_temp_local(step_type, None)?;
                 let next_value = self.allocate_temp_local(types.index, None)?;
@@ -1589,11 +1636,11 @@ impl<'a> HirBuilder<'a> {
     ///      loop bound.
     fn capture_collection_loop_source_and_length(
         &mut self,
-        iterable: ExpressionView<'_>,
-        runtime: CollectionLoopRuntime,
+        lowered_iterable: HirValueId,
+        runtime: CollectionLoopRuntime<'_>,
         span_ref: &Option<SourceSpan>,
+        length_span: Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
-        let lowered_iterable = self.lower_expression_value_to_current_block(iterable)?;
         self.emit_statement_kind(
             HirStatementKind::Write {
                 target: HirWriteTarget::DefineLocal(runtime.locals.iterable),
@@ -1613,13 +1660,14 @@ impl<'a> HirBuilder<'a> {
             .module
             .expressions
             .append_values(&[iterable_for_length], *span_ref)?;
-        self.emit_statement_kind(
+        self.emit_statement_kind_with_span(
             HirStatementKind::Call {
                 target: CallTarget::External(ExternalFunctionId::CollectionLength),
                 args: length_args,
                 results: vec![HirLocalDestination::Define(runtime.locals.length)],
             },
             span_ref,
+            length_span,
         )
     }
 
@@ -1886,36 +1934,43 @@ impl<'a> HirBuilder<'a> {
         )
     }
 
-    fn lower_collection_loop_body_with_emitter(
+    fn emit_collection_loop_element(
+        &mut self,
+        runtime: CollectionLoopRuntime<'_>,
+        span_ref: &Option<SourceSpan>,
+    ) -> Result<HirValueId, HirConstructionFailure> {
+        let body_region = self.current_region_or_error()?;
+        let item_index = self.emit_loop_local_load(
+            runtime.locals.index,
+            runtime.types.index,
+            span_ref,
+            body_region,
+        )?;
+        let item_place = HirPlace::local(runtime.locals.iterable).with_index(
+            item_index,
+            &mut self.module.expressions,
+            *span_ref,
+        )?;
+        self.make_expression(
+            span_ref,
+            HirExpressionKind::Load(item_place),
+            runtime.types.element,
+            ValueKind::Place,
+            body_region,
+        )
+    }
+
+    fn emit_collection_loop_bindings(
         &mut self,
         bindings: &LoopBindings,
-        runtime: CollectionLoopRuntime,
+        runtime: CollectionLoopRuntime<'_>,
         span_ref: &Option<SourceSpan>,
-        emit_body: &mut impl FnMut(&mut HirBuilder<'_>) -> Result<(), HirConstructionFailure>,
-    ) -> Result<bool, HirConstructionFailure> {
-        self.set_current_block(runtime.blocks.body)?;
+    ) -> Result<Vec<(PathId, LocalId)>, HirConstructionFailure> {
         let body_region_id = self.current_region_or_error()?;
         let mut visible_bindings = Vec::new();
 
         if let Some(item_binding) = &bindings.item {
-            let item_index = self.emit_loop_local_load(
-                runtime.locals.index,
-                runtime.types.index,
-                span_ref,
-                body_region_id,
-            )?;
-            let item_place = HirPlace::local(runtime.locals.iterable).with_index(
-                item_index,
-                &mut self.module.expressions,
-                *span_ref,
-            )?;
-            let item_value = self.make_expression(
-                span_ref,
-                HirExpressionKind::Load(item_place),
-                runtime.types.element,
-                ValueKind::Place,
-                body_region_id,
-            )?;
+            let item_value = self.emit_collection_loop_element(runtime, span_ref)?;
             let binding = self.register_loop_binding_local(
                 item_binding,
                 runtime.types.element,
@@ -1944,9 +1999,22 @@ impl<'a> HirBuilder<'a> {
             visible_bindings.push(binding);
         }
 
+        Ok(visible_bindings)
+    }
+
+    fn lower_collection_loop_body_with_emitter(
+        &mut self,
+        runtime: CollectionLoopRuntime<'_>,
+        span_ref: &Option<SourceSpan>,
+        emit_body: &mut impl FnMut(
+            &mut HirBuilder<'_>,
+            CollectionLoopRuntime<'_>,
+        ) -> Result<(), HirConstructionFailure>,
+    ) -> Result<bool, HirConstructionFailure> {
+        self.set_current_block(runtime.blocks.body)?;
+
         self.push_loop_targets(runtime.blocks.exit, runtime.blocks.step);
-        let body_result =
-            self.with_temporary_local_bindings(visible_bindings, |builder| emit_body(builder));
+        let body_result = emit_body(self, runtime);
         self.pop_loop_targets();
         body_result?;
 

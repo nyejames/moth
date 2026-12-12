@@ -40,11 +40,11 @@ impl<'hir> JsEmitter<'hir> {
         self.emit_line("}");
         self.emit_line("");
 
-        // Indices are exactly I32, whose JS carrier is the exact Number carrier, so the index
-        // helper reads and writes the captured base array directly with no BigInt coercion path.
+        // Capture actual item storage (behind a wrapper for fixed collections) so rebinding
+        // the base slot cannot retarget this place. I32 indices already use JS Number.
         self.emit_line("function __moth_index(baseRef, index) {");
         self.with_indent(|emitter| {
-            emitter.emit_line("const base = __moth_read(baseRef);");
+            emitter.emit_line("const base = __moth_collection_items(__moth_read(baseRef));");
             emitter.emit_line("return {");
             emitter.with_indent(|em| {
                 em.emit_line("__moth_ref: true,");

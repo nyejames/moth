@@ -1277,6 +1277,9 @@ impl From<TemplateError> for TemplateNormalizationError {
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 TemplateNormalizationError::Diagnostic(diagnostic)
             }
+            TemplateError::InferredGenericElement { .. } => {
+                TemplateError::unconsumed_inferred_generic_element()
+            }
             TemplateError::Diagnostics(_) => {
                 TemplateError::unlowered_statement_diagnostics().into()
             }

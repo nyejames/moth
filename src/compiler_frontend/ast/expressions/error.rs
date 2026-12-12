@@ -124,6 +124,9 @@ impl From<TemplateError> for ExpressionParseError {
             | TemplateError::ReceiverlessCollection { diagnostic, .. } => {
                 Self::Diagnostic(diagnostic)
             }
+            TemplateError::InferredGenericElement { .. } => {
+                TemplateError::unconsumed_inferred_generic_element()
+            }
             TemplateError::Diagnostics(diagnostics) => Self::Diagnostics(diagnostics),
             TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::NonConstantReferenceInConstant(diagnostic)

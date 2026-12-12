@@ -35,6 +35,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::template
 use crate::compiler_frontend::compiler_messages::{
     InvalidTemplateStructureReason, OrderedConstructionRestriction, ValueReceiverContext,
 };
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -298,9 +299,24 @@ pub(super) fn push_template_head_expression(
             type_id,
             true,
             target.type_environment,
+            target.context,
             span,
         )?;
     } else if !defer_inferred_type_validation {
+        if target.construction_context.infer_generic_element && expression.error_type().is_none() {
+            let element_type =
+                expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
+            if let Some(TypeDefinition::GenericParameter(parameter)) =
+                target.type_environment.get(element_type)
+            {
+                return Err(TemplateError::InferredGenericElement {
+                    expression: expression.id(),
+                    element_type,
+                    parameter: parameter.id,
+                });
+            }
+        }
+
         match validate_template_head_value_type(expression, span, target.type_environment) {
             Err(TemplateError::Diagnostic(diagnostic))
                 if target.construction_context.receiverless_interpolation =>

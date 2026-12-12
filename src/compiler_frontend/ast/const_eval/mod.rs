@@ -286,6 +286,9 @@ impl From<TemplateError> for ConstantFoldError {
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::Diagnostic(diagnostic)
             }
+            TemplateError::InferredGenericElement { .. } => {
+                TemplateError::unconsumed_inferred_generic_element()
+            }
             TemplateError::Diagnostics(_) => {
                 Self::from(TemplateError::unlowered_statement_diagnostics())
             }

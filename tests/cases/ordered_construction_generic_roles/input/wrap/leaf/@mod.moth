@@ -1,0 +1,41 @@
+$export
+one type T {value T -> [T]:
+    output = [:[value]]
+    return output
+}
+
+$export
+Box type T = |value T|
+
+rows type T {this Box of T -> [T]:
+    return [this.value:[this.value]]
+}
+
+$export
+combine type T {value T, values [T] -> [T]:
+    return [value:[values]]
+}
+
+$export
+wrap type T {value T -> [T]:
+    return [:[:[value]]]
+}
+
+$export
+choose type T {show Bool, value T -> [T]:
+    output = [if show:[value]]
+    return output
+}
+
+$export
+choose_nested type T {show Bool, value T -> [T]:
+    output = [:[if show:[value]]]
+    return output
+}
+
+$export
+describe type T {show Bool, values [T] -> String:
+    length = values.length()
+    output String = [if show:[:count [length]]]
+    return output
+}

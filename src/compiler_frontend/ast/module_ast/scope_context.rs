@@ -36,6 +36,7 @@ use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, Declaration}
 use crate::compiler_frontend::ast::const_values::const_execution::ConstFunctionExecutable;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
+use crate::compiler_frontend::ast::generic_functions::construction_facts::GenericConstructionContext;
 use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionInstanceKey, GenericFunctionInstantiationRequest, GenericRequestRange,
     GenericRequestSlot, GenericRequestTicket,
@@ -662,6 +663,7 @@ pub struct ScopeContext {
 
     active_generic_type_context: Option<ActiveGenericTypeContext>,
     pub(crate) generic_template_validation: bool,
+    pub(crate) generic_construction: Option<GenericConstructionContext>,
     pub(crate) generic_function_instantiation_stack: Vec<GenericFunctionInstanceKey>,
 
     /// Body-owned numeric construction domain shared by this body and its child blocks.
@@ -745,6 +747,7 @@ impl Clone for ScopeContext {
             loop_blocks_value_target: self.loop_blocks_value_target,
             active_generic_type_context: self.active_generic_type_context.clone(),
             generic_template_validation: self.generic_template_validation,
+            generic_construction: self.generic_construction.clone(),
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
             // A clone is a sibling child of the same body; it shares the domain but never owns it.
             numeric_construction: Rc::clone(&self.numeric_construction),
@@ -1135,6 +1138,7 @@ impl ScopeContext {
             loop_blocks_value_target: false,
             active_generic_type_context: None,
             generic_template_validation: false,
+            generic_construction: None,
             generic_function_instantiation_stack: Vec::new(),
             // An independently constructed context begins its own inference boundary. It owns
             // the fresh domain whether or not it later parses a body.
@@ -1215,6 +1219,7 @@ impl ScopeContext {
             loop_blocks_value_target,
             active_generic_type_context: self.active_generic_type_context.clone(),
             generic_template_validation: self.generic_template_validation,
+            generic_construction: self.generic_construction.clone(),
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
             // Block scopes join the enclosing body's numeric inference boundary.
             numeric_construction: Rc::clone(&self.numeric_construction),
@@ -1253,6 +1258,7 @@ impl ScopeContext {
             loop_blocks_value_target: self.loop_blocks_value_target,
             active_generic_type_context: self.active_generic_type_context.clone(),
             generic_template_validation: self.generic_template_validation,
+            generic_construction: self.generic_construction.clone(),
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
@@ -1319,6 +1325,7 @@ impl ScopeContext {
             loop_blocks_value_target: self.loop_blocks_value_target,
             active_generic_type_context: self.active_generic_type_context.clone(),
             generic_template_validation: self.generic_template_validation,
+            generic_construction: self.generic_construction.clone(),
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
@@ -1363,6 +1370,7 @@ impl ScopeContext {
             loop_blocks_value_target: parent.loop_blocks_value_target,
             active_generic_type_context: parent.active_generic_type_context.clone(),
             generic_template_validation: parent.generic_template_validation,
+            generic_construction: parent.generic_construction.clone(),
             generic_function_instantiation_stack: parent
                 .generic_function_instantiation_stack
                 .clone(),

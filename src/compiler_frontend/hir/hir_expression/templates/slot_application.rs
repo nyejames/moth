@@ -429,6 +429,9 @@ fn owned_runtime_template_node_guarantees_output(
         OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::Conditional { .. }
         | OwnedRuntimeTemplateNode::Loop { .. }
+        | OwnedRuntimeTemplateNode::Ordered { .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { .. }
         | OwnedRuntimeTemplateNode::ConditionalWrapper { .. } => false,
 
         // A slot site answers for its resolved render root, not for the slot

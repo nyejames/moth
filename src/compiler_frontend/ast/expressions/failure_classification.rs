@@ -2651,11 +2651,14 @@ fn classify_owned_runtime_node(
     state: &mut TraversalState<'_>,
 ) -> Result<Option<EnclosingExitEffect>, InfrastructureFailure> {
     match node {
-        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } => Ok(classify_expression(
-            state.expression_builder.view(*expression)?,
-            template_ir_store,
-            state,
-        )?),
+        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => {
+            Ok(classify_expression(
+                state.expression_builder.view(*expression)?,
+                template_ir_store,
+                state,
+            )?)
+        }
         OwnedRuntimeTemplateNode::Conditional { selector, .. } => {
             classify_branch_selector(selector, template_ir_store, state)
         }
@@ -2669,6 +2672,8 @@ fn classify_owned_runtime_node(
         | OwnedRuntimeTemplateNode::Text { .. }
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::ChildTemplate { .. }
+        | OwnedRuntimeTemplateNode::Ordered { .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { .. }
         | OwnedRuntimeTemplateNode::ConditionalWrapper { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::AggregateOutput

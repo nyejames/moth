@@ -342,11 +342,17 @@ impl HirValidator<'_> {
         let presentation = self.expression_row(stage.presentation)?;
         let mismatch = || call_operand_error("stage anchor and presentation do not match its kind");
         if stage.kind == CallOperandStageKind::Whole {
+            let HirExpressionKind::Load(place) = presentation.kind else {
+                return Err(mismatch());
+            };
+            // A reservation for a generated fresh holder may have no authored place to label.
             if !matches!(statement.kind, HirStatementKind::ReserveCallOperand { key, operand }
                 if key == stage.key && operand == stage.presentation)
-                || statement.span.is_none()
+                || (statement.span.is_none()
+                    && self.module.side_table.local_origin_kind(place.root)
+                        != Some(HirLocalOriginKind::CompilerFreshMutableArg))
                 || presentation.value_kind != ValueKind::Place
-                || !matches!(presentation.kind, HirExpressionKind::Load(place) if place.projections.is_empty())
+                || !place.projections.is_empty()
             {
                 return Err(mismatch());
             }

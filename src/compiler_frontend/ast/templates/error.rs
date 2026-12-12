@@ -8,12 +8,13 @@
 use crate::compiler_frontend::ast::const_eval::{ConstBudgetExhaustion, ConstantFoldError};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStoreError;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionConstructionFailure;
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 
 #[derive(Debug)]
 pub(crate) enum TemplateError {
@@ -25,11 +26,24 @@ pub(crate) enum TemplateError {
         type_id: TypeId,
         diagnostic: DiagnosticDraft,
     },
+    /// The parent owns the receiving type, but its ordinary child expression has been parsed.
+    InferredGenericElement {
+        expression: ExprId,
+        element_type: TypeId,
+        parameter: GenericParameterId,
+    },
     Budget(ConstBudgetExhaustion),
     Infrastructure(Box<InfrastructureErrors>),
 }
 
 impl TemplateError {
+    pub(crate) fn unconsumed_inferred_generic_element() -> ! {
+        crate::compiler_bug!(
+            CompilerStage::AstConstruction,
+            "Only a receiverless body may request and consume generic interpolation evidence.",
+        );
+    }
+
     /// Folding and storage consume prepared template IR, never statement parsing results.
     /// A raw source-statement diagnostic batch crossing that boundary is a broken handoff.
     pub(crate) fn unlowered_statement_diagnostics() -> InfrastructureFailure {
@@ -58,6 +72,7 @@ impl TemplateError {
                 type_id,
                 diagnostic: map(diagnostic),
             },
+            signal @ Self::InferredGenericElement { .. } => signal,
             Self::Budget(exhaustion) => Self::Budget(exhaustion),
             Self::Infrastructure(error) => Self::Infrastructure(error),
         }

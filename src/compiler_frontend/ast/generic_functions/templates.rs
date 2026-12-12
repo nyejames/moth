@@ -5,6 +5,7 @@
 //! keeping the original source locations for diagnostics.
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::generic_functions::construction_facts::GenericConstructionFacts;
 use crate::compiler_frontend::ast::module_ast::scope_context::Stage0ResolutionFacts;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::canonical_type_identity::GenericDeclarationOrigin;
@@ -22,7 +23,7 @@ use crate::compiler_frontend::tokenizer::tokens::TokenRange;
 use crate::compiler_frontend::tokenizer::tokens::TokenSequenceId;
 use crate::compiler_frontend::tokenizer::tokens::TokenSequenceView;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// One generic function body backed by one canonical source owner.
 ///
@@ -39,6 +40,8 @@ pub(crate) enum GenericFunctionBody {
         token_range: TokenRange,
         token_sequence: Option<TokenSequenceId>,
         declaration_path: PathId,
+        // Declaring-body validation publishes once for all clones and later donor freezing.
+        construction_facts: Arc<OnceLock<Arc<GenericConstructionFacts>>>,
     },
     /// Materialised bodies share the donor's canonical owner plus its issuing identity tables.
     ///
@@ -55,6 +58,7 @@ pub(crate) enum GenericFunctionBody {
         frozen_identity_handle: FrozenIdentityHandle,
         source_path_table: Option<Arc<PathTable>>,
         source_string_table: Option<Arc<FrozenStringTable>>,
+        construction_facts: Option<Arc<GenericConstructionFacts>>,
     },
 }
 
@@ -67,6 +71,7 @@ pub(crate) struct MaterialisedDonorContext {
     pub(crate) frozen_identity_handle: FrozenIdentityHandle,
     pub(crate) source_path_table: Option<Arc<PathTable>>,
     pub(crate) source_string_table: Option<Arc<FrozenStringTable>>,
+    pub(crate) construction_facts: Option<Arc<GenericConstructionFacts>>,
 }
 
 impl MaterialisedDonorContext {
@@ -140,6 +145,7 @@ impl GenericFunctionBody {
             token_range,
             token_sequence,
             declaration_path,
+            construction_facts: Arc::new(OnceLock::new()),
         })
     }
 
@@ -166,6 +172,7 @@ impl GenericFunctionBody {
             frozen_identity_handle: donor_context.frozen_identity_handle,
             source_path_table: donor_context.source_path_table,
             source_string_table: donor_context.source_string_table,
+            construction_facts: donor_context.construction_facts,
         })
     }
 
@@ -244,6 +251,34 @@ impl GenericFunctionBody {
             | Self::Materialised {
                 declaration_path, ..
             } => *declaration_path,
+        }
+    }
+
+    pub(crate) fn record_construction_facts(&self, facts: GenericConstructionFacts) {
+        if facts.is_empty() {
+            return;
+        }
+        if let Self::Source {
+            construction_facts, ..
+        } = self
+            && construction_facts.set(Arc::new(facts)).is_ok()
+        {
+            return;
+        }
+        crate::compiler_bug!(
+            CompilerStage::GenericMaterialisation,
+            "Only declaring-body validation can publish generic construction facts, once.",
+        );
+    }
+
+    pub(crate) fn construction_facts(&self) -> Option<&Arc<GenericConstructionFacts>> {
+        match self {
+            Self::Source {
+                construction_facts, ..
+            } => construction_facts.get(),
+            Self::Materialised {
+                construction_facts, ..
+            } => construction_facts.as_ref(),
         }
     }
 

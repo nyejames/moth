@@ -996,6 +996,7 @@ fn a_materialised_body_with_only_a_path_identity_is_rejected() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: Some(Arc::new(path_fork.snapshot_table())),
             source_string_table: None,
+            construction_facts: None,
         },
     ) {
         Ok(_) => panic!("a path identity without its string owner must be rejected"),
@@ -1045,6 +1046,7 @@ fn canonical_string_only_donors_borrow_identity_without_retaining_file_tokens() 
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(donor_string_table.freeze())),
+            construction_facts: None,
         },
     )
     .expect("canonical body should retain its donor strings");
@@ -1150,6 +1152,7 @@ fn malformed_materialised_donor_text_handle_is_infrastructure_failure() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(empty_donor_strings.freeze())),
+            construction_facts: None,
         },
     )
     .expect("malformed donor body should retain its checked owner");
@@ -1215,6 +1218,7 @@ fn donor_numeric_literal_text_renders_through_borrowed_origin() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(donor_strings.freeze())),
+            construction_facts: None,
         },
     )
     .expect("a numeric donor body should retain its donor strings");
@@ -1392,6 +1396,7 @@ fn a_segmented_donor_body_borrows_its_source_sequence() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(donor_strings.freeze())),
+            construction_facts: None,
         },
     )
     .expect("a segmented donor body should retain its donor strings");
@@ -1510,6 +1515,7 @@ fn donor_path_handles_render_through_borrowed_origin() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: Some(Arc::clone(&donor_path_table)),
             source_string_table: Some(Arc::new(donor_strings.freeze())),
+            construction_facts: None,
         },
     )
     .expect("a path-bearing donor body should retain its donor pair");
@@ -3603,6 +3609,7 @@ fn materialised_body_declaration_cursor_translates_colliding_symbol_payloads() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(donor_strings.freeze())),
+            construction_facts: None,
         },
     )
     .expect("the materialised body should retain its donor strings");

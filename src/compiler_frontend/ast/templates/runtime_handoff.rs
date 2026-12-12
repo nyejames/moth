@@ -17,6 +17,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 use crate::compiler_frontend::ast::templates::template_slots::{
     RuntimeSlotContributionSourceId, RuntimeSlotSiteId,
 };
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_value::OwnedFoldedString;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -49,6 +50,14 @@ pub struct OwnedRuntimeTemplateHandoff {
 pub(crate) enum OwnedRuntimeTemplateBody {
     Render(OwnedRuntimeTemplateNode),
     RuntimeSlotApplication(Box<OwnedRuntimeSlotApplicationHandoff>),
+}
+
+/// AST-resolved role of a contribution relative to the destination element type.
+/// Specialisation preserves the role even when a stored element becomes a collection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OrderedContributionRole {
+    StoreOne,
+    SpliceElements,
 }
 
 /// Owned runtime-template node prepared for the AST/HIR boundary.
@@ -100,6 +109,25 @@ pub(crate) enum OwnedRuntimeTemplateNode {
     ChildTemplate {
         template: Box<OwnedRuntimeTemplateHandoff>,
         #[allow(dead_code)] // Retained for deferred source-aware handoff diagnostics.
+        span: Option<SourceSpan>,
+    },
+
+    /// Root of a growable value construction, not a text render tree.
+    Ordered {
+        collection_type: TypeId,
+        element_type: TypeId,
+        body: Box<OwnedRuntimeTemplateNode>,
+    },
+
+    OrderedExpression {
+        expression: ExprId,
+        role: OrderedContributionRole,
+        span: Option<SourceSpan>,
+    },
+
+    OrderedChild {
+        child: Box<OwnedRuntimeTemplateNode>,
+        role: OrderedContributionRole,
         span: Option<SourceSpan>,
     },
 
@@ -219,7 +247,8 @@ pub(crate) fn visit_node_expression_ids(
     visitor: &mut dyn FnMut(ExprId),
 ) {
     match node {
-        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } => visitor(*expression),
+        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => visitor(*expression),
         OwnedRuntimeTemplateNode::Conditional { selector, .. } => {
             visitor(selector.condition_expression())
         }
@@ -248,7 +277,8 @@ fn visit_node_expression_ids_mut(
     visitor: &mut dyn FnMut(&mut ExprId),
 ) {
     match node {
-        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } => visitor(expression),
+        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => visitor(expression),
         OwnedRuntimeTemplateNode::Conditional { selector, .. } => match selector.as_mut() {
             TemplateBranchSelector::Bool(expression) => visitor(expression),
             TemplateBranchSelector::OptionPresentCapture { scrutinee, .. } => visitor(scrutinee),
@@ -345,7 +375,9 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
             walk_owned_runtime_template_node(wrapper, callback)?;
         }
 
-        OwnedRuntimeTemplateNode::Conditional { body, .. } => {
+        OwnedRuntimeTemplateNode::Conditional { body, .. }
+        | OwnedRuntimeTemplateNode::Ordered { body, .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
             walk_owned_runtime_template_node(body, callback)?;
         }
 
@@ -364,6 +396,7 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
         OwnedRuntimeTemplateNode::Text { .. }
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
@@ -440,7 +473,9 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
             walk_owned_runtime_template_node_mut(wrapper, callback)?;
         }
 
-        OwnedRuntimeTemplateNode::Conditional { body, .. } => {
+        OwnedRuntimeTemplateNode::Conditional { body, .. }
+        | OwnedRuntimeTemplateNode::Ordered { body, .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
             walk_owned_runtime_template_node_mut(body, callback)?;
         }
 
@@ -459,6 +494,7 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
         OwnedRuntimeTemplateNode::Text { .. }
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }

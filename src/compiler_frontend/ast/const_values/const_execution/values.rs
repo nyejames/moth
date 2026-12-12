@@ -1194,6 +1194,9 @@ pub(super) fn template_error(error: TemplateError) -> ConstantFoldError {
         | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
             ConstantFoldError::Diagnostic(diagnostic)
         }
+        TemplateError::InferredGenericElement { .. } => {
+            TemplateError::unconsumed_inferred_generic_element()
+        }
         TemplateError::Diagnostics(_) => TemplateError::unlowered_statement_diagnostics().into(),
         TemplateError::Budget(exhaustion) => ConstantFoldError::Budget(exhaustion),
         TemplateError::Infrastructure(error) => ConstantFoldError::Infrastructure(error),

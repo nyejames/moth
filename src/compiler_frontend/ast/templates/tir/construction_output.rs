@@ -4,7 +4,9 @@
 //! use the same contract. Derived templates carry that contract without rescanning.
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     choices_control_flow, types_borrows_targets,
@@ -62,6 +64,7 @@ impl ConstructionOutput {
         contributed: TypeId,
         head_item: bool,
         environment: &TypeEnvironment,
+        context: &ScopeContext,
         span: Option<SourceSpan>,
     ) -> Result<OrderedContributionRole, TemplateError> {
         let Self::Ordered {
@@ -71,30 +74,44 @@ impl ConstructionOutput {
         else {
             unreachable!("only ordered construction intake assigns contribution roles")
         };
-        let role = if contributed == element_type {
+        let construction_facts = context.generic_construction.as_ref();
+        let retained_role = construction_facts.and_then(|facts| facts.retained_role(span));
+        let can_store = contributed == element_type;
+        let can_splice = || {
+            !head_item
+                && (contributed == collection_type
+                    || environment.collection_element_type(contributed) == Some(element_type))
+        };
+        let role = if can_store && retained_role != Some(OrderedContributionRole::SpliceElements) {
             OrderedContributionRole::StoreOne
-        } else if !head_item
-            && (contributed == collection_type
-                || environment.collection_element_type(contributed) == Some(element_type))
-        {
+        } else if retained_role != Some(OrderedContributionRole::StoreOne) && can_splice() {
             OrderedContributionRole::SpliceElements
         } else {
             return Err(types_borrows_targets::type_mismatch(
-                element_type,
+                if retained_role == Some(OrderedContributionRole::SpliceElements) {
+                    collection_type
+                } else {
+                    element_type
+                },
                 contributed,
                 TypeMismatchContext::General,
                 span,
             )
             .into());
         };
-        // Check compatibility first: only a map that fits the receiver hits the const map gap.
-        if environment.is_map_type(contributed) {
+        // The const interpreter cannot fold maps; runtime values use ordinary storage.
+        if (context.kind.is_constant_context() || context.is_const_body())
+            && environment.is_map_type(contributed)
+        {
             return Err(choices_control_flow::compile_time_evaluation_error(
                 CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
                 None,
                 span,
             )
             .into());
+        }
+        if let Some(facts) = construction_facts {
+            facts.record_role(span, role);
         }
         Ok(role)
     }
@@ -192,15 +209,6 @@ fn ordered_receiver_output(
         collection_type: type_id,
         element_type: shape.element_type,
     }))
-}
-
-/// Role of one ordered contribution relative to element type `T`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OrderedContributionRole {
-    /// The value is one `T`.
-    StoreOne,
-    /// The value is `[T]`; contribute its elements in order.
-    SpliceElements,
 }
 
 /// Check the construction's own head and body for text evidence. Use retained

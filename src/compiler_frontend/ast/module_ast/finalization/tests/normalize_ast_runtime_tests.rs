@@ -272,7 +272,8 @@ fn collect_owned_node_string_slice_expressions(
     string_slices: &mut Vec<crate::compiler_frontend::symbols::string_interning::StringId>,
 ) {
     match node {
-        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } => {
+        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => {
             if let ExpressionOperationView::Constant(value) = expressions
                 .view(*expression)
                 .expect("validated handoff leaf")
@@ -298,7 +299,9 @@ fn collect_owned_node_string_slice_expressions(
                 );
             }
         }
-        OwnedRuntimeTemplateNode::Conditional { body, .. } => {
+        OwnedRuntimeTemplateNode::Conditional { body, .. }
+        | OwnedRuntimeTemplateNode::Ordered { body, .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
             collect_owned_node_string_slice_expressions(
                 expressions,
                 constants,

@@ -27,15 +27,14 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, CoercionOperation, ExprId, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::template::TemplateType;
 use crate::compiler_frontend::ast::templates::template_folding::{
     FoldedOrderedMembers, OrderedTemplateItems, TemplateEmission, TemplateFoldResult,
     TemplateOutputLimits, TemplateWorkBudget, TirFoldContext, resolve_fold_bindings_in_expression,
 };
-use crate::compiler_frontend::ast::templates::tir::construction_output::{
-    ConstructionOutput, OrderedContributionRole,
-};
+use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateWrapperSetId,
 };

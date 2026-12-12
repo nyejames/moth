@@ -1,0 +1,31 @@
+@wrap one, Box, combine, wrap, choose, choose_nested, describe
+
+value [I32] = [4, 5]
+other [I32] = [6]
+inferred = one(value)
+called = Box(value).rows()
+combined = combine(value, [other])
+first = inferred.get(0) catch then []
+from_method = called.get(0) catch then []
+from_splice = combined.get(1) catch then []
+combined_count = combined.length()
+method_count = called.length()
+inferred_length = first.length()
+method_length = from_method.length()
+last_value = from_splice.get(0) catch then 0
+wrapped = wrap(value)
+wrapped_row = wrapped.get(0) catch then []
+wrapped_count = wrapped.length()
+wrapped_first = wrapped_row.get(0) catch then 0
+wrapped_second = wrapped_row.get(1) catch then 0
+present = choose(true, value)
+absent = choose(false, value)
+present_row = present.get(0) catch then []
+present_length = present_row.length()
+absent_count = absent.length()
+nested = choose_nested(true, value)
+nested_row = nested.get(0) catch then []
+nested_length = nested_row.length()
+wrapped_text = wrap("kept")
+text = wrapped_text.get(0) catch then "missing"
+~[:inferred=[inferred_length] method=[method_length]/[method_count] combined=[combined_count] last=[last_value] wrapped=[wrapped_count]:[wrapped_first],[wrapped_second] control=[present_length]/[absent_count] nested=[nested_length] wrapped_text=[text] described=[describe(true, value)]]

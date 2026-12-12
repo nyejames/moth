@@ -456,6 +456,7 @@ impl Completion<'_, '_> {
                             found,
                             origin == TemplateSegmentOrigin::Head,
                             self.type_interner.environment(),
+                            self.context,
                             span,
                         )
                         .map_err(ExpressionParseError::from)?;

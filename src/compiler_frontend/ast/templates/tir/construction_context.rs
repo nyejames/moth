@@ -15,15 +15,14 @@ use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, DeferredNumericExpression, DeferredRangeHeader, NumericBindingId,
     NumericConstructionDomainId, StatementExpression,
 };
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, SlotPlaceholder, Style, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
 };
-use crate::compiler_frontend::ast::templates::tir::construction_output::{
-    ConstructionOutput, OrderedContributionRole,
-};
+use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrId, TemplateIrNodeId};
 use crate::compiler_frontend::ast::templates::tir::node::{
     RetainedNumericIntakeRole, TemplateBranchSelectorKind, TemplateIr, TemplateIrNode,
@@ -61,6 +60,7 @@ pub(crate) struct TemplateConstructionContext {
     /// for nested children. Only the resolved output is kept in the finished TIR.
     output: Option<ConstructionOutput>,
     pub(in crate::compiler_frontend::ast::templates) receiverless_interpolation: bool,
+    pub(in crate::compiler_frontend::ast::templates) infer_generic_element: bool,
 }
 
 /// True when this node is (or will complete into) a control-flow owner root.
@@ -88,6 +88,7 @@ impl TemplateConstructionContext {
             source_constraints: SourceConstraintSet::default(),
             output: None,
             receiverless_interpolation: false,
+            infer_generic_element: false,
         }
     }
 
@@ -110,6 +111,29 @@ impl TemplateConstructionContext {
     }
     pub(crate) fn span(&self) -> Option<SourceSpan> {
         self.span
+    }
+
+    /// V2b permits a declared generic element to establish a receiverless body before V4's
+    /// general inference. Earlier non-layout contributions deliberately keep the Text lane.
+    pub(in crate::compiler_frontend::ast::templates) fn can_infer_generic_element(&self) -> bool {
+        !self.output_is_committed() && self.head_node_count == 0 && {
+            let store = self.store.borrow();
+            self.children.iter().all(|child| {
+                matches!(
+                    store.get_node(*child).map(|node| &node.kind),
+                    Some(TemplateIrNodeKind::Text { .. })
+                )
+            })
+        }
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn infer_ordered_output(
+        &mut self,
+        output: ConstructionOutput,
+    ) {
+        // Only leading layout preceded the first declared generic element.
+        self.children.clear();
+        self.set_output(output);
     }
 
     pub(crate) fn store(&self) -> std::cell::Ref<'_, TemplateIrStore> {

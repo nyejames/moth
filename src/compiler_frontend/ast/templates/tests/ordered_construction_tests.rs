@@ -93,32 +93,7 @@ fn colon_templates_fold_to_text_with_and_without_a_string_receiver() {
 }
 
 #[test]
-fn runtime_ordered_construction_is_deferred() {
-    let failure = parse_single_file_ast_diagnostic(
-        "build { count I32 -> [I32]:\n    return [:[count][count + 1]]\n}\n",
-    );
-    assert_ast_diagnostic(
-        &failure,
-        "MOTH-DEFERRED-0001",
-        Some("deferred_feature.ordered_construction"),
-    );
-}
-
-#[test]
-fn concrete_call_and_field_receivers_reach_structural_brackets() {
-    for source in [
-        "capture {items [I32] -> I32: return items.length() }\nvalue = capture([:[1]])\n",
-        "capture {items [I32] -> I32: return items.length() }\n~[:[capture([:[1]])]]\n",
-        "capture {items [I32]? -> I32: return 0 }\nvalue = capture([:[1]])\n",
-        "Box = |\n    items [I32],\n|\nvalue = Box(items = [:[1]])\n",
-    ] {
-        let failure = parse_single_file_ast_diagnostic(source);
-        assert_ast_diagnostic(
-            &failure,
-            "MOTH-DEFERRED-0001",
-            Some("deferred_feature.ordered_construction"),
-        );
-    }
+fn const_call_receiver_reaches_structural_brackets() {
     let source = "capture #{items [I32] -> I32: return items.length() }\ncount #I32 = capture([:[1]])\nresult = count\n";
     let (ast, _, _) = parse_single_file_ast(source);
     assert_eq!(folded_result_i32(&ast), i32_value(1));
@@ -174,18 +149,6 @@ fn absent_branch_contributes_no_row() {
     let (ast, _, _) = parse_single_file_ast(source);
     let items = folded_collection(&ast, source);
     assert!(items.is_empty());
-}
-
-#[test]
-fn generic_ordered_construction_is_deferred() {
-    let failure = parse_single_file_ast_diagnostic(
-        "build type T {values [T]  -> [T]:\n    return [:[values]]\n}\n",
-    );
-    assert_ast_diagnostic(
-        &failure,
-        "MOTH-DEFERRED-0001",
-        Some("deferred_feature.ordered_construction"),
-    );
 }
 
 #[track_caller]

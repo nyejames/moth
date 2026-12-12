@@ -19,21 +19,29 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 #[test]
 fn computed_place_helpers_capture_base_storage() {
     let source = lower_minimal_module("main");
-    let field = helper_source(&source, "__moth_field");
-    let index = helper_source(&source, "__moth_index");
+    let driver = r#"
+const original = { field: 1 };
+const replacement = { field: 9 };
+const base = __moth_binding(original);
+const field = __moth_field(base, "field");
+__moth_write(base, replacement);
+const beforeField = __moth_read(field);
+__moth_write(field, 3);
+console.log(beforeField, original.field, replacement.field);
 
-    assert!(
-        field.contains("const base = __moth_read(baseRef);")
-            && field.contains("return base[field];")
-            && field.contains("base[field] = value;"),
-        "__moth_field must capture its base storage once so a rebound base slot cannot retarget it"
-    );
-    assert!(
-        index.contains("const base = __moth_read(baseRef);")
-            && index.contains("return base[index];")
-            && index.contains("base[index] = value;"),
-        "__moth_index must capture its base storage once so a rebound base slot cannot retarget it"
-    );
+for (const wrap of [items => items, items => __moth_fixed_collection(items, 3)]) {
+    const originalItems = [2];
+    const replacementItems = [8];
+    const base = __moth_binding(wrap(originalItems));
+    const index = __moth_index(base, 0);
+    __moth_write(base, wrap(replacementItems));
+    const beforeIndex = __moth_read(index);
+    __moth_write(index, 4);
+    console.log(beforeIndex, originalItems[0], replacementItems[0]);
+}
+"#;
+    let output = run_javascript(&format!("{source}\n{driver}"));
+    assert_eq!(output, "1 3 9\n2 4 8\n2 4 8\n");
 }
 
 /// Verifies that generic string conversion does not fall through to JS object formatting for maps.

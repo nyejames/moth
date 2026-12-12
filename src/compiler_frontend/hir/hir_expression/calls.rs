@@ -510,25 +510,14 @@ impl<'a> HirBuilder<'a> {
                 };
 
                 if mode == CallPassingMode::FreshMutableValue {
-                    let ty = self.module.expressions.expression(value).ty;
-                    let local =
-                        self.allocate_fresh_mutable_call_arg_local(ty, None, *span, slot)?;
-                    let (statement, presentation) = self.define_operand(
+                    value = self.stage_fresh_mutable_call_operand(
                         &mut prelude,
+                        draft,
+                        slot,
                         value,
-                        local,
-                        None,
                         source_span,
-                        ValueKind::RValue,
+                        *span,
                     )?;
-                    let key = self.begin_call_operand_stage(draft, slot)?;
-                    self.record_call_operand_stage(
-                        key,
-                        statement,
-                        CallOperandStageKind::FreshMutableValue,
-                        presentation,
-                    )?;
-                    value = presentation;
                     pending_start = values.len() + 1;
                     let _ = pending_sources.next();
                 }
@@ -545,6 +534,42 @@ impl<'a> HirBuilder<'a> {
         })();
         self.restore_call_operand_scope_depth(scope_depth);
         result
+    }
+
+    fn stage_fresh_mutable_call_operand(
+        &mut self,
+        prelude: &mut Vec<HirStatement>,
+        draft: &mut CallOperandSiteDraft,
+        slot: usize,
+        value: HirValueId,
+        source_span: Option<SourceSpan>,
+        call_span: Option<SourceSpan>,
+    ) -> Result<HirValueId, HirConstructionFailure> {
+        let data_type = self.module.expressions.expression(value).ty;
+        let local = self.allocate_fresh_mutable_call_arg_local(data_type, None, call_span, slot)?;
+        // A fresh expression can publish an existing allocation with a final-use load.
+        // Finish that read before reserving the new holder, without copying its referents.
+        let publishes_with_load = matches!(
+            self.module.expressions.expression(value).kind,
+            HirExpressionKind::Load(_)
+        );
+        let presentation_kind = if publishes_with_load {
+            ValueKind::Place
+        } else {
+            ValueKind::RValue
+        };
+        let (definition, presentation) =
+            self.define_operand(prelude, value, local, None, source_span, presentation_kind)?;
+        let key = self.begin_call_operand_stage(draft, slot)?;
+        let (statement, kind) = if publishes_with_load {
+            let reservation =
+                self.reserve_whole_call_operand(prelude, key, presentation, source_span);
+            (reservation, CallOperandStageKind::Whole)
+        } else {
+            (definition, CallOperandStageKind::FreshMutableValue)
+        };
+        self.record_call_operand_stage(key, statement, kind, presentation)?;
+        Ok(presentation)
     }
 
     fn call_operand_stage(
@@ -596,26 +621,10 @@ impl<'a> HirBuilder<'a> {
             };
             let key = self.begin_call_operand_stage(draft, slot)?;
             let (statement, presentation) = match kind {
-                Stage::Whole => {
-                    let span = self
-                        .module
-                        .expressions
-                        .expression(*operand)
-                        .span
-                        .or(source_span);
-                    let statement = HirStatement {
-                        id: self.allocate_node_id(),
-                        kind: HirStatementKind::ReserveCallOperand {
-                            key,
-                            operand: *operand,
-                        },
-                        span,
-                    };
-                    let id = statement.id;
-                    self.side_table.map_statement(span, &statement);
-                    prelude.push(statement);
-                    (id, *operand)
-                }
+                Stage::Whole => (
+                    self.reserve_whole_call_operand(prelude, key, *operand, source_span),
+                    *operand,
+                ),
                 Stage::ProjectedPin | Stage::SharedPin => {
                     let load = self.unwrap_option_some(*operand);
                     let value = self.module.expressions.expression(load);
@@ -646,6 +655,30 @@ impl<'a> HirBuilder<'a> {
             self.record_call_operand_stage(key, statement, kind, presentation)?;
         }
         Ok(())
+    }
+
+    fn reserve_whole_call_operand(
+        &mut self,
+        prelude: &mut Vec<HirStatement>,
+        key: CallOperandKey,
+        operand: HirValueId,
+        source_span: Option<SourceSpan>,
+    ) -> HirNodeId {
+        let span = self
+            .module
+            .expressions
+            .expression(operand)
+            .span
+            .or(source_span);
+        let statement = HirStatement {
+            id: self.allocate_node_id(),
+            kind: HirStatementKind::ReserveCallOperand { key, operand },
+            span,
+        };
+        let id = statement.id;
+        self.side_table.map_statement(span, &statement);
+        prelude.push(statement);
+        id
     }
 
     fn begin_call_operand_stage(

@@ -137,6 +137,9 @@ impl From<TemplateError> for ConstValueStoreError {
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::Diagnostic(diagnostic)
             }
+            TemplateError::InferredGenericElement { .. } => {
+                TemplateError::unconsumed_inferred_generic_element()
+            }
             TemplateError::Diagnostics(_) => {
                 TemplateError::unlowered_statement_diagnostics().into()
             }

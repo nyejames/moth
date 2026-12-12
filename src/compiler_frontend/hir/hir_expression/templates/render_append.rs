@@ -428,6 +428,15 @@ impl<'a> HirBuilder<'a> {
                 // routing, so the reject policy raises an internal compiler error.
                 self.append_unresolved_slot_node_to_accumulator(append_context)
             }
+
+            OwnedRuntimeTemplateNode::Ordered { .. }
+            | OwnedRuntimeTemplateNode::OrderedExpression { .. }
+            | OwnedRuntimeTemplateNode::OrderedChild { .. } => {
+                Err(InfrastructureFailure::hir_transformation(
+                    "An ordered construction reached the text-template append path.",
+                )
+                .into())
+            }
         }
     }
 
@@ -476,42 +485,15 @@ impl<'a> HirBuilder<'a> {
         aggregate_local: Option<LocalId>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
-        match selector {
-            TemplateBranchSelector::Bool(condition) => {
-                self.lower_if_with_body_emitters(
-                    append_context.anchor.bind(*condition)?,
-                    span_ref,
-                    None,
-                    |builder: &mut HirBuilder<'_>| {
-                        builder.append_owned_runtime_template_node_to_accumulator(
-                            body,
-                            append_context,
-                            aggregate_local,
-                            span_ref,
-                        )?;
-                        Ok(())
-                    },
-                    |_builder: &mut HirBuilder<'_>| Ok(()),
-                )?;
-            }
-
-            TemplateBranchSelector::OptionPresentCapture { scrutinee, pattern } => {
-                self.append_runtime_option_present_template_branch(
-                    append_context.anchor.bind(*scrutinee)?,
-                    pattern,
-                    span_ref,
-                    |builder: &mut HirBuilder<'_>| {
-                        builder.append_owned_runtime_template_node_to_accumulator(
-                            body,
-                            append_context,
-                            aggregate_local,
-                            span_ref,
-                        )?;
-                        Ok(())
-                    },
-                )?;
-            }
-        };
+        self.lower_template_conditional(selector, append_context.anchor, span_ref, |builder| {
+            builder.append_owned_runtime_template_node_to_accumulator(
+                body,
+                append_context,
+                aggregate_local,
+                span_ref,
+            )?;
+            Ok(())
+        })?;
 
         // The branch callback owns emitted-output flag updates. Selection alone says
         // nothing about whether a runtime body produced structural output.
@@ -520,6 +502,31 @@ impl<'a> HirBuilder<'a> {
         } else {
             RuntimeTemplateEmission::Output
         })
+    }
+
+    pub(super) fn lower_template_conditional(
+        &mut self,
+        selector: &TemplateBranchSelector,
+        anchor: ExpressionView<'_>,
+        span: &Option<SourceSpan>,
+        emit_body: impl FnOnce(&mut HirBuilder<'_>) -> Result<(), HirConstructionFailure>,
+    ) -> Result<(), HirConstructionFailure> {
+        match selector {
+            TemplateBranchSelector::Bool(condition) => self.lower_if_with_body_emitters(
+                anchor.bind(*condition)?,
+                span,
+                None,
+                emit_body,
+                |_| Ok(()),
+            ),
+            TemplateBranchSelector::OptionPresentCapture { scrutinee, pattern } => self
+                .append_runtime_option_present_template_branch(
+                    anchor.bind(*scrutinee)?,
+                    pattern,
+                    span,
+                    emit_body,
+                ),
+        }
     }
 
     fn append_owned_runtime_template_loop(
@@ -548,41 +555,12 @@ impl<'a> HirBuilder<'a> {
                 Ok(())
             };
 
-        match header {
-            TemplateLoopHeader::Conditional { condition } => {
-                self.lower_while_with_body_emitter(
-                    append_context.anchor.bind(*condition)?,
-                    LoopExitPolicy::Template,
-                    span_ref,
-                    None,
-                    emit_template_iteration,
-                )?;
-            }
-
-            TemplateLoopHeader::Range { bindings, range } => {
-                self.lower_range_loop_with_body_emitter(
-                    append_context.anchor,
-                    bindings,
-                    range,
-                    span_ref,
-                    emit_template_iteration,
-                )?;
-            }
-
-            TemplateLoopHeader::Collection {
-                bindings,
-                iterable,
-                step,
-            } => {
-                self.lower_collection_loop_with_body_emitter(
-                    bindings,
-                    append_context.anchor.bind(*iterable)?,
-                    *step,
-                    span_ref,
-                    emit_template_iteration,
-                )?;
-            }
-        }
+        self.lower_template_loop(
+            header,
+            append_context.anchor,
+            span_ref,
+            emit_template_iteration,
+        )?;
 
         self.append_owned_runtime_template_aggregate_wrapper_if_emitted(
             aggregate_wrapper,
@@ -600,6 +578,38 @@ impl<'a> HirBuilder<'a> {
             Ok(RuntimeTemplateEmission::NoOutput)
         } else {
             Ok(RuntimeTemplateEmission::Output)
+        }
+    }
+
+    pub(super) fn lower_template_loop(
+        &mut self,
+        header: &TemplateLoopHeader,
+        anchor: ExpressionView<'_>,
+        span: &Option<SourceSpan>,
+        emit_body: impl FnMut(&mut HirBuilder<'_>) -> Result<(), HirConstructionFailure>,
+    ) -> Result<(), HirConstructionFailure> {
+        match header {
+            TemplateLoopHeader::Conditional { condition } => self.lower_while_with_body_emitter(
+                anchor.bind(*condition)?,
+                LoopExitPolicy::Template,
+                span,
+                None,
+                emit_body,
+            ),
+            TemplateLoopHeader::Range { bindings, range } => {
+                self.lower_range_loop_with_body_emitter(anchor, bindings, range, span, emit_body)
+            }
+            TemplateLoopHeader::Collection {
+                bindings,
+                iterable,
+                step,
+            } => self.lower_collection_loop_with_body_emitter(
+                bindings,
+                anchor.bind(*iterable)?,
+                *step,
+                span,
+                emit_body,
+            ),
         }
     }
 

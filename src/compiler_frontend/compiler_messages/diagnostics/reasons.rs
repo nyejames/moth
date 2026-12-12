@@ -2142,7 +2142,6 @@ pub enum DeferredFeatureReason {
     AsyncBlock,
     RuntimeAnonymousRecord,
     CallbackSlot,
-    OrderedConstruction,
 }
 
 /// Why one HTML builder root-slot contribution cannot be interpreted.
