@@ -46,7 +46,9 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Constrained closures](./plans/constrained-closures.md) - Queued after the coordinated grammar, unified Custom Type construction/publication and pattern-place capabilities. Reuse ordinary callable bodies for contextual callbacks with complete result/error contracts, finite nested receiving signatures and ordinary input defaults. Deliver call-bounded callbacks and owner-retained handlers, including declared common/payload slots and borrowed slot captures. Exposing either form requires validated call effects, independent callable control/numeric ownership and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries. The shared grammar is already owned by the syntax cutover.
 
-- [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after the profile-independent semantic foundation gates: Add comment-only `@resources.moth` markers that expose scoped, explicitly extended file resources without a package facade, preserving source ownership and the existing resource pipeline.
+- [Compile-time file selection and generated routes](./plans/compile-time-file-selection-and-generated-routes-plan.md) - Queued after the coordinated syntax, Custom Type and const preparation work. Generalise the attached `::` path selector without changing exact package builds. Give module-owned files explicit representations and one-directory collections. Let a directory entry contribute checked static pages and files through the HTML builder.
+
+- [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after explicit file selection, direct collections and static output planning. Add scoped, comment-only `@resources.moth` markers. Share raw files through the existing selectors while protecting semantic sources and retaining one resource identity per logical asset.
 
 - [Core Math fast counterparts](./plans/core-math-fast-counterparts-plan.md) - Queued after resource-only roots: Evaluate and implement a small, benchmark-justified set of explicit `fast_*` Core Math helpers, including the distinct `fast_hypot` algorithm. Reuse trusted package contracts and existing lowering machinery without changing ordinary Math.
 
@@ -122,12 +124,29 @@ on the Never return contracts row.
 
 ## Builder slot and template constraints
 
-Runtime top-level named builder slots remain unsettled. The current contract
-routes direct const root inserts only; it does not register runtime resources.
-`$required` is a much later candidate whose value and exact behaviour need
-reconsideration; `$unique` is also deferred. Neither is accepted or implemented.
-Loop-level uniqueness is excluded, and const-function implementation is outside
-the builder slots work. A typed component tree reaches an HTML entry only through explicit rendering to `String`. A stylesheet insert still contributes one tracked CSS origin, and head deduplication compares each complete rendered contribution. Arbitrary typed builder output, multi-resource stylesheet inserts and finer head deduplication need separate design.
+Runtime top-level named builder slots remain unsettled. Direct const root inserts
+supply the builder's declared destinations. The queued HTML `routes` destination
+accepts `[Route]`. Its pages still receive explicitly rendered `String` bodies.
+Other typed destinations need separate design. A stylesheet insert contributes
+one tracked CSS origin and head deduplication compares each complete rendered
+contribution. Multiple resources per stylesheet insert and finer head
+deduplication remain open.
+
+`$required` is a later candidate whose value and exact behaviour need
+reconsideration. `$unique` is deferred. Neither is accepted or implemented.
+Loop-level uniqueness is excluded. Const-function implementation stays separate
+from builder slots.
+
+## File selection and static route follow-ups
+
+- Consider `Utf16` only when a real input needs it. Specify byte order, BOM
+  handling and malformed-input behaviour before adding another decoder.
+- Keep direct collections to a single `*.ext` component. Richer search needs a
+  readable traversal design with explicit scope and dependency tracking.
+- Treat binary generated outputs separately from reading `[Byte]` and copying
+  original assets. Decide how authors supply bytes and how builders serve them.
+- Runtime routing, server-rendered requests and client-side navigation need
+  separate builder contracts. Static outputs require no runtime router.
 
 ## Compiler data-layout follow-ups
 
