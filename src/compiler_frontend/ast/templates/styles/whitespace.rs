@@ -74,6 +74,21 @@ impl TemplateWhitespacePassProfile {
     }
 }
 
+/// Tests whether a pass's authored boundary ranges cover the entire body run.
+pub(crate) fn is_template_body_boundary_layout(
+    text: &str,
+    profile: TemplateWhitespacePassProfile,
+) -> bool {
+    let leading = if profile.trim_leading_boundary {
+        compute_leading_dedent_info(text).1
+    } else {
+        0
+    };
+    leading == text.len()
+        || profile.trim_trailing_boundary
+            && trailing_boundary_start(text).is_some_and(|end| end <= leading)
+}
+
 /// Returns the byte length of the leading run of horizontal (non-newline) whitespace.
 /// It scans by char but reports bytes, so callers can slice the same string directly.
 fn horizontal_whitespace_len(text: &str) -> usize {
@@ -328,18 +343,13 @@ fn dedent_keep_ranges(text: &str, dedent_width: usize) -> Vec<(usize, usize)> {
 
 /// Returns the ranges retained by removing a final-newline suffix that holds only whitespace.
 fn trailing_boundary_keep_ranges(text: &str) -> Vec<(usize, usize)> {
-    let Some(last_newline) = text.rfind('\n') else {
-        return vec![(0, text.len())];
-    };
+    vec![(0, trailing_boundary_start(text).unwrap_or(text.len()))]
+}
 
-    if text[last_newline + 1..]
-        .chars()
-        .all(|ch| ch.is_non_newline_whitespace())
-    {
-        vec![(0, last_newline)]
-    } else {
-        vec![(0, text.len())]
-    }
+fn trailing_boundary_start(text: &str) -> Option<usize> {
+    let last_newline = text.rfind('\n')?;
+    let tail = &text[last_newline + 1..];
+    (horizontal_whitespace_len(tail) == tail.len()).then_some(last_newline)
 }
 
 /// Resolves formatter input into whitespace pieces, optionally retaining authored provenance.

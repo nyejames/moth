@@ -428,6 +428,8 @@ fn parse_runtime_template_without_validation(
             string_table: &mut string_table,
             path_fork: &mut path_fork,
             opening_span,
+            single_expression_child: false,
+            position: TemplatePosition::Value,
         },
     )
     .expect("template head should parse");

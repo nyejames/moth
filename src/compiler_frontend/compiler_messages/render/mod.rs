@@ -527,7 +527,20 @@ pub(crate) fn invalid_template_directive_message(
             "`$supplied` does not accept a slot default. Remove the `= ...` assignment; the guard's body is selected by routed presence.".to_owned()
         }
         InvalidTemplateDirectiveReason::MissingSuppliedBody => {
-            "`$supplied` requires a `:` body. Add `: ...` after the directive.".to_owned()
+            "`$supplied` requires a `:` body. Add `:` before `]`, as in `[$supplied title:]`.".to_owned()
+        }
+        InvalidTemplateDirectiveReason::MissingDirectiveBody => match name {
+            "in" => "`$in` requires a `:` body. Add `:` before `]`, as in `[$in title:]`.".to_owned(),
+            _ => format!("`${name}` requires a `:` body. Add `:` before `]`, as in `[${name} x:]`."),
+        },
+        InvalidTemplateDirectiveReason::MissingDecoratorBodyContent => {
+            format!("`${name}` needs a `:` body. Add `:` and supply body content.")
+        }
+        InvalidTemplateDirectiveReason::MissingFormatterBody => {
+            format!("`${name}` requires a `:` body. Use `\"\"` for empty text.")
+        }
+        InvalidTemplateDirectiveReason::MissingEntryFormatterBody => {
+            format!("`${name}` requires a `:` body. Use `[:[\"\"]]` for an empty entry fragment.")
         }
         InvalidTemplateDirectiveReason::InvalidInsertTarget => {
             "`$in` requires a slot name.\n                 Use `$in title: ...`.".to_owned()
@@ -558,6 +571,9 @@ pub(crate) fn invalid_template_directive_message(
             }
             "note" => {
                 "`$note` is only allowed as a child template in a template body. Use `--` for comments in Moth code.".to_owned()
+            }
+            "in" => {
+                "Move `[$in title: ...]` into a template body that applies the receiving wrapper.".to_owned()
             }
             "supplied" => {
                 "`$supplied` is only allowed as a child template in a template body. Write `[$supplied title: ...]` inside the template body.".to_owned()

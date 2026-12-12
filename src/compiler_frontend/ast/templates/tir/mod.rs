@@ -162,6 +162,7 @@ pub(crate) use slot_layout::{
     collect_tir_slot_layout_with_context, collect_tir_slot_schema_with_context,
 };
 
+pub(super) use slot_composition::is_tir_receiver;
 pub(crate) use slot_composition::{
     TirSlotContributions, apply_slot_wrapper_sets_to_deferred_fill, attach_conditional_wrapper_set,
     compose_tir_head_chain_from_root, compose_tir_head_chain_from_template,

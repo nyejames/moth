@@ -11,7 +11,9 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
-use crate::compiler_frontend::ast::templates::create_template_node::TemplatePathTables;
+use crate::compiler_frontend::ast::templates::create_template_node::{
+    TemplatePathTables, TemplatePosition,
+};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{
     SlotPlaceholder, Style, Template, TemplateSegmentOrigin, TemplateType,
@@ -29,8 +31,9 @@ use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticToken;
+use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    templates, token_lexical,
+    templates, token_lexical, types_borrows_targets,
 };
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::keywords::token_tag_for_source_word;
@@ -38,7 +41,9 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::utilities::token_scan::TemplateBalance;
+use crate::compiler_frontend::utilities::token_scan::{
+    BodyChildViolation, TemplateBalance, classify_ast_bracket,
+};
 use moth_lexical::words::SourceWord;
 
 /// Template-body parsing owns recursive template construction, so it carries the template error
@@ -164,6 +169,8 @@ pub(crate) struct NestedTemplateParseOptions {
     /// composed view.
     pub(crate) preparation_mode: TemplatePreparationMode,
     pub(crate) default_style: Option<Style>,
+    pub(crate) single_expression_child: bool,
+    pub(crate) position: TemplatePosition,
 }
 
 impl NestedTemplateParseOptions {
@@ -172,6 +179,8 @@ impl NestedTemplateParseOptions {
             control_flow_validation: TemplateControlFlowValidationMode::RuntimeCapable,
             preparation_mode: TemplatePreparationMode::Value,
             default_style: None,
+            single_expression_child: false,
+            position: TemplatePosition::Value,
         }
     }
 
@@ -180,12 +189,9 @@ impl NestedTemplateParseOptions {
             control_flow_validation: TemplateControlFlowValidationMode::ConstRequired,
             preparation_mode: TemplatePreparationMode::ConstRequired,
             default_style: None,
+            single_expression_child: false,
+            position: TemplatePosition::Value,
         }
-    }
-
-    pub(crate) fn with_default_style(mut self, default_style: Option<Style>) -> Self {
-        self.default_style = default_style;
-        self
     }
 }
 
@@ -472,12 +478,45 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
     ) -> BodyParseResult<()> {
         add_ast_counter(AstCounter::TemplateNestedTemplateParses, 1);
 
+        let head = classify_ast_bracket(self.token_stream);
+        let single_expression_child = !head.is_structural();
+        if single_expression_child {
+            if let Some((reason, span)) = head.operator_mistake
+                && head.body_child_violation.is_none()
+            {
+                return Err(token_lexical::common_syntax_mistake(reason, Some(span)).into());
+            }
+            // An empty container is not a keyed entry or a zero-item text template.
+            // The text lane has no collection element or map-side types to supply.
+            if head.is_empty {
+                return Err(types_borrows_targets::empty_collection_type_ambiguity(Some(
+                    self.token_stream.current_span(),
+                ))
+                .into());
+            }
+            if let Some(violation) = head.body_child_violation {
+                let (reason, span) = match violation {
+                    BodyChildViolation::MapEntry(span) => (
+                        InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText,
+                        span,
+                    ),
+                    BodyChildViolation::SeparatorOrSpread(span) => (
+                        InvalidTemplateStructureReason::BodyChildMustBeExpression,
+                        span,
+                    ),
+                };
+                return Err(templates::invalid_template_structure(reason, Some(span)).into());
+            }
+        }
+
         let nested_direct_child_wrappers = input.build_state.child_wrappers.to_owned();
 
         let parse_options = NestedTemplateParseOptions {
             control_flow_validation: self.control_flow_validation,
             preparation_mode: TemplatePreparationMode::Value,
             default_style: self.default_style.clone(),
+            single_expression_child,
+            position: TemplatePosition::Value,
         };
 
         let child_construction = Template::new_nested_template(

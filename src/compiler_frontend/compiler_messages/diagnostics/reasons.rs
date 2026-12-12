@@ -918,6 +918,10 @@ pub enum InvalidTemplateDirectiveReason {
     InvalidSuppliedDefault,
     /// `$supplied` reached the head boundary without its required `:` body.
     MissingSuppliedBody,
+    MissingDirectiveBody,
+    MissingDecoratorBodyContent,
+    MissingFormatterBody,
+    MissingEntryFormatterBody,
     /// `$in` received an invalid slot name declaration.
     InvalidInsertTarget,
     /// `$before` or `$after` received a value that is not a compile-time
@@ -1141,8 +1145,23 @@ pub enum InvalidTemplateStructureReason {
     /// An unresolved `$supplied` guard would cross a wrapper that only applies when its
     /// folded content emits output, so a public const-template projection cannot keep it.
     SuppliedGuardAcrossSkippedWrapper,
-    EmptyBody,
+    EmptyBody {
+        entry_fragment: bool,
+    },
+    RedundantEmptyBody {
+        repair: RedundantTemplateBodyRepair,
+    },
+    BodyChildMustBeExpression,
+    BodyChildMapMustBeOutsideText,
     OrdinaryEntryFragment,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RedundantTemplateBodyRepair {
+    InterpolateText,
+    ComposeText,
+    EntryTextBody,
+    SupplyContent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

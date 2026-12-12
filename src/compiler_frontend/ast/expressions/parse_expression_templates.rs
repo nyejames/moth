@@ -11,6 +11,7 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{TemplateConstValueKind, TemplateType};
 use crate::compiler_frontend::ast::templates::template_folding::TemplateEmission;
@@ -61,6 +62,7 @@ pub(super) fn parse_template_expression(
             expression_builder,
             const_values,
             vec![],
+            TemplatePosition::Value,
             string_table,
             path_fork,
         )
@@ -77,6 +79,7 @@ pub(super) fn parse_template_expression(
             expression_builder,
             const_values,
             vec![],
+            TemplatePosition::Value,
             string_table,
             path_fork,
         )

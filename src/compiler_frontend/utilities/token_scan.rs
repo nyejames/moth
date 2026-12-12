@@ -666,12 +666,19 @@ impl NestingDepth {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum BodyChildViolation {
+    SeparatorOrSpread(SourceSpan),
+    MapEntry(SourceSpan),
+}
+
 /// Grammar-only evidence from one authored bracket head. The lexer has already
 /// assigned body colons to their owning heads.
 #[derive(Default)]
 pub(crate) struct BracketHead {
     pub(crate) body_colon: Option<SourceSpan>,
-    pub(crate) has_direct_assignment: bool,
+    pub(crate) direct_assignment: Option<SourceSpan>,
+    pub(crate) body_child_violation: Option<BodyChildViolation>,
     pub(crate) operator_mistake: Option<(CommonSyntaxMistakeReason, SourceSpan)>,
     pub(crate) assignment_after_unkeyed: Option<SourceSpan>,
     pub(crate) closing_position: Option<usize>,
@@ -737,12 +744,20 @@ fn scan_bracket_head<'a>(
                 }
                 TokenTag::NEWLINE => continue,
                 TokenTag::COMMA => {
+                    head.body_child_violation.get_or_insert_with(|| {
+                        BodyChildViolation::SeparatorOrSpread(token.source_span())
+                    });
                     seen_unkeyed_item |= !item_start && ordinary_item && !item_has_assignment;
                     item_has_assignment = false;
                     item_start = true;
                     continue;
                 }
                 _ => {}
+            }
+            if tag == TokenTag::VARIADIC {
+                head.body_child_violation.get_or_insert_with(|| {
+                    BodyChildViolation::SeparatorOrSpread(token.source_span())
+                });
             }
             if item_start {
                 ordinary_item = !matches!(
@@ -778,7 +793,10 @@ fn scan_bracket_head<'a>(
                         .get_or_insert_with(|| token.source_span());
                 }
                 item_has_assignment = true;
-                head.has_direct_assignment = true;
+                head.direct_assignment
+                    .get_or_insert_with(|| token.source_span());
+                head.body_child_violation
+                    .get_or_insert_with(|| BodyChildViolation::MapEntry(token.source_span()));
             }
         }
         // The retained closer lets outer classifications skip child heads and bodies.

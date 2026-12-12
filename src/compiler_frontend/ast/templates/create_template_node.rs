@@ -131,6 +131,20 @@ struct NestedTemplateConstruction<'a> {
 //  Template Construction
 // -------------------------
 
+/// Placement contract for an authored outer template. Nested children use `Value`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TemplatePosition {
+    Value,
+    EntryFragment,
+    BuilderRoot,
+}
+
+impl TemplatePosition {
+    pub(super) fn is_entry(self) -> bool {
+        self != Self::Value
+    }
+}
+
 impl Template {
     /// Creates a new template node by parsing the token stream.
     ///
@@ -152,6 +166,7 @@ impl Template {
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
         direct_child_wrappers: Vec<TemplateWrapperReference>,
+        position: TemplatePosition,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
     ) -> TemplateConstructionResult {
@@ -165,7 +180,11 @@ impl Template {
             expression_builder,
             const_values,
             direct_child_wrappers,
-            NestedTemplateParseOptions::runtime_capable().with_default_style(default_style),
+            NestedTemplateParseOptions {
+                default_style,
+                position,
+                ..NestedTemplateParseOptions::runtime_capable()
+            },
             TemplatePathTables {
                 string_table,
                 path_fork,
@@ -192,6 +211,7 @@ impl Template {
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
         direct_child_wrappers: Vec<TemplateWrapperReference>,
+        position: TemplatePosition,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
     ) -> PreparedTemplateConstructionResult {
@@ -205,7 +225,11 @@ impl Template {
             expression_builder,
             const_values,
             direct_child_wrappers,
-            NestedTemplateParseOptions::const_required().with_default_style(default_style),
+            NestedTemplateParseOptions {
+                default_style,
+                position,
+                ..NestedTemplateParseOptions::const_required()
+            },
             TemplatePathTables {
                 string_table,
                 path_fork,
@@ -240,6 +264,7 @@ impl Template {
             expression_builder,
             const_values,
             templates_inherited,
+            TemplatePosition::Value,
             string_table,
             path_fork,
         )
@@ -272,6 +297,7 @@ impl Template {
             expression_builder,
             const_values,
             templates_inherited,
+            TemplatePosition::Value,
             string_table,
             path_fork,
         )
@@ -371,6 +397,8 @@ impl Template {
             control_flow_validation,
             preparation_mode,
             default_style,
+            single_expression_child,
+            position,
         } = parse_options;
         // The parser-local build state accumulates head/body metadata while
         // parsing. The durable `Template` is constructed once after
@@ -418,6 +446,8 @@ impl Template {
                     string_table,
                     path_fork,
                     opening_span,
+                    single_expression_child,
+                    position,
                 },
             )?;
             apply_default_style_if_needed(&mut build_state, &parsed_head, default_style.as_ref());

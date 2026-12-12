@@ -24,11 +24,13 @@ use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue};
 use crate::compiler_frontend::ast::const_eval::{
     ExplicitConstantPayload, explicit_constant_operand,
 };
-use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValueStore};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstValueId, ConstValuePayload, ConstValueStore,
+};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    ExprId, ExpressionOperationView, OwnedExpr,
+    ExprId, ExpressionOperationView, ExpressionView, OwnedExpr,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression::create_expression_with_trailing_newline_policy;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
@@ -41,15 +43,20 @@ use crate::compiler_frontend::ast::field_access::{
     StoredInsertUse, materialize_constant_template_expression,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
+use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::ast::templates::template::Template;
+use crate::compiler_frontend::ast::templates::styles::whitespace::{
+    TemplateWhitespacePassProfile, is_template_body_boundary_layout,
+};
+use crate::compiler_frontend::ast::templates::template::{BodyWhitespacePolicy, Style, Template};
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBodyParseMode, TemplateControlFlowValidationMode,
 };
 use crate::compiler_frontend::ast::templates::tir::public_const_rebuild::rebuild_const_template_reference;
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateConstructionContext, walk_expression_payloads_with_nested_tir_views,
+    TemplateConstructionContext, TemplateIrNodeKind, is_tir_receiver,
+    walk_expression_payloads_with_nested_tir_views,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -63,13 +70,13 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticToken, InvalidTemplateDirectiveReason, InvalidTemplateStructureReason,
-    TemplateHeadConflict, TemplateHeadConflictOwner, TemplateHeadConflictReason,
-    TemplateHeadItemName,
+    RedundantTemplateBodyRepair, TemplateHeadConflict, TemplateHeadConflictOwner,
+    TemplateHeadConflictReason, TemplateHeadItemName,
 };
+use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::{
-    SUPPLIED_DIRECTIVE_NAME, StyleDirectiveKind, StyleDirectiveSpec, TemplateHeadCompatibility,
-    TemplateHeadTag,
+    StyleDirectiveKind, StyleDirectiveSpec, TemplateHeadCompatibility, TemplateHeadTag,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -101,6 +108,8 @@ pub(crate) struct TemplateHeadParseRequest<'a, 'types> {
         &'a mut crate::compiler_frontend::symbols::path_interner::PathInternerFork,
     /// The opening `[` of this template, when the stream owns an authored one.
     pub(crate) opening_span: Option<SourceSpan>,
+    pub(crate) single_expression_child: bool,
+    pub(crate) position: TemplatePosition,
 }
 
 /// The first earlier item that carried one tag.
@@ -135,6 +144,9 @@ struct TemplateHeadState {
     first_blocking: [Option<FirstBlockingHeadItem>; TemplateHeadTag::SLOT_COUNT],
     seen_item_count: u32,
     has_explicit_template_directive: bool,
+    balanced_body: bool,
+    has_unproven_receiver: bool,
+    ordinary_items: u32,
 }
 
 impl Default for TemplateHeadState {
@@ -146,6 +158,9 @@ impl Default for TemplateHeadState {
             first_blocking: [None; TemplateHeadTag::SLOT_COUNT],
             seen_item_count: 0,
             has_explicit_template_directive: false,
+            balanced_body: false,
+            has_unproven_receiver: false,
+            ordinary_items: 0,
         }
     }
 }
@@ -180,7 +195,7 @@ impl TemplateHeadState {
             .min_by_key(|item| item.order)
     }
 
-    /// The earliest item that carried one tag, for diagnostics that need its authored span.
+    /// The earliest item carrying any requested tag, for diagnostics that name that item.
     fn first_present_item(&self, tag: TemplateHeadTag) -> Option<FirstPresentHeadItem> {
         tag.indices()
             .filter_map(|index| self.first_present[index])
@@ -266,6 +281,9 @@ fn apply_head_compatibility(
 ) {
     let order = state.seen_item_count;
     state.seen_item_count = order.saturating_add(1);
+    if matches!(name, TemplateHeadItemName::Expression) {
+        state.ordinary_items += 1;
+    }
 
     for index in compatibility.presence_tags.indices() {
         if state.first_present[index].is_none() {
@@ -291,27 +309,193 @@ fn apply_head_compatibility(
     state.blocked_future_tags |= compatibility.blocks_future_tags;
 }
 
-/// Finishes a head closed by `]` without a body.
-///
-/// A bodyless template is valid except for a `$supplied` guard, whose single body is part
-/// of the directive. Both head-close points (before an item and after one) share this check.
 fn close_bodyless_template_head(
     head_state: &TemplateHeadState,
-    string_table: &mut StringTable,
+    closing_span: SourceSpan,
+    position: TemplatePosition,
 ) -> TemplateHeadResult<ParsedTemplateHead> {
-    if let Some(supplied) = head_state.first_present_item(TemplateHeadTag::SUPPLIED_DIRECTIVE) {
-        return Err(templates::invalid_template_directive(
-            Some(string_table.intern(SUPPLIED_DIRECTIVE_NAME)),
-            InvalidTemplateDirectiveReason::MissingSuppliedBody,
-            Some(supplied.location),
-        )
-        .into());
+    use InvalidTemplateDirectiveReason as Reason;
+
+    if position.is_entry() {
+        let body_only = if position == TemplatePosition::BuilderRoot {
+            TemplateHeadTag::SUPPLIED_DIRECTIVE
+        } else {
+            TemplateHeadTag::SUPPLIED_DIRECTIVE | TemplateHeadTag::IN_DIRECTIVE
+        };
+        if let Some(item) = head_state.first_present_item(body_only)
+            && let TemplateHeadItemName::Directive(name) = item.name
+        {
+            return Err(templates::invalid_template_directive(
+                Some(name),
+                Reason::WrongContext,
+                Some(item.location),
+            )
+            .into());
+        }
+    }
+
+    let decorator_reason = if head_state
+        .seen_tags
+        .intersects(TemplateHeadTag::EXPRESSION | TemplateHeadTag::FORMATTER_DIRECTIVE)
+    {
+        Reason::MissingDecoratorBodyContent
+    } else {
+        Reason::MissingDirectiveBody
+    };
+    let formatter_reason = if position.is_entry() {
+        Reason::MissingEntryFormatterBody
+    } else {
+        Reason::MissingFormatterBody
+    };
+    // Check the directives that use `:` structurally before the formatter that styles its body.
+    let required_body = [
+        (
+            TemplateHeadTag::SUPPLIED_DIRECTIVE,
+            Reason::MissingSuppliedBody,
+        ),
+        (TemplateHeadTag::IN_DIRECTIVE, Reason::MissingDirectiveBody),
+        (
+            TemplateHeadTag::BEFORE_DIRECTIVE | TemplateHeadTag::AFTER_DIRECTIVE,
+            decorator_reason,
+        ),
+        (TemplateHeadTag::FORMATTER_DIRECTIVE, formatter_reason),
+    ];
+    for (tags, reason) in required_body {
+        if head_state.seen_tags.intersects(tags)
+            && let Some(item) = head_state.first_present_item(tags)
+            && let TemplateHeadItemName::Directive(name) = item.name
+        {
+            return Err(templates::invalid_template_directive(
+                Some(name),
+                reason,
+                Some(closing_span),
+            )
+            .into());
+        }
     }
 
     Ok(parsed_template_head(
         TemplateBodyParseMode::Normal,
         head_state,
     ))
+}
+
+/// Use the whitespace owner's boundary rules so authored whitespace that would render
+/// is never mistaken for a missing body. Balanced bodies own their own text.
+fn body_is_empty_after_layout(
+    token_stream: &AstCursor<'_>,
+    style: &Style,
+    balanced_body: bool,
+    string_table: &mut StringTable,
+) -> TemplateHeadResult<bool> {
+    if token_stream.current_tag() == TokenTag::TEMPLATE_CLOSE {
+        return Ok(true);
+    }
+    if balanced_body
+        || token_stream.current_tag() != TokenTag::STRING_SLICE_LITERAL
+        || token_stream.peek_next_tag() != Some(TokenTag::TEMPLATE_CLOSE)
+    {
+        return Ok(false);
+    }
+    let Some(id) = token_stream.current_string_id_in(string_table)? else {
+        return Ok(false);
+    };
+    let text = string_table.resolve(id);
+    if matches!(
+        style.body_whitespace_policy,
+        BodyWhitespacePolicy::DefaultTemplateBehavior
+    ) {
+        return Ok(is_template_body_boundary_layout(
+            text,
+            TemplateWhitespacePassProfile::default_template_body(),
+        ));
+    }
+    Ok(style.formatter.as_ref().is_some_and(|formatter| {
+        formatter
+            .pre_format_whitespace_passes
+            .iter()
+            .chain(&formatter.post_format_whitespace_passes)
+            .any(|&profile| is_template_body_boundary_layout(text, profile))
+    }))
+}
+
+/// Only head roles that use the colon structurally can omit body content.
+fn validate_empty_template_body(
+    token_stream: &AstCursor<'_>,
+    head_state: &TemplateHeadState,
+    build_state: &TemplateBuildState,
+    construction_context: &TemplateConstructionContext,
+    colon: SourceSpan,
+    string_table: &mut StringTable,
+    is_entry_fragment: bool,
+) -> TemplateHeadResult<()> {
+    let has_ordinary_head = head_state.seen_tags.intersects(TemplateHeadTag::EXPRESSION);
+    if head_state.seen_tags.intersects(
+        TemplateHeadTag::IN_DIRECTIVE
+            | TemplateHeadTag::SUPPLIED_DIRECTIVE
+            | TemplateHeadTag::COMMENT_DIRECTIVE,
+    ) {
+        return Ok(());
+    }
+    // A standalone decorator may have an explicit empty body. With ordinary
+    // items in the head the decorator does not turn them into a receiver.
+    if !has_ordinary_head
+        && head_state
+            .seen_tags
+            .intersects(TemplateHeadTag::BEFORE_DIRECTIVE | TemplateHeadTag::AFTER_DIRECTIVE)
+        && !head_state
+            .seen_tags
+            .intersects(TemplateHeadTag::FORMATTER_DIRECTIVE)
+    {
+        return Ok(());
+    }
+
+    if !body_is_empty_after_layout(
+        token_stream,
+        &build_state.style,
+        head_state.balanced_body,
+        string_table,
+    )? {
+        return Ok(());
+    }
+
+    if head_state.has_unproven_receiver {
+        return Ok(());
+    }
+    if has_ordinary_head {
+        let store = construction_context.store();
+        for &node in construction_context.root_children() {
+            if store.get_node(node).is_some_and(|node| {
+                matches!(node.kind, TemplateIrNodeKind::InsertContribution { .. })
+            }) || is_tir_receiver(&store, node)?.is_some()
+            {
+                return Ok(());
+            }
+        }
+    }
+
+    let reason = if has_ordinary_head {
+        InvalidTemplateStructureReason::RedundantEmptyBody {
+            repair: if head_state.seen_tags.intersects(
+                TemplateHeadTag::FORMATTER_DIRECTIVE
+                    | TemplateHeadTag::BEFORE_DIRECTIVE
+                    | TemplateHeadTag::AFTER_DIRECTIVE,
+            ) {
+                RedundantTemplateBodyRepair::SupplyContent
+            } else if is_entry_fragment {
+                RedundantTemplateBodyRepair::EntryTextBody
+            } else if head_state.ordinary_items > 1 {
+                RedundantTemplateBodyRepair::ComposeText
+            } else {
+                RedundantTemplateBodyRepair::InterpolateText
+            },
+        }
+    } else {
+        InvalidTemplateStructureReason::EmptyBody {
+            entry_fragment: is_entry_fragment,
+        }
+    };
+    Err(templates::invalid_template_structure(reason, Some(colon)).into())
 }
 
 fn parsed_template_head(
@@ -392,6 +576,69 @@ enum TemplateHeadSeparatorState {
     ExpectSeparatorOrBody,
 }
 
+/// Completed scalar expressions cannot carry receivers, whatever token starts them.
+/// Keep the conservative exemption for text projections and unresolved references.
+fn parsed_head_value_may_receive(
+    expression: &Result<OwnedExpr, ExpressionParseError>,
+    expressions: &AstExpressionBuilder,
+    const_values: &ConstValueStore,
+    direct_reference_unproven: Option<bool>,
+) -> TemplateHeadResult<bool> {
+    let Ok(expression) = expression else {
+        return Ok(false);
+    };
+    let value = expressions.view(expression.id())?;
+    if let (ExpressionOperationView::Reference(_), Some(unproven)) =
+        (value.operation(), direct_reference_unproven)
+    {
+        return Ok(unproven);
+    }
+    Ok(head_value_may_receive(value, const_values))
+}
+
+fn head_value_may_receive(value: ExpressionView<'_>, const_values: &ConstValueStore) -> bool {
+    let mut producer = value;
+    loop {
+        match producer.operation() {
+            ExpressionOperationView::Constant(id) => {
+                return matches!(
+                    const_values.payload(id),
+                    Some(ConstValuePayload::Template { .. })
+                );
+            }
+            ExpressionOperationView::Call(_)
+            | ExpressionOperationView::MethodCall { .. }
+            | ExpressionOperationView::CollectionBuiltin { .. }
+            | ExpressionOperationView::MapBuiltin { .. } => return false,
+            ExpressionOperationView::HandleFallible { value, .. }
+            | ExpressionOperationView::Coerce { value, .. }
+            | ExpressionOperationView::PropagateOption { value } => producer = value,
+            _ => return value.success_types() == [builtin_type_ids::STRING],
+        }
+    }
+}
+
+// Ordinary body children admit expression prefixes, not just the scalar and
+// grouped starts handled by the generic head arm. Paths have their own arm.
+fn is_head_expression_start(token: TokenTag, single_expression_child: bool) -> bool {
+    matches!(
+        token,
+        TokenTag::NUMERIC_LITERAL
+            | TokenTag::BOOL_LITERAL
+            | TokenTag::CHAR_LITERAL
+            | TokenTag::STRING_SLICE_LITERAL
+            | TokenTag::RAW_STRING_LITERAL
+            | TokenTag::TEMPLATE_HEAD
+            | TokenTag::OPEN_PARENTHESIS
+    ) || (single_expression_child
+        && token != TokenTag::PATH
+        && (token.is_operand_start()
+            || matches!(
+                token,
+                TokenTag::CAST | TokenTag::NEGATIVE | TokenTag::NOT | TokenTag::MUTABLE
+            )))
+}
+
 /// Parses meaningful head items until `:`, `]`, or a control-flow suffix body.
 ///
 /// The explicit early returns make token-state exits visible in this parser
@@ -411,6 +658,8 @@ pub fn parse_template_head(
         string_table,
         path_fork,
         opening_span,
+        single_expression_child,
+        position,
     } = request;
 
     // Each meaningful head item must be separated with a comma before another
@@ -421,15 +670,6 @@ pub fn parse_template_head(
     let meaningful_item_compatibility = TemplateHeadCompatibility::fully_compatible_meaningful();
     let control_flow_compatibility = TemplateHeadCompatibility::control_flow_suffix();
     token_stream.advance();
-    if token_stream.current_tag() == TokenTag::START_TEMPLATE_BODY
-        && token_stream.peek_next_tag() == Some(TokenTag::TEMPLATE_CLOSE)
-    {
-        return Err(templates::invalid_template_structure(
-            InvalidTemplateStructureReason::EmptyBody,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
 
     let mut last_known_span = Some(token_stream.current_span());
     while token_stream.position() < token_stream.length() {
@@ -454,10 +694,12 @@ pub fn parse_template_head(
             .into());
         }
 
-        // A closing ] without a body is a valid empty template, except for a
-        // `$supplied` guard, whose one body is part of the directive.
         if token == TokenTag::TEMPLATE_CLOSE {
-            return close_bodyless_template_head(&head_state, string_table);
+            return close_bodyless_template_head(
+                &head_state,
+                token_stream.current_span(),
+                position,
+            );
         }
 
         if token == TokenTag::START_TEMPLATE_BODY {
@@ -475,7 +717,17 @@ pub fn parse_template_head(
                 .into());
             }
 
+            let colon = token_stream.current_span();
             token_stream.advance();
+            validate_empty_template_body(
+                token_stream,
+                &head_state,
+                build_state,
+                construction_context,
+                colon,
+                string_table,
+                position.is_entry(),
+            )?;
             return Ok(parsed_template_head(
                 TemplateBodyParseMode::Normal,
                 &head_state,
@@ -484,6 +736,7 @@ pub fn parse_template_head(
 
         if separator_state == TemplateHeadSeparatorState::ExpectItem
             && !matches!(token, TokenTag::IF | TokenTag::LOOP)
+            && !single_expression_child
             && let Some(control_flow_span) = find_unseparated_control_flow_suffix(token_stream)
         {
             return Err(with_source_span(
@@ -632,6 +885,21 @@ pub fn parse_template_head(
                 let value_reference = context.get_reference(&name);
                 let value_span = Some(item_span);
 
+                let binding_role_is_unproven = value_reference
+                    .as_ref()
+                    .and_then(ScopeDeclarationRef::ready_declaration)
+                    .is_some_and(|declaration| match declaration.type_id {
+                        builtin_type_ids::STRING => {
+                            declaration.value_mode.is_mutable()
+                                || matches!(declaration.value, DeclarationValue::Absent)
+                                || context.is_unresolved_constant_placeholder(declaration)
+                        }
+                        builtin_type_ids::NONE => {
+                            context.is_unresolved_constant_placeholder(declaration)
+                        }
+                        _ => false,
+                    });
+
                 // Extract an inlinable template before the mutable expression parse.
                 // The borrow from get_reference is released once the template is cloned.
                 // Known template references inline their template value. An imported template
@@ -703,8 +971,8 @@ pub fn parse_template_head(
                         Some(name),
                         value_span,
                     )?;
-                    // Match ordinary expression completion, which leaves the head cursor on
-                    // the separator after consuming its trailing newlines.
+                    head_state.has_unproven_receiver |= binding_role_is_unproven;
+                    // Match the ordinary expression cursor at the next separator.
                     token_stream.advance();
                     token_stream.skip_newlines();
                     defer_comma_advance = true;
@@ -717,6 +985,21 @@ pub fn parse_template_head(
                         // structured unknown-name diagnostic for the authored token.
                         None => ValueMode::ImmutableOwned,
                     };
+                    let mut direct_reference_unproven = binding_role_is_unproven;
+                    if !direct_reference_unproven
+                        && let Some(declaration) = value_reference
+                            .as_ref()
+                            .and_then(ScopeDeclarationRef::ready_declaration)
+                        && declaration.type_id == builtin_type_ids::STRING
+                        && let Some(initializer) = declaration.value.initializer()
+                    {
+                        // An immutable binding may still hold an open wrapper. Only
+                        // reject the colon if its initializer proves a completed value.
+                        direct_reference_unproven = head_value_may_receive(
+                            expression_builder.view(initializer)?,
+                            const_values,
+                        );
+                    }
 
                     let expression = parse_head_expression(
                         token_stream,
@@ -729,6 +1012,12 @@ pub fn parse_template_head(
                         string_table,
                         path_fork,
                     );
+                    head_state.has_unproven_receiver |= parsed_head_value_may_receive(
+                        &expression,
+                        expression_builder,
+                        const_values,
+                        Some(direct_reference_unproven),
+                    )?;
 
                     push_parsed_template_head_expression(
                         expression,
@@ -793,6 +1082,12 @@ pub fn parse_template_head(
                         string_table,
                         path_fork,
                     );
+                    head_state.has_unproven_receiver |= parsed_head_value_may_receive(
+                        &expression,
+                        expression_builder,
+                        const_values,
+                        None,
+                    )?;
                     push_parsed_template_head_expression(
                         expression,
                         TemplateHeadExpressionContext {
@@ -835,12 +1130,7 @@ pub fn parse_template_head(
                 }
             }
 
-            // Constants can be inserted directly into parser TIR.
-            // Literal values
-            TokenTag::NUMERIC_LITERAL
-            | TokenTag::BOOL_LITERAL
-            | TokenTag::STRING_SLICE_LITERAL
-            | TokenTag::RAW_STRING_LITERAL => {
+            token if is_head_expression_start(token, single_expression_child) => {
                 let item_span = token_stream.current_span();
                 enforce_head_compatibility(
                     &head_state,
@@ -856,10 +1146,16 @@ pub fn parse_template_head(
                     expression_builder,
                     const_values,
                     &ValueMode::ImmutableOwned,
-                    false,
+                    token == TokenTag::OPEN_PARENTHESIS && !single_expression_child,
                     string_table,
                     path_fork,
                 );
+                head_state.has_unproven_receiver |= parsed_head_value_may_receive(
+                    &expression,
+                    expression_builder,
+                    const_values,
+                    None,
+                )?;
 
                 push_parsed_template_head_expression(
                     expression,
@@ -914,7 +1210,7 @@ pub fn parse_template_head(
                 )?;
                 match qualified_path_status(context, path_id) {
                     // Ordinary file values keep the existing Stage 0 value-position lane.
-                    QualifiedPathStatus::FileValue => {
+                    QualifiedPathStatus::FileValue if !single_expression_child => {
                         push_template_head_path_expression(
                             path_id,
                             token_stream,
@@ -930,7 +1226,7 @@ pub fn parse_template_head(
                     // A qualified primary is an ordinary expression primary. Parsing the whole
                     // head item through the shared expression lane consumes the path and selected
                     // symbol and applies the existing suffix, constant and renderability rules.
-                    QualifiedPathStatus::Resolved(_) => {
+                    _ => {
                         let value_span = Some(item_span);
                         let expression = parse_head_expression(
                             token_stream,
@@ -943,6 +1239,12 @@ pub fn parse_template_head(
                             string_table,
                             path_fork,
                         );
+                        head_state.has_unproven_receiver |= parsed_head_value_may_receive(
+                            &expression,
+                            expression_builder,
+                            const_values,
+                            None,
+                        )?;
                         push_parsed_template_head_expression(
                             expression,
                             TemplateHeadExpressionContext {
@@ -960,51 +1262,6 @@ pub fn parse_template_head(
                         defer_comma_advance = true;
                     }
                 }
-                apply_head_compatibility(
-                    &mut head_state,
-                    &meaningful_item_compatibility,
-                    TemplateHeadItemName::Expression,
-                    item_span,
-                );
-            }
-
-            // Parenthesized sub-expressions
-            TokenTag::OPEN_PARENTHESIS => {
-                let item_span = token_stream.current_span();
-                enforce_head_compatibility(
-                    &head_state,
-                    &meaningful_item_compatibility,
-                    TemplateHeadItemName::Expression,
-                    item_span,
-                )?;
-                let value_span = Some(item_span);
-                let expression = parse_head_expression(
-                    token_stream,
-                    context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    &ValueMode::ImmutableOwned,
-                    true,
-                    string_table,
-                    path_fork,
-                );
-
-                push_parsed_template_head_expression(
-                    expression,
-                    TemplateHeadExpressionContext {
-                        context,
-                        type_environment: type_interner.environment(),
-                        expression_builder,
-                        const_values,
-                        construction_context,
-                        path_fork: &*path_fork,
-                        value_mode: ValueMode::ImmutableOwned,
-                    },
-                    value_span,
-                    string_table,
-                )?;
-                defer_comma_advance = true;
                 apply_head_compatibility(
                     &mut head_state,
                     &meaningful_item_compatibility,
@@ -1040,6 +1297,8 @@ pub fn parse_template_head(
                     )
                     .into());
                 };
+                head_state.balanced_body |=
+                    spec.body_mode.is_some_and(|mode| mode.is_balanced_mode());
                 // Recognition happens by name first; only then does the directive's declared
                 // context decide whether this head may use it.
                 if matches!(spec.kind, StyleDirectiveKind::SourceModifier { .. }) {
@@ -1157,26 +1416,6 @@ pub fn parse_template_head(
         // Guard against malformed or truncated synthetic token streams.
         if token_stream.position() >= token_stream.length() {
             return Err(templates::missing_closing_bracket(last_known_span, opening_span).into());
-        }
-
-        if token_stream.current_tag() == TokenTag::START_TEMPLATE_BODY {
-            token_stream.advance();
-            return Ok(parsed_template_head(
-                TemplateBodyParseMode::Normal,
-                &head_state,
-            ));
-        }
-
-        if token_stream.current_tag() == TokenTag::EOF {
-            return Err(templates::missing_closing_bracket(
-                Some(token_stream.current_span()),
-                opening_span,
-            )
-            .into());
-        }
-
-        if token_stream.current_tag() == TokenTag::TEMPLATE_CLOSE {
-            return close_bodyless_template_head(&head_state, string_table);
         }
 
         separator_state = TemplateHeadSeparatorState::ExpectSeparatorOrBody;

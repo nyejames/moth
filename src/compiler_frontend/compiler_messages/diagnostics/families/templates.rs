@@ -25,8 +25,8 @@ use crate::compiler_frontend::compiler_messages::render::{
 use crate::compiler_frontend::compiler_messages::{
     CssTemplateWarning, DiagnosticSeverity, HtmlTemplateWarning, InvalidExportRouteReason,
     InvalidTemplateDirectiveReason, InvalidTemplateSlotReason, InvalidTemplateStructureReason,
-    MalformedTemplateReason, StoredTemplateHeadConflict, TemplateHeadConflictOwner,
-    TemplateHeadConflictReason, TemplateHeadItemKind,
+    MalformedTemplateReason, RedundantTemplateBodyRepair, StoredTemplateHeadConflict,
+    TemplateHeadConflictOwner, TemplateHeadConflictReason, TemplateHeadItemKind,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -89,6 +89,10 @@ unit_code! {
         InvalidExportRouteCurrentDirectorySegment = 22,
         InvalidExportRouteParentDirectorySegment = 23,
         InvalidExportRouteExtensionSegment = 24,
+        MissingDirectiveBody = 25,
+        MissingFormatterBody = 26,
+        MissingDecoratorBodyContent = 27,
+        MissingEntryFormatterBody = 28,
     }
 }
 
@@ -135,6 +139,18 @@ impl InvalidTemplateDirectiveCode {
             }
             InvalidTemplateDirectiveReason::MissingSuppliedBody => {
                 (Self::MissingSuppliedBody, None)
+            }
+            InvalidTemplateDirectiveReason::MissingDirectiveBody => {
+                (Self::MissingDirectiveBody, None)
+            }
+            InvalidTemplateDirectiveReason::MissingDecoratorBodyContent => {
+                (Self::MissingDecoratorBodyContent, None)
+            }
+            InvalidTemplateDirectiveReason::MissingFormatterBody => {
+                (Self::MissingFormatterBody, None)
+            }
+            InvalidTemplateDirectiveReason::MissingEntryFormatterBody => {
+                (Self::MissingEntryFormatterBody, None)
             }
             InvalidTemplateDirectiveReason::InvalidInsertTarget => {
                 (Self::InvalidInsertTarget, None)
@@ -190,6 +206,14 @@ impl InvalidTemplateDirectiveCode {
             Self::InvalidSuppliedTarget => InvalidTemplateDirectiveReason::InvalidSuppliedTarget,
             Self::InvalidSuppliedDefault => InvalidTemplateDirectiveReason::InvalidSuppliedDefault,
             Self::MissingSuppliedBody => InvalidTemplateDirectiveReason::MissingSuppliedBody,
+            Self::MissingDirectiveBody => InvalidTemplateDirectiveReason::MissingDirectiveBody,
+            Self::MissingDecoratorBodyContent => {
+                InvalidTemplateDirectiveReason::MissingDecoratorBodyContent
+            }
+            Self::MissingFormatterBody => InvalidTemplateDirectiveReason::MissingFormatterBody,
+            Self::MissingEntryFormatterBody => {
+                InvalidTemplateDirectiveReason::MissingEntryFormatterBody
+            }
             Self::InvalidInsertTarget => InvalidTemplateDirectiveReason::InvalidInsertTarget,
             Self::InvalidChildDecoratorValue => {
                 InvalidTemplateDirectiveReason::InvalidChildDecoratorValue
@@ -447,6 +471,9 @@ unit_code! {
         SuppliedGuardAcrossSkippedWrapper = 38,
         EmptyBody = 39,
         OrdinaryEntryFragment = 41,
+        RedundantEmptyBody = 42,
+        BodyChildMustBeExpression = 43,
+        BodyChildMapMustBeOutsideText = 45,
     }
 }
 
@@ -590,7 +617,24 @@ impl InvalidTemplateStructureCode {
             InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper => {
                 (Self::SuppliedGuardAcrossSkippedWrapper, None, None)
             }
-            InvalidTemplateStructureReason::EmptyBody => (Self::EmptyBody, None, None),
+            InvalidTemplateStructureReason::EmptyBody { entry_fragment } => {
+                (Self::EmptyBody, None, Some(usize::from(entry_fragment)))
+            }
+            InvalidTemplateStructureReason::RedundantEmptyBody { repair } => {
+                let repair = match repair {
+                    RedundantTemplateBodyRepair::InterpolateText => 0,
+                    RedundantTemplateBodyRepair::ComposeText => 1,
+                    RedundantTemplateBodyRepair::SupplyContent => 2,
+                    RedundantTemplateBodyRepair::EntryTextBody => 3,
+                };
+                (Self::RedundantEmptyBody, None, Some(repair))
+            }
+            InvalidTemplateStructureReason::BodyChildMustBeExpression => {
+                (Self::BodyChildMustBeExpression, None, None)
+            }
+            InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText => {
+                (Self::BodyChildMapMustBeOutsideText, None, None)
+            }
             InvalidTemplateStructureReason::OrdinaryEntryFragment => {
                 (Self::OrdinaryEntryFragment, None, None)
             }
@@ -702,7 +746,24 @@ impl InvalidTemplateStructureCode {
             Self::SuppliedGuardAcrossSkippedWrapper => {
                 InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper
             }
-            Self::EmptyBody => InvalidTemplateStructureReason::EmptyBody,
+            Self::EmptyBody => InvalidTemplateStructureReason::EmptyBody {
+                entry_fragment: limit? == 1,
+            },
+            Self::RedundantEmptyBody => InvalidTemplateStructureReason::RedundantEmptyBody {
+                repair: match limit? {
+                    0 => RedundantTemplateBodyRepair::InterpolateText,
+                    1 => RedundantTemplateBodyRepair::ComposeText,
+                    2 => RedundantTemplateBodyRepair::SupplyContent,
+                    3 => RedundantTemplateBodyRepair::EntryTextBody,
+                    _ => return None,
+                },
+            },
+            Self::BodyChildMustBeExpression => {
+                InvalidTemplateStructureReason::BodyChildMustBeExpression
+            }
+            Self::BodyChildMapMustBeOutsideText => {
+                InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText
+            }
             Self::OrdinaryEntryFragment => InvalidTemplateStructureReason::OrdinaryEntryFragment,
         })
     }

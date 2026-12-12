@@ -978,6 +978,40 @@ fn direct_root_named_insert_routes_to_registered_builder_slot() {
 }
 
 #[test]
+fn bodyless_builder_root_insert_keeps_its_colon_repair() {
+    use crate::compiler_frontend::tests::parse_support::ast_first_error_rendered_message;
+
+    let project = |source| {
+        let mut schema = BuilderRootSlotSchema::default();
+        schema.register("title");
+        FrontendProject::new(
+            &[("src/@entry.moth", source)],
+            "src/@entry.moth",
+            StyleDirectiveRegistry::built_ins(),
+        )
+        .with_builder_root_slots(schema)
+    };
+    let failure = project("[$in title]\n")
+        .ast_result()
+        .expect_ast_failure("the root insert needs a colon before it can route");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0021",
+        Some("invalid_template_directive.missing_directive_body"),
+    );
+    assert!(ast_first_error_rendered_message(&failure).contains("`[$in title:]`"));
+
+    let ast = project("[$in title:]\n").ast();
+    let [fragment] = ast.const_top_level_fragments.as_slice() else {
+        panic!("expected one repaired builder contribution");
+    };
+    assert_eq!(
+        fragment.destination,
+        ConstFragmentDestination::Named(BuilderRootSlotName::new("title"))
+    );
+}
+
+#[test]
 fn unregistered_direct_root_builder_slot_diagnoses_at_authored_site() {
     let mut schema = BuilderRootSlotSchema::default();
     schema.register("sidebar");

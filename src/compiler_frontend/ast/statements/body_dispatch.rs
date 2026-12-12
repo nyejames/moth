@@ -42,6 +42,7 @@ use crate::compiler_frontend::ast::statements::value_production::{
     ProducedValues, ThenValueContinuation, ThenValueSlot, ValueReceiverKind,
     is_missing_produced_value_boundary, parse_retained_produced_values,
 };
+use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
 use crate::compiler_frontend::ast::templates::template::{Template, TemplateType};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{AstConstraintBoundary, AstConstraintStatementSpan};
@@ -123,6 +124,14 @@ fn statement_dispatch_error(diagnostic: DiagnosticDraft) -> ExpressionParseError
     diagnostic.into()
 }
 
+struct StatementTemplateResources<'a, 'env> {
+    type_interner: &'a mut AstTypeInterner<'env>,
+    expression_builder: &'a mut AstExpressionBuilder,
+    const_values: &'a mut ConstValueStore,
+    string_table: &'a mut StringTable,
+    path_fork: &'a mut PathInternerFork,
+}
+
 /// Parses one template that statement dispatch owns and rejects a root body-only directive.
 ///
 /// WHAT: a `$note` or `$supplied` belongs inside a template body, so a root one reports its
@@ -132,12 +141,16 @@ fn statement_dispatch_error(diagnostic: DiagnosticDraft) -> ExpressionParseError
 fn parse_statement_template(
     token_stream: &mut AstCursor,
     context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
+    resources: StatementTemplateResources<'_, '_>,
+    position: TemplatePosition,
 ) -> StatementDispatchResult<Template> {
+    let StatementTemplateResources {
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    } = resources;
     let template_span = Some(token_stream.current_span());
     let template_context = context.new_template_parsing_context();
     let template = Template::new_with_type_interner(
@@ -148,6 +161,7 @@ fn parse_statement_template(
         expression_builder,
         const_values,
         vec![],
+        position,
         string_table,
         path_fork,
     )?;
@@ -547,11 +561,14 @@ pub(crate) fn parse_function_body_statements(
             let template = parse_statement_template(
                 token_stream,
                 &context,
-                type_interner,
-                expression_builder,
-                const_values,
-                string_table,
-                path_fork,
+                StatementTemplateResources {
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    path_fork,
+                },
+                TemplatePosition::EntryFragment,
             )?;
             let expression = expression_builder.template(template, ValueMode::MutableOwned)?;
 
@@ -963,11 +980,14 @@ pub(crate) fn parse_function_body_statements(
                 parse_statement_template(
                     token_stream,
                     &context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    string_table,
-                    path_fork,
+                    StatementTemplateResources {
+                        type_interner,
+                        expression_builder,
+                        const_values,
+                        string_table,
+                        path_fork,
+                    },
+                    TemplatePosition::Value,
                 )?;
                 return Err(statement_dispatch_error(
                     choices_control_flow::invalid_standalone_statement(

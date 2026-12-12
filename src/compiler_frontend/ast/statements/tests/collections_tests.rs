@@ -272,6 +272,240 @@ fn singleton_i32_and_bound_value_block_are_stored_as_items() {
 }
 
 #[test]
+fn collection_siblings_type_empty_rows_in_either_order() {
+    for (source, empty_index) in [("rows = [[], [1, 2]]\n", 0), ("rows = [[1, 2], []]\n", 1)] {
+        let (ast, _, _) = parse_single_file_ast(source);
+        let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[0].kind else {
+            panic!("expected row collection");
+        };
+        let row_type = ast
+            .type_environment
+            .collection_element_type(rows.type_id)
+            .unwrap();
+        assert_eq!(
+            ast.type_environment.collection_element_type(row_type),
+            Some(builtin_type_ids::fixed_scalar(FixedScalar::I32))
+        );
+        let items = collection_items(&ast, rows.value.initializer().unwrap());
+        assert_eq!(items.len(), 2);
+        assert!(
+            collection_items(&ast, items[empty_index]).is_empty(),
+            "{source}"
+        );
+        let filled = collection_items(&ast, items[1 - empty_index]);
+        assert_eq!(
+            filled
+                .into_iter()
+                .map(|item| fixed_scalar_constant(&ast, item))
+                .collect::<Vec<_>>(),
+            [Some(i32_value(1)), Some(i32_value(2))]
+        );
+    }
+
+    let failure = parse_single_file_ast_diagnostic("rows = [[]]\n");
+    assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+}
+
+#[test]
+fn map_value_siblings_type_empty_collections_without_reordering_entries() {
+    for (source, empty_index) in [
+        ("rows = [1 = [], 2 = [3]]\n", 0),
+        ("rows = [1 = [3], 2 = []]\n", 1),
+    ] {
+        let (ast, _, _) = parse_single_file_ast(source);
+        let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[0].kind else {
+            panic!("expected map binding");
+        };
+        let entries = map_entries(&ast, rows.value.initializer().unwrap());
+        let [(first_key, first), (second_key, second)] = entries.as_slice() else {
+            panic!("expected two map entries");
+        };
+        assert_eq!(fixed_scalar_constant(&ast, *first_key), Some(i32_value(1)));
+        assert_eq!(fixed_scalar_constant(&ast, *second_key), Some(i32_value(2)));
+        assert_eq!(
+            expression_view(&ast, *first).success_types(),
+            expression_view(&ast, *second).success_types()
+        );
+        let values = [*first, *second];
+        assert!(collection_items(&ast, values[empty_index]).is_empty());
+        let filled = collection_items(&ast, values[1 - empty_index]);
+        let [item] = filled.as_slice() else {
+            panic!("expected exactly one filled row element for {source}");
+        };
+        assert_eq!(fixed_scalar_constant(&ast, *item), Some(i32_value(3)));
+    }
+}
+
+#[test]
+fn incomplete_nested_maps_take_value_types_from_siblings_either_way() {
+    for (key_type, key, rows, empty_index) in [
+        ("String", "\"a\"", r#"[["a" = []], ready]"#, 0),
+        ("String", "\"a\"", r#"[ready, ["a" = []]]"#, 1),
+        ("I64", "1", "[[1 = []], ready]", 0),
+        ("I64", "1", "[ready, [1 = []]]", 1),
+    ] {
+        let (ast, _, _) = parse_single_file_ast(&format!(
+            "ready [{key_type} = [I32]] = [{key} = [7]]\nrows = {rows}\n"
+        ));
+        let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[1].kind else {
+            panic!("expected rows binding");
+        };
+        let maps = collection_items(&ast, rows.value.initializer().unwrap());
+        assert_eq!(
+            expression_view(&ast, maps[0]).success_types(),
+            expression_view(&ast, maps[1]).success_types(),
+        );
+        let entries = map_entries(&ast, maps[empty_index]);
+        let [(_, empty)] = entries.as_slice() else {
+            panic!("expected the authored map entry");
+        };
+        assert!(collection_items(&ast, *empty).is_empty());
+    }
+    let failure = parse_single_file_ast_diagnostic("rows = [[\"a\" = []]]\n");
+    assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+}
+
+#[test]
+fn incomplete_maps_keep_concrete_keys_when_a_numeric_sibling_types_the_value() {
+    for (rows, empty_index) in [
+        ("[[key = []], [2 = [7]]]", 0),
+        ("[[2 = [7]], [key = []]]", 1),
+    ] {
+        let (ast, _, _) = parse_single_file_ast(&format!("key I64 = 1\nrows = {rows}\n"));
+        let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[1].kind else {
+            panic!("expected rows binding");
+        };
+        let maps = collection_items(&ast, rows.value.initializer().unwrap());
+        let empty = map_entries(&ast, maps[empty_index]);
+        let filled = map_entries(&ast, maps[1 - empty_index]);
+        assert_eq!(
+            expression_view(&ast, empty[0].0).success_types(),
+            expression_view(&ast, filled[0].0).success_types(),
+        );
+        assert_eq!(
+            fixed_scalar_constant(&ast, filled[0].0),
+            Some(FixedScalarValue::signed(FixedScalar::I64, 2).expect("literal fits I64"))
+        );
+        assert!(collection_items(&ast, empty[0].1).is_empty());
+        let [item] = collection_items(&ast, filled[0].1)
+            .try_into()
+            .expect("filled row has one item");
+        assert_eq!(fixed_scalar_constant(&ast, item), Some(i32_value(7)));
+    }
+}
+
+#[test]
+fn nested_empty_rows_take_evidence_from_literal_and_typed_siblings() {
+    for (source, declaration_index, empty_index) in [
+        ("rows = [[[]], [[1]]]\n", 0, 0),
+        ("rows = [[[1]], [[]]]\n", 0, 1),
+        ("filled [[I32]] = [[1]]\nrows = [[[]], filled]\n", 1, 0),
+    ] {
+        let (ast, _, _) = parse_single_file_ast(source);
+        let NodeKind::VariableDeclaration(rows) =
+            &start_function_body(&ast)[declaration_index].kind
+        else {
+            panic!("expected rows binding");
+        };
+        let items = collection_items(&ast, rows.value.initializer().unwrap());
+        let empty_row = collection_items(&ast, items[empty_index]);
+        assert_eq!(empty_row.len(), 1);
+        let empty = expression_view(&ast, empty_row[0]);
+        assert_eq!(
+            ast.type_environment
+                .collection_element_type(empty.value_type_id().unwrap()),
+            Some(builtin_type_ids::fixed_scalar(FixedScalar::I32)),
+        );
+        assert!(collection_items(&ast, empty_row[0]).is_empty());
+    }
+}
+
+#[test]
+fn sibling_and_explicit_option_receivers_wrap_empty_collections() {
+    for (source, is_map, empty_index) in [
+        ("rows = [[], maybe]\n", false, 0),
+        ("rows = [maybe, []]\n", false, 1),
+        ("rows [[I32]?] = [[], maybe]\n", false, 0),
+        ("rows = [1 = [], 2 = maybe]\n", true, 0),
+        ("rows [I32 = [I32]?] = [1 = [], 2 = maybe]\n", true, 0),
+        ("rows = [1 = maybe, 2 = []]\n", true, 1),
+    ] {
+        let (ast, _, _) = parse_single_file_ast(&format!("maybe [I32]? = [1]\n{source}"));
+        let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[1].kind else {
+            panic!("expected rows binding");
+        };
+        let id = rows.value.initializer().unwrap();
+        let item = if is_map {
+            map_entries(&ast, id)[empty_index].1
+        } else {
+            collection_items(&ast, id)[empty_index]
+        };
+        let view = expression_view(&ast, item);
+        let option_type = view.value_type_id().unwrap();
+        let wrapped_type = ast.type_environment.option_inner_type(option_type).unwrap();
+        assert_eq!(
+            ast.type_environment.collection_element_type(wrapped_type),
+            Some(builtin_type_ids::fixed_scalar(FixedScalar::I32)),
+        );
+        let ExpressionOperationView::Coerce { value, .. } = view.operation() else {
+            panic!("expected an optional wrap for {source}");
+        };
+        assert!(collection_items(&ast, value.id()).is_empty());
+    }
+}
+
+#[test]
+fn const_collection_siblings_complete_in_their_owner() {
+    for (rows, empty_index) in [("[[], [1]]", 0), ("[[1], []]", 1)] {
+        let source = format!("rows #= {rows}\nresult = rows\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let NodeKind::VariableDeclaration(result) = &start_function_body(&ast)[0].kind else {
+            panic!("expected an observed const value");
+        };
+        let initializer = expression_view(&ast, result.value.initializer().unwrap());
+        let value = match initializer.operation() {
+            ExpressionOperationView::Reference(path) => {
+                ast.const_values.value_for_path(&path).unwrap()
+            }
+            ExpressionOperationView::Constant(value) => value,
+            _ => panic!("expected the constant binding for {source}"),
+        };
+        let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(value) else {
+            panic!("expected two folded rows for {source}");
+        };
+        assert_eq!(items.len(), 2);
+        let Some(ConstValuePayload::Collection(empty)) =
+            ast.const_values.payload(items[empty_index])
+        else {
+            panic!("expected the folded empty row");
+        };
+        let Some(ConstValuePayload::Collection(filled)) =
+            ast.const_values.payload(items[1 - empty_index])
+        else {
+            panic!("expected the folded filled row");
+        };
+        assert!(empty.is_empty());
+        let [item] = filled.as_slice() else {
+            panic!("expected exactly one folded filled row element");
+        };
+        assert!(matches!(
+            ast.const_values.payload(*item),
+            Some(ConstValuePayload::FixedScalar(value)) if *value == i32_value(1)
+        ));
+    }
+}
+
+#[test]
+fn const_maps_with_inferred_empty_values_are_not_foldable() {
+    let failure = parse_single_file_ast_diagnostic("rows #= [1 = [], 2 = [3]]\n");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.constant_initializer_not_foldable"),
+    );
+}
+
+#[test]
 fn structural_boundaries_are_not_reinterpreted_by_receivers() {
     for (source, code, reason) in [
         (

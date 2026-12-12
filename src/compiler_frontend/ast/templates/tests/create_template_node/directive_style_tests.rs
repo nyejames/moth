@@ -682,7 +682,7 @@ fn slot_declaration_folded_default_keeps_occurrence_provenance() {
     let mut expression_builder = AstExpressionBuilder::new().expect("test expression builder");
     let mut const_values = ConstValueStore::default();
     let file_tokens = directive_tokens(
-        "[$slot title = [configured_label:]]",
+        "[$slot title = [configured_label:[\"\"]]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -850,7 +850,7 @@ fn in_target_named_ok() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$in style]",
+        "[$in style:]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -875,7 +875,7 @@ fn in_target_positional_rejected() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$in 1]",
+        "[$in 1:]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,

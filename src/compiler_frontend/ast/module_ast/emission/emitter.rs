@@ -39,6 +39,7 @@ use crate::compiler_frontend::ast::statements::body_dispatch::ParsedBody;
 use crate::compiler_frontend::ast::statements::collections::check_entry_bracket;
 use crate::compiler_frontend::ast::statements::functions::{FunctionParameter, FunctionSignature};
 use crate::compiler_frontend::ast::templates::create_template_node::PreparedTemplateConstruction;
+use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Template, TemplateType};
 use crate::compiler_frontend::ast::templates::template_folding::{
@@ -1820,6 +1821,11 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut self.context.expression_builder,
             &mut self.context.const_values,
             vec![],
+            if self.context.builder_root_slots.is_some() {
+                TemplatePosition::BuilderRoot
+            } else {
+                TemplatePosition::EntryFragment
+            },
             string_table,
             &mut *self.path_fork,
         );

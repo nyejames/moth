@@ -160,6 +160,7 @@ fn const_required_template_head_folds_const_record_instance_field() {
         &mut expression_builder,
         &mut const_values,
         vec![],
+        TemplatePosition::Value,
         &mut string_table,
         &mut path_fork,
     )
@@ -1128,6 +1129,7 @@ fn const_required_template_conditional_loop_reports_runtime_condition() {
         &mut expression_builder,
         &mut const_values,
         vec![],
+        TemplatePosition::Value,
         &mut string_table,
         &mut path_fork,
     )
@@ -1197,6 +1199,7 @@ fn const_required_template_loop_reports_non_const_collection_source() {
         &mut expression_builder,
         &mut const_values,
         vec![],
+        TemplatePosition::Value,
         &mut string_table,
         &mut path_fork,
     )
@@ -1312,6 +1315,7 @@ fn const_required_template_loop_reports_non_const_body() {
         &mut expression_builder,
         &mut const_values,
         vec![],
+        TemplatePosition::Value,
         &mut string_table,
         &mut path_fork,
     )
@@ -1687,6 +1691,7 @@ fn const_required_template_option_capture_inlines_present_source_const() {
         &mut expression_builder,
         &mut const_values,
         vec![],
+        TemplatePosition::Value,
         &mut string_table,
         &mut path_fork,
     )
@@ -1754,6 +1759,7 @@ fn const_required_template_option_capture_reports_runtime_scrutinee_diagnostic()
         &mut expression_builder,
         &mut const_values,
         vec![],
+        TemplatePosition::Value,
         &mut string_table,
         &mut path_fork,
     )

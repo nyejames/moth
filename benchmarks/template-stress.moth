@@ -341,7 +341,7 @@ run_tests { :
     [level_1]
     [large_template]
     [heavy_interpolation]
-    [replay_template, replay_content]
+    [replay_template, replay_content:]
     [fresh_parent:
         [fresh_child_normal]
         [fresh_child_fresh]

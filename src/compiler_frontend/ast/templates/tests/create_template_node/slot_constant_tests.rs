@@ -411,7 +411,7 @@ fn constant_context_template_head_with_constant_references_folds_to_string_slice
         &style_directives,
     );
     let file_tokens = template_tokens_from_source(
-        "[const_before, const_after:]",
+        "[const_before, const_after:[\"\"]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -462,7 +462,7 @@ fn non_constant_context_template_head_keeps_runtime_template() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[value:]",
+        "[value:[\"\"]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,

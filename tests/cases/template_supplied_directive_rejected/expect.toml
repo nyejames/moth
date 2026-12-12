@@ -50,7 +50,7 @@ occurrence = 3
 reason = "invalid_template_directive.missing_supplied_body"
 path = "input/missing_body/@entry.moth"
 line = 2
-column = 16
+column = 31
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0021"
@@ -118,7 +118,7 @@ occurrence = 3
 reason = "invalid_template_directive.missing_supplied_body"
 path = "input/missing_body/@entry.moth"
 line = 2
-column = 16
+column = 31
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0021"

@@ -453,8 +453,28 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
     match reason {
 
         // Template delimiters, nesting and direct child structure.
-        InvalidTemplateStructureReason::EmptyBody => {
-            "A template colon must introduce content. Use `\"\"` for empty text.".to_owned()
+        InvalidTemplateStructureReason::EmptyBody { entry_fragment } => {
+            if entry_fragment {
+                "A template colon must introduce content. Replace the brackets with `[:[\"\"]]` for an empty entry fragment, keeping any `~` prefix.".to_owned()
+            } else {
+                "A template colon must introduce content. Use `\"\"` for empty text.".to_owned()
+            }
+        }
+        InvalidTemplateStructureReason::RedundantEmptyBody { repair } => {
+            use crate::compiler_frontend::compiler_messages::RedundantTemplateBodyRepair;
+            let advice = match repair {
+                RedundantTemplateBodyRepair::InterpolateText => "Remove the colon from a single text child, as in `[f()]` instead of `[f():]`. To make a text body, use `[:[1]]`.",
+                RedundantTemplateBodyRepair::ComposeText => "Compose the values as separate text children, as in `[:[1][2]]`.",
+                RedundantTemplateBodyRepair::EntryTextBody => "Use an explicit text body, as in `[:[f()]]` or `[:[a][b]]`. Keep any `~` prefix.",
+                RedundantTemplateBodyRepair::SupplyContent => "Keep the colon and supply body content.",
+            };
+            format!("This colon introduces no body content. {advice}")
+        }
+        InvalidTemplateStructureReason::BodyChildMustBeExpression => {
+            "A body child is one expression. Use `[a][b]` for two text children or `[:[a][b]]` for one composed child.".to_owned()
+        }
+        InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText => {
+            "A text body cannot render a map. Build the map outside the text body, then interpolate an individual value.".to_owned()
         }
         InvalidTemplateStructureReason::OrdinaryEntryFragment => {
             "Entry fragments require String; an ordinary bracket builds a collection or map. Use a text body such as `[:[42]]` or `[:[page]]`, or `[:[\"\"]]` for empty text.".to_owned()

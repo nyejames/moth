@@ -195,6 +195,8 @@ fn template_head_expression_preserves_infrastructure_failure() {
             string_table: &mut string_table,
             path_fork: &mut path_fork,
             opening_span,
+            single_expression_child: false,
+            position: TemplatePosition::Value,
         },
     ) {
         Err(error) => error,
@@ -284,6 +286,8 @@ fn template_head_path_lookup_preserves_infrastructure_failure() {
             string_table: &mut string_table,
             path_fork: &mut path_fork,
             opening_span,
+            single_expression_child: false,
+            position: TemplatePosition::Value,
         },
     ) {
         Err(error) => error,

@@ -989,17 +989,14 @@ fn style_before_wrapper_no_children_records_formatted_tir_phase() {
 }
 
 #[test]
-fn head_only_literal_text_records_formatted_tir_phase() {
-    // A template whose only safe content is head-origin literal text has no body
-    // for the formatter to contextually alter, so the module-local `Formatted`
-    // TIR root remains available.
+fn head_literal_text_keeps_its_prefix_before_formatted_body() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, _store) = parse_template(
-        "[\"head\", $md:]",
+        "[\"head\", $md:Body]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1011,13 +1008,48 @@ fn head_only_literal_text_records_formatted_tir_phase() {
     assert_eq!(
         reference.phase,
         TemplateTirPhase::Formatted,
-        "setup: head-only literal markdown template must have a Formatted TIR reference"
+        "setup: literal head with a markdown body must have a Formatted TIR reference"
     );
     assert_eq!(
-        folded_template_output("[\"head\", $md:]"),
-        "head",
-        "head-only literal formatted TIR root must preserve the head prefix unchanged"
+        folded_template_output("[\"head\", $md:Body]"),
+        "head<p>Body</p>",
+        "markdown formatting must preserve the head prefix unchanged"
     );
+}
+
+#[test]
+fn ordinary_children_preserve_completed_templates_and_expression_boundaries() {
+    assert_eq!(
+        folded_template_output("[:[[:nested]][(1) + 2][not false]]"),
+        "nested3true"
+    );
+    assert_eq!(folded_template_output("[:   ]"), "   ");
+    assert_eq!(folded_template_output("[:\n\n\n]"), "\n");
+    assert_eq!(folded_template_output("[$raw:\n]"), "\n");
+    for literal in ["[$md]", "[:]"] {
+        let source = format!("[$code \"text\":{literal}]");
+        assert!(folded_template_output(&source).contains(literal));
+    }
+}
+
+#[test]
+fn empty_structural_children_keep_presence_and_defaults() {
+    let wrapper = r#"[:<p>[$slot t = "default"][$supplied t:!][$supplied k:]</p>]"#;
+    assert_eq!(
+        folded_wrapper_application(wrapper, "[wrapper:[$in t:][$in k:]]"),
+        "<p>!</p>"
+    );
+    assert_eq!(
+        folded_wrapper_application(r#"[:<p>[$slot = "default"]</p>]"#, "[wrapper:]"),
+        "<p>default</p>"
+    );
+    assert_eq!(
+        folded_template_output("[:before[if false:]after]"),
+        "beforeafter"
+    );
+    assert_eq!(folded_template_output("[:[$slot][$slot name][$note:]]"), "");
+    assert_eq!(folded_template_output(r#"[$before "x":]"#), "");
+    assert_eq!(folded_template_output(r#"[$after "x":]"#), "");
 }
 
 /// Builds a `Template` handle whose TIR root is constructed directly in the
@@ -1143,7 +1175,7 @@ fn head_expression_folds_through_tir_formatter() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, _store) = parse_template(
-        "[42, $md:]",
+        "[42, $md:Body]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1158,8 +1190,8 @@ fn head_expression_folds_through_tir_formatter() {
         "setup: head-expression markdown template must have a Formatted TIR reference"
     );
     assert_eq!(
-        folded_template_output("[42, $md:]"),
-        "42",
+        folded_template_output("[42, $md:Body]"),
+        "42<p>Body</p>",
         "head-expression output must fold correctly through the TIR formatter"
     );
 }
@@ -2253,6 +2285,8 @@ fn parser_records_template_valued_head_as_structural_child_before_body_parse() {
             expression_builder: &mut expression_builder,
             const_values: &mut const_values,
             opening_span,
+            single_expression_child: false,
+            position: TemplatePosition::Value,
         },
     )
     .expect("template-valued head should parse");

@@ -1029,6 +1029,8 @@ pub(crate) enum DeferredExpression {
 pub(crate) enum DeferredLiteralValue {
     /// A completed value whose type is already fixed.
     Ready(ExprId),
+    /// A bracket literal whose empty descendants need type evidence from the enclosing side.
+    Incomplete(IncompleteBracketLiteral),
     /// A retained numeric fragment whose shape has not joined its side yet.
     Fragment(DeferredNumericExpression),
     /// A retained numeric fragment joined to its side; `shape` is the fragment's own entry shape.
@@ -1041,6 +1043,24 @@ pub(crate) enum DeferredLiteralValue {
     },
     /// A forward numeric fragment joined to its side; the forward-producer registry holds it.
     Forward(ForwardProducerId),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct IncompleteBracketLiteral {
+    pub(crate) span: SourceSpan,
+    pub(crate) missing_element_span: SourceSpan,
+    /// A populated side has retained numeric entries, possibly in a descendant.
+    pub(crate) needs_numeric_completion: bool,
+    pub(crate) entries: IncompleteBracketEntries,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum IncompleteBracketEntries {
+    Collection(Vec<DeferredLiteralValue>),
+    Map {
+        key_shape: KnownShapeId,
+        entries: Vec<DeferredMapEntry>,
+    },
 }
 
 /// A retained collection literal in source order.

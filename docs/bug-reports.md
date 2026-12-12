@@ -216,3 +216,11 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
   - `src/build_system/build.rs:1529-1551` gives `PackageAssembly` an `allow(dead_code)` reason that `src/builder/host_requirements.rs` contradicts.
   - `crates/lappet/src/runtime/resource.rs:169-174` calls a `ResourceTable::get` borrow conflict unreachable; a crate-private host function calling `get` inside `with_access` reaches it and is misreported as `NotLive` (low value).
 - Investigate: fix in a Comments task for the owning area, or in the change that next touches each file.
+
+### Raw template whitespace selects decorators only during const folding
+
+- Reproduction: define `box #= [$before "<b>", $after "</b>":[$slot]]` and `card #= [:[$supplied flag:[if true: ]][$slot]]`. Fold `[box:[card:[$in flag:]]]` as a const. Then return `[box:[card:[$in flag:][if show:extra]]]` from a runtime function with a `Bool` parameter and pass `false`.
+- Observed: const folding renders `"<b> </b>"`. Runtime rendering produces `""`. The optional `extra` text only forces the runtime path.
+- Where: the const fold in `tir/fold/reducer.rs` treats raw body whitespace as emission. The runtime handoff in `tir/handoff_materialization.rs` forwards the whitespace bytes. HIR in `hir/hir_expression/templates/render_append.rs` excludes whitespace-only text from output selection and skips the output-conditioned wrapper.
+- Nested variant: publish `nested #= [:[box:[if true: ]][$slot]]` from another module. With a runtime sibling `[if show:extra]` and `show = false`, rendering a local copy produces `""`, but rendering the import produces `"<b> </b>"`. Const publication flattens the nested decorator with its already-selected body. The nested runtime mismatch reproduces unchanged on base `d546a67e2`.
+- Next: agree on one rule for both lanes, then verify both direct and nested decorators across imports.

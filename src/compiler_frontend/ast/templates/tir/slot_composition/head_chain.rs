@@ -217,7 +217,7 @@ fn partition_tir_children_at_head_boundary(
 ///       `SlotDefinition`).
 /// WHY: only wrapper templates with unresolved slots open new receiving layers;
 ///      slot helpers and slot-less templates pass through unchanged.
-fn is_tir_receiver(
+pub(in crate::compiler_frontend::ast::templates) fn is_tir_receiver(
     store: &TemplateIrStore,
     node_id: TemplateIrNodeId,
 ) -> HeadChainResult<Option<(TemplateWrapperReference, TirSlotLayout)>> {

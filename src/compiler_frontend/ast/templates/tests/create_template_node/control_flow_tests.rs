@@ -71,6 +71,7 @@ fn template_option_capture_binding_is_scoped_to_selected_body() {
         &mut expression_builder,
         &mut const_values,
         vec![],
+        TemplatePosition::Value,
         &mut string_table,
         &mut path_fork,
     )

@@ -48,7 +48,7 @@ use crate::compiler_frontend::ast::numeric_construction::{
     DeferredExpressionSuffix, NumericBindingId, items_contain_unresolvable_numeric,
 };
 use crate::compiler_frontend::ast::statements::collections::{
-    BracketLiteral, classify_value_bracket, parse_bracket_literal,
+    BracketLiteral, classify_value_bracket, missing_literal_type_error, parse_bracket_literal,
 };
 use crate::compiler_frontend::ast::statements::fallible_handling::{
     CastCatchSite, compatible_expression_error_type, fallible_catch_allowed_in_context,
@@ -902,6 +902,9 @@ fn dispatch_non_group_expression_token(
                             expression: Box::new(expression),
                             span: opening,
                         }
+                    }
+                    BracketLiteral::Incomplete(literal) => {
+                        return Err(missing_literal_type_error(literal.missing_element_span));
                     }
                 });
                 return Ok(ExpressionTokenStep::Advance);

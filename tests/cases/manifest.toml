@@ -7932,6 +7932,13 @@ contract = "language.templates.slot_defaults_imported_wrapper"
 role = "primary"
 
 [[case]]
+id = "template_body_file_value_comparison"
+path = "template_body_file_value_comparison"
+tags = ["integration", "templates", "resources", "runtime"]
+contract = "language.templates.body_file_value_comparison"
+role = "primary"
+
+[[case]]
 id = "template_runtime_css_imported_wrapper_slot"
 path = "template_runtime_css_imported_wrapper_slot"
 tags = ["integration", "templates", "slots", "imports", "runtime"]

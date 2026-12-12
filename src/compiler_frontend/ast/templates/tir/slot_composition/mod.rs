@@ -20,6 +20,7 @@ mod head_chain;
 pub(crate) mod helpers;
 pub(crate) mod schema;
 
+pub(in crate::compiler_frontend::ast::templates) use head_chain::is_tir_receiver;
 pub(crate) use head_chain::{
     compose_tir_head_chain_from_root, compose_tir_head_chain_from_template,
 };

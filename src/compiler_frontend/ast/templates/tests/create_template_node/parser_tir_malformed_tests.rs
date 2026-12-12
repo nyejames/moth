@@ -14,6 +14,7 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
+use crate::compiler_frontend::compiler_messages::RedundantTemplateBodyRepair;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::{
     InvalidTemplateDirectiveCode, InvalidTemplateDirectiveView,
 };
@@ -24,6 +25,10 @@ use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::CompactDiagnosticBagForTest;
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tests::parse_support::{
+    assert_ast_diagnostic, ast_first_error_rendered_message, parse_single_file_ast,
+    parse_single_file_ast_diagnostic,
+};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use std::sync::Arc;
 
@@ -244,7 +249,7 @@ fn supplied_directive_rejects_a_missing_body() {
     assert_supplied_directive_diagnostic(
         "[:[$supplied title]]",
         InvalidTemplateDirectiveCode::MissingSuppliedBody,
-        "$supplied",
+        "]",
     );
 }
 
@@ -292,4 +297,350 @@ fn supplied_directive_is_rejected_in_a_child_decorator_value() {
         (12, 21),
         "child-decorator placement should point at the $supplied directive"
     );
+}
+
+#[test]
+fn ordinary_body_children_reject_top_level_separators_and_spread() {
+    for (source, operator, start) in [
+        ("[:[1, 2]]", ",", 4),
+        ("[:[\"a\" = 1]]", "=", 7),
+        ("[:[..value]]", "..", 3),
+        ("[:[1, \"k\" = 2]]", ",", 4),
+        ("[:[..x, \"k\" = 2]]", "..", 3),
+        ("[:[1 ..xs, \"k\" = 2]]", "..", 5),
+        ("[:[1 ..xs = 2]]", "..", 5),
+    ] {
+        let (diagnostic, spans) = parse_template_diagnostic(source);
+        assert_invalid_template_structure(
+            &diagnostic,
+            if operator == "=" {
+                InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText
+            } else {
+                InvalidTemplateStructureReason::BodyChildMustBeExpression
+            },
+        );
+        let SiteRef::Local(span) = diagnostic.first().unwrap().primary_site() else {
+            panic!("expected authored operator span for {source}");
+        };
+        let range = span.resolve_with(spans.resolver_for(SourceId::COMPILATION_ROOT));
+        assert_eq!(
+            (range.start(), range.end()),
+            (start, start + operator.len() as u32),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn bodyless_formatters_and_helpers_point_at_the_closing_bracket() {
+    for (source, reason) in [
+        ("[$md]", InvalidTemplateDirectiveCode::MissingFormatterBody),
+        (
+            "[$html]",
+            InvalidTemplateDirectiveCode::MissingFormatterBody,
+        ),
+        (
+            "[$code \"moth\"]",
+            InvalidTemplateDirectiveCode::MissingFormatterBody,
+        ),
+        (
+            "[$in title]",
+            InvalidTemplateDirectiveCode::MissingDirectiveBody,
+        ),
+        (
+            "[$before \"x\"]",
+            InvalidTemplateDirectiveCode::MissingDirectiveBody,
+        ),
+        (
+            "[$after \"x\"]",
+            InvalidTemplateDirectiveCode::MissingDirectiveBody,
+        ),
+    ] {
+        assert_supplied_directive_diagnostic(source, reason, "]");
+    }
+}
+
+#[test]
+fn body_children_keep_their_type_until_text_validation() {
+    let failure = parse_single_file_ast_diagnostic("text = [:[[1]]]\n");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.unsupported_type_in_template_head"),
+    );
+    for source in ["text = [:[]]\n", "text = [:[=]]\n"] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+    }
+}
+
+#[test]
+fn empty_bodies_point_at_the_colon() {
+    let empty_body = InvalidTemplateStructureReason::EmptyBody {
+        entry_fragment: false,
+    };
+    for (source, reason) in [
+        ("[:]", empty_body),
+        ("[:\n]", empty_body),
+        ("[:\n\n]", empty_body),
+        ("[$html:\n]", empty_body),
+        ("[$md:]", empty_body),
+        ("[$code \"moth\":]", empty_body),
+        ("[$css:]", empty_body),
+        ("[$md:\n]", empty_body),
+        (
+            r#"["head", $before "x":]"#,
+            InvalidTemplateStructureReason::RedundantEmptyBody {
+                repair: RedundantTemplateBodyRepair::SupplyContent,
+            },
+        ),
+        (
+            r#"["head", $md:]"#,
+            InvalidTemplateStructureReason::RedundantEmptyBody {
+                repair: RedundantTemplateBodyRepair::SupplyContent,
+            },
+        ),
+    ] {
+        let (diagnostic, spans) = parse_template_diagnostic(source);
+        assert_invalid_template_structure(&diagnostic, reason);
+        let SiteRef::Local(span) = diagnostic.first().unwrap().primary_site() else {
+            panic!("expected authored colon span for {source}");
+        };
+        let range = span.resolve_with(spans.resolver_for(SourceId::COMPILATION_ROOT));
+        let colon = source.find(':').unwrap() as u32;
+        assert_eq!((range.start(), range.end()), (colon, colon + 1), "{source}");
+    }
+
+    let failure = parse_single_file_ast_diagnostic("ref #= \"text\"\ntext = [ref:]\n");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.redundant_empty_body"),
+    );
+}
+
+#[test]
+fn bodyless_directives_offer_an_empty_value_or_explicit_colon() {
+    for (template, advice, repaired) in [
+        ("[$md]", "\"\"", "[\"\"]"),
+        ("[$html]", "\"\"", "[\"\"]"),
+        ("[$code \"moth\"]", "\"\"", "[\"\"]"),
+        ("[$css]", "\"\"", "[\"\"]"),
+        ("[$in title]", "[$in title:]", "[$in title:]"),
+        (
+            "[$supplied title]",
+            "[$supplied title:]",
+            "[$supplied title:]",
+        ),
+        ("[$before x]", "[$before x:]", "[$before x:]"),
+        ("[$after x]", "[$after x:]", "[$after x:]"),
+    ] {
+        let source = |child| {
+            if template.starts_with("[$supplied") {
+                format!("card #= [:[$slot title]{child}]\ntext = [card:[$in title:]]\n")
+            } else if template.starts_with("[$in") {
+                format!("card #= [:[$slot title]]\ntext = [card:{child}]\n")
+            } else {
+                format!("x #= \"wrapper text\"\ntext = [:{child}]\n")
+            }
+        };
+        let failure = parse_single_file_ast_diagnostic(&source(template));
+        assert!(
+            ast_first_error_rendered_message(&failure).contains(advice),
+            "{template}"
+        );
+        parse_single_file_ast(&source(repaired));
+    }
+}
+
+#[test]
+fn empty_body_repairs_render_valid_text_at_the_same_boundary() {
+    for (template, advice, repaired, output) in [
+        ("[:[1:]]", "[:[1]]", "[:[1]]", "1"),
+        ("[:[1, 2:]]", "[:[1][2]]", "[:[1][2]]", "12"),
+        (
+            r#"["head", $md:]"#,
+            "supply body content",
+            r#"["head", $md:body]"#,
+            "head<p>body</p>",
+        ),
+        (
+            r#"[$md, $before "x"]"#,
+            "supply body content",
+            r#"[$md, $before "x":body]"#,
+            "<p>body</p>",
+        ),
+        (
+            r#"["head", $before "x"]"#,
+            "supply body content",
+            r#"["head", $before "x":body]"#,
+            "headbody",
+        ),
+        (
+            r#"["head", $after "x"]"#,
+            "supply body content",
+            r#"["head", $after "x":body]"#,
+            "headbody",
+        ),
+    ] {
+        let source = format!("text = {template}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let message = ast_first_error_rendered_message(&failure);
+        assert!(message.contains(advice), "{template}: {message}");
+        assert_eq!(folded_template_output(repaired), output);
+    }
+}
+
+#[test]
+fn empty_entry_body_repair_preserves_the_fragment_receiver() {
+    for prefix in ["", "~"] {
+        let failure = parse_single_file_ast_diagnostic(&format!("{prefix}[:\n]\n"));
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.empty_body"),
+        );
+        let message = ast_first_error_rendered_message(&failure);
+        assert!(message.contains("`[:[\"\"]]`"));
+        if prefix == "~" {
+            assert!(message.contains("keeping any `~` prefix"));
+        }
+        parse_single_file_ast(&format!("{prefix}[:[\"\"]]\n"));
+    }
+}
+
+#[test]
+fn empty_body_uses_immutable_binding_initializer_evidence() {
+    let wrapper = "card #= [:<p>[$slot = \"default\"]</p>]\n";
+    parse_single_file_ast(&format!(
+        "{wrapper}show {{ -> String:\n    alias = card\n    return [alias:]\n}}\n"
+    ));
+    let failure = parse_single_file_ast_diagnostic(
+        "show { -> String:\n    alias = \"completed text\"\n    return [alias:]\n}\n",
+    );
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.redundant_empty_body"),
+    );
+}
+
+#[test]
+fn open_and_unproven_receiver_heads_keep_their_base_defaults() {
+    use crate::compiler_frontend::ast::const_values::store::ConstStringValue;
+
+    let (ast, _, strings) = parse_single_file_ast(concat!(
+        "card #= [:<p>[$slot = \"default\"]</p>]\n",
+        "pattern #= (card = card)\n",
+        "text #= [:[card]]\n",
+        "conditional #= [card, if true:]\n",
+        "[:local=[text]|conditional=[conditional]|projected=[pattern.card:]]\n",
+    ));
+    let fragment = &ast.const_top_level_fragments[0];
+    let ConstStringValue::Text(value) = fragment.value else {
+        panic!("expected plain folded text");
+    };
+    assert_eq!(
+        strings.resolve(value),
+        "local=<p>default</p>|conditional=<p>default</p>|projected=<p>default</p>"
+    );
+}
+
+#[test]
+fn known_scalar_references_do_not_make_empty_body_structural() {
+    for head in ["n + 1", "1 + n"] {
+        let source = format!("f {{n I32 -> String: return [:[{head}:]]}}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.redundant_empty_body"),
+        );
+    }
+    for source in [
+        "f {value I32 -> String: return [:[value:]]}\n",
+        "value ~I32 = 1\ntext = [:[value:]]\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.redundant_empty_body"),
+        );
+    }
+}
+
+#[test]
+fn runtime_string_call_is_not_an_empty_body_receiver() {
+    let declaration = "f { -> String: return \"x\" }\n";
+    let failure = parse_single_file_ast_diagnostic(&format!("{declaration}~[:[f():]]\n"));
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.redundant_empty_body"),
+    );
+    assert!(ast_first_error_rendered_message(&failure).contains("`[f()]`"));
+    parse_single_file_ast(&format!("{declaration}~[:[f()]]\n"));
+}
+
+#[test]
+fn redundant_entry_body_repair_keeps_the_string_fragment() {
+    for (declaration, marker) in [
+        ("f #{ -> String: return \"x\" }\n", ""),
+        ("f { -> String: return \"x\" }\n", "~"),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&format!("{declaration}{marker}[f():]\n"));
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.redundant_empty_body"),
+        );
+        let message = ast_first_error_rendered_message(&failure);
+        assert!(message.contains("`[:[f()]]`"));
+        assert!(message.contains("Keep any `~` prefix"));
+        parse_single_file_ast(&format!("{declaration}{marker}[:[f()]]\n"));
+    }
+}
+
+#[test]
+fn entry_helper_placement_precedes_bodyless_directive_repair() {
+    for (marker, head, advice) in [
+        ("", "[$supplied title]", "inside the template body"),
+        ("~", "[$supplied title]", "inside the template body"),
+        ("~", "[$in title]", "into a template body"),
+        ("", "[$in title]", "into a template body"),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&format!("{marker}{head}\n"));
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0021",
+            Some("invalid_template_directive.wrong_context"),
+        );
+        assert!(ast_first_error_rendered_message(&failure).contains(advice));
+    }
+    parse_single_file_ast(concat!(
+        "card #= [:[$supplied title:Shown][$slot title]]\n",
+        "[card:[$in title:Text]]\n",
+        "~[card:[$in title:Text]]\n",
+    ));
+}
+
+#[test]
+fn entry_formatter_and_keyed_child_repairs_compile_in_their_receivers() {
+    for (marker, repaired) in [("", "[:[\"\"]]"), ("~", "~[:[\"\"]]")] {
+        let failure = parse_single_file_ast_diagnostic(&format!("{marker}[$md]\n"));
+        assert!(ast_first_error_rendered_message(&failure).contains("`[:[\"\"]]`"));
+        parse_single_file_ast(&format!("{repaired}\n"));
+    }
+    let failure = parse_single_file_ast_diagnostic("~[:[\"a\" = 1]]\n");
+    let message = ast_first_error_rendered_message(&failure);
+    assert!(
+        message.contains("Build the map outside the text body"),
+        "{message}"
+    );
+    parse_single_file_ast(concat!(
+        "items = [\"a\" = 1]\n",
+        "item = items.get(\"a\") catch:\nthen 0\n;\n",
+        "~[:[item]]\n",
+    ));
 }

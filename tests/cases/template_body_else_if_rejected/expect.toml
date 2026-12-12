@@ -1,8 +1,10 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0022"]
+diagnostic_codes = ["MOTH-SYNTAX-0002"]
+message_contains = ['Unexpected token `else`']
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-SYNTAX-0022"
-reason = "invalid_template_structure.missing_comma_before_control_flow_suffix"
+code = "MOTH-SYNTAX-0002"
+line = 4
+column = 6
