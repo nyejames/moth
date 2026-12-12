@@ -253,11 +253,6 @@ fn parse_type_atom(
             Ok(ParsedTypeRef::BuiltinBool { span })
         }
 
-        TokenTag::DATATYPE_STRING => {
-            token_stream.advance();
-            Ok(ParsedTypeRef::BuiltinString { span })
-        }
-
         TokenTag::DATATYPE_CHAR => {
             token_stream.advance();
             Ok(ParsedTypeRef::BuiltinChar { span })

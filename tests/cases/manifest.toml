@@ -25459,3 +25459,52 @@ path = "text_collection_key_witness_call_rejected"
 tags = ["integration", "language", "borrow", "text", "diagnostics"]
 contract = "language.collections.text_map_keys_live_nested"
 role = "boundary"
+
+[[case]]
+id = "string_alias_transparency"
+path = "string_alias_transparency"
+tags = ["integration", "language", "string_alias", "generics", "imports"]
+contract = "language.aliases.predefined_text_alias"
+role = "primary"
+
+[[case]]
+id = "string_alias_declaration_shadow_rejected"
+path = "string_alias_declaration_shadow_rejected"
+tags = ["integration", "language", "string_alias", "diagnostics"]
+contract = "language.aliases.predefined_text_alias"
+role = "boundary"
+
+[[case]]
+id = "string_alias_generic_shadow_rejected"
+path = "string_alias_generic_shadow_rejected"
+tags = ["integration", "language", "string_alias", "generics", "diagnostics"]
+contract = "language.aliases.predefined_text_alias"
+role = "boundary"
+
+[[case]]
+id = "string_alias_import_shadow_rejected"
+path = "string_alias_import_shadow_rejected"
+tags = ["integration", "language", "string_alias", "imports", "diagnostics"]
+contract = "language.aliases.predefined_text_alias"
+role = "boundary"
+
+[[case]]
+id = "string_alias_constructor_rejected"
+path = "string_alias_constructor_rejected"
+tags = ["integration", "language", "string_alias", "diagnostics"]
+contract = "language.aliases.predefined_text_alias"
+role = "boundary"
+
+[[case]]
+id = "string_alias_bootstrap_config_user_alias_rejected"
+path = "string_alias_bootstrap_config_user_alias_rejected"
+tags = ["integration", "string_alias", "config", "diagnostics"]
+contract = "language.aliases.predefined_text_alias"
+role = "boundary"
+
+[[case]]
+id = "string_alias_source_config_user_alias_rejected"
+path = "string_alias_source_config_user_alias_rejected"
+tags = ["integration", "string_alias", "config", "diagnostics"]
+contract = "language.aliases.predefined_text_alias"
+role = "boundary"

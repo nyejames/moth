@@ -36,8 +36,8 @@ use crate::compiler_frontend::headers::binding_environment::{
     ExternalPackageSymbolResolutionInput, ModuleBoundaryCheckInput, PublicExportLookupResult,
     PublicExportResolutionInput, PublicExportSurfaceType, ResolvedDependencyTarget,
     SourcePackageBoundaryCheckInput, check_module_boundary, check_source_package_boundary,
-    provider_public_surface_diagnostic, resolve_dependency_target, resolve_external_package_symbol,
-    resolve_public_export_boundary,
+    predefined_type_alias_collision, provider_public_surface_diagnostic, resolve_dependency_target,
+    resolve_external_package_symbol, resolve_public_export_boundary,
 };
 use crate::compiler_frontend::headers::module_symbols::{
     ModuleRootBoundary, ModuleSymbols, PublicExportEntry, PublicExportTarget,
@@ -982,6 +982,10 @@ impl PublicExportCollector {
         span: Option<SourceSpan>,
         string_table: &StringTable,
     ) -> PublicExportDataResult<()> {
+        if let Some(diagnostic) = predefined_type_alias_collision(export_name, span, string_table) {
+            return Err(HeaderParseFailure::Diagnostic(diagnostic));
+        }
+
         let export_name_text = string_table.resolve(export_name);
         if is_core_cast_trait_name(export_name_text) {
             return Err(HeaderParseFailure::Diagnostic(

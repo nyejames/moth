@@ -12,6 +12,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{CapacityResource, CompilerStage};
 use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
     ParsedNamedTypeReference, collect_capacity_references_in_parsed_ref,
@@ -107,7 +108,8 @@ pub(super) fn collect_named_type_ordering_hint(
             span,
             ..
         } => {
-            if is_reserved_builtin_symbol(string_table.resolve(type_name)) {
+            let name = string_table.resolve(type_name);
+            if name == STRING_TYPE_SPELLING || is_reserved_builtin_symbol(name) {
                 return Ok(());
             }
 

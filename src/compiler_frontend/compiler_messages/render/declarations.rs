@@ -139,6 +139,7 @@ fn reserved_name_owner_label(reserved_by: ReservedNameOwner) -> &'static str {
         ReservedNameOwner::BuiltinType => "builtin type",
         ReservedNameOwner::Keyword => "keyword",
         ReservedNameOwner::CoreTrait => "core trait",
+        ReservedNameOwner::PredefinedTypeAlias => "predefined type alias",
     }
 }
 

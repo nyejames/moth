@@ -78,6 +78,7 @@ unit_code! {
         BuiltinType = 1,
         Keyword = 2,
         CoreTrait = 3,
+        PredefinedTypeAlias = 4,
     }
 }
 /// Assignment reasons, including the authored write operator, fit one word.

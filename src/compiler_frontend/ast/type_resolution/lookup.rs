@@ -316,11 +316,10 @@ pub(super) fn resolve_named_type_from_context(
         ));
     }
 
-    // Builtin type names that may still appear as named placeholders.
-    if let Some(builtin_type) =
-        builtin_named_type(type_name, string_table, context.type_environment)
+    if let Some(predefined_type) =
+        predefined_named_type(type_name, string_table, context.type_environment)
     {
-        return Ok(Some(builtin_type));
+        return Ok(Some(predefined_type));
     }
 
     Err(unknown_type_name(
@@ -614,8 +613,10 @@ pub(super) fn resolve_generic_base_type(
         ));
     }
 
-    if let Some(visible_aliases) = context.visible_type_aliases
-        && visible_aliases.contains_key(&type_name)
+    if string_table.resolve(type_name) == STRING_TYPE_SPELLING
+        || context
+            .visible_type_aliases
+            .is_some_and(|aliases| aliases.contains_key(&type_name))
     {
         return Err(generics_traits_api::invalid_generic_instantiation(
             Some(type_name),
@@ -637,7 +638,7 @@ pub(super) fn resolve_generic_base_type(
         ));
     }
 
-    if builtin_named_type(type_name, string_table, context.type_environment).is_some() {
+    if predefined_named_type(type_name, string_table, context.type_environment).is_some() {
         return Err(names_declarations::namespace_misuse(
             type_name,
             NameNamespace::Type,
@@ -829,8 +830,8 @@ fn visible_declaration_by_name<'a>(
     declaration_table.get_visible_resolved_by_name(name, visible_declaration_ids.map(Arc::as_ref))
 }
 
-/// Builtin scalar type names that may still appear as named placeholders.
-fn builtin_named_type(
+/// Resolve predefined type spellings through their canonical local identities.
+fn predefined_named_type(
     type_name: StringId,
     string_table: &StringTable,
     type_environment: &TypeEnvironment,

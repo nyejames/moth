@@ -39,7 +39,8 @@ use crate::compiler_frontend::external_packages::{
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicFoldedValue};
 use crate::compiler_frontend::headers::binding_environment::{
     BindingEnvironmentInput, ExternalPackageSymbolLookup, ExternalPackageSymbolResolutionInput,
-    prepare_binding_environment, resolve_external_package_symbol,
+    VisibleNameBinding, VisibleNameRegistry, prepare_binding_environment,
+    resolve_external_package_symbol,
 };
 use crate::compiler_frontend::headers::dependency_clause_syntax::{
     DependencyAlias, RetainedDependencyPath,
@@ -344,6 +345,52 @@ fn namespace_dependency_alias_rejects_keyword_shadow_name_variants() {
             expected_name,
             &expected_span,
         );
+    }
+}
+
+#[test]
+fn binding_registry_protects_the_exact_predefined_text_alias() {
+    let mut string_table = StringTable::new();
+    let mut registry = VisibleNameRegistry::new();
+    registry.reserve_compiler_names(&mut string_table);
+
+    let mut spans = ExtendedSpanBuilder::new();
+    let span = SourceSpan::new(
+        SourceId::COMPILATION_ROOT,
+        LocalSpan::exact(23, "String".len() as u32, &mut spans).expect("test span fits"),
+    );
+
+    let name = string_table.intern("String");
+    let error = registry
+        .register(
+            name,
+            VisibleNameBinding::TypeAlias {
+                canonical_path: PathId::ROOT,
+            },
+            Some(span),
+        )
+        .expect_err("a user alias cannot claim the predefined alias spelling");
+    let diagnostics = compact_bag_for_test(DiagnosticBag::from(error), None);
+    let diagnostic = diagnostics
+        .first()
+        .expect("expected one collision diagnostic");
+    let facts = diagnostic
+        .family_view::<ReservedNameCollisionView>()
+        .expect("expected the reserved-name diagnostic family");
+    assert_eq!(facts.name, name);
+    assert_eq!(facts.reserved_by, ReservedNameOwner::PredefinedTypeAlias);
+    assert_eq!(primary_span(diagnostic), Some(span));
+
+    for name in ["string", "_string"] {
+        registry
+            .register(
+                string_table.intern(name),
+                VisibleNameBinding::SameFileDeclaration {
+                    declaration_path: PathId::ROOT,
+                },
+                Some(span),
+            )
+            .expect("the predefined alias does not reserve other spellings");
     }
 }
 

@@ -831,6 +831,24 @@ mutate(~x)
 }
 
 #[test]
+fn explicit_generic_call_type_arguments_reject_text_alias_at_its_name() {
+    let source = "duplicate type T {item T -> T: return item}\n\
+                  value = duplicate(\"Moth\" String)\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0057",
+        Some("invalid_generic_instantiation.explicit_call_type_arguments_unsupported"),
+    );
+    let type_start = source.find("String").unwrap() as u32;
+    let type_span = LocalSpan::exact(type_start, 6, &mut ExtendedSpanBuilder::new()).unwrap();
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(SourceSpan::new(SourceId::COMPILATION_ROOT, type_span))
+    );
+}
+
+#[test]
 fn mutable_marker_on_fresh_value_uses_authored_marker_span() {
     for argument in ["~12", "~copy source"] {
         let source =

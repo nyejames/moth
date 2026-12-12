@@ -57,6 +57,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidCallShapeReason, InvalidExpressionReason, InvalidGenericInstantiationReason,
     ValueReceiverContext,
 };
+use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -543,7 +544,7 @@ fn parse_call_arguments_inner(
 
         let argument_span = Some(token_stream.current_span());
 
-        reject_simple_generic_argument_type_ascription(token_stream, syntax_context)?;
+        reject_simple_generic_argument_type_ascription(token_stream, syntax_context, string_table)?;
         let lookahead_base = token_stream.position();
 
         // Detect named-target syntax (`name = expr`) or reject unsupported variants.
@@ -1351,12 +1352,13 @@ fn current_token_starts_named_entry(token_stream: &AstCursor) -> bool {
 fn reject_simple_generic_argument_type_ascription(
     token_stream: &AstCursor,
     syntax_context: CallArgumentSyntaxContext,
+    string_table: &mut StringTable,
 ) -> Result<(), ExpressionParseError> {
     let CallArgumentSyntaxContext::GenericFunction { function_name } = syntax_context else {
         return Ok(());
     };
 
-    if !starts_simple_value_with_attached_type(token_stream) {
+    if !starts_simple_value_with_attached_type(token_stream, string_table)? {
         return Ok(());
     }
 
@@ -1372,34 +1374,46 @@ fn reject_simple_generic_argument_type_ascription(
     )
     .into())
 }
-/// True when the argument is one simple literal value followed by an attached builtin type keyword.
+/// True for a simple literal followed by a predefined type spelling.
 ///
 /// This deliberately stays small: broader type-looking symbol recovery would be speculative in
 /// the shared call parser and could change ordinary call errors.
-fn starts_simple_value_with_attached_type(token_stream: &AstCursor) -> bool {
+fn starts_simple_value_with_attached_type(
+    token_stream: &AstCursor,
+    string_table: &mut StringTable,
+) -> Result<bool, InfrastructureFailure> {
     let base = token_stream.position();
     let Some(value_tag) = lookahead_tag_at(token_stream, base) else {
-        return false;
+        return Ok(false);
     };
-    let Some(type_tag) = lookahead_tag_at(token_stream, base.saturating_add(1)) else {
-        return false;
+    let type_position = base.saturating_add(1);
+    let Some(type_tag) = lookahead_tag_at(token_stream, type_position) else {
+        return Ok(false);
     };
     let Some(boundary_tag) = lookahead_tag_at(token_stream, base.saturating_add(2)) else {
-        return false;
+        return Ok(false);
     };
 
-    matches!(
+    if !matches!(
         value_tag,
         TokenTag::NUMERIC_LITERAL
             | TokenTag::STRING_SLICE_LITERAL
             | TokenTag::BOOL_LITERAL
             | TokenTag::CHAR_LITERAL
             | TokenTag::NONE_LITERAL
-    ) && (type_tag.is_builtin_scalar_type_name() || type_tag == TokenTag::DATATYPE_NONE)
-        && matches!(
-            boundary_tag,
-            TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS | TokenTag::NEWLINE
-        )
+    ) || !matches!(
+        boundary_tag,
+        TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS | TokenTag::NEWLINE
+    ) {
+        return Ok(false);
+    }
+
+    Ok(type_tag.is_builtin_scalar_type_name()
+        || type_tag == TokenTag::DATATYPE_NONE
+        || (type_tag == TokenTag::SYMBOL
+            && token_stream
+                .token_string_id_at_in(type_position, string_table)?
+                .is_some_and(|name| string_table.resolve(name) == STRING_TYPE_SPELLING)))
 }
 
 #[cfg(test)]

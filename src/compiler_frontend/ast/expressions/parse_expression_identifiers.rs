@@ -279,17 +279,6 @@ pub(super) fn parse_identifier_or_call(
         .into());
     }
 
-    // Type aliases are type-namespace only.
-    if context.is_visible_type_alias_name(identifier) {
-        return Err(names_declarations::namespace_misuse(
-            identifier,
-            NameNamespace::Value,
-            NameNamespace::Type,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
     // Core cast trait names are reserved static contracts. They are valid in trait
     // declarations, conformances, and generic bounds, but never as ordinary values.
     if is_core_cast_trait_name(string_table.resolve(identifier)) {
@@ -301,7 +290,7 @@ pub(super) fn parse_identifier_or_call(
     }
 
     Err(context
-        .unknown_unqualified_value_name(identifier, token_stream.current_span())
+        .unresolved_unqualified_value_name(identifier, token_stream.current_span(), string_table)
         .into())
 }
 

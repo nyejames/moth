@@ -87,7 +87,7 @@ pub(super) fn resolve_config_declaration(
                 "config contract declaration retained no type annotation",
             )));
         };
-        let Some(contract) = build_input_type_from_parsed(type_annotation) else {
+        let Some(contract) = build_input_type_from_parsed(type_annotation, string_table) else {
             return Err(config_expression_error(
                 Some(declaration_name),
                 InvalidConfigReason::ConfigQualifierUnsupportedType,

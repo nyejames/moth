@@ -1378,6 +1378,20 @@ fn tokenizes_generic_keywords_as_reserved_tokens() {
 }
 
 #[test]
+fn text_alias_spelling_lexes_like_an_identifier_without_changing_quoted_text() {
+    let (lexed, string_table) = tokenize_source("String string _string \"String\\n\"\n");
+    let tokens = lexed.tokens.as_ref();
+    for (index, name) in ["String", "string", "_string"].into_iter().enumerate() {
+        let token = token_at(tokens, index + 1);
+        assert_eq!(token.tag(), TokenTag::SYMBOL);
+        assert!(token_string_is(token, &string_table, name));
+    }
+    let literal = token_at(tokens, 4);
+    assert_eq!(literal.tag(), TokenTag::STRING_SLICE_LITERAL);
+    assert!(token_string_is(literal, &string_table, "String\n"));
+}
+
+#[test]
 fn tokenizes_lowercase_this_as_reserved_receiver_keyword() {
     let (file_tokens, string_table) = tokenize_source("this this_value This _this\n");
     let tokens = file_tokens.tokens.as_ref();

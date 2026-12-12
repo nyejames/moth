@@ -1453,12 +1453,9 @@ fn collect_parsed_type_anchor_snapshots(
                 collect_parsed_type_anchor_snapshots(argument, string_table, snapshots);
             }
         }
-        ParsedTypeRef::BuiltinBool { span }
-        | ParsedTypeRef::BuiltinString { span }
-        | ParsedTypeRef::BuiltinChar { span } => {
+        ParsedTypeRef::BuiltinBool { span } | ParsedTypeRef::BuiltinChar { span } => {
             let expected_text = match parsed_type {
                 ParsedTypeRef::BuiltinBool { .. } => "Bool",
-                ParsedTypeRef::BuiltinString { .. } => "String",
                 ParsedTypeRef::BuiltinChar { .. } => "Char",
                 _ => unreachable!("matched builtin type"),
             };

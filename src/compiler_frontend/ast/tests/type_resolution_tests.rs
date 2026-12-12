@@ -101,6 +101,49 @@ fn expected_source_span(source: &str, text: &str) -> SourceSpan {
     SourceSpan::new(SourceId::COMPILATION_ROOT, local)
 }
 
+fn string_type(string_table: &mut StringTable) -> ParsedTypeRef {
+    ParsedTypeRef::Named {
+        name: string_table.intern("String"),
+        span: None,
+        local_binding: None,
+    }
+}
+
+#[test]
+fn predefined_text_alias_is_not_a_value_constructor() {
+    for source in ["text = String(\"Moth\")\n", "String(\"Moth\")\n"] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0037",
+            Some("type_used_as_value.bare_type_name"),
+        );
+        assert_eq!(
+            site_span(diagnostic.primary_site()),
+            Some(expected_source_span(source, "String")),
+        );
+    }
+}
+
+#[test]
+fn predefined_text_alias_does_not_accept_type_arguments() {
+    for source in [
+        "text #String of Char = \"Moth\"\n",
+        "Text as String\ntext #Text of Char = \"Moth\"\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0057",
+            Some("invalid_generic_instantiation.type_does_not_accept_arguments"),
+        );
+        assert_eq!(
+            site_span(diagnostic.primary_site()),
+            Some(expected_source_span(source, "of")),
+        );
+    }
+}
+
 #[test]
 fn signature_member_ast_diagnostic_retains_exact_member_anchor() {
     let source = "bad {items [F64 = I32] :\n}\n";
@@ -360,7 +403,7 @@ fn parsed_annotation_resolution_prefers_inner_spans_for_nested_unknown_types() {
 
     let map_value_name = string_table.intern("MissingMap");
     let map = ParsedTypeRef::Map {
-        key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+        key: Box::new(string_type(&mut string_table)),
         value: Box::new(ParsedTypeRef::Named {
             name: map_value_name,
             span: Some(expected_source_span(source, "MissingMap")),
@@ -1581,7 +1624,7 @@ fn map_type_resolves_for_supported_key() {
     );
 
     let parsed = ParsedTypeRef::Map {
-        key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+        key: Box::new(string_type(&mut string_table)),
         value: Box::new(ParsedTypeRef::BuiltinFixedScalar {
             scalar: FixedScalar::I32,
             span: None,
@@ -1726,11 +1769,11 @@ fn map_type_rejects_excessive_inline_nesting() {
 
     // [String = [String = [String = I32]]] is depth 3 and should be rejected.
     let parsed = ParsedTypeRef::Map {
-        key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+        key: Box::new(string_type(&mut string_table)),
         value: Box::new(ParsedTypeRef::Map {
-            key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+            key: Box::new(string_type(&mut string_table)),
             value: Box::new(ParsedTypeRef::Map {
-                key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+                key: Box::new(string_type(&mut string_table)),
                 value: Box::new(ParsedTypeRef::BuiltinFixedScalar {
                     scalar: FixedScalar::I32,
                     span: None,
@@ -1786,9 +1829,9 @@ fn map_type_allows_two_level_nesting() {
 
     // [String = [String = I32]] is depth 2 and should be allowed.
     let parsed = ParsedTypeRef::Map {
-        key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+        key: Box::new(string_type(&mut string_table)),
         value: Box::new(ParsedTypeRef::Map {
-            key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+            key: Box::new(string_type(&mut string_table)),
             value: Box::new(ParsedTypeRef::BuiltinFixedScalar {
                 scalar: FixedScalar::I32,
                 span: None,

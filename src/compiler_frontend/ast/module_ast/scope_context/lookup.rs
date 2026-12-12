@@ -27,7 +27,10 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidThisUsageReason, NameNamespace, ReservedNameOwner,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
-use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
+use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
+use crate::compiler_frontend::headers::binding_environment::{
+    SourceFunctionTarget, predefined_type_alias_collision,
+};
 use crate::compiler_frontend::semantic_identity::GeneratedDeclarationIdentity;
 use crate::compiler_frontend::value_mode::ValueMode;
 use std::borrow::Cow;
@@ -202,6 +205,10 @@ impl ScopeContext {
         span: Option<SourceSpan>,
         string_table: &StringTable,
     ) -> Option<DiagnosticDraft> {
+        if let Some(diagnostic) = predefined_type_alias_collision(name, span, string_table) {
+            return Some(diagnostic);
+        }
+
         if self
             .trait_environment()
             .core_trait_id_for_name(name, string_table)
@@ -332,32 +339,33 @@ impl ScopeContext {
         &self,
         name: StringId,
         span: SourceSpan,
+        string_table: &StringTable,
     ) -> Result<ScopeDeclarationRef<'_>, DiagnosticDraft> {
-        self.get_reference(&name).ok_or_else(|| {
-            if self.is_visible_type_alias_name(name) {
-                names_declarations::namespace_misuse(
-                    name,
-                    NameNamespace::Value,
-                    NameNamespace::Type,
-                    Some(span),
-                )
-            } else {
-                self.unknown_unqualified_value_name(name, span)
-            }
-        })
+        self.get_reference(&name)
+            .ok_or_else(|| self.unresolved_unqualified_value_name(name, span, string_table))
     }
 
-    /// Diagnose an unqualified unknown value, offering namespace qualification when unique.
+    /// Diagnose a non-value name, distinguishing visible aliases from unknown names.
     ///
     /// WHAT: scans visible namespace records only after ordinary value lookup has failed.
     /// WHY: expression identifiers and place roots share this error path. A constant context
     ///      additionally recognises a runtime-root binding, whose name is absent from ordinary
     ///      visibility because the compiler-owned entry body is not a module declaration.
-    pub(crate) fn unknown_unqualified_value_name(
+    pub(crate) fn unresolved_unqualified_value_name(
         &self,
         name: StringId,
         span: SourceSpan,
+        string_table: &StringTable,
     ) -> DiagnosticDraft {
+        if self.is_visible_type_alias_name(name, string_table) {
+            return names_declarations::namespace_misuse(
+                name,
+                NameNamespace::Value,
+                NameNamespace::Type,
+                Some(span),
+            );
+        }
+
         let visibility = self.shared.file_visibility.as_ref();
         if self.kind.is_constant_context()
             && let Some(declaration_span) = visibility
@@ -846,12 +854,14 @@ impl ScopeContext {
     ///
     /// WHAT: used by expression parsing to give a precise diagnostic when a type alias
     /// is mistakenly used in value position.
-    pub(crate) fn is_visible_type_alias_name(&self, name: StringId) -> bool {
-        self.shared
-            .file_visibility
-            .as_ref()
-            .is_some_and(|file_visibility| {
-                file_visibility.visible_type_alias_names.contains_key(&name)
-            })
+    fn is_visible_type_alias_name(&self, name: StringId, string_table: &StringTable) -> bool {
+        string_table.resolve(name) == STRING_TYPE_SPELLING
+            || self
+                .shared
+                .file_visibility
+                .as_ref()
+                .is_some_and(|file_visibility| {
+                    file_visibility.visible_type_alias_names.contains_key(&name)
+                })
     }
 }

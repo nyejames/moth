@@ -20,6 +20,7 @@ use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionSignatureSyntax, SignatureMemberKind,
 };
+use crate::compiler_frontend::headers::binding_environment::predefined_type_alias_collision;
 use crate::compiler_frontend::headers::module_symbols::{
     GenericDeclarationKind, ModuleSymbols, register_declared_symbol,
 };
@@ -167,6 +168,12 @@ fn validate_declared_name(
         return Some(diagnostic);
     }
 
+    if let Some(diagnostic) =
+        predefined_type_alias_collision(symbol_name, header.name_span, string_table)
+    {
+        return Some(diagnostic);
+    }
+
     if is_reserved_builtin_symbol(symbol_name_text) {
         return Some(names_declarations::reserved_name_collision(
             symbol_name,
@@ -237,7 +244,6 @@ fn receiver_method_receiver_name(
         }
         // Builtin scalar types are parsed directly; map them to their language-visible names.
         ParsedTypeRef::BuiltinBool { .. } => Some(string_table.intern("Bool")),
-        ParsedTypeRef::BuiltinString { .. } => Some(string_table.intern("String")),
         ParsedTypeRef::BuiltinChar { .. } => Some(string_table.intern("Char")),
         ParsedTypeRef::BuiltinFixedScalar { scalar, .. } => {
             Some(string_table.intern(scalar.name()))

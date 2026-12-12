@@ -627,6 +627,11 @@ fn moth_highlighter_marks_contracts_with_bounded_context() {
         incompatibility.contains("<span class='moth-code-contract'>FROZEN</span>"),
         "must-not trait must be a contract, got: {incompatibility}"
     );
+
+    let interrupted = highlight_code_html("Label must FIRST String,\nPI", CodeLanguage::Moth);
+    assert!(interrupted.contains("<span class='moth-code-contract'>FIRST</span>"));
+    assert!(interrupted.contains("<span class='moth-code-type'>String</span>"));
+    assert!(interrupted.ends_with("\nPI"), "{interrupted}");
 }
 
 #[test]

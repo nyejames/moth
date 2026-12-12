@@ -393,7 +393,6 @@ fn builtin_scalar_spelling_mapper_covers_every_scalar_keyword() {
     // name here instead of falling through to a generic diagnostic.
     for (tag, spelling) in [
         (TokenTag::DATATYPE_BOOL, "Bool"),
-        (TokenTag::DATATYPE_STRING, "String"),
         (TokenTag::DATATYPE_CHAR, "Char"),
         (TokenTag::DATATYPE_I8, "I8"),
         (TokenTag::DATATYPE_I16, "I16"),
@@ -572,7 +571,7 @@ fn parses_generic_type_application() {
         vec![
             symbol_token(box_name),
             token(TokenTag::OF),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::EOF),
         ],
@@ -601,7 +600,7 @@ fn parses_generic_type_application() {
             } if name == box_name
         ) && matches!(
             arguments.as_slice(),
-            [ParsedTypeRef::BuiltinString { span: Some(_) }]
+            [ParsedTypeRef::Named { name, span: Some(_), .. }] if string_table.resolve(*name) == "String"
         )
     ));
 }
@@ -615,7 +614,7 @@ fn public_option_type_syntax_is_deferred() {
         vec![
             symbol_token(option_name),
             token(TokenTag::OF),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::EOF),
         ],
@@ -659,7 +658,7 @@ fn public_result_type_syntax_is_deferred() {
             token(TokenTag::OF),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::COMMA),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::EOF),
         ],
@@ -702,7 +701,7 @@ fn parses_collection_of_generic_type_application() {
             token(TokenTag::TEMPLATE_HEAD),
             symbol_token(box_name),
             token(TokenTag::OF),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::ASSIGN),
             token(TokenTag::EOF),
@@ -738,7 +737,7 @@ fn parses_collection_of_generic_type_application() {
                 } if *name == box_name
             ) && matches!(
                 arguments.as_slice(),
-                [ParsedTypeRef::BuiltinString { span: Some(_) }]
+                [ParsedTypeRef::Named { name, span: Some(_), .. }] if string_table.resolve(*name) == "String"
             )
         )
     ));
@@ -756,7 +755,7 @@ fn rejects_nested_generic_type_application() {
             token(TokenTag::OF),
             symbol_token(map_name),
             token(TokenTag::OF),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::COMMA),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::ASSIGN),
@@ -787,7 +786,7 @@ fn duplicate_optional_marker_is_rejected() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::QUESTION_MARK),
             token(TokenTag::QUESTION_MARK),
             token(TokenTag::EOF),
@@ -1010,7 +1009,11 @@ fn resolves_generic_instance_base_to_canonical_nominal_path() {
             span: None,
             local_binding: None,
         }),
-        arguments: vec![ParsedTypeRef::BuiltinString { span: None }],
+        arguments: vec![ParsedTypeRef::Named {
+            name: string_table.intern("String"),
+            span: None,
+            local_binding: None,
+        }],
         span: None,
     };
 
@@ -1058,7 +1061,11 @@ fn generic_instance_resolution_rejects_wrong_arity() {
             local_binding: None,
         }),
         arguments: vec![
-            ParsedTypeRef::BuiltinString { span: None },
+            ParsedTypeRef::Named {
+                name: string_table.intern("String"),
+                span: None,
+                local_binding: None,
+            },
             ParsedTypeRef::BuiltinFixedScalar {
                 scalar: FixedScalar::I32,
                 span: None,
@@ -1315,7 +1322,11 @@ fn unresolved_generic_argument_does_not_intern_instance() {
             local_binding: None,
         }),
         arguments: vec![
-            ParsedTypeRef::BuiltinString { span: None },
+            ParsedTypeRef::Named {
+                name: string_table.intern("String"),
+                span: None,
+                local_binding: None,
+            },
             ParsedTypeRef::Named {
                 name: missing_type,
                 span: None,
@@ -1758,7 +1769,7 @@ fn parses_simple_map_type() {
     let stream = stream_from_tokens(
         vec![
             token(TokenTag::TEMPLATE_HEAD),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::TEMPLATE_CLOSE),
@@ -1778,7 +1789,7 @@ fn parses_simple_map_type() {
         key,
         value,
         ..
-    } if matches!(*key, ParsedTypeRef::BuiltinString { .. })
+    } if matches!(*key, ParsedTypeRef::Named { name, .. } if string_table.resolve(name) == "String")
         && matches!(*value, ParsedTypeRef::BuiltinFixedScalar { .. })
     ));
 }
@@ -1790,7 +1801,7 @@ fn parses_map_type_with_collection_value() {
     let stream = stream_from_tokens(
         vec![
             token(TokenTag::TEMPLATE_HEAD),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::TEMPLATE_HEAD),
             token(TokenTag::DATATYPE_I32),
@@ -1812,7 +1823,7 @@ fn parses_map_type_with_collection_value() {
         ref key,
         ref value,
         ..
-    } if matches!(**key, ParsedTypeRef::BuiltinString { .. })
+    } if matches!(**key, ParsedTypeRef::Named { name, .. } if string_table.resolve(name) == "String")
         && matches!(**value, ParsedTypeRef::Collection { ref element, .. }
             if matches!(**element, ParsedTypeRef::BuiltinFixedScalar { .. })
         )
@@ -1826,10 +1837,10 @@ fn parses_map_type_with_nested_map_value() {
     let stream = stream_from_tokens(
         vec![
             token(TokenTag::TEMPLATE_HEAD),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::TEMPLATE_HEAD),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::TEMPLATE_CLOSE),
@@ -1850,7 +1861,7 @@ fn parses_map_type_with_nested_map_value() {
         key,
         value,
         ..
-    } if matches!(*key, ParsedTypeRef::BuiltinString { .. })
+    } if matches!(*key, ParsedTypeRef::Named { name, .. } if string_table.resolve(name) == "String")
         && matches!(*value, ParsedTypeRef::Map { .. })
     ));
 }
@@ -1864,7 +1875,7 @@ fn parses_map_type_in_parameter_context() {
             token(TokenTag::TEMPLATE_HEAD),
             token(TokenTag::DATATYPE_BOOL),
             token(TokenTag::ASSIGN),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
@@ -1919,7 +1930,7 @@ fn rejects_map_type_with_empty_value() {
     let stream = stream_from_tokens(
         vec![
             token(TokenTag::TEMPLATE_HEAD),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
@@ -1950,7 +1961,7 @@ fn rejects_map_type_with_multiple_separators() {
     let stream = stream_from_tokens(
         vec![
             token(TokenTag::TEMPLATE_HEAD),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::ASSIGN),
@@ -1985,7 +1996,7 @@ fn rejects_fixed_capacity_map_syntax_on_key_side() {
         vec![
             token(TokenTag::TEMPLATE_HEAD),
             numeric_token("4", &mut string_table),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::TEMPLATE_CLOSE),
@@ -2017,7 +2028,7 @@ fn rejects_fixed_capacity_map_syntax_on_value_side() {
     let stream = stream_from_tokens(
         vec![
             token(TokenTag::TEMPLATE_HEAD),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             numeric_token("4", &mut string_table),
             token(TokenTag::DATATYPE_I32),
@@ -2052,7 +2063,7 @@ fn rejects_named_capacity_map_syntax() {
         vec![
             token(TokenTag::TEMPLATE_HEAD),
             symbol_token(capacity_name),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::TEMPLATE_CLOSE),
@@ -2135,7 +2146,7 @@ fn map_separator_inside_nested_brackets_is_ignored() {
         vec![
             token(TokenTag::TEMPLATE_HEAD),
             token(TokenTag::TEMPLATE_HEAD),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::TEMPLATE_CLOSE),

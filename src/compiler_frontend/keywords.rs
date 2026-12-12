@@ -38,7 +38,6 @@ pub(crate) fn token_tag_for_source_word(word: SourceWord) -> TokenTag {
         SourceWord::TrueLiteral | SourceWord::FalseLiteral => TokenTag::BOOL_LITERAL,
         SourceWord::NoneLiteral => TokenTag::NONE_LITERAL,
         SourceWord::BoolType => TokenTag::DATATYPE_BOOL,
-        SourceWord::StringType => TokenTag::DATATYPE_STRING,
         SourceWord::CharType => TokenTag::DATATYPE_CHAR,
         SourceWord::NoneType => TokenTag::DATATYPE_NONE,
         SourceWord::TrueType => TokenTag::DATATYPE_TRUE,

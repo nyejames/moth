@@ -106,7 +106,6 @@ fn parsed_type_ref_needs_late_resolution(
         ParsedTypeRef::Qualified { .. } => false,
         ParsedTypeRef::Applied { .. } => true,
         ParsedTypeRef::BuiltinBool { .. }
-        | ParsedTypeRef::BuiltinString { .. }
         | ParsedTypeRef::BuiltinChar { .. }
         | ParsedTypeRef::BuiltinFixedScalar { .. }
         | ParsedTypeRef::BuiltinNumber { .. } => false,
@@ -137,7 +136,6 @@ fn parsed_type_ref_span(source_ref: &ParsedTypeRef) -> Option<SourceSpan> {
         | ParsedTypeRef::Qualified { span, .. }
         | ParsedTypeRef::Applied { span, .. }
         | ParsedTypeRef::BuiltinBool { span, .. }
-        | ParsedTypeRef::BuiltinString { span, .. }
         | ParsedTypeRef::BuiltinChar { span, .. }
         | ParsedTypeRef::BuiltinFixedScalar { span, .. }
         | ParsedTypeRef::BuiltinNumber { span, .. }
@@ -161,7 +159,6 @@ fn resolve_parsed_type_ref(
     match source_ref {
         ParsedTypeRef::Inferred | ParsedTypeRef::This { .. } => Ok(None),
         ParsedTypeRef::BuiltinBool { .. } => Ok(Some(context.type_environment.builtins().bool)),
-        ParsedTypeRef::BuiltinString { .. } => Ok(Some(context.type_environment.builtins().string)),
         ParsedTypeRef::BuiltinChar { .. } => Ok(Some(context.type_environment.builtins().char)),
         ParsedTypeRef::BuiltinFixedScalar { scalar, .. } => {
             Ok(Some(builtin_type_ids::fixed_scalar(*scalar)))

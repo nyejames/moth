@@ -1413,7 +1413,7 @@ fn folded_constant_value(
 
 #[test]
 fn moth_template_preparation_produces_private_content_constant() {
-    let (output, _string_table, _span_builder) = prepare_directly("# Heading");
+    let (output, string_table, _span_builder) = prepare_directly("# Heading");
     let header = content_header(&output);
     let declaration = content_constant(&output);
     assert_eq!(
@@ -1449,9 +1449,10 @@ fn moth_template_preparation_produces_private_content_constant() {
     assert_ne!(header.declaration_path, PathId::ROOT);
     assert_eq!(source_owner.source(), output.file_id);
     assert_eq!(declaration.binding_mode, BindingMode::CompileTimeConstant);
-    let ParsedTypeRef::BuiltinString { span } = &declaration.type_annotation else {
-        panic!("expected builtin String annotation");
+    let ParsedTypeRef::Named { name, span, .. } = &declaration.type_annotation else {
+        panic!("expected the predefined String alias annotation");
     };
+    assert_eq!(string_table.resolve(*name), "String");
     assert_eq!(*span, declaration.span);
 }
 #[test]

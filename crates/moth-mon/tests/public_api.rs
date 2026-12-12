@@ -415,6 +415,30 @@ fn record_name_lookup_preserves_unicode_order_and_diagnostics() {
 }
 
 #[test]
+fn text_alias_spellings_are_ordinary_names_in_mon() {
+    for name in ["String", "string", "_string"] {
+        let schema = Schema::record(vec![Field::required(
+            name,
+            SchemaType::Struct {
+                name: name.into(),
+                fields: vec![Field::required(name, SchemaType::I64)],
+            },
+        )])
+        .prepare()
+        .expect("a Moth alias is not reserved in a MON schema");
+        let input = format!("{name} = {name}({name} = 42)");
+        let expected = Value::Record(vec![(
+            name.into(),
+            Value::Record(vec![(name.into(), Value::I64(42))]),
+        )]);
+        assert_eq!(decode_document(&input, &schema).unwrap(), expected);
+
+        let encoded = encode_document(&expected, &schema).unwrap();
+        assert_eq!(decode_document(&encoded, &schema).unwrap(), expected);
+    }
+}
+
+#[test]
 fn choice_name_lookup_preserves_unicode_order_and_diagnostics() {
     let schema = Schema::record(vec![Field::required(
         "choice",

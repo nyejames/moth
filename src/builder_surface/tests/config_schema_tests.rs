@@ -687,24 +687,14 @@ fn surface_accepts_storable_sections_and_rich_entry_schemas() {
 #[test]
 fn surface_root_slots_require_addressable_symbols() {
     let mut surface = BuilderSurface::with_mandatory_core();
-    for name in ["title", "page_title", "_if", "Δ", "IF", "title"] {
+    for name in ["title", "page_title", "_if", "Δ", "IF", "title", "String"] {
         surface.register_root_slot(name);
     }
     surface
         .validate()
         .expect("symbol names and duplicates are valid");
 
-    for name in [
-        "",
-        "_",
-        " ",
-        "page title",
-        "1",
-        "1title",
-        "if",
-        "true",
-        "String",
-    ] {
+    for name in ["", "_", " ", "page title", "1", "1title", "if", "true"] {
         let mut surface = BuilderSurface::with_mandatory_core();
         surface.register_root_slot(name);
         let error = surface.validate().expect_err("unaddressable root slot");

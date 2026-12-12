@@ -263,8 +263,8 @@ macro_rules! token_schema {
 
             /// Whether this tag is a builtin scalar type spelling in source.
             ///
-            /// WHAT: the schema-owned fact behind type-position checks for `Bool`, `String`,
-            ///      `Char` and every exact scalar spelling (`I8`..`F64`, `Byte`).
+            /// WHAT: the schema-owned fact behind type-position checks for `Bool`, `Char`
+            ///      and every exact scalar spelling (`I8`..`F64`, `Byte`).
             /// WHY: every type-position parser must accept the same builtin scalar spelling set,
             ///      so the set is derived from the taxonomy class here instead of being repeated
             ///      tag by tag at each call site. `None`, `True` and `False` share the builtin-type
@@ -677,16 +677,6 @@ token_schema! {
         DATATYPE_FALSE,
         42,
         "`False`",
-        Static,
-        0,
-        TOKEN_CLASS_BUILTIN_TYPE,
-        None
-    ),
-    (
-        DatatypeString,
-        DATATYPE_STRING,
-        43,
-        "`String`",
         Static,
         0,
         TOKEN_CLASS_BUILTIN_TYPE,

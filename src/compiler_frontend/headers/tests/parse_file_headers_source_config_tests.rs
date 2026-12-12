@@ -48,6 +48,60 @@ fn source_config_contracts_are_normalized_in_authored_order() {
 }
 
 #[test]
+fn source_config_text_contracts_accept_only_direct_spellings() {
+    use crate::compiler_frontend::build_config::{BuildInputType, PrimitiveBuildInputType};
+
+    for (spelling, expected) in [
+        (
+            "String",
+            BuildInputType::Primitive(PrimitiveBuildInputType::String),
+        ),
+        (
+            "[Char]",
+            BuildInputType::Primitive(PrimitiveBuildInputType::String),
+        ),
+        (
+            "String?",
+            BuildInputType::Optional(PrimitiveBuildInputType::String),
+        ),
+        (
+            "[Char]?",
+            BuildInputType::Optional(PrimitiveBuildInputType::String),
+        ),
+    ] {
+        let prepared = prepare_source_contract_syntax(&format!("$config\nlabel #{spelling}\n"))
+            .unwrap_or_else(|_| panic!("{spelling} is a direct text contract"));
+        assert_eq!(
+            prepared.source_build_config_contracts[0].value_type,
+            expected
+        );
+    }
+
+    for spelling in [
+        "Text",
+        "Text?",
+        "string",
+        "provider.String",
+        "[3 Char]",
+        "[I32]",
+        "[String]",
+    ] {
+        let source = format!("Text as String\n$config\nlabel #{spelling}\n");
+        let error = match prepare_source_contract_syntax(&source) {
+            Ok(_) => panic!("{spelling} is not a direct text contract"),
+            Err(error) => error,
+        };
+        let diagnostics = compact_bag_for_test(error, None);
+        let diagnostic = diagnostics.first().expect("expected a type diagnostic");
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some("invalid_config.config_qualifier_unsupported_type"),
+            "{spelling}"
+        );
+    }
+}
+
+#[test]
 fn source_config_numeric_defaults_materialise_at_their_declared_scalar() {
     let prepared = prepare_source_contract_syntax("$config\ncount #I64 = 4_000_000_000\n")
         .expect("an I64 default inside its range should prepare");

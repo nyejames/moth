@@ -1542,7 +1542,7 @@ pub(crate) fn parse_symbol_statement(
         }
 
         return Err(context
-            .unknown_unqualified_value_name(symbol_id, token_stream.current_span())
+            .unresolved_unqualified_value_name(symbol_id, token_stream.current_span(), string_table)
             .into());
     }
 

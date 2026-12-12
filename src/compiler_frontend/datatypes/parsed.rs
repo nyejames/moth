@@ -83,10 +83,6 @@ pub enum ParsedTypeRef {
         span: Option<SourceSpan>,
     },
 
-    BuiltinString {
-        span: Option<SourceSpan>,
-    },
-
     BuiltinChar {
         span: Option<SourceSpan>,
     },
@@ -168,7 +164,6 @@ impl ParsedTypeRef {
             }
 
             ParsedTypeRef::BuiltinBool { .. }
-            | ParsedTypeRef::BuiltinString { .. }
             | ParsedTypeRef::BuiltinChar { .. }
             | ParsedTypeRef::BuiltinFixedScalar { .. }
             | ParsedTypeRef::BuiltinNumber { .. }

@@ -1333,25 +1333,32 @@ fn declaration_config_rejects_fixed_name_field() {
 }
 
 #[test]
-fn declaration_config_rejects_nominal_contract_types() {
+fn declaration_config_rejects_indirect_and_non_text_collection_contract_types() {
     let inputs = crate::compiler_frontend::build_config::BuildConfigInputSet::new();
     let globals = crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new();
-    let Err(messages) = compile_project_source(
-        "$config\nversion #Version = \"1.0\"\n\
-         project #= (\n\
-             name = \"docs\",\n\
-             version = version,\n\
-         )\n",
-        &inputs,
-        &globals,
-    ) else {
-        panic!("nominal contract types must not enter config resolution");
-    };
-    assert_config_failure_identity(
-        messages,
-        "MOTH-CONFIG-0001",
-        Some("invalid_config.config_qualifier_unsupported_type"),
-    );
+    for spelling in [
+        "Version",
+        "provider.String",
+        "[3 Char]",
+        "[I32]",
+        "[String]",
+    ] {
+        let Err(messages) = compile_project_source(
+            &format!(
+                "$config\nversion #{spelling} = \"1.0\"\n\
+                 project #= (name = \"docs\", version = version)\n"
+            ),
+            &inputs,
+            &globals,
+        ) else {
+            panic!("{spelling} must not enter config resolution");
+        };
+        assert_config_failure_identity(
+            messages,
+            "MOTH-CONFIG-0001",
+            Some("invalid_config.config_qualifier_unsupported_type"),
+        );
+    }
 }
 
 #[test]

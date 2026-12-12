@@ -1082,7 +1082,6 @@ fn rebind_parsed_type_ref_source_identity(type_ref: &mut ParsedTypeRef, file_id:
         ParsedTypeRef::Named { span, .. }
         | ParsedTypeRef::Qualified { span, .. }
         | ParsedTypeRef::BuiltinBool { span }
-        | ParsedTypeRef::BuiltinString { span }
         | ParsedTypeRef::BuiltinChar { span }
         | ParsedTypeRef::BuiltinFixedScalar { span, .. }
         | ParsedTypeRef::BuiltinNumber { span, .. }
@@ -2904,7 +2903,6 @@ fn validate_parsed_type_ref(
         ParsedTypeRef::Named { span, .. }
         | ParsedTypeRef::Qualified { span, .. }
         | ParsedTypeRef::BuiltinBool { span }
-        | ParsedTypeRef::BuiltinString { span }
         | ParsedTypeRef::BuiltinChar { span }
         | ParsedTypeRef::BuiltinFixedScalar { span, .. }
         | ParsedTypeRef::BuiltinNumber { span, .. }

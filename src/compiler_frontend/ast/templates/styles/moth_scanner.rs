@@ -10,6 +10,7 @@ use super::{
 };
 use crate::compiler_frontend::builtins::error_type::ERROR_TYPE_NAME;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::external_packages::IO_NAMESPACE_NAME;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::identifier_policy::is_uppercase_constant_name;
@@ -218,7 +219,6 @@ impl<'source> CodeScanner<'source> {
         if let Some(role) = self.dependency_word_role(word) {
             return Some(role);
         }
-
         let class = final_moth_word_class(word);
         let next = consume_while(self.bytes, word_end, |byte| matches!(byte, b' ' | b'\t'));
 
@@ -280,9 +280,11 @@ impl<'source> CodeScanner<'source> {
             return Some(role);
         }
 
-        // Builtins outside the fixed source-word table share their canonical
-        // spelling owner. In particular, Dec01 and Dec257 are not builtin types.
-        if word == ERROR_TYPE_NAME || NumberScale::from_name(word).is_some() {
+        // Predefined types outside the source-word table use their canonical spellings.
+        // In particular, Dec01 and Dec257 are not builtin types.
+        if matches!(word, ERROR_TYPE_NAME | STRING_TYPE_SPELLING)
+            || NumberScale::from_name(word).is_some()
+        {
             self.contract_state = ContractState::None;
             return Some(CodeHighlightRole::Type);
         }

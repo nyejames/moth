@@ -784,7 +784,8 @@ fn function_parameter_default_stays_in_header_syntax_tokens() {
         .expect("expected one parameter shell");
     assert!(matches!(
         parameter.kind,
-        SignatureMemberKind::DeclaredType(ParsedTypeRef::BuiltinString { .. })
+        SignatureMemberKind::DeclaredType(ParsedTypeRef::Named { name, .. })
+            if string_table.resolve(name) == "String"
     ));
     assert!(
         cursor_has_string(

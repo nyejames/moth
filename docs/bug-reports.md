@@ -6,6 +6,16 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Type names receive generic diagnostics in signatures and optional patterns
+
+- Found in the syntax Phase 4 V4.2 audit. With `Label as [Char]` on the preceding line, `f {x I32 Label:}` reports `MOTH-SYNTAX-0001` (expected a comma). `f {x I32 String:}` reports the same diagnostic. Investigate whether signature parsing can point to the missing `->` or `:` instead.
+- After `Label as [Char]` and `value Label? = "x"` on separate lines, an `if value is:` arm `Label => io.line("match")` before an `else` arm reports `MOTH-RULE-0049` and suggests a capture. The same happens with `String` instead of `Label` and no alias declaration. Wrapping either name in capture delimiters fails because the name already denotes a visible type. Investigate suggesting a fresh binding instead.
+
+### Moth editor requires optional type markers to touch the type
+
+- Pre-existing editor mismatch found during the V4.2 review. In `@entry.moth`, put `$config` on one line and `label #[Char] ? = "ok"` on the next. `moth check` accepts it, but Tree-sitter marks the directive as `invalid_source_annotations` and exits 1. Removing the space before `?` makes both accept it.
+- Check both the shared optional type rule in `editors/tree-sitter-moth/common/types.js` and the `$config` attachment gate in `editors/tree-sitter-moth/common/scanner.h`. They currently expect an attached `?`.
+
 ### All-targets Clippy reports needless borrows in header tests
 
 - Found during the syntax Phase 4 gates. `cargo clippy --all-targets` reports two pre-existing `needless_borrow` lints in `src/compiler_frontend/headers/tests/parse_file_headers_declaration_tests.rs` near lines 985 and 1005. `just clippy` does not lint those test targets, so it stays green.

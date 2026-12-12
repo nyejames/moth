@@ -437,7 +437,7 @@ fn resolve_place_root<'a>(
                         "place root symbol had no string payload",
                     )
                 })?;
-            context.resolve_value_reference(symbol_id, span)?
+            context.resolve_value_reference(symbol_id, span, string_table)?
         }
         _ => {
             return Err(InfrastructureFailure::internal(

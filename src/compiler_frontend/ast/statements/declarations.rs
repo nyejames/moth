@@ -448,7 +448,7 @@ pub fn resolve_declaration_syntax(
     let source_build_config_context = config_constant_context && has_source_build_config_contract;
     if declaration_syntax.config_contract.is_some()
         && (config_resolution_context || source_build_config_context)
-        && build_input_type_from_parsed(&declaration_syntax.type_annotation).is_none()
+        && build_input_type_from_parsed(&declaration_syntax.type_annotation, string_table).is_none()
     {
         return Err(project_config::invalid_config_reason(
             path_fork.component(qualified_name),

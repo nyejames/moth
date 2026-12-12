@@ -435,11 +435,10 @@ fn logical_mix_rejects_non_bool_rhs_after_comparison() {
 
 #[test]
 fn scalar_type_called_as_function_is_rejected() {
-    // Bool, String, Char and explicit-width numeric tags share one builtin-scalar-type
+    // Bool, Char and explicit-width numeric tags share one builtin-scalar-type
     // dispatch; a call form must stay a type-as-call diagnostic, not an unknown-symbol call.
     for source in [
         "value = Bool(true)\n",
-        "value = String(1)\n",
         "value = Char(\"a\")\n",
         "value = U8(200)\n",
         "value = I32(\"42\")\n",

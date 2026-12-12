@@ -1293,6 +1293,7 @@ pub enum ReservedNameOwner {
     BuiltinType,
     Keyword,
     CoreTrait,
+    PredefinedTypeAlias,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

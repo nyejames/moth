@@ -169,7 +169,7 @@ fn special_member_default_reasons_win_over_missing_default_value() {
     }));
 
     let choice = parse_single_file_headers_with_entry(
-        "Response ::\n    Err |\n        message String =|,\n    Success,\n;\n",
+        "Response ::\n    Err |\n        message String = |,\n    Success,\n;\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );

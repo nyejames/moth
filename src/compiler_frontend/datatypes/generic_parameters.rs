@@ -6,6 +6,7 @@
 
 use crate::compiler_frontend::builtins::error_type::is_reserved_builtin_symbol;
 use crate::compiler_frontend::compiler_messages::InvalidDeclarationReason;
+use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::is_camel_case_type_name;
@@ -288,7 +289,7 @@ fn is_generic_parameter_name(name: &str) -> bool {
 }
 
 fn is_reserved_generic_parameter_name(name: &str) -> bool {
-    matches!(name, "Bool" | "String" | "Char")
+    matches!(name, "Bool" | "Char" | STRING_TYPE_SPELLING)
         || is_reserved_builtin_symbol(name)
         // Explicit-width spellings and `Byte` are builtin type names too, so a generic parameter
         // must not shadow them.

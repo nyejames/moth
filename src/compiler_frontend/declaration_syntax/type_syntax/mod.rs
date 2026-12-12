@@ -68,7 +68,6 @@ pub(crate) fn fixed_scalar_for_builtin_type_tag(tag: TokenTag) -> Option<FixedSc
 pub(crate) fn builtin_scalar_type_name_for_tag(tag: TokenTag) -> Option<&'static str> {
     match tag {
         TokenTag::DATATYPE_BOOL => Some("Bool"),
-        TokenTag::DATATYPE_STRING => Some("String"),
         TokenTag::DATATYPE_CHAR => Some("Char"),
         _ => fixed_scalar_for_builtin_type_tag(tag).map(FixedScalar::name),
     }
