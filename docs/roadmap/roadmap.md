@@ -25,6 +25,8 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Release CI and open audit remediation](./plans/ci-and-open-audit-remediation-plan.md) - **ACTIVE.** Qualify macOS release packaging first, then fix verified open findings in bounded checkpoints without blocking independent work on design questions.
 
+- TODO plan: Strengthen `$escape_html` before expanding `@core/html` attribute helpers. Encode the complete text once per application, including nested output, slot contributions and runtime expressions. Preserve resource and route identity until placement and encode the resolved text. Check const and runtime parity, quotes and ampersands in form values and image alternatives. Compare `.moth` and `.mtf` inputs for unintended Markdown or double encoding. Keep explicit child formatters local. Investigate implicit Markdown separately.
+
 - [First-party Core and Builder package programme](./plans/packages/first-party-package-programme.md). Partially complete and underway. **PAUSED**
 
 - [Boracle research](./plans/boracle-next-research-plans) and [production borrow checker development](./plans/production-borrow-checker.md): BC-06 B2 is accepted and supports C4 shared publication. Generated-relay targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Both optimisation proposals remain uncommissioned. Boracle research packages still need explicit activation. **ONGOING, RESEARCH RESTART PAUSED**
@@ -227,7 +229,7 @@ performs semantic symbol resolution or syntax diagnostics.
 - final builder selection syntax and a possible Moth-native build script system
 - package acquisition, admission and registry work is tracked only in the [Lappet roadmap](../../crates/lappet/roadmap.md)
 - persistent build artefact formats and precompiled package caches, separate from process-local compiler identity
-- explicit output transformation pipeline syntax
+- optional builder optimisation for release output, including HTML and CSS minification with external libraries. Keep the [ordered output pipeline](../build-system-design.md#deliberate-output-pipelines) separate from template semantics and source formatting. Pipeline syntax remains open.
 - cross-page browser chunk sharing beyond physical variant reuse
 - direct normal-sibling dependencies if real project evidence justifies them
 - UI event delivery, subscription teardown and redraw scheduling beyond the constrained callback surface
