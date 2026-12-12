@@ -53,7 +53,9 @@ See @../mon/#mon-format (MON format).
 
 ### Numeric and generic extensions @#numeric-and-generic-extensions
 
-A generic call uses its arguments and immediate expected result. A numeric
+A generic function uses its declared signature, arguments and immediate
+expected result. A concrete type can reach a nested call through a known
+parameter, including one fixed by another argument. A numeric
 literal can carry an unresolved numeric choice through a signature such as
 `A -> A`. A later use in the same body can settle that choice. Moth never
 searches trait implementations or reads a callee's body to choose the type.

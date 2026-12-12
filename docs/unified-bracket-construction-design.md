@@ -19,7 +19,7 @@ Read sections 1-5 for construction and inference, 6-9 for evaluation and collect
 
 - Named functions use `name {parameters -> results: body}`. Callback receiving signatures are head-only braces and contextual closures use `{names: body}`. Closure execution has separate capture, retention and runtime requirements.
 - Traits use `TRAIT = {method {This -> Result},}` and empty markers use `MARKER = {}`. Calls and constructors retain parentheses. Custom Types use `Name = (common fields : variants)` with the mandatory variant separator, nominal anonymous children and declaration-owned defaults.
-- Statement controls put their headers before their body braces, as in `if condition { ... }`, `loop source |names| { ... }` and `catch |err| { ... }`. Matches have logical-line `case` arms, and binary `else:` stays inside the same brace pair. Subjectless `if { ... }` selects ordered predicates. Standalone `select { ... }` offers channel operations for fair selection. Channels owns readiness and execution. Plain `{ ... }` scopes have no head separator. `$region name` labels each directly owned body of an eligible runtime statement under the declared-region contract.
+- Statement controls put their headers before their body braces, as in `if condition { ... }`, `loop source |names| { ... }` and `catch |err| { ... }`. Matches have logical-line `case` arms, and binary `else:` stays inside the same brace pair. Subjectless `if { ... }` uses `case` for ordered predicates or `when` for fair channel offers. Only the latter is statement-only and permits an omitted fallback. Channels owns readiness and execution. Plain `{ ... }` scopes have no head separator. `$region name` labels each directly owned body of an eligible runtime statement under the declared-region contract.
 - Pipes bind contextual pattern, loop and catch captures. Exclusive ranges use `to` and inclusive ranges use `through`, leaving `&` unassigned. Hard naming follows structural classification. Ordinary constants use snake_case. Every runtime anonymous literal node requires an established receiving type recursively. Const anonymous literals can still create identities that later materialise at runtime.
 - Bracket template controls retain their own heads. The headerless statement form `loop { ... }` does not enable `[loop: ...]`. Braces in raw text and embedded languages retain their literal meaning.
 
@@ -195,7 +195,9 @@ For `T = [I32]` the first row stores two integer collections. For `T = String` (
 The same generic function can duplicate the characters of one text or the elements of a list of texts.
 
 ```moth
-duplicate type Item {
+Item = ANY
+
+duplicate {
     items [Item] -> [Item]
 :
     return [..items, ..items]
@@ -709,7 +711,7 @@ Use token/category and typed-operation searches, not punctuation replacement alo
 
 The roadmap assigns one coordinated source cutover to the syntax migration. Keep its completion gates and downstream contracts aligned with the implementation.
 
-1. Use the post-removal tree for the source and codec cutover. The syntax coordinator owns shared callable heads, bodies and the `select` statement. Channels consumes its checked arm structure and supplies execution. Closure execution follows with its capture, retention, effect and backend acceptance gates.
+1. Use the post-removal tree for the source and codec cutover. The syntax coordinator owns shared callable heads, bodies and subjectless `if` with `when` arms. Channels consumes its checked arm structure and supplies execution. Closure execution follows with its capture, retention, effect and backend acceptance gates.
 2. Verify the const foundation and its prerequisite borrow-provenance correction on the activation tree as described in section 15. Recheck concurrent template, numeric, diagnostic, resource and memory changes before assigning work.
 3. Use typed bracket loops for collection construction. Immutable collection results from full statement loops remain an open design question.
 4. Use the shared repeated statement predicate loops delivered by Custom Types, including option capture. Channels owns channel receive, suspension, exhaustion, endpoint release, invocation joins and stream-draining verification.

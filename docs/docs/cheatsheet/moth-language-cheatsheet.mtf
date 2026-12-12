@@ -165,8 +165,9 @@ See @../custom-types (Custom Types).
 ## Branches and loops @#control
 
 `if` tests a condition. A subject followed by `case` arms matches a value.
-With no subject, `if` tests predicates in order and requires a final
-`else:`. Start the first case on the next line. `then` supplies a result
+With no subject, `case` tests predicates in order and requires a final
+`else:`. Use `when` for @#channels (channel readiness). Start the first arm
+on the next line. `then` supplies a result
 to the enclosing expression. `return` leaves the function.
 
 [codeblock, $code "moth":
@@ -204,7 +205,7 @@ A loop uses the same pipes to name values that enter its body.
 
 `to` excludes the end and `through` includes it. `continue` starts the next
 iteration. A plain brace pair limits local names. `$region scratch` on
-a scope, loop, statement conditional, statement match or `select` gives
+a scope, loop or statement `if` gives
 each entered body a lifetime. Use `into scratch` on a fresh allocation to place it there.
 See @../branching (Branching), @../loops (Loops) and
 @../memory/#declared-regions (Declared regions).
@@ -310,12 +311,15 @@ See @../templates (Templates) and @../template-directives (Template directives).
 
 ## Reusing behaviour @#reuse
 
-An alias gives a type another name. A generic introduces a type parameter.
-A trait names the operations a generic can use.
+An alias gives a type another name. A reusable generic names one limit.
+`ANY` accepts every eligible type and promises no operations. A trait like
+`DISPLAY_TEXT` requires explicit conformance. Each function or Custom Type
+gets its own parameters from the names it uses.
 
 [codeblock, $code "moth":
     UserId as I32
-    Box type Item = (value Item)
+    Item = ANY
+    Box of Item = (value Item)
     example Box of String = Box("Moth")
 
     DISPLAY_TEXT = {
@@ -330,8 +334,9 @@ A trait names the operations a generic can use.
     }
     Label must DISPLAY_TEXT
 
-    render type Item is DISPLAY_TEXT {
-        item Item -> String
+    Textual = DISPLAY_TEXT
+    render {
+        item Textual -> String
     :
         return item.display()
     }
@@ -369,13 +374,13 @@ an eligible `copy` to keep using the original. Scalars pass by value.
     loop << reader is |name| { io.line(name) }
 ]
 
-Use `select` to offer operations without committing to the first one.
+Use `when` arms in a subjectless `if` statement to offer operations.
 
 [codeblock, $code "moth":
-    select {
-        case incoming = << input if listening:
+    if {
+        when incoming = << input if listening:
             if incoming is |name| { io.line(name) }
-        case pending >> output:
+        when pending >> output:
             io.line("Sent")
         else:
             io.line("Nothing ready")
@@ -383,8 +388,8 @@ Use `select` to offer operations without committing to the first one.
 ]
 
 The guard enables an offer. Selection is fair and commits at most one ready operation.
-Omit `else:` to wait. A receive in an ordinary `if` runs when reached
-and may wait. See @../async (Channels and tasks).
+Omit `else:` to wait. Keep `when` and `case` in separate blocks. A receive
+in a `case` predicate runs when reached and may wait. See @../async (Channels and tasks).
 
 ## Files and projects @#projects
 

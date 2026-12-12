@@ -29,8 +29,10 @@ listed = sync_navigation(sidebar_id)!
     The coordinated Moth and MON migration covers braced callables, Custom
     Types, trait declarations, captures, `through` ranges, unified text,
     bracket construction and the `$runtime` fragment directive. It also
-    reserves `select`. Channel execution, closure execution and declared
-    regions have their own rows.
+    reserves `when` for readiness arms and keeps `select` available as a name.
+    Alpha uses declaration-local `type` and `is` bounds. Reusable declarations
+    such as `Item = ANY` and the release of `type` as a name come later.
+    Channel execution, closure execution and declared regions have their own rows.
 
     See @../design-scope/ (Design scope) for the language boundaries and
     @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/production-borrow-checker.md (the borrow checker tracker)
@@ -506,7 +508,7 @@ template comment, valid only as a template-body child. Presentation roles previe
             [: Deferred]
             [: None]
             [: Async / lifetime planning / full-control backends]
-            [$md: Parsing `select` and executing Channels are separate milestones. Pending support covers directional endpoints, dispatch, transferring sends, receives, bounded buffering, closure, fair selection, host integration and invocation-owned join and cancellation. The `$no_suspend` proof includes reachable calls, implicit joins and cleanup. Runtime delivery depends on validated access and lifetime facts. Full Wasm must consume the same execution and memory contract. See @../async (Channels).]
+            [$md: Parsing `when` arms in a subjectless `if` and executing Channels are separate milestones. Pending support covers directional endpoints, dispatch, transferring sends, receives, bounded buffering, closure, fair selection, host integration and invocation-owned join and cancellation. The `$no_suspend` proof includes reachable calls, implicit joins and cleanup. Runtime delivery depends on validated access and lifetime facts. Full Wasm must consume the same execution and memory contract. See @../async (Channels).]
         ]
 
         [data:

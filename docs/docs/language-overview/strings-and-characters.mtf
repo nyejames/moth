@@ -23,7 +23,9 @@ A function that takes a collection can work on a string. Look at the
 element type to see what the function repeats.
 
 [codeblock, $code "moth":
-    duplicate type Item {
+    Item = ANY
+
+    duplicate {
         items [Item] -> [Item]
     :
         return [..items, ..items]

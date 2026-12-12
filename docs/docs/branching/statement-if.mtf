@@ -1,4 +1,4 @@
-A statement `if` runs a block when its condition is `true`.
+A binary `if` statement runs a block when its condition is `true`.
 
 [codeblock, $code "moth":
     if ready {
@@ -25,10 +25,7 @@ Block and branch placement follows @../language-overview/#blocks-and-statements 
 An ordinary Boolean conditional also handles compile-time-known conditions.
 The frontend validates both branches before a known Bool selects the executable
 body. The selected lexical scope remains intact, and inactive downstream
-compiler work is absent. An unknown `Bool` lowers normally. Subjectless
-`if { ... }` decisions instead require explicit ordered predicate cases. See
-@#pattern-matching (Pattern matching). Use `select { ... }` for channel
-readiness. See @../async (Channels).
+compiler work is absent. An unknown `Bool` lowers normally.
 
 [codeblock, $code "moth":
     enabled #= false
@@ -59,8 +56,10 @@ Use a nested `if` inside the `else` body:
     }
 ]
 
-Use a full match when one value is being compared against several patterns,
-or subjectless ordered cases for several independent predicates.
+Use a full match to compare one value against several patterns. For
+independent predicates, use a subjectless `if` with ordered `case` arms.
+See @#pattern-matching (Pattern matching). A subjectless `if` with `when`
+arms chooses among ready channel operations. See @../async (Channels).
 
 ### Option statement capture
 

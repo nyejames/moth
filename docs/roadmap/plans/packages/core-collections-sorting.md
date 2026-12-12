@@ -107,7 +107,7 @@ Use the delivered mixed-backend owners rather than preserving any path named onl
 The declaration-like contract is:
 
 ```moth
-T #Type
+T = ANY
 
 sort {
     this ~[T],
@@ -116,7 +116,8 @@ sort {
 }
 ```
 
-This is a compiler-owned member rather than a source function copied into each module. The same
+This compiler-owned member checks the concrete element ordering separately.
+`ANY` alone provides no ordering guarantee. The same
 member is available on fixed `[N T]` collections. A fixed collection sorts only its logical occupied
 range and keeps its capacity.
 

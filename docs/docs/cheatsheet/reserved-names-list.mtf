@@ -1,16 +1,17 @@
-Moth reserves words for syntax, builtin types and compiler-owned symbols. Keywords are case-sensitive in source, but user identifiers can't
+Moth reserves words for syntax and certain builtin types. Keywords are
+case-sensitive in source, but user identifiers can't
 reclaim reserved words by changing ASCII case or adding leading underscores.
 Moth and MON share these lexical reservations. Source declarations separately enforce the casing required by their resolved category. MON data names do not inherit that casing rule.
 
 ### Keywords
 
-- **Control flow:** `if`, `else`, `case`, `select`, `then`, `loop`, `to`, `through`, `by`, `break`, `continue`, `return`, `catch`, `assert`
-- **Declarations and types:** `type`, `of`, `as`, `copy`, `cast`, `must`, `this`, `This`, `into`
+- **Control flow:** `if`, `else`, `case`, `when`, `then`, `loop`, `to`, `through`, `by`, `break`, `continue`, `return`, `catch`, `assert`
+- **Declarations and types:** `of`, `as`, `copy`, `cast`, `must`, `this`, `This`, `into`
 - **Word operators:** `is`, `not`, `and`, `or`
 - **Literals:** `true`, `false`, `none`
 
 `this` names the receiver. `This` names its type in a trait requirement.
-`return!` returns a failure. `async`, `yield` and `checked` are ordinary names.
+`return!` returns a failure. `async`, `yield`, `checked`, `on`, `select` and `type` are ordinary names.
 
 ### Builtin types
 
@@ -28,6 +29,8 @@ All spellings of `Dec` followed by ASCII digits are reserved, even invalid types
 ### Special names
 
 - `Error` - builtin error type.
+- `ANY` - builtin trait for every eligible generic argument. Moth protects only this exact name. `any` and `Any` stay available. MON accepts all three.
+- `NUMERIC`, `INTEGER`, `SIGNED_INTEGER`, `FLOAT`, `DEC`, `INT_16_PLUS`, `INT_32_PLUS` and `FLOAT_32_PLUS` - exact @../generics/#generic-limits (numeric limits). The shared decimal reservation still applies.
 - `Config` - reserved name under the shared lexical policy, including `config` and leading-underscore forms.
 - `io` - prelude namespace for `@core/io`.
 - `CASTABLE_TO_T`, `TRY_CASTABLE_TO_T` - builtin cast-trait families, replacing `T` with one of:

@@ -3,7 +3,8 @@ When you apply concrete types to a generic declaration, you get a concrete insta
 ### A concrete field-only type
 
 [codeblock, $code "moth":
-    Box type A = (
+    A = ANY
+    Box of A = (
         value A,
     )
 
@@ -16,7 +17,8 @@ When you apply concrete types to a generic declaration, you get a concrete insta
 ### A concrete type with variants
 
 [codeblock, $code "moth":
-    Maybe type A = (:
+    A = ANY
+    Maybe of A = (:
         Some = (value A),
         Empty,
     )
@@ -26,6 +28,6 @@ When you apply concrete types to a generic declaration, you get a concrete insta
 
 `Maybe of String` stores a `String` payload. `Maybe of I32` stores an `I32` payload.
 
-Generic shapes stay fixed while eligible numeric origins in their known fields
-can resolve within one body. This doesn't infer an unknown shape or a
-nonnumeric type argument. See @#generic-inference (Generic inference).
+Both variants need a receiving type, even the one without a payload.
+With the declaration above, write `missing Maybe of String = Maybe::Empty`.
+See @#type-application (Type application).

@@ -18,7 +18,7 @@
     sidebar_id
 
 [$in title:["Generics"]]
-[$in description:["Declaration-site generics, type application and local inference in Moth."]]
+[$in description:["Reusable generic declarations, type application and local inference in Moth."]]
 [$in head:[language_theme_head]]
 
 [navbar]
@@ -27,14 +27,13 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Generics
 
-    Generics let one declaration describe a family of concrete Custom Types
-    or functions. Moth specialises each use statically and doesn't expose erased
-    generic values at runtime.
+    Use `Item = ANY` to name a generic that accepts any eligible type.
+    A function uses the name in its signature. A Custom Type lists it
+    after `of`. Each declaration gets its own parameter and each use
+    resolves to a concrete instance at compile time.
 
-Ordinary type inference uses immediate arguments and receiving types. A
-bounded numeric-origin exception can carry an existing numeric value through
-a generic signature to later exact uses in the same body. It never searches
-callee bodies or the whole program.
+    Function calls infer their types from arguments and receiving context.
+    For a generic Custom Type, supply a receiving type such as `Box of String`.
 ]
 
 [section:

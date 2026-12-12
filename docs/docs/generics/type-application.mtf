@@ -1,27 +1,59 @@
-Concrete generic instances are created with `of` in type position.
+In a Custom Type declaration, `of` lists the generic parameters.
+In a type position, it applies arguments in that declared order.
 
 ### Type application syntax
 
 [codeblock, $code "moth":
+    Item = ANY
+    Box of Item = (value Item)
+
     number_box Box of I32 = Box(42)
     text_box Box of String = Box("hello")
 
-    Pair type A, B = (
-        first A,
-        second B,
+    First = ANY
+    Second = ANY
+    Pair of First, Second = (
+        first First,
+        second Second,
     )
 
     item Pair of String, I32 = Pair("count", 3)
 ]
 
-### Exact type application contract
+### Constructor receiving types
 
-- `of` applies concrete type arguments in type position.
-- Argument count must match the generic declaration.
-- Each argument must be a valid concrete type.
-- Different concrete argument lists produce different semantic types.
-- Constructors use ordinary constructor syntax.
-- Explicit generic free-function call type arguments are not supported.
+A generic Custom Type constructor needs the complete applied type
+independently of its own arguments. An annotation, return slot, field,
+default context, collection element or resolved call parameter can supply
+it. This applies to variants with or without payloads. Even already typed
+arguments cannot determine an application on their own.
+
+A generic function can obtain its parameters from arguments. Its return
+slot then supplies an applied type to the constructor in the body.
+
+[codeblock, $code "moth":
+    First = ANY
+    Second = ANY
+    Pair of First, Second = (first First, second Second)
+
+    make_pair {
+        left First, right Second -> Pair of First, Second
+    :
+        return Pair(left, right)
+    }
+
+    count I32 = 3
+    name = "Moth"
+    -- Rejected: missing = Pair(count, name)
+    direct Pair of I32, String = Pair(count, name)
+    inferred = make_pair(count, name)
+]
+
+Every application supplies one type per parameter and respects its limit.
+In a generic declaration, arguments can themselves be parameters established
+by that declaration. Every concrete instance resolves all of them.
+Constructors use ordinary parentheses or variant syntax. Neither constructors
+nor function calls take explicit type arguments in expression position.
 
 ### Nested `of` boundary
 

@@ -108,7 +108,7 @@ The original C4 blockers are unsoundness cases. After receiving `Box(items), ite
 
 The prototype adds pairwise view links beside the local root sets and groups return links by exit. It accepts a direct `select` call but rejects the forwarded shape after it flattens those groups in `collect_call_results`. The original source probe put `selected.left` in a new writable box and mutated that retained referent. Baseline acceptance is not proof that this mutation is legal: it can exercise the independent read-only permission bypass. The following positive control uses an explicit graph copy. The spelling and diagnostic observations refer to the Alpha compilers used in this investigation.
 
-When porting these controls at cutover, rename the `select` helper and its calls to `choose_pair`. The new keyword is reserved. Keep the historical probes and traces here in their measured grammar.
+Keep the `select` helper name at cutover. Preserve the historical probes and traces here in their measured grammar.
 
 ```moth
 Pair = |left {I32}, right {I32}|

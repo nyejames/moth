@@ -24,6 +24,11 @@ Meaningful dependency and local validation order remain required. Historical
 precedence between independent phases may change deliberately and deterministically.
 The recorded diagnostic winners below describe their inspected trees.
 
+Rows 12 and 13 describe the earlier generic surface. For the later reusable
+generics migration use [generic inference][generics] for concrete nested
+receivers and generic construction, and [conformance][conformance] for the
+builtin `ANY` exception.
+
 The [roadmap](../roadmap.md) bounds pre-syntax preparation to retained-work
 verification and handoff. Required readiness, selected-signature, default and
 remaining D1/D2 work resumes immediately after the coordinated syntax cutover.

@@ -91,10 +91,13 @@ guard and body. Case and fallback headers are canonically indented one level,
 with body statements another level. Binary `else:` aligns with its `if`.
 Indentation does not determine parsing.
 
-A subjectless `if { ... }` requires at least one ordinary predicate case and
-a final fallback. It selects the first successful case in source order.
-The separate `select { ... }` statement chooses fairly among ready channel
-offers and allows an optional fallback. See @../branching/#pattern-matching
+A subjectless `if { ... }` takes its meaning from the first arm on the
+next logical line. Use `case` to try predicates in order with a required
+final `else:`. Use `when` to choose fairly among ready channel operations.
+Only the statement form accepts `when`. It waits if no offer is ready unless
+a final `else:` supplies an immediate fallback. Use one kind of arm per
+block. Both forms share the line and body rules above.
+See @../branching/#pattern-matching
 (Pattern matching) and @../async (Channels and readiness).
 
 A missing closing brace belongs to its opener. A brace or colon in quoted

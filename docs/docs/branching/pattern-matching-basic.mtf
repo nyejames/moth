@@ -33,4 +33,5 @@ For independent conditions, omit the subject and use ordered cases:
 
 The first true condition wins. This form needs a final `else:`. See
 @#pattern-matching (Pattern matching) for the full selection rules.
-Use `select { ... }` for channel readiness. See @../async (Channels).
+For channel readiness, use a subjectless `if` with `when` arms. See
+@../async (Channels).

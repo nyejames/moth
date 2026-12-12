@@ -1,21 +1,28 @@
-Use `of` to choose the concrete type for a generic declaration.
+In a Custom Type declaration, `of` lists the generic parameters in order.
+In a type annotation, `of` supplies the types in that same order.
 
 ### One argument
 
 [codeblock, $code "moth":
-    Box type A = (
+    A = ANY
+    Box of A = (
         value A,
     )
 
     text_box Box of String = Box("hello")
 ]
 
+The annotation supplies `String`. Writing `text_box = Box("hello")`
+would leave the constructor without a receiving type.
+
 ### Several arguments
 
 [codeblock, $code "moth":
-    Pair type A, B = (
-        first A,
-        second B,
+    First = ANY
+    Second = ANY
+    Pair of First, Second = (
+        first First,
+        second Second,
     )
 
     item Pair of String, I32 = Pair("count", 3)

@@ -27,7 +27,7 @@ Moth is reference-semantic. Existing values use shared, read-only access by defa
 
 Garbage collection is a permitted physical representation of a topology that has already been proven legal. It is not the semantic correctness baseline. GC cannot legalise an invalid or unproven topology, and a release build on a backend that advertises full memory control must not fall back to a tracing collector.
 
-**Region** is Moth's general semantic lifetime-owner concept. An **inferred region** is chosen by the compiler. A **declared region** is a hard lifetime introduced by `$region name`, with explicit membership through `into name`. The directive labels each directly owned body of a standalone runtime scope, loop, statement conditional, statement match or `select`. A selected body gets its own region and each loop iteration starts a fresh activation. A declared region is not necessarily a physical arena.
+**Region** is Moth's general semantic lifetime-owner concept. An **inferred region** is chosen by the compiler. A **declared region** is a hard lifetime introduced by `$region name`, with explicit membership through `into name`. The directive labels each directly owned body of a standalone runtime scope, loop or statement `if` (including `when` arms). A selected body gets its own region and each loop iteration starts a fresh activation. A declared region is not necessarily a physical arena.
 
 A plain statement scope `{ ... }` controls binding visibility and preserves
 enclosing control-flow targets. It creates no declared region or task join.

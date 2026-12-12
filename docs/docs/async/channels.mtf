@@ -87,46 +87,71 @@ A receive uses `none` to mean the channel has drained. To send an optional value
 
 ### Selecting a ready operation
 
-Use a `select` statement to choose fairly among ready channel operations.
-The keyword tells you how the cases compete before you read the first offer.
-Ordinary subjectless `if` checks predicates in order and requires a fallback.
-See @../branching/#pattern-matching (Pattern matching).
+Use `if` without a subject and start each channel offer with `when`. Moth
+prepares the offers in source order. The scheduler chooses fairly among
+the ready ones.
 
 [codeblock, $code "moth":
-    select {
-        case incoming = << reader if listening:
+    if {
+        when incoming = << reader if listening:
             handle(incoming)
-        case pending >> writer:
+        when pending >> writer:
             io.line("sent")
         else:
             io.line("nothing ready")
     }
 ]
 
-Write `select` on its own. Both `if select` and `if <>` are invalid. A
-`select` statement cannot supply a value.
+The first arm determines how a subjectless `if` works. A `when` arm starts a
+readiness selection, which is a statement and cannot supply a value. A
+`case` arm starts a series of ordered tests. A block cannot mix `case` and
+`when` arms. An `if` with a subject cannot have `when` arms.
 
-A readiness block requires at least one `case`. The first case begins on the
-next logical line after the opening brace. Each arm starts a logical line
-with `case` and offers one send or receive followed by a nonempty body. A
-final fallback may have an empty body. A colon ends the operation and its
-optional Boolean guard. The body can start on that line or continue on later
-lines. The next arm at the same depth or the closing brace ends the body.
-Case and fallback headers are canonically indented one level, with statements
-another level. Commas do not separate arms.
+Write at least one `when` arm, starting on the next logical line after
+`if {`. Each `when` starts a logical line and offers one send or receive. A
+colon ends the offer and its optional Boolean guard. Each offer needs a
+nonempty body, which can start on that line or continue on later lines.
+The next arm at the same depth or the closing brace ends the body. A
+final line-initial `else:` may have an empty body. Follow the same layout
+as @../branching/#pattern-matching (Pattern matching).
 
-A winning receive binds its optional result in that arm's body. Write `case << reader:` to receive and discard it. A trailing `if` guard enables a candidate when its Bool is true. The guard reads existing bindings. The prospective receive binding first exists after its operation wins. A Boolean expression or value pattern alone cannot serve as a readiness arm.
+A winning receive binds its optional result in that arm's body. Write
+`when << reader:` to discard the result. A trailing `if` guard enables the
+offer when true. It can read existing bindings such as `listening` above.
+It cannot read `incoming`, which first exists after that receive wins.
+Sibling arms can reuse the name. Ordinary no-shadowing rules apply within
+each arm.
 
-Without `else:`, selection waits for an enabled operation. With `else:`, it takes the fallback immediately if none are ready. If every guard is false and there is no fallback, the task has no channel operation to wake it. Its owner can still cancel it. Deadlock is reported when the whole execution can no longer make progress.
+Without `else:`, selection waits until an enabled operation is ready. With `else:`, it takes the fallback immediately if none are ready. If every guard is false and there is no fallback, the task has no channel operation to wake it. Its owner can still cancel it. Deadlock is reported when the whole execution can no longer make progress.
 
-A readiness case requires a complete send or receive offer. An ordinary
-subjectless `if` case such as `case (<< reader) is |message|:` instead executes
-a receive when reached and may wait. It is not a readiness probe. An offer
-cannot silently change an ordinary predicate selection into readiness.
+An ordinary predicate such as `case (<< reader) is |message|:` executes a
+receive when reached and may wait. A predicate or a call alone cannot
+follow `when`. To dispatch a child, write `>> worker(writer)` in the body.
 
-Selection arbitrates fairly among ready arms. A live reader becomes ready with `none` once the last writer releases its endpoint and the buffer drains. Handle or disable that arm in a repeated selection. Using a reader after `reader.close()` is an error. A live writer with no remaining receivers is ready with a failed send.
+A live reader becomes ready with `none` once the last writer releases its endpoint and the buffer drains. Handle or disable that arm in a repeated selection. Using a reader after `reader.close()` is an error. A live writer with no remaining receivers is ready with a failed send.
 
 Selection commits at most one operation. Readiness and commit form one scheduler transaction. Losing receive arms consume nothing and losing send arms transfer nothing. Registration, wake-up, cancellation and removal of losing operations must avoid lost wake-ups and double completion. Operand evaluation and error order remain explicit. For each arm in authored order, evaluate its guard first (if present), then prepare its operands only if enabled. Evaluate each once. Preparation cannot suspend. A preparation failure follows ordinary failure delivery before commitment. Commit only the winner and destroy unused fresh temporaries. Side effects performed in preparation are not undone. A selected failed send follows ordinary failure delivery and does not run its success arm.
+
+To repeat a selection, put the `if` inside a loop. Here a stop signal or
+the end of either stream ends the loop.
+
+[codeblock, $code "moth":
+    loop {
+        if {
+            when incoming = << reader:
+                if incoming is |name| {
+                    io.line(name)
+                else:
+                    break
+                }
+            when << stop:
+                break
+        }
+    }
+]
+
+Each iteration offers both receives again. The loop itself takes no
+`when` arms. Use `loop << reader is |name| { ... }` to drain one reader.
 
 ### Function-scoped concurrency
 

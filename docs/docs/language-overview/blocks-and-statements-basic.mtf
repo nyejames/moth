@@ -37,6 +37,6 @@ Only the first branch can use its local name `message`. Indentation shows
 the nesting. Braces mark the block and the construct determines scope.
 
 Use `{ ... }` for a plain local scope. Place `$region scratch` above a runtime
-scope, loop, statement `if` or `select` to give each entered body a declared
+scope, loop or statement `if` to give each entered body a declared
 lifetime. Explicit `into scratch` places storage there. See
 @../memory/#declared-regions (Declared regions) for the placement rules.

@@ -50,11 +50,11 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     ## Choose a ready operation
 
-    Use `select` to offer one or more channel operations. Here the task checks for a name without waiting.
+    Use `if` without a subject and write a `when` arm for each channel operation. Here the task checks for a name without waiting.
 
     [codeblock, $code "moth":
-        select {
-            case incoming = << reader if listening:
+        if {
+            when incoming = << reader if listening:
                 if incoming is |name| {
                     io.line(name)
                 }
@@ -63,7 +63,7 @@ listed = sync_navigation(sidebar_id)!
         }
     ]
 
-    Each `case` offers one send or receive. The optional guard checks an existing binding, `listening`, before offering the receive. Only the winning body can use `incoming`, which holds the optional result. Write `case << reader:` to discard the received value.
+    Each `when` offers one send or receive. The optional guard checks an existing binding, `listening`, before offering the receive. Only the winning body can use `incoming`, which holds the optional result. Write `when << reader:` to discard the received value.
 
     The scheduler selects fairly among ready operations and commits at most one. A losing receive consumes nothing and a losing send retains its payload. The final `else:` runs immediately when no enabled operation is ready. Omit it to wait. For an unconditional operation, write the send or receive directly.
 

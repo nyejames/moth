@@ -30,7 +30,7 @@ an instruction to reinterpret the declaration.
 - Functions, methods, fields, parameters, local bindings and constants use
   `snake_case`. Top-level and exported constants follow the same rule.
 - Captures, region names and namespaces use `snake_case`.
-- Custom Types, variants, type aliases and generic parameters use `PascalCase`.
+- Custom Types, variants, type aliases, reusable generics and generic parameters use `PascalCase`.
 - Traits use `UPPER_CASE`, such as `DISPLAY_TEXT`.
 - Import aliases and public renames follow the resolved symbol's category.
 
@@ -62,9 +62,9 @@ valid in structurally determined categories. These checks use Unicode
 character properties rather than imposing an ASCII-only identifier policy.
 
 Compile-time evaluation and declaration category are separate. `#` does not
-make a name type-like or permit uppercase value constants. Generic type
-metadata keeps its type-like category even in a grammar that marks it as
-compile-time information.
+make a name type-like or permit uppercase value constants. In `Item = ANY`, the right side resolves to a trait, so `Item` names a
+reusable generic. A value on the right keeps its ordinary binding rules.
+See @../generics/#generic-declarations (Generic declarations).
 
 The parser may use case when ranking repairs for malformed input. It cannot
 use a name's case to select the meaning of otherwise valid code. In a Custom
@@ -87,8 +87,16 @@ case-sensitive, including `this` and `This`. `moth-lexical` owns one shared
 source-word inventory and user-name predicate for Moth and MON, including
 reserved-only names. The predicate strips leading underscores and
 matches reserved words without regard to ASCII case. It applies no Unicode
-normalisation or XID substitution. The channel readiness keyword `select`
-therefore reserves `select`, `Select` and `_SELECT` in both Moth and MON.
+normalisation or XID substitution. The channel readiness keyword `when`
+therefore reserves `when`, `When` and `_WHEN` in both Moth and MON.
+
+`on`, `select` and `type` follow ordinary naming rules. A variant can be
+named `On`. A helper called `select` can take a parameter named `type`.
+A Custom Type can be named `Type`.
+
+Moth predefines the exact trait name `ANY` through name lookup. It cannot
+be shadowed. Names such as `any`, `Any` and `_ANY` remain available in
+their usual categories. MON permits all four spellings.
 
 Lexical validity and source declaration-category naming are separate checks.
 MON shares the lexical and reserved-name rules only. Its data labels,
@@ -100,7 +108,8 @@ family: bare `dec` and any ASCII-digit suffix match after leading underscores
 are removed, without regard to case. This includes invalid type spellings such
 as `dec01` and `dec257`. `DecBox` remains an ordinary name.
 
-Only `Dec` and `Dec0` through `Dec256` name decimal types. A name can
+The exact spelling `DEC` names a closed numeric family in a generic
+limit. Only `Dec` and `Dec0` through `Dec256` name decimal types. A name can
 therefore be reserved without naming a valid type.
 
 Moth predefines `String` as a transparent alias for `["[Char]"]`.
