@@ -33,8 +33,9 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
     function_body_by_name, start_function_body,
 };
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_first_error_rendered_message, first_ast_error_view,
-    parse_single_file_ast, parse_single_file_ast_diagnostic,
+    assert_ast_diagnostic, ast_error_count, ast_error_primary_span,
+    ast_first_error_rendered_message, first_ast_error_view, parse_single_file_ast,
+    parse_single_file_ast_diagnostic,
 };
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -764,10 +765,109 @@ fn oversized_equality_run_keeps_its_operator_kind_and_first_token() {
 
 #[test]
 fn unsupported_bracket_operands_keep_current_grammar_diagnostics() {
-    for source in ["items = [..xs]\n", "items = {1, 2}\n", "items = #[1]\n"] {
+    for source in ["items = {1, 2}\n", "items = #[1]\n"] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
     }
+}
+
+#[test]
+fn spread_is_rejected_at_the_operator_outside_an_ordinary_head() {
+    for (source, operator, reason) in [
+        (
+            "items = ..xs\n",
+            "..",
+            "invalid_expression.misplaced_spread",
+        ),
+        (
+            "take {xs [I32]:\n}\nvalues [I32] = [1]\ntake(..values)\n",
+            "..",
+            "invalid_expression.misplaced_spread",
+        ),
+        (
+            "if ..xs {\n}\n",
+            "..",
+            "invalid_expression.misplaced_spread",
+        ),
+        (
+            "items ~= [1]\n~items = ..items\n",
+            "..",
+            "invalid_expression.misplaced_spread",
+        ),
+        (
+            "bad #= [$code ..lang: example]\n",
+            "..",
+            "invalid_expression.misplaced_spread",
+        ),
+        (
+            "xs [I32] = [1]\nitems = [...xs]\n",
+            "...",
+            "invalid_expression.spread_typo",
+        ),
+        (
+            "items [I32] = [1]\ntext String = [:[...items]]\n",
+            "...",
+            "invalid_expression.spread_typo",
+        ),
+        (
+            "items [I32] = [1]\nvalues [I32] = [:[...items]]\n",
+            "...",
+            "invalid_expression.spread_typo",
+        ),
+        ("items = ...xs\n", "...", "invalid_expression.spread_typo"),
+        (
+            "items = [.., 2]\n",
+            "..",
+            "invalid_expression.missing_spread_operand",
+        ),
+    ] {
+        assert_spread_operator_diagnostic(source, operator, "MOTH-SYNTAX-0023", reason);
+    }
+    parse_single_file_ast("xs [I32] = [1]\nitems = [..xs]\n");
+    parse_single_file_ast(
+        "xs [I32] = [1]\nitems = [..xs, 2]\ncount = items.length()\nratio = 1.25\n",
+    );
+}
+
+#[test]
+fn map_spread_precedes_mixed_entry_diagnostics_but_nested_values_are_legal() {
+    for (source, repair) in [
+        ("bad = [..\"k\" = 1]\n", "bad = [\"k\" = 1]\n"),
+        ("bad = [\"k\" = ..1]\n", "bad = [\"k\" = 1]\n"),
+        ("bad = [0, ..\"k\" = 1]\n", "bad = [\"j\" = 0, \"k\" = 1]\n"),
+    ] {
+        assert_spread_operator_diagnostic(
+            source,
+            "..",
+            "MOTH-SYNTAX-0033",
+            "invalid_map_literal.spread_not_allowed",
+        );
+        parse_single_file_ast(repair);
+    }
+    assert_spread_operator_diagnostic(
+        "bad = [\"k\" = ...items]\n",
+        "...",
+        "MOTH-SYNTAX-0023",
+        "invalid_expression.spread_typo",
+    );
+    parse_single_file_ast("xs [I32] = [1, 2]\nmap = [\"k\" = [..xs]]\n");
+}
+
+fn assert_spread_operator_diagnostic(source: &str, operator: &str, code: &str, reason: &str) {
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_eq!(ast_error_count(&failure), 1, "{source}");
+    let diagnostic = assert_ast_diagnostic(&failure, code, Some(reason));
+    let span = ast_error_primary_span(diagnostic).expect("the operator owns the source span");
+    let range = span
+        .local()
+        .inline_range()
+        .expect("short authored operator");
+    let start = source.find(operator).expect("fixture operator");
+    assert_eq!(
+        (range.start() as usize, range.end() as usize),
+        (start, start + operator.len()),
+        "{source}"
+    );
 }
 
 #[test]

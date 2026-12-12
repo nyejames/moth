@@ -1053,6 +1053,7 @@ fn retained_template_intake_captures_the_authored_constraint_set() {
             domain,
             fragment,
             crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin::Head,
+            None,
         )
         .expect("a pending head intake should register");
     drop(construction);

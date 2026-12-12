@@ -145,6 +145,8 @@ pub(crate) struct TemplateIrNode {
     /// Exact source span for diagnostics and source-map output.
     pub(crate) span: Option<SourceSpan>,
     pub(crate) ordered_role: Option<OrderedContributionRole>,
+    /// For direct head spreads the node's authored span is the spread operator.
+    pub(crate) authored_spread: bool,
 }
 
 impl TemplateIrNode {
@@ -154,6 +156,7 @@ impl TemplateIrNode {
             kind,
             span,
             ordered_role: None,
+            authored_spread: false,
         }
     }
 }
@@ -398,6 +401,7 @@ pub(crate) enum RetainedNumericIntakeRole {
         expression_site: ExpressionSiteId,
         origin: TemplateSegmentOrigin,
         output: ConstructionOutput,
+        receiver_witness: Option<SourceSpan>,
     },
 
     /// A conditional loop header whose boolean condition is retained: completion installs the

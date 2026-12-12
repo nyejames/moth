@@ -415,6 +415,7 @@ define_stable_reason_keys! {
     &InvalidMapLiteralReason::MissingKeyExpression => "invalid_map_literal.missing_key_expression",
     &InvalidMapLiteralReason::MissingValueExpression => "invalid_map_literal.missing_value_expression",
     &InvalidMapLiteralReason::BodyNotAllowed => "invalid_map_literal.body_not_allowed",
+    &InvalidMapLiteralReason::SpreadNotAllowed => "invalid_map_literal.spread_not_allowed",
     },
 
     InvalidGenericParameterReason => {
@@ -543,6 +544,10 @@ define_stable_reason_keys! {
         &InvalidTemplateStructureCode::BodyChildMustBeExpression
         | &InvalidTemplateStructureCode::BodyChildMapMustBeOutsideText => "invalid_template_structure.body_child_must_be_expression",
         &InvalidTemplateStructureCode::OrdinaryEntryFragment => "invalid_template_structure.ordinary_entry_fragment",
+        &InvalidTemplateStructureCode::SpreadInSlotArgument => "invalid_template_structure.spread_in_slot_argument",
+        &InvalidTemplateStructureCode::SpreadRequiresCollection => "invalid_template_structure.spread_requires_collection",
+        &InvalidTemplateStructureCode::SpreadRequiresString => "invalid_template_structure.spread_requires_string",
+        &InvalidTemplateStructureCode::SpreadRequiresCompletedValue => "invalid_template_structure.spread_requires_completed_value",
         &InvalidTemplateStructureCode::OrderedConstruction => "invalid_template_structure.ordered_construction",
     },
 
@@ -1043,6 +1048,9 @@ define_stable_reason_keys! {
     &InvalidExpressionReason::EmptyRuntimeAnonymousRecord => "invalid_expression.empty_runtime_anonymous_record",
     &InvalidExpressionReason::AnonymousRecordFieldNotNamed => "invalid_expression.anonymous_record_field_not_named",
     &InvalidExpressionReason::NotAfterOperand => "invalid_expression.not_after_operand",
+    &InvalidExpressionReason::MisplacedSpread => "invalid_expression.misplaced_spread",
+    &InvalidExpressionReason::SpreadTypo => "invalid_expression.spread_typo",
+    &InvalidExpressionReason::MissingSpreadOperand => "invalid_expression.missing_spread_operand",
     },
 
     InvalidStandaloneStatementReason => {

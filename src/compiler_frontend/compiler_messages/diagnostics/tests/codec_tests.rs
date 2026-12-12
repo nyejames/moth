@@ -314,6 +314,39 @@ fn message_less_labels_encode_to_none_and_keep_their_span() {
 }
 
 #[test]
+fn spread_structure_reasons_round_trip_through_unit_codec() {
+    use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason as Reason;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::InvalidTemplateStructureCode;
+    use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+
+    for (reason, type_id) in [
+        (
+            Reason::SpreadRequiresCollection {
+                type_id: builtin_type_ids::BOOL,
+            },
+            Some(builtin_type_ids::BOOL),
+        ),
+        (
+            Reason::SpreadRequiresString {
+                type_id: builtin_type_ids::CHAR,
+            },
+            Some(builtin_type_ids::CHAR),
+        ),
+        (Reason::SpreadInSlotArgument, None),
+        (Reason::SpreadRequiresCompletedValue, None),
+    ] {
+        let code = InvalidTemplateStructureCode::of(&reason);
+        let mut words = [0];
+        UnitFact::<InvalidTemplateStructureCode>::encode(&code, &mut words).unwrap();
+        let decoded = UnitFact::<InvalidTemplateStructureCode>::decode(&words).unwrap();
+        assert_eq!(decoded.to_reason(type_id, None), Some(reason));
+        if type_id.is_some() {
+            assert!(decoded.to_reason(None, None).is_none());
+        }
+    }
+}
+
+#[test]
 fn template_head_conflict_codec_round_trips_every_reason_and_kind() {
     use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::OptTemplateHeadConflictFact;
     use crate::compiler_frontend::compiler_messages::{

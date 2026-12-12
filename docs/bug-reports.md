@@ -225,8 +225,8 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
 - Nested variant: publish `nested #= [:[box:[if true: ]][$slot]]` from another module. With a runtime sibling `[if show:extra]` and `show = false`, rendering a local copy produces `""`, but rendering the import produces `"<b> </b>"`. Const publication flattens the nested decorator with its already-selected body. The nested runtime mismatch reproduces unchanged on base `d546a67e2`.
 - Next: agree on one rule for both lanes, then verify both direct and nested decorators across imports.
 
-### Template contributions do not propagate failures to an enclosing catch
+### Deferred numeric template contributions do not reach an enclosing `catch`
 
-- Inside a const function with `source = [1, 2]`, `text String = [:[source.get(9)]] catch: return "x";` reports `MOTH-SYNTAX-0002` at `catch` on base `8ecaba65a`. The ordered form `values [I32] = [:[source.get(9)][2]] catch: return 7;` reports the same diagnostic.
-- The ordinary bracket `values [I32] = [source.get(9), 2] catch: return 7;` recovers and returns `7`.
-- Investigate how the expression parser returns template values to the receiver and how the catch boundary discovers fallible operands retained in TIR.
+- Reproduction: inside a const function, write `source = [1, 2]`, then `values [I32] = [:[source.get(9)][2]] catch: return 7;`, and otherwise return `values.length()`. Call the function at compile time.
+- Observed: `catch` reports `invalid_fallible_handling.catch_on_non_fallible`. The ordinary bracket `[source.get(9), 2]` recovers and returns `7`. Annotating `source [I32]` also lets the colon body recover.
+- Where: the unannotated local makes `NumericTemplateIntake` retain the contribution until numeric body-root completion. The enclosing catch is built before that phase and sees no typed failure. Replay currently validates typed failures at the retained contribution, before the enclosing catch can consume them.

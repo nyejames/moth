@@ -1,0 +1,9 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "const=1,2,3, observed=1,2,3, nav=Examples | text=Moth docs! runtime=1,2,7,3,4,5, calls=1 source=1,2,9, row=1,2, | generic=docs/8,9, | failure=99 kept=42, calls=1 | local=99,1/99,1/99,1 return=7/7/7/fallback controls=99,/98, guard=99,/5,3,0,2, cast=5,7, argument=99/3"
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain_in_order = ["<h1>Moth docs!</h1>"]

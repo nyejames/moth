@@ -940,7 +940,17 @@ fn resolved_catch_site(
     string_table: &mut StringTable,
 ) -> Result<(OwnedExpr, TypeId, Vec<TypeId>), ExpressionParseError> {
     match producer_catch_site(expression, expression_builder)? {
-        ProducerCatchOutcome::Producer(producer) => producer.recovery(expression_builder),
+        ProducerCatchOutcome::Producer(mut producer) => {
+            let span = expression_builder.view_owned(expression)?.span();
+            producer.validate_recovery(
+                expression_builder,
+                context,
+                type_interner.environment(),
+                string_table,
+                span,
+            )?;
+            producer.recovery(expression_builder)
+        }
         ProducerCatchOutcome::NoErrorChannel(expression) => {
             let span = expression_builder.view_owned(expression)?.span();
             completed_catch_attachment(

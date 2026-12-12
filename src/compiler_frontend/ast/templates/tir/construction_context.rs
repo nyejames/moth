@@ -11,10 +11,12 @@ use std::rc::Rc;
 
 use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
+use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralReceiver;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, DeferredNumericExpression, DeferredRangeHeader, NumericBindingId,
     NumericConstructionDomainId, StatementExpression,
 };
+use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, SlotPlaceholder, Style, TemplateSegmentOrigin, TemplateType,
@@ -59,6 +61,11 @@ pub(crate) struct TemplateConstructionContext {
     /// The parser can use the Text default without establishing a Text receiver
     /// for nested children. Only the resolved output is kept in the finished TIR.
     output: Option<ConstructionOutput>,
+    pub(in crate::compiler_frontend::ast::templates) first_spread_witness: Option<SourceSpan>,
+    pub(in crate::compiler_frontend::ast::templates) waiting_for_head_spread: bool,
+    pub(in crate::compiler_frontend::ast::templates) classified_head_spread: Option<bool>,
+    pub(in crate::compiler_frontend::ast::templates) ordered_spread_receiver:
+        Option<OrderedLiteralReceiver>,
     pub(in crate::compiler_frontend::ast::templates) receiverless_interpolation: bool,
     pub(in crate::compiler_frontend::ast::templates) infer_generic_element: bool,
 }
@@ -87,6 +94,10 @@ impl TemplateConstructionContext {
             span,
             source_constraints: SourceConstraintSet::default(),
             output: None,
+            first_spread_witness: None,
+            waiting_for_head_spread: false,
+            classified_head_spread: None,
+            ordered_spread_receiver: None,
             receiverless_interpolation: false,
             infer_generic_element: false,
         }
@@ -134,6 +145,43 @@ impl TemplateConstructionContext {
         // Only leading layout preceded the first declared generic element.
         self.children.clear();
         self.set_output(output);
+    }
+
+    /// The first spread fixes the receiver for already parsed head operands too.
+    pub(in crate::compiler_frontend::ast::templates) fn commit_head_spread_output(
+        &mut self,
+        output: ConstructionOutput,
+        witness: SourceSpan,
+        mut validate_head: impl FnMut(
+            ExprId,
+            Option<SourceSpan>,
+        ) -> Result<Option<OrderedContributionRole>, TemplateError>,
+    ) -> Result<(), TemplateError> {
+        let mut store = self.store.borrow_mut();
+        for &id in &self.children {
+            let node = store.node_mut(id)?;
+            match &mut node.kind {
+                TemplateIrNodeKind::DynamicExpression { expression, .. } => {
+                    node.ordered_role = validate_head(*expression, node.span)?;
+                }
+                TemplateIrNodeKind::RetainedNumericIntake(
+                    RetainedNumericIntakeRole::Expression {
+                        output: retained_output,
+                        receiver_witness,
+                        ..
+                    },
+                ) => {
+                    *retained_output = output;
+                    *receiver_witness = Some(witness);
+                }
+                _ => {}
+            }
+        }
+        drop(store);
+        self.set_output(output);
+        self.first_spread_witness = Some(witness);
+        self.waiting_for_head_spread = false;
+        Ok(())
     }
 
     pub(crate) fn store(&self) -> std::cell::Ref<'_, TemplateIrStore> {
@@ -214,6 +262,7 @@ impl TemplateConstructionContext {
                 .is_ordered()
                 .then_some(OrderedContributionRole::StoreOne),
             span,
+            false,
         )
     }
 
@@ -223,6 +272,7 @@ impl TemplateConstructionContext {
         origin: TemplateSegmentOrigin,
         ordered_role: Option<OrderedContributionRole>,
         span: Option<SourceSpan>,
+        authored_spread: bool,
     ) -> TemplateIrNodeId {
         let node_id = {
             let mut store = self.store.borrow_mut();
@@ -236,6 +286,7 @@ impl TemplateConstructionContext {
                 span,
             );
             node.ordered_role = ordered_role;
+            node.authored_spread = authored_spread;
             store.push_node(node)
         };
 
@@ -258,6 +309,7 @@ impl TemplateConstructionContext {
         domain: NumericConstructionDomainId,
         deferred: DeferredNumericExpression,
         origin: TemplateSegmentOrigin,
+        spread_span: Option<SourceSpan>,
     ) -> Result<(), InfrastructureFailure> {
         let DeferredNumericExpression {
             items,
@@ -269,14 +321,17 @@ impl TemplateConstructionContext {
         let node_id = {
             let mut store = self.store.borrow_mut();
             let expression_site = store.next_expression_site_id();
-            let node_id = store.push_node(TemplateIrNode::new(
+            let mut node = TemplateIrNode::new(
                 TemplateIrNodeKind::RetainedNumericIntake(RetainedNumericIntakeRole::Expression {
                     expression_site,
                     origin,
                     output: self.output(),
+                    receiver_witness: self.first_spread_witness,
                 }),
-                span,
-            ));
+                spread_span.or(span),
+            );
+            node.authored_spread = spread_span.is_some();
+            let node_id = store.push_node(node);
             store.register_pending_numeric_template_intake(
                 domain,
                 NumericTemplateIntakePosition::Expression(node_id),

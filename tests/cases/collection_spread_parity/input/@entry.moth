@@ -1,0 +1,132 @@
+left #[I32] = [1, 2]
+right #[2 I32] = [3]
+joined #= [..left, ..right]
+sections #[String] = ["Introduction", "Reference"]
+navigation #[String] = [..sections, "Examples"]
+first #String = "Moth"
+second #String = "docs"
+message #String = [..first: [second]!]
+page #= [$html:<h1>[message]</h1>]
+[..page]
+
+render {items [I32] -> String:
+    return [loop items |item|:[:[item],]]
+}
+
+join type T {prefix [T], suffix [T] -> [T]:
+    return [..prefix, ..suffix]
+}
+
+prepend type T {item T, tail [T] -> [T]:
+    inferred = [item, ..tail]
+    return inferred
+}
+
+change {source ~[I32] -> I32:
+    ~source.push(9)
+    return 7
+}
+
+source_once {calls ~I32 -> [I32]:
+    ~calls += 1
+    return [4, 5]
+}
+
+observe_const #{fixed [2 I32] -> [I32]:
+    source ~[I32] = [1, 2]
+    result = [..source, ..fixed]
+    ~source.push(9)
+    return result
+}
+
+observed #[I32] = observe_const(right)
+
+observe_runtime {opening String, closing String, fixed_source [2 I32] -> String:
+    source ~[I32] = [1, 2]
+    calls ~I32 = 0
+    copied [[I32]] = [:[[..source]]]
+    combined = [..source, change(~source), ..fixed_source, ..source_once(~calls)]
+    composed = [..opening: [closing]!]
+    row = copied.get(0) catch then []
+    return [:text=[composed] runtime=[render(combined)] calls=[calls] source=[render(source)] row=[render(row)]]
+}
+
+replace {target ~[I32], calls ~I32, divisor I32 -> I32:
+    ~target = [..source_once(~calls), 12 // divisor, ..source_once(~calls)]
+    return target.length()
+}
+
+recover_here {divisor I32 -> String:
+    seed [I32] = [5]
+    ordinary_calls ~I32 = 0
+    spread_calls ~I32 = 0
+    colon_calls ~I32 = 0
+    ordinary [I32] = [source_once(~ordinary_calls).length(), 12 // divisor, source_once(~ordinary_calls).length()] catch then [99]
+    spread [I32] = [..seed, source_once(~spread_calls).length(), 12 // divisor, source_once(~spread_calls).length()] catch then [99]
+    colon [I32] = ([:[source_once(~colon_calls).length()][12 // divisor][source_once(~colon_calls).length()]]) catch then [99]
+    return [:[render(ordinary)][ordinary_calls]/[render(spread)][spread_calls]/[render(colon)][colon_calls]]
+}
+
+return_ordinary {divisor I32 -> I32:
+    counters ~I32 = 0
+    values [I32] = [source_once(~counters).length(), 12 // divisor] catch: return counters + 6;
+    return values.length()
+}
+
+return_spread {divisor I32 -> I32:
+    counters ~I32 = 0
+    values [I32] = [..source_once(~counters), 12 // divisor] catch: return counters + 6;
+    return values.length()
+}
+
+return_colon {divisor I32 -> I32:
+    counters ~I32 = 0
+    values [I32] = [:[source_once(~counters).length()][12 // divisor]] catch: return counters + 6;
+    return values.length()
+}
+
+return_text {index I32 -> String:
+    choices [I32] = [1]
+    picked String = ([:[choices.get(index)]]) catch: return "fallback";
+    return picked
+}
+
+recover_controls {index I32 -> String:
+    seed [I32] = [5]
+    loop_result [I32] = [..seed:[loop 0 to 3 |i|:[seed.get(index)]]] catch then [99]
+    branch_result [I32] = [..seed:[if true:[seed.get(index)]]] catch then [98]
+    return [:[render(loop_result)]/[render(branch_result)]]
+}
+
+recover_step {step I32 -> [I32]:
+    seed [I32] = [5]
+    values [I32] = [..seed, 1 + 2:[loop 0 to 3 by step |i|:[i]]] catch then [99]
+    return values
+}
+
+cast_member {wide I64 -> [I32]:
+    seed [I32] = [5]
+    result [I32] = [..seed, cast wide]
+    return result
+}
+
+pick {values [I32] -> I32, Error!:
+    return values.length()
+}
+
+recover_argument_step {step I32 -> I32:
+    seed [I32] = [5]
+    return pick([..seed:[loop 0 to 3 by step |i|:[i]]]) catch then 99
+}
+
+kept ~[I32] = [42]
+effects ~I32 = 0
+recovered = replace(~kept, ~effects, 0) catch then 99
+example = navigation.get(2) catch then "missing"
+strings = join(["Moth"], ["docs"])
+text = strings.get(1) catch then "missing"
+row_seed [I32] = [8, 9]
+row_tail [[I32]] = [[10]]
+rows = prepend(row_seed, row_tail)
+wrapped = rows.get(0) catch then []
+~[:const=[render(joined)] observed=[render(observed)] nav=[example] | [observe_runtime(first, second, right)] | generic=[text]/[render(wrapped)] | failure=[recovered] kept=[render(kept)] calls=[effects] | local=[recover_here(0)] return=[return_ordinary(0)]/[return_spread(0)]/[return_colon(0)]/[return_text(9)] controls=[recover_controls(9)] guard=[render(recover_step(0))]/[render(recover_step(2))] cast=[render(cast_member(7))] argument=[recover_argument_step(0)]/[recover_argument_step(2)]]

@@ -48,13 +48,15 @@ use crate::compiler_frontend::ast::numeric_construction::{
     DeferredExpressionSuffix, NumericBindingId, items_contain_unresolvable_numeric,
 };
 use crate::compiler_frontend::ast::statements::collections::{
-    BracketLiteral, classify_value_bracket, missing_literal_type_error, parse_bracket_literal,
+    BracketLiteral, bracket_supplies_ordered_contribution, classify_value_bracket,
+    missing_literal_type_error, parse_bracket_literal,
 };
 use crate::compiler_frontend::ast::statements::fallible_handling::{
     CastCatchSite, compatible_expression_error_type, fallible_catch_allowed_in_context,
     parse_cast_catch_handling_suffix, parse_fallible_handling_suffix_for_expression,
 };
 use crate::compiler_frontend::ast::statements::match_arm_boundaries::token_index_starts_match_arm_header;
+use crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
 use crate::compiler_frontend::builtins::casts::resolution::{
@@ -75,7 +77,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::syntax_errors::expression_position::{
-    c_family_operator_mistake_at, check_expression_common_mistake,
+    c_family_operator_mistake_at, check_expression_common_mistake, misplaced_spread_error,
 };
 use crate::compiler_frontend::tokenizer::line_scanning::tag_continues_into_next_line;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
@@ -120,6 +122,7 @@ pub(super) struct ExpressionDispatchState<'a> {
     pub(super) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
     pub(super) ordered_literal_receiver:
         Option<super::parse_expression_input::OrderedLiteralReceiver>,
+    pub(super) complete_spread_source_wrapper: bool,
     pub(super) value_mode: &'a ValueMode,
     pub(super) consume_closing_parenthesis: bool,
     pub(super) allow_boundary_catch: bool,
@@ -237,6 +240,31 @@ fn unexpected_token_at_current(
     })
 }
 
+// A group passes its receiving hint inward only if the result isn't used as a postfix base.
+fn bracket_has_typed_suffix(
+    token_stream: &AstCursor<'_>,
+    bracket_close: usize,
+    group_depth: usize,
+) -> bool {
+    let mut offset = bracket_close + 1 - token_stream.position();
+    for _ in 0..group_depth {
+        while token_stream
+            .token_ref_at_offset(offset)
+            .is_some_and(|token| token.tag() == TokenTag::NEWLINE)
+        {
+            offset += 1;
+        }
+        if !token_stream
+            .token_ref_at_offset(offset)
+            .is_some_and(|token| token.tag() == TokenTag::CLOSE_PARENTHESIS)
+        {
+            break;
+        }
+        offset += 1;
+    }
+    typed_suffix_follows(token_stream, offset)
+}
+
 /// Rejects an operand that follows a completed value template.
 ///
 /// WHAT: a template operand ends the expression, so an adjacent operand or template is a second
@@ -251,6 +279,9 @@ fn reject_operand_after_value_template(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
+    if token_stream.current_tag() == TokenTag::VARIADIC {
+        return Err(misplaced_spread_error(token_stream).into());
+    }
     // A directive operand owns one value. Its boundary names the extra operand itself, so this
     // shared check stays silent and leaves the token for that parser.
     if state.stop_at_adjacent_operand {
@@ -260,7 +291,10 @@ fn reject_operand_after_value_template(
     let second_operand_start = Some(token_stream.current_span());
 
     let starts_bracket = token_stream.current_tag() == TokenTag::TEMPLATE_HEAD;
-    if starts_bracket && classify_value_bracket(token_stream)?.is_structural() {
+    if starts_bracket
+        && let head = classify_value_bracket(token_stream)?
+        && head.uses_template_construction()
+    {
         parse_template_expression(
             token_stream,
             context,
@@ -269,10 +303,16 @@ fn reject_operand_after_value_template(
             state.const_values,
             state.consume_closing_parenthesis,
             state.value_mode,
-            state
-                .construction_receiver
-                .map_or(*state.expected_type, ExpectedType::Known),
-            *state.cast_target_context,
+            TemplateReceivingEvidence {
+                classified_head_spread: Some(head.head_spread.is_some()),
+                ..TemplateReceivingEvidence::from_parse_hints(
+                    state
+                        .construction_receiver
+                        .map_or(*state.expected_type, ExpectedType::Known),
+                    *state.cast_target_context,
+                    type_interner.environment(),
+                )
+            },
             string_table,
             path_fork,
         )?;
@@ -894,13 +934,12 @@ fn dispatch_non_group_expression_token(
         TokenTag::TEMPLATE_HEAD => {
             let head = classify_value_bracket(token_stream)?;
             let opening = Some(token_stream.current_span());
-            if !head.is_structural() {
+            let ordered = state.ordered_literal_receiver.filter(|_| {
+                head.closing_position
+                    .is_some_and(|close| bracket_supplies_ordered_contribution(token_stream, close))
+            });
+            if !head.uses_template_construction() {
                 reject_adjacent_operand(state.expression, opening)?;
-                let ordered = state.ordered_literal_receiver.filter(|_| {
-                    head.closing_position.is_some_and(|close| {
-                        crate::compiler_frontend::ast::statements::collections::bracket_supplies_ordered_contribution(token_stream, close)
-                    })
-                });
                 let literal = parse_bracket_literal(
                     ExpressionParseResources {
                         token_stream,
@@ -952,23 +991,64 @@ fn dispatch_non_group_expression_token(
                 return Ok(ExpressionTokenStep::Continue);
             }
 
+            let spread = head.head_spread.is_some();
+            let is_postfix_base = spread
+                && head.closing_position.is_some_and(|close| {
+                    bracket_has_typed_suffix(token_stream, close, state.group_frames.len())
+                });
+            let ordered_spread_receiver = if spread { ordered } else { None };
+            let receiving_hints = if is_postfix_base || ordered_spread_receiver.is_some() {
+                TemplateReceivingEvidence::infer()
+            } else {
+                TemplateReceivingEvidence::from_parse_hints(
+                    state
+                        .construction_receiver
+                        .map_or(*state.expected_type, ExpectedType::Known),
+                    *state.cast_target_context,
+                    type_interner.environment(),
+                )
+            };
+            let receiving = TemplateReceivingEvidence {
+                classified_head_spread: Some(spread),
+                ordered_spread_receiver,
+                complete_spread_source_wrapper: state.complete_spread_source_wrapper,
+                ..receiving_hints
+            };
+            // An active group owns `)` and closes before the enclosing suffix is dispatched.
+            let ordinary_operand = spread || !state.group_frames.is_empty();
             let template_expression = parse_template_expression(
                 token_stream,
                 context,
                 type_interner,
                 expression_builder,
                 const_values,
-                state.consume_closing_parenthesis,
+                !ordinary_operand && state.consume_closing_parenthesis,
                 state.value_mode,
-                state
-                    .construction_receiver
-                    .map_or(*state.expected_type, ExpectedType::Known),
-                *state.cast_target_context,
+                receiving,
                 string_table,
                 path_fork,
             )?;
 
             reject_adjacent_operand(state.expression, opening)?;
+            if ordinary_operand || token_stream.current_tag() == TokenTag::CATCH {
+                push_expression_operand_with_span(
+                    token_stream,
+                    context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    state.expression,
+                    state.allow_boundary_catch,
+                    ExpressionOperandInput {
+                        operand: template_expression,
+                        wrapper_span: opening,
+                        template_head_item: state.template_head_item,
+                    },
+                    path_fork,
+                )?;
+                return Ok(ExpressionTokenStep::Continue);
+            }
             reject_operand_after_value_template(
                 token_stream,
                 context,
@@ -1143,6 +1223,8 @@ fn dispatch_non_group_expression_token(
 
             Err(unexpected_token_at_current(token_stream, token, string_table)?.into())
         }
+
+        TokenTag::VARIADIC => Err(misplaced_spread_error(token_stream).into()),
 
         TokenTag::ADD_ASSIGN => {
             Err(unexpected_token_at_current(token_stream, token, string_table)?.into())

@@ -345,6 +345,9 @@ pub(crate) fn invalid_map_literal_message(reason: InvalidMapLiteralReason) -> St
         InvalidMapLiteralReason::BodyNotAllowed => {
             "A map literal cannot have a template body.".to_owned()
         }
+        InvalidMapLiteralReason::SpreadNotAllowed => {
+            "A map literal cannot spread entries, keys or values. Use `key = value` for each entry.".to_owned()
+        }
         InvalidMapLiteralReason::MissingValueExpression => {
             "Map literal entry is missing a value expression after '='.".to_owned()
         }
@@ -1325,6 +1328,15 @@ pub(crate) fn invalid_expression_message(reason: InvalidExpressionReason) -> Str
         }
         InvalidExpressionReason::NotAfterOperand => {
             "`not` negates the value after it, so it cannot follow a value. Write `not value`, or `left is not right` to compare.".to_owned()
+        }
+        InvalidExpressionReason::MisplacedSpread => {
+            "Spread `..` is only valid as an ordinary collection head item.".to_owned()
+        }
+        InvalidExpressionReason::SpreadTypo => {
+            "Use two dots (`..`), not three (`...`), to spread a collection head item.".to_owned()
+        }
+        InvalidExpressionReason::MissingSpreadOperand => {
+            "Spread `..` must be followed by the collection or text to spread.".to_owned()
         }
     }
 }

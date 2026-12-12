@@ -767,7 +767,8 @@ impl PreparationWalk<'_> {
 
                 TemplateIrNodeKind::Slot { placeholder } => {
                     let mut facts = PreparationFacts::const_value();
-                    facts.has_unresolved_slots = true;
+                    // A closed occurrence keeps its authored fallback, not its routing slot.
+                    facts.has_unresolved_slots = !placeholder.closed;
                     let slot_resolution =
                         view.effective_slot_resolution(placeholder.occurrence_id)?;
                     if slot_resolution.is_none() && placeholder.default.is_none() {
@@ -775,7 +776,10 @@ impl PreparationWalk<'_> {
                         facts.has_unfilled_named_slots =
                             matches!(placeholder.key, SlotKey::Named(_));
                     }
-                    if slot_resolution.is_none() && matches!(placeholder.key, SlotKey::Named(_)) {
+                    if !placeholder.closed
+                        && slot_resolution.is_none()
+                        && matches!(placeholder.key, SlotKey::Named(_))
+                    {
                         facts.has_unresolved_named_slots = true;
                     }
                     for wrapper_set_id in [
@@ -1267,12 +1271,15 @@ impl PreparationWalk<'_> {
         let source_call_evaluable =
             |path| deferred || prepared.is_some_and(|rows| rows.contains_key(&path));
         let source_constant_operand = self.source_constant_operand();
-        let lane = if !view.root_template()?.output.is_ordered() {
-            ConstExpressionLane::Text
-        } else if prepared.is_some() || self.source_scope.is_some_and(ScopeContext::is_const_body) {
-            ConstExpressionLane::LiveOrdered
-        } else {
+        let ordered = view.root_template()?.output.is_ordered();
+        let lane = if prepared.is_some()
+            || ordered && self.source_scope.is_some_and(ScopeContext::is_const_body)
+        {
+            ConstExpressionLane::Live
+        } else if ordered {
             ConstExpressionLane::EagerOrdered
+        } else {
+            ConstExpressionLane::Text
         };
         let mut nested_facts = PreparationFacts::const_value();
         let mut visit_nested_template =

@@ -4,15 +4,16 @@
 //! use the same contract. Derived templates carry that contract without rescanning.
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralReceiver;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    choices_control_flow, types_borrows_targets,
+    choices_control_flow, templates, types_borrows_targets,
 };
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, TypeMismatchContext,
+    CompileTimeEvaluationErrorReason, InvalidTemplateStructureReason, TypeMismatchContext,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -41,6 +42,13 @@ pub(crate) enum ConstructionOutput {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContributionPosition {
+    Head,
+    Body,
+    Spread,
+}
+
 impl ConstructionOutput {
     pub(crate) fn is_ordered(self) -> bool {
         matches!(self, Self::Ordered { .. })
@@ -62,7 +70,7 @@ impl ConstructionOutput {
     pub(crate) fn contribution_role(
         self,
         contributed: TypeId,
-        head_item: bool,
+        position: ContributionPosition,
         environment: &TypeEnvironment,
         context: &ScopeContext,
         span: Option<SourceSpan>,
@@ -76,17 +84,29 @@ impl ConstructionOutput {
         };
         let construction_facts = context.generic_construction.as_ref();
         let retained_role = construction_facts.and_then(|facts| facts.retained_role(span));
-        let can_store = contributed == element_type;
-        let can_splice = || {
-            !head_item
-                && (contributed == collection_type
-                    || environment.collection_element_type(contributed) == Some(element_type))
-        };
+        let authored_spread = position == ContributionPosition::Spread;
+        let can_store = !authored_spread && contributed == element_type;
+        let splice_element = || environment.collection_element_type(contributed);
         let role = if can_store && retained_role != Some(OrderedContributionRole::SpliceElements) {
             OrderedContributionRole::StoreOne
-        } else if retained_role != Some(OrderedContributionRole::StoreOne) && can_splice() {
+        } else if position != ContributionPosition::Head
+            && (authored_spread || retained_role != Some(OrderedContributionRole::StoreOne))
+            && (contributed == collection_type || splice_element() == Some(element_type))
+        {
             OrderedContributionRole::SpliceElements
         } else {
+            if authored_spread {
+                let Some(found_element) = splice_element() else {
+                    return Err(spread_operand_error(contributed, false, span));
+                };
+                return Err(types_borrows_targets::type_mismatch(
+                    element_type,
+                    found_element,
+                    TypeMismatchContext::CollectionElement,
+                    span,
+                )
+                .into());
+            }
             return Err(types_borrows_targets::type_mismatch(
                 if retained_role == Some(OrderedContributionRole::SpliceElements) {
                     collection_type
@@ -117,11 +137,30 @@ impl ConstructionOutput {
     }
 }
 
+pub(crate) fn spread_operand_error(
+    type_id: TypeId,
+    string_required: bool,
+    span: Option<SourceSpan>,
+) -> TemplateError {
+    templates::invalid_template_structure(
+        if string_required {
+            InvalidTemplateStructureReason::SpreadRequiresString { type_id }
+        } else {
+            InvalidTemplateStructureReason::SpreadRequiresCollection { type_id }
+        },
+        span,
+    )
+    .into()
+}
+
 /// Receiving evidence carried through `parse_template_expression` and `Template::new_*`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub(crate) struct TemplateReceivingEvidence {
     pub(crate) expected: ExpectedType,
     pub(crate) text_receiver: bool,
+    pub(crate) classified_head_spread: Option<bool>,
+    pub(crate) ordered_spread_receiver: Option<OrderedLiteralReceiver>,
+    pub(crate) complete_spread_source_wrapper: bool,
 }
 
 impl TemplateReceivingEvidence {
@@ -129,6 +168,9 @@ impl TemplateReceivingEvidence {
         Self {
             expected: ExpectedType::Infer,
             text_receiver: false,
+            classified_head_spread: None,
+            ordered_spread_receiver: None,
+            complete_spread_source_wrapper: false,
         }
     }
 
@@ -140,6 +182,7 @@ impl TemplateReceivingEvidence {
         Self {
             expected,
             text_receiver: is_string_cast_target(cast_target, environment),
+            ..Self::infer()
         }
     }
 
@@ -147,6 +190,7 @@ impl TemplateReceivingEvidence {
         Self {
             expected: ExpectedType::Known(type_id),
             text_receiver: false,
+            ..Self::infer()
         }
     }
 
@@ -154,6 +198,7 @@ impl TemplateReceivingEvidence {
         Self {
             expected: ExpectedType::Infer,
             text_receiver: true,
+            ..Self::infer()
         }
     }
 }
@@ -180,6 +225,9 @@ pub(crate) fn resolve_construction_output(
         return Ok(Some(output));
     }
     if evidence.text_receiver
+        || evidence.expected.known_type_id().is_some_and(|type_id| {
+            unwrap_option_layers(type_id, environment) == environment.builtins().string
+        })
         || construction_establishes_text(token_stream, string_table, style_directives)
             .map_err(OrderedReceiverRejection::RetainedPayload)?
     {

@@ -75,6 +75,8 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     /// Concrete argument or field receiver, consulted only by structural bracket intake.
     pub(crate) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
     pub(crate) ordered_literal_receiver: Option<OrderedLiteralReceiver>,
+    /// A written empty application completes a wrapper when used as a spread source.
+    pub(crate) complete_spread_source_wrapper: bool,
     pub(crate) value_mode: &'a ValueMode,
     pub(crate) trailing_policy: ExpressionTrailingPolicy,
     /// Stop a named-only value before an adjacent `name = value` entry so the shared list owner
@@ -166,6 +168,7 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
             cast_target_context: resources.cast_target_context,
             construction_receiver: None,
             ordered_literal_receiver: None,
+            complete_spread_source_wrapper: false,
             value_mode: resources.value_mode,
             trailing_policy,
             stop_at_named_entry: false,

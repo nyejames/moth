@@ -1194,13 +1194,17 @@ impl ScopeContext {
             self.expected_result_type_ids.clone()
         };
         let match_arm_boundary = self.match_arm_boundary || matches!(&kind, ContextKind::MatchArm);
+        // Control operands and bodies can be part of the enclosing expression. A catch
+        // handler, unlike its protected expression, owns a separate statement boundary.
+        let defer_typed_error_validation =
+            self.defer_typed_error_validation && !matches!(kind, ContextKind::CatchHandler);
 
         Ok(ScopeContext {
             kind,
             match_arm_boundary,
             enclosing_opener: self.enclosing_opener,
             in_statement_match_arm: false,
-            defer_typed_error_validation: false,
+            defer_typed_error_validation,
             scope,
             shared: Rc::clone(&self.shared),
             arena: Rc::clone(&self.arena),
@@ -1310,7 +1314,7 @@ impl ScopeContext {
             match_arm_boundary: self.match_arm_boundary,
             enclosing_opener: self.enclosing_opener,
             in_statement_match_arm: false,
-            defer_typed_error_validation: false,
+            defer_typed_error_validation: self.defer_typed_error_validation,
             scope: self.scope,
             shared: Rc::clone(&self.shared),
             arena: Rc::clone(&self.arena),

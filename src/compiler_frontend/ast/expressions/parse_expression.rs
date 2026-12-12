@@ -174,6 +174,7 @@ fn pending_typed_error_input<'a, 'env, 'tokens>(
     );
     deferred_input.construction_receiver = input.construction_receiver;
     deferred_input.ordered_literal_receiver = input.ordered_literal_receiver;
+    deferred_input.complete_spread_source_wrapper = input.complete_spread_source_wrapper;
     deferred_input.stop_at_named_entry = input.stop_at_named_entry;
     deferred_input.stop_at_adjacent_operand = input.stop_at_adjacent_operand;
     deferred_input.template_head_item = input.template_head_item;
@@ -441,6 +442,7 @@ fn create_expression_until_with_seeded_items_inner(
     inner_input.retain_pending_numeric_fragment = input.retain_pending_numeric_fragment;
     inner_input.stop_at_named_entry = input.stop_at_named_entry;
     inner_input.ordered_literal_receiver = input.ordered_literal_receiver;
+    inner_input.complete_spread_source_wrapper = input.complete_spread_source_wrapper;
     inner_input.stop_at_adjacent_operand = input.stop_at_adjacent_operand;
     let mut collected = seed_items;
     let early = collect_expression_fragment_into(&mut inner_input, &mut collected)?;
@@ -1253,6 +1255,7 @@ fn collect_expression_fragment_into(
         let mut dispatch_state = ExpressionDispatchState {
             construction_receiver: input.construction_receiver,
             ordered_literal_receiver: input.ordered_literal_receiver,
+            complete_spread_source_wrapper: input.complete_spread_source_wrapper,
             expected_type: input.expected_type,
             cast_target_context: input.cast_target_context,
             value_mode: input.value_mode,
@@ -1503,6 +1506,7 @@ fn create_expression_until_with_policy(
     inner_input.numeric_deferral_owner = input.numeric_deferral_owner;
     inner_input.retain_pending_numeric_fragment = input.retain_pending_numeric_fragment;
     inner_input.ordered_literal_receiver = input.ordered_literal_receiver;
+    inner_input.complete_spread_source_wrapper = input.complete_spread_source_wrapper;
 
     let result = create_expression_with_trailing_newline_policy(inner_input);
 

@@ -2,6 +2,7 @@
 
 use crate::compiler_frontend::ast::const_values::store::{ConstStringPiece, ConstStringValue};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::template_folding::FoldStep;
 use crate::compiler_frontend::ast::templates::template_folding::{
     TemplateEmission, TemplateFoldResult, TirFoldContext,
 };
@@ -47,7 +48,7 @@ pub(super) fn apply_wrapper_context_overlay_to_child_emission(
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
     context: Option<&TirWrapperContext>,
-) -> Result<TemplateFoldResult, TemplateError> {
+) -> FoldStep<TemplateFoldResult> {
     if result.refusal.is_some() {
         return Ok(result);
     }
@@ -228,7 +229,7 @@ pub(super) fn fold_conditional_child_wrappers_around_emission(
     application_mode: TirWrapperApplicationMode,
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<TemplateFoldResult, TemplateError> {
+) -> FoldStep<TemplateFoldResult> {
     let output = match emission {
         TemplateEmission::NoOutput => {
             if matches!(application_mode, TirWrapperApplicationMode::IfChildEmits)
@@ -352,7 +353,7 @@ fn fold_tir_wrapper_around_child_output(
     child_projection: Option<&[FoldedConstTemplatePiece]>,
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<TemplateFoldResult, TemplateError> {
+) -> FoldStep<TemplateFoldResult> {
     let wrapper_store = fold_input.view.store();
     let wrapper_template = wrapper_store
         .get_template(wrapper_reference.root)
@@ -428,7 +429,7 @@ fn fold_tir_wrapper_with_input(
     child_projection: Option<&[FoldedConstTemplatePiece]>,
     fold_context: &mut TirFoldContext<'_>,
     wrapper_fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<TemplateFoldResult, TemplateError> {
+) -> FoldStep<TemplateFoldResult> {
     let wrapper_store = wrapper_fold_input.view.store();
     reject_slot_insert_template(&wrapper_template.kind)?;
 
@@ -539,7 +540,7 @@ pub(super) fn fold_tir_aggregate_wrapper(
     output_state: &mut FoldOutputState,
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<(), TemplateError> {
+) -> FoldStep<()> {
     let store = fold_input.view.store();
     let aggregate_output_len =
         const_string_value_text_len(aggregate_output, fold_context.string_table);

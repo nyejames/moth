@@ -19,7 +19,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     OwnedExpr,
 };
 use crate::compiler_frontend::ast::expressions::failure_classification::{
-    explicit_propagation_catch_diagnostic, pending_body_failure_facts,
+    explicit_propagation_catch_diagnostic, pending_body_failure_facts, pending_catch_failure_facts,
 };
 use crate::compiler_frontend::ast::expressions::failure_facts::{
     DeferredCustomCatchCheck, ExpressionFailureFacts, FailureDisposition,
@@ -360,6 +360,25 @@ pub(super) struct ProducerCatchSite {
 }
 
 impl ProducerCatchSite {
+    pub(super) fn validate_recovery(
+        &mut self,
+        expression_builder: &mut AstExpressionBuilder,
+        context: &ScopeContext,
+        type_environment: &TypeEnvironment,
+        string_table: &mut StringTable,
+        catch_span: Option<SourceSpan>,
+    ) -> Result<(), ExpressionParseError> {
+        self.error_return_type_id = compatible_expression_error_type(
+            &mut self.expression,
+            expression_builder,
+            context,
+            type_environment,
+            string_table,
+            catch_span,
+        )?;
+        Ok(())
+    }
+
     pub(super) fn recovery(
         self,
         expression_builder: &mut AstExpressionBuilder,
@@ -627,6 +646,25 @@ pub(crate) fn compatible_expression_error_type(
         return Err(diagnostic.into());
     }
 
+    // Parsed templates cache only authored failures so an assertion can still fold away a
+    // loop. A catch must retain the generated guard when protected work can emit it.
+    let view = expression_builder.view_owned(*expression)?;
+    if view
+        .failure_facts()
+        .is_none_or(|facts| facts.summary.first_numeric.is_none())
+    {
+        let pending = pending_catch_failure_facts(
+            view,
+            &context.template_ir_store.borrow(),
+            &*expression_builder,
+        )?;
+        if pending.summary.first_numeric.is_some() {
+            let mut facts = view.failure_facts().cloned().unwrap_or_default();
+            facts.summary.merge_from(&pending.summary);
+            *expression = expression_builder.with_failure_facts(*expression, facts)?;
+        }
+    }
+
     let view = expression_builder.view_owned(*expression)?;
     let default_facts = ExpressionFailureFacts::default();
     let facts = view.failure_facts().unwrap_or(&default_facts);
@@ -755,7 +793,7 @@ pub(crate) fn parse_fallible_handling_suffix_for_expression(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<OwnedExpr, ExpressionParseError> {
-    let site = match producer_catch_site(expression, expression_builder)? {
+    let mut site = match producer_catch_site(expression, expression_builder)? {
         ProducerCatchOutcome::Producer(site) => site,
         ProducerCatchOutcome::NoErrorChannel(expression) => {
             let type_environment = type_interner.environment();
@@ -770,6 +808,15 @@ pub(crate) fn parse_fallible_handling_suffix_for_expression(
             .into());
         }
     };
+    if token_stream.current_tag() == TokenTag::CATCH {
+        site.validate_recovery(
+            expression_builder,
+            context,
+            type_interner.environment(),
+            string_table,
+            Some(token_stream.current_span()),
+        )?;
+    }
     let site_span = expression_builder.view_owned(site.expression)?.span();
 
     let propagation_span =

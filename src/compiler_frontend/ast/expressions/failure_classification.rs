@@ -216,17 +216,31 @@ pub(crate) fn pending_expression_failure_facts<'a>(
         template_ir_store,
         expression_builder,
         false,
+        RootProtection::Respect,
     )
 }
 
-/// Collects pending facts for one assertion message.
+/// Collects failures from the protected expression, before this catch is attached.
+/// The root call may already carry its recovery representation; nested handlers stay protected.
+pub(crate) fn pending_catch_failure_facts<'a>(
+    expression: ExpressionView<'_>,
+    template_ir_store: &TemplateIrStore,
+    expression_builder: impl Into<FailureClassificationExpressions<'a>>,
+) -> Result<ExpressionFailureFacts, InfrastructureFailure> {
+    pending_expression_failure_facts_with_options(
+        expression,
+        template_ir_store,
+        expression_builder,
+        false,
+        RootProtection::Ignore,
+    )
+}
+
+/// Collects failures authored in a parsed expression, including template contributions.
 ///
-/// WHAT: omits generated loop guards while keeping authored expression and call contributors.
-/// WHY: normalization decides whether a message folds away or becomes an owned runtime handoff.
-///      The early check runs while the template is still a building value, so it defers every
-///      generated loop guard; the post-normalization escape check classifies the guard when the
-///      message survives as runtime work.
-pub(crate) fn pending_assertion_message_failure_facts<'a>(
+/// Generated template loop guards belong to the emitted runtime handoff. Caching them before
+/// normalization would report a failure even when that loop folds away.
+pub(crate) fn pending_authored_expression_failure_facts<'a>(
     expression: ExpressionView<'_>,
     template_ir_store: &TemplateIrStore,
     expression_builder: impl Into<FailureClassificationExpressions<'a>>,
@@ -236,6 +250,7 @@ pub(crate) fn pending_assertion_message_failure_facts<'a>(
         template_ir_store,
         expression_builder,
         true,
+        RootProtection::Respect,
     )
 }
 
@@ -244,6 +259,7 @@ fn pending_expression_failure_facts_with_options<'a>(
     template_ir_store: &TemplateIrStore,
     expression_builder: impl Into<FailureClassificationExpressions<'a>>,
     suppress_generated_loop_failures: bool,
+    root_protection: RootProtection,
 ) -> Result<ExpressionFailureFacts, InfrastructureFailure> {
     let expression_builder = expression_builder.into();
     expression_builder.validate_view(expression)?;
@@ -252,7 +268,12 @@ fn pending_expression_failure_facts_with_options<'a>(
         expression_builder,
     );
     state.suppress_generated_loop_failures = suppress_generated_loop_failures;
-    classify_expression(expression, template_ir_store, &mut state)?;
+    classify_expression_with_root_protection(
+        expression,
+        template_ir_store,
+        &mut state,
+        root_protection,
+    )?;
 
     // Traversal mutates the selected job's result, never replaces its purpose.
     let TraversalPurpose::PendingSummary(facts) = state.purpose else {

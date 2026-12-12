@@ -8,9 +8,11 @@
 //! generic "invalid token" messages waste the user's time.
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::compiler_messages::CommonSyntaxMistakeReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::compiler_messages::{
+    CommonSyntaxMistakeReason, InvalidExpressionReason,
+};
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::tokenizer::tokens::{TokenRef, TokenTag};
 
@@ -95,6 +97,37 @@ pub(crate) fn tokens_are_adjacent(left: TokenRef<'_>, right: TokenRef<'_>) -> bo
                 .inline_range()
                 .is_some_and(|right_range| left_range.end() == right_range.start())
         })
+}
+
+/// The lexer retains `...` as two tokens; only adjacent dots form the typo.
+pub(crate) fn spread_typo_span(cursor: &AstCursor<'_>) -> Option<SourceSpan> {
+    spread_typo_token_span(cursor.current()?, cursor.token_ref_at_offset(1)?)
+}
+
+pub(crate) fn spread_typo_token_span(
+    spread: TokenRef<'_>,
+    next: TokenRef<'_>,
+) -> Option<SourceSpan> {
+    if next.tag() != TokenTag::DOT || !tokens_are_adjacent(spread, next) {
+        return None;
+    }
+    let start = spread.span().inline_range()?.start();
+    let end = next.span().inline_range()?.end();
+    Some(SourceSpan::new(
+        spread.source(),
+        LocalSpan::exact_inline(start, end - start)?,
+    ))
+}
+
+pub(crate) fn misplaced_spread_error(cursor: &AstCursor<'_>) -> DiagnosticDraft {
+    let (reason, span) = match spread_typo_span(cursor) {
+        Some(span) => (InvalidExpressionReason::SpreadTypo, span),
+        None => (
+            InvalidExpressionReason::MisplacedSpread,
+            cursor.current_span(),
+        ),
+    };
+    token_lexical::invalid_expression(reason, Some(span))
 }
 
 /// Report an equality whose first `=` a separator parser is about to consume.

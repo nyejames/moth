@@ -83,10 +83,13 @@ use crate::compiler_frontend::ast::statements::match_patterns::{
 };
 use crate::compiler_frontend::ast::statements::never_call::{NeverCall, NeverCallTarget};
 use crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin;
-use crate::compiler_frontend::ast::templates::template_head_parser::validate_template_head_value_type;
+use crate::compiler_frontend::ast::templates::template_head_parser::{
+    validate_head_spread, validate_inferred_text_head_item, validate_ordered_head_item,
+    with_spread_witness,
+};
 use crate::compiler_frontend::ast::templates::tir::{
-    NumericTemplateIntakePosition, RangeOperandSlot, RetainedNumericIntakeRole, TemplateIrNodeId,
-    TemplateIrNodeKind,
+    ContributionPosition, NumericTemplateIntakePosition, RangeOperandSlot,
+    RetainedNumericIntakeRole, TemplateIrNodeId, TemplateIrNodeKind,
 };
 
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -435,7 +438,7 @@ impl Completion<'_, '_> {
             let expression = self.expression_builder.view_owned(value)?;
             validate_completed_typed_errors(expression)?;
             if let NumericTemplateIntakePosition::Expression(node_id) = intake.position {
-                let (span, role) = {
+                let (span, role, authored_spread) = {
                     let store = self.context.template_ir_store.borrow();
                     let node = store
                         .get_node(node_id)
@@ -443,34 +446,66 @@ impl Completion<'_, '_> {
                     let TemplateIrNodeKind::RetainedNumericIntake(role) = node.kind else {
                         unreachable!("expression intake has not completed");
                     };
-                    (node.span, role)
+                    (node.span, role, node.authored_spread)
                 };
-                let RetainedNumericIntakeRole::Expression { output, origin, .. } = role else {
+                let RetainedNumericIntakeRole::Expression {
+                    output,
+                    origin,
+                    receiver_witness,
+                    ..
+                } = role
+                else {
                     unreachable!("expression intake owns an expression position");
                 };
-                if output.is_ordered() {
-                    let found =
-                        expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
-                    let role = output
-                        .contribution_role(
-                            found,
-                            origin == TemplateSegmentOrigin::Head,
-                            self.type_interner.environment(),
+                let environment = self.type_interner.environment();
+                let witness = receiver_witness.filter(|witness| Some(*witness) != span);
+                let role = if authored_spread {
+                    validate_head_spread(
+                        expression,
+                        output,
+                        environment,
+                        self.context,
+                        span,
+                        witness,
+                    )
+                    .map_err(ExpressionParseError::from)?
+                } else if output.is_ordered() {
+                    let role = if origin == TemplateSegmentOrigin::Head {
+                        validate_ordered_head_item(
+                            expression,
+                            output,
+                            environment,
                             self.context,
                             span,
+                            witness,
                         )
-                        .map_err(ExpressionParseError::from)?;
+                    } else {
+                        let found = expression
+                            .require_single(ValueReceiverContext::TemplateInterpolation)?;
+                        output
+                            .contribution_role(
+                                found,
+                                ContributionPosition::Body,
+                                environment,
+                                self.context,
+                                span,
+                            )
+                            .map_err(|error| with_spread_witness(error, witness))
+                    }
+                    .map_err(ExpressionParseError::from)?;
+                    Some(role)
+                } else {
+                    if !matches!(expression.operation_id(), ExpressionOp::Template(_)) {
+                        validate_inferred_text_head_item(expression, span, environment, witness)
+                            .map_err(ExpressionParseError::from)?;
+                    }
+                    None
+                };
+                if let Some(role) = role {
                     self.context
                         .template_ir_store
                         .borrow_mut()
                         .set_ordered_role(node_id, role)?;
-                } else if !matches!(expression.operation_id(), ExpressionOp::Template(_)) {
-                    validate_template_head_value_type(
-                        expression,
-                        span,
-                        self.type_interner.environment(),
-                    )
-                    .map_err(ExpressionParseError::from)?;
                 }
             }
             // An option-present selector finishes its deferred capture pattern against the

@@ -383,14 +383,17 @@ fn copy_tir_node_with_active_slot_plan(
             if let Some(identity_remap) = identity_remap.as_deref_mut() {
                 identity_remap.record_expression_site(site_id, copied_site_id);
             }
-            let node_id = store.push_node(TemplateIrNode::new(
+            let mut node = TemplateIrNode::new(
                 TemplateIrNodeKind::DynamicExpression {
                     expression,
                     origin,
                     site_id: copied_site_id,
                 },
                 span,
-            ));
+            );
+            node.ordered_role = source_node.ordered_role;
+            node.authored_spread = source_node.authored_spread;
+            let node_id = store.push_node(node);
             store
                 .replicate_pending_numeric_intakes_for_copied_node(source_node_id, node_id)
                 .map_err(TemplateError::from)?;
@@ -686,6 +689,7 @@ fn copy_tir_node_with_active_slot_plan(
                     expression_site,
                     origin,
                     output,
+                    receiver_witness,
                 } => {
                     copy_state.record_dynamic_expression();
 
@@ -698,6 +702,7 @@ fn copy_tir_node_with_active_slot_plan(
                         expression_site: copied_site,
                         origin,
                         output,
+                        receiver_witness,
                     }
                 }
 
@@ -816,10 +821,10 @@ fn copy_tir_node_with_active_slot_plan(
                 }
             };
 
-            let node_id = store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::RetainedNumericIntake(copied_role),
-                span,
-            ));
+            let mut node =
+                TemplateIrNode::new(TemplateIrNodeKind::RetainedNumericIntake(copied_role), span);
+            node.authored_spread = source_node.authored_spread;
+            let node_id = store.push_node(node);
             store
                 .replicate_pending_numeric_intakes_for_copied_node(source_node_id, node_id)
                 .map_err(TemplateError::from)?;

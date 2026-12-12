@@ -58,8 +58,8 @@ use crate::compiler_frontend::ast::templates::template_folding::{
     TirSiteInputs,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase, TirView,
-    fold_prepared_template, prepare_tir_view_with_source_scope_and_bindings,
+    TemplateFoldOutcome, TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase,
+    TirView, fold_prepared_live_template, prepare_tir_view_with_source_scope_and_bindings,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -1501,10 +1501,18 @@ impl ConstInterpreter<'_> {
             fold_context.template_output_limits = Some(template_output_limits);
             fold_context.template_work = Some(template_work);
             fold_context.required_call_rewriter = Some(TirCallExecution::Body(&mut site_rewriter));
-            fold_prepared_template(&preparation, tir_view, &mut fold_context)?
+            fold_prepared_live_template(&preparation, tir_view, &mut fold_context)?
         };
         drop(template_store);
-        let mut result = result;
+        let TemplateFoldOutcome::Completed(mut result) = result else {
+            if self.state.outcome.is_none() {
+                crate::compiler_bug!(
+                    CompilerStage::ConstantEvaluation,
+                    "A live template transferred without a const execution outcome"
+                );
+            }
+            return Ok(None);
+        };
         if let Some(diagnostic) = result.take_required_diagnostic() {
             return Err(ConstantFoldError::Diagnostic(diagnostic));
         }
@@ -1729,15 +1737,12 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
         expression: ExprId,
         splice: bool,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<(TirOrderedValue, usize, SyntheticInterfaceProvenance), ConstantFoldError> {
+    ) -> Result<Option<(TirOrderedValue, usize, SyntheticInterfaceProvenance)>, ConstantFoldError>
+    {
         self.with_bindings(inputs, |interpreter, bindings| {
             let span = interpreter.builder.view(expression)?.span();
             let Some(value) = interpreter.evaluate_expression(expression, bindings)? else {
-                return Err(unsupported_error(
-                    "ordered template contribution",
-                    span,
-                    interpreter.string_table,
-                ));
+                return Ok(None);
             };
             interpreter.validate_live_value(value, span)?;
             let count = if splice {
@@ -1756,7 +1761,7 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
                 .metadata(value.shape)
                 .map(|metadata| metadata.synthetic_interface_provenance.clone())
                 .unwrap_or_default();
-            Ok((TirOrderedValue(value), count, provenance))
+            Ok(Some((TirOrderedValue(value), count, provenance)))
         })
     }
 
@@ -1839,20 +1844,20 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
         &mut self,
         expression: ExprId,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<ExprId, ConstantFoldError> {
+    ) -> Result<Option<ExprId>, ConstantFoldError> {
         if inputs.source_scope.is_none() {
-            return Ok(expression);
+            return Ok(Some(expression));
         }
         // TIR owns nested template traversal and constant expressions already have values.
         if matches!(
             inputs.expression_builder.view(expression)?.operation(),
             ExpressionOperationView::Template(_) | ExpressionOperationView::Constant(_)
         ) {
-            return Ok(expression);
+            return Ok(Some(expression));
         }
         self.with_bindings(inputs, |interpreter, bindings| {
             let Some(value) = interpreter.evaluate_expression(expression, bindings)? else {
-                return Ok(expression);
+                return Ok(None);
             };
             let view = interpreter.builder.view(expression)?;
             let (type_id, span, value_mode) =
@@ -1879,13 +1884,15 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
                 .unwrap_or_default();
             let replacement =
                 expression_with_value(interpreter.builder, frozen, type_id, span, value_mode)?;
-            Ok(interpreter
-                .builder
-                .with_synthetic_interface_provenance(
-                    interpreter.builder.own(replacement),
-                    provenance,
-                )?
-                .id())
+            Ok(Some(
+                interpreter
+                    .builder
+                    .with_synthetic_interface_provenance(
+                        interpreter.builder.own(replacement),
+                        provenance,
+                    )?
+                    .id(),
+            ))
         })
     }
 
@@ -1894,15 +1901,15 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
         expression: ExprId,
         needs_items: bool,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<TirCollectionCapture, ConstantFoldError> {
+    ) -> Result<Option<TirCollectionCapture>, ConstantFoldError> {
         self.with_bindings(inputs, |interpreter, bindings| {
-            let value = interpreter.evaluate_expression(expression, bindings)?;
-            let Some(mut value) = value.filter(|value| {
-                matches!(
-                    interpreter.constants.payload(value.shape),
-                    Some(ConstValuePayload::Collection(_))
-                )
-            }) else {
+            let Some(mut value) = interpreter.evaluate_expression(expression, bindings)? else {
+                return Ok(None);
+            };
+            if !matches!(
+                interpreter.constants.payload(value.shape),
+                Some(ConstValuePayload::Collection(_))
+            ) {
                 let span = interpreter.builder.view(expression)?.span();
                 return Err(ConstantFoldError::Diagnostic(invalid_template_structure(
                     InvalidTemplateStructureReason::TemplateLoopSourceNotConst,
@@ -1921,12 +1928,12 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
             if needs_items && len != 0 {
                 value = interpreter.acquire_shared_value(value, span)?;
             }
-            Ok(TirCollectionCapture {
+            Ok(Some(TirCollectionCapture {
                 value,
                 expression,
                 len,
                 provenance,
-            })
+            }))
         })
     }
 
@@ -1961,15 +1968,12 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
         expression: ExprId,
         source_provenance: &SyntheticInterfaceProvenance,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<(Option<TirLiveItem>, SyntheticInterfaceProvenance), ConstantFoldError> {
+    ) -> Result<Option<(Option<TirLiveItem>, SyntheticInterfaceProvenance)>, ConstantFoldError>
+    {
         self.with_bindings(inputs, |interpreter, bindings| {
             let span = interpreter.builder.view(expression)?.span();
-            let value = interpreter.evaluate_expression(expression, bindings)?;
-            let Some(value) = value else {
-                return Err(ConstantFoldError::Diagnostic(invalid_template_structure(
-                    InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
-                    span,
-                )));
+            let Some(value) = interpreter.evaluate_expression(expression, bindings)? else {
+                return Ok(None);
             };
             interpreter.validate_live_value(value, span)?;
             let mut provenance = interpreter
@@ -1978,7 +1982,7 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
                 .map(|metadata| metadata.synthetic_interface_provenance.clone())
                 .unwrap_or_default();
             match interpreter.constants.payload(value.shape) {
-                Some(ConstValuePayload::OptionNone) => Ok((None, provenance)),
+                Some(ConstValuePayload::OptionNone) => Ok(Some((None, provenance))),
                 Some(ConstValuePayload::OptionSome(_) | ConstValuePayload::Coerced(_)) => {
                     let place = interpreter
                         .state
@@ -1996,7 +2000,7 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
                     }
                     provenance.merge(source_provenance);
                     let item = Self::live_item(interpreter, value, span, &provenance)?;
-                    Ok((Some(item), provenance))
+                    Ok(Some((Some(item), provenance)))
                 }
                 _ => Err(ConstantFoldError::Diagnostic(invalid_template_structure(
                     InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,

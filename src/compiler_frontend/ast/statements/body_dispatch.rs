@@ -44,6 +44,7 @@ use crate::compiler_frontend::ast::statements::value_production::{
 };
 use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
 use crate::compiler_frontend::ast::templates::template::{Template, TemplateType};
+use crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{AstConstraintBoundary, AstConstraintStatementSpan};
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
@@ -143,6 +144,7 @@ fn parse_statement_template(
     context: &ScopeContext,
     resources: StatementTemplateResources<'_, '_>,
     position: TemplatePosition,
+    receiving: TemplateReceivingEvidence,
 ) -> StatementDispatchResult<Template> {
     let StatementTemplateResources {
         type_interner,
@@ -162,7 +164,7 @@ fn parse_statement_template(
         const_values,
         vec![],
         position,
-        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
+        receiving,
         string_table,
         path_fork,
     )?;
@@ -549,7 +551,7 @@ pub(crate) fn parse_function_body_statements(
             })
         {
             token_stream.advance();
-            check_entry_bracket(
+            let receiving = check_entry_bracket(
                 token_stream,
                 &context,
                 type_interner,
@@ -570,6 +572,7 @@ pub(crate) fn parse_function_body_statements(
                     path_fork,
                 },
                 TemplatePosition::EntryFragment,
+                receiving,
             )?;
             let expression = expression_builder.template(template, ValueMode::MutableOwned)?;
 
@@ -989,6 +992,7 @@ pub(crate) fn parse_function_body_statements(
                         path_fork,
                     },
                     TemplatePosition::Value,
+                    TemplateReceivingEvidence::infer(),
                 )?;
                 return Err(statement_dispatch_error(
                     choices_control_flow::invalid_standalone_statement(

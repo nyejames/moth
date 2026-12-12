@@ -80,19 +80,40 @@ impl TirCallExecution<'_> {
     }
 }
 
+/// A live site can transfer to an enclosing const catch instead of producing a value.
+/// The interpreter retains the actual return/recovery; the fold only needs to unwind.
+#[derive(Debug)]
+pub(crate) enum FoldInterrupt {
+    Error(TemplateError),
+    Transferred,
+}
+
+impl<E> From<E> for FoldInterrupt
+where
+    TemplateError: From<E>,
+{
+    fn from(error: E) -> Self {
+        Self::Error(error.into())
+    }
+}
+
+pub(crate) type FoldStep<T> = Result<T, FoldInterrupt>;
+
+/// Evaluates sites in live const execution. An outer `Ok(None)` means evaluation
+/// transferred to a handler; for option captures, only the inner `None` is an absent value.
 pub(crate) trait RequiredCallSiteRewriter {
     fn rewrite_site(
         &mut self,
         expression: ExprId,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<ExprId, ConstantFoldError>;
+    ) -> Result<Option<ExprId>, ConstantFoldError>;
 
     fn capture_collection(
         &mut self,
         expression: ExprId,
         needs_items: bool,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<TirCollectionCapture, ConstantFoldError>;
+    ) -> Result<Option<TirCollectionCapture>, ConstantFoldError>;
 
     fn collection_item(
         &mut self,
@@ -108,14 +129,14 @@ pub(crate) trait RequiredCallSiteRewriter {
         expression: ExprId,
         provenance: &SyntheticInterfaceProvenance,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<(Option<TirLiveItem>, SyntheticInterfaceProvenance), ConstantFoldError>;
+    ) -> Result<Option<(Option<TirLiveItem>, SyntheticInterfaceProvenance)>, ConstantFoldError>;
 
     fn evaluate_ordered_site(
         &mut self,
         expression: ExprId,
         splice: bool,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<(TirOrderedValue, usize, SyntheticInterfaceProvenance), ConstantFoldError>;
+    ) -> Result<Option<(TirOrderedValue, usize, SyntheticInterfaceProvenance)>, ConstantFoldError>;
 
     fn append_ordered_members(
         &mut self,
@@ -375,22 +396,24 @@ impl TirFoldContext<'_> {
 pub(crate) fn resolve_fold_bindings_in_expression(
     mut expression: ExprId,
     fold_context: &mut TirFoldContext<'_>,
-) -> Result<BindingFoldResult, TemplateError> {
+) -> FoldStep<BindingFoldResult> {
     if let Some(rewriter) = fold_context
         .required_call_rewriter
         .as_mut()
         .and_then(TirCallExecution::body_rewriter)
     {
-        expression = rewriter.rewrite_site(
-            expression,
-            TirSiteInputs {
-                expression_builder: fold_context.expression_builder,
-                const_values: fold_context.const_values,
-                string_table: fold_context.string_table,
-                source_scope: fold_context.source_scope,
-                bindings: &fold_context.bindings,
-            },
-        )?;
+        expression = rewriter
+            .rewrite_site(
+                expression,
+                TirSiteInputs {
+                    expression_builder: fold_context.expression_builder,
+                    const_values: fold_context.const_values,
+                    string_table: fold_context.string_table,
+                    source_scope: fold_context.source_scope,
+                    bindings: &fold_context.bindings,
+                },
+            )?
+            .ok_or(FoldInterrupt::Transferred)?;
     }
     let original = fold_context.expression_builder.view(expression)?;
     if let ExpressionOperationView::Reference(path) = original.operation()
@@ -477,7 +500,7 @@ pub(crate) fn selected_option_capture_payload_with_provenance(
     pattern: &MatchPattern,
     store: &TemplateIrStore,
     fold_context: &mut TirFoldContext<'_>,
-) -> Result<(Option<TemplateFoldBinding>, SyntheticInterfaceProvenance), TemplateError> {
+) -> FoldStep<(Option<TemplateFoldBinding>, SyntheticInterfaceProvenance)> {
     let MatchPattern::OptionPresentCapture { binding_path, .. } = pattern else {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -492,17 +515,19 @@ pub(crate) fn selected_option_capture_payload_with_provenance(
     {
         let source_provenance =
             expression_provenance(fold_context.expression_builder.view(scrutinee)?);
-        let (payload, provenance) = rewriter.capture_option(
-            scrutinee,
-            &source_provenance,
-            TirSiteInputs {
-                expression_builder: fold_context.expression_builder,
-                const_values: fold_context.const_values,
-                string_table: fold_context.string_table,
-                source_scope: fold_context.source_scope,
-                bindings: &fold_context.bindings,
-            },
-        )?;
+        let (payload, provenance) = rewriter
+            .capture_option(
+                scrutinee,
+                &source_provenance,
+                TirSiteInputs {
+                    expression_builder: fold_context.expression_builder,
+                    const_values: fold_context.const_values,
+                    string_table: fold_context.string_table,
+                    source_scope: fold_context.source_scope,
+                    bindings: &fold_context.bindings,
+                },
+            )?
+            .ok_or(FoldInterrupt::Transferred)?;
         return Ok((
             payload.map(|value| TemplateFoldBinding {
                 path: *binding_path,
@@ -621,7 +646,7 @@ pub(crate) fn fold_condition_with_provenance(
     fallback_span: Option<SourceSpan>,
     not_constant: InvalidTemplateStructureReason,
     fold_context: &mut TirFoldContext<'_>,
-) -> Result<FoldedCondition, TemplateError> {
+) -> FoldStep<FoldedCondition> {
     let resolved = resolve_fold_bindings_in_expression(condition, fold_context)?;
     let provenance =
         expression_provenance(fold_context.expression_builder.view(resolved.expression)?);

@@ -19,8 +19,8 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     build_range_iteration_bindings, const_collection_items, const_collection_step,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
-    FoldedCondition, TemplateEmission, TemplateFoldResult, TirFoldContext, TirSiteInputs,
-    fold_condition_with_provenance, resolve_fold_bindings_in_expression,
+    FoldInterrupt, FoldStep, FoldedCondition, TemplateEmission, TemplateFoldResult, TirFoldContext,
+    TirSiteInputs, fold_condition_with_provenance, resolve_fold_bindings_in_expression,
     selected_option_capture_payload_with_provenance,
 };
 use crate::compiler_frontend::ast::templates::tir::ids::{ExpressionSiteId, TemplateIrNodeId};
@@ -77,7 +77,7 @@ struct ResolvedRangeOperands {
 fn resolve_range_constant_operands(
     range: &RangeLoopSpec,
     fold_context: &mut TirFoldContext<'_>,
-) -> Result<ResolvedRangeOperands, TemplateError> {
+) -> FoldStep<ResolvedRangeOperands> {
     let start = resolve_loop_constant_operand(range.start, fold_context)?;
     let end = resolve_loop_constant_operand(range.end, fold_context)?;
     let step = range
@@ -144,7 +144,7 @@ struct ResolvedLoopOperand {
 fn resolve_loop_constant_operand(
     expression: ExprId,
     fold_context: &mut TirFoldContext<'_>,
-) -> Result<ResolvedLoopOperand, TemplateError> {
+) -> FoldStep<ResolvedLoopOperand> {
     let resolved = resolve_fold_bindings_in_expression(expression, fold_context)?;
     if let Some(reason) = resolved.refusal {
         return Ok(ResolvedLoopOperand {
@@ -384,7 +384,7 @@ pub(super) fn fold_tir_conditional_with_insertion(
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
     insertion: FoldInsertion<'_>,
-) -> Result<(), TemplateError> {
+) -> FoldStep<()> {
     if insertion.is_aggregate() {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -474,7 +474,7 @@ pub(super) fn fold_tir_loop(
     fold_input: &FoldTraversalInput<'_, '_>,
     loop_span: Option<SourceSpan>,
     insertion: FoldInsertion<'_>,
-) -> Result<(), TemplateError> {
+) -> FoldStep<()> {
     let store = fold_input.view.store();
     let body_estimate = estimate_tir_node_output_bytes(
         store,
@@ -676,17 +676,19 @@ pub(super) fn fold_tir_loop(
                     .as_mut()
                     .and_then(|execution| execution.body_rewriter())
             {
-                let capture = rewriter.capture_collection(
-                    iterable_ref,
-                    bindings.item.is_some(),
-                    TirSiteInputs {
-                        expression_builder: fold_context.expression_builder,
-                        const_values: fold_context.const_values,
-                        string_table: fold_context.string_table,
-                        source_scope: fold_context.source_scope,
-                        bindings: &fold_context.bindings,
-                    },
-                )?;
+                let capture = rewriter
+                    .capture_collection(
+                        iterable_ref,
+                        bindings.item.is_some(),
+                        TirSiteInputs {
+                            expression_builder: fold_context.expression_builder,
+                            const_values: fold_context.const_values,
+                            string_table: fold_context.string_table,
+                            source_scope: fold_context.source_scope,
+                            bindings: &fold_context.bindings,
+                        },
+                    )?
+                    .ok_or(FoldInterrupt::Transferred)?;
                 let len = capture.len;
                 let provenance =
                     expression_provenance(fold_context.expression_builder.view(iterable_ref)?)
@@ -957,7 +959,7 @@ fn fold_tir_loop_iteration(
     aggregate_state: &mut FoldOutputState,
     fold_input: &FoldTraversalInput<'_, '_>,
     insertion: FoldInsertion<'_>,
-) -> Result<(), TemplateError> {
+) -> FoldStep<()> {
     charge_template_iteration(fold_context)?;
     let previous_bindings_len = fold_context.push_bindings(iteration_bindings);
     if aggregate_state.is_ordered() {

@@ -882,6 +882,45 @@ fn eof_in_template_reports_missing_closing_bracket() {
 }
 
 #[test]
+fn eof_in_spread_bracket_labels_its_opening() {
+    use crate::compiler_frontend::tests::parse_support::{
+        assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
+        parse_single_file_ast_diagnostic,
+    };
+
+    let source = "value = [..x";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.missing_closing_bracket"),
+    );
+    let facts = diagnostic
+        .family_view::<InvalidTemplateStructureView>()
+        .unwrap();
+    assert_eq!(
+        facts.reason,
+        InvalidTemplateStructureCode::MissingClosingBracket
+    );
+    let primary = ast_error_primary_span(diagnostic)
+        .unwrap()
+        .local()
+        .inline_range()
+        .unwrap();
+    assert_eq!(primary.start() as usize, source.len());
+    assert_eq!(primary.end() as usize, source.len());
+    let labels = ast_error_label_spans(diagnostic);
+    let [Some(opening)] = labels.as_slice() else {
+        panic!("expected one opening-bracket label");
+    };
+    let opening = opening.local().inline_range().unwrap();
+    assert_eq!(
+        &source[opening.start() as usize..opening.end() as usize],
+        "["
+    );
+}
+
+#[test]
 fn eof_in_parenthesis_reports_closing_paren() {
     let mut string_table = StringTable::new();
     let owner = source_tokens_from_parts(

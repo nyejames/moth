@@ -449,6 +449,14 @@ fn incompatible_template_head_item_message(
     }
 }
 
+fn spread_operand_requirement(string_required: bool) -> &'static str {
+    if string_required {
+        "A spread into text needs a String."
+    } else {
+        "A spread needs a non-optional ordered collection or String."
+    }
+}
+
 pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructureReason) -> String {
     match reason {
 
@@ -467,8 +475,8 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
                 RedundantTemplateBodyRepair::ComposeText => "Compose the values as separate text children, as in `[:[1][2]]`.",
                 RedundantTemplateBodyRepair::EntryTextBody => "Use an explicit text body, as in `[:[f()]]` or `[:[a][b]]`. Keep any `~` prefix.",
                 RedundantTemplateBodyRepair::SupplyContent => "Keep the colon and supply body content.",
-                RedundantTemplateBodyRepair::PreserveCollection => "Keep the collection by writing `[[1]]` instead of `[1:]`.",
-                RedundantTemplateBodyRepair::RemoveCollectionColon => "Remove the colon, as in `[1]` instead of `[1:]`.",
+                RedundantTemplateBodyRepair::PreserveCollection => "Keep the collection by writing `[[1]]` instead of `[1:]`, or `[[..page]]` instead of `[..page:]`.",
+                RedundantTemplateBodyRepair::RemoveCollectionColon => "Remove the colon, as in `[1]` instead of `[1:]` or `[..page]` instead of `[..page:]`.",
             };
             format!("This colon introduces no body content. {advice}")
         }
@@ -480,6 +488,18 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         }
         InvalidTemplateStructureReason::OrdinaryEntryFragment => {
             "Entry fragments require String; an ordinary bracket builds a collection or map. Use a text body such as `[:[42]]` or `[:[page]]`, or `[:[\"\"]]` for empty text.".to_owned()
+        }
+        InvalidTemplateStructureReason::SpreadInSlotArgument => {
+            "A slot argument cannot start with `..`. Pass the value as one argument, as in `[img, logo:Alt]`.".to_owned()
+        }
+        InvalidTemplateStructureReason::SpreadRequiresCollection { .. } => {
+            spread_operand_requirement(false).to_owned()
+        }
+        InvalidTemplateStructureReason::SpreadRequiresString { .. } => {
+            spread_operand_requirement(true).to_owned()
+        }
+        InvalidTemplateStructureReason::SpreadRequiresCompletedValue => {
+            "A spread needs a completed value. Apply the wrapper first, as in `[card:]`.".to_owned()
         }
         InvalidTemplateStructureReason::MissingClosingBracket => {
             "This template is not closed before the end of the file. Add `]`.".to_string()
@@ -683,6 +703,18 @@ pub(crate) fn render_invalid_template_structure(
                 unsupported_template_head_type_message(&type_name),
                 Vec::new(),
             )
+        }
+        InvalidTemplateStructureCode::SpreadRequiresCollection
+        | InvalidTemplateStructureCode::SpreadRequiresString => {
+            let type_name = diagnostic.types().display_for_render(
+                facts.type_id.expect("a spread operand diagnostic stores its type"),
+                context.string_table,
+                context.path_table(),
+            );
+            let message = spread_operand_requirement(
+                facts.reason == InvalidTemplateStructureCode::SpreadRequiresString,
+            );
+            (format!("{message} Found {type_name}."), Vec::new())
         }
         InvalidTemplateStructureCode::IncompatibleHeadItem => {
             let conflict = facts

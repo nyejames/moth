@@ -1,0 +1,12 @@
+Failure = | message String |
+
+pick {values [I32] -> I32, Failure!:
+    return values.length()
+}
+
+observe {step I32 -> I32:
+    seed [I32] = [5]
+    return pick([..seed:[loop 0 to 3 by step |i|:[i]]]) catch then 99
+}
+
+~[:[observe(0)]]

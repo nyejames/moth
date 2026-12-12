@@ -3438,6 +3438,7 @@ fn template_head_boundary_keeps_body_structural_children_out_of_receiver_chain()
         outer,
         &string_table,
         false,
+        false,
         None,
     )
     .expect("a body structural child must not consume its sibling as receiver fill");
@@ -3478,6 +3479,7 @@ fn template_head_boundary_still_routes_body_structural_children_as_fill() {
         &const_values,
         outer,
         &string_table,
+        false,
         false,
         None,
     )
@@ -5501,6 +5503,7 @@ fn supplied_guard_discards_presence_only_payloads() {
         &const_values,
         application,
         &string_table,
+        false,
         false,
         None,
     )

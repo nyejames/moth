@@ -66,6 +66,7 @@ pub(crate) fn wrap_tir_node_in_wrappers_into(
                     const_values,
                     external_package_registry: None,
                     allow_runtime_plans: false,
+                    apply_empty_body: false,
                 },
                 *wrapper_reference,
                 &layout,

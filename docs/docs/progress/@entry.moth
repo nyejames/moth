@@ -290,7 +290,7 @@ template comment, valid only as a template-body child. An ordinary body child co
             [: Partial]
             [: Targeted const, runtime, borrow, generic import and backend coverage]
             [: Frontend / HIR / JS / HTML]
-            [$md: With a known [$html:<code>&#91;T&#93;</code>] receiver, colon bodies build ordered collections at compile time and on HTML-JS. A `T` child stores one element and a [$html:<code>&#91;T&#93;</code>] child adds its elements. Generic bodies keep that distinction when a type argument is itself a collection. HTML-Wasm rejects reachable collection operations. General receiverless inference, typed slots, fixed destinations and one-level `..` spread remain deferred. The full cutover also replaces the separate text type with a predefined `String` alias for `["[Char]"]` and removes the shared lexical reservation. MON shares only the literal subset and never evaluates a template.]
+            [$md: One-level `..` spreads add the immediate members of fixed and growable collections in heads, or append a `String` in a text construction. A spread can establish the receiving type, and `["[..page]"]` emits completed text as an entry fragment. With a known [$html:<code>&#91;T&#93;</code>] receiver, colon bodies build ordered collections at compile time and on HTML-JS. Generic bodies preserve the roles they established before specialisation. HTML-Wasm rejects reachable collection operations. General receiverless inference, typed slots, fixed destinations and the unification of `String` with `["[Char]"]` remain deferred. MON never expands spreads or evaluates templates.]
         ]
 
         [data:

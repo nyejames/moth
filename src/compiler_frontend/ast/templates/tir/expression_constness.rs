@@ -161,7 +161,7 @@ pub(crate) fn effective_loop_header_for_view(
 pub(crate) enum ConstExpressionLane {
     Text,
     EagerOrdered,
-    LiveOrdered,
+    Live,
 }
 
 /// Classifies operation views without reconstructing an expression tree. All
@@ -181,13 +181,12 @@ pub(crate) fn classify_expression_const_evaluable_with_nested_template(
         ConstExpressionSafety, classify_const_expression,
     };
     use ExpressionOperationView as V;
-    let operation = expression.operation();
-    let live_ordered = lane == ConstExpressionLane::LiveOrdered;
-    if live_ordered
-        && classify_const_expression(expression.operation()) != ConstExpressionSafety::Supported
+    let live = lane == ConstExpressionLane::Live;
+    if live && classify_const_expression(expression.operation()) != ConstExpressionSafety::Supported
     {
         return Ok(false);
     }
+    let operation = expression.operation();
     let source_call = operation
         .source_const_call()
         .is_some_and(|call| source_call_evaluable(call.path));
@@ -201,11 +200,11 @@ pub(crate) fn classify_expression_const_evaluable_with_nested_template(
         V::Template(template) => {
             return nested_template(template.tir_reference, loop_binding_paths);
         }
-        V::Copy(place) if live_ordered => {
+        V::Copy(place) if live => {
             let root = place.metadata().root;
             return Ok(loop_binding_paths.contains(&root) || source_constant_operand(root));
         }
-        V::CollectionBuiltin { .. } | V::Cast { .. } if live_ordered => {}
+        V::CollectionBuiltin { .. } | V::Cast { .. } | V::HandleFallible { .. } if live => {}
         V::FieldAccess { .. }
         | V::Coerce { .. }
         | V::NumericUnary { .. }

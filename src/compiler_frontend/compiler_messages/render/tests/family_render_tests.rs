@@ -1700,6 +1700,52 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
 }
 
 #[test]
+fn spread_diagnostics_keep_frozen_types_and_repairs_in_terminal_and_terse() {
+    use InvalidTemplateStructureReason as Reason;
+    let mut types = TypeEnvironment::new();
+    let letters = types.intern_collection(builtin_type_ids::CHAR, None);
+    let strings = StringTable::new();
+    let paths = PathInternerFork::empty().snapshot_table();
+    let cases = [
+        (
+            Reason::SpreadRequiresCollection {
+                type_id: builtin_type_ids::BOOL,
+            },
+            "invalid_template_structure.spread_requires_collection",
+            "A spread needs a non-optional ordered collection or String. Found Bool.",
+        ),
+        (
+            Reason::SpreadRequiresString { type_id: letters },
+            "invalid_template_structure.spread_requires_string",
+            "A spread into text needs a String. Found [Char].",
+        ),
+        (
+            Reason::SpreadInSlotArgument,
+            "invalid_template_structure.spread_in_slot_argument",
+            "Pass the value as one argument, as in `[img, logo:Alt]`.",
+        ),
+        (
+            Reason::SpreadRequiresCompletedValue,
+            "invalid_template_structure.spread_requires_completed_value",
+            "Apply the wrapper first, as in `[card:]`.",
+        ),
+    ];
+    for (reason, key, message) in cases {
+        let report = compact_bag_for_test(
+            DiagnosticBag::from(templates::invalid_template_structure(reason, None)),
+            Some(&types),
+        );
+        let view = report.first().unwrap();
+        assert_eq!(view.reason_key(), Some(key));
+        let context = DiagnosticRenderContext::new(&strings).with_path_table(&paths);
+        let terminal = terminal::format_guidance_view(view, context).join("\n");
+        let terse = terse::format_terse_diagnostic_view(view, context);
+        assert!(terminal.contains(message), "{terminal}");
+        assert!(terse.contains(message), "{terse}");
+    }
+}
+
+#[test]
 fn const_loop_step_diagnostics_use_a_heading_shared_by_statements_and_templates() {
     for (reason, title) in [
         (

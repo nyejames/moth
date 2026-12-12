@@ -12,6 +12,7 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValueMetadata, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::expressions::failure_classification::pending_authored_expression_failure_facts;
 use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{TemplateConstValueKind, TemplateType};
@@ -28,12 +29,11 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateSlotReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
-use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::style_directives::SUPPLIED_DIRECTIVE_NAME;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::type_coercion::parse_context::{CastTargetContext, ExpectedType};
 use crate::compiler_frontend::value_mode::ValueMode;
 
 // Parses a structural bracket expression and folds it to text or a collection where possible.
@@ -53,18 +53,12 @@ pub(super) fn parse_template_expression(
     const_values: &mut ConstValueStore,
     consume_closing_parenthesis: bool,
     value_mode: &ValueMode,
-    expected_type: ExpectedType,
-    cast_target_context: CastTargetContext,
+    receiving: TemplateReceivingEvidence,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let template_span = Some(token_stream.current_span());
     let template_context = context.new_template_parsing_context();
-    let receiving = TemplateReceivingEvidence::from_parse_hints(
-        expected_type,
-        cast_target_context,
-        type_interner.environment(),
-    );
     let template = if context.kind.is_constant_context() {
         Template::new_const_required_with_type_interner(
             token_stream,
@@ -121,7 +115,13 @@ pub(super) fn parse_template_expression(
     // The const interpreter must build live membership rather than snapshotting operands here.
     if context.is_const_body() && output.is_ordered() {
         maybe_consume_closing_parenthesis(token_stream, consume_closing_parenthesis);
-        return Ok(expression_builder.typed_template(template, result_type, *value_mode)?);
+        return retain_template_expression(
+            expression_builder,
+            template,
+            result_type,
+            *value_mode,
+            context,
+        );
     }
 
     match template_kind {
@@ -131,7 +131,13 @@ pub(super) fn parse_template_expression(
             // if the template is still runtime-only here, constant-header validation emits the
             // permanent "not compile-time resolvable" error.
             maybe_consume_closing_parenthesis(token_stream, consume_closing_parenthesis);
-            Ok(expression_builder.typed_template(template, result_type, *value_mode)?)
+            retain_template_expression(
+                expression_builder,
+                template,
+                result_type,
+                *value_mode,
+                context,
+            )
         }
 
         TemplateType::String => {
@@ -159,11 +165,13 @@ pub(super) fn parse_template_expression(
                     TemplateConstValueKind::WrapperTemplate
                 )
             {
-                return Ok(expression_builder.typed_template(
+                return retain_template_expression(
+                    expression_builder,
                     template,
                     result_type,
                     *value_mode,
-                )?);
+                    context,
+                );
             }
 
             ast_log!("Template is foldable now. Folding...");
@@ -188,11 +196,13 @@ pub(super) fn parse_template_expression(
             if fold_result.refusal.is_some() {
                 // The value still exists at runtime: structural text anchored to a resource or
                 // site root has no characters until the owning output boundary supplies them.
-                return Ok(expression_builder.typed_template(
+                return retain_template_expression(
+                    expression_builder,
                     template,
                     result_type,
                     *value_mode,
-                )?);
+                    context,
+                );
             }
             let (value, type_id) = match fold_result.emission {
                 TemplateEmission::Output(value) => (
@@ -267,6 +277,26 @@ pub(super) fn parse_template_expression(
 
             Err(diagnostic.into())
         }
+    }
+}
+
+fn retain_template_expression(
+    builder: &mut AstExpressionBuilder,
+    template: Template,
+    type_id: TypeId,
+    mode: ValueMode,
+    context: &ScopeContext,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let expression = builder.typed_template(template, type_id, mode)?;
+    let facts = pending_authored_expression_failure_facts(
+        builder.view_owned(expression)?,
+        &context.template_ir_store.borrow(),
+        &*builder,
+    )?;
+    if facts == Default::default() {
+        Ok(expression)
+    } else {
+        Ok(builder.with_failure_facts(expression, facts)?)
     }
 }
 

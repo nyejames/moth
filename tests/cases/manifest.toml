@@ -2806,6 +2806,41 @@ contract = "language.collections.ordered_structural_construction"
 role = "boundary"
 
 [[case]]
+id = "collection_spread_parity"
+path = "collection_spread_parity"
+tags = ["integration", "collections", "templates", "generics", "js-backend"]
+contract = "language.collections.one_level_spread"
+role = "primary"
+
+[[case]]
+id = "collection_spread_retained_row"
+path = "collection_spread_retained_row"
+tags = ["integration", "collections", "borrows", "diagnostics"]
+contract = "language.collections.one_level_spread"
+role = "boundary"
+
+[[case]]
+id = "collection_spread_guard_custom_error"
+path = "collection_spread_guard_custom_error"
+tags = ["integration", "collections", "templates", "js-backend", "diagnostics"]
+contract = "language.collections.one_level_spread"
+role = "boundary"
+
+[[case]]
+id = "collection_spread_argument_guard_custom_error"
+path = "collection_spread_argument_guard_custom_error"
+tags = ["integration", "collections", "templates", "js-backend", "diagnostics"]
+contract = "language.collections.one_level_spread"
+role = "boundary"
+
+[[case]]
+id = "collection_spread_wasm"
+path = "collection_spread_wasm"
+tags = ["integration", "collections", "wasm-backend"]
+contract = "language.collections.one_level_spread"
+role = "backend"
+
+[[case]]
 id = "fixed_collection_js_runtime_capacity"
 path = "fixed_collection_js_runtime_capacity"
 tags = ["integration", "collections", "js-backend", "fixed-collections"]

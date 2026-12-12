@@ -373,6 +373,9 @@ unit_code! {
         EmptyRuntimeAnonymousRecord = 5,
         AnonymousRecordFieldNotNamed = 6,
         NotAfterOperand = 7,
+        MisplacedSpread = 8,
+        SpreadTypo = 9,
+        MissingSpreadOperand = 10,
     }
 }
 

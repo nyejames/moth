@@ -163,7 +163,6 @@ pub(crate) use slot_layout::{
     collect_tir_slot_layout_with_context, collect_tir_slot_schema_with_context,
 };
 
-pub(super) use slot_composition::is_tir_receiver;
 pub(crate) use slot_composition::{
     TirSlotContributions, apply_slot_wrapper_sets_to_deferred_fill, attach_conditional_wrapper_set,
     compose_tir_head_chain_from_root, compose_tir_head_chain_from_template,
@@ -171,11 +170,13 @@ pub(crate) use slot_composition::{
     fill_named_slots_in_wrapper_template, fill_wrapper_tree_named_contexts,
     resolve_supplied_guards_in_wrapper_tree, stored_insert_contribution_templates,
 };
+pub(super) use slot_composition::{is_tir_receiver, reject_direct_slot_spread};
 
 pub(crate) use construction_context::TemplateConstructionContext;
 pub(crate) use construction_output::{
-    ConstructionOutput, OrderedReceiverRejection, TemplateReceivingEvidence,
+    ConstructionOutput, ContributionPosition, OrderedReceiverRejection, TemplateReceivingEvidence,
     construction_establishes_text, is_layout_text, resolve_construction_output,
+    spread_operand_error,
 };
 
 pub(crate) use copy_state::{TirCopyState, record_tir_copy_counters};
@@ -187,8 +188,8 @@ pub(crate) use subtree_copy::{
 pub(crate) use expression_constness::tir_node_is_const_evaluable_value;
 
 pub(crate) use fold::{
-    FoldedConstTemplatePiece, fold_prepared_const_template_pattern, fold_prepared_root_slot,
-    fold_prepared_template,
+    FoldedConstTemplatePiece, TemplateFoldOutcome, fold_prepared_const_template_pattern,
+    fold_prepared_live_template, fold_prepared_root_slot, fold_prepared_template,
 };
 pub(crate) use handoff_materialization::{
     owned_runtime_slot_handoff_for_prepared_view, owned_runtime_template_handoff_for_prepared_view,

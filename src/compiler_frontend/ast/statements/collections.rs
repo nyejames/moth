@@ -33,6 +33,7 @@ use crate::compiler_frontend::ast::numeric_known_shape::{
 };
 use crate::compiler_frontend::ast::statements::body_dispatch::source_directive_wrong_target_error;
 use crate::compiler_frontend::ast::statements::fallible_handling::apply_completed_handling_suffix;
+use crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::validate_map_key_type;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -42,8 +43,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    CompilerStage, DiagnosticToken, InvalidCollectionTypeReason, InvalidMapLiteralReason,
-    InvalidTemplateStructureReason, TypeMismatchContext, ValueReceiverContext,
+    CompilerStage, DiagnosticToken, InvalidCollectionTypeReason, InvalidExpressionReason,
+    InvalidMapLiteralReason, InvalidTemplateStructureReason, TypeMismatchContext,
+    ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -86,6 +88,20 @@ pub(crate) fn classify_value_bracket(
     if let Some((reason, span)) = head.operator_mistake {
         return Err(token_lexical::common_syntax_mistake(reason, Some(span)).into());
     }
+    if let Some(span) = head.spread_typo {
+        return Err(token_lexical::invalid_expression(
+            InvalidExpressionReason::SpreadTypo,
+            Some(span),
+        )
+        .into());
+    }
+    if let (Some(_), Some(spread)) = (head.direct_assignment, head.ordinary_dots) {
+        return Err(calls_data::invalid_map_literal(
+            InvalidMapLiteralReason::SpreadNotAllowed,
+            Some(spread),
+        )
+        .into());
+    }
     if let (Some(_), Some(colon)) = (head.direct_assignment, head.body_colon) {
         return Err(calls_data::invalid_map_literal(
             InvalidMapLiteralReason::BodyNotAllowed,
@@ -113,10 +129,13 @@ pub(crate) fn check_entry_bracket(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> CollectionParseResult<()> {
+) -> CollectionParseResult<TemplateReceivingEvidence> {
     let head = classify_value_bracket(token_stream)?;
-    if head.is_structural() {
-        return Ok(());
+    if head.uses_template_construction() {
+        return Ok(TemplateReceivingEvidence {
+            classified_head_spread: Some(head.head_spread.is_some()),
+            ..TemplateReceivingEvidence::text()
+        });
     }
     let opening = token_stream.current_span();
     if !head.is_empty
@@ -154,7 +173,9 @@ pub(crate) fn bracket_supplies_ordered_contribution(cursor: &AstCursor<'_>, clos
     while let Some(token) = cursor.token_ref_at(next) {
         match token.tag() {
             TokenTag::NEWLINE | TokenTag::CLOSE_PARENTHESIS => next += 1,
-            TokenTag::TEMPLATE_CLOSE => return true,
+            TokenTag::TEMPLATE_CLOSE | TokenTag::COMMA | TokenTag::START_TEMPLATE_BODY => {
+                return true;
+            }
             _ => return false,
         }
     }
@@ -676,7 +697,7 @@ fn parse_literal_entry(
             resources.token_stream.set_position(opening)?;
         }
         let head = classify_value_bracket(resources.token_stream)?;
-        if !head.is_structural() {
+        if !head.uses_template_construction() {
             let span = Some(resources.token_stream.current_span());
             let token_stream = &mut *resources.token_stream;
             let literal = parse_bracket_literal(

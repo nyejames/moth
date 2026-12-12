@@ -28,6 +28,8 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBodyParseMode, TemplateBranchSelectorDraft, TemplateControlFlowValidationMode,
     TemplateIfBodyParseInput, TemplateLoopBodyParseInput, TemplateLoopHeaderDraft,
 };
+use crate::compiler_frontend::ast::templates::template_head_parser::with_spread_witness;
+use crate::compiler_frontend::ast::templates::tir::ContributionPosition;
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionOutput, TemplateConstructionContext, TemplateIrNodeId, TemplatePreparationMode,
     TemplateReceivingEvidence, TemplateTirPhase, TemplateWrapperReference,
@@ -41,7 +43,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     templates, token_lexical, types_borrows_targets,
 };
 use crate::compiler_frontend::compiler_messages::{
-    InvalidTemplateStructureReason, OrderedConstructionRestriction, ValueReceiverContext,
+    InvalidExpressionReason, InvalidTemplateStructureReason, OrderedConstructionRestriction,
+    ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -567,6 +570,13 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 ))
                 .into());
             }
+            if let Some(span) = head.spread_typo {
+                return Err(token_lexical::invalid_expression(
+                    InvalidExpressionReason::SpreadTypo,
+                    Some(span),
+                )
+                .into());
+            }
             if let Some((reason, span)) = head.operator_mistake
                 && head.body_child_violation.is_none()
             {
@@ -629,14 +639,17 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                     && input.context.generic_template_validation
                     && construction_context.can_infer_generic_element(),
             },
-            receiving: nested_child_receiving(
-                construction_context.output(),
-                parent_committed,
-                structural_control,
-                child_establishes_text,
-                retained_role,
-                self.type_interner.environment(),
-            ),
+            receiving: TemplateReceivingEvidence {
+                classified_head_spread: Some(head.head_spread.is_some()),
+                ..nested_child_receiving(
+                    construction_context.output(),
+                    parent_committed,
+                    structural_control,
+                    child_establishes_text,
+                    retained_role,
+                    self.type_interner.environment(),
+                )
+            },
         };
 
         let child_construction = Template::new_nested_template(
@@ -753,13 +766,20 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                                 collection_type, ..
                             } => collection_type,
                         };
-                        let role = parent_output.contribution_role(
-                            child_type,
-                            false,
-                            environment,
-                            input.context,
-                            child_template.span,
-                        )?;
+                        let role = parent_output
+                            .contribution_role(
+                                child_type,
+                                ContributionPosition::Body,
+                                environment,
+                                input.context,
+                                child_template.span,
+                            )
+                            .map_err(|error| {
+                                with_spread_witness(
+                                    error,
+                                    construction_context.first_spread_witness,
+                                )
+                            })?;
                         construction_context.set_ordered_role(node, role)?;
                     }
                 }
@@ -859,6 +879,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             TemplateSegmentOrigin::Body,
             Some(role),
             contribution_span,
+            false,
         );
         Ok(())
     }
@@ -953,6 +974,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                         span: deferral.span.or(span),
                     },
                     TemplateSegmentOrigin::Body,
+                    None,
                 )?;
                 return Ok(());
             }
@@ -963,18 +985,21 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         let expression = self.expression_builder.view_owned(expression)?;
         let contribution_span = expression.span().or(span);
         let contributed = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
-        let role = output.contribution_role(
-            contributed,
-            false,
-            self.type_interner.environment(),
-            input.context,
-            contribution_span,
-        )?;
+        let role = output
+            .contribution_role(
+                contributed,
+                ContributionPosition::Body,
+                self.type_interner.environment(),
+                input.context,
+                contribution_span,
+            )
+            .map_err(|error| with_spread_witness(error, construction.first_spread_witness))?;
         construction.record_dynamic_expression(
             expression.id(),
             TemplateSegmentOrigin::Body,
             Some(role),
             contribution_span,
+            false,
         );
         Ok(())
     }
@@ -1018,6 +1043,7 @@ fn inherit_control_body_output(
     let output = parent.output();
     if output.is_ordered() {
         body.set_output(output);
+        body.first_spread_witness = parent.first_spread_witness;
     } else if scope.generic_template_validation && !parent.can_infer_generic_element() {
         body.set_output(ConstructionOutput::Text);
     }

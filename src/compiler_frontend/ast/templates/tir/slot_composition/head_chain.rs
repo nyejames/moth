@@ -15,7 +15,10 @@ use crate::compiler_frontend::ast::templates::tir::slot_layout::{
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrId, TemplateIrNode, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore,
 };
+use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::source::SourceSpan;
 
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
@@ -36,6 +39,8 @@ pub(super) struct HeadChainResolutionInputs<'a> {
     pub(super) const_values: &'a ConstValueStore,
     pub(super) external_package_registry: Option<&'a ExternalPackageRegistry>,
     pub(super) allow_runtime_plans: bool,
+    /// An explicit empty application used as a spread source has to close its slots.
+    pub(super) apply_empty_body: bool,
 }
 
 /// A layer in the TIR head-chain: a wrapper template and the items that should
@@ -106,6 +111,7 @@ pub(crate) fn compose_tir_head_chain_from_root(
         const_values,
         external_package_registry,
         allow_runtime_plans,
+        apply_empty_body: false,
     };
     compose_tir_head_chain_from_root_into(store, root_node_id, head_node_count, &inputs)
 }
@@ -118,6 +124,10 @@ pub(crate) fn compose_tir_head_chain_from_root(
 /// decorator) from being mistaken for a head receiver and consuming its
 /// siblings as fill. Bare node roots receive their boundary from the caller
 /// that built them.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the authored body boundary and composition services belong to the caller"
+)]
 pub(crate) fn compose_tir_head_chain_from_template(
     store: &mut TemplateIrStore,
     expressions: &AstExpressionBuilder,
@@ -125,6 +135,7 @@ pub(crate) fn compose_tir_head_chain_from_template(
     template_id: TemplateIrId,
     string_table: &StringTable,
     allow_runtime_plans: bool,
+    apply_empty_body: bool,
     external_package_registry: Option<&ExternalPackageRegistry>,
 ) -> HeadChainResult<TemplateIrNodeId> {
     let (root_node_id, head_node_count) = {
@@ -141,6 +152,7 @@ pub(crate) fn compose_tir_head_chain_from_template(
         const_values,
         external_package_registry,
         allow_runtime_plans,
+        apply_empty_body,
     };
     compose_tir_head_chain_from_root_into(store, root_node_id, head_node_count, &inputs)
 }
@@ -256,6 +268,28 @@ pub(in crate::compiler_frontend::ast::templates) fn is_tir_receiver(
     })
 }
 
+/// Check the newly parsed head prefix before spread typing can hide a receiver.
+pub(in crate::compiler_frontend::ast::templates) fn reject_direct_slot_spread(
+    store: &TemplateIrStore,
+    prefix: &[TemplateIrNodeId],
+    spread: SourceSpan,
+) -> HeadChainResult<()> {
+    for &node in prefix {
+        if is_tir_receiver(store, node)?.is_some() {
+            return Err(direct_slot_spread_error(Some(spread)));
+        }
+    }
+    Ok(())
+}
+
+fn direct_slot_spread_error(span: Option<SourceSpan>) -> TemplateError {
+    templates::invalid_template_structure(
+        InvalidTemplateStructureReason::SpreadInSlotArgument,
+        span,
+    )
+    .into()
+}
+
 /// Builds the chain graph from partitioned head and body children.
 ///
 /// WHAT: walks head children in order. Receivers open a new layer and become a
@@ -292,6 +326,13 @@ fn build_tir_chain_graph(
             });
             active_layer = Some(layer_index);
             continue;
+        }
+
+        if active_layer.is_some()
+            && let Some(node) = store.get_node(*child_id)
+            && node.authored_spread
+        {
+            return Err(direct_slot_spread_error(node.span));
         }
 
         push_tir_chain_item(
@@ -368,16 +409,8 @@ fn resolve_tir_chain_items(
     Ok(resolved_nodes)
 }
 
-/// Resolves a single chain layer by filling its wrapper's slots with the
-/// accumulated fill items.
-///
-/// WHAT: if the layer has no fill, the wrapper stays as an unresolved
-///       `ChildTemplate` reference so later use-sites can still fill its slots.
-///       Otherwise, the fill items are resolved recursively, routed against the
-///       wrapper's slot schema, and the wrapper's placeholders are expanded.
-/// WHY: head-only wrapper references like `[format.table]` must remain usable
-///      wrappers; only layers with actual fill content produce a composed
-///      template entry.
+/// Applies one receiver to its routed fill. Without fill, keep the receiver open for
+/// later composition unless the caller needs the defaults to complete a spread operand.
 fn resolve_tir_chain_layer(
     store: &mut TemplateIrStore,
     layer_index: usize,
@@ -387,9 +420,7 @@ fn resolve_tir_chain_layer(
 ) -> HeadChainResult<TemplateIrNodeId> {
     let layer = &layers[layer_index];
 
-    if layer.fill_items.is_empty() {
-        // Head-only wrapper references stay unresolved so they can be filled
-        // later at a use-site, preserving the wrapper's unresolved-slot state.
+    if layer.fill_items.is_empty() && !inputs.apply_empty_body {
         return Ok(original_node_id);
     }
 

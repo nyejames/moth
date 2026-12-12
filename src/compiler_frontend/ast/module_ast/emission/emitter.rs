@@ -1809,7 +1809,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut self.environment.type_environment,
             &mut self.compatibility_cache,
         );
-        if let Err(error) = check_entry_bracket(
+        let receiving = match check_entry_bracket(
             &mut template_cursor,
             context,
             &mut type_interner,
@@ -1818,8 +1818,9 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             string_table,
             &mut *self.path_fork,
         ) {
-            return Err(self.expression_error_messages(error, string_table));
-        }
+            Ok(receiving) => receiving,
+            Err(error) => return Err(self.expression_error_messages(error, string_table)),
+        };
         let template_result = Template::new_const_required_with_type_interner(
             &mut template_cursor,
             source_path,
@@ -1833,7 +1834,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             } else {
                 TemplatePosition::EntryFragment
             },
-            crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
+            receiving,
             string_table,
             &mut *self.path_fork,
         );

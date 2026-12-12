@@ -862,6 +862,8 @@ pub enum InvalidMapLiteralReason {
     MissingValueExpression,
     /// A map's keyed entries cannot be followed by a template body.
     BodyNotAllowed,
+    /// A bracket spread cannot be used as a map entry, key or value.
+    SpreadNotAllowed,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1154,6 +1156,14 @@ pub enum InvalidTemplateStructureReason {
     BodyChildMustBeExpression,
     BodyChildMapMustBeOutsideText,
     OrdinaryEntryFragment,
+    SpreadInSlotArgument,
+    SpreadRequiresCollection {
+        type_id: TypeId,
+    },
+    SpreadRequiresString {
+        type_id: TypeId,
+    },
+    SpreadRequiresCompletedValue,
     OrderedConstruction {
         restriction: OrderedConstructionRestriction,
     },
@@ -2222,6 +2232,9 @@ pub enum InvalidExpressionReason {
     AnonymousRecordFieldNotNamed,
     /// Prefix `not` was written directly after a complete operand.
     NotAfterOperand,
+    MisplacedSpread,
+    SpreadTypo,
+    MissingSpreadOperand,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

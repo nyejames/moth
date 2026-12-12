@@ -476,6 +476,10 @@ unit_code! {
         BodyChildMustBeExpression = 43,
         BodyChildMapMustBeOutsideText = 45,
         OrderedConstruction = 46,
+        SpreadInSlotArgument = 47,
+        SpreadRequiresCollection = 48,
+        SpreadRequiresString = 49,
+        SpreadRequiresCompletedValue = 50,
     }
 }
 
@@ -642,6 +646,18 @@ impl InvalidTemplateStructureCode {
             InvalidTemplateStructureReason::OrdinaryEntryFragment => {
                 (Self::OrdinaryEntryFragment, None, None)
             }
+            InvalidTemplateStructureReason::SpreadInSlotArgument => {
+                (Self::SpreadInSlotArgument, None, None)
+            }
+            InvalidTemplateStructureReason::SpreadRequiresCollection { type_id } => {
+                (Self::SpreadRequiresCollection, Some(type_id), None)
+            }
+            InvalidTemplateStructureReason::SpreadRequiresString { type_id } => {
+                (Self::SpreadRequiresString, Some(type_id), None)
+            }
+            InvalidTemplateStructureReason::SpreadRequiresCompletedValue => {
+                (Self::SpreadRequiresCompletedValue, None, None)
+            }
             InvalidTemplateStructureReason::OrderedConstruction { restriction } => (
                 Self::OrderedConstruction,
                 None,
@@ -776,6 +792,16 @@ impl InvalidTemplateStructureCode {
                 InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText
             }
             Self::OrdinaryEntryFragment => InvalidTemplateStructureReason::OrdinaryEntryFragment,
+            Self::SpreadInSlotArgument => InvalidTemplateStructureReason::SpreadInSlotArgument,
+            Self::SpreadRequiresCollection => {
+                InvalidTemplateStructureReason::SpreadRequiresCollection { type_id: type_id? }
+            }
+            Self::SpreadRequiresString => {
+                InvalidTemplateStructureReason::SpreadRequiresString { type_id: type_id? }
+            }
+            Self::SpreadRequiresCompletedValue => {
+                InvalidTemplateStructureReason::SpreadRequiresCompletedValue
+            }
             Self::OrderedConstruction => InvalidTemplateStructureReason::OrderedConstruction {
                 restriction: ordered_construction_restriction_from_code(limit?)?,
             },

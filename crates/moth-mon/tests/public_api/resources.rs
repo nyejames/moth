@@ -132,7 +132,7 @@ fn map_entry_nodes_are_charged_during_parsing() {
         let mut path = vec![PathSegment::Field("m".into())];
         path.extend(indexes.into_iter().map(PathSegment::Index));
         let start = prefix.len() as u32;
-        for invalid_start in [',', ')', ']', '}', '@', '-', ':'] {
+        for invalid_start in [",", ")", "]", "}", "@", "-", ":", ".."] {
             let error = decode_document(&format!("{prefix}{invalid_start}"), &schema)
                 .expect_err("an unsupported literal starter cannot supply an entry value");
             assert_eq!(error.code, MonErrorCode::UnexpectedToken, "{invalid_start}");

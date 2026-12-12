@@ -26,7 +26,7 @@ use crate::compiler_frontend::style_directives::{
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
 use crate::compiler_frontend::syntax_errors::expression_position::{
-    c_family_operator, tokens_are_adjacent,
+    c_family_operator, spread_typo_token_span, tokens_are_adjacent,
 };
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRangeError, TokenRef, TokenShape,
@@ -678,6 +678,9 @@ pub(crate) enum BodyChildViolation {
 pub(crate) struct BracketHead {
     pub(crate) body_colon: Option<SourceSpan>,
     pub(crate) direct_assignment: Option<SourceSpan>,
+    pub(crate) head_spread: Option<SourceSpan>,
+    pub(crate) ordinary_dots: Option<SourceSpan>,
+    pub(crate) spread_typo: Option<SourceSpan>,
     pub(crate) body_child_violation: Option<BodyChildViolation>,
     pub(crate) operator_mistake: Option<(CommonSyntaxMistakeReason, SourceSpan)>,
     pub(crate) assignment_after_unkeyed: Option<SourceSpan>,
@@ -690,6 +693,10 @@ pub(crate) struct BracketHead {
 impl BracketHead {
     pub(crate) fn is_structural(&self) -> bool {
         self.structural_item || self.body_colon.is_some()
+    }
+
+    pub(crate) fn uses_template_construction(&self) -> bool {
+        self.is_structural() || self.head_spread.is_some()
     }
 }
 
@@ -756,6 +763,17 @@ fn scan_bracket_head<'a>(
                 _ => {}
             }
             if tag == TokenTag::VARIADIC {
+                if item_start {
+                    head.head_spread.get_or_insert_with(|| token.source_span());
+                }
+                if item_start || ordinary_item {
+                    head.ordinary_dots
+                        .get_or_insert_with(|| token.source_span());
+                    if head.spread_typo.is_none() {
+                        head.spread_typo =
+                            token_at(index).and_then(|next| spread_typo_token_span(token, next));
+                    }
+                }
                 head.body_child_violation.get_or_insert_with(|| {
                     BodyChildViolation::SeparatorOrSpread(token.source_span())
                 });
@@ -1319,7 +1337,7 @@ pub(crate) fn innermost_unclosed_delimiter(
                 }
                 source.token(TokenIndex::try_from_index(offset)?).ok()
             });
-            if head.is_structural() {
+            if head.uses_template_construction() {
                 UnclosedDelimiter::StructuralBracket(span)
             } else {
                 UnclosedDelimiter::Bracket(span)

@@ -417,8 +417,8 @@ impl Template {
             receiving,
         } = parse_options;
         let receiving = TemplateReceivingEvidence {
-            expected: receiving.expected,
             text_receiver: receiving.text_receiver || position.is_entry(),
+            ..receiving
         };
         // The parser-local build state accumulates head/body metadata while
         // parsing. The durable `Template` is constructed once after
@@ -449,6 +449,8 @@ impl Template {
                 ..
             },
         );
+        construction_context.classified_head_spread = receiving.classified_head_spread;
+        construction_context.ordered_spread_receiver = receiving.ordered_spread_receiver;
 
         let specialised_inferred_element = match (&context.generic_construction, opening_span) {
             (Some(facts), Some(span)) => facts.inferred_element(span)?,
@@ -500,6 +502,7 @@ impl Template {
                 ParsedTemplateHead {
                     body_mode: TemplateBodyParseMode::Normal,
                     has_explicit_template_directive: true,
+                    has_explicit_body: false,
                 },
                 Some(markdown_default_style()),
                 TemplateBodyEndPolicy::DonorExhaustionIsClose,
@@ -657,6 +660,7 @@ impl Template {
                     control_flow_validation,
                     TemplateControlFlowValidationMode::RuntimeCapable
                 ),
+                receiving.complete_spread_source_wrapper && parsed_head.has_explicit_body,
                 Some(context.external_package_registry.as_ref()),
             )?;
 

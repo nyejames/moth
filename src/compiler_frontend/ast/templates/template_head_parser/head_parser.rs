@@ -18,6 +18,7 @@ use super::handler_directives::apply_handler_style_directive;
 use super::head_expressions::{
     TemplateHeadExpressionContext, push_parsed_template_head_expression,
     push_template_head_path_expression, try_handle_template_value_in_template_head,
+    validate_inferred_text_head_item, validate_ordered_head_item,
 };
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue};
@@ -34,7 +35,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::parse_expression::create_expression_with_trailing_newline_policy;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
-    ExpressionParseInput, ExpressionParseResources,
+    ExpressionParseInput, ExpressionParseResources, OrderedLiteralReceiver,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_qualified_references::{
     QualifiedPathStatus, qualified_path_status,
@@ -43,6 +44,9 @@ use crate::compiler_frontend::ast::field_access::{
     StoredInsertUse, materialize_constant_template_expression,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
+use crate::compiler_frontend::ast::numeric_known_shape::{
+    fragment_shape, materialise_known_shape, shape_has_forward_leaf,
+};
 use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::styles::whitespace::{
@@ -54,8 +58,9 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBodyParseMode, TemplateControlFlowValidationMode,
 };
 use crate::compiler_frontend::ast::templates::tir::public_const_rebuild::rebuild_const_template_reference;
+use crate::compiler_frontend::ast::templates::tir::{ConstructionOutput, spread_operand_error};
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateConstructionContext, TemplateIrNodeKind, is_tir_receiver,
+    TemplateConstructionContext, TemplateIrNodeKind, is_tir_receiver, reject_direct_slot_spread,
     walk_expression_payloads_with_nested_tir_views,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -69,9 +74,10 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     templates, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticToken, InvalidTemplateDirectiveReason, InvalidTemplateStructureReason,
-    OrderedConstructionRestriction, RedundantTemplateBodyRepair, TemplateHeadConflict,
-    TemplateHeadConflictOwner, TemplateHeadConflictReason, TemplateHeadItemName,
+    DiagnosticToken, InvalidExpressionReason, InvalidTemplateDirectiveReason,
+    InvalidTemplateStructureReason, OrderedConstructionRestriction, RedundantTemplateBodyRepair,
+    TemplateHeadConflict, TemplateHeadConflictOwner, TemplateHeadConflictReason,
+    TemplateHeadItemName, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::source::SourceSpan;
@@ -81,9 +87,12 @@ use crate::compiler_frontend::style_directives::{
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::syntax_errors::expression_position::spread_typo_span;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::type_coercion::parse_context::{CastTargetContext, ExpectedType};
-use crate::compiler_frontend::utilities::token_scan::NestingDepth;
+use crate::compiler_frontend::type_coercion::parse_context::{
+    CastTargetContext, ExpectedType, cast_target_context_for_type_id, parse_expectation_for_type_id,
+};
+use crate::compiler_frontend::utilities::token_scan::{NestingDepth, classify_ast_bracket};
 use crate::compiler_frontend::value_mode::ValueMode;
 
 /// Template-head parsing is a stage-local join. It keeps a retained-data lifecycle failure in
@@ -94,6 +103,7 @@ type TemplateHeadResult<T> = Result<T, TemplateError>;
 pub(crate) struct ParsedTemplateHead {
     pub(crate) body_mode: TemplateBodyParseMode,
     pub(crate) has_explicit_template_directive: bool,
+    pub(crate) has_explicit_body: bool,
 }
 
 pub(crate) struct TemplateHeadParseRequest<'a, 'types> {
@@ -147,6 +157,7 @@ struct TemplateHeadState {
     has_explicit_template_directive: bool,
     balanced_body: bool,
     has_unproven_receiver: bool,
+    has_spread: bool,
     ordinary_items: u32,
 }
 
@@ -161,6 +172,7 @@ impl Default for TemplateHeadState {
             has_explicit_template_directive: false,
             balanced_body: false,
             has_unproven_receiver: false,
+            has_spread: false,
             ordinary_items: 0,
         }
     }
@@ -477,7 +489,16 @@ fn validate_empty_template_body(
         }
     }
 
-    let reason = if ordered && has_ordinary_head {
+    let requires_body = head_state.seen_tags.intersects(
+        TemplateHeadTag::FORMATTER_DIRECTIVE
+            | TemplateHeadTag::BEFORE_DIRECTIVE
+            | TemplateHeadTag::AFTER_DIRECTIVE,
+    );
+    let reason = if has_ordinary_head && requires_body {
+        InvalidTemplateStructureReason::RedundantEmptyBody {
+            repair: RedundantTemplateBodyRepair::SupplyContent,
+        }
+    } else if head_state.has_spread || ordered && has_ordinary_head {
         InvalidTemplateStructureReason::RedundantEmptyBody {
             repair: if matches!(position, TemplatePosition::BodyChild { .. }) {
                 RedundantTemplateBodyRepair::PreserveCollection
@@ -501,13 +522,7 @@ fn validate_empty_template_body(
         }
     } else if has_ordinary_head {
         InvalidTemplateStructureReason::RedundantEmptyBody {
-            repair: if head_state.seen_tags.intersects(
-                TemplateHeadTag::FORMATTER_DIRECTIVE
-                    | TemplateHeadTag::BEFORE_DIRECTIVE
-                    | TemplateHeadTag::AFTER_DIRECTIVE,
-            ) {
-                RedundantTemplateBodyRepair::SupplyContent
-            } else if position.is_entry() {
+            repair: if position.is_entry() {
                 RedundantTemplateBodyRepair::EntryTextBody
             } else if head_state.ordinary_items > 1 {
                 RedundantTemplateBodyRepair::ComposeText
@@ -530,6 +545,7 @@ fn parsed_template_head(
     ParsedTemplateHead {
         body_mode,
         has_explicit_template_directive: head_state.has_explicit_template_directive,
+        has_explicit_body: false,
     }
 }
 
@@ -643,9 +659,8 @@ fn head_value_may_receive(value: ExpressionView<'_>, const_values: &ConstValueSt
     }
 }
 
-// Ordinary body children admit expression prefixes, not just the scalar and
-// grouped starts handled by the generic head arm. Paths have their own arm.
-fn is_head_expression_start(token: TokenTag, single_expression_child: bool) -> bool {
+// Ordinary items in spread heads and body interpolations admit expression prefixes.
+fn is_head_expression_start(token: TokenTag, admits_expression_prefixes: bool) -> bool {
     matches!(
         token,
         TokenTag::NUMERIC_LITERAL
@@ -655,12 +670,16 @@ fn is_head_expression_start(token: TokenTag, single_expression_child: bool) -> b
             | TokenTag::RAW_STRING_LITERAL
             | TokenTag::TEMPLATE_HEAD
             | TokenTag::OPEN_PARENTHESIS
-    ) || (single_expression_child
+    ) || (admits_expression_prefixes
         && token != TokenTag::PATH
         && (token.is_operand_start()
             || matches!(
                 token,
-                TokenTag::CAST | TokenTag::NEGATIVE | TokenTag::NOT | TokenTag::MUTABLE
+                TokenTag::CAST
+                    | TokenTag::COPY
+                    | TokenTag::NEGATIVE
+                    | TokenTag::NOT
+                    | TokenTag::MUTABLE
             )))
 }
 
@@ -694,6 +713,13 @@ pub fn parse_template_head(
     let mut head_state = TemplateHeadState::default();
     let meaningful_item_compatibility = TemplateHeadCompatibility::fully_compatible_meaningful();
     let control_flow_compatibility = TemplateHeadCompatibility::control_flow_suffix();
+    let mut spread_routing_frontier = 0;
+    let has_head_spread = !single_expression_child
+        && construction_context
+            .classified_head_spread
+            .unwrap_or_else(|| classify_ast_bracket(token_stream).head_spread.is_some());
+    construction_context.waiting_for_head_spread =
+        !construction_context.output_is_committed() && has_head_spread;
     token_stream.advance();
 
     let mut last_known_span = Some(token_stream.current_span());
@@ -753,10 +779,10 @@ pub fn parse_template_head(
                 string_table,
                 position,
             )?;
-            return Ok(parsed_template_head(
-                TemplateBodyParseMode::Normal,
-                &head_state,
-            ));
+            return Ok(ParsedTemplateHead {
+                has_explicit_body: true,
+                ..parsed_template_head(TemplateBodyParseMode::Normal, &head_state)
+            });
         }
 
         if separator_state == TemplateHeadSeparatorState::ExpectItem
@@ -882,6 +908,42 @@ pub fn parse_template_head(
                     path_fork,
                 )?;
                 return Ok(parsed_template_head(body_mode, &head_state));
+            }
+
+            TokenTag::VARIADIC => {
+                let item_span = token_stream.current_span();
+                enforce_head_compatibility(
+                    &head_state,
+                    &meaningful_item_compatibility,
+                    TemplateHeadItemName::Expression,
+                    item_span,
+                )?;
+                parse_spread_head_item(
+                    ExpressionParseResources {
+                        token_stream,
+                        scope_context: context,
+                        type_interner,
+                        expression_builder,
+                        const_values,
+                        expected_type: &mut ExpectedType::Infer,
+                        cast_target_context: &mut CastTargetContext::None,
+                        value_mode: &ValueMode::ImmutableOwned,
+                        string_table,
+                        path_fork,
+                    },
+                    construction_context,
+                    item_span,
+                    spread_routing_frontier,
+                )?;
+                spread_routing_frontier = construction_context.root_children().len();
+                head_state.has_spread = true;
+                defer_comma_advance = true;
+                apply_head_compatibility(
+                    &mut head_state,
+                    &meaningful_item_compatibility,
+                    TemplateHeadItemName::Expression,
+                    item_span,
+                );
             }
 
             // Variable, template and dependency-namespace references.
@@ -1039,7 +1101,6 @@ pub fn parse_template_head(
                         expression_builder,
                         const_values,
                         &value_mode,
-                        false,
                         construction_context
                             .output()
                             .interpolation_expected_type(type_interner.environment()),
@@ -1064,6 +1125,7 @@ pub fn parse_template_head(
                             path_fork: &*path_fork,
                             value_mode,
                         },
+                        None,
                         value_span,
                         string_table,
                     )?;
@@ -1112,7 +1174,6 @@ pub fn parse_template_head(
                         expression_builder,
                         const_values,
                         &value_mode,
-                        false,
                         construction_context
                             .output()
                             .interpolation_expected_type(type_interner.environment()),
@@ -1136,6 +1197,7 @@ pub fn parse_template_head(
                             path_fork: &*path_fork,
                             value_mode,
                         },
+                        None,
                         value_span,
                         string_table,
                     )?;
@@ -1167,7 +1229,9 @@ pub fn parse_template_head(
                 }
             }
 
-            token if is_head_expression_start(token, single_expression_child) => {
+            token
+                if is_head_expression_start(token, single_expression_child || has_head_spread) =>
+            {
                 let item_span = token_stream.current_span();
                 enforce_head_compatibility(
                     &head_state,
@@ -1177,23 +1241,45 @@ pub fn parse_template_head(
                 )?;
                 let value_span = Some(item_span);
                 let output = construction_context.output();
-                let environment = type_interner.environment();
-                let expected = if let crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Ordered { element_type, .. } = output {
-                    crate::compiler_frontend::type_coercion::parse_context::parse_expectation_for_type_id(element_type, environment)
-                } else {
-                    ExpectedType::Infer
+                let (mut expected, mut cast_target) = match output {
+                    ConstructionOutput::Ordered { element_type, .. } => {
+                        let environment = type_interner.environment();
+                        let cast_target = if has_head_spread
+                            && construction_context.first_spread_witness.is_none()
+                        {
+                            cast_target_context_for_type_id(
+                                element_type,
+                                environment,
+                                string_table,
+                                path_fork,
+                            )
+                        } else {
+                            CastTargetContext::None
+                        };
+                        (
+                            parse_expectation_for_type_id(element_type, environment),
+                            cast_target,
+                        )
+                    }
+                    ConstructionOutput::Text => (ExpectedType::Infer, CastTargetContext::None),
                 };
-                let expression = parse_head_expression(
-                    token_stream,
-                    context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    &ValueMode::ImmutableOwned,
-                    token == TokenTag::OPEN_PARENTHESIS && !single_expression_child,
-                    expected,
-                    string_table,
-                    path_fork,
+                let expression = parse_head_expression_with_resources_and_boundary(
+                    ExpressionParseResources {
+                        token_stream,
+                        scope_context: context,
+                        type_interner,
+                        expression_builder,
+                        const_values,
+                        expected_type: &mut expected,
+                        cast_target_context: &mut cast_target,
+                        value_mode: &ValueMode::ImmutableOwned,
+                        string_table,
+                        path_fork,
+                    },
+                    token == TokenTag::OPEN_PARENTHESIS
+                        && !single_expression_child
+                        && !has_head_spread,
+                    false,
                 );
                 let expression = if output.is_ordered() {
                     expression.and_then(|expression| {
@@ -1226,6 +1312,7 @@ pub fn parse_template_head(
                         path_fork: &*path_fork,
                         value_mode: ValueMode::ImmutableOwned,
                     },
+                    None,
                     value_span,
                     string_table,
                 )?;
@@ -1293,7 +1380,6 @@ pub fn parse_template_head(
                             expression_builder,
                             const_values,
                             &ValueMode::ImmutableOwned,
-                            false,
                             construction_context
                                 .output()
                                 .interpolation_expected_type(type_interner.environment()),
@@ -1317,6 +1403,7 @@ pub fn parse_template_head(
                                 path_fork: &*path_fork,
                                 value_mode: ValueMode::ImmutableOwned,
                             },
+                            None,
                             value_span,
                             string_table,
                         )?;
@@ -1596,41 +1683,194 @@ fn parse_style_directive_from_spec(
     Ok(operand_consumed)
 }
 
-/// Parses one template-head expression as the owner of its complete fragment.
-///
-/// WHAT: builds the ordinary expression input marked as the numeric-deferral owner, so an
-///       unresolvable numeric fragment is returned as a retainable deferral.
-/// WHY: the head position owns the whole authored expression syntax, and only this boundary can
-///      retain that fragment for body-root completion. Nested parses keep raising non-owning
-///      deferrals, which the enclosing construct must reject rather than mis-retain.
+/// Parse the spread operand once with the ordinary expression owner.
+fn parse_spread_head_item(
+    resources: ExpressionParseResources<'_, '_, '_>,
+    construction: &mut TemplateConstructionContext,
+    spread: SourceSpan,
+    spread_routing_frontier: usize,
+) -> TemplateHeadResult<()> {
+    let ExpressionParseResources {
+        token_stream,
+        scope_context,
+        type_interner,
+        expression_builder,
+        const_values,
+        expected_type,
+        cast_target_context,
+        value_mode,
+        string_table,
+        path_fork,
+    } = resources;
+    if let Some(span) = spread_typo_span(token_stream) {
+        return Err(token_lexical::invalid_expression(
+            InvalidExpressionReason::SpreadTypo,
+            Some(span),
+        )
+        .into());
+    }
+    token_stream.advance();
+    token_stream.skip_newlines();
+    let start = token_stream.current_tag();
+    if matches!(
+        start,
+        TokenTag::COMMA | TokenTag::TEMPLATE_CLOSE | TokenTag::START_TEMPLATE_BODY | TokenTag::EOF
+    ) {
+        return Err(token_lexical::invalid_expression(
+            InvalidExpressionReason::MissingSpreadOperand,
+            Some(spread),
+        )
+        .into());
+    }
+    // Give the routing restriction priority over the operand's collection type.
+    // A successful earlier spread already checked the head prefix before it.
+    reject_direct_slot_spread(
+        &construction.store(),
+        &construction.root_children()[spread_routing_frontier..],
+        spread,
+    )?;
+    let mut input = ExpressionParseInput::ordinary(
+        ExpressionParseResources {
+            token_stream,
+            scope_context,
+            type_interner,
+            expression_builder,
+            const_values,
+            expected_type,
+            cast_target_context,
+            value_mode,
+            string_table,
+            path_fork,
+        },
+        false,
+    )
+    .with_numeric_deferral_owner();
+    input.complete_spread_source_wrapper = true;
+    if let ConstructionOutput::Ordered {
+        collection_type, ..
+    } = construction.output()
+    {
+        // Context reaches fresh literals, but never coerces an existing fixed or optional source.
+        input.ordered_literal_receiver = Some(OrderedLiteralReceiver {
+            store: collection_type,
+            splice: collection_type,
+        });
+    } else {
+        input.ordered_literal_receiver = construction.ordered_spread_receiver;
+    }
+    let operand = create_expression_with_trailing_newline_policy(input).and_then(|expression| {
+        resolve_eager_ordered_constant_reference(
+            expression,
+            scope_context,
+            expression_builder,
+            const_values,
+            path_fork,
+        )
+    });
+    let operand = match operand {
+        Ok(expression) => Ok(expression),
+        Err(ExpressionParseError::NumericDeferral(deferral)) if deferral.complete_fragment => {
+            Err(deferral)
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if !construction.output_is_committed() {
+        let type_id = match &operand {
+            Ok(expression) => expression_builder
+                .view_owned(*expression)?
+                .require_single(ValueReceiverContext::TemplateInterpolation)?,
+            Err(deferral) => {
+                let environment = type_interner.environment_mut_for_derived_types();
+                let shape = fragment_shape(
+                    scope_context,
+                    environment,
+                    &deferral.items,
+                    expression_builder,
+                )?;
+                let mut state = scope_context.numeric_state_mut();
+                if shape_has_forward_leaf(&state, shape) {
+                    return Err(crate::compiler_frontend::ast::statements::collections::missing_literal_type_error(spread).into());
+                }
+                materialise_known_shape(&mut state, environment, shape)?
+            }
+        };
+        let environment = type_interner.environment_mut_for_derived_types();
+        let output = if type_id == environment.builtins().string {
+            ConstructionOutput::Text
+        } else if let Some(element_type) = environment.collection_element_type(type_id) {
+            ConstructionOutput::Ordered {
+                collection_type: environment.intern_collection(element_type, None),
+                element_type,
+            }
+        } else {
+            return Err(spread_operand_error(type_id, false, Some(spread)));
+        };
+        construction.commit_head_spread_output(output, spread, |expression, span| {
+            let expression = expression_builder.view(expression)?;
+            if output.is_ordered() {
+                validate_ordered_head_item(
+                    expression,
+                    output,
+                    environment,
+                    scope_context,
+                    span,
+                    Some(spread),
+                )
+                .map(Some)
+            } else {
+                validate_inferred_text_head_item(expression, span, environment, Some(spread))?;
+                Ok(None)
+            }
+        })?;
+    }
+    push_parsed_template_head_expression(
+        operand.map_err(ExpressionParseError::NumericDeferral),
+        TemplateHeadExpressionContext {
+            context: scope_context,
+            type_environment: type_interner.environment(),
+            expression_builder,
+            const_values,
+            construction_context: construction,
+            path_fork,
+            value_mode: *value_mode,
+        },
+        Some(spread),
+        Some(spread),
+        string_table,
+    )
+}
+
+/// Parses an ungrouped head operand with no explicit cast target.
 #[allow(
     clippy::too_many_arguments,
-    reason = "value mode and closing-parenthesis policy are extra inputs beside the parser borrows"
+    reason = "the head dispatcher supplies the operand's type and value mode beside the parser borrows"
 )]
-pub(crate) fn parse_head_expression(
+fn parse_head_expression(
     token_stream: &mut AstCursor<'_>,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     value_mode: &ValueMode,
-    consume_closing_parenthesis: bool,
-    expected_type: ExpectedType,
+    mut expected_type: ExpectedType,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<OwnedExpr, ExpressionParseError> {
-    parse_head_expression_with_boundary(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        value_mode,
-        consume_closing_parenthesis,
+    parse_head_expression_with_resources_and_boundary(
+        ExpressionParseResources {
+            token_stream,
+            scope_context: context,
+            type_interner,
+            expression_builder,
+            const_values,
+            expected_type: &mut expected_type,
+            cast_target_context: &mut CastTargetContext::None,
+            value_mode,
+            string_table,
+            path_fork,
+        },
         false,
-        expected_type,
-        string_table,
-        path_fork,
+        false,
     )
 }
 
@@ -1654,56 +1894,18 @@ pub(super) fn parse_directive_operand_expression(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<OwnedExpr, ExpressionParseError> {
-    parse_head_expression_with_boundary(
+    parse_directive_operand_expression_with_resources(ExpressionParseResources {
         token_stream,
-        context,
+        scope_context: context,
         type_interner,
         expression_builder,
         const_values,
+        expected_type: &mut ExpectedType::Infer,
+        cast_target_context: &mut CastTargetContext::None,
         value_mode,
-        false,
-        true,
-        ExpectedType::Infer,
         string_table,
         path_fork,
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the shared entry keeps value mode, closing-parenthesis and operand-boundary policy beside the parser borrows"
-)]
-fn parse_head_expression_with_boundary(
-    token_stream: &mut AstCursor<'_>,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    value_mode: &ValueMode,
-    consume_closing_parenthesis: bool,
-    stop_at_adjacent_operand: bool,
-    expected_type: ExpectedType,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> Result<OwnedExpr, ExpressionParseError> {
-    let mut inferred = expected_type;
-    let mut cast_target_context = CastTargetContext::None;
-    parse_head_expression_with_resources_and_boundary(
-        ExpressionParseResources {
-            token_stream,
-            scope_context: context,
-            type_interner,
-            expected_type: &mut inferred,
-            cast_target_context: &mut cast_target_context,
-            value_mode,
-            string_table,
-            expression_builder,
-            const_values,
-            path_fork,
-        },
-        consume_closing_parenthesis,
-        stop_at_adjacent_operand,
-    )
+    })
 }
 
 /// Parses the single operand of a structural directive from prepared resources.
@@ -1717,6 +1919,8 @@ pub(super) fn parse_directive_operand_expression_with_resources(
     parse_head_expression_with_resources_and_boundary(resources, false, true)
 }
 
+// Only this boundary owns enough syntax to retain a complete head operand for numeric replay.
+// Nested parses may defer, but cannot register an incomplete fragment for body-root completion.
 fn parse_head_expression_with_resources_and_boundary(
     resources: ExpressionParseResources<'_, '_, '_>,
     consume_closing_parenthesis: bool,
