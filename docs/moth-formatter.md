@@ -103,6 +103,29 @@ Control headers precede their body braces and use ordinary logical-line continua
 
 These requirements constrain future style decisions without choosing a line width, indentation width, blank-line policy or comment-reflow policy now.
 
+### Template layout
+
+Keep one or two short contributions inline. When an element has three or
+more attribute contributions or any one has substantial nesting, put each
+on its own line. Indent nested templates one level and align a multiline
+closing bracket with its opener.
+
+```moth
+clip #= [$html:
+    <video
+        [$supplied controls:controls]
+        [$supplied muted:muted]
+        [$supplied playsinline:playsinline]
+    >[$slot]</video>
+]
+```
+
+Here the newlines fall inside the start tag. Moving `[$slot]` to its own
+line would add text around the content. Apply these authoring conventions
+automatically only where the result is unchanged. Preserve literal text
+in attributes, inline prose and implicit `.mtf` bodies, even when a browser
+would display the same page.
+
 ### Nested callable layout
 
 Expand a callback signature that contains another callback parameter so each callable's inputs and results can be read separately. A short leaf signature may stay inline. In an expanded head, put each parameter on its own line and the owning return arrow on a separate line at the same indentation. Indent each nested head one level and align its closing brace with the parameter that introduces it. Keep any retention annotation after that signature's closing brace.
@@ -153,7 +176,7 @@ The precise command flags, configuration scope, editor integration and write/che
 
 The following questions stay open for later formatter design work:
 
-- **Source style:** indentation width, wrapping, comment placement and layout preservation beyond the settled head/body and arm conventions.
+- **Source style:** indentation width, wrapping, comment placement and layout preservation beyond the settled head/body, arm and template conventions.
 - **Partial or malformed input:** the recovery contract for ordinary formatting and safe keyboard normalisation in incomplete files.
 - **Tooling surface:** path selection, check-only operation, configuration, formatter-on-save integration and opt-in pre-build execution.
 - **`|` accessibility:** European layouts can make pipes cumbersome in contextual loop, pattern and catch captures. Evaluate whether a reserved input alternative would materially help new programmers.

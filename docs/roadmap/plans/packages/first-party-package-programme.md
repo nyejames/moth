@@ -110,7 +110,7 @@ This programme owns:
 - useful v1 completion work for existing Core packages
 - deeper expansion of `@builder/web/canvas`
 - `@builder/web/graphics` WebGL2 package design, binding prerequisites and implementation
-- secondary `@core/html` helper work required by package additions
+- `@core/html` building blocks and `@core/css` inline styles for templates
 - one newly accepted Core package, `@core/json`, after its own design checkpoint
 - JavaScript runtime implementations plus compiler-owned Rust semantic functions for Core constant
   evaluation where the delivered evaluator contract permits them
@@ -510,7 +510,7 @@ materially safer to implement. Record the reason in the tracker rather than sile
 | 3 | `@core/math` | [core-math.md](./core-math.md) | Activated ahead of order 2 because its existing surface needs no new compiler capability; current-surface coverage, registration cleanup and the accepted scalar expansion with its published numerical contract are delivered; F64-only exact migration pending | Preserve all six constants, thirty-one helpers, their mathematical contracts and shared finite-result boundaries |
 | 4 | `@core/time` | [core-time.md](./core-time.md) | v1 delivered: the semantic contract is published, the four defects it exposed are corrected and the accepted Duration and Timestamp arithmetic is registered and covered | Complete the common Duration, TimeMark and Timestamp slice, then stop before an unreviewed civil-time or time-zone design |
 | 5 | `@builder/web/canvas` | [canvas README](../../../../packages/builder/web/canvas/README.md) | README seeded from accepted direction and the deferred notes formerly in `canvas.js`; expansion not started | Expand drawing, state, path, transform, text, image and pixel workflows deeply enough to support substantial visual stress-test programs |
-| 5a | `@core/html` | `html.md` | TODO: create only when needed | Add broadly useful source-backed markup helpers required by HTML package work, without turning `@core/html` into a framework. Runtime canvas wrappers stay in `@builder/web/canvas` |
+| 5a | `@core/html` and `@core/css` | [Design baseline](#html-and-css-templates) | Design review only | Compose HTML elements and inline styles through ordinary MothSource templates |
 | 5b | `@builder/web/graphics` | [graphics README](../../../../packages/builder/web/graphics/README.md) | Scaffolded: registered with no public symbols, canonical page and progress row added. Fixed `U32`/`F32` scalar slots, flat named `U32` constants and compiler-owned error-code exports are delivered. Cross-package opaque types, nested annotated paths and bulk collection/data mapping still await user design review | A WebGL2 renderer written directly against `graphics.gl`, through textured, indexed and instanced drawing, without placeholder APIs |
 | 6 | `@core/io` | [core-io.md](./core-io.md) | Scope review accepted and Phase 1 snapshot input hardening complete; Phase 2 candidates await user selection | Add portable snapshot input, then an ordered queue only where its final value shape crosses the binding boundary |
 | 7 | `@core/collections` | `core-collections.md` | TODO: create when activated | Audit common non-sorting gaps and integrate specialised collection work without duplicating its accepted contracts |
@@ -571,6 +571,162 @@ Follow the canvas README. A broad package slice is intentional. Exercise mutable
 error recovery, runtime asset reachability, image and pixel data, templates and long-running visual
 programs. WebGL belongs to `@builder/web/graphics`.
 
+#### HTML and CSS templates
+
+Use this working inventory for the next design review. Implementation stays
+paused. Move the decisions into each living package plan on activation and
+update the public references, examples and tests with the corresponding code.
+
+Both packages are MothSource. Keep each `@package.moth` easy to scan. Introduce
+the package and its sections with `$doc` on the relevant declarations and use
+`--` for standalone headings. Re-export constants directly from private helpers
+such as `attributes.moth`, `forms.moth` and `tables.moth`. Check the two sets of
+facade names together against the [fixed template prelude](../../../docs/moth-templates/template-scope.mtf).
+Regular `.moth` callers import the names they use. Follow the
+[template layout conventions](../../../moth-formatter.md#template-layout).
+
+**HTML building blocks**
+
+Keep common modern body elements and a few shortcuts that remove repetitive
+markup. Leave document metadata to the builder, list shorthand to Markdown
+and behaviour to separate libraries. Leave rare and obsolete elements, SVG
+and MathML outside this package. Authors can write specialised `$html` directly.
+
+```text
+main header footer nav section article aside address search div span
+h1 h2 h3 h4 h5 h6 p hr br
+bold italic underline strikethrough strong em small mark sub sup abbr time
+blockquote q cite del ins code pre codeblock kbd
+ul ol li dl dt dd
+a img picture source figure figcaption audio video track iframe canvas
+details summary dialog
+form label input checkbox radio select option optgroup textarea button
+fieldset legend datalist output progress meter
+table caption colgroup col thead tbody tfoot tr th td table_rows headers cells
+checked disabled required readonly multiple selected open novalidate
+controls muted autoplay media_loop playsinline submit
+```
+
+- Keep `bold`, `italic`, `underline` and `strikethrough` for `b`, `i`, `u` and `s`.
+  Keep `strong` and `em` distinct. Replace uses of the nonstandard `large`
+  element with an appropriate element and `text.larger`.
+- Use `id`, `class`, `style` and `attributes` as common named slots. Use the HTML
+  attribute name for element-specific values. Supply scalar values once by
+  convention. Repeated inserts concatenate in order with no implicit separator.
+  Use `$supplied` to emit each optional attribute once. Omit an absent `value`
+  on `option` so the label supplies the value. `[$in value:]` requests `value=""`.
+- Require the strengthened `$escape_html` before relying on it for quoted
+  values and plain text. Encode at the receiving element. Treat CSS and raw
+  `attributes` fragments as trusted input. Each raw fragment supplies its
+  separator. Validate untrusted URLs separately.
+- Pass one target in position 1 for `a` and `img`. Keep resource and generated
+  route references intact through placement. The link body holds markup.
+  The image body supplies plain alt text, as in `[img, @assets/moth.png:Moth logo]`.
+  Keep an empty alternative for decorative images. Other void elements have
+  no content slot.
+- Use `select` directly. The syntax migration releases `checked`. The later
+  generics migration releases `type`. Wait for each spelling where required
+  and avoid interim aliases. Default `input` to `text` and `button` to `button`.
+  Fix the input type on `checkbox` and `radio`. Supply `submit` as a value insert
+  (`[$in type:submit]`). Use plain text for option labels and textarea bodies.
+- Declare each supported boolean only on relevant elements. For example,
+  `checked #= [$in checked:]` activates `[$supplied checked:checked]` on
+  checkboxes and radios. Omit the marker to turn it off. Use `media_loop`
+  as the key and marker for HTML `loop`. Unknown keys receive ordinary slot
+  diagnostics. A generic input cannot enforce every combination of type and
+  attributes.
+- Keep `table`, `tr`, `th` and `td` literal. Migrate the existing automatic
+  tables in the docs to `table_rows`. It wraps each row in `tr`. Within a row,
+  `headers` wraps each child in `th scope="col"` and `cells` wraps each in `td`.
+  Keep `header_style` for the first row and `row_style` for subsequent rows.
+  Use literal elements for mixed cells, spans or explicit table sections.
+
+```moth
+[table_rows:
+    [headers:[:Name] [:Age]]
+    [cells:[:Priya] [:24]]
+    [cells:[:Rob] [:28]]
+]
+```
+
+Start with these element-specific slots for links, images and common controls.
+Omit `action` and `method` to use the browser defaults. A label can wrap a
+control or refer to its explicit ID. Generating a page leaves submission
+handling to the server.
+
+```text
+a                 target rel
+img               width height loading
+form              action method enctype autocomplete novalidate
+label             for
+input             type name value placeholder autocomplete required disabled readonly
+checkbox radio    name value checked required disabled
+button            type name value disabled
+select            name required disabled multiple
+option            value selected disabled
+textarea          name rows cols placeholder required disabled readonly
+```
+
+**Inline CSS**
+
+Keep common utilities flat. Group related alternatives in constant anonymous
+Custom Types whose fields hold [stored inserts](../../../docs/templates/template-slots.mtf).
+Use familiar Tailwind names where they fit. Leave arbitrary values to inline
+CSS and larger scales, variants and compatibility to other packages.
+
+```text
+block inline inline_block display_none flex inline_flex grid
+flex_row flex_col flex_wrap flex_nowrap whitespace_nowrap
+w_full h_full box_border relative absolute fixed sticky cursor_pointer
+style_text
+
+text.left text.center text.right text.justify text.smaller text.medium
+text.larger text.underline text.no_decoration
+font.bold font.normal font.italic
+items.start items.center items.end
+justify.start justify.center justify.end justify.between
+overflow.auto overflow.hidden overflow.x_auto overflow.y_auto
+object_fit.cover object_fit.contain
+```
+
+Each utility contributes one complete declaration ending in a semicolon.
+Use weights 700 and 400 for `font.bold` and `font.normal`. Use `flex-start` and
+`flex-end` for the alignment utilities and `space-between` for `justify.between`.
+The element wraps all contributions in one `style` attribute in source order.
+`style_text` collects the declarations alone for reuse. Migrate the six existing
+alignment and size constants under `text` without aliases. Preserve the relative
+`smaller` and `larger` sizes and the CSS keyword `medium`.
+
+```moth
+items #= (
+    start = [$in style, $css "inline":align-items:flex-start;],
+    center = [$in style, $css "inline":align-items:center;],
+    end = [$in style, $css "inline":align-items:flex-end;],
+)
+style_text #String = [:[$slot style]]
+```
+
+Exercise both packages together in a form. Check the same inserts through
+explicit imports and the template prelude, including projection from a group,
+source order, absent and explicitly empty values and unsupported markers.
+
+```moth
+[form, flex, flex_col:
+    [$in class:signup]
+    [$in action:/subscribe]
+    [$in method:post]
+    [$in style, $css "inline":gap:1rem;]
+    [label:
+        Email
+        [input, required:
+            [$in type:email]
+            [$in name:email]
+        ]
+    ]
+    [button, submit, font.bold:Subscribe]
+]
+```
+
 #### `@builder/web/graphics`
 
 Follow the graphics README. The package stays close to WebGL2 and below any scene or engine
@@ -579,10 +735,11 @@ canonical owner. `graphics.frame` waits for a scheduler-backed host wake-up with
 
 #### `@core/io`
 
-Follow `core-io.md`. `io` is the broad high-level host-capability facade and the only preluded Core
-package. It may overlap a focused package at the convenient edge without duplicating that package's
-API or semantics. Input stays global, application-oriented and pull-driven through explicitly torn
-down handles. Targeted browser event control belongs to `@builder/web/*`. Sleep, timers, event waits
+Follow `core-io.md`. `io` is the broad high-level host-capability facade and the only Core
+package with a prelude alias in regular `.moth` files. It may overlap a focused package at the
+convenient edge without duplicating that package's API or semantics. Input stays global,
+application-oriented and pull-driven through explicitly torn down handles.
+Targeted browser event control belongs to `@builder/web/*`. Sleep, timers, event waits
 and network completions require the Channels V1 scheduler and trusted host adapters. A synchronous
 Moth callback can process an event once Moth receives it.
 
@@ -838,8 +995,7 @@ contract coverage. Keep wall-clock tests independent of the machine's current da
 ### Phase 6 - `@builder/web/canvas` expansion
 
 Refresh the canvas README and accept the slice scope with the user. Runtime canvas wrappers stay in
-`@builder/web/canvas`, never in `@core/html`. Create `html.md` only when separate broadly useful `@core/html` helper
-work is substantial enough to need its own implementation memory.
+`@builder/web/canvas`. Activate [HTML and CSS templates](#html-and-css-templates) separately.
 
 Mandatory closeout: full phase gate plus at least one substantial visual-program integration case,
 runtime asset reachability checks and failure coverage for unavailable handles or invalid operations.
