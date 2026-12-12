@@ -82,9 +82,11 @@ use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchPattern, ensure_pattern_compatible_with_subject, finish_pending_option_pattern,
 };
 use crate::compiler_frontend::ast::statements::never_call::{NeverCall, NeverCallTarget};
+use crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin;
 use crate::compiler_frontend::ast::templates::template_head_parser::validate_template_head_value_type;
 use crate::compiler_frontend::ast::templates::tir::{
-    NumericTemplateIntakePosition, RangeOperandSlot, TemplateIrNodeId,
+    NumericTemplateIntakePosition, RangeOperandSlot, RetainedNumericIntakeRole, TemplateIrNodeId,
+    TemplateIrNodeKind,
 };
 
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -430,22 +432,40 @@ impl Completion<'_, '_> {
                 &intake.value_mode,
                 intake.suffix,
             )?;
-            validate_completed_typed_errors(self.expression_builder.view_owned(value)?)?;
-            if let NumericTemplateIntakePosition::HeadExpression(node_id) = intake.position {
-                // A head is a formatting consumer: its completed value must be renderable text.
-                // Template values take the head's own template path, not this scalar check.
-                if !matches!(
-                    self.expression_builder.view_owned(value)?.operation_id(),
-                    ExpressionOp::Template(_)
-                ) {
-                    let span = self
-                        .context
-                        .template_ir_store
-                        .borrow()
+            let expression = self.expression_builder.view_owned(value)?;
+            validate_completed_typed_errors(expression)?;
+            if let NumericTemplateIntakePosition::Expression(node_id) = intake.position {
+                let (span, role) = {
+                    let store = self.context.template_ir_store.borrow();
+                    let node = store
                         .get_node(node_id)
-                        .and_then(|node| node.span);
+                        .expect("retained expression belongs to its store");
+                    let TemplateIrNodeKind::RetainedNumericIntake(role) = node.kind else {
+                        unreachable!("expression intake has not completed");
+                    };
+                    (node.span, role)
+                };
+                let RetainedNumericIntakeRole::Expression { output, origin, .. } = role else {
+                    unreachable!("expression intake owns an expression position");
+                };
+                if output.is_ordered() {
+                    let found =
+                        expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
+                    let role = output
+                        .contribution_role(
+                            found,
+                            origin == TemplateSegmentOrigin::Head,
+                            self.type_interner.environment(),
+                            span,
+                        )
+                        .map_err(ExpressionParseError::from)?;
+                    self.context
+                        .template_ir_store
+                        .borrow_mut()
+                        .set_ordered_role(node_id, role)?;
+                } else if !matches!(expression.operation_id(), ExpressionOp::Template(_)) {
                     validate_template_head_value_type(
-                        self.expression_builder.view_owned(value)?,
+                        expression,
                         span,
                         self.type_interner.environment(),
                     )

@@ -614,6 +614,11 @@ pub(super) fn fold_tir_loop(
             output_state.record_selected_provenance(&range_provenance)?;
 
             while let Some(counter) = cursor.next_counter()? {
+                let iteration_output = if output_state.is_ordered() {
+                    &mut *output_state
+                } else {
+                    &mut aggregate_state
+                };
                 add_ast_counter(AstCounter::TemplateFoldLoopIterations, 1);
                 let iteration_bindings = build_range_iteration_bindings(
                     bindings,
@@ -627,11 +632,11 @@ pub(super) fn fold_tir_loop(
                     body_id,
                     iteration_bindings,
                     fold_context,
-                    &mut aggregate_state,
+                    iteration_output,
                     fold_input,
                     insertion,
                 )?;
-                if aggregate_state.refusal.is_some() {
+                if iteration_output.refusal.is_some() {
                     break;
                 }
             }
@@ -849,15 +854,20 @@ pub(super) fn fold_tir_loop(
                     fold_context.expression_builder,
                     fold_context.const_values,
                 )?;
+                let iteration_output = if output_state.is_ordered() {
+                    &mut *output_state
+                } else {
+                    &mut aggregate_state
+                };
                 fold_tir_loop_iteration(
                     body_id,
                     iteration_bindings,
                     fold_context,
-                    &mut aggregate_state,
+                    iteration_output,
                     fold_input,
                     insertion,
                 )?;
-                if aggregate_state.refusal.is_some() {
+                if iteration_output.refusal.is_some() {
                     break;
                 }
             }
@@ -870,6 +880,10 @@ pub(super) fn fold_tir_loop(
     output_state.merge_provenance(&aggregate_state.provenance)?;
     if let Some(reason) = aggregate_state.refusal.take() {
         output_state.refusal = Some(reason);
+        return Ok(());
+    }
+
+    if output_state.is_ordered() {
         return Ok(());
     }
 
@@ -946,6 +960,17 @@ fn fold_tir_loop_iteration(
 ) -> Result<(), TemplateError> {
     charge_template_iteration(fold_context)?;
     let previous_bindings_len = fold_context.push_bindings(iteration_bindings);
+    if aggregate_state.is_ordered() {
+        let result = fold_tir_node_into_buffer(
+            body_id,
+            aggregate_state,
+            fold_context,
+            fold_input,
+            insertion,
+        );
+        fold_context.restore_bindings(previous_bindings_len);
+        return result;
+    }
     let folded_result = fold_tir_node(body_id, fold_context, fold_input, insertion);
     fold_context.restore_bindings(previous_bindings_len);
 
@@ -973,5 +998,10 @@ fn fold_tir_loop_iteration(
             aggregate_state.emitted_output = true;
             Ok(())
         }
+        TemplateEmission::Collection { .. } => Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "An ordered iteration reached a text loop reducer.",
+        )
+        .into()),
     }
 }

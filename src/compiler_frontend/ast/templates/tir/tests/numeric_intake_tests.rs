@@ -1049,13 +1049,10 @@ fn retained_template_intake_captures_the_authored_constraint_set() {
     let fragment = body.pending_numeric_fragment(binding);
     let mut construction = body.construction();
     construction
-        .record_head_numeric_intake(
+        .record_numeric_expression_intake(
             domain,
-            fragment.items,
-            fragment.expected,
-            fragment.value_mode,
-            fragment.suffix,
-            None,
+            fragment,
+            crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin::Head,
         )
         .expect("a pending head intake should register");
     drop(construction);
@@ -1075,7 +1072,7 @@ fn duplicate_numeric_intake_registration_preserves_the_original_record() {
     let mut body = IntakeBody::new();
     let binding = body.declare_pending_binding("limit", "2");
     let domain = body.domain();
-    let position = NumericTemplateIntakePosition::HeadExpression(body.empty_body_node());
+    let position = NumericTemplateIntakePosition::Expression(body.empty_body_node());
     let fragment = body.pending_numeric_fragment(binding);
     let mut store = body.store.borrow_mut();
     let first = store

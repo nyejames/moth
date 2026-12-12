@@ -33,7 +33,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::{
-    InvalidTemplateStructureReason, ValueReceiverContext,
+    InvalidTemplateStructureReason, OrderedConstructionRestriction, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
@@ -127,16 +127,15 @@ fn with_source_span(mut diagnostic: DiagnosticDraft, span: Option<SourceSpan>) -
     diagnostic
 }
 
-/// Handles a template-typed value found in the template head.
-/// Wrapper templates preserve slot semantics while preparation owns constness. A `$note` never
-/// arrives here because expression parsing rejects a note before it can become a value.
-pub(super) fn handle_template_value_in_template_head(
+/// Routes Text templates and slot helpers through composition. Returns `false` for an ordered
+/// value, which the caller must validate and record as an ordinary head operand.
+pub(super) fn try_handle_template_value_in_template_head(
     value: &Template,
     context: &ScopeContext,
     construction_context: &mut TemplateConstructionContext,
     authored_name: Option<StringId>,
     span: Option<SourceSpan>,
-) -> HeadExpressionResult<()> {
+) -> HeadExpressionResult<bool> {
     let template_kind = {
         let store = context.template_ir_store.borrow();
         store
@@ -172,6 +171,30 @@ pub(super) fn handle_template_value_in_template_head(
         .into());
     }
 
+    if construction_context.output().is_ordered()
+        && !matches!(template_kind, TemplateType::SlotInsert(_))
+    {
+        let reference = value.tir_reference;
+        let store = context.template_ir_store.borrow();
+        let layout =
+            crate::compiler_frontend::ast::templates::tir::collect_tir_slot_layout_with_context(
+                &store,
+                reference.root,
+                reference.context,
+            )?;
+        if layout.schema.has_any_slots() {
+            return Err(templates::invalid_template_structure(
+                InvalidTemplateStructureReason::OrderedConstruction {
+                    restriction: OrderedConstructionRestriction::Wrapper,
+                },
+                span,
+            )
+            .into());
+        }
+        // A completed head value must be read and validated like any other operand.
+        return Ok(false);
+    }
+
     let child_reference = &value.tir_reference;
     // `$in name: ...` helpers are slot contributions, not ordinary child
     // template output. Recording them as `InsertContribution` nodes lets
@@ -192,7 +215,7 @@ pub(super) fn handle_template_value_in_template_head(
         );
     }
 
-    Ok(())
+    Ok(true)
 }
 
 /// Pushes one parsed head expression, retaining a numeric deferral in TIR.
@@ -229,16 +252,19 @@ fn retain_template_head_numeric_deferral(
 ) -> HeadExpressionResult<()> {
     let deferral = error.take_numeric_deferral("a template head expression")?;
 
-    target.construction_context.record_head_numeric_intake(
-        target.context.numeric_domain_id(),
-        deferral.items,
-        deferral.expected,
-        target.value_mode,
-        // The authored trailing handling travels with the fragment, so completion applies the
-        // exact `!` the author wrote instead of re-reading tokens.
-        deferral.suffix,
-        deferral.span.or(span),
-    )?;
+    target
+        .construction_context
+        .record_numeric_expression_intake(
+            target.context.numeric_domain_id(),
+            crate::compiler_frontend::ast::numeric_construction::DeferredNumericExpression {
+                items: deferral.items,
+                expected: deferral.expected,
+                value_mode: target.value_mode,
+                suffix: deferral.suffix,
+                span: deferral.span.or(span),
+            },
+            TemplateSegmentOrigin::Head,
+        )?;
 
     Ok(())
 }
@@ -251,21 +277,45 @@ pub(super) fn push_template_head_expression(
     string_table: &StringTable,
 ) -> HeadExpressionResult<()> {
     let expression = target.expression_builder.view_owned(expression)?;
-    if let ExpressionOperationView::Template(template_value) = expression.operation() {
-        return handle_template_value_in_template_head(
+    if let ExpressionOperationView::Template(template_value) = expression.operation()
+        && try_handle_template_value_in_template_head(
             template_value,
             target.context,
             target.construction_context,
             None,
             span,
-        );
+        )?
+    {
+        return Ok(());
     }
 
     let defer_inferred_type_validation =
         is_unresolved_constant_placeholder_reference(expression, target.context, target.path_fork);
 
-    if !defer_inferred_type_validation {
-        validate_template_head_value_type(expression, span, target.type_environment)?;
+    if target.construction_context.output().is_ordered() {
+        let type_id = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
+        target.construction_context.output().contribution_role(
+            type_id,
+            true,
+            target.type_environment,
+            span,
+        )?;
+    } else if !defer_inferred_type_validation {
+        match validate_template_head_value_type(expression, span, target.type_environment) {
+            Err(TemplateError::Diagnostic(diagnostic))
+                if target.construction_context.receiverless_interpolation =>
+            {
+                let type_id = expression.value_type_id()?;
+                if let Some(shape) = target.type_environment.collection_shape(type_id) {
+                    return Err(TemplateError::ReceiverlessCollection {
+                        type_id: shape.element_type,
+                        diagnostic,
+                    });
+                }
+                return Err(TemplateError::Diagnostic(diagnostic));
+            }
+            result => result?,
+        }
     }
 
     let expression_is_compile_time_constant = expression
@@ -324,10 +374,16 @@ pub(super) fn push_template_head_expression(
         _ => None,
     };
     if let Some(text) = plain_text {
-        let byte_len = string_table.resolve(text).len();
-        target
-            .construction_context
-            .record_head_text(text, byte_len, span);
+        if target.construction_context.output().is_ordered() {
+            target
+                .construction_context
+                .record_head_dynamic_expression(expression.id(), span);
+        } else {
+            let byte_len = string_table.resolve(text).len();
+            target
+                .construction_context
+                .record_head_text(text, byte_len, span);
+        }
     } else {
         target
             .construction_context

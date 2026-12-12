@@ -163,9 +163,9 @@ fn stage_values_budget_checks_peak_with_and_without_destination_growth() {
     let row = std::mem::size_of::<ConstValue>();
     let id = std::mem::size_of::<ConstValueId>();
     // Both prefixes start with capacity four. Charge four staged row slots, one
-    // logical result row and one remap entry. The destination adds two unused
-    // slots without growth, or three unused and four overlapping old slots with it.
-    for (prefix, extra) in [(1, 2), (4, 7)] {
+    // logical result row and one remap entry. An unchanged destination adds no
+    // unused slots; growth adds three new spare and four overlapping old slots.
+    for (prefix, extra) in [(1, 0), (4, 7)] {
         let peak = (4 + 1 + extra) * row + id;
         for allowance in [peak, peak - 1] {
             let (mut store, roots) = store_with_prefix(prefix);
@@ -202,7 +202,7 @@ fn stage_values_budget_checks_peak_with_and_without_destination_growth() {
                     Some(ConstValuePayload::Bool(true))
                 ));
             }
-            let spare = if prefix == 4 { 3 } else { 2 };
+            let spare = if prefix == 4 { 3 } else { 0 };
             let retained = if allowance == peak {
                 (spare + 1) * row
             } else {
@@ -289,8 +289,8 @@ fn promotion_reuses_accounted_spare_across_attempts() -> Result<(), ConstantFold
     meter.borrow_mut().limits.max_total_memory_bytes = peak;
     promote(&mut store, &mut second)?;
     assert_eq!(store.value_count(), 2);
-    assert_eq!(first.retained_memory_bytes(), row);
-    assert_eq!(second.retained_memory_bytes(), 3 * row);
+    assert_eq!(first.retained_memory_bytes(), 3 * row);
+    assert_eq!(second.retained_memory_bytes(), row);
     assert_eq!(meter.borrow().retained_memory_bytes, 4 * row);
     store.insert_value(metadata(), ConstValuePayload::Bool(false))?;
     assert_eq!(meter.borrow().retained_memory_bytes, 3 * row);

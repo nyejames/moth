@@ -10,9 +10,13 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::compiler_frontend::type_coercion::parse_context::{CastTargetContext, ExpectedType};
+use crate::compiler_frontend::type_coercion::parse_context::{
+    CastTargetContext, ExpectedType, is_numeric_literal_destination_type_id,
+};
 use crate::compiler_frontend::value_mode::ValueMode;
 
 /// Policy that controls how the expression parser handles trailing tokens
@@ -68,6 +72,9 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     pub(crate) const_values: &'a mut ConstValueStore,
     pub(crate) expected_type: &'a mut ExpectedType,
     pub(crate) cast_target_context: &'a mut CastTargetContext,
+    /// Concrete argument or field receiver, consulted only by structural bracket intake.
+    pub(crate) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
+    pub(crate) ordered_literal_receiver: Option<OrderedLiteralReceiver>,
     pub(crate) value_mode: &'a ValueMode,
     pub(crate) trailing_policy: ExpressionTrailingPolicy,
     /// Stop a named-only value before an adjacent `name = value` entry so the shared list owner
@@ -114,6 +121,31 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     pub(crate) path_fork: &'a mut PathInternerFork,
 }
 
+/// The possible types of a contribution, or of an entry while its collection is ambiguous.
+#[derive(Clone, Copy)]
+pub(crate) struct OrderedLiteralReceiver {
+    pub(crate) store: TypeId,
+    pub(crate) splice: TypeId,
+}
+
+impl OrderedLiteralReceiver {
+    pub(crate) fn numeric_literal_target(self, types: &TypeEnvironment) -> Option<TypeId> {
+        self.unique_literal_target(|type_id| is_numeric_literal_destination_type_id(type_id, types))
+    }
+
+    pub(super) fn optional_literal_target(self, types: &TypeEnvironment) -> Option<TypeId> {
+        self.unique_literal_target(|type_id| types.is_option(type_id))
+    }
+
+    fn unique_literal_target(self, matches: impl Fn(TypeId) -> bool) -> Option<TypeId> {
+        match (matches(self.store), matches(self.splice)) {
+            (true, false) => Some(self.store),
+            (false, true) => Some(self.splice),
+            _ => None,
+        }
+    }
+}
+
 impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
     /// Build an input with a fully custom trailing policy.
     ///
@@ -132,6 +164,8 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
             const_values: resources.const_values,
             expected_type: resources.expected_type,
             cast_target_context: resources.cast_target_context,
+            construction_receiver: None,
+            ordered_literal_receiver: None,
             value_mode: resources.value_mode,
             trailing_policy,
             stop_at_named_entry: false,

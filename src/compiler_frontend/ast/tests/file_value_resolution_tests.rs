@@ -13,7 +13,9 @@ use crate::compiler_frontend::ast::const_values::store::{
 };
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExprId, ExpressionOperationView,
+};
 use crate::compiler_frontend::ast::file_value_resolution::resolve_file_value;
 use crate::compiler_frontend::ast::{
     Ast, ContextKind, FileValueResolutionServices, ScopeContext, Stage0ResolutionFacts,
@@ -74,6 +76,84 @@ fn moth_file_value_from_module_root_folds_to_target_content_constant() {
         compile_fixture(&[("@entry.moth", "intro #= @docs/intro.mtf\n")], &[]);
 
     assert_file_value_reuses_content(&ast, &string_table, &path_fork, "docs/intro.mtf/content");
+}
+
+#[test]
+fn ordered_string_construction_keeps_resource_pieces_at_two_placements() {
+    use crate::compiler_frontend::tests::ast_fixture_support::start_function_body;
+    let (ast, _, _) = compile_fixture(
+        &[(
+            "@entry.moth",
+            "labels #[String] = [:[@docs/intro.mtf][@docs/intro.md]]\nresult = labels\n",
+        )],
+        &[("docs/intro.md", "# Intro\n")],
+    );
+    let NodeKind::VariableDeclaration(decl) = &start_function_body(&ast)[0].kind else {
+        panic!("expected result binding");
+    };
+    let initializer = ast
+        .expressions
+        .view(decl.value.initializer().expect("initializer"))
+        .expect("result initializer");
+    let value = match initializer.operation() {
+        ExpressionOperationView::Reference(path) => {
+            ast.const_values.value_for_path(&path).expect("const path")
+        }
+        ExpressionOperationView::Constant(value) => value,
+        _ => panic!("expected a folded collection"),
+    };
+    let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(value) else {
+        panic!("ordered [String] must publish Collection, not a const template");
+    };
+    assert_eq!(items.len(), 2);
+    for item in items {
+        assert!(
+            matches!(
+                ast.const_values.payload(*item),
+                Some(ConstValuePayload::String(_))
+            ),
+            "each placement should stay a folded string, not a const template"
+        );
+    }
+}
+
+#[test]
+fn ordered_asset_interpolations_remain_distinct_resource_strings() {
+    let (ast, _, _) = compile_fixture(
+        &[(
+            "@entry.moth",
+            "labels #[String] = [:[@assets/first.svg][@assets/second.svg]]\n",
+        )],
+        &[],
+    );
+    let labels = ast
+        .const_values
+        .iter_module_constant_views()
+        .find(|row| {
+            matches!(
+                ast.const_values.payload(row.id),
+                Some(ConstValuePayload::Collection(_))
+            )
+        })
+        .expect("the authored labels collection must fold");
+    let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(labels.id) else {
+        panic!("expected folded collection");
+    };
+    let [first, second] = items.as_slice() else {
+        panic!("expected both resources");
+    };
+    let resources = [first, second].map(|id| {
+        let Some(ConstValuePayload::String(ConstStringValue::Pieces(pieces))) =
+            ast.const_values.payload(*id)
+        else {
+            panic!("an ordered string must retain its resource anchor");
+        };
+        let [ConstStringPiece::Resource(resource)] = pieces.as_slice() else {
+            panic!("expected exactly one resource piece per constituent");
+        };
+        resource
+    });
+    assert_ne!(resources[0], resources[1]);
 }
 
 #[test]

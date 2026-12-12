@@ -283,7 +283,7 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_control_flow_render_
                     RetainedNumericIntakeRole::ConditionalSelector { body, .. } => {
                         (ControlFlowBodyKind::ConditionalBody, body)
                     }
-                    RetainedNumericIntakeRole::HeadExpression { .. } => {
+                    RetainedNumericIntakeRole::Expression { .. } => {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::AstConstruction,
                             "head-expression intake was reported as a control-flow position.",
@@ -304,6 +304,20 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_control_flow_render_
             }
         }
     };
+    if construction_context.output().is_ordered() {
+        if let ControlFlowRenderTarget::Retained { body_root, .. } = target {
+            request
+                .context
+                .template_ir_store
+                .borrow_mut()
+                .record_retained_control_flow_render_unit(
+                    control_flow_node_id,
+                    body_root,
+                    RetainedControlFlowRenderUnit::Ordered,
+                )?;
+        }
+        return Ok(());
+    }
 
     match target {
         ControlFlowRenderTarget::Concrete {

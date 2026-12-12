@@ -161,6 +161,7 @@ fn const_required_template_head_folds_const_record_instance_field() {
         &mut const_values,
         vec![],
         TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
         &mut path_fork,
     )
@@ -1130,6 +1131,7 @@ fn const_required_template_conditional_loop_reports_runtime_condition() {
         &mut const_values,
         vec![],
         TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
         &mut path_fork,
     )
@@ -1200,6 +1202,7 @@ fn const_required_template_loop_reports_non_const_collection_source() {
         &mut const_values,
         vec![],
         TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
         &mut path_fork,
     )
@@ -1316,6 +1319,7 @@ fn const_required_template_loop_reports_non_const_body() {
         &mut const_values,
         vec![],
         TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
         &mut path_fork,
     )
@@ -1692,6 +1696,7 @@ fn const_required_template_option_capture_inlines_present_source_const() {
         &mut const_values,
         vec![],
         TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
         &mut path_fork,
     )
@@ -1760,6 +1765,7 @@ fn const_required_template_option_capture_reports_runtime_scrutinee_diagnostic()
         &mut const_values,
         vec![],
         TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
         &mut path_fork,
     )

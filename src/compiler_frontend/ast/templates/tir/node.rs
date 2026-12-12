@@ -36,6 +36,9 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 use crate::compiler_frontend::ast::templates::template_slots::{
     RuntimeSlotContributionSourceId, RuntimeSlotSiteId,
 };
+use crate::compiler_frontend::ast::templates::tir::construction_output::{
+    ConstructionOutput, OrderedContributionRole,
+};
 use crate::compiler_frontend::ast::templates::tir::contribution_shape::ContributionShape;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ChildTemplateOccurrenceId, ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId,
@@ -92,6 +95,12 @@ pub(crate) struct TemplateIr {
     /// WHY: routing remains AST-owned. AST handoff materialization turns this TIR-local plan into
     ///      owned runtime metadata for HIR without exposing TIR IDs.
     pub(crate) runtime_slot_plan: Option<TemplateSlotPlanId>,
+
+    /// Construction result: text or a typed ordered collection.
+    ///
+    /// Default `Text`. Copied by every derived template. Decided once at
+    /// construction before interpolation types are committed.
+    pub(crate) output: ConstructionOutput,
 }
 
 impl TemplateIr {
@@ -115,6 +124,7 @@ impl TemplateIr {
             span,
             conditional_child_wrapper_set: None,
             runtime_slot_plan: None,
+            output: ConstructionOutput::Text,
         }
     }
 }
@@ -135,12 +145,17 @@ pub(crate) struct TemplateIrNode {
 
     /// Exact source span for diagnostics and source-map output.
     pub(crate) span: Option<SourceSpan>,
+    pub(crate) ordered_role: Option<OrderedContributionRole>,
 }
 
 impl TemplateIrNode {
     /// Creates a TIR node with the given structural kind and source span.
     pub(crate) fn new(kind: TemplateIrNodeKind, span: Option<SourceSpan>) -> Self {
-        Self { kind, span }
+        Self {
+            kind,
+            span,
+            ordered_role: None,
+        }
     }
 }
 
@@ -361,6 +376,8 @@ pub(crate) enum TemplateIrNodeKind {
 /// carries the loop's aggregate wrapper without duplicating that body identity.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RetainedControlFlowRenderUnit {
+    /// The ordered control retains its original body and has no text aggregate wrapper.
+    Ordered,
     /// The retained role's body was composed as a conditional render unit.
     Conditional,
     /// The retained role's loop body was formatted and has this aggregate wrapper.
@@ -377,9 +394,12 @@ pub(crate) enum RetainedControlFlowRenderUnit {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RetainedNumericIntakeRole {
-    /// A head-origin expression splice: completion installs a `DynamicExpression` at the
-    /// position's reserved expression site.
-    HeadExpression { expression_site: ExpressionSiteId },
+    /// An expression waiting on body-root completion and its authored receiving contract.
+    Expression {
+        expression_site: ExpressionSiteId,
+        origin: TemplateSegmentOrigin,
+        output: ConstructionOutput,
+    },
 
     /// A conditional loop header whose boolean condition is retained: completion installs the
     /// whole `Loop` node in place, so the position keeps the allocated header site and its current

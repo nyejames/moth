@@ -365,6 +365,7 @@ unit_code! {
         AsyncBlock = 10,
         RuntimeAnonymousRecord = 11,
         CallbackSlot = 12,
+        OrderedConstruction = 13,
     }
 }
 
@@ -391,6 +392,7 @@ impl DeferredFeatureCode {
             DeferredFeatureReason::AsyncBlock => (Self::AsyncBlock, None),
             DeferredFeatureReason::RuntimeAnonymousRecord => (Self::RuntimeAnonymousRecord, None),
             DeferredFeatureReason::CallbackSlot => (Self::CallbackSlot, None),
+            DeferredFeatureReason::OrderedConstruction => (Self::OrderedConstruction, None),
         }
     }
 
@@ -410,6 +412,7 @@ impl DeferredFeatureCode {
             Self::AsyncBlock => DeferredFeatureReason::AsyncBlock,
             Self::RuntimeAnonymousRecord => DeferredFeatureReason::RuntimeAnonymousRecord,
             Self::CallbackSlot => DeferredFeatureReason::CallbackSlot,
+            Self::OrderedConstruction => DeferredFeatureReason::OrderedConstruction,
         })
     }
 }

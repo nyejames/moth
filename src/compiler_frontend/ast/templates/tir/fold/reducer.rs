@@ -12,17 +12,29 @@ use crate::compiler_frontend::ast::const_eval::{
     ConstBudgetCategory, ConstBudgetExhaustion, ConstBudgetUnit, ConstantFoldError,
     ConstantFoldOutcome, ConstantFoldRefusalReason, FoldRequirement, FoldServices, constant_fold,
 };
-use crate::compiler_frontend::ast::const_values::store::{ConstStringPiece, ConstStringValue};
-use crate::compiler_frontend::ast::const_values::{ConstValuePayload, ConstValueStore};
+use crate::compiler_frontend::ast::const_values::const_execution::{
+    EagerOrderedPublication, TirOrderedValue, publish_eager_ordered, publish_eager_ordered_string,
+    reserve_ordered_members, standalone_template_budget,
+};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstValueMetadata, StagedRoots,
+    StagedValueBudget,
+};
+use crate::compiler_frontend::ast::const_values::{
+    ConstValueId, ConstValuePayload, ConstValueStore,
+};
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
+    AstExpressionBuilder, CoercionOperation, ExprId, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::template::TemplateType;
 use crate::compiler_frontend::ast::templates::template_folding::{
-    TemplateEmission, TemplateFoldResult, TemplateOutputLimits, TirFoldContext,
-    resolve_fold_bindings_in_expression,
+    FoldedOrderedMembers, OrderedTemplateItems, TemplateEmission, TemplateFoldResult,
+    TemplateOutputLimits, TemplateWorkBudget, TirFoldContext, resolve_fold_bindings_in_expression,
+};
+use crate::compiler_frontend::ast::templates::tir::construction_output::{
+    ConstructionOutput, OrderedContributionRole,
 };
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateWrapperSetId,
@@ -42,6 +54,9 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::folded_value::resolve_const_string_value;
 use crate::compiler_frontend::instrumentation::{
     AstCounter, add_ast_counter, increment_ast_counter,
@@ -51,6 +66,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::type_coercion::string::fold_expression_to_string;
+use crate::compiler_frontend::value_mode::ValueMode;
 
 use super::control_flow::{fold_tir_conditional_with_insertion, fold_tir_loop};
 use super::estimate::{
@@ -226,6 +242,14 @@ pub(super) struct FoldOutputState {
     structural_pieces: Option<Vec<ConstStringPiece>>,
     /// Ceilings supplied by a bounded consumer; ordinary folds leave them open.
     limits: Option<TemplateOutputLimits>,
+    work: Option<TemplateWorkBudget>,
+    ordered: Option<OrderedFoldState>,
+}
+
+struct OrderedFoldState {
+    items: OrderedTemplateItems,
+    collection_type: TypeId,
+    element_type: TypeId,
 }
 
 impl FoldOutputState {
@@ -256,12 +280,14 @@ impl FoldOutputState {
         fold_context: &TirFoldContext<'_>,
         fold_input: &FoldTraversalInput<'_, '_>,
     ) -> Self {
-        Self::from_parts(
+        let mut state = Self::from_parts(
             reserve_tir_fold_output_buffer(estimated_bytes),
             provenance,
             fold_context.template_output_limits.clone(),
             fold_input.projection_enabled,
-        )
+        );
+        state.work = fold_context.template_work.clone();
+        state
     }
 
     /// The single field-by-field constructor behind [`Self::bounded`].
@@ -279,7 +305,155 @@ impl FoldOutputState {
             refusal: None,
             structural_pieces: None,
             limits,
+            work: None,
+            ordered: None,
         }
+    }
+
+    fn enable_ordered_lane(&mut self, collection_type: TypeId, element_type: TypeId, live: bool) {
+        self.ordered = Some(OrderedFoldState {
+            items: if live {
+                OrderedTemplateItems::Live(Vec::new())
+            } else {
+                OrderedTemplateItems::Folded(FoldedOrderedMembers {
+                    work: self.work.clone(),
+                    ..FoldedOrderedMembers::default()
+                })
+            },
+            collection_type,
+            element_type,
+        });
+    }
+
+    pub(super) fn is_ordered(&self) -> bool {
+        self.ordered.is_some()
+    }
+
+    pub(super) fn append_ordered_items(
+        &mut self,
+        items: &[ConstValueId],
+    ) -> Result<(), TemplateError> {
+        self.reserve_ordered_items(items.len())?
+            .values
+            .extend_from_slice(items);
+        Ok(())
+    }
+
+    fn reserve_ordered_items(
+        &mut self,
+        count: usize,
+    ) -> Result<&mut FoldedOrderedMembers, TemplateError> {
+        let bytes = count.saturating_mul(std::mem::size_of::<ConstValueId>());
+        self.charge_ordered_members(count, bytes)?;
+        let Some(OrderedTemplateItems::Folded(destination)) =
+            self.ordered.as_mut().map(|state| &mut state.items)
+        else {
+            return Err(ordered_lane_mismatch());
+        };
+        reserve_ordered_members(destination, count)?;
+        self.emitted_output = true;
+        Ok(destination)
+    }
+
+    fn folded_ordered_members(&mut self) -> Result<&mut FoldedOrderedMembers, TemplateError> {
+        match self.ordered.as_mut().map(|state| &mut state.items) {
+            Some(OrderedTemplateItems::Folded(destination)) => Ok(destination),
+            _ => Err(ordered_lane_mismatch()),
+        }
+    }
+
+    fn charge_ordered_members(&mut self, count: usize, bytes: usize) -> Result<(), TemplateError> {
+        self.charge_text(bytes)?;
+        self.charge_pieces(count)?;
+        if let Some(work) = &self.work {
+            work.meter
+                .borrow_mut()
+                .charge_steps(&work.attempt.steps, work.span, count)
+                .map_err(TemplateError::Budget)?;
+        }
+        Ok(())
+    }
+
+    fn live_ordered_members(
+        &mut self,
+        count: usize,
+    ) -> Result<&mut Vec<TirOrderedValue>, TemplateError> {
+        self.charge_ordered_members(
+            count,
+            count.saturating_mul(std::mem::size_of::<TirOrderedValue>()),
+        )?;
+        let Some(OrderedTemplateItems::Live(destination)) =
+            self.ordered.as_mut().map(|state| &mut state.items)
+        else {
+            return Err(ordered_lane_mismatch());
+        };
+        self.emitted_output = true;
+        Ok(destination)
+    }
+
+    fn append_ordered_value(&mut self, value: TirOrderedValue) -> Result<(), TemplateError> {
+        self.live_ordered_members(1)?.push(value);
+        Ok(())
+    }
+
+    pub(super) fn append_ordered_batch(
+        &mut self,
+        items: OrderedTemplateItems,
+    ) -> Result<(), TemplateError> {
+        match items {
+            OrderedTemplateItems::Folded(items) => self.append_ordered_items(&items.values),
+            OrderedTemplateItems::Live(mut items) => {
+                self.live_ordered_members(items.len())?.append(&mut items);
+                Ok(())
+            }
+        }
+    }
+
+    fn uses_live_members(&self) -> bool {
+        self.ordered
+            .as_ref()
+            .is_some_and(|state| matches!(state.items, OrderedTemplateItems::Live(_)))
+    }
+
+    pub(super) fn append_ordered_string(
+        &mut self,
+        value: ConstStringValue,
+        fold_context: &mut TirFoldContext<'_>,
+    ) -> Result<(), TemplateError> {
+        let Some(ordered) = self.ordered.as_ref() else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "TIR fold: string emission reached an ordered fold without ordered state.",
+            )
+            .into());
+        };
+        let element_type = ordered.element_type;
+        if element_type != builtin_type_ids::STRING {
+            return Err(ordered_lane_mismatch());
+        }
+        // The executor owns live row accounting. The eager lane reserves its
+        // member edge before publishing so a refusal leaves no orphan row.
+        if self.uses_live_members() {
+            let destination = self.live_ordered_members(1)?;
+            let (executor, inputs) = fold_context
+                .ordered_site()
+                .ok_or_else(ordered_lane_mismatch)?;
+            destination.push(executor.seal_ordered_string(value, inputs)?);
+        } else {
+            let destination = self.reserve_ordered_items(1)?;
+            let work = destination
+                .work
+                .as_ref()
+                .ok_or_else(ordered_lane_mismatch)?;
+            let id = publish_eager_ordered_string(
+                fold_context.const_values,
+                fold_context.string_table,
+                value,
+                work,
+            )?;
+            destination.values.push(id);
+        }
+        Ok(())
     }
 
     /// Charge bytes this fold level materialises against the consumer's byte ceiling.
@@ -322,10 +496,14 @@ impl FoldOutputState {
 
     /// Charge one piece this fold level retains, following [`Self::charge_text`]'s rule.
     fn charge_piece(&mut self) -> Result<(), TemplateError> {
+        self.charge_pieces(1)
+    }
+
+    fn charge_pieces(&mut self, count: usize) -> Result<(), TemplateError> {
         let Some(limits) = &self.limits else {
             return Ok(());
         };
-        let retained_pieces = limits.meter.charge_piece();
+        let retained_pieces = limits.meter.charge_pieces(count);
         if retained_pieces > limits.max_structural_pieces {
             return Err(template_output_limit_error(
                 limits.span,
@@ -677,6 +855,31 @@ pub(crate) fn fold_prepared_template(
     view: TirView<'_>,
     fold_context: &mut TirFoldContext<'_>,
 ) -> Result<TemplateFoldResult, TemplateError> {
+    if fold_context.template_output_limits.is_none()
+        && let Some(root) = view.store().get_template(view.root_ref())
+        && root.output.is_ordered()
+    {
+        let span = root.span;
+        let (limits, work) = standalone_template_budget(fold_context.const_values, span);
+        fold_context.template_output_limits = Some(limits);
+        let previous_work = fold_context.template_work.replace(work);
+        let result = fold_prepared_emission(prepared, view, fold_context, false);
+        fold_context.template_output_limits = None;
+        fold_context.template_work = previous_work;
+        return match result {
+            Err(TemplateError::Budget(exhaustion)) => Ok(TemplateFoldResult::with_projection(
+                TemplateEmission::NoOutput,
+                SyntheticInterfaceProvenance::empty(),
+                None,
+            )
+            .with_refusal(Some(
+                ConstantFoldRefusalReason::EvaluationOutputBoundExceeded(
+                    exhaustion.into_diagnostic(),
+                ),
+            ))),
+            result => result,
+        };
+    }
     fold_prepared_emission(prepared, view, fold_context, false)
 }
 
@@ -874,8 +1077,16 @@ fn fold_tir_template_with_view(
         template.summary.estimated_output_bytes,
         fold_context.template_output_limits.as_ref(),
     );
+    let ordered_output = template.output;
     let mut output_state = FoldOutputState::bounded(estimated_bytes, fold_context, fold_input);
-
+    if let ConstructionOutput::Ordered {
+        collection_type,
+        element_type,
+    } = ordered_output
+    {
+        let live = fold_context.ordered_site().is_some();
+        output_state.enable_ordered_lane(collection_type, element_type, live);
+    }
     fold_tir_node_into_buffer(
         template.root,
         &mut output_state,
@@ -1025,6 +1236,15 @@ pub(super) fn fold_tir_node_into_buffer(
         ),
 
         TemplateIrNodeKind::Text { text, .. } => {
+            if output_state.ordered.is_some() {
+                return Err(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::OrderedConstruction {
+                        restriction: crate::compiler_frontend::compiler_messages::OrderedConstructionRestriction::RawText,
+                    },
+                    node.span,
+                )
+                .into());
+            }
             let text = fold_context.string_table.resolve(*text);
             output_state.append_text(text)?;
             output_state.emitted_output = true;
@@ -1045,6 +1265,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 fold_context,
                 node.span,
                 fold_input,
+                node.ordered_role,
             )
         }
 
@@ -1053,6 +1274,17 @@ pub(super) fn fold_tir_node_into_buffer(
             occurrence_id,
             ..
         } => {
+            // Ordered intake leaves only explicit structural controls without a contribution role.
+            if output_state.is_ordered() && node.ordered_role.is_none() {
+                let child = store.get_template(reference.root)
+                    .ok_or_else(|| missing_template_diagnostic(reference.root))?;
+                let child_view = fold_input.view.structural_child(*reference)?;
+                return fold_tir_node_into_buffer(
+                    child.root, output_state, fold_context,
+                    &fold_input.with_view(&child_view), insertion,
+                );
+            }
+
             let occurrence_context = fold_input
                 .view
                 .effective_wrapper_context(*occurrence_id)?
@@ -1086,6 +1318,9 @@ pub(super) fn fold_tir_node_into_buffer(
             };
             output_state.merge_provenance(&wrapped_emission.provenance)?;
 
+            if let Some(role) = node.ordered_role {
+                return append_ordered_child(wrapped_emission, role, output_state, fold_context, node.span);
+            }
             append_template_result_to_buffer(wrapped_emission, output_state, fold_context)
         }
 
@@ -1310,7 +1545,19 @@ fn fold_tir_dynamic_expression(
     fold_context: &mut TirFoldContext<'_>,
     expression_span: Option<SourceSpan>,
     fold_input: &FoldTraversalInput<'_, '_>,
+    ordered_role: Option<OrderedContributionRole>,
 ) -> Result<(), TemplateError> {
+    if let Some(role) = ordered_role
+        && output_state.uses_live_members()
+    {
+        return contribute_live_ordered_value(
+            expression,
+            role,
+            output_state,
+            fold_context,
+            expression_span,
+        );
+    }
     let store = fold_input.view.store();
     let resolved_expression = resolve_fold_bindings_in_expression(expression, fold_context)?;
     // Binding substitution already folded this root speculatively, so its refusal is the one a
@@ -1348,14 +1595,25 @@ fn fold_tir_dynamic_expression(
             fold_input,
         )?;
         output_state.merge_provenance(&nested_result.provenance)?;
+        if let Some(role) = ordered_role {
+            return append_ordered_child(
+                nested_result,
+                role,
+                output_state,
+                fold_context,
+                expression_span,
+            );
+        }
         return append_template_result_to_buffer(nested_result, output_state, fold_context);
     }
 
-    if let Some(pieces) = structural_string_pieces(
-        resolved,
-        fold_context.expression_builder,
-        fold_context.const_values,
-    )? {
+    if ordered_role.is_none()
+        && let Some(pieces) = structural_string_pieces(
+            resolved,
+            fold_context.expression_builder,
+            fold_context.const_values,
+        )?
+    {
         for piece in pieces {
             match piece {
                 ConstStringPiece::Text(text) => {
@@ -1369,7 +1627,6 @@ fn fold_tir_dynamic_expression(
         output_state.emitted_output = true;
         return Ok(());
     }
-
     let folded = if let Some(reason) = substitution_refusal {
         output_state.refusal = Some(reason);
         return Ok(());
@@ -1400,6 +1657,16 @@ fn fold_tir_dynamic_expression(
             Err(error) => return Err(error.into()),
         }
     };
+    if let Some(role) = ordered_role {
+        return contribute_ordered_constant(
+            folded,
+            role,
+            output_state,
+            fold_context,
+            expression_span,
+            fold_input,
+        );
+    }
 
     match fold_expression_to_string(
         fold_context.expression_builder.view(folded)?,
@@ -1417,6 +1684,326 @@ fn fold_tir_dynamic_expression(
         )
         .into()),
     }
+}
+
+fn contribute_live_ordered_value(
+    expression: ExprId,
+    role: OrderedContributionRole,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    span: Option<SourceSpan>,
+) -> Result<(), TemplateError> {
+    let provenance = expression_provenance(context.expression_builder.view(expression)?);
+    output.record_selected_provenance(provenance)?;
+    let (executor, inputs) = context.ordered_site().ok_or_else(ordered_lane_mismatch)?;
+    let (value, count, provenance) = executor.evaluate_ordered_site(
+        expression,
+        role == OrderedContributionRole::SpliceElements,
+        inputs,
+    )?;
+    output.record_selected_provenance(&provenance)?;
+    match role {
+        OrderedContributionRole::StoreOne => output.append_ordered_value(value),
+        OrderedContributionRole::SpliceElements => {
+            // Charge from the live source's membership count before copying any edges.
+            let destination = output.live_ordered_members(count)?;
+            let (executor, inputs) = context.ordered_site().ok_or_else(ordered_lane_mismatch)?;
+            executor.append_ordered_members(value, count, span, destination, inputs)?;
+            Ok(())
+        }
+    }
+}
+
+fn contribute_ordered_constant(
+    folded: ExprId,
+    role: OrderedContributionRole,
+    output_state: &mut FoldOutputState,
+    fold_context: &mut TirFoldContext<'_>,
+    expression_span: Option<SourceSpan>,
+    fold_input: &FoldTraversalInput<'_, '_>,
+) -> Result<(), TemplateError> {
+    let view = fold_context.expression_builder.view(folded)?;
+    let id = match view.operation() {
+        ExpressionOperationView::Constant(id) => Some(id),
+        ExpressionOperationView::Reference(path) => fold_context.const_values.value_for_path(&path),
+        ExpressionOperationView::Collection(_)
+        | ExpressionOperationView::Struct { .. }
+        | ExpressionOperationView::Choice { .. }
+        | ExpressionOperationView::Coerce { .. } => {
+            return ingest_ordered_aggregate(
+                folded,
+                role,
+                output_state,
+                fold_context,
+                expression_span,
+                fold_input,
+            );
+        }
+        _ => None,
+    };
+    let id = id.ok_or_else(|| non_foldable_ordered_operand(expression_span))?;
+    output_state.append_ordered_items(ordered_operand_items(role, &id, fold_context.const_values)?)
+}
+
+fn ordered_operand_items<'a>(
+    role: OrderedContributionRole,
+    id: &'a ConstValueId,
+    constants: &'a ConstValueStore,
+) -> Result<&'a [ConstValueId], TemplateError> {
+    match role {
+        OrderedContributionRole::StoreOne => Ok(std::slice::from_ref(id)),
+        OrderedContributionRole::SpliceElements => ordered_splice_items(constants.payload(*id)),
+    }
+}
+
+fn ordered_splice_items(
+    payload: Option<&ConstValuePayload>,
+) -> Result<&[ConstValueId], TemplateError> {
+    match payload {
+        Some(ConstValuePayload::Collection(items)) => Ok(items),
+        _ => Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "TIR fold: splice contribution lost its collection payload.",
+        )
+        .into()),
+    }
+}
+
+fn non_foldable_ordered_operand(span: Option<SourceSpan>) -> TemplateError {
+    templates::invalid_template_structure(
+        InvalidTemplateStructureReason::NonFoldableConstTemplate,
+        span,
+    )
+    .into()
+}
+
+/// Resolve selected template leaves outside the store transaction so they can
+/// use the same reducer, loop bindings and work meter as their containing row.
+fn ingest_ordered_aggregate(
+    root: ExprId,
+    role: OrderedContributionRole,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    span: Option<SourceSpan>,
+    fold_input: &FoldTraversalInput<'_, '_>,
+) -> Result<(), TemplateError> {
+    let types = context
+        .eager_ordered_types
+        .ok_or_else(ordered_lane_mismatch)?;
+    let work = context
+        .template_work
+        .as_ref()
+        .ok_or_else(ordered_lane_mismatch)?;
+    let mut budget = EagerOrderedPublication::new(work, span);
+    let type_id = context.expression_builder.view(root)?.value_type_id()?;
+    let templates = if type_may_hold_text_template(types, type_id) {
+        let Some(templates) =
+            fold_ordered_text_leaves(root, output, context, span, fold_input, &mut budget)?
+        else {
+            return Ok(());
+        };
+        templates
+    } else {
+        Vec::new()
+    };
+    let template_bytes = templates.capacity() * std::mem::size_of::<ConstTemplateValue>();
+    let mut templates = templates.into_iter();
+    let result = context.const_values.ingest_staged_view(
+        context.expression_builder.view(root)?,
+        types,
+        &mut |_| {
+            templates.next().ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::ConstantEvaluation,
+                    "Missing selected Text contribution.",
+                )
+                .into()
+            })
+        },
+        &mut budget,
+        role == OrderedContributionRole::SpliceElements,
+        |count| {
+            output.reserve_ordered_items(count)?;
+            Ok(())
+        },
+    )?;
+    drop(templates);
+    budget.release_scratch(template_bytes);
+    output
+        .folded_ordered_members()?
+        .values
+        .extend_from_slice(result.roots());
+    let temporary_bytes = result.temporary_bytes();
+    drop(result);
+    budget.release_scratch(temporary_bytes);
+    budget.commit();
+    Ok(())
+}
+
+/// Scalar-only collections and option envelopes cannot retain Text TIR.
+/// Nominal and other opaque types take the general template-aware path.
+fn type_may_hold_text_template(types: &TypeEnvironment, mut type_id: TypeId) -> bool {
+    loop {
+        if let Some(element) = types
+            .collection_shape(type_id)
+            .map(|shape| shape.element_type)
+            .or_else(|| types.option_inner_type(type_id))
+        {
+            type_id = element;
+        } else {
+            return type_id == builtin_type_ids::STRING
+                || !matches!(types.get(type_id), Some(TypeDefinition::Builtin(_)));
+        }
+    }
+}
+
+fn fold_ordered_text_leaves(
+    root: ExprId,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    span: Option<SourceSpan>,
+    fold_input: &FoldTraversalInput<'_, '_>,
+    budget: &mut EagerOrderedPublication,
+) -> Result<Option<Vec<ConstTemplateValue>>, TemplateError> {
+    let mut pending = Vec::new();
+    let mut templates = Vec::new();
+    budget.push(&mut pending, root)?;
+    while let Some(id) = pending.pop() {
+        budget.step()?;
+        let view = context.expression_builder.view(id)?;
+        match view.operation() {
+            ExpressionOperationView::Constant(_) => {}
+            ExpressionOperationView::Reference(path)
+                if context.const_values.value_for_path(&path).is_some() => {}
+            ExpressionOperationView::Template(template) => {
+                let reference = template.tir_reference;
+                let kind = nested_template_kind(&reference, fold_input.view.store())?;
+                reject_slot_insert_template(kind)?;
+                let result = fold_template_reference(
+                    FoldTemplateReference::Nested(&reference),
+                    context,
+                    fold_input,
+                )?;
+                if let Some(refusal) = result.refusal {
+                    output.refusal = Some(refusal);
+                    return Ok(None);
+                }
+                let value = match result.emission {
+                    TemplateEmission::Output(value) => value,
+                    TemplateEmission::NoOutput => {
+                        ConstStringValue::Text(context.string_table.intern(""))
+                    }
+                    TemplateEmission::Collection { .. } => {
+                        return Err(non_foldable_ordered_operand(span));
+                    }
+                };
+                budget.retain_text_value(&value, context.string_table, &result.provenance)?;
+                output.record_selected_provenance(&result.provenance)?;
+                budget.push(
+                    &mut templates,
+                    ConstTemplateValue::Folded {
+                        value,
+                        provenance: result.provenance,
+                    },
+                )?;
+            }
+            ExpressionOperationView::Collection(_)
+            | ExpressionOperationView::Struct { .. }
+            | ExpressionOperationView::Choice { .. }
+            | ExpressionOperationView::Range { .. }
+            | ExpressionOperationView::Coerce {
+                operation: CoercionOperation::ToType(_),
+                ..
+            } => {
+                let base = pending.len();
+                let mut status = Ok(());
+                view.visit_children(|child| {
+                    if status.is_ok() {
+                        status = budget.push(&mut pending, child.id());
+                    }
+                });
+                status?;
+                pending[base..].reverse();
+            }
+            _ => return Err(non_foldable_ordered_operand(span)),
+        }
+    }
+    let pending_bytes = pending.capacity() * std::mem::size_of::<ExprId>();
+    drop(pending);
+    budget.release_scratch(pending_bytes);
+    Ok(Some(templates))
+}
+
+fn append_ordered_child(
+    child: TemplateFoldResult,
+    role: OrderedContributionRole,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    span: Option<SourceSpan>,
+) -> Result<(), TemplateError> {
+    if let Some(reason) = child.refusal {
+        output.refusal = Some(reason);
+        return Ok(());
+    }
+    match (role, child.emission) {
+        (OrderedContributionRole::StoreOne, TemplateEmission::Output(value)) => {
+            output.append_ordered_string(value, context)
+        }
+        (
+            OrderedContributionRole::StoreOne,
+            TemplateEmission::Collection {
+                items,
+                collection_type,
+                ..
+            },
+        ) => match items {
+            OrderedTemplateItems::Folded(items) => {
+                let destination = output.reserve_ordered_items(1)?;
+                let id = publish_eager_ordered(
+                    context.const_values,
+                    ConstValueMetadata::resolved(collection_type, span, ValueMode::ImmutableOwned),
+                    items,
+                )?;
+                destination.values.push(id);
+                Ok(())
+            }
+            OrderedTemplateItems::Live(items) => {
+                let (executor, inputs) =
+                    context.ordered_site().ok_or_else(ordered_lane_mismatch)?;
+                let live = executor.seal_ordered_collection(
+                    collection_type,
+                    items,
+                    child.provenance,
+                    span,
+                    inputs,
+                )?;
+                output.append_ordered_value(live)
+            }
+        },
+        (OrderedContributionRole::SpliceElements, TemplateEmission::Collection { items, .. }) => {
+            output.append_ordered_batch(items)
+        }
+        (OrderedContributionRole::StoreOne, TemplateEmission::NoOutput) => {
+            let empty = context.string_table.intern("");
+            output.append_ordered_string(ConstStringValue::Text(empty), context)
+        }
+        (OrderedContributionRole::SpliceElements, TemplateEmission::NoOutput) => Ok(()),
+        (OrderedContributionRole::SpliceElements, TemplateEmission::Output(_)) => {
+            Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "TIR fold: validated splice emitted text.",
+            )
+            .into())
+        }
+    }
+}
+
+fn ordered_lane_mismatch() -> TemplateError {
+    InfrastructureFailure::internal(
+        CompilerStage::AstConstruction,
+        "TIR fold: ordered membership crossed execution lanes.",
+    )
+    .into()
 }
 /// Returns structural string pieces through contextual coercion wrappers.
 ///
@@ -1646,6 +2233,17 @@ pub(super) fn build_emission_from_buffer(
             output_state.projection_pieces,
         )
         .with_refusal(Some(reason));
+    }
+    if let Some(ordered) = output_state.ordered.take() {
+        return TemplateFoldResult::with_projection(
+            TemplateEmission::Collection {
+                items: ordered.items,
+                collection_type: ordered.collection_type,
+                element_type: ordered.element_type,
+            },
+            output_state.provenance,
+            output_state.projection_pieces,
+        );
     }
     if !output_state.emitted_output {
         return TemplateFoldResult::with_projection(

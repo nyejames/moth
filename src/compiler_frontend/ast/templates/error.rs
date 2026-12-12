@@ -13,12 +13,18 @@ use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, Infrastruc
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 
 #[derive(Debug)]
 pub(crate) enum TemplateError {
     Diagnostic(DiagnosticDraft),
     Diagnostics(DiagnosticBag),
     NonConstantReferenceInConstant(DiagnosticDraft),
+    /// The enclosing body may replace the base rejection if a second witness conflicts.
+    ReceiverlessCollection {
+        type_id: TypeId,
+        diagnostic: DiagnosticDraft,
+    },
     Budget(ConstBudgetExhaustion),
     Infrastructure(Box<InfrastructureErrors>),
 }
@@ -45,6 +51,13 @@ impl TemplateError {
             Self::NonConstantReferenceInConstant(diagnostic) => {
                 Self::NonConstantReferenceInConstant(map(diagnostic))
             }
+            Self::ReceiverlessCollection {
+                type_id,
+                diagnostic,
+            } => Self::ReceiverlessCollection {
+                type_id,
+                diagnostic: map(diagnostic),
+            },
             Self::Budget(exhaustion) => Self::Budget(exhaustion),
             Self::Infrastructure(error) => Self::Infrastructure(error),
         }

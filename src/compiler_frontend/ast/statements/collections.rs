@@ -19,7 +19,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression::{
     create_complete_expression_until, create_expression_with_trailing_newline_policy,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
-    ExpressionParseInput, ExpressionParseResources,
+    ExpressionParseInput, ExpressionParseResources, OrderedLiteralReceiver,
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredCollectionLiteral, DeferredExpression, DeferredExpressionCompletion,
@@ -136,6 +136,7 @@ pub(crate) fn check_entry_bracket(
             &head,
             TypeMismatchContext::General,
             false,
+            None,
         )?
     {
         return Err(missing_literal_type_error(literal.missing_element_span));
@@ -147,12 +148,26 @@ pub(crate) fn check_entry_bracket(
     .into())
 }
 
+/// A group can wrap a contribution, but not lend its receiver to a postfix base.
+pub(crate) fn bracket_supplies_ordered_contribution(cursor: &AstCursor<'_>, close: usize) -> bool {
+    let mut next = close + 1;
+    while let Some(token) = cursor.token_ref_at(next) {
+        match token.tag() {
+            TokenTag::NEWLINE | TokenTag::CLOSE_PARENTHESIS => next += 1,
+            TokenTag::TEMPLATE_CLOSE => return true,
+            _ => return false,
+        }
+    }
+    // An ordinary literal entry's bounded expression hides its comma or closer.
+    next == cursor.length()
+}
 /// Parse an already classified ordinary bracket. The receiver supplies types, not syntax.
 pub(crate) fn parse_bracket_literal(
     mut resources: ExpressionParseResources<'_, '_, '_>,
     head: &BracketHead,
     mismatch_context: TypeMismatchContext,
     retain: bool,
+    ordered: Option<OrderedLiteralReceiver>,
 ) -> CollectionParseResult<BracketLiteral> {
     let token_stream = &mut *resources.token_stream;
     let site = LiteralSite {
@@ -167,25 +182,45 @@ pub(crate) fn parse_bracket_literal(
     };
     let environment = resources.type_interner.environment();
     let expected = expected.map(|type_id| receiving_literal_type(environment, type_id));
-    let collection = expected.and_then(|type_id| {
+    let collection_context = |type_id| {
         let shape = environment.collection_shape(type_id)?;
         Some(ExpectedCollectionContext {
             collection_type_id: type_id,
             element_type_id: shape.element_type,
             fixed_capacity: shape.fixed_capacity,
         })
-    });
-    let map = expected.and_then(|type_id| {
+    };
+    let map_context = |type_id| {
         let shape = environment.map_shape(type_id)?;
         Some(ExpectedMapContext {
             key_type_id: shape.key_type,
             value_type_id: shape.value_type,
             map_type_id: Some(type_id),
         })
-    });
+    };
+    let (collection, candidates, map) = if let Some(ordered) = ordered {
+        let store = receiving_literal_type(environment, ordered.store);
+        let splice = receiving_literal_type(environment, ordered.splice);
+        let (collection, candidates) = match (collection_context(store), collection_context(splice))
+        {
+            (Some(first), Some(second)) if store != splice => (None, Some([first, second])),
+            (first, second) => (first.or(second), None),
+        };
+        (
+            collection,
+            candidates,
+            map_context(store).or_else(|| map_context(splice)),
+        )
+    } else {
+        (
+            expected.and_then(collection_context),
+            None,
+            expected.and_then(map_context),
+        )
+    };
 
     // Keep the authored `]` visible to operand diagnostics, but never let an
-    // operand or its pre-scan borrow tokens from the next statement.
+    // operand borrow tokens from the next statement.
     let previous_limit = head
         .closing_position
         .map(|close| token_stream.set_limit(close + 1))
@@ -195,7 +230,7 @@ pub(crate) fn parse_bracket_literal(
     let result = if head.direct_assignment.is_some() {
         parse_map_literal(&mut resources, map, site, retain)
     } else {
-        parse_collection_literal(&mut resources, collection, site, retain)
+        parse_collection_literal(&mut resources, collection, candidates, site, retain)
     };
     if let Some(previous_limit) = previous_limit {
         resources.token_stream.restore_limit(previous_limit);
@@ -219,6 +254,7 @@ pub(crate) fn complete_deferred_collection<'env>(
         element_shape,
         elements,
         collection_context,
+        collection_candidates,
         mismatch_context,
         span,
         value_mode,
@@ -241,7 +277,22 @@ pub(crate) fn complete_deferred_collection<'env>(
         .collect::<Result<Vec<_>, _>>()?;
 
     let materialised_element = materialise_side(session, element_shape)?;
-    let element_type_id = optional_collection_element(session, destination, materialised_element);
+    let selected_candidate = collection_candidates.and_then(|candidates| {
+        let services = session.session_services();
+        select_collection_candidate(
+            candidates,
+            materialised_element,
+            services.type_interner.environment(),
+        )
+    });
+    if let (Some(candidate), Some(span)) = (selected_candidate, span) {
+        check_literal_capacity(candidate.fixed_capacity, elements.len(), span)?;
+    }
+    let element_type_id = match selected_candidate {
+        Some(candidate) => candidate.element_type_id,
+        None => optional_collection_element(session, destination, materialised_element),
+    };
+    let collection_context = collection_context.or(selected_candidate);
     let mut items = Vec::with_capacity(elements.len());
     for element in elements {
         items.push(
@@ -519,6 +570,7 @@ struct EntryExpectation {
     cast_target_context: CastTargetContext,
     expected_types: Vec<TypeId>,
     mismatch_context: TypeMismatchContext,
+    ordered: Option<OrderedLiteralReceiver>,
 }
 
 impl EntryExpectation {
@@ -528,6 +580,7 @@ impl EntryExpectation {
             cast_target_context: CastTargetContext::None,
             expected_types: Vec::new(),
             mismatch_context,
+            ordered: None,
         }
     }
 }
@@ -551,6 +604,7 @@ fn side_expectation(
             ),
             expected_types: vec![type_id],
             mismatch_context: side.mismatch_context,
+            ordered: None,
         },
         None => EntryExpectation::infer(side.mismatch_context),
     }
@@ -614,13 +668,13 @@ fn parse_literal_entry(
     };
     // A whole bracket operand needs no expression operators or postfix handling.
     // Its receiving literal can keep an incomplete row without a numeric deferral.
-    if matches!(*resources.expected_type, ExpectedType::Infer)
-        && resources.token_stream.current_tag() == TokenTag::TEMPLATE_HEAD
-        && let Some(close) = resources
-            .token_stream
-            .bracket_closer_position(resources.token_stream.position())
-        && is_whole_literal_entry(resources.token_stream, close)
+    if (matches!(*resources.expected_type, ExpectedType::Infer) || expectation.ordered.is_some())
+        && let Some((opening, end)) = whole_literal_entry(resources.token_stream)
     {
+        let start = resources.token_stream.position();
+        if opening != start {
+            resources.token_stream.set_position(opening)?;
+        }
         let head = classify_value_bracket(resources.token_stream)?;
         if !head.is_structural() {
             let span = Some(resources.token_stream.current_span());
@@ -633,9 +687,11 @@ fn parse_literal_entry(
                 &head,
                 expectation.mismatch_context,
                 retain,
+                expectation.ordered,
             )?;
-            token_stream.advance();
-            token_stream.skip_newlines();
+            while token_stream.position() < end {
+                token_stream.advance();
+            }
             return Ok(match literal {
                 BracketLiteral::Ready(value) => DeferredLiteralValue::Ready(value.id()),
                 BracketLiteral::Incomplete(value) => DeferredLiteralValue::Incomplete(value),
@@ -653,13 +709,17 @@ fn parse_literal_entry(
                 }
             });
         }
+        if opening != start {
+            resources.token_stream.set_position(start)?;
+        }
     }
 
-    let input = match end {
+    let mut input = match end {
         EntryEnd::ItemOrKey => ExpressionParseInput::without_boundary_catch(resources, false),
         EntryEnd::Value => ExpressionParseInput::ordinary(resources, false),
     }
     .with_mismatch_context(expectation.mismatch_context);
+    input.ordered_literal_receiver = expectation.ordered;
     // The literal owns each complete entry. Nested producers must retain their own syntax before
     // the entry can retain the whole value, so a non-owning child deferral still propagates.
     let input = input.with_numeric_deferral_owner();
@@ -697,18 +757,33 @@ fn parse_literal_entry(
     }
 }
 
-/// Only a whole bracket entry can wait for a sibling's missing collection type.
-fn is_whole_literal_entry(token_stream: &AstCursor<'_>, close: usize) -> bool {
-    let mut next = close + 1;
-    while token_stream
-        .token_ref_at(next)
-        .is_some_and(|token| token.tag() == TokenTag::NEWLINE)
-    {
+/// Finds a standalone bracket entry through transparent parentheses. Operators
+/// and postfixes at any group depth leave the entry to expression parsing.
+fn whole_literal_entry(cursor: &AstCursor<'_>) -> Option<(usize, usize)> {
+    let mut opening = cursor.position();
+    let mut groups = 0;
+    while cursor.token_ref_at(opening)?.tag() == TokenTag::OPEN_PARENTHESIS {
+        groups += 1;
+        opening += 1;
+        while cursor.token_ref_at(opening)?.tag() == TokenTag::NEWLINE {
+            opening += 1;
+        }
+    }
+    if cursor.token_ref_at(opening)?.tag() != TokenTag::TEMPLATE_HEAD {
+        return None;
+    }
+    let mut next = cursor.bracket_closer_position(opening)? + 1;
+    loop {
+        match cursor.token_ref_at(next)?.tag() {
+            TokenTag::NEWLINE => {}
+            TokenTag::CLOSE_PARENTHESIS if groups > 0 => groups -= 1,
+            TokenTag::COMMA | TokenTag::TEMPLATE_CLOSE if groups == 0 => {
+                return Some((opening, next));
+            }
+            _ => return None,
+        }
         next += 1;
     }
-    token_stream
-        .token_ref_at(next)
-        .is_some_and(|token| matches!(token.tag(), TokenTag::COMMA | TokenTag::TEMPLATE_CLOSE))
 }
 
 fn receiving_literal_type(environment: &TypeEnvironment, type_id: TypeId) -> TypeId {
@@ -957,6 +1032,20 @@ fn join_side_shape(
     Ok(())
 }
 
+fn nested_incomplete_map_key(entries: &IncompleteBracketEntries) -> Option<KnownShapeId> {
+    match entries {
+        IncompleteBracketEntries::Map { key_shape, .. } => Some(*key_shape),
+        IncompleteBracketEntries::Collection(elements) => {
+            elements.iter().find_map(|element| match element {
+                DeferredLiteralValue::Incomplete(inner) => {
+                    nested_incomplete_map_key(&inner.entries)
+                }
+                _ => None,
+            })
+        }
+    }
+}
+
 fn join_incomplete_map_key(
     context: &ScopeContext,
     type_interner: &AstTypeInterner<'_>,
@@ -968,14 +1057,14 @@ fn join_incomplete_map_key(
     loop {
         match state.shape(incoming) {
             KnownShape::Optional { inner } => incoming = inner,
+            KnownShape::Collection { element, .. } => incoming = element,
             KnownShape::Map { key, .. } => {
                 union_shape_classes(&mut state, environment, partial_key, key);
                 return;
             }
             KnownShape::Concrete { type_id, span } => {
-                if let Some(map) =
-                    environment.map_shape(receiving_literal_type(environment, type_id))
-                {
+                let received = receiving_literal_type(environment, type_id);
+                if let Some(map) = environment.map_shape(received) {
                     register_shape_witness(
                         &mut state,
                         environment,
@@ -983,8 +1072,18 @@ fn join_incomplete_map_key(
                         map.key_type,
                         span,
                     );
+                    return;
                 }
-                return;
+                let Some(collection) = environment.collection_shape(received) else {
+                    return;
+                };
+                let element_type = collection.element_type;
+                drop(state);
+                let Ok(shape) = intern_concrete_shape(context, element_type, span) else {
+                    return;
+                };
+                incoming = shape;
+                state = context.numeric_state_mut();
             }
             _ => return,
         }
@@ -1029,6 +1128,7 @@ fn join_fragment_shape(
 fn settle_side_value(
     side: &mut LiteralSide,
     value: DeferredLiteralValue,
+    candidates: Option<[ExpectedCollectionContext; 2]>,
     resources: &mut ExpressionParseResources<'_, '_, '_>,
 ) -> CollectionParseResult<DeferredLiteralValue> {
     let context = resources.scope_context;
@@ -1036,19 +1136,19 @@ fn settle_side_value(
     let expression_builder = &mut *resources.expression_builder;
     match value {
         DeferredLiteralValue::Incomplete(literal) => {
-            if let IncompleteBracketEntries::Map { key_shape, .. } = &literal.entries {
+            if let Some(key_shape) = nested_incomplete_map_key(&literal.entries) {
                 if let Some(previous_key) = side.incomplete_map_key {
                     union_shape_classes(
                         &mut context.numeric_state_mut(),
                         type_interner.environment(),
                         previous_key,
-                        *key_shape,
+                        key_shape,
                     );
                 } else {
-                    side.incomplete_map_key = Some(*key_shape);
+                    side.incomplete_map_key = Some(key_shape);
                 }
                 if let Some(sibling) = side.shape {
-                    join_incomplete_map_key(context, type_interner, *key_shape, sibling);
+                    join_incomplete_map_key(context, type_interner, key_shape, sibling);
                 }
             }
             if literal.needs_numeric_completion {
@@ -1086,19 +1186,40 @@ fn settle_side_value(
                 )?
                 .id(),
                 None => {
-                    side.known_type = Some(view_type);
+                    let element = candidates
+                        .and_then(|candidates| {
+                            select_collection_candidate(
+                                candidates,
+                                view_type,
+                                type_interner.environment(),
+                            )
+                        })
+                        .map_or(view_type, |candidate| candidate.element_type_id);
+                    let expression = if element == view_type {
+                        expression
+                    } else {
+                        coerce_expression_to_explicit_type_boundary(
+                            expression_builder.own(expression),
+                            element,
+                            type_interner.environment(),
+                            side.mismatch_context,
+                            expression_builder,
+                        )?
+                        .id()
+                    };
+                    side.known_type = Some(element);
                     if let Some(previous_shape) = side.shape {
                         // A ready peer types raw origins but never retypes a pinned whole leaf.
                         register_shape_witness(
                             &mut context.numeric_state_mut(),
                             type_interner.environment(),
                             previous_shape,
-                            view_type,
+                            element,
                             view_span,
                         );
                     }
                     if side.shape.is_some() || side.has_incomplete_numeric_entry {
-                        side.shape = Some(intern_concrete_shape(context, view_type, view_span)?);
+                        side.shape = Some(intern_concrete_shape(context, element, view_span)?);
                     }
                     return Ok(DeferredLiteralValue::Ready(expression));
                 }
@@ -1287,6 +1408,7 @@ fn complete_incomplete_numeric_entry<'env>(
                         element_type_id: shape.element_type,
                         fixed_capacity: shape.fixed_capacity,
                     }),
+                    collection_candidates: None,
                     mismatch_context,
                     span,
                     value_mode: ValueMode::ImmutableOwned,
@@ -1577,9 +1699,25 @@ fn forward_entry_expectation<'env>(
 //  Collection literal parsing
 // ------------------------
 
+fn select_collection_candidate(
+    candidates: [ExpectedCollectionContext; 2],
+    element: TypeId,
+    environment: &TypeEnvironment,
+) -> Option<ExpectedCollectionContext> {
+    candidates
+        .into_iter()
+        .find(|candidate| candidate.element_type_id == element)
+        .or_else(|| {
+            candidates.into_iter().find(|candidate| {
+                environment.option_inner_type(candidate.element_type_id) == Some(element)
+            })
+        })
+}
+
 fn parse_collection_literal(
     resources: &mut ExpressionParseResources<'_, '_, '_>,
     collection_context: Option<ExpectedCollectionContext>,
+    candidates: Option<[ExpectedCollectionContext; 2]>,
     site: LiteralSite,
     retain: bool,
 ) -> CollectionParseResult<BracketLiteral> {
@@ -1600,11 +1738,21 @@ fn parse_collection_literal(
         ),
         entries: CollectionEntries::Ready(Vec::new()),
     };
-    parse_collection_entries(resources, &mut build, retain, site.opening_span)?;
+    parse_collection_entries(resources, &mut build, candidates, retain, site.opening_span)?;
+    // Use the actual entry type to select a capacity and receiver. Before that
+    // point, incomplete children wait in the ordinary sibling inference path.
+    let collection_context = collection_context.or_else(|| {
+        select_collection_candidate(
+            candidates?,
+            build.element.known_type?,
+            resources.type_interner.environment(),
+        )
+    });
 
     finish_collection_literal(
         build,
         collection_context,
+        candidates.filter(|_| collection_context.is_none()),
         resources.scope_context,
         resources.type_interner,
         resources.expression_builder,
@@ -1615,6 +1763,7 @@ fn parse_collection_literal(
 fn finish_collection_literal(
     build: CollectionBuild,
     collection_context: Option<ExpectedCollectionContext>,
+    collection_candidates: Option<[ExpectedCollectionContext; 2]>,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
@@ -1636,6 +1785,7 @@ fn finish_collection_literal(
                 element_shape,
                 elements: build.entries.into_deferred(),
                 collection_context,
+                collection_candidates,
                 mismatch_context: site.mismatch_context,
                 span: Some(site.opening_span),
                 value_mode: site.value_mode,
@@ -1685,6 +1835,7 @@ fn finish_collection_literal(
 fn parse_collection_entries(
     resources: &mut ExpressionParseResources<'_, '_, '_>,
     build: &mut CollectionBuild,
+    candidates: Option<[ExpectedCollectionContext; 2]>,
     retain: bool,
     opening_span: SourceSpan,
 ) -> CollectionParseResult<()> {
@@ -1720,6 +1871,25 @@ fn parse_collection_entries(
                     .into());
                 }
                 let mut expectation = side_expectation(&build.element, resources);
+                if build.element.known_type.is_none()
+                    && let Some([store, splice]) = candidates
+                {
+                    let ordered = OrderedLiteralReceiver {
+                        store: store.element_type_id,
+                        splice: splice.element_type_id,
+                    };
+                    let environment = resources.type_interner.environment();
+                    if let Some(type_id) = ordered.numeric_literal_target(environment) {
+                        expectation.expected_type = ExpectedType::NumericLiteral(type_id);
+                        expectation.cast_target_context = cast_target_context_for_type_id(
+                            type_id,
+                            environment,
+                            resources.string_table,
+                            resources.path_fork,
+                        );
+                    }
+                    expectation.ordered = Some(ordered);
+                }
                 let parsed_item =
                     parse_literal_entry(resources, &mut expectation, EntryEnd::ItemOrKey, retain)?;
 
@@ -1728,7 +1898,8 @@ fn parse_collection_entries(
                     return Err(error.into());
                 }
 
-                let settled = settle_side_value(&mut build.element, parsed_item, resources)?;
+                let settled =
+                    settle_side_value(&mut build.element, parsed_item, candidates, resources)?;
                 build.entries.push(settled);
 
                 awaiting_item = false;
@@ -2136,8 +2307,8 @@ fn finish_map_entry(
     let parsed_value =
         parse_literal_entry(resources, &mut value_expectation, EntryEnd::Value, retain)?;
 
-    let key = settle_side_value(&mut build.key, key, resources)?;
-    let value = settle_side_value(&mut build.value, parsed_value, resources)?;
+    let key = settle_side_value(&mut build.key, key, None, resources)?;
+    let value = settle_side_value(&mut build.value, parsed_value, None, resources)?;
 
     if let (DeferredLiteralValue::Ready(key_expression), Some(key_type_id)) =
         (&key, build.key.known_type)

@@ -15,8 +15,10 @@ use crate::compiler_frontend::ast::const_eval::{
     ConstBudgetCategory, ConstBudgetUnit, ConstantFoldError,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstAttemptCounters, ConstMemoryCharge, ConstStringPiece, ConstValue, ConstValueField,
+    ConstAttemptCounters, ConstMemoryCharge, ConstRowDestination, ConstStringPiece, ConstValue,
+    ConstValueField, ConstValueMetadata, StagedValueBudget,
 };
+use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use rustc_hash::FxHashMap;
@@ -54,6 +56,116 @@ pub(super) struct ExecutionBudget {
     /// the budget rather than with control-flow state. A frame keeps only compact body paths;
     /// owned donor handles are resolved when a diagnostic escapes.
     pub(super) call_stack: Vec<ConstCallFrame>,
+}
+
+/// Charges eager ordered publication using the enclosing fold's counters.
+/// Temporary accounting is refunded unless its completed payload is published.
+pub(crate) struct EagerOrderedPublication {
+    execution: ExecutionBudget,
+    scratch: usize,
+}
+
+impl EagerOrderedPublication {
+    pub(crate) fn new(work: &TemplateWorkBudget, span: Option<SourceSpan>) -> Self {
+        let execution = ExecutionBudget {
+            meter: Rc::clone(&work.meter),
+            attempt: Rc::clone(&work.attempt),
+            span: span.or(work.span),
+            retained_values: 0,
+            charged_values: None,
+            arena_bytes: 0,
+            arena_values: 0,
+            call_stack: Vec::new(),
+        };
+        Self {
+            execution,
+            scratch: 0,
+        }
+    }
+
+    pub(crate) fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), TemplateError> {
+        if values.len() == values.capacity() {
+            let old = values.capacity();
+            let new = (old * 2).max(4);
+            let size = std::mem::size_of::<T>();
+            self.charge_scratch(new * size)?;
+            values.reserve_exact(new - old);
+            self.release_scratch(old * size);
+        }
+        values.push(value);
+        Ok(())
+    }
+
+    pub(crate) fn retain_text_value(
+        &mut self,
+        value: &ConstStringValue,
+        strings: &StringTable,
+        provenance: &SyntheticInterfaceProvenance,
+    ) -> Result<(), TemplateError> {
+        let backing = match value {
+            ConstStringValue::Text(_) => 0,
+            ConstStringValue::Pieces(pieces) => {
+                pieces.capacity() * std::mem::size_of::<ConstStringPiece>()
+            }
+        };
+        self.charge_scratch(
+            backing
+                .saturating_add(string_bytes(value, strings))
+                .saturating_add(provenance.owned_allocation_bytes()),
+        )
+    }
+
+    pub(super) fn publish(
+        mut self,
+        constants: &mut ConstValueStore,
+        metadata: ConstValueMetadata,
+        payload: ConstValuePayload,
+    ) -> Result<ConstValueId, TemplateError> {
+        let value = constants.insert_budgeted_value(metadata, payload, &mut self)?;
+        self.commit();
+        Ok(value)
+    }
+
+    pub(crate) fn commit(mut self) {
+        // The staging walk has released its row backing and traversal scratch.
+        // The remaining charge belongs to the promoted payloads.
+        self.scratch = 0;
+    }
+}
+
+impl Drop for EagerOrderedPublication {
+    fn drop(&mut self) {
+        self.execution.release_memory_bytes(self.scratch);
+    }
+}
+
+impl StagedValueBudget<TemplateError> for EagerOrderedPublication {
+    fn step(&mut self) -> Result<(), TemplateError> {
+        Ok(self.execution.step()?)
+    }
+
+    fn charge_scratch(&mut self, bytes: usize) -> Result<(), TemplateError> {
+        Ok(self.execution.charge_scratch(&mut self.scratch, bytes)?)
+    }
+
+    fn release_scratch(&mut self, bytes: usize) {
+        self.scratch -= bytes;
+        self.execution.release_memory_bytes(bytes);
+    }
+
+    fn prepare_destination(
+        &mut self,
+        previous_spare: &mut Option<ConstMemoryCharge>,
+        live_bytes: usize,
+        destination: ConstRowDestination,
+    ) -> Result<(), TemplateError> {
+        Ok(self.execution.prepare_destination(
+            previous_spare,
+            live_bytes,
+            destination,
+            &mut self.scratch,
+        )?)
+    }
 }
 
 /// One active interpreted call: where it is written and which body contains that site.
@@ -197,11 +309,20 @@ impl ExecutionBudget {
         bytes: usize,
         span: Option<SourceSpan>,
     ) -> Result<(), ConstantFoldError> {
-        let mut meter = self.meter.borrow_mut();
-        let attempt = self.retained_memory_bytes().saturating_add(bytes);
+        Self::retain_attempt_memory(&self.meter, &self.attempt, bytes, span)
+    }
+
+    pub(super) fn retain_attempt_memory(
+        meter: &Rc<RefCell<ConstExecutionMeter>>,
+        counters: &ConstAttemptCounters,
+        bytes: usize,
+        span: Option<SourceSpan>,
+    ) -> Result<(), ConstantFoldError> {
+        let mut meter = meter.borrow_mut();
+        let attempt = counters.memory_bytes.get().saturating_add(bytes);
         let total = meter.retained_memory_bytes.saturating_add(bytes);
         Self::check_memory_bytes(&meter, attempt, total, span)?;
-        self.attempt.memory_bytes.set(attempt);
+        counters.memory_bytes.set(attempt);
         meter.retained_memory_bytes = total;
         Ok(())
     }
@@ -299,18 +420,29 @@ impl ExecutionBudget {
         &mut self,
         previous_spare: &mut Option<ConstMemoryCharge>,
         live_bytes: usize,
-        spare_bytes: usize,
-        overlap_bytes: usize,
+        destination: ConstRowDestination,
         scratch: &mut usize,
     ) -> Result<(), ConstantFoldError> {
-        // Credit the already charged part of the old allocation. Without growth the
-        // new rows fill spare slots; with growth the old backing overlaps in full.
-        let (attempt_credit, total_credit) = previous_spare.as_ref().map_or((0, 0), |spare| {
-            (spare.attempt_bytes(&self.attempt), spare.bytes())
+        // Preserve the original owner of unused spare and never charge existing
+        // unmetered backing unless a new allocation actually replaces it.
+        let preserved = previous_spare.as_ref().map_or(0, |spare| {
+            if destination.grows {
+                0
+            } else {
+                spare.bytes().min(destination.spare_bytes)
+            }
         });
-        let peak = live_bytes
-            .saturating_add(spare_bytes)
-            .saturating_add(overlap_bytes);
+        let (attempt_credit, total_credit) = previous_spare.as_ref().map_or((0, 0), |spare| {
+            let reused = spare.bytes() - preserved;
+            (reused.min(spare.attempt_bytes(&self.attempt)), reused)
+        });
+        let peak = if destination.grows {
+            live_bytes
+                .saturating_add(destination.spare_bytes)
+                .saturating_add(destination.overlap_bytes)
+        } else {
+            live_bytes
+        };
         {
             let meter = self.meter.borrow();
             Self::check_memory_bytes(
@@ -320,11 +452,14 @@ impl ExecutionBudget {
                 self.span,
             )?;
         }
-        drop(previous_spare.take());
+        if let Some(spare) = previous_spare {
+            spare.release_to(preserved);
+        }
         self.add_memory_bytes(&mut self.meter.borrow_mut(), peak);
-        *scratch += overlap_bytes;
-        if spare_bytes != 0 {
-            *previous_spare = Some(self.memory_charge(spare_bytes));
+        *scratch += destination.overlap_bytes;
+        if destination.grows {
+            *previous_spare =
+                (destination.spare_bytes != 0).then(|| self.memory_charge(destination.spare_bytes));
         }
         Ok(())
     }
@@ -748,7 +883,7 @@ pub(super) fn value_own_allocation(
 }
 
 /// Account for new work: text and inline child links count even though they are not heap backing.
-fn value_payload_allocation(
+pub(super) fn value_payload_allocation(
     payload: &ConstValuePayload,
     string_table: &StringTable,
 ) -> (usize, usize) {

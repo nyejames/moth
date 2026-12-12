@@ -72,6 +72,7 @@ fn template_option_capture_binding_is_scoped_to_selected_body() {
         &mut const_values,
         vec![],
         TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
         &mut path_fork,
     )

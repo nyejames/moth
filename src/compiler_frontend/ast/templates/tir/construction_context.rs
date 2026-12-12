@@ -10,17 +10,19 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
-use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
 use crate::compiler_frontend::ast::numeric_construction::{
-    DeferredArmPattern, DeferredExpressionSuffix, DeferredNumericExpression, DeferredRangeHeader,
-    NumericBindingId, NumericConstructionDomainId, StatementExpression,
+    DeferredArmPattern, DeferredNumericExpression, DeferredRangeHeader, NumericBindingId,
+    NumericConstructionDomainId, StatementExpression,
 };
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, SlotPlaceholder, Style, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
+};
+use crate::compiler_frontend::ast::templates::tir::construction_output::{
+    ConstructionOutput, OrderedContributionRole,
 };
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrId, TemplateIrNodeId};
 use crate::compiler_frontend::ast::templates::tir::node::{
@@ -41,8 +43,6 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::SourceConstraintSet;
 use crate::compiler_frontend::symbols::string_interning::StringId;
-use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
-use crate::compiler_frontend::value_mode::ValueMode;
 
 /// Parser-local owner for in-progress TIR emission.
 pub(crate) struct TemplateConstructionContext {
@@ -57,6 +57,10 @@ pub(crate) struct TemplateConstructionContext {
     /// WHY: retained template intakes complete at the body root, after the statement parser
     ///      restored the enclosing set, so each intake must capture the mode it was authored under.
     source_constraints: SourceConstraintSet,
+    /// The parser can use the Text default without establishing a Text receiver
+    /// for nested children. Only the resolved output is kept in the finished TIR.
+    output: Option<ConstructionOutput>,
+    pub(in crate::compiler_frontend::ast::templates) receiverless_interpolation: bool,
 }
 
 /// True when this node is (or will complete into) a control-flow owner root.
@@ -82,6 +86,8 @@ impl TemplateConstructionContext {
             control_flow_node_id: None,
             span,
             source_constraints: SourceConstraintSet::default(),
+            output: None,
+            receiverless_interpolation: false,
         }
     }
 
@@ -89,6 +95,18 @@ impl TemplateConstructionContext {
     pub(crate) fn with_source_constraints(mut self, constraints: SourceConstraintSet) -> Self {
         self.source_constraints = constraints;
         self
+    }
+
+    pub(crate) fn set_output(&mut self, output: ConstructionOutput) {
+        self.output = Some(output);
+    }
+
+    pub(crate) fn output(&self) -> ConstructionOutput {
+        self.output.unwrap_or_default()
+    }
+
+    pub(crate) fn output_is_committed(&self) -> bool {
+        self.output.is_some()
     }
     pub(crate) fn span(&self) -> Option<SourceSpan> {
         self.span
@@ -165,54 +183,79 @@ impl TemplateConstructionContext {
         expression: ExprId,
         span: Option<SourceSpan>,
     ) -> TemplateIrNodeId {
+        self.record_dynamic_expression(
+            expression,
+            TemplateSegmentOrigin::Head,
+            self.output()
+                .is_ordered()
+                .then_some(OrderedContributionRole::StoreOne),
+            span,
+        )
+    }
+
+    pub(crate) fn record_dynamic_expression(
+        &mut self,
+        expression: ExprId,
+        origin: TemplateSegmentOrigin,
+        ordered_role: Option<OrderedContributionRole>,
+        span: Option<SourceSpan>,
+    ) -> TemplateIrNodeId {
         let node_id = {
             let mut store = self.store.borrow_mut();
             let site_id = store.next_expression_site_id();
-            store.push_node(TemplateIrNode::new(
+            let mut node = TemplateIrNode::new(
                 TemplateIrNodeKind::DynamicExpression {
                     expression,
-                    origin: TemplateSegmentOrigin::Head,
+                    origin,
                     site_id,
                 },
                 span,
-            ))
+            );
+            node.ordered_role = ordered_role;
+            store.push_node(node)
         };
 
         self.children.push(node_id);
-        self.note_head_origin(TemplateSegmentOrigin::Head);
+        self.note_head_origin(origin);
 
         node_id
     }
 
-    /// Records one retained head numeric intake as a payload-free TIR position.
+    /// Records one retained expression intake as a payload-free TIR position.
     ///
-    /// WHAT: appends a `RetainedNumericIntake` node at the head's document position, allocates the
+    /// WHAT: appends a `RetainedNumericIntake` node at the authored position, allocates the
     ///       expression site reserved for the completed value, and registers the retained fragment
     ///       with the store under the owning numeric body domain.
     /// WHY: plan N23 forbids selecting a pending value's type from a non-constraining formatting
     ///      consumer, so the position must not hold a typed payload; body-root completion resumes
     ///      the ordinary typed expression intake and installs the completed value here.
-    pub(crate) fn record_head_numeric_intake(
+    pub(crate) fn record_numeric_expression_intake(
         &mut self,
         domain: NumericConstructionDomainId,
-        items: Vec<ExpressionRpnItem>,
-        expected: ExpectedType,
-        value_mode: ValueMode,
-        suffix: DeferredExpressionSuffix,
-        span: Option<SourceSpan>,
+        deferred: DeferredNumericExpression,
+        origin: TemplateSegmentOrigin,
     ) -> Result<(), InfrastructureFailure> {
+        let DeferredNumericExpression {
+            items,
+            expected,
+            value_mode,
+            suffix,
+            span,
+        } = deferred;
         let node_id = {
             let mut store = self.store.borrow_mut();
             let expression_site = store.next_expression_site_id();
             let node_id = store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::RetainedNumericIntake(
-                    RetainedNumericIntakeRole::HeadExpression { expression_site },
-                ),
+                TemplateIrNodeKind::RetainedNumericIntake(RetainedNumericIntakeRole::Expression {
+                    expression_site,
+                    origin,
+                    output: self.output(),
+                }),
                 span,
             ));
             store.register_pending_numeric_template_intake(
                 domain,
-                NumericTemplateIntakePosition::HeadExpression(node_id),
+                NumericTemplateIntakePosition::Expression(node_id),
                 NumericIntakeRegistration {
                     items,
                     expected,
@@ -225,7 +268,7 @@ impl TemplateConstructionContext {
         };
 
         self.children.push(node_id);
-        self.note_head_origin(TemplateSegmentOrigin::Head);
+        self.note_head_origin(origin);
         Ok(())
     }
 
@@ -238,7 +281,7 @@ impl TemplateConstructionContext {
         child_reference: &TemplateTirReference,
         origin: TemplateSegmentOrigin,
         span: Option<SourceSpan>,
-    ) {
+    ) -> TemplateIrNodeId {
         let node_id = {
             let mut store = self.store.borrow_mut();
             let occurrence_id = store.next_child_template_occurrence_id();
@@ -258,6 +301,15 @@ impl TemplateConstructionContext {
 
         self.children.push(node_id);
         self.note_head_origin(origin);
+        node_id
+    }
+
+    pub(crate) fn set_ordered_role(
+        &mut self,
+        node: TemplateIrNodeId,
+        role: OrderedContributionRole,
+    ) -> Result<(), InfrastructureFailure> {
+        self.store.borrow_mut().set_ordered_role(node, role)
     }
 
     pub(crate) fn record_slot(&mut self, slot: SlotPlaceholder, span: Option<SourceSpan>) {
@@ -782,8 +834,10 @@ impl TemplateConstructionContext {
             mut head_node_count,
             control_flow_node_id,
             span,
+            output,
             ..
         } = self;
+        let output = output.unwrap_or_default();
 
         let mut store = store.borrow_mut();
 
@@ -792,26 +846,27 @@ impl TemplateConstructionContext {
         // owner root must not retain those prefix nodes as ordinary siblings, or
         // unselected conditionals and zero-iteration loops still render the wrapper
         // shell.
-        let root_children: Vec<TemplateIrNodeId> =
-            if let Some(control_flow_node_id) = control_flow_node_id {
-                // The recorded control-flow child is the first control-flow node this context
-                // recorded. Matching it by identity also finds a retained control-flow position,
-                // whose node kind is still the payload-free placeholder instead of a `Loop`.
-                let first_control_flow_index = children
-                    .iter()
-                    .position(|&child_id| child_id == control_flow_node_id);
+        let root_children: Vec<TemplateIrNodeId> = if let Some(control_flow_node_id) =
+            control_flow_node_id.filter(|_| !output.is_ordered())
+        {
+            // The recorded control-flow child is the first control-flow node this context
+            // recorded. Matching it by identity also finds a retained control-flow position,
+            // whose node kind is still the payload-free placeholder instead of a `Loop`.
+            let first_control_flow_index = children
+                .iter()
+                .position(|&child_id| child_id == control_flow_node_id);
 
-                match first_control_flow_index {
-                    Some(index) if index > 0 => {
-                        head_node_count = 0;
-                        drop(children.drain(..index));
-                        children
-                    }
-                    _ => children,
+            match first_control_flow_index {
+                Some(index) if index > 0 => {
+                    head_node_count = 0;
+                    drop(children.drain(..index));
+                    children
                 }
-            } else {
-                children
-            };
+                _ => children,
+            }
+        } else {
+            children
+        };
 
         // Use a single control-flow child directly as the root. Linear
         // templates and multi-child owner roots stay Sequence-shaped.
@@ -834,7 +889,9 @@ impl TemplateConstructionContext {
         let mut summary = summarize_existing_root(&store, root)?;
         summary.set_head_node_count(head_node_count);
 
-        let template_id = store.push_template(TemplateIr::new(root, style, kind, summary, span));
+        let mut template = TemplateIr::new(root, style, kind, summary, span);
+        template.output = output;
+        let template_id = store.push_template(template);
 
         Ok(TemplateTirReference {
             root: template_id,

@@ -157,6 +157,13 @@ pub(crate) fn effective_loop_header_for_view(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConstExpressionLane {
+    Text,
+    EagerOrdered,
+    LiveOrdered,
+}
+
 /// Classifies operation views without reconstructing an expression tree. All
 /// children are checked even when an earlier child is runtime-dependent.
 /// A source const call may take a named const record that the call evaluator
@@ -167,11 +174,20 @@ pub(crate) fn classify_expression_const_evaluable_with_nested_template(
     external_package_registry: Option<&ExternalPackageRegistry>,
     source_call_evaluable: &impl Fn(PathId) -> bool,
     source_constant_operand: &impl Fn(PathId) -> bool,
-    inside_source_call: bool,
+    (inside_source_call, lane): (bool, ConstExpressionLane),
     nested_template: &mut impl FnMut(TemplateTirReference, &[PathId]) -> Result<bool, TemplateError>,
 ) -> Result<bool, TemplateError> {
+    use crate::compiler_frontend::ast::const_values::const_execution::{
+        ConstExpressionSafety, classify_const_expression,
+    };
     use ExpressionOperationView as V;
     let operation = expression.operation();
+    let live_ordered = lane == ConstExpressionLane::LiveOrdered;
+    if live_ordered
+        && classify_const_expression(expression.operation()) != ConstExpressionSafety::Supported
+    {
+        return Ok(false);
+    }
     let source_call = operation
         .source_const_call()
         .is_some_and(|call| source_call_evaluable(call.path));
@@ -179,11 +195,17 @@ pub(crate) fn classify_expression_const_evaluable_with_nested_template(
         V::Constant(_) => return Ok(true),
         V::Reference(path) => {
             return Ok(loop_binding_paths.contains(&path)
-                || (inside_source_call && source_constant_operand(path)));
+                || ((inside_source_call || lane != ConstExpressionLane::Text)
+                    && source_constant_operand(path)));
         }
         V::Template(template) => {
             return nested_template(template.tir_reference, loop_binding_paths);
         }
+        V::Copy(place) if live_ordered => {
+            let root = place.metadata().root;
+            return Ok(loop_binding_paths.contains(&root) || source_constant_operand(root));
+        }
+        V::CollectionBuiltin { .. } | V::Cast { .. } if live_ordered => {}
         V::FieldAccess { .. }
         | V::Coerce { .. }
         | V::NumericUnary { .. }
@@ -212,7 +234,7 @@ pub(crate) fn classify_expression_const_evaluable_with_nested_template(
                 external_package_registry,
                 source_call_evaluable,
                 source_constant_operand,
-                inside_source_call || source_call,
+                (inside_source_call || source_call, lane),
                 nested_template,
             ) {
                 Ok(value) => evaluable &= value,
@@ -375,7 +397,7 @@ impl StructuralConstness<'_> {
             self.external_package_registry,
             &|_| false,
             &|_| false,
-            false,
+            (false, ConstExpressionLane::Text),
             &mut |reference: TemplateTirReference, nested_bindings: &[PathId]| {
                 if reference.context != TemplateViewContext::default() {
                     return Ok(false);

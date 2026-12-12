@@ -25,8 +25,9 @@ use crate::compiler_frontend::compiler_messages::render::{
 use crate::compiler_frontend::compiler_messages::{
     CssTemplateWarning, DiagnosticSeverity, HtmlTemplateWarning, InvalidExportRouteReason,
     InvalidTemplateDirectiveReason, InvalidTemplateSlotReason, InvalidTemplateStructureReason,
-    MalformedTemplateReason, RedundantTemplateBodyRepair, StoredTemplateHeadConflict,
-    TemplateHeadConflictOwner, TemplateHeadConflictReason, TemplateHeadItemKind,
+    MalformedTemplateReason, OrderedConstructionRestriction, RedundantTemplateBodyRepair,
+    StoredTemplateHeadConflict, TemplateHeadConflictOwner, TemplateHeadConflictReason,
+    TemplateHeadItemKind,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -474,6 +475,7 @@ unit_code! {
         RedundantEmptyBody = 42,
         BodyChildMustBeExpression = 43,
         BodyChildMapMustBeOutsideText = 45,
+        OrderedConstruction = 46,
     }
 }
 
@@ -626,6 +628,8 @@ impl InvalidTemplateStructureCode {
                     RedundantTemplateBodyRepair::ComposeText => 1,
                     RedundantTemplateBodyRepair::SupplyContent => 2,
                     RedundantTemplateBodyRepair::EntryTextBody => 3,
+                    RedundantTemplateBodyRepair::PreserveCollection => 4,
+                    RedundantTemplateBodyRepair::RemoveCollectionColon => 5,
                 };
                 (Self::RedundantEmptyBody, None, Some(repair))
             }
@@ -638,6 +642,11 @@ impl InvalidTemplateStructureCode {
             InvalidTemplateStructureReason::OrdinaryEntryFragment => {
                 (Self::OrdinaryEntryFragment, None, None)
             }
+            InvalidTemplateStructureReason::OrderedConstruction { restriction } => (
+                Self::OrderedConstruction,
+                None,
+                Some(ordered_construction_restriction_code(restriction)),
+            ),
         }
     }
 
@@ -755,6 +764,8 @@ impl InvalidTemplateStructureCode {
                     1 => RedundantTemplateBodyRepair::ComposeText,
                     2 => RedundantTemplateBodyRepair::SupplyContent,
                     3 => RedundantTemplateBodyRepair::EntryTextBody,
+                    4 => RedundantTemplateBodyRepair::PreserveCollection,
+                    5 => RedundantTemplateBodyRepair::RemoveCollectionColon,
                     _ => return None,
                 },
             },
@@ -765,9 +776,54 @@ impl InvalidTemplateStructureCode {
                 InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText
             }
             Self::OrdinaryEntryFragment => InvalidTemplateStructureReason::OrdinaryEntryFragment,
+            Self::OrderedConstruction => InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: ordered_construction_restriction_from_code(limit?)?,
+            },
         })
     }
 }
+
+fn ordered_construction_restriction_code(restriction: OrderedConstructionRestriction) -> usize {
+    match restriction {
+        OrderedConstructionRestriction::Slot => 0,
+        OrderedConstructionRestriction::Insert => 1,
+        OrderedConstructionRestriction::Supplied => 2,
+        OrderedConstructionRestriction::Before => 3,
+        OrderedConstructionRestriction::After => 4,
+        OrderedConstructionRestriction::Fresh => 5,
+        OrderedConstructionRestriction::Formatter => 6,
+        OrderedConstructionRestriction::Wrapper => 7,
+        OrderedConstructionRestriction::RawText => 8,
+        OrderedConstructionRestriction::FixedDestination => 9,
+        OrderedConstructionRestriction::RawFormatter => 10,
+        OrderedConstructionRestriction::ConflictingEvidence => 12,
+        OrderedConstructionRestriction::EmptyBody => 13,
+        OrderedConstructionRestriction::EmptyScalarChild => 14,
+    }
+}
+
+fn ordered_construction_restriction_from_code(
+    code: usize,
+) -> Option<OrderedConstructionRestriction> {
+    Some(match code {
+        0 => OrderedConstructionRestriction::Slot,
+        1 => OrderedConstructionRestriction::Insert,
+        2 => OrderedConstructionRestriction::Supplied,
+        3 => OrderedConstructionRestriction::Before,
+        4 => OrderedConstructionRestriction::After,
+        5 => OrderedConstructionRestriction::Fresh,
+        6 => OrderedConstructionRestriction::Formatter,
+        7 => OrderedConstructionRestriction::Wrapper,
+        8 => OrderedConstructionRestriction::RawText,
+        9 => OrderedConstructionRestriction::FixedDestination,
+        10 => OrderedConstructionRestriction::RawFormatter,
+        12 => OrderedConstructionRestriction::ConflictingEvidence,
+        13 => OrderedConstructionRestriction::EmptyBody,
+        14 => OrderedConstructionRestriction::EmptyScalarChild,
+        _ => return None,
+    })
+}
+
 diagnostic_family! {
     MALFORMED_CSS_TEMPLATE {
         internal: 1004,

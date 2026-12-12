@@ -106,6 +106,15 @@ pub(super) fn finalize_template_value(
     let folded = match result.emission {
         TemplateEmission::NoOutput => ConstStringValue::Text(fold_context.string_table.intern("")),
         TemplateEmission::Output(output) => output,
+        TemplateEmission::Collection { .. } => {
+            return Err(
+                crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                    crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                    "ordered collection fold cannot finalize as rendered template text",
+                )
+                .into(),
+            );
+        }
     };
     increment_ast_counter(AstCounter::TemplatesFoldedDuringFinalization);
     increment_ast_counter(AstCounter::TirFinalizationFoldSuccesses);

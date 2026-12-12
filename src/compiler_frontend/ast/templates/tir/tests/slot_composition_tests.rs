@@ -3843,6 +3843,7 @@ fn test_fold_context<'a>(
         prepared_wrapper_slot_routing: FxHashMap::default(),
         bindings: vec![],
         required_call_rewriter: None,
+        eager_ordered_types: None,
     }
 }
 

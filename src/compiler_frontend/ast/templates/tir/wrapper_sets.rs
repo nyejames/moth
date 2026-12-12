@@ -512,6 +512,7 @@ fn collect_wrapper_contexts(
                 | RetainedNumericIntakeRole::LoopCollection {
                     body, render_unit, ..
                 } => match render_unit {
+                    Some(RetainedControlFlowRenderUnit::Ordered) => (body, None),
                     Some(RetainedControlFlowRenderUnit::Loop { aggregate_wrapper }) => {
                         (body, Some(aggregate_wrapper))
                     }
@@ -535,7 +536,10 @@ fn collect_wrapper_contexts(
                 RetainedNumericIntakeRole::ConditionalSelector {
                     body, render_unit, ..
                 } => match render_unit {
-                    Some(RetainedControlFlowRenderUnit::Conditional) => (body, None),
+                    Some(
+                        RetainedControlFlowRenderUnit::Ordered
+                        | RetainedControlFlowRenderUnit::Conditional,
+                    ) => (body, None),
                     Some(RetainedControlFlowRenderUnit::Loop { .. }) => {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::AstConstruction,
@@ -553,7 +557,7 @@ fn collect_wrapper_contexts(
                         ));
                     }
                 },
-                RetainedNumericIntakeRole::HeadExpression { .. } => {
+                RetainedNumericIntakeRole::Expression { .. } => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
                         format!(

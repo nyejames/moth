@@ -18,7 +18,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     loop_body_const_evaluation_bindings,
 };
 use crate::compiler_frontend::ast::templates::tir::expression_constness::{
-    classify_expression_const_evaluable_with_nested_template,
+    ConstExpressionLane, classify_expression_const_evaluable_with_nested_template,
     const_conditional_loop_condition_value, effective_branch_selector_for_view,
     effective_loop_header_for_view,
 };
@@ -728,12 +728,19 @@ impl PreparationWalk<'_> {
                     }
                     let child_template_id = reference.root;
                     let child_view = view.structural_child(*reference)?;
-                    let child_facts = self.walk_template(
+                    let mut child_facts = self.walk_template(
                         child_template_id,
                         &child_view,
                         loop_binding_paths,
                         *role,
                     )?;
+                    if node.ordered_role.is_some()
+                        && !child_facts.has_unfilled_slots
+                        && !child_view.root_template()?.output.is_ordered()
+                    {
+                        child_facts.has_unresolved_slots = false;
+                        child_facts.has_unresolved_named_slots = false;
+                    }
                     facts.merge(child_facts);
                     if view
                         .store()
@@ -998,7 +1005,7 @@ impl PreparationWalk<'_> {
                     );
                     if matches!(self.mode, TemplatePreparationMode::ConstRequired) {
                         let reason = match intake_role {
-                            RetainedNumericIntakeRole::HeadExpression { .. } => {
+                            RetainedNumericIntakeRole::Expression { .. } => {
                                 InvalidTemplateStructureReason::RuntimeValueInConstTemplateHead
                             }
                             RetainedNumericIntakeRole::ConditionalLoopCondition { .. } => {
@@ -1260,6 +1267,13 @@ impl PreparationWalk<'_> {
         let source_call_evaluable =
             |path| deferred || prepared.is_some_and(|rows| rows.contains_key(&path));
         let source_constant_operand = self.source_constant_operand();
+        let lane = if !view.root_template()?.output.is_ordered() {
+            ConstExpressionLane::Text
+        } else if prepared.is_some() || self.source_scope.is_some_and(ScopeContext::is_const_body) {
+            ConstExpressionLane::LiveOrdered
+        } else {
+            ConstExpressionLane::EagerOrdered
+        };
         let mut nested_facts = PreparationFacts::const_value();
         let mut visit_nested_template =
             |reference: TemplateTirReference, _nested_binding_paths: &[PathId]| {
@@ -1281,7 +1295,7 @@ impl PreparationWalk<'_> {
             external_package_registry,
             &source_call_evaluable,
             &source_constant_operand,
-            false,
+            (false, lane),
             &mut visit_nested_template,
         )?;
         nested_facts.const_evaluable &= expression_const;

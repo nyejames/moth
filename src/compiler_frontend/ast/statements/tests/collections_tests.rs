@@ -395,6 +395,37 @@ fn incomplete_maps_keep_concrete_keys_when_a_numeric_sibling_types_the_value() {
 }
 
 #[test]
+fn nested_incomplete_maps_keep_concrete_keys_across_an_extra_collection_layer() {
+    for (rows, empty_index) in [
+        ("[[[key = []]], [[2 = [7]]]]", 0),
+        ("[[[2 = [7]]], [[key = []]]]", 1),
+    ] {
+        let (ast, _, _) = parse_single_file_ast(&format!("key I64 = 1\nrows = {rows}\n"));
+        let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[1].kind else {
+            panic!("expected rows binding");
+        };
+        let outer = collection_items(&ast, rows.value.initializer().unwrap());
+        let empty_maps = collection_items(&ast, outer[empty_index]);
+        let filled_maps = collection_items(&ast, outer[1 - empty_index]);
+        let empty = map_entries(&ast, empty_maps[0]);
+        let filled = map_entries(&ast, filled_maps[0]);
+        assert_eq!(
+            expression_view(&ast, empty[0].0).success_types(),
+            expression_view(&ast, filled[0].0).success_types(),
+        );
+        assert_eq!(
+            fixed_scalar_constant(&ast, filled[0].0),
+            Some(FixedScalarValue::signed(FixedScalar::I64, 2).expect("literal fits I64"))
+        );
+        assert!(collection_items(&ast, empty[0].1).is_empty());
+        let [item] = collection_items(&ast, filled[0].1)
+            .try_into()
+            .expect("filled row has one item");
+        assert_eq!(fixed_scalar_constant(&ast, item), Some(i32_value(7)));
+    }
+}
+
+#[test]
 fn nested_empty_rows_take_evidence_from_literal_and_typed_siblings() {
     for (source, declaration_index, empty_index) in [
         ("rows = [[[]], [[1]]]\n", 0, 0),

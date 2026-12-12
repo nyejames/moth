@@ -5,10 +5,10 @@
 //! This module also owns the immutable projection and replacement helpers used at AST boundaries.
 
 use super::{
-    ProjectedConstant, ResolvedPlaceProjection,
+    ConstStringValue, ProjectedConstant, ResolvedPlaceProjection,
     budget::{
         ExecutionBudget, MAX_PROJECTION_DEPTH, ScratchVec, charge_new_value_text,
-        occurrence_payload_allocation, register_precharged_value,
+        occurrence_payload_allocation, register_precharged_value, value_payload_allocation,
     },
     state::{ConstInterpreter, FrameBindings},
     storage::{
@@ -22,8 +22,9 @@ use crate::compiler_frontend::ast::const_eval::{
     fold_completed_content, fold_value_with_constants,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstMemoryCharge, ConstValue, ConstValueCandidate, ConstValueField, ConstValueId,
-    ConstValuePayload, ConstValueStore, StagedRoots, StagedValueBudget,
+    ConstMemoryCharge, ConstRowDestination, ConstValue, ConstValueCandidate, ConstValueField,
+    ConstValueId, ConstValueMetadata, ConstValuePayload, ConstValueStore, StagedRoots,
+    StagedValueBudget,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, CoercionOperation, ExprId, ExpressionOperationView, ExpressionRow,
@@ -213,16 +214,10 @@ impl StagedValueBudget<ConstantFoldError> for PublicationBudget<'_> {
         &mut self,
         previous_spare: &mut Option<ConstMemoryCharge>,
         live_bytes: usize,
-        spare_bytes: usize,
-        overlap_bytes: usize,
+        destination: ConstRowDestination,
     ) -> Result<(), ConstantFoldError> {
-        self.execution.prepare_destination(
-            previous_spare,
-            live_bytes,
-            spare_bytes,
-            overlap_bytes,
-            self.scratch,
-        )
+        self.execution
+            .prepare_destination(previous_spare, live_bytes, destination, self.scratch)
     }
 }
 
@@ -993,11 +988,7 @@ impl ConstInterpreter<'_> {
             None
         };
         if let Some((count, slot_bytes)) = constructor_slots {
-            self.budget.retain_values(count.saturating_add(1), span)?;
-            self.budget.retain_memory_bytes(
-                std::mem::size_of::<ConstValue>().saturating_add(count.saturating_mul(slot_bytes)),
-                span,
-            )?;
+            self.precharge_live_constructor(count, slot_bytes, span)?;
         }
         let value_count = self.constants.value_count();
         let result = fold_completed_content(
@@ -1050,6 +1041,48 @@ impl ConstInterpreter<'_> {
         };
         Ok(Some(value))
     }
+
+    pub(super) fn precharge_live_constructor(
+        &mut self,
+        count: usize,
+        slot_bytes: usize,
+        span: Option<SourceSpan>,
+    ) -> Result<(), ConstantFoldError> {
+        self.budget.retain_values(count.saturating_add(1), span)?;
+        self.budget.retain_memory_bytes(
+            std::mem::size_of::<ConstValue>().saturating_add(count.saturating_mul(slot_bytes)),
+            span,
+        )
+    }
+}
+
+/// Seal a selected Text value in the live execution's own charged range.
+pub(super) fn publish_live_ordered_string(
+    constants: &mut ConstValueStore,
+    strings: &StringTable,
+    budget: &mut ExecutionBudget,
+    metadata: ConstValueMetadata,
+    value: ConstStringValue,
+) -> Result<ConstValueId, ConstantFoldError> {
+    let index = constants.value_count();
+    charge_new_value_text(constants, strings, index, budget)?;
+    let payload = ConstValuePayload::String(value);
+    let (bytes, links) = value_payload_allocation(&payload, strings);
+    let slots = links.saturating_add(1);
+    budget.retain_values(slots, metadata.span)?;
+    let result = budget.with_scratch(|execution, scratch| {
+        let mut publication = PublicationBudget { execution, scratch };
+        publication.charge_scratch(bytes)?;
+        let value = constants.insert_budgeted_value(metadata, payload, &mut publication)?;
+        *publication.scratch -= bytes;
+        Ok(value)
+    });
+    if result.is_err() {
+        budget.release_values(slots);
+    }
+    let value = result?;
+    register_precharged_value(constants, strings, index, budget)?;
+    Ok(value)
 }
 
 /// Preflight an occurrence-specific row before the shared store clones its payload.
@@ -1157,6 +1190,7 @@ impl ConstInterpreter<'_> {
 pub(super) fn template_error(error: TemplateError) -> ConstantFoldError {
     match error {
         TemplateError::Diagnostic(diagnostic)
+        | TemplateError::ReceiverlessCollection { diagnostic, .. }
         | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
             ConstantFoldError::Diagnostic(diagnostic)
         }

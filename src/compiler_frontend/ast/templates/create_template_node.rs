@@ -39,10 +39,12 @@ use crate::compiler_frontend::ast::templates::template_render_units::{
     prepare_control_flow_render_units,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    RuntimeTemplateReason, TemplateConstructionContext, TemplatePreparation,
-    TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase, TemplateTirReference,
-    TemplateWrapperReference, TirView, attach_wrapper_context_overlay,
-    compose_tir_head_chain_from_template, prepare_tir_view_with_source_scope,
+    ConstructionOutput, OrderedReceiverRejection, RuntimeTemplateReason,
+    TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore,
+    TemplatePreparation, TemplatePreparationMode, TemplatePreparationOutcome,
+    TemplateReceivingEvidence, TemplateTirPhase, TemplateTirReference, TemplateWrapperReference,
+    TirView, attach_wrapper_context_overlay, compose_tir_head_chain_from_template,
+    prepare_tir_view_with_source_scope, resolve_construction_output,
 };
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -55,7 +57,11 @@ use crate::compiler_frontend::ast::numeric_construction::BodyDraft;
 use crate::compiler_frontend::ast::statements::numeric_body_completion::complete_numeric_body;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::InvalidTemplateSlotReason;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
+use crate::compiler_frontend::compiler_messages::{
+    DeferredFeatureReason, InvalidTemplateSlotReason, InvalidTemplateStructureReason,
+    OrderedConstructionRestriction,
+};
 use crate::compiler_frontend::instrumentation::{
     AstCounter, FrontendCounter, add_ast_counter, increment_frontend_counter,
 };
@@ -135,13 +141,17 @@ struct NestedTemplateConstruction<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TemplatePosition {
     Value,
+    BodyChild {
+        ordered_scalar: bool,
+        receiverless_interpolation: bool,
+    },
     EntryFragment,
     BuilderRoot,
 }
 
 impl TemplatePosition {
     pub(super) fn is_entry(self) -> bool {
-        self != Self::Value
+        matches!(self, Self::EntryFragment | Self::BuilderRoot)
     }
 }
 
@@ -167,6 +177,7 @@ impl Template {
         const_values: &mut ConstValueStore,
         direct_child_wrappers: Vec<TemplateWrapperReference>,
         position: TemplatePosition,
+        receiving: TemplateReceivingEvidence,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
     ) -> TemplateConstructionResult {
@@ -183,6 +194,7 @@ impl Template {
             NestedTemplateParseOptions {
                 default_style,
                 position,
+                receiving,
                 ..NestedTemplateParseOptions::runtime_capable()
             },
             TemplatePathTables {
@@ -212,6 +224,7 @@ impl Template {
         const_values: &mut ConstValueStore,
         direct_child_wrappers: Vec<TemplateWrapperReference>,
         position: TemplatePosition,
+        receiving: TemplateReceivingEvidence,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
     ) -> PreparedTemplateConstructionResult {
@@ -228,6 +241,7 @@ impl Template {
             NestedTemplateParseOptions {
                 default_style,
                 position,
+                receiving,
                 ..NestedTemplateParseOptions::const_required()
             },
             TemplatePathTables {
@@ -265,6 +279,7 @@ impl Template {
             const_values,
             templates_inherited,
             TemplatePosition::Value,
+            TemplateReceivingEvidence::infer(),
             string_table,
             path_fork,
         )
@@ -298,6 +313,7 @@ impl Template {
             const_values,
             templates_inherited,
             TemplatePosition::Value,
+            TemplateReceivingEvidence::infer(),
             string_table,
             path_fork,
         )
@@ -399,7 +415,12 @@ impl Template {
             default_style,
             single_expression_child,
             position,
+            receiving,
         } = parse_options;
+        let receiving = TemplateReceivingEvidence {
+            expected: receiving.expected,
+            text_receiver: receiving.text_receiver || position.is_entry(),
+        };
         // The parser-local build state accumulates head/body metadata while
         // parsing. The durable `Template` is constructed once after
         // authoritative TIR identity exists, not mutated throughout parsing.
@@ -415,6 +436,51 @@ impl Template {
         let mut construction_context =
             TemplateConstructionContext::new(context.template_ir_store.clone(), construction_span)
                 .with_source_constraints(context.source_constraints());
+        construction_context.receiverless_interpolation = matches!(
+            position,
+            TemplatePosition::BodyChild {
+                receiverless_interpolation: true,
+                ..
+            },
+        );
+
+        if entry.is_some() {
+            construction_context.set_output(ConstructionOutput::Text);
+        } else {
+            match resolve_construction_output(
+                receiving,
+                type_interner.environment(),
+                token_stream,
+                string_table,
+                &context.style_directives,
+            ) {
+                Ok(Some(output)) => construction_context.set_output(output),
+                Ok(None) => {}
+                Err(OrderedReceiverRejection::FixedDestination) => {
+                    return Err(templates::invalid_template_structure(
+                        InvalidTemplateStructureReason::OrderedConstruction {
+                            restriction: OrderedConstructionRestriction::FixedDestination,
+                        },
+                        construction_span,
+                    )
+                    .into());
+                }
+                Err(OrderedReceiverRejection::RetainedPayload(error)) => return Err(error.into()),
+            }
+        }
+        if construction_context.output().is_ordered()
+            && ((matches!(
+                control_flow_validation,
+                TemplateControlFlowValidationMode::RuntimeCapable
+            ) && !context.is_const_body())
+                || context.generic_template_validation)
+        {
+            return Err(names_declarations::deferred_feature_reason(
+                DeferredFeatureReason::OrderedConstruction,
+                construction_span,
+            )
+            .into());
+        }
 
         // ---------------------
         //  Parse template head
@@ -484,6 +550,15 @@ impl Template {
             },
         )?;
 
+        if construction_context.output().is_ordered() {
+            reject_ordered_lane_restrictions(
+                &construction_context,
+                &build_state,
+                &direct_child_wrappers,
+                construction_span,
+            )?;
+        }
+
         // Stage 3-5: render-unit shaping.
         //
         // Linear templates always install a TIR-formatted root. Control-flow
@@ -491,6 +566,7 @@ impl Template {
         // can stay lazy.
         let style = build_state.style.to_owned();
         let has_control_flow = construction_context.control_flow_node_id().is_some();
+        let skip_linear_formatting = construction_context.output().is_ordered();
         if has_control_flow {
             prepare_control_flow_render_units(
                 &construction_context,
@@ -523,15 +599,17 @@ impl Template {
             owner_phase,
         )?;
         let style = build_state.style.to_owned();
-        install_formatted_tir_reference_for_linear_template(
-            &mut tir_reference,
-            has_control_flow,
-            &style,
-            context,
-            expression_builder,
-            const_values,
-            string_table,
-        )?;
+        if !skip_linear_formatting {
+            install_formatted_tir_reference_for_linear_template(
+                &mut tir_reference,
+                has_control_flow,
+                &style,
+                context,
+                expression_builder,
+                const_values,
+                string_table,
+            )?;
+        }
 
         {
             // Head-chain composition materializes slot routing as needed, while
@@ -614,6 +692,9 @@ impl Template {
                 )
                 .map_err(TemplateError::from)?;
             }
+        }
+        if skip_linear_formatting && !tir_reference.phase.is_at_least(TemplateTirPhase::Composed) {
+            tir_reference.phase = TemplateTirPhase::Composed;
         }
 
         // A const-required template whose scope is an independent numeric root owns its retained
@@ -811,6 +892,118 @@ fn apply_default_style_if_needed(
     }
 }
 
+fn reject_ordered_lane_restrictions(
+    construction_context: &TemplateConstructionContext,
+    build_state: &TemplateBuildState,
+    direct_child_wrappers: &[TemplateWrapperReference],
+    span: Option<SourceSpan>,
+) -> Result<(), TemplateError> {
+    if build_state.style.formatter.is_some() {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: OrderedConstructionRestriction::Formatter,
+            },
+            span,
+        )
+        .into());
+    }
+    if build_state.child_wrapper_before.is_some() {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: OrderedConstructionRestriction::Before,
+            },
+            span,
+        )
+        .into());
+    }
+    if build_state.child_wrapper_after.is_some() {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: OrderedConstructionRestriction::After,
+            },
+            span,
+        )
+        .into());
+    }
+    if build_state.style.skip_parent_child_wrappers {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: OrderedConstructionRestriction::Fresh,
+            },
+            span,
+        )
+        .into());
+    }
+    if !direct_child_wrappers.is_empty() {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: OrderedConstructionRestriction::Wrapper,
+            },
+            span,
+        )
+        .into());
+    }
+    let store = construction_context.store();
+    for &node_id in construction_context.root_children() {
+        reject_ordered_lane_node(node_id, &store, span)?;
+    }
+    Ok(())
+}
+
+fn reject_ordered_lane_node(
+    node_id: TemplateIrNodeId,
+    store: &TemplateIrStore,
+    span: Option<SourceSpan>,
+) -> Result<(), TemplateError> {
+    let Some(node) = store.get_node(node_id) else {
+        return Ok(());
+    };
+    let restriction = match &node.kind {
+        TemplateIrNodeKind::Slot { .. } | TemplateIrNodeKind::RuntimeSlotSite { .. } => {
+            Some(OrderedConstructionRestriction::Slot)
+        }
+        TemplateIrNodeKind::InsertContribution { .. }
+        | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => {
+            Some(OrderedConstructionRestriction::Insert)
+        }
+        TemplateIrNodeKind::SuppliedGuard { .. } => Some(OrderedConstructionRestriction::Supplied),
+        TemplateIrNodeKind::Sequence { children } => {
+            for &child in children {
+                reject_ordered_lane_node(child, store, span)?;
+            }
+            None
+        }
+        TemplateIrNodeKind::Conditional { body, .. } => {
+            reject_ordered_lane_node(*body, store, span)?;
+            None
+        }
+        TemplateIrNodeKind::Loop {
+            body,
+            aggregate_wrapper,
+            ..
+        } => {
+            reject_ordered_lane_node(*body, store, span)?;
+            if let Some(wrapper) = aggregate_wrapper {
+                reject_ordered_lane_node(*wrapper, store, span)?;
+            }
+            None
+        }
+        _ => None,
+    };
+    if let Some(restriction) = restriction {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction { restriction },
+            node.span.or(span),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "tests/create_template_node/mod.rs"]
 mod create_template_node_tests;
+
+#[cfg(test)]
+#[path = "tests/ordered_construction_tests.rs"]
+mod ordered_construction_tests;

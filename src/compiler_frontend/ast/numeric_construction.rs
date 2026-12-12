@@ -1073,6 +1073,7 @@ pub(crate) struct DeferredCollectionLiteral {
     pub(crate) element_shape: KnownShapeId,
     pub(crate) elements: Vec<DeferredLiteralValue>,
     pub(crate) collection_context: Option<ExpectedCollectionContext>,
+    pub(crate) collection_candidates: Option<[ExpectedCollectionContext; 2]>,
     /// The receiving boundary that owned this literal when it was parsed.
     pub(crate) mismatch_context: TypeMismatchContext,
     pub(crate) span: Option<SourceSpan>,

@@ -683,6 +683,7 @@ pub(crate) struct BracketHead {
     pub(crate) assignment_after_unkeyed: Option<SourceSpan>,
     pub(crate) closing_position: Option<usize>,
     pub(crate) is_empty: bool,
+    pub(crate) has_structural_control: bool,
     structural_item: bool,
 }
 
@@ -760,6 +761,7 @@ fn scan_bracket_head<'a>(
                 });
             }
             if item_start {
+                head.has_structural_control |= matches!(tag, TokenTag::IF | TokenTag::LOOP);
                 ordinary_item = !matches!(
                     tag,
                     TokenTag::STYLE_DIRECTIVE | TokenTag::IF | TokenTag::LOOP

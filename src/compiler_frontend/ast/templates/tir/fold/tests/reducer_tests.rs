@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstAttemptCounters, ConstExecutionMeter,
+    ConstAttemptCounters, ConstExecutionMeter, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
     TemplateOutputMeter, TemplateWorkBudget,
@@ -45,6 +45,7 @@ fn template_iterations_consume_the_shared_work_meter() {
         external_package_registry: None,
         prepared_wrapper_slot_routing: FxHashMap::default(),
         required_call_rewriter: None,
+        eager_ordered_types: None,
     };
     charge_template_iteration(&context).expect("the final step is accepted");
     match charge_template_iteration(&context) {
@@ -295,4 +296,38 @@ fn nested_folds_charge_each_retained_copy_once() {
     grandparent.append_emission_value(&parent_emission, &mut string_table);
     assert_eq!(retained_bytes(&grandparent), 6);
     assert_eq!(grandparent.output_buffer, "abc");
+}
+
+#[test]
+fn splicing_an_existing_collection_charges_element_slots_before_extending() {
+    let mut constants = ConstValueStore::default();
+    let element_type = crate::compiler_frontend::datatypes::ids::builtin_type_ids::fixed_scalar(
+        moth_lexical::numeric::fixed_scalar::FixedScalar::I32,
+    );
+    let mut items = Vec::new();
+    for value in [1, 2, 3] {
+        let scalar = moth_lexical::numeric::fixed_scalar::FixedScalarValue::signed(
+            moth_lexical::numeric::fixed_scalar::FixedScalar::I32,
+            value,
+        )
+        .expect("test literal fits I32");
+        items.push(
+            constants
+                .insert_resolved(element_type, ConstValuePayload::FixedScalar(scalar), None)
+                .expect("const element"),
+        );
+    }
+    let mut state = output_state(32, 2);
+    state.enable_ordered_lane(element_type, element_type, false);
+    assert!(
+        state.append_ordered_items(&items).is_err(),
+        "three spliced elements must exceed a two-piece ceiling"
+    );
+    assert!(
+        state
+            .ordered
+            .as_ref()
+            .is_some_and(|ordered| matches!(&ordered.items, OrderedTemplateItems::Folded(items) if items.values.is_empty())),
+        "a refused splice must not extend the ordered items"
+    );
 }

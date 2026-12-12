@@ -16,8 +16,8 @@ use super::core_directives::{
 };
 use super::handler_directives::apply_handler_style_directive;
 use super::head_expressions::{
-    TemplateHeadExpressionContext, handle_template_value_in_template_head,
-    push_parsed_template_head_expression, push_template_head_path_expression,
+    TemplateHeadExpressionContext, push_parsed_template_head_expression,
+    push_template_head_path_expression, try_handle_template_value_in_template_head,
 };
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue};
@@ -70,13 +70,14 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticToken, InvalidTemplateDirectiveReason, InvalidTemplateStructureReason,
-    RedundantTemplateBodyRepair, TemplateHeadConflict, TemplateHeadConflictOwner,
-    TemplateHeadConflictReason, TemplateHeadItemName,
+    OrderedConstructionRestriction, RedundantTemplateBodyRepair, TemplateHeadConflict,
+    TemplateHeadConflictOwner, TemplateHeadConflictReason, TemplateHeadItemName,
 };
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::{
-    StyleDirectiveKind, StyleDirectiveSpec, TemplateHeadCompatibility, TemplateHeadTag,
+    CoreStyleDirectiveKind, StyleDirectiveKind, StyleDirectiveSpec, TemplateHeadCompatibility,
+    TemplateHeadTag,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -427,8 +428,10 @@ fn validate_empty_template_body(
     construction_context: &TemplateConstructionContext,
     colon: SourceSpan,
     string_table: &mut StringTable,
-    is_entry_fragment: bool,
+    position: TemplatePosition,
 ) -> TemplateHeadResult<()> {
+    let ordered = construction_context.output().is_ordered();
+
     let has_ordinary_head = head_state.seen_tags.intersects(TemplateHeadTag::EXPRESSION);
     if head_state.seen_tags.intersects(
         TemplateHeadTag::IN_DIRECTIVE
@@ -474,7 +477,29 @@ fn validate_empty_template_body(
         }
     }
 
-    let reason = if has_ordinary_head {
+    let reason = if ordered && has_ordinary_head {
+        InvalidTemplateStructureReason::RedundantEmptyBody {
+            repair: if matches!(position, TemplatePosition::BodyChild { .. }) {
+                RedundantTemplateBodyRepair::PreserveCollection
+            } else {
+                RedundantTemplateBodyRepair::RemoveCollectionColon
+            },
+        }
+    } else if ordered {
+        InvalidTemplateStructureReason::OrderedConstruction {
+            restriction: if matches!(
+                position,
+                TemplatePosition::BodyChild {
+                    ordered_scalar: true,
+                    ..
+                }
+            ) {
+                OrderedConstructionRestriction::EmptyScalarChild
+            } else {
+                OrderedConstructionRestriction::EmptyBody
+            },
+        }
+    } else if has_ordinary_head {
         InvalidTemplateStructureReason::RedundantEmptyBody {
             repair: if head_state.seen_tags.intersects(
                 TemplateHeadTag::FORMATTER_DIRECTIVE
@@ -482,7 +507,7 @@ fn validate_empty_template_body(
                     | TemplateHeadTag::AFTER_DIRECTIVE,
             ) {
                 RedundantTemplateBodyRepair::SupplyContent
-            } else if is_entry_fragment {
+            } else if position.is_entry() {
                 RedundantTemplateBodyRepair::EntryTextBody
             } else if head_state.ordinary_items > 1 {
                 RedundantTemplateBodyRepair::ComposeText
@@ -492,7 +517,7 @@ fn validate_empty_template_body(
         }
     } else {
         InvalidTemplateStructureReason::EmptyBody {
-            entry_fragment: is_entry_fragment,
+            entry_fragment: position.is_entry(),
         }
     };
     Err(templates::invalid_template_structure(reason, Some(colon)).into())
@@ -726,7 +751,7 @@ pub fn parse_template_head(
                 construction_context,
                 colon,
                 string_table,
-                position.is_entry(),
+                position,
             )?;
             return Ok(parsed_template_head(
                 TemplateBodyParseMode::Normal,
@@ -910,6 +935,11 @@ pub fn parse_template_head(
                     // template value, so it keeps the ordinary expression path below and
                     // stays pending for body completion.
                     let declaration = reference.ready_declaration()?;
+                    if construction_context.output().is_ordered()
+                        && declaration.type_id != builtin_type_ids::STRING
+                    {
+                        return None;
+                    }
                     let source = match &declaration.value {
                         // Imported constants are declared by their folded ConstValueId and have no
                         // initializer expression. The rebuild decides whether the payload is a template.
@@ -963,14 +993,15 @@ pub fn parse_template_head(
                     None => None,
                 };
 
-                if let Some(inserted_template) = inlined_template {
-                    handle_template_value_in_template_head(
+                if let Some(inserted_template) = inlined_template
+                    && try_handle_template_value_in_template_head(
                         &inserted_template,
                         context,
                         construction_context,
                         Some(name),
                         value_span,
-                    )?;
+                    )?
+                {
                     head_state.has_unproven_receiver |= binding_role_is_unproven;
                     // Match the ordinary expression cursor at the next separator.
                     token_stream.advance();
@@ -1009,6 +1040,9 @@ pub fn parse_template_head(
                         const_values,
                         &value_mode,
                         false,
+                        construction_context
+                            .output()
+                            .interpolation_expected_type(type_interner.environment()),
                         string_table,
                         path_fork,
                     );
@@ -1079,6 +1113,9 @@ pub fn parse_template_head(
                         const_values,
                         &value_mode,
                         false,
+                        construction_context
+                            .output()
+                            .interpolation_expected_type(type_interner.environment()),
                         string_table,
                         path_fork,
                     );
@@ -1139,6 +1176,13 @@ pub fn parse_template_head(
                     item_span,
                 )?;
                 let value_span = Some(item_span);
+                let output = construction_context.output();
+                let environment = type_interner.environment();
+                let expected = if let crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Ordered { element_type, .. } = output {
+                    crate::compiler_frontend::type_coercion::parse_context::parse_expectation_for_type_id(element_type, environment)
+                } else {
+                    ExpectedType::Infer
+                };
                 let expression = parse_head_expression(
                     token_stream,
                     context,
@@ -1147,9 +1191,23 @@ pub fn parse_template_head(
                     const_values,
                     &ValueMode::ImmutableOwned,
                     token == TokenTag::OPEN_PARENTHESIS && !single_expression_child,
+                    expected,
                     string_table,
                     path_fork,
                 );
+                let expression = if output.is_ordered() {
+                    expression.and_then(|expression| {
+                        resolve_eager_ordered_constant_reference(
+                            expression,
+                            context,
+                            expression_builder,
+                            const_values,
+                            path_fork,
+                        )
+                    })
+                } else {
+                    expression
+                };
                 head_state.has_unproven_receiver |= parsed_head_value_may_receive(
                     &expression,
                     expression_builder,
@@ -1236,6 +1294,9 @@ pub fn parse_template_head(
                             const_values,
                             &ValueMode::ImmutableOwned,
                             false,
+                            construction_context
+                                .output()
+                                .interpolation_expected_type(type_interner.environment()),
                             string_table,
                             path_fork,
                         );
@@ -1311,6 +1372,48 @@ pub fn parse_template_head(
                         ),
                     )
                     .into());
+                }
+                if construction_context.output().is_ordered() {
+                    let restriction = match &spec.kind {
+                        StyleDirectiveKind::Core(CoreStyleDirectiveKind::Raw) => {
+                            Some(OrderedConstructionRestriction::RawFormatter)
+                        }
+                        StyleDirectiveKind::Handler(_) => {
+                            Some(OrderedConstructionRestriction::Formatter)
+                        }
+                        StyleDirectiveKind::Core(CoreStyleDirectiveKind::Fresh) => {
+                            Some(OrderedConstructionRestriction::Fresh)
+                        }
+                        StyleDirectiveKind::Core(CoreStyleDirectiveKind::Before) => {
+                            Some(OrderedConstructionRestriction::Before)
+                        }
+                        StyleDirectiveKind::Core(CoreStyleDirectiveKind::After) => {
+                            Some(OrderedConstructionRestriction::After)
+                        }
+                        StyleDirectiveKind::Core(CoreStyleDirectiveKind::In) => {
+                            Some(OrderedConstructionRestriction::Insert)
+                        }
+                        StyleDirectiveKind::Core(CoreStyleDirectiveKind::Slot)
+                            if !matches!(position, TemplatePosition::BodyChild { .. }) =>
+                        {
+                            return Err(templates::invalid_template_structure(
+                                InvalidTemplateStructureReason::SlotInHead,
+                                Some(directive_span),
+                            )
+                            .into());
+                        }
+                        StyleDirectiveKind::Core(CoreStyleDirectiveKind::Supplied) => {
+                            Some(OrderedConstructionRestriction::Supplied)
+                        }
+                        _ => None,
+                    };
+                    if let Some(restriction) = restriction {
+                        return Err(templates::invalid_template_structure(
+                            InvalidTemplateStructureReason::OrderedConstruction { restriction },
+                            Some(directive_span),
+                        )
+                        .into());
+                    }
                 }
                 enforce_head_compatibility(
                     &head_state,
@@ -1504,7 +1607,7 @@ fn parse_style_directive_from_spec(
     clippy::too_many_arguments,
     reason = "value mode and closing-parenthesis policy are extra inputs beside the parser borrows"
 )]
-pub(super) fn parse_head_expression(
+pub(crate) fn parse_head_expression(
     token_stream: &mut AstCursor<'_>,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
@@ -1512,6 +1615,7 @@ pub(super) fn parse_head_expression(
     const_values: &mut ConstValueStore,
     value_mode: &ValueMode,
     consume_closing_parenthesis: bool,
+    expected_type: ExpectedType,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<OwnedExpr, ExpressionParseError> {
@@ -1524,6 +1628,7 @@ pub(super) fn parse_head_expression(
         value_mode,
         consume_closing_parenthesis,
         false,
+        expected_type,
         string_table,
         path_fork,
     )
@@ -1558,6 +1663,7 @@ pub(super) fn parse_directive_operand_expression(
         value_mode,
         false,
         true,
+        ExpectedType::Infer,
         string_table,
         path_fork,
     )
@@ -1576,10 +1682,11 @@ fn parse_head_expression_with_boundary(
     value_mode: &ValueMode,
     consume_closing_parenthesis: bool,
     stop_at_adjacent_operand: bool,
+    expected_type: ExpectedType,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<OwnedExpr, ExpressionParseError> {
-    let mut inferred = ExpectedType::Infer;
+    let mut inferred = expected_type;
     let mut cast_target_context = CastTargetContext::None;
     parse_head_expression_with_resources_and_boundary(
         ExpressionParseResources {
@@ -1671,6 +1778,29 @@ fn parse_head_expression_with_resources_and_boundary(
         const_values,
     )?;
     Ok(replacement.unwrap_or(expression))
+}
+
+/// Resolve explicit eager constants for preparation. Aggregate ingestion belongs
+/// to reduction, where the selected expression has its loop bindings.
+pub(crate) fn resolve_eager_ordered_constant_reference(
+    expression: OwnedExpr,
+    context: &ScopeContext,
+    expressions: &mut AstExpressionBuilder,
+    constants: &mut ConstValueStore,
+    paths: &PathInternerFork,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    if context.is_const_body() {
+        return Ok(expression);
+    }
+    Ok(explicit_constant_operand(
+        expression,
+        ExplicitConstantPayload::Any,
+        context,
+        paths,
+        expressions,
+        constants,
+    )?
+    .unwrap_or(expression))
 }
 
 /// Resolves the value mode for one template-head symbol reference.

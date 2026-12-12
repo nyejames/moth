@@ -9,7 +9,7 @@ use crate::compiler_frontend::ast::const_eval::{
     fold_expression_with_bindings,
 };
 use crate::compiler_frontend::ast::const_values::const_execution::{
-    TirCollectionCapture, TirLiveItem,
+    TirCollectionCapture, TirLiveItem, TirOrderedValue,
 };
 use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -36,6 +36,7 @@ use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::invalid_template_structure;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -108,6 +109,37 @@ pub(crate) trait RequiredCallSiteRewriter {
         provenance: &SyntheticInterfaceProvenance,
         inputs: TirSiteInputs<'_>,
     ) -> Result<(Option<TirLiveItem>, SyntheticInterfaceProvenance), ConstantFoldError>;
+
+    fn evaluate_ordered_site(
+        &mut self,
+        expression: ExprId,
+        splice: bool,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<(TirOrderedValue, usize, SyntheticInterfaceProvenance), ConstantFoldError>;
+
+    fn append_ordered_members(
+        &mut self,
+        source: TirOrderedValue,
+        count: usize,
+        span: Option<SourceSpan>,
+        destination: &mut Vec<TirOrderedValue>,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<(), ConstantFoldError>;
+
+    fn seal_ordered_collection(
+        &mut self,
+        type_id: TypeId,
+        items: Vec<TirOrderedValue>,
+        provenance: SyntheticInterfaceProvenance,
+        span: Option<SourceSpan>,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<TirOrderedValue, ConstantFoldError>;
+
+    fn seal_ordered_string(
+        &mut self,
+        value: ConstStringValue,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<TirOrderedValue, ConstantFoldError>;
 }
 
 /// Byte and structural-piece ceilings supplied by a bounded consumer, with the charges already
@@ -155,9 +187,9 @@ impl TemplateOutputMeter {
         total
     }
 
-    /// Adds one retained structural piece and returns the fold's running total.
-    pub(crate) fn charge_piece(&self) -> usize {
-        let total = self.retained_pieces.get().saturating_add(1);
+    /// Adds retained pieces and returns the fold's running total.
+    pub(crate) fn charge_pieces(&self, count: usize) -> usize {
+        let total = self.retained_pieces.get().saturating_add(count);
         self.retained_pieces.set(total);
         total
     }
@@ -176,10 +208,29 @@ pub(crate) struct TemplateWorkBudget {
     pub(crate) span: Option<SourceSpan>,
 }
 
+/// Folded membership owns its temporary module charge until published or discarded.
+#[derive(Debug, Default)]
+pub(crate) struct FoldedOrderedMembers {
+    pub(crate) values: Vec<crate::compiler_frontend::ast::const_values::ConstValueId>,
+    pub(crate) work: Option<TemplateWorkBudget>,
+    pub(crate) charge:
+        Option<crate::compiler_frontend::ast::const_values::store::ConstMemoryCharge>,
+}
+
+impl PartialEq for FoldedOrderedMembers {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
+}
+
+impl Eq for FoldedOrderedMembers {}
+
 pub(crate) struct TirFoldContext<'a> {
     pub string_table: &'a mut StringTable,
     pub expression_builder: &'a mut AstExpressionBuilder,
     pub const_values: &'a mut ConstValueStore,
+    /// Available at eager ordered value sites, which can ingest typed aggregates.
+    pub(crate) eager_ordered_types: Option<&'a TypeEnvironment>,
     pub template_const_loop_iteration_limit: usize,
     /// Optional output ceiling for a bounded const-execution attempt.
     pub(crate) template_output_limits: Option<TemplateOutputLimits>,
@@ -204,10 +255,21 @@ pub(crate) struct TirFoldContext<'a> {
 }
 
 /// Structural no-output is distinct from an emitted empty string for parent wrappers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum TemplateEmission {
     NoOutput,
     Output(ConstStringValue),
+    Collection {
+        items: OrderedTemplateItems,
+        collection_type: crate::compiler_frontend::datatypes::ids::TypeId,
+        element_type: crate::compiler_frontend::datatypes::ids::TypeId,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum OrderedTemplateItems {
+    Folded(FoldedOrderedMembers),
+    Live(Vec<TirOrderedValue>),
 }
 
 /// Provenance follows only the exact selected emission path, never an ambient accumulator.
@@ -266,6 +328,7 @@ impl<'a> TirFoldContext<'a> {
             string_table,
             expression_builder,
             const_values,
+            eager_ordered_types: None,
             external_package_registry,
             template_const_loop_iteration_limit,
             template_output_limits: None,
@@ -290,6 +353,22 @@ impl TirFoldContext<'_> {
 
     pub(crate) fn restore_bindings(&mut self, previous_len: usize) {
         self.bindings.truncate(previous_len);
+    }
+
+    pub(super) fn ordered_site(
+        &mut self,
+    ) -> Option<(&mut dyn RequiredCallSiteRewriter, TirSiteInputs<'_>)> {
+        let rewriter = self.required_call_rewriter.as_mut()?.body_rewriter()?;
+        Some((
+            rewriter,
+            TirSiteInputs {
+                expression_builder: self.expression_builder,
+                const_values: self.const_values,
+                string_table: self.string_table,
+                source_scope: self.source_scope,
+                bindings: &self.bindings,
+            },
+        ))
     }
 }
 

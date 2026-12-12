@@ -282,6 +282,7 @@ impl From<TemplateError> for ConstantFoldError {
     fn from(error: TemplateError) -> Self {
         match error {
             TemplateError::Diagnostic(diagnostic)
+            | TemplateError::ReceiverlessCollection { diagnostic, .. }
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::Diagnostic(diagnostic)
             }
@@ -1788,6 +1789,7 @@ fn binary_payload(
 pub(crate) enum ExplicitConstantPayload {
     Numeric,
     Text,
+    Any,
 }
 
 impl ExplicitConstantPayload {
@@ -1798,6 +1800,7 @@ impl ExplicitConstantPayload {
                 ConstValuePayload::FixedScalar(_) | ConstValuePayload::Number(_)
             ),
             Self::Text => matches!(payload, ConstValuePayload::String(_)),
+            Self::Any => true,
         }
     }
 }

@@ -8,6 +8,7 @@
 
 use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::const_eval::{ConstantFoldError, FoldServices};
+use crate::compiler_frontend::ast::const_values::const_execution::publish_eager_ordered;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstValueId, ConstValueStore,
     ConstValueStoreError,
@@ -21,12 +22,13 @@ use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Template, TemplateConstValueKind, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
-    TemplateEmission, TirCallExecution, TirFoldContext,
+    OrderedTemplateItems, TemplateEmission, TirCallExecution, TirFoldContext,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    FoldedConstTemplatePiece, SlotOccurrenceId, TemplatePreparation, TemplatePreparationMode,
-    TemplatePreparationOutcome, TemplateTirPhase, TirView, TirViewIdentity,
-    fold_prepared_const_template_pattern, prepare_tir_view, prepare_tir_view_with_source_scope,
+    ConstructionOutput, FoldedConstTemplatePiece, SlotOccurrenceId, TemplatePreparation,
+    TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase, TirView,
+    TirViewIdentity, fold_prepared_const_template_pattern, fold_prepared_template,
+    prepare_tir_view, prepare_tir_view_with_source_scope,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -318,6 +320,50 @@ pub(crate) fn complete_initializer_template(
         TemplatePreparationMode::ConstRequired,
         scope,
     )?;
+    if let ConstructionOutput::Ordered {
+        collection_type, ..
+    } = view.root_template()?.output
+    {
+        if preparation.outcome != TemplatePreparationOutcome::Foldable {
+            return Err(ConstantFoldError::Diagnostic(
+                templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::NonFoldableConstTemplate,
+                    original.span(),
+                ),
+            ));
+        }
+        let mut fold_context = scope.new_tir_fold_context(strings, builder, constants);
+        fold_context.eager_ordered_types = Some(types);
+        fold_context.required_call_rewriter = Some(TirCallExecution::Initializer { types, paths });
+        let mut result = fold_prepared_template(&preparation, view, &mut fold_context)?;
+        if let Some(diagnostic) = result.take_required_diagnostic() {
+            return Err(ConstantFoldError::Diagnostic(diagnostic));
+        }
+        let TemplateEmission::Collection {
+            items: OrderedTemplateItems::Folded(items),
+            ..
+        } = result.emission
+        else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "Staged ordered construction lost its folded membership.",
+            )
+            .into());
+        };
+        let original = builder.view(expression)?;
+        let mut metadata =
+            ConstValueStore::metadata_from_view(original, ConstValueKind::Composite)?;
+        metadata.synthetic_interface_provenance = metadata
+            .synthetic_interface_provenance
+            .union(&result.provenance);
+        let span = original.span();
+        let mode = original.value_mode();
+        let value = publish_eager_ordered(constants, metadata, items)?;
+        let replacement = builder.constant(value, collection_type, span, mode)?;
+        return Ok(builder
+            .with_synthetic_interface_provenance(replacement, result.provenance)?
+            .id());
+    }
     let resources = scope
         .file_value_resolution
         .as_ref()
@@ -389,6 +435,13 @@ fn project_prepared_const_template(
                     ConstStringValue::Text(fold_context.string_table.intern(""))
                 }
                 TemplateEmission::Output(value) => value,
+                TemplateEmission::Collection { .. } => {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::ConstantEvaluation,
+                        "ordered collection fold cannot project as a const template string",
+                    )
+                    .into());
+                }
             })
         }
         TemplateConstValueKind::SlotInsertHelper | TemplateConstValueKind::NonConst => None,

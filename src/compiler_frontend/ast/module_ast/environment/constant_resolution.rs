@@ -515,23 +515,43 @@ impl ConstantResolutionSession {
                         drop(fold_context);
                         expression_builder.template(template, ValueMode::ImmutableOwned)?
                     } else {
-                        let value = match fold_result.emission {
-                            TemplateEmission::Output(value) => value,
+                        let empty = fold_context.string_table.intern("");
+                        drop(fold_context);
+                        let folded_expression = match fold_result.emission {
+                            TemplateEmission::Output(value) => {
+                                let value = const_values.insert_resolved(
+                                    builtin_type_ids::STRING,
+                                    ConstValuePayload::String(value),
+                                    template_span,
+                                )?;
+                                expression_builder.constant(
+                                    value,
+                                    builtin_type_ids::STRING,
+                                    template_span,
+                                    ValueMode::ImmutableOwned,
+                                )?
+                            }
                             TemplateEmission::NoOutput => {
-                                ConstStringValue::Text(fold_context.string_table.intern(""))
+                                let value = const_values.insert_resolved(
+                                    builtin_type_ids::STRING,
+                                    ConstValuePayload::String(ConstStringValue::Text(empty)),
+                                    template_span,
+                                )?;
+                                expression_builder.constant(
+                                    value,
+                                    builtin_type_ids::STRING,
+                                    template_span,
+                                    ValueMode::ImmutableOwned,
+                                )?
+                            }
+                            TemplateEmission::Collection { .. } => {
+                                return Err(InfrastructureFailure::internal(
+                                    CompilerStage::AstConstruction,
+                                    "Synthetic Text initializer produced ordered output.",
+                                )
+                                .into());
                             }
                         };
-                        let value = const_values.insert_resolved(
-                            builtin_type_ids::STRING,
-                            ConstValuePayload::String(value),
-                            template_span,
-                        )?;
-                        let folded_expression = expression_builder.constant(
-                            value,
-                            builtin_type_ids::STRING,
-                            template_span,
-                            ValueMode::ImmutableOwned,
-                        )?;
                         let mut input = expression_builder
                             .view_owned(folded_expression)?
                             .to_completed_input(expression_builder)?;

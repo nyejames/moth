@@ -78,6 +78,7 @@ mod numeric_intake;
 mod subtree_copy;
 
 mod construction_context;
+mod construction_output;
 mod fold;
 mod formatter_view;
 mod handoff_materialization;
@@ -172,6 +173,10 @@ pub(crate) use slot_composition::{
 };
 
 pub(crate) use construction_context::TemplateConstructionContext;
+pub(crate) use construction_output::{
+    ConstructionOutput, OrderedReceiverRejection, TemplateReceivingEvidence,
+    construction_establishes_text, is_layout_text, resolve_construction_output,
+};
 
 pub(crate) use copy_state::{TirCopyState, record_tir_copy_counters};
 pub(crate) use subtree_copy::{

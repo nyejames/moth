@@ -220,6 +220,9 @@ fn fold_template_with_fold_context(
             panic!("structural emission reached a text-only test helper")
         }
         TemplateEmission::NoOutput => Ok(fold_context.string_table.intern("")),
+        TemplateEmission::Collection { .. } => {
+            panic!("ordered collection emission reached a text-only test helper")
+        }
     }
 }
 
@@ -470,6 +473,7 @@ fn compact_template_diagnostic(diagnostic: DiagnosticDraft) -> CompactDiagnostic
 fn expect_template_diagnostic(error: TemplateError) -> CompactDiagnosticBagForTest {
     match error {
         TemplateError::Diagnostic(diagnostic)
+        | TemplateError::ReceiverlessCollection { diagnostic, .. }
         | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
             compact_template_diagnostic(diagnostic)
         }

@@ -70,6 +70,7 @@ fn assert_authority_error(
         }
         TemplateError::Diagnostic(_)
         | TemplateError::NonConstantReferenceInConstant(_)
+        | TemplateError::ReceiverlessCollection { .. }
         | TemplateError::Diagnostics(_) => {
             panic!("{context} must be an infrastructure error, not a user diagnostic",);
         }
@@ -415,6 +416,7 @@ fn missing_structural_authority_propagates_through_runtime_slot_site_planner() {
         }
         TemplateError::Diagnostic(_)
         | TemplateError::NonConstantReferenceInConstant(_)
+        | TemplateError::ReceiverlessCollection { .. }
         | TemplateError::Diagnostics(_) => {
             panic!("missing structural authority must not become a user diagnostic");
         }

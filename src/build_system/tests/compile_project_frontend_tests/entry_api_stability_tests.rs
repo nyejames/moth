@@ -507,6 +507,343 @@ fn const_function_private_body_edit_changes_consumer_folded_content() {
     );
 }
 
+#[test]
+fn imported_generic_inferred_text_local_uses_donor_token_spellings() {
+    let compiled = compile_template_fixture(&[
+        (
+            "src/@entry.moth",
+            "@child greeting\nshown = greeting(42)\n~[:[shown]]\n",
+        ),
+        (
+            "src/child/@mod.moth",
+            "$export\ngreeting type T {unused T -> String:\n    label = [:Hello]\n    return label\n}\n",
+        ),
+    ]);
+    assert_eq!(entry_runtime_fragment_pushes(entry_artifact(&compiled)), 1);
+}
+
+#[test]
+fn eager_ordered_splices_charge_the_cumulative_const_memory_ceiling() {
+    let source = format!(
+        "row #[I32] = [{}]\nitems #[I32] = [:{}]\n",
+        ["1"; 450].join(", "),
+        "[row]".repeat(750),
+    );
+    let result = compile_ordered_members_with_memory_limits(&source);
+    assert_ordered_const_memory_exhaustion(result, "1 MiB");
+}
+
+#[test]
+fn published_ordered_members_share_the_module_memory_ceiling() {
+    let mut source = format!("row #[I32] = [{}]\n", ["1"; 450].join(", "));
+    let members = "[row]".repeat(500);
+    for index in 0..10 {
+        use std::fmt::Write;
+        writeln!(source, "items_{index} #[I32] = [:{members}]").unwrap();
+    }
+    assert_ordered_const_memory_exhaustion(
+        compile_ordered_members_with_memory_limits(&source),
+        "8 MiB",
+    );
+}
+
+#[test]
+fn eager_ordered_fresh_rows_exhaust_attempt_memory_before_publication() {
+    let entries = ["i"; 16].join(", ");
+    let compile = |iterations| {
+        let source = format!("rows #[[I32]] = [loop 0 to {iterations} |i|:[[{entries}]]]\n");
+        compile_with_ordered_limits(&[("src/@entry.moth", &source)], |limits| {
+            limits.max_attempt_memory_bytes = 4 << 10;
+        })
+    };
+    successful_compilation_value(compile(1));
+    assert_ordered_const_memory_exhaustion(compile(80), "0 MiB");
+}
+
+#[test]
+fn eager_ordered_fresh_rows_retain_contributions_against_the_module_memory_limit() {
+    use std::fmt::Write;
+    let row = format!("[loop 0 to 8 |i|:[[{}]]]", ["i"; 16].join(", "));
+    let compile = |source: &str| {
+        compile_with_ordered_limits(&[("src/@entry.moth", source)], |limits| {
+            limits.max_total_memory_bytes = 16 << 10;
+        })
+    };
+    successful_compilation_value(compile(&format!("rows #[[I32]] = {row}\n")));
+    let mut source = String::new();
+    for index in 0..32 {
+        writeln!(source, "rows_{index} #[[I32]] = {row}").unwrap();
+    }
+    assert_ordered_const_memory_exhaustion(compile(&source), "0 MiB");
+}
+
+#[test]
+fn eager_ordered_fresh_row_ingestion_charges_work_per_member() {
+    let source = format!("rows #[[I32]] = [:[[{}]]]\n", ["1"; 16].join(", "));
+    let result = compile_with_ordered_limits(&[("src/@entry.moth", &source)], |limits| {
+        limits.max_attempt_steps = 10;
+    });
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("fresh row must exhaust its const work limit");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_work_limit") && line.contains("10 steps")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn eager_ordered_promotion_does_not_charge_untouched_destination_spare() {
+    let padding = ["7"; 260].join(", ");
+    for construction in ["[padding, [1, 2]]", "[padding:[[1, 2]]]"] {
+        let source = format!("padding #[I32] = [{padding}]\nrows #[[I32]] = {construction}\n");
+        successful_compilation_value(compile_with_ordered_limits(
+            &[("src/@entry.moth", &source)],
+            |limits| limits.max_attempt_memory_bytes = 4 << 10,
+        ));
+    }
+}
+
+#[test]
+fn eager_ordered_inline_splice_does_not_retain_the_temporary_source() {
+    let row = ["0"; 24].join(", ");
+    let ordinary = format!("[{}]", ["0"; 24 * 64].join(", "));
+    let inline = format!("[loop 0 to 64 |i|:[[{row}]]]");
+    let named = "[loop 0 to 64 |i|:[zeros]]";
+    for construction in [&*ordinary, &*inline, named] {
+        let source = format!("zeros #[I32] = [{row}]\nitems #[I32] = {construction}\n");
+        successful_compilation_value(compile_with_ordered_limits(
+            &[("src/@entry.moth", &source)],
+            |limits| limits.max_attempt_memory_bytes = 12 << 10,
+        ));
+    }
+}
+
+#[test]
+fn eager_ordered_numeric_aggregate_fits_the_ordinary_work_limit() {
+    for (receiver, construction) in [
+        ("[I32]", "[a, b]"),
+        ("[I32]", "[: [[a, b]]]"),
+        ("[[I32]]", "[[a, b]]"),
+        ("[[I32]]", "[: [[a, b]]]"),
+    ] {
+        let source = format!("a #I32 = 4\nb #I32 = 5\nrows #{receiver} = {construction}\n");
+        successful_compilation_value(compile_with_ordered_limits(
+            &[("src/@entry.moth", &source)],
+            |limits| limits.max_attempt_steps = 13,
+        ));
+    }
+}
+
+#[test]
+fn eager_ordered_members_charge_geometric_capacity_before_growth() {
+    let row = ["1"; 257].join(", ");
+    let compile = |iterations| {
+        let source =
+            format!("row #[I32] = [{row}]\nitems #[I32] = [loop 0 to {iterations} |i|:[row]]\n");
+        compile_with_ordered_limits(&[("src/@entry.moth", &source)], |limits| {
+            limits.max_attempt_memory_bytes = 24 << 10;
+        })
+    };
+    successful_compilation_value(compile(16));
+    assert_ordered_const_memory_exhaustion(compile(17), "0 MiB");
+}
+
+#[test]
+fn published_ordered_members_keep_the_charge_for_spare_capacity() {
+    let row = ["1"; 257].join(", ");
+    let loop_value = "[loop 0 to 17 |i|:[row]]";
+    let one = format!("row #[I32] = [{row}]\nfirst #[I32] = {loop_value}\n");
+    let two = format!("{one}second #[I32] = {loop_value}\n");
+    let compile = |source: &str| {
+        compile_with_ordered_limits(&[("src/@entry.moth", source)], |limits| {
+            limits.max_total_memory_bytes = 56 << 10;
+        })
+    };
+    successful_compilation_value(compile(&one));
+    assert_ordered_const_memory_exhaustion(compile(&two), "0 MiB");
+}
+
+#[test]
+fn eager_ordered_text_children_charge_their_published_rows() {
+    let compile = |iterations| {
+        let source = format!("items #[String] = [loop 0 to {iterations} |x|:[[:[x]]]]\n");
+        compile_with_ordered_limits(&[("src/@entry.moth", &source)], |limits| {
+            limits.max_attempt_memory_bytes = 4 << 10;
+        })
+    };
+    successful_compilation_value(compile(1));
+    assert_ordered_const_memory_exhaustion(compile(256), "0 MiB");
+}
+
+#[test]
+fn even_an_empty_ordered_result_charges_its_published_row() {
+    use crate::compiler_frontend::ast::const_values::store::ConstValue;
+
+    let source = "items #[I32] = [if false:[1]]\n";
+    let result = compile_with_ordered_limits(&[("src/@entry.moth", source)], |limits| {
+        limits.max_attempt_memory_bytes = std::mem::size_of::<ConstValue>() - 1;
+    });
+    assert_ordered_const_memory_exhaustion(result, "0 MiB");
+}
+
+#[test]
+fn eager_ordered_loop_fits_without_a_second_membership_buffer() {
+    let source = format!(
+        "row #[I32] = [{}]\n$export\nitems #[I32] = [loop 0 to 350 |i|:[row]]\n",
+        ["1"; 450].join(", "),
+    );
+    let compiled = successful_compilation_value(compile_with_ordered_memory_limits(&[
+        ("src/@entry.moth", "@data items\n"),
+        ("src/data/@mod.moth", &source),
+    ]));
+    let provider = normal_interface_for(&compiled, "data");
+    let PublicDeclarationSemantics::Constant(constant) = &provider.declarations.iter().find(|declaration| {
+        matches!(&declaration.origin, OriginDeclarationId::Constant(origin) if origin.defining_name() == "items")
+    }).expect("ordered collection export").semantics else {
+        panic!("expected a constant export");
+    };
+    let PublicFoldedValue::Collection(items) = &constant.folded_value else {
+        panic!("expected folded collection membership");
+    };
+    assert_eq!(items.len(), 157_500);
+}
+
+fn compile_ordered_members_with_memory_limits(
+    source: &str,
+) -> CompilationResult<ProjectFrontendCompilation> {
+    compile_with_ordered_memory_limits(&[("src/@entry.moth", source)])
+}
+
+fn compile_with_ordered_memory_limits(
+    files: &[(&str, &str)],
+) -> CompilationResult<ProjectFrontendCompilation> {
+    compile_with_ordered_limits(files, |limits| {
+        limits.max_attempt_memory_bytes = 1 << 20;
+        limits.max_total_memory_bytes = 8 << 20;
+    })
+}
+
+fn compile_with_ordered_limits(
+    files: &[(&str, &str)],
+    configure: impl FnOnce(&mut crate::compiler_frontend::module_compilation::ConstExecutionLimits),
+) -> CompilationResult<ProjectFrontendCompilation> {
+    let directory = write_project_fixture(files);
+    let mut config = Config::new(directory.path().to_path_buf());
+    configure(&mut config.const_execution_limits);
+    let mut frontend_surface = HtmlProjectBuilder::new().frontend_surface();
+    let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
+    compile_project_frontend(
+        &mut config,
+        None,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut frontend_surface,
+        &mut warning_owner,
+    )
+}
+
+fn assert_ordered_const_memory_exhaustion(
+    result: CompilationResult<ProjectFrontendCompilation>,
+    limit: &str,
+) {
+    let reports = match result {
+        Ok(CompilationOutcome::Diagnosed(reports)) => reports,
+        Ok(CompilationOutcome::Success { .. }) => {
+            panic!("ordered construction exceeded its budget but compiled")
+        }
+        Err(error) => panic!("ordered construction reported an infrastructure error: {error:?}"),
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains(limit)),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn live_ordered_head_reads_an_imported_module_constant() {
+    let entry = "@child row\nobserve #{ -> I32:\n    rows [[I32]] = [row:[[0]]]\n    first = rows.get(0) catch: then [0];\n    return rows.length() * 10 + first.length()\n}\nresult #I32 = observe()\n[:[result]]\n";
+    let compiled = compile_template_fixture(&[
+        ("src/@entry.moth", entry),
+        ("src/child/@mod.moth", "$export\nrow #[I32] = [1, 2]\n"),
+    ]);
+    assert_entry_folded_output(&compiled, "22");
+}
+
+#[test]
+fn exported_ordered_asset_collection_keeps_member_origins_across_modules() {
+    use crate::compiler_frontend::folded_value::{OwnedFoldedString, OwnedFoldedStringPiece};
+
+    let provider = (
+        "src/child/@mod.moth",
+        "$export\nlabels #[String] = [:[@assets/first.svg][@assets/second.svg]]\n",
+    );
+    let first = (
+        "src/child/assets/first.svg",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    );
+    let second = (
+        "src/child/assets/second.svg",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    );
+    let entry = "@child labels\nlength #{r [String] -> I32: return r.length() }\ncount #I32 = length(labels)\n[:[count]]\n";
+    let compiled = compile_template_fixture(&[("src/@entry.moth", entry), provider, first, second]);
+    assert_entry_folded_output(&compiled, "2");
+    let constant = normal_interface_for(&compiled, "child")
+        .declarations
+        .iter()
+        .find_map(
+            |declaration| match (&declaration.origin, &declaration.semantics) {
+                (
+                    OriginDeclarationId::Constant(origin),
+                    PublicDeclarationSemantics::Constant(constant),
+                ) if origin.defining_name() == "labels" => Some(constant),
+                _ => None,
+            },
+        )
+        .expect("provider must publish labels");
+    let PublicFoldedValue::Collection(items) = &constant.folded_value else {
+        panic!("labels must publish ordinary folded membership");
+    };
+    let [first_value, second_value] = items.as_slice() else {
+        panic!("expected both assets")
+    };
+    let assets = [first_value, second_value].map(|value| {
+        let PublicFoldedValue::String(OwnedFoldedString::Pieces(pieces)) = value else {
+            panic!("resource membership must not publish as a template or plain text");
+        };
+        let [OwnedFoldedStringPiece::Resource(origin)] = pieces.as_slice() else {
+            panic!("each string must retain exactly one resource origin");
+        };
+        origin
+    });
+    assert_ne!(assets[0], assets[1]);
+
+    let entry = "\
+@child labels
+read #{r [String] -> Bool:
+    item = r.get(0) catch: then \"fallback\";
+    return item is \"fallback\"
+}
+flag #Bool = read(labels)
+[:[flag]]
+";
+    let reports =
+        compile_template_fixture_reports(&[("src/@entry.moth", entry), provider, first, second]);
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("MOTH-RULE-0053") && line.contains("no final text")),
+        "{diagnostics:?}"
+    );
+}
+
 /// WHAT: editing only a private const helper body reachable from an exported const function
 ///       changes the consumer's folded result while the exported body and private constant stay
 ///       fixed.

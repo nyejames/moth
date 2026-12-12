@@ -120,7 +120,10 @@ impl From<ExpressionTypingError> for ExpressionParseError {
 impl From<TemplateError> for ExpressionParseError {
     fn from(error: TemplateError) -> Self {
         match error {
-            TemplateError::Diagnostic(diagnostic) => Self::Diagnostic(diagnostic),
+            TemplateError::Diagnostic(diagnostic)
+            | TemplateError::ReceiverlessCollection { diagnostic, .. } => {
+                Self::Diagnostic(diagnostic)
+            }
             TemplateError::Diagnostics(diagnostics) => Self::Diagnostics(diagnostics),
             TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::NonConstantReferenceInConstant(diagnostic)

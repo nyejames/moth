@@ -35,7 +35,6 @@ use crate::compiler_frontend::ast::statements::loop_headers::{
 };
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
 };
@@ -118,8 +117,8 @@ pub(crate) struct NumericIntakeRegistration {
 /// remember the position instead of searching the graph again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NumericTemplateIntakePosition {
-    /// The head-origin expression splice of one recorded `RetainedNumericIntake` node.
-    HeadExpression(TemplateIrNodeId),
+    /// A head operand or body interpolation at its recorded `RetainedNumericIntake` node.
+    Expression(TemplateIrNodeId),
 
     /// The retained boolean condition of one recorded `RetainedNumericIntake` node that completes
     /// into a conditional `loop` node.
@@ -157,7 +156,7 @@ impl NumericTemplateIntakePosition {
     /// Returns the recorded node this position belongs to.
     pub(crate) fn node_id(self) -> TemplateIrNodeId {
         match self {
-            Self::HeadExpression(node_id)
+            Self::Expression(node_id)
             | Self::ConditionalLoopCondition(node_id)
             | Self::ConditionalSelector(node_id)
             | Self::LoopRangeStart(node_id)
@@ -174,7 +173,7 @@ impl NumericTemplateIntakePosition {
     ///      position is the same position on the copied node.
     pub(crate) fn with_node_id(self, node_id: TemplateIrNodeId) -> Self {
         match self {
-            Self::HeadExpression(_) => Self::HeadExpression(node_id),
+            Self::Expression(_) => Self::Expression(node_id),
             Self::ConditionalLoopCondition(_) => Self::ConditionalLoopCondition(node_id),
             Self::ConditionalSelector(_) => Self::ConditionalSelector(node_id),
             Self::LoopRangeStart(_) => Self::LoopRangeStart(node_id),
@@ -195,7 +194,7 @@ impl NumericTemplateIntakePosition {
             Self::LoopRangeEnd(_) => 1,
             Self::LoopRangeStep(_) => 2,
             Self::LoopCollectionStep(_) => 1,
-            Self::HeadExpression(_)
+            Self::Expression(_)
             | Self::ConditionalLoopCondition(_)
             | Self::ConditionalSelector(_)
             | Self::LoopCollectionIterable(_) => 0,
@@ -211,7 +210,7 @@ impl NumericTemplateIntakePosition {
             Self::LoopRangeStart(_) => Some(RangeOperandSlot::Start),
             Self::LoopRangeEnd(_) => Some(RangeOperandSlot::End),
             Self::LoopRangeStep(_) => Some(RangeOperandSlot::Step),
-            Self::HeadExpression(_)
+            Self::Expression(_)
             | Self::ConditionalLoopCondition(_)
             | Self::ConditionalSelector(_)
             | Self::LoopCollectionIterable(_)
@@ -293,7 +292,7 @@ impl NumericTemplateIntakeIndex {
 struct RetainedRangeRenderData {
     header_sites: TemplateLoopHeaderExpressionSites,
     body: TemplateIrNodeId,
-    aggregate_wrapper: TemplateIrNodeId,
+    aggregate_wrapper: Option<TemplateIrNodeId>,
 }
 
 /// Lifecycle of one intake record.
@@ -745,7 +744,9 @@ impl TemplateIrStore {
         }
 
         let aggregate_wrapper = match render_unit {
-            RetainedControlFlowRenderUnit::Conditional => None,
+            RetainedControlFlowRenderUnit::Ordered | RetainedControlFlowRenderUnit::Conditional => {
+                None
+            }
             RetainedControlFlowRenderUnit::Loop { aggregate_wrapper } => Some(aggregate_wrapper),
         };
         if aggregate_wrapper.is_some_and(|wrapper| self.get_node(wrapper).is_none()) {
@@ -798,7 +799,9 @@ impl TemplateIrStore {
             ));
         }
 
-        if needs_loop != matches!(render_unit, RetainedControlFlowRenderUnit::Loop { .. }) {
+        if !matches!(render_unit, RetainedControlFlowRenderUnit::Ordered)
+            && needs_loop != matches!(render_unit, RetainedControlFlowRenderUnit::Loop { .. })
+        {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
@@ -1043,7 +1046,7 @@ impl TemplateIrStore {
             ));
         }
         let render_unit = match role {
-            RetainedNumericIntakeRole::HeadExpression { .. }
+            RetainedNumericIntakeRole::Expression { .. }
             | RetainedNumericIntakeRole::LoopRange { .. }
             | RetainedNumericIntakeRole::LoopCollection { .. } => None,
             role => Some(require_retained_control_flow_render_unit(role, node_id)?),
@@ -1087,13 +1090,15 @@ impl TemplateIrStore {
         };
 
         let completed_kind = match role {
-            RetainedNumericIntakeRole::HeadExpression { expression_site } => {
-                TemplateIrNodeKind::DynamicExpression {
-                    expression: value,
-                    origin: TemplateSegmentOrigin::Head,
-                    site_id: expression_site,
-                }
-            }
+            RetainedNumericIntakeRole::Expression {
+                expression_site,
+                origin,
+                ..
+            } => TemplateIrNodeKind::DynamicExpression {
+                expression: value,
+                origin,
+                site_id: expression_site,
+            },
 
             RetainedNumericIntakeRole::ConditionalLoopCondition {
                 header_sites, body, ..
@@ -1104,7 +1109,7 @@ impl TemplateIrStore {
                     header: TemplateLoopHeader::Conditional { condition: value },
                     header_sites,
                     body,
-                    aggregate_wrapper: Some(aggregate_wrapper),
+                    aggregate_wrapper,
                 }
             }
 
@@ -1288,7 +1293,7 @@ impl TemplateIrStore {
             },
             header_sites: render_data.header_sites,
             body: render_data.body,
-            aggregate_wrapper: Some(render_data.aggregate_wrapper),
+            aggregate_wrapper: render_data.aggregate_wrapper,
         };
 
         self.retained_range_headers[header_index].state = NumericTemplateIntakeState::Installed;
@@ -1456,7 +1461,7 @@ impl TemplateIrStore {
             },
             header_sites,
             body,
-            aggregate_wrapper: Some(aggregate_wrapper),
+            aggregate_wrapper,
         };
 
         self.retained_collection_headers[header_index].state =
@@ -1578,7 +1583,7 @@ impl TemplateIrStore {
             },
             header_sites,
             body: render_data.body,
-            aggregate_wrapper: Some(render_data.aggregate_wrapper),
+            aggregate_wrapper: render_data.aggregate_wrapper,
         };
 
         self.retained_range_headers[header_index].state = NumericTemplateIntakeState::Installed;
@@ -1775,7 +1780,7 @@ fn require_retained_control_flow_render_unit(
         | RetainedNumericIntakeRole::LoopRange { render_unit, .. }
         | RetainedNumericIntakeRole::LoopCollection { render_unit, .. }
         | RetainedNumericIntakeRole::ConditionalSelector { render_unit, .. } => render_unit,
-        RetainedNumericIntakeRole::HeadExpression { .. } => {
+        RetainedNumericIntakeRole::Expression { .. } => {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!("non-control-flow retained position {node_id} requested a render unit."),
@@ -1791,7 +1796,9 @@ fn require_retained_control_flow_render_unit(
     };
 
     let expects_loop = !matches!(role, RetainedNumericIntakeRole::ConditionalSelector { .. });
-    if expects_loop != matches!(render_unit, RetainedControlFlowRenderUnit::Loop { .. }) {
+    if !matches!(render_unit, RetainedControlFlowRenderUnit::Ordered)
+        && expects_loop != matches!(render_unit, RetainedControlFlowRenderUnit::Loop { .. })
+    {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!(
@@ -1806,9 +1813,12 @@ fn require_retained_control_flow_render_unit(
 fn require_retained_loop_aggregate_wrapper(
     render_unit: Option<RetainedControlFlowRenderUnit>,
     node_id: TemplateIrNodeId,
-) -> Result<TemplateIrNodeId, InfrastructureFailure> {
+) -> Result<Option<TemplateIrNodeId>, InfrastructureFailure> {
     match render_unit {
-        Some(RetainedControlFlowRenderUnit::Loop { aggregate_wrapper }) => Ok(aggregate_wrapper),
+        Some(RetainedControlFlowRenderUnit::Ordered) => Ok(None),
+        Some(RetainedControlFlowRenderUnit::Loop { aggregate_wrapper }) => {
+            Ok(Some(aggregate_wrapper))
+        }
         Some(RetainedControlFlowRenderUnit::Conditional) => Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!("retained loop position {node_id} received a conditional render unit."),

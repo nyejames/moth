@@ -455,6 +455,7 @@ impl TemplateIrStore {
             span: source_template.span,
             conditional_child_wrapper_set: source_template.conditional_child_wrapper_set,
             runtime_slot_plan: source_template.runtime_slot_plan,
+            output: source_template.output,
         })
     }
 
@@ -718,6 +719,15 @@ impl TemplateIrStore {
                 format!("TIR store has no node {id}."),
             )
         })
+    }
+
+    pub(crate) fn set_ordered_role(
+        &mut self,
+        node_id: TemplateIrNodeId,
+        role: super::construction_output::OrderedContributionRole,
+    ) -> Result<(), InfrastructureFailure> {
+        self.node_mut(node_id)?.ordered_role = Some(role);
+        Ok(())
     }
 
     pub(crate) fn get_wrapper_set(&self, id: TemplateWrapperSetId) -> Option<&TemplateWrapperSet> {

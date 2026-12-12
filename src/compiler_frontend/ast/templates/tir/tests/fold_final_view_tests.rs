@@ -95,6 +95,7 @@ fn build_test_fold_context<'a>(
         external_package_registry: None,
         prepared_wrapper_slot_routing: FxHashMap::default(),
         required_call_rewriter: None,
+        eager_ordered_types: None,
     }
 }
 
@@ -237,6 +238,9 @@ fn emission_to_string(emission: TemplateEmission, string_table: &StringTable) ->
         }
         TemplateEmission::Output(ConstStringValue::Pieces(_)) => {
             panic!("structural emission reached a text-only assertion")
+        }
+        TemplateEmission::Collection { .. } => {
+            panic!("ordered collection emission reached a text-only assertion")
         }
     }
 }

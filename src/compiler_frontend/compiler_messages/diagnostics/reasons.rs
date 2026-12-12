@@ -1154,6 +1154,9 @@ pub enum InvalidTemplateStructureReason {
     BodyChildMustBeExpression,
     BodyChildMapMustBeOutsideText,
     OrdinaryEntryFragment,
+    OrderedConstruction {
+        restriction: OrderedConstructionRestriction,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1162,6 +1165,27 @@ pub enum RedundantTemplateBodyRepair {
     ComposeText,
     EntryTextBody,
     SupplyContent,
+    PreserveCollection,
+    RemoveCollectionColon,
+}
+
+/// Restriction or evidence failure for a typed ordered construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OrderedConstructionRestriction {
+    Slot,
+    Insert,
+    Supplied,
+    Before,
+    After,
+    Fresh,
+    Formatter,
+    Wrapper,
+    RawText,
+    FixedDestination,
+    RawFormatter,
+    ConflictingEvidence,
+    EmptyBody,
+    EmptyScalarChild,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -2118,6 +2142,7 @@ pub enum DeferredFeatureReason {
     AsyncBlock,
     RuntimeAnonymousRecord,
     CallbackSlot,
+    OrderedConstruction,
 }
 
 /// Why one HTML builder root-slot contribution cannot be interpreted.

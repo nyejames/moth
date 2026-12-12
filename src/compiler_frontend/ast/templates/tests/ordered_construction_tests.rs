@@ -1,0 +1,1173 @@
+//! Typed ordered construction (V2b.1 const lane) tests.
+//!
+//! Structural brackets use collection contribution rules rather than ordinary
+//! literal entry rules. These fixtures check folded values and their diagnostics.
+
+use crate::compiler_frontend::ast::Ast;
+use crate::compiler_frontend::ast::ast_nodes::NodeKind;
+use crate::compiler_frontend::ast::const_values::store::ConstStringValue;
+use crate::compiler_frontend::ast::const_values::{
+    ConstValueId, ConstValuePayload, ConstValueStore,
+};
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    ExprId, ExpressionOperationView, ExpressionView,
+};
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::InvalidTemplateStructureView;
+use crate::compiler_frontend::compiler_messages::{
+    InvalidTemplateStructureReason, OrderedConstructionRestriction,
+};
+use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+use crate::compiler_frontend::tests::ast_fixture_support::start_function_body;
+use crate::compiler_frontend::tests::parse_support::{
+    assert_ast_diagnostic, ast_first_error_rendered_message, parse_single_file_ast,
+    parse_single_file_ast_diagnostic,
+};
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
+
+fn i32_value(value: i64) -> FixedScalarValue {
+    FixedScalarValue::signed(FixedScalar::I32, value).expect("test literal fits I32")
+}
+
+fn expression_view(ast: &Ast, id: ExprId) -> ExpressionView<'_> {
+    ast.expressions
+        .view(id)
+        .expect("expression id from parsed AST")
+}
+
+#[track_caller]
+fn folded_result(ast: &Ast) -> &ConstValuePayload {
+    let NodeKind::VariableDeclaration(decl) = &start_function_body(ast)[0].kind else {
+        panic!("expected a result binding");
+    };
+    let initializer = expression_view(ast, decl.value.initializer().expect("fixture initializer"));
+    let value = match initializer.operation() {
+        ExpressionOperationView::Reference(path) => {
+            ast.const_values.value_for_path(&path).expect("const path")
+        }
+        ExpressionOperationView::Constant(value) => value,
+        _ => panic!("expected a folded constant"),
+    };
+    ast.const_values
+        .payload(value)
+        .expect("folded result payload")
+}
+
+#[track_caller]
+fn folded_collection<'a>(ast: &'a Ast, source: &str) -> &'a [ConstValueId] {
+    let ConstValuePayload::Collection(items) = folded_result(ast) else {
+        panic!("expected a folded collection for {source}");
+    };
+    items
+}
+
+fn assert_i32_items(store: &ConstValueStore, items: &[ConstValueId], expected: &[i64]) {
+    assert_eq!(items.len(), expected.len());
+    for (item, expected) in items.iter().zip(expected) {
+        assert!(matches!(
+            store.payload(*item),
+            Some(ConstValuePayload::FixedScalar(value)) if *value == i32_value(*expected)
+        ));
+    }
+}
+
+#[test]
+fn typed_ordered_construction_folds_i32_children() {
+    let source = "numbers #[I32] = [:[0][1][2]]\nresult = numbers\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let items = folded_collection(&ast, source);
+    assert_i32_items(&ast.const_values, items, &[0, 1, 2]);
+}
+
+#[test]
+fn colon_templates_fold_to_text_with_and_without_a_string_receiver() {
+    for source in [
+        "label #= [:[3]]\nresult = label\n",
+        "label #String = [:[3]]\nresult = label\n",
+    ] {
+        let (ast, _, strings) = parse_single_file_ast(source);
+        let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast) else {
+            panic!("expected a folded string in {source}");
+        };
+        assert_eq!(strings.resolve(*text), "3", "{source}");
+    }
+}
+
+#[test]
+fn runtime_ordered_construction_is_deferred() {
+    let failure = parse_single_file_ast_diagnostic(
+        "build { count I32 -> [I32]:\n    return [:[count][count + 1]]\n}\n",
+    );
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-DEFERRED-0001",
+        Some("deferred_feature.ordered_construction"),
+    );
+}
+
+#[test]
+fn concrete_call_and_field_receivers_reach_structural_brackets() {
+    for source in [
+        "capture {items [I32] -> I32: return items.length() }\nvalue = capture([:[1]])\n",
+        "capture {items [I32] -> I32: return items.length() }\n~[:[capture([:[1]])]]\n",
+        "capture {items [I32]? -> I32: return 0 }\nvalue = capture([:[1]])\n",
+        "Box = |\n    items [I32],\n|\nvalue = Box(items = [:[1]])\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-DEFERRED-0001",
+            Some("deferred_feature.ordered_construction"),
+        );
+    }
+    let source = "capture #{items [I32] -> I32: return items.length() }\ncount #I32 = capture([:[1]])\nresult = count\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_eq!(folded_result_i32(&ast), i32_value(1));
+}
+
+#[test]
+fn empty_nested_row_completes_under_an_ordered_receiver() {
+    let source = "rows #[[I32]] = [:[]]\nresult = rows\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let items = folded_collection(&ast, source);
+    assert_eq!(items.len(), 1);
+    let Some(ConstValuePayload::Collection(empty)) = ast.const_values.payload(items[0]) else {
+        panic!("expected an empty completed row");
+    };
+    assert!(empty.is_empty());
+}
+
+#[test]
+fn live_const_length_observes_an_ordered_construction() {
+    let source = "\
+observe #{values [I32] -> I32:
+    return values.length()
+}
+numbers #[I32] = [:[0][1][2]]
+count #I32 = observe(numbers)
+result = count
+";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_eq!(folded_result_i32(&ast), i32_value(3));
+}
+
+#[test]
+fn slot_on_ordered_construction_is_rejected() {
+    let failure = parse_single_file_ast_diagnostic("numbers #[I32] = [$slot 1: [0]]\n");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.slot_in_head"),
+    );
+}
+
+#[test]
+fn scalar_and_collection_children_keep_distinct_roles() {
+    let source = "row #[I32] = [1, 2]\nnumbers #[I32] = [:[0][row]]\nresult = numbers\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let items = folded_collection(&ast, source);
+    assert_i32_items(&ast.const_values, items, &[0, 1, 2]);
+}
+
+#[test]
+fn absent_branch_contributes_no_row() {
+    let source = "rows #[[I32]] = [if false: [:[1]]]\nresult = rows\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let items = folded_collection(&ast, source);
+    assert!(items.is_empty());
+}
+
+#[test]
+fn generic_ordered_construction_is_deferred() {
+    let failure = parse_single_file_ast_diagnostic(
+        "build type T {values [T]  -> [T]:\n    return [:[values]]\n}\n",
+    );
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-DEFERRED-0001",
+        Some("deferred_feature.ordered_construction"),
+    );
+}
+
+#[track_caller]
+fn folded_result_i32(ast: &Ast) -> FixedScalarValue {
+    match folded_result(ast) {
+        ConstValuePayload::FixedScalar(scalar) => *scalar,
+        _ => panic!("expected a folded integer"),
+    }
+}
+
+#[test]
+fn nested_colon_after_a_head_offers_a_collection_preserving_repair() {
+    let failure = parse_single_file_ast_diagnostic("rows #[[I32]] = [:[1:]]\n");
+    let message = ast_first_error_rendered_message(&failure);
+    assert!(
+        message.contains("[[1]]"),
+        "ordered nested `[1:]` should offer `[[1]]`: {message}"
+    );
+    let repaired = "rows #[[I32]] = [:[[1]]]\nresult = rows\n";
+    let (ast, _, _) = parse_single_file_ast(repaired);
+    let items = folded_collection(&ast, repaired);
+    assert_eq!(items.len(), 1);
+}
+
+#[test]
+fn empty_nested_ordered_colon_suggests_an_empty_collection() {
+    let failure = parse_single_file_ast_diagnostic("rows #[[I32]] = [:[:]]\n");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.ordered_construction"),
+    );
+    let message = ast_first_error_rendered_message(&failure);
+    assert!(message.contains("`[]`"), "{message}");
+}
+
+#[test]
+fn receiverless_empty_nested_collection_stays_ambiguous() {
+    let failure = parse_single_file_ast_diagnostic("rows = [[]]\n");
+    assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+}
+
+#[test]
+fn live_const_get_observes_an_ordered_construction() {
+    let source = "\
+observe #{values [I32] -> I32:
+    return values.get(1) catch:
+        then 0
+    ;
+}
+numbers #[I32] = [:[0][1][2]]
+count #I32 = observe(numbers)
+result = count
+";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_eq!(folded_result_i32(&ast), i32_value(1));
+}
+
+#[test]
+fn live_const_repeated_references_observe_the_same_ordered_construction() {
+    let source = "\
+observe #{values [I32] -> I32:
+    first = values.length()
+    second = values.length()
+    return first + second
+}
+numbers #[I32] = [:[0][1][2]]
+count #I32 = observe(numbers)
+result = count
+";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_eq!(folded_result_i32(&ast), i32_value(6));
+}
+
+#[test]
+fn live_const_stale_reference_after_mutation_is_diagnosed() {
+    let failure = parse_single_file_ast_diagnostic(
+        "\
+invalid #{input [I32] -> I32:
+    holder ~= input
+    alias = holder
+    ~holder.push(9)
+    return alias.length()
+}
+numbers #[I32] = [:[0][1]]
+result #I32 = invalid(numbers)
+",
+    );
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-BORROW-0007",
+        Some("invalid_mutable_access.immutable_place"),
+    );
+}
+
+#[test]
+fn byte_and_u64_leaves_fold() {
+    let source = "bytes #[Byte] = [:[0][1]]\nresult = bytes\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let items = folded_collection(&ast, source);
+    assert_eq!(items.len(), 2);
+    let NodeKind::VariableDeclaration(result) = &start_function_body(&ast)[0].kind else {
+        panic!("expected result");
+    };
+    let type_id = expression_view(&ast, result.value.initializer().unwrap())
+        .value_type_id()
+        .unwrap();
+    assert_eq!(
+        ast.type_environment.collection_element_type(type_id),
+        Some(builtin_type_ids::fixed_scalar(FixedScalar::Byte)),
+    );
+}
+
+#[test]
+fn u64_leaves_fold_under_an_ordered_receiver() {
+    let source = "numbers #[U64] = [:[0][1]]\nresult = numbers\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let items = folded_collection(&ast, source);
+    assert_eq!(items.len(), 2);
+    let NodeKind::VariableDeclaration(result) = &start_function_body(&ast)[0].kind else {
+        panic!("expected result");
+    };
+    let type_id = expression_view(&ast, result.value.initializer().unwrap())
+        .value_type_id()
+        .unwrap();
+    assert_eq!(
+        ast.type_environment.collection_element_type(type_id),
+        Some(builtin_type_ids::fixed_scalar(FixedScalar::U64)),
+    );
+}
+
+#[test]
+fn const_loop_rows_fold_nested_i32_pairs() {
+    let source = "rows #[[I32]] = [loop 0 to 3 |i|:[:[i][i + 1]]]\nresult = rows\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let items = folded_collection(&ast, source);
+    assert_eq!(items.len(), 3);
+    for (index, row) in items.iter().enumerate() {
+        let Some(ConstValuePayload::Collection(pair)) = ast.const_values.payload(*row) else {
+            panic!("expected a folded row");
+        };
+        let i = index as i64;
+        assert_i32_items(&ast.const_values, pair, &[i, i + 1]);
+    }
+}
+
+#[test]
+fn ordered_string_construction_publishes_a_const_collection() {
+    let source = "hello #String = \"hello\"\nworld #String = \"world\"\nlabels #[String] = [:[hello][world]]\nresult = labels\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let items = folded_collection(&ast, source);
+    assert_eq!(items.len(), 2);
+    for item in items {
+        assert!(matches!(
+            ast.const_values.payload(*item),
+            Some(ConstValuePayload::String(_))
+        ));
+    }
+}
+
+#[test]
+fn conflicting_nested_row_and_matrix_need_a_receiver() {
+    let failure = parse_single_file_ast_diagnostic(
+        "row #[I32] = [1]\nmatrix #[[I32]] = [[1]]\nmixed = [:[row][matrix]]\n",
+    );
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.ordered_construction"),
+    );
+}
+
+#[test]
+fn ordered_row_stores_one_and_matrix_splices_under_nested_receiver() {
+    let source = "\
+row #[I32] = [1]
+matrix #[[I32]] = [[2]]
+mixed #[[I32]] = [:[row][matrix]]
+result = mixed
+";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let items = folded_collection(&ast, source);
+    assert_eq!(items.len(), 2);
+    for (item, expected) in items.iter().zip([1_i64, 2]) {
+        let Some(ConstValuePayload::Collection(row)) = ast.const_values.payload(*item) else {
+            panic!("expected a nested row");
+        };
+        assert_i32_items(&ast.const_values, row, &[expected]);
+    }
+}
+
+#[test]
+fn ordered_body_checks_every_authored_contribution() {
+    for source in [
+        "row #[I32] = [1, 2]\nflat #[I32] = [row:[3]]\n",
+        "row #[Bool] = [true]\nflat #[I32] = [:[row]]\n",
+        "wrong #[I32] = [if false:[true]]\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    }
+    for body in ["[if false:[1]]", "[loop 0 to 0 |i|:[i]]"] {
+        let source = format!("rows #[[I32]] = [:{body}]\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    }
+}
+
+#[test]
+fn ordered_controls_keep_head_items_and_splice_selected_membership() {
+    let source = "row #[I32] = [1, 2]\nresult_values #[I32] = [9, loop 0 to 2 |i|:[row]]\nresult = result_values\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, source),
+        &[9, 1, 2, 1, 2],
+    );
+
+    for (body, expected) in [
+        ("[if true:[row][row]]", &[1, 1][..]),
+        ("[if true:[:[1]][:[2]]]", &[1, 2][..]),
+        ("[if false:[row]]", &[][..]),
+        ("[if false:[[1]]]", &[][..]),
+        ("[loop 0 to 0 |i|:[row]]", &[][..]),
+    ] {
+        let source = format!("row #[I32] = [1]\nrows #[[I32]] = [:{body}]\nresult = rows\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let rows = folded_collection(&ast, &source);
+        assert_eq!(rows.len(), expected.len(), "{body}");
+        for (&id, &expected) in rows.iter().zip(expected) {
+            let Some(ConstValuePayload::Collection(row)) = ast.const_values.payload(id) else {
+                panic!("expected a row for {body}");
+            };
+            assert_i32_items(&ast.const_values, row, &[expected]);
+        }
+    }
+}
+
+#[test]
+fn ordered_layout_does_not_contribute_and_fresh_brackets_use_the_receiver() {
+    for body in [
+        ":[1] [2]",
+        ":\n    [1]\n    [2]\n",
+        ":[[1, 2]]",
+        "if true:[row]",
+    ] {
+        let source = format!("row #[I32] = [1, 2]\nnumbers #[I32] = [{body}]\nresult = numbers\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_i32_items(&ast.const_values, folded_collection(&ast, &source), &[1, 2]);
+    }
+    let source = "values #[U64] = [:[[4294967296]]]\nresult = values\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let items = folded_collection(&ast, source);
+    assert!(
+        matches!(items, [item] if matches!(ast.const_values.payload(*item), Some(ConstValuePayload::FixedScalar(value)) if *value == FixedScalarValue::unsigned(FixedScalar::U64, 4294967296).unwrap()))
+    );
+}
+
+#[test]
+fn independent_text_children_complete_before_becoming_members() {
+    for (body, expected) in [
+        ("[$raw:hello]", "hello"),
+        ("[:hello]", "hello"),
+        ("[$md:[3]]", "3"),
+    ] {
+        let source = format!("words #[String] = [:{body}]\nresult = words\n");
+        let (ast, _, strings) = parse_single_file_ast(&source);
+        let items = folded_collection(&ast, &source);
+        let [item] = items else {
+            panic!("expected one string for {body}, got {items:?}");
+        };
+        let payload = ast.const_values.payload(*item);
+        let Some(ConstValuePayload::String(
+            crate::compiler_frontend::ast::const_values::store::ConstStringValue::Text(text),
+        )) = payload
+        else {
+            panic!("expected plain text for {body}, got {payload:?}");
+        };
+        assert_eq!(strings.resolve(*text).trim(), expected, "{body}");
+    }
+}
+
+#[test]
+fn required_const_returns_and_observes_an_ordered_local() {
+    let source = "\
+build #{x I32 -> [I32]: return [:[x]] }
+observe #{x I32 -> I32:
+    values ~[I32] = [:[x][x + 1]]
+    ~values.push(9)
+    item = values.get(1) catch: then 0;
+    return values.length() + item
+}
+built #[I32] = build(4)
+count #I32 = observe(4)
+result = count
+";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_eq!(folded_result_i32(&ast), i32_value(8));
+}
+
+#[test]
+fn required_ordered_construction_shares_a_live_row_like_a_value_bracket() {
+    for construction in ["[row]", "[:[row]]"] {
+        let source = format!(
+            "\
+observe #{{x I32 -> I32:
+    row ~[I32] = [x]
+    rows [[I32]] = {construction}
+    ~row.push(9)
+    retained = rows.get(0) catch: then [0];
+    return retained.length()
+}}
+count #I32 = observe(4)
+result = count
+"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-BORROW-0010",
+            Some("invalid_const_access.invalidated_reference"),
+        );
+    }
+}
+
+#[test]
+fn ordered_empty_body_repairs_belong_to_the_authored_boundary() {
+    let failure = parse_single_file_ast_diagnostic("items #[I32] = [1:]\n");
+    let message = ast_first_error_rendered_message(&failure);
+    assert!(
+        message.contains("`[1]`") && !message.contains("`[[1]]`"),
+        "{message}"
+    );
+    let source = "items #[I32] = [1]\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1]);
+
+    let failure = parse_single_file_ast_diagnostic("items #[I32] = [:[1][:]]\n");
+    assert!(!ast_first_error_rendered_message(&failure).contains("`[]`"));
+}
+
+#[test]
+fn ordered_map_child_keeps_keyed_syntax_and_const_diagnostics() {
+    for source in [
+        "maps #[[I32 = I32]] = [:[[=]]]\n",
+        "staff #[[String = I32]] = [:[[\"name\" = 1]]]\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.constant_initializer_not_foldable"),
+        );
+    }
+    let failure =
+        parse_single_file_ast_diagnostic("staff #[[String = I32]] = [: [\"name\" = 1]]\n");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.body_child_must_be_expression"),
+    );
+    assert!(ast_first_error_rendered_message(&failure).contains("map"));
+}
+
+#[test]
+fn staged_const_method_contributes_an_ordered_member() {
+    let source = "Counter = |count I32|\nscore #{this Counter -> I32: return this.count }\nvalues #[I32] = [:[Counter(2).score()]]\nresult = values\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[2]);
+}
+
+#[test]
+fn retained_ordered_expressions_preserve_membership() {
+    for (body, expected) in [
+        ("[:[sum]]", &[3][..]),
+        ("[sum:[x]]", &[3, 5][..]),
+        ("[loop [x, x + 1] |v|:[1]]", &[1, 1][..]),
+        ("[if enabled:[x]]", &[5][..]),
+        ("[loop 0 to sum |i|:[x]]", &[5, 5, 5][..]),
+    ] {
+        let source = format!(
+            "make #{{x I32 -> [I32]:\n    sum = 1 + 2\n    enabled = sum is 3\n    return {body}\n}}\nvalues #[I32] = make(5)\nresult = values\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_i32_items(
+            &ast.const_values,
+            folded_collection(&ast, &source),
+            expected,
+        );
+    }
+}
+
+#[test]
+fn completed_empty_text_children_are_members() {
+    for (body, expected) in [
+        ("[$md:[if false:never]]", &[""][..]),
+        ("[$raw:[$note:skip]][\"second\"]", &["", "second"][..]),
+    ] {
+        let source = format!("words #[String] = [:{body}]\nresult = words\n");
+        let (ast, _, strings) = parse_single_file_ast(&source);
+        let members = folded_collection(&ast, &source);
+        assert_eq!(members.len(), expected.len());
+        for (&member, &text) in members.iter().zip(expected) {
+            let Some(ConstValuePayload::String(
+                crate::compiler_frontend::ast::const_values::store::ConstStringValue::Text(id),
+            )) = ast.const_values.payload(member)
+            else {
+                panic!("expected a string member")
+            };
+            assert_eq!(strings.resolve(*id), text);
+        }
+    }
+}
+
+#[test]
+fn splicing_owned_items_does_not_retain_the_source_edge() {
+    for mutation in ["~source.push(9)", "~source.set(0, 9) catch: return 0;"] {
+        let source = format!(
+            "observe #{{ -> I32:\n    source ~[I32] = [1, 2]\n    values [I32] = [:[source]]\n    {mutation}\n    return values.get(0) catch: then 0;\n}}\nvalue #I32 = observe()\nresult = value\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_eq!(folded_result_i32(&ast), i32_value(1));
+    }
+}
+
+#[test]
+fn template_contributions_share_the_enclosing_catch_diagnostic() {
+    let ordered = "observe #{ -> I32:\n    source = [1, 2]\n    values [I32] = [:[source.get(9)][2]] catch: return 7;\n    return values.length()\n}\nvalue #I32 = observe()\nresult = value\n";
+    let ordinary = ordered.replace("[:[source.get(9)][2]]", "[source.get(9), 2]");
+    let (ast, _, _) = parse_single_file_ast(&ordinary);
+    assert_eq!(folded_result_i32(&ast), i32_value(7));
+
+    // See “Template contributions do not propagate failures to an enclosing catch”
+    // in docs/bug-reports.md. Unlike an ordinary bracket, neither template accepts the catch.
+    let text = "observe #{ -> String:\n    source = [1, 2]\n    text String = [:[source.get(9)]] catch: return \"x\";\n    return text\n}\nvalue #String = observe()\n[:[value]]\n";
+    for source in [text, ordered] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+        assert!(ast_first_error_rendered_message(&failure).contains("Unexpected token `catch`"));
+    }
+}
+
+#[test]
+fn ordered_const_copy_preserves_its_independent_row() {
+    for construction in ["[copy source]", "[:[copy source]]"] {
+        let source = format!(
+            "observe #{{ -> I32:\n    source ~[I32] = [1, 2]\n    values [[I32]] = {construction}\n    ~source.push(9)\n    row = values.get(0) catch: then [0];\n    return row.length()\n}}\nvalue #I32 = observe()\nresult = value\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_eq!(folded_result_i32(&ast), i32_value(2), "{construction}");
+    }
+}
+
+#[test]
+fn ordered_fresh_heads_receive_the_element_shape() {
+    let source = "rows #[[I32]] = [[1, 2]:[[3]]]\nresult = rows\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let [first, second] = folded_collection(&ast, source) else {
+        panic!("expected two rows")
+    };
+    for (row, expected) in [(first, &[1, 2][..]), (second, &[3][..])] {
+        let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*row) else {
+            panic!("expected a row")
+        };
+        assert_i32_items(&ast.const_values, items, expected);
+    }
+    let source = "rows #[[U64]] = [[4294967296]:[[3]]]\nresult = rows\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let Some(ConstValuePayload::Collection(first)) =
+        ast.const_values.payload(folded_collection(&ast, source)[0])
+    else {
+        panic!("expected a row")
+    };
+    assert!(
+        matches!(first.as_slice(), [value] if matches!(ast.const_values.payload(*value), Some(ConstValuePayload::FixedScalar(value)) if *value == FixedScalarValue::unsigned(FixedScalar::U64, 4294967296).unwrap()))
+    );
+}
+
+#[test]
+fn ordered_string_child_completes_default_only_wrapper() {
+    let source =
+        "card #= [:<[$slot = \"default\"]>]\nwords #[String] = [:[card:]]\nresult = words\n";
+    let (ast, _, strings) = parse_single_file_ast(source);
+    let [member] = folded_collection(&ast, source) else {
+        panic!("expected one string")
+    };
+    let Some(ConstValuePayload::String(
+        crate::compiler_frontend::ast::const_values::store::ConstStringValue::Text(id),
+    )) = ast.const_values.payload(*member)
+    else {
+        panic!("expected a completed string")
+    };
+    assert_eq!(strings.resolve(*id), "<default>");
+}
+
+#[test]
+fn capacity_does_not_conflict_with_receiverless_collection_element_evidence() {
+    let source = "row [I32] = [1]\nfixed [3 I32] = [2]\nlabel = [:[row][fixed]]\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.unsupported_type_in_template_head"),
+    );
+}
+
+#[test]
+fn fresh_ordered_body_operands_keep_context_through_groups() {
+    for operand in ["[[1], [2]]", "([[1], [2]])"] {
+        let source = format!("rows #[[I32]] = [:[{operand}]]\nresult = rows\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let [first, second] = folded_collection(&ast, &source) else {
+            panic!("expected two spliced rows")
+        };
+        for (row, value) in [(*first, 1), (*second, 2)] {
+            let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(row) else {
+                panic!("expected a row")
+            };
+            assert_i32_items(&ast.const_values, items, &[value]);
+        }
+    }
+    let source = "items #[U64] = [:[([4294967296])]]\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let [item] = folded_collection(&ast, source) else {
+        panic!("expected one member")
+    };
+    assert!(
+        matches!(ast.const_values.payload(*item), Some(ConstValuePayload::FixedScalar(value))
+        if *value == FixedScalarValue::unsigned(FixedScalar::U64, 4294967296).unwrap())
+    );
+
+    for operand in ["none", "(none)"] {
+        let source = format!("items #[I32?] = [:[{operand}]]\nresult = items\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let [item] = folded_collection(&ast, &source) else {
+            panic!("expected one optional member")
+        };
+        assert!(matches!(
+            ast.const_values.payload(*item),
+            Some(ConstValuePayload::OptionNone)
+        ));
+    }
+}
+
+#[test]
+fn ordered_restrictions_label_the_authored_directive() {
+    use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId};
+    use crate::compiler_frontend::tests::parse_support::ast_error_primary_span;
+
+    let ordered = "invalid_template_structure.ordered_construction";
+    for (source, directive, reason) in [
+        ("items #[I32] = [$code \"moth\":[1]]\n", "$code", ordered),
+        ("items #[I32] = [:[$slot]]\n", "$slot", ordered),
+        (
+            "items #[I32] = [$slot]\n",
+            "$slot",
+            "invalid_template_structure.slot_in_head",
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let error = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0022", Some(reason));
+        let span = ast_error_primary_span(error).expect("authored directive span");
+        let extended = ExtendedSpanBuilder::new();
+        let range = span.resolve_with(extended.resolver_for(SourceId::COMPILATION_ROOT));
+        assert_eq!(range.start() as usize, source.find(directive).unwrap());
+    }
+}
+
+#[test]
+fn ordered_construction_rejects_raw_text_and_text_only_head_items() {
+    use OrderedConstructionRestriction::{
+        After, Before, Formatter, Fresh, Insert, RawFormatter, RawText, Wrapper,
+    };
+
+    for (source, expected) in [
+        ("numbers #[I32] = [:hello]\n", RawText),
+        ("numbers #[I32] = [$md:[0]]\n", Formatter),
+        ("numbers #[I32] = [$before [:x]: [0]]\n", Before),
+        ("numbers #[I32] = [$after [:x]: [0]]\n", After),
+        ("numbers #[I32] = [$fresh: [0]]\n", Fresh),
+        ("items #[I32] = [$raw:[0]]\n", RawFormatter),
+        ("words #[String] = [$raw:[\"hello\"]]\n", RawFormatter),
+        ("items #[I32] = [$in title:[0]]\n", Insert),
+        (
+            "card #= [:[$slot = \"ok\"]]\nitems #[I32] = [card:[1]]\n",
+            Wrapper,
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.ordered_construction"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidTemplateStructureView>()
+            .expect("template structure diagnostic");
+        let Some(InvalidTemplateStructureReason::OrderedConstruction { restriction }) =
+            facts.reason.to_reason(None, facts.limit)
+        else {
+            panic!("expected an ordered construction restriction in {source}");
+        };
+        assert_eq!(restriction, expected, "{source}");
+    }
+}
+
+#[test]
+fn unhandled_fallible_ordered_operands_are_diagnosed_after_retention() {
+    for contribution in [
+        "[:[source.get(0)][2]]",
+        "[source.get(0):[2]]",
+        "[if true:[source.get(0)]]",
+    ] {
+        for call in ["", "value #I32 = o()\n"] {
+            let source = format!(
+                "o #{{ -> I32:\n    source = [1, 2]\n    v [I32] = {contribution}\n    return 1\n}}\n{call}[:hello]\n"
+            );
+            assert_ast_diagnostic(
+                &parse_single_file_ast_diagnostic(&source),
+                "MOTH-RULE-0046",
+                Some("invalid_builtin_call.unhandled_fallible_call"),
+            );
+        }
+    }
+}
+
+#[test]
+fn ordered_operand_errors_and_casts_use_value_bracket_rules() {
+    let source = "v #[I32] = [:[cast \"7\"]]\nresult = v\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[7]);
+
+    let source =
+        "o #{ -> [I32]:\n    src = [1, 2]\n    return [: [(src.get(9) catch: then 7;)][2]]\n}\n";
+    assert_ast_diagnostic(
+        &parse_single_file_ast_diagnostic(source),
+        "MOTH-RULE-0051",
+        Some("invalid_fallible_handling.catch_outside_boundary"),
+    );
+
+    let ordered = parse_single_file_ast_diagnostic("items #[I32] = [:[none]]\n");
+    let ordinary = parse_single_file_ast_diagnostic("items #[I32] = [none]\n");
+    assert_eq!(
+        ast_first_error_rendered_message(&ordered),
+        ast_first_error_rendered_message(&ordinary)
+    );
+}
+
+#[test]
+fn ordered_heads_store_named_values_without_replaying_their_initializers() {
+    let source = "make #{x I32 -> [I32]:\n    row [I32] = [:[x]]\n    values [I32] = [row:[2]]\n    return values\n}\n";
+    assert_ast_diagnostic(
+        &parse_single_file_ast_diagnostic(source),
+        "MOTH-TYPE-0001",
+        None,
+    );
+
+    let source = "make #{x I32 -> [[I32]]:\n    row ~[I32] = [:[x]]\n    ~row.push(9)\n    return [row:[[0]]]\n}\nrows #[[I32]] = make(5)\nresult = rows\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let [row, tail] = folded_collection(&ast, source) else {
+        panic!("expected the named row and the body row")
+    };
+    let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*row) else {
+        panic!("expected row content")
+    };
+    assert_i32_items(&ast.const_values, items, &[5, 9]);
+    let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*tail) else {
+        panic!("expected the second row")
+    };
+    assert_i32_items(&ast.const_values, items, &[0]);
+}
+
+#[test]
+fn later_fresh_entries_resolve_an_ambiguous_ordered_splice() {
+    for (type_name, literal, expected) in [
+        (
+            "U64",
+            "4294967296",
+            FixedScalarValue::unsigned(FixedScalar::U64, 4294967296).unwrap(),
+        ),
+        (
+            "I64",
+            "4294967296",
+            FixedScalarValue::signed(FixedScalar::I64, 4294967296).unwrap(),
+        ),
+        (
+            "Byte",
+            "255",
+            FixedScalarValue::unsigned(FixedScalar::Byte, 255).unwrap(),
+        ),
+        (
+            "F32",
+            "0.5",
+            FixedScalarValue::binary_float(FixedScalar::F32, 0.5).unwrap(),
+        ),
+    ] {
+        let matrix = format!("[[{literal}]]");
+        let named = format!("matrix #[[{type_name}]] = {matrix}\n");
+        for (declaration, operand) in [
+            ("", matrix.clone()),
+            ("", format!("({matrix})")),
+            (&*named, "matrix".to_owned()),
+        ] {
+            let source = format!(
+                "{declaration}items #[[[{type_name}]]] = [:[[[], {operand}]]]\nresult = items\n"
+            );
+            assert_first_empty_then_one_member(&source, expected);
+        }
+    }
+}
+
+fn assert_first_empty_then_one_member(source: &str, expected: FixedScalarValue) {
+    let (ast, _, _) = parse_single_file_ast(source);
+    let [empty, populated] = folded_collection(&ast, source) else {
+        panic!("expected two matrices")
+    };
+    assert!(
+        matches!(ast.const_values.payload(*empty), Some(ConstValuePayload::Collection(rows)) if rows.is_empty())
+    );
+    let Some(ConstValuePayload::Collection(rows)) = ast.const_values.payload(*populated) else {
+        panic!("expected matrix")
+    };
+    let [row] = rows.as_slice() else {
+        panic!("expected one row")
+    };
+    let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*row) else {
+        panic!("expected row")
+    };
+    let [item] = items.as_slice() else {
+        panic!("expected one wide member")
+    };
+    assert!(
+        matches!(ast.const_values.payload(*item), Some(ConstValuePayload::FixedScalar(value))
+        if *value == expected)
+    );
+}
+
+#[test]
+fn ordered_brackets_do_not_constrain_postfix_literal_receivers() {
+    for operand in ["[true].length()", "([true]).length()"] {
+        let source = format!(
+            "make #{{ -> [I32]: return [:[{operand}]] }}\nitems #[I32] = make()\nresult = items\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_i32_items(&ast.const_values, folded_collection(&ast, &source), &[1]);
+    }
+}
+
+#[test]
+fn receiverless_text_keeps_the_first_non_renderable_contribution() {
+    let source = "row [I32] = [1]\nlabel = [:[row][missing]]\n";
+    assert_ast_diagnostic(
+        &parse_single_file_ast_diagnostic(source),
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.unsupported_type_in_template_head"),
+    );
+}
+
+#[test]
+fn ordered_optional_contributions_can_splice_fresh_and_named_sources() {
+    for (declaration, contribution) in [
+        ("", "[none, none]"),
+        ("row #[I32?] = [none, none]\n", "row"),
+        ("row #[3 I32?] = [none, none]\n", "row"),
+    ] {
+        let source = format!("{declaration}items #[I32?] = [:[{contribution}]]\nresult = items\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let [first, second] = folded_collection(&ast, &source) else {
+            panic!("expected two optional members")
+        };
+        for item in [first, second] {
+            assert!(matches!(
+                ast.const_values.payload(*item),
+                Some(ConstValuePayload::OptionNone)
+            ));
+        }
+    }
+}
+
+#[test]
+fn ordered_fresh_entries_take_the_typed_result_of_copies_and_calls() {
+    for construction in [
+        "[copy row]",
+        "[:[[copy row]]]",
+        "[:[[(copy row)]]]",
+        "[:[[read_row()]]]",
+    ] {
+        let source = format!(
+            "read_row #{{ -> [I32]: return [1] }}\nmake #{{ -> [[I32]]:\n    row [I32] = [1]\n    return {construction}\n}}\nitems #[[I32]] = make()\nresult = items\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let [row] = folded_collection(&ast, &source) else {
+            panic!("expected one copied row")
+        };
+        let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*row) else {
+            panic!("expected row")
+        };
+        assert_i32_items(&ast.const_values, items, &[1]);
+    }
+}
+
+#[test]
+fn ordered_const_functions_read_module_constants_and_const_record_fields() {
+    for (declaration, operand) in [
+        ("row #[I32] = [1, 2]\n", "row"),
+        ("Box = |items [I32]|\nbox #Box = Box([1, 2])\n", "box.items"),
+    ] {
+        let source = format!(
+            "{declaration}make #{{ -> [[I32]]: return [{operand}:[[0]]] }}\nitems #[[I32]] = make()\nresult = items\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let [head, tail] = folded_collection(&ast, &source) else {
+            panic!("expected two rows")
+        };
+        for (row, expected) in [(head, &[1, 2][..]), (tail, &[0][..])] {
+            let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*row) else {
+                panic!("expected row")
+            };
+            assert_i32_items(&ast.const_values, items, expected);
+        }
+    }
+}
+
+#[test]
+fn ambiguous_empty_ordered_bracket_names_the_type_annotation_repair() {
+    let failure = parse_single_file_ast_diagnostic("rows #[[I32]] = [:[[]]]\n");
+    assert!(ast_first_error_rendered_message(&failure).contains("Add an explicit type annotation"));
+
+    let source = "row #[I32] = []\nrows #[[I32]] = [:[row]]\nresult = rows\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let [row] = folded_collection(&ast, source) else {
+        panic!("expected one empty row")
+    };
+    assert!(
+        matches!(ast.const_values.payload(*row), Some(ConstValuePayload::Collection(items)) if items.is_empty())
+    );
+}
+
+#[test]
+fn grouped_empty_ordered_entry_waits_for_its_sibling() {
+    let source = "items #[[[U64]]] = [:[[([]), [[4294967296]]]]]\nresult = items\n";
+    assert_first_empty_then_one_member(
+        source,
+        FixedScalarValue::unsigned(FixedScalar::U64, 4294967296).unwrap(),
+    );
+}
+
+#[test]
+fn bare_row_selects_the_optional_splice_candidate_in_either_order() {
+    for (construction, present_index) in [
+        ("[:[[[1], none]]]", 0),
+        ("[:[[none, [1]]]]", 1),
+        ("[[1], none]", 0),
+    ] {
+        let source = format!("items #[[I32]?] = {construction}\nresult = items\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let items = folded_collection(&ast, &source);
+        assert_eq!(items.len(), 2);
+        assert!(matches!(
+            ast.const_values.payload(items[1 - present_index]),
+            Some(ConstValuePayload::OptionNone)
+        ));
+        let Some(ConstValuePayload::OptionSome(row)) =
+            ast.const_values.payload(items[present_index])
+        else {
+            panic!("expected an optional row");
+        };
+        let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*row) else {
+            panic!("expected the present row");
+        };
+        assert_i32_items(&ast.const_values, items, &[1]);
+    }
+}
+
+#[test]
+fn deferred_ordered_entries_keep_the_selected_fixed_capacity() {
+    for construction in ["[:[[x]]]", "[[x]]"] {
+        let source = format!(
+            "make #{{ -> [[2 I32]]:\n    x = 1 + 2\n    return {construction}\n}}\nitems #[[2 I32]] = make()\nresult = items\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let [row] = folded_collection(&ast, &source) else {
+            panic!("expected one row");
+        };
+        let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*row) else {
+            panic!("expected a fixed-capacity row");
+        };
+        assert_i32_items(&ast.const_values, items, &[3]);
+    }
+}
+
+#[test]
+fn deferred_ordered_entries_check_the_selected_fixed_capacity() {
+    let source = "make #{ -> [[2 I32]]:\n    x = 1 + 2\n    return [:[[x, x, x]]]\n}\n";
+    assert_ast_diagnostic(
+        &parse_single_file_ast_diagnostic(source),
+        "MOTH-SYNTAX-0016",
+        Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+    );
+}
+
+#[test]
+fn eager_ordered_loop_ingests_rows_after_substituting_the_counter() {
+    let source = "rows #[[I32]] = [loop 0 to 2 |i|:[[i, i + 1]]]\nresult = rows\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let [first, second] = folded_collection(&ast, source) else {
+        panic!("expected one row per iteration");
+    };
+    for (row, expected) in [(first, [0, 1]), (second, [1, 2])] {
+        let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*row) else {
+            panic!("expected a stored row, not its spliced fields");
+        };
+        assert_i32_items(&ast.const_values, items, &expected);
+    }
+}
+
+#[test]
+fn eager_ordered_head_and_body_ingest_record_constructors() {
+    let source = "Item = |value I32|\nitems #[Item] = [Item(4):[Item(5)]]\nresult = items\n";
+    assert_folded_record_values(source, &[4, 5]);
+}
+
+#[test]
+fn eager_ordered_loop_ingests_a_custom_type_list() {
+    let source = "Item = |value I32|\nitems #[Item] = [loop 0 to 2 |i|:[[Item(i), Item(i + 10)]]]\nresult = items\n";
+    assert_folded_record_values(source, &[0, 10, 1, 11]);
+}
+
+fn assert_folded_record_values(source: &str, expected: &[i64]) {
+    let (ast, _, _) = parse_single_file_ast(source);
+    let items = folded_collection(&ast, source);
+    assert_eq!(items.len(), expected.len());
+    for (item, value) in items.iter().zip(expected) {
+        let Some(ConstValuePayload::Record(fields)) = ast.const_values.payload(*item) else {
+            panic!("expected a folded Item");
+        };
+        let [field] = fields.as_slice() else {
+            panic!("expected Item.value");
+        };
+        assert_i32_items(&ast.const_values, &[field.value], &[*value]);
+    }
+}
+
+#[test]
+fn eager_aggregate_folds_nested_text_with_the_selected_loop_binding() {
+    let source = "rows #[[String]] = [loop 0 to 2 |i|:[[[:[i]], [:x]]]]\nresult = rows\n";
+    let (ast, _, strings) = parse_single_file_ast(source);
+    let [first, second] = folded_collection(&ast, source) else {
+        panic!("expected two rows");
+    };
+    for (row, expected) in [(first, "0"), (second, "1")] {
+        let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*row) else {
+            panic!("expected a String row");
+        };
+        let [first, second] = items.as_slice() else {
+            panic!("expected both strings in the row");
+        };
+        for (item, expected) in [(first, expected), (second, "x")] {
+            let Some(ConstValuePayload::String(ConstStringValue::Text(text))) =
+                ast.const_values.payload(*item)
+            else {
+                panic!("expected a folded Text child");
+            };
+            assert_eq!(strings.resolve(*text), expected);
+        }
+    }
+}
+
+#[test]
+fn eager_ordered_loop_rows_read_resolved_module_constants() {
+    for construction in ["[[a, b], [a, b]]", "[loop 0 to 2 |i|:[[a, b]]]"] {
+        let source =
+            format!("a #I32 = 4\nb #I32 = 5\nrows #[[I32]] = {construction}\nresult = rows\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let [first, second] = folded_collection(&ast, &source) else {
+            panic!("expected two rows");
+        };
+        for row in [first, second] {
+            let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*row) else {
+                panic!("expected the folded row");
+            };
+            assert_i32_items(&ast.const_values, items, &[4, 5]);
+        }
+    }
+}

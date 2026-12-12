@@ -11,7 +11,7 @@ use super::{
     ConstFunctionExecutable, ResolvedPlaceProjection,
     budget::{
         CallDepthRefusal, ExecutionBudget, MAX_CALL_DEPTH, MAX_EXPRESSION_DEPTH, MAX_HANDLER_DEPTH,
-        MAX_LOOP_ITERATIONS, ScratchVec, charge_new_value_text,
+        MAX_LOOP_ITERATIONS, ScratchVec, charge_new_value_text, register_precharged_value,
     },
     instructions::{ConstInstruction, ConstInstructionKind, ConstMatchArm, ValueReceiver},
     labels,
@@ -25,8 +25,9 @@ use super::{
     },
     storage::{LiveBinding, LiveValue, Permission},
     values::{
-        attach_live_provenance, expression_with_value, hard_limit_error, scalar_result_ast_bytes,
-        stage_result_provenance, template_error, unsupported_error,
+        attach_live_provenance, expression_with_value, hard_limit_error,
+        publish_live_ordered_string, scalar_result_ast_bytes, stage_result_provenance,
+        template_error, unsupported_error,
     },
 };
 use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, MultiBindTargetKind, RangeLoopSpec};
@@ -35,7 +36,7 @@ use crate::compiler_frontend::ast::const_eval::{
     OwnedConstCallSite,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
+    ConstStringValue, ConstValueId, ConstValueMetadata, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView, PlaceId, SuccessShape,
@@ -53,7 +54,8 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     const_range_operand_value,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
-    RequiredCallSiteRewriter, TemplateEmission, TirCallExecution, TirSiteInputs,
+    OrderedTemplateItems, RequiredCallSiteRewriter, TemplateEmission, TirCallExecution,
+    TirSiteInputs,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase, TirView,
@@ -70,6 +72,7 @@ use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, CompilerStage, InvalidTemplateStructureReason,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -1500,24 +1503,79 @@ impl ConstInterpreter<'_> {
             fold_context.required_call_rewriter = Some(TirCallExecution::Body(&mut site_rewriter));
             fold_prepared_template(&preparation, tir_view, &mut fold_context)?
         };
+        drop(template_store);
         let mut result = result;
         if let Some(diagnostic) = result.take_required_diagnostic() {
             return Err(ConstantFoldError::Diagnostic(diagnostic));
         }
-        let string_value = match result.emission {
-            TemplateEmission::Output(value) => value,
-            TemplateEmission::NoOutput => ConstStringValue::Text(string_table.intern("")),
-        };
-        let mut metadata = {
-            let view = builder.view(expression)?;
-            ConstValueStore::metadata_from_view(view, ConstValueKind::RenderableTemplate)?
-        };
-        metadata.synthetic_interface_provenance = metadata
-            .synthetic_interface_provenance
-            .union(&result.provenance);
-        let value = constants.insert_value(metadata, ConstValuePayload::String(string_value))?;
-        charge_new_value_text(constants, string_table, value_count, budget)?;
-        Ok(Some(LiveValue::leaf(value, Permission::Writable)))
+        match result.emission {
+            TemplateEmission::Collection {
+                items: OrderedTemplateItems::Live(items),
+                collection_type,
+                ..
+            } => {
+                let mut metadata = {
+                    let view = builder.view(expression)?;
+                    ConstValueStore::metadata_from_view(view, ConstValueKind::Composite)?
+                };
+                metadata.type_id = collection_type;
+                metadata.synthetic_interface_provenance = metadata
+                    .synthetic_interface_provenance
+                    .union(&result.provenance);
+                charge_new_value_text(constants, string_table, value_count, budget)?;
+                Ok(Some(self.seal_ordered_items(metadata, items)?))
+            }
+            TemplateEmission::Collection {
+                items: OrderedTemplateItems::Folded(_),
+                ..
+            } => Err(InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "Required ordered template lost its live members.",
+            )
+            .into()),
+            emission => {
+                let string_value = match emission {
+                    TemplateEmission::Output(value) => value,
+                    TemplateEmission::NoOutput => ConstStringValue::Text(string_table.intern("")),
+                    TemplateEmission::Collection { .. } => unreachable!(),
+                };
+                let mut metadata = {
+                    let view = builder.view(expression)?;
+                    ConstValueStore::metadata_from_view(view, ConstValueKind::RenderableTemplate)?
+                };
+                metadata.synthetic_interface_provenance = metadata
+                    .synthetic_interface_provenance
+                    .union(&result.provenance);
+                let value =
+                    constants.insert_value(metadata, ConstValuePayload::String(string_value))?;
+                charge_new_value_text(constants, string_table, value_count, budget)?;
+                Ok(Some(LiveValue::leaf(value, Permission::Writable)))
+            }
+        }
+    }
+
+    fn seal_ordered_items(
+        &mut self,
+        metadata: ConstValueMetadata,
+        items: Vec<TirOrderedValue>,
+    ) -> Result<LiveValue, ConstantFoldError> {
+        for item in &items {
+            self.validate_live_value(item.0, metadata.span)?;
+        }
+        self.precharge_live_constructor(
+            items.len(),
+            std::mem::size_of::<ConstValueId>(),
+            metadata.span,
+        )?;
+        let index = self.constants.value_count();
+        let shape = self.constants.insert_value(
+            metadata,
+            ConstValuePayload::Collection(items.iter().map(|item| item.0.shape).collect()),
+        )?;
+        register_precharged_value(self.constants, self.string_table, index, self.budget)?;
+        self.state
+            .storage
+            .allocate(shape, items.into_iter().map(|item| item.0), self.budget)
     }
 }
 
@@ -1534,6 +1592,10 @@ pub(crate) struct TirLiveItem {
     binding: LiveBinding,
     pub(crate) provenance: SyntheticInterfaceProvenance,
 }
+
+/// Attempt-local witness for one evaluated ordered contribution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TirOrderedValue(LiveValue);
 
 /// Executes required const calls at the selected TIR expression site with its active bindings.
 struct ExecutorSiteRewriter<'a> {
@@ -1662,6 +1724,117 @@ impl ExecutorSiteRewriter<'_> {
 }
 
 impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
+    fn evaluate_ordered_site(
+        &mut self,
+        expression: ExprId,
+        splice: bool,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<(TirOrderedValue, usize, SyntheticInterfaceProvenance), ConstantFoldError> {
+        self.with_bindings(inputs, |interpreter, bindings| {
+            let span = interpreter.builder.view(expression)?.span();
+            let Some(value) = interpreter.evaluate_expression(expression, bindings)? else {
+                return Err(unsupported_error(
+                    "ordered template contribution",
+                    span,
+                    interpreter.string_table,
+                ));
+            };
+            interpreter.validate_live_value(value, span)?;
+            let count = if splice {
+                let allocation = value.allocation.ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::ConstantEvaluation,
+                        "Ordered splice did not produce a live collection.",
+                    )
+                })?;
+                interpreter.state.storage.children(allocation).len()
+            } else {
+                1
+            };
+            let provenance = interpreter
+                .constants
+                .metadata(value.shape)
+                .map(|metadata| metadata.synthetic_interface_provenance.clone())
+                .unwrap_or_default();
+            Ok((TirOrderedValue(value), count, provenance))
+        })
+    }
+
+    fn append_ordered_members(
+        &mut self,
+        source: TirOrderedValue,
+        count: usize,
+        span: Option<SourceSpan>,
+        destination: &mut Vec<TirOrderedValue>,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<(), ConstantFoldError> {
+        self.with_bindings(
+            TirSiteInputs {
+                bindings: &[],
+                ..inputs
+            },
+            |interpreter, _| {
+                interpreter.validate_live_value(source.0, span)?;
+                let allocation = source
+                    .0
+                    .allocation
+                    .expect("validated ordered splice source");
+                let members = interpreter.state.storage.children(allocation);
+                debug_assert_eq!(members.len(), count);
+                destination.extend(members.map(TirOrderedValue));
+                Ok(())
+            },
+        )
+    }
+
+    fn seal_ordered_collection(
+        &mut self,
+        type_id: TypeId,
+        items: Vec<TirOrderedValue>,
+        provenance: SyntheticInterfaceProvenance,
+        span: Option<SourceSpan>,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<TirOrderedValue, ConstantFoldError> {
+        self.with_bindings(
+            TirSiteInputs {
+                bindings: &[],
+                ..inputs
+            },
+            |interpreter, _| {
+                let mut metadata =
+                    ConstValueMetadata::resolved(type_id, span, ValueMode::ImmutableOwned);
+                metadata.value_kind = ConstValueKind::Composite;
+                metadata.synthetic_interface_provenance = provenance;
+                Ok(TirOrderedValue(
+                    interpreter.seal_ordered_items(metadata, items)?,
+                ))
+            },
+        )
+    }
+
+    fn seal_ordered_string(
+        &mut self,
+        value: ConstStringValue,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<TirOrderedValue, ConstantFoldError> {
+        let metadata = ConstValueMetadata::resolved(
+            crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING,
+            self.budget.span,
+            ValueMode::ImmutableOwned,
+        );
+        let value = publish_live_ordered_string(
+            inputs.const_values,
+            inputs.string_table,
+            self.budget,
+            metadata,
+            value,
+        )?;
+        Ok(TirOrderedValue(LiveValue::leaf(
+            value,
+            Permission::Writable,
+        )))
+    }
+
     fn rewrite_site(
         &mut self,
         expression: ExprId,

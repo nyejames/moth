@@ -1826,6 +1826,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             } else {
                 TemplatePosition::EntryFragment
             },
+            crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
             string_table,
             &mut *self.path_fork,
         );
@@ -1952,6 +1953,16 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     TemplateEmission::NoOutput => {
                         ConstStringValue::Text(fold_context.string_table.intern(""))
                     }
+                    TemplateEmission::Collection { .. } => {
+                        drop(fold_context);
+                        return Err(self.error_messages(
+                            crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                                crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                                "ordered collection fold cannot fill a named const fragment slot",
+                            ),
+                            string_table,
+                        ));
+                    }
                 };
                 return Ok(FoldedConstTemplateResult {
                     value,
@@ -2009,6 +2020,15 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             TemplateEmission::Output(value) => value,
             TemplateEmission::NoOutput => {
                 ConstStringValue::Text(fold_context.string_table.intern(""))
+            }
+            TemplateEmission::Collection { .. } => {
+                return Err(self.error_messages(
+                    crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                        crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                        "ordered collection fold cannot fill a const fragment body",
+                    ),
+                    string_table,
+                ));
             }
         };
 
@@ -2085,6 +2105,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
     ) -> PreparedFailure {
         match error {
             TemplateError::Diagnostic(diagnostic)
+            | TemplateError::ReceiverlessCollection { diagnostic, .. }
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 self.diagnostic_messages(diagnostic, string_table)
             }

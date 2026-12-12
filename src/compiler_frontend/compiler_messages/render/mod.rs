@@ -1194,6 +1194,9 @@ fn deferred_feature_static_message(reason: &DeferredFeatureReason) -> &'static s
         DeferredFeatureReason::RuntimeAnonymousRecord => {
             "Runtime anonymous records are deferred. Use a compile-time receiving context (`#=`) for anonymous const records."
         }
+        DeferredFeatureReason::OrderedConstruction => {
+            "Runtime and generic ordered constructions are not supported yet."
+        }
     }
 }
 

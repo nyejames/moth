@@ -771,6 +771,12 @@ fn primitive_value_from_template(
         TemplateEmission::Output(value) => {
             Ok(primitive_value_from_const_string(value, string_table))
         }
+        TemplateEmission::Collection { .. } => Err(ExpressionParseError::from(
+            crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                "ordered collection fold cannot fill a config string field",
+            ),
+        )),
     }
 }
 

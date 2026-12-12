@@ -72,6 +72,7 @@ pub(super) fn maybe_parse_structural_helper_directive(
         directive_kind,
         StyleDirectiveKind::Core(CoreStyleDirectiveKind::Slot)
     ) {
+        build_state.body_only_directive_span = Some(token_stream.current_span());
         let slot_name = string_table.intern(SLOT_DIRECTIVE_NAME);
         let declaration = parse_slot_declaration(
             slot_name,

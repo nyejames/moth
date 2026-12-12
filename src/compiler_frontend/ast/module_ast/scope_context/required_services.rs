@@ -146,6 +146,7 @@ impl ScopeContext {
             string_table,
             expression_builder,
             const_values,
+            eager_ordered_types: None,
             template_const_loop_iteration_limit: self.shared.template_const_loop_iteration_limit,
             template_output_limits: None,
             template_work: None,

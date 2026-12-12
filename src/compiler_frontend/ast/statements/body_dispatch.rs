@@ -162,6 +162,7 @@ fn parse_statement_template(
         const_values,
         vec![],
         position,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         string_table,
         path_fork,
     )?;

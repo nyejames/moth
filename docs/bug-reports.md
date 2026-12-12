@@ -224,3 +224,9 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
 - Where: the const fold in `tir/fold/reducer.rs` treats raw body whitespace as emission. The runtime handoff in `tir/handoff_materialization.rs` forwards the whitespace bytes. HIR in `hir/hir_expression/templates/render_append.rs` excludes whitespace-only text from output selection and skips the output-conditioned wrapper.
 - Nested variant: publish `nested #= [:[box:[if true: ]][$slot]]` from another module. With a runtime sibling `[if show:extra]` and `show = false`, rendering a local copy produces `""`, but rendering the import produces `"<b> </b>"`. Const publication flattens the nested decorator with its already-selected body. The nested runtime mismatch reproduces unchanged on base `d546a67e2`.
 - Next: agree on one rule for both lanes, then verify both direct and nested decorators across imports.
+
+### Template contributions do not propagate failures to an enclosing catch
+
+- Inside a const function with `source = [1, 2]`, `text String = [:[source.get(9)]] catch: return "x";` reports `MOTH-SYNTAX-0002` at `catch` on base `8ecaba65a`. The ordered form `values [I32] = [:[source.get(9)][2]] catch: return 7;` reports the same diagnostic.
+- The ordinary bracket `values [I32] = [source.get(9), 2] catch: return 7;` recovers and returns `7`.
+- Investigate how the expression parser returns template values to the receiver and how the catch boundary discovers fallible operands retained in TIR.

@@ -188,6 +188,9 @@ pub(super) fn append_template_result_to_buffer(
             Ok(())
         }
         TemplateEmission::Output(output) => {
+            if output_state.is_ordered() {
+                return output_state.append_ordered_string(output, fold_context);
+            }
             if output_state.projection_pieces.is_some() {
                 output_state.append_pieces(projection_pieces.as_deref())?;
             }
@@ -195,6 +198,13 @@ pub(super) fn append_template_result_to_buffer(
             output_state.emitted_output = true;
             Ok(())
         }
+        TemplateEmission::Collection { .. } => Err(
+            crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                "An ordered child reached a text wrapper reducer.",
+            )
+            .into(),
+        ),
     }
 }
 
@@ -234,6 +244,22 @@ pub(super) fn fold_conditional_child_wrappers_around_emission(
             ConstStringValue::Text(fold_context.string_table.intern(""))
         }
         TemplateEmission::Output(output) => output,
+        TemplateEmission::Collection { .. } => {
+            if !wrapper_references.is_empty() {
+                return Err(
+                    crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                        crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                        "ordered collection fold cannot apply text wrappers",
+                    )
+                    .into(),
+                );
+            }
+            return Ok(TemplateFoldResult::with_projection(
+                emission,
+                provenance,
+                projection_pieces,
+            ));
+        }
     };
 
     if wrapper_references.is_empty() {
@@ -287,6 +313,15 @@ pub(super) fn fold_conditional_child_wrappers_around_emission(
                     provenance,
                     projection_pieces,
                 ));
+            }
+            TemplateEmission::Collection { .. } => {
+                return Err(
+                    crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                        crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                        "ordered collection fold cannot apply text wrappers",
+                    )
+                    .into(),
+                );
             }
         };
         current_provenance = provenance;

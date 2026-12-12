@@ -290,7 +290,7 @@ template comment, valid only as a template-body child. An ordinary body child co
             [: Deferred]
             [: None for the coordinated cutover]
             [: Frontend / MON / backends]
-            [$md: The compiler must replace the separate text type with a predefined `String` alias for `["[Char]"]`. The exact binding remains protected in Moth. Shared lexical reservation must end so MON can use `String` as a name and source values can use `string`. Source work includes single-element head items, one-level `..` spread, body and slot composition by receiving type, empty-body diagnostics and character-only deferred producers. MON shares the literal subset. It never evaluates a template.]
+            [$md: The compiler must replace the separate text type with a predefined `String` alias for `["[Char]"]`. The exact binding remains protected in Moth. Shared lexical reservation must end so MON can use `String` as a name and source values can use `string`. Source work includes single-element head items, one-level `..` spread, body and slot composition by receiving type, empty-body diagnostics and character-only deferred producers. MON shares the literal subset. It never evaluates a template. Under a known [$html:<code>&#91;T&#93;</code>] receiver, colon bodies already build ordered collections in const folding and required const functions: a `T` child stores one element and a [$html:<code>&#91;T&#93;</code>] child adds its elements. Runtime and generic ordered bodies report a deferred diagnostic, and receiverless bodies stay text.]
         ]
 
         [data:

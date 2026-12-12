@@ -682,7 +682,11 @@ fn copy_tir_node_with_active_slot_plan(
         TemplateIrNodeKind::Provenance(_) => Ok(source_node_id),
         TemplateIrNodeKind::RetainedNumericIntake(role) => {
             let copied_role = match role {
-                RetainedNumericIntakeRole::HeadExpression { expression_site } => {
+                RetainedNumericIntakeRole::Expression {
+                    expression_site,
+                    origin,
+                    output,
+                } => {
                     copy_state.record_dynamic_expression();
 
                     let copied_site = remap_expression_site_id(store);
@@ -690,8 +694,10 @@ fn copy_tir_node_with_active_slot_plan(
                         identity_remap.record_expression_site(expression_site, copied_site);
                     }
 
-                    RetainedNumericIntakeRole::HeadExpression {
+                    RetainedNumericIntakeRole::Expression {
                         expression_site: copied_site,
+                        origin,
+                        output,
                     }
                 }
 
@@ -841,6 +847,7 @@ fn copy_retained_control_flow_body(
     )?;
 
     let copied_render_unit = match render_unit {
+        Some(RetainedControlFlowRenderUnit::Ordered) => render_unit,
         Some(RetainedControlFlowRenderUnit::Conditional) => {
             Some(RetainedControlFlowRenderUnit::Conditional)
         }

@@ -732,6 +732,11 @@ fn parse_call_arguments_inner(
             },
             numeric_retention == CallArgumentNumericRetention::Retain,
         );
+        input.construction_receiver =
+            parameter_expectation.and_then(|expectation| match expectation.expected_type {
+                ExpectedParameterType::Known(type_id) => Some(type_id),
+                _ => None,
+            });
         if construction_shape.is_some() || retains_known_aggregate || generic_slot {
             input = input.with_retained_pending_numeric_fragment();
         }

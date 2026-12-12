@@ -847,14 +847,18 @@ impl AstExpressionBuilder {
         template: Template,
         mode: ValueMode,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
+        self.typed_template(template, builtin_type_ids::STRING, mode)
+    }
+
+    pub(crate) fn typed_template(
+        &mut self,
+        template: Template,
+        type_id: TypeId,
+        mode: ValueMode,
+    ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
         let span = template.span;
         let template = self.append_template(template, span)?;
-        self.append_expression(
-            ExpressionOp::Template(template),
-            span,
-            builtin_type_ids::STRING,
-            mode,
-        )
+        self.append_expression(ExpressionOp::Template(template), span, type_id, mode)
     }
 
     pub(crate) fn resolved_operation(

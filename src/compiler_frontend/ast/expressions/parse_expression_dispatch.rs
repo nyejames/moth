@@ -117,6 +117,9 @@ impl GroupFrame {
 pub(super) struct ExpressionDispatchState<'a> {
     pub(super) expected_type: &'a mut ExpectedType,
     pub(super) cast_target_context: &'a mut CastTargetContext,
+    pub(super) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
+    pub(super) ordered_literal_receiver:
+        Option<super::parse_expression_input::OrderedLiteralReceiver>,
     pub(super) value_mode: &'a ValueMode,
     pub(super) consume_closing_parenthesis: bool,
     pub(super) allow_boundary_catch: bool,
@@ -266,6 +269,10 @@ fn reject_operand_after_value_template(
             state.const_values,
             state.consume_closing_parenthesis,
             state.value_mode,
+            state
+                .construction_receiver
+                .map_or(*state.expected_type, ExpectedType::Known),
+            *state.cast_target_context,
             string_table,
             path_fork,
         )?;
@@ -788,8 +795,19 @@ fn dispatch_non_group_expression_token(
         | TokenTag::BOOL_LITERAL
         | TokenTag::CHAR_LITERAL
         | TokenTag::NONE_LITERAL => {
+            let mut literal_expected;
+            let expected_type = if token_stream.current_tag() == TokenTag::NONE_LITERAL
+                && let Some(type_id) = state.ordered_literal_receiver.and_then(|receiver| {
+                    receiver.optional_literal_target(type_interner.environment())
+                }) {
+                // `none` needs an optional receiver; the entire operand may still splice.
+                literal_expected = ExpectedType::Known(type_id);
+                &mut literal_expected
+            } else {
+                &mut *state.expected_type
+            };
             let mut literal_state = LiteralParseState {
-                expected_type: state.expected_type,
+                expected_type,
                 value_mode: state.value_mode,
                 expression: state.expression,
                 next_number_negative: state.next_number_negative,
@@ -878,6 +896,11 @@ fn dispatch_non_group_expression_token(
             let opening = Some(token_stream.current_span());
             if !head.is_structural() {
                 reject_adjacent_operand(state.expression, opening)?;
+                let ordered = state.ordered_literal_receiver.filter(|_| {
+                    head.closing_position.is_some_and(|close| {
+                        crate::compiler_frontend::ast::statements::collections::bracket_supplies_ordered_contribution(token_stream, close)
+                    })
+                });
                 let literal = parse_bracket_literal(
                     ExpressionParseResources {
                         token_stream,
@@ -894,20 +917,39 @@ fn dispatch_non_group_expression_token(
                     &head,
                     state.mismatch_context,
                     state.retain_pending_numeric_fragment,
+                    ordered,
                 )?;
-                state.expression.push(match literal {
-                    BracketLiteral::Ready(value) => ExpressionRpnItem::Operand(value.id()),
+                token_stream.advance();
+                match literal {
+                    BracketLiteral::Ready(value) => push_expression_operand_with_span(
+                        token_stream,
+                        context,
+                        type_interner,
+                        expression_builder,
+                        const_values,
+                        string_table,
+                        state.expression,
+                        state.allow_boundary_catch,
+                        ExpressionOperandInput {
+                            operand: value,
+                            wrapper_span: opening,
+                            template_head_item: state.template_head_item,
+                        },
+                        path_fork,
+                    )?,
                     BracketLiteral::Retained(expression) => {
-                        ExpressionRpnItem::PendingNumericExpression {
-                            expression: Box::new(expression),
-                            span: opening,
-                        }
+                        state
+                            .expression
+                            .push(ExpressionRpnItem::PendingNumericExpression {
+                                expression: Box::new(expression),
+                                span: opening,
+                            });
                     }
                     BracketLiteral::Incomplete(literal) => {
                         return Err(missing_literal_type_error(literal.missing_element_span));
                     }
-                });
-                return Ok(ExpressionTokenStep::Advance);
+                }
+                return Ok(ExpressionTokenStep::Continue);
             }
 
             let template_expression = parse_template_expression(
@@ -918,6 +960,10 @@ fn dispatch_non_group_expression_token(
                 const_values,
                 state.consume_closing_parenthesis,
                 state.value_mode,
+                state
+                    .construction_receiver
+                    .map_or(*state.expected_type, ExpectedType::Known),
+                *state.cast_target_context,
                 string_table,
                 path_fork,
             )?;

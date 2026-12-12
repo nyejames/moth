@@ -14,8 +14,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticVi
 use crate::compiler_frontend::compiler_messages::render::RenderedPayload;
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, CompilerStage, InvalidTemplateSlotReason,
-    InvalidTemplateStructureReason, StoredTemplateHeadConflict, TemplateHeadConflictOwner,
-    TemplateHeadConflictReason, TemplateHeadItemKind,
+    InvalidTemplateStructureReason, OrderedConstructionRestriction, StoredTemplateHeadConflict,
+    TemplateHeadConflictOwner, TemplateHeadConflictReason, TemplateHeadItemKind,
 };
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
@@ -467,6 +467,8 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
                 RedundantTemplateBodyRepair::ComposeText => "Compose the values as separate text children, as in `[:[1][2]]`.",
                 RedundantTemplateBodyRepair::EntryTextBody => "Use an explicit text body, as in `[:[f()]]` or `[:[a][b]]`. Keep any `~` prefix.",
                 RedundantTemplateBodyRepair::SupplyContent => "Keep the colon and supply body content.",
+                RedundantTemplateBodyRepair::PreserveCollection => "Keep the collection by writing `[[1]]` instead of `[1:]`.",
+                RedundantTemplateBodyRepair::RemoveCollectionColon => "Remove the colon, as in `[1]` instead of `[1:]`.",
             };
             format!("This colon introduces no body content. {advice}")
         }
@@ -607,6 +609,54 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         }
         InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper => {
             "A compile-time template cannot export this unresolved `$supplied` guard: its guarded content produces no compile-time output, so the wrapper that applies only when that content emits output is dropped from the projection. Keep the guard outside output-conditioned wrappers.".to_string()
+        }
+        InvalidTemplateStructureReason::OrderedConstruction { restriction } => {
+            ordered_construction_restriction_message(restriction).to_owned()
+        }
+    }
+}
+
+fn ordered_construction_restriction_message(
+    restriction: OrderedConstructionRestriction,
+) -> &'static str {
+    match restriction {
+        OrderedConstructionRestriction::Slot => {
+            "Typed slots are not available in an ordered construction yet."
+        }
+        OrderedConstructionRestriction::Insert => {
+            "Named inserts cannot appear in an ordered construction."
+        }
+        OrderedConstructionRestriction::Supplied => {
+            "`$supplied` cannot appear in an ordered construction."
+        }
+        OrderedConstructionRestriction::Before => "`$before` cannot wrap an ordered construction.",
+        OrderedConstructionRestriction::After => "`$after` cannot wrap an ordered construction.",
+        OrderedConstructionRestriction::Fresh => {
+            "`$fresh` cannot appear in an ordered construction."
+        }
+        OrderedConstructionRestriction::Formatter => {
+            "Formatters require character output and cannot apply to an ordered construction."
+        }
+        OrderedConstructionRestriction::Wrapper => {
+            "Wrappers cannot apply to an ordered construction."
+        }
+        OrderedConstructionRestriction::RawText => {
+            "Raw text cannot supply elements of an ordered construction. Discard layout, or interpolate typed children."
+        }
+        OrderedConstructionRestriction::FixedDestination => {
+            "A fixed collection destination cannot use a structural construction yet."
+        }
+        OrderedConstructionRestriction::RawFormatter => {
+            "`$raw` requires character output and cannot apply to an ordered construction."
+        }
+        OrderedConstructionRestriction::ConflictingEvidence => {
+            "These contributions do not share one element type. Add a receiving type."
+        }
+        OrderedConstructionRestriction::EmptyBody => {
+            "A template colon must introduce content. Use `[]` for an empty collection."
+        }
+        OrderedConstructionRestriction::EmptyScalarChild => {
+            "A template colon must introduce content. Supply an element or omit this child."
         }
     }
 }

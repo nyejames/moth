@@ -44,20 +44,24 @@
 
 use crate::compiler_frontend::ast::ast_nodes::AstNode;
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstExecutionMeter, ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
+    ConstExecutionMeter, ConstMemoryCharge, ConstStringValue, ConstValueId, ConstValueMetadata,
+    ConstValuePayload, ConstValueStore, StagedValueBudget,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
+use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
+use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template_folding::{
-    TemplateOutputLimits, TemplateOutputMeter, TemplateWorkBudget,
+    FoldedOrderedMembers, TemplateOutputLimits, TemplateOutputMeter, TemplateWorkBudget,
 };
-use crate::compiler_frontend::compiler_errors::InfrastructureErrors;
+use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
-use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
@@ -74,10 +78,105 @@ mod state;
 mod storage;
 mod values;
 
-pub(crate) use eligibility::const_body_rejection_diagnostic;
-pub(crate) use execute::{TirCollectionCapture, TirLiveItem};
+pub(crate) use budget::EagerOrderedPublication;
+pub(crate) use eligibility::{
+    ConstExpressionSafety, classify_const_expression, const_body_rejection_diagnostic,
+};
+pub(crate) use execute::{TirCollectionCapture, TirLiveItem, TirOrderedValue};
 pub(crate) use rewrite::rewrite_required_const_calls;
 pub(crate) use state::ConstExecutionServices;
+
+pub(crate) fn standalone_template_budget(
+    constants: &ConstValueStore,
+    span: Option<SourceSpan>,
+) -> (TemplateOutputLimits, TemplateWorkBudget) {
+    let budget = budget::ExecutionBudget::new(constants.execution_meter());
+    (
+        budget.template_output_limits(span),
+        budget.template_work(span),
+    )
+}
+
+pub(super) fn occurrence_payload_bytes(payload: &ConstValuePayload) -> usize {
+    budget::occurrence_payload_allocation(payload).0
+}
+
+/// Grow geometrically under the retained-memory meter, then append without any
+/// implicit growth. The tracked capacity moves with the published payload.
+pub(crate) fn reserve_ordered_members(
+    destination: &mut FoldedOrderedMembers,
+    additional: usize,
+) -> Result<(), TemplateError> {
+    let values = &mut destination.values;
+    let required = values.len().saturating_add(additional);
+    let old = values.capacity();
+    if required <= old {
+        return Ok(());
+    }
+    let capacity = required.max(old.saturating_mul(2)).max(4);
+    if let Some(work) = &destination.work {
+        let bytes = (capacity - old).saturating_mul(std::mem::size_of::<ConstValueId>());
+        budget::ExecutionBudget::retain_attempt_memory(
+            &work.meter,
+            &work.attempt,
+            bytes,
+            work.span,
+        )?;
+        if let Some(charge) = &mut destination.charge {
+            charge.set_bytes(charge.bytes() + bytes);
+        } else {
+            destination.charge = Some(ConstMemoryCharge::new(&work.meter, &work.attempt, bytes));
+        }
+    }
+    values.reserve_exact(capacity - values.len());
+    debug_assert_eq!(values.capacity(), capacity);
+    Ok(())
+}
+
+pub(crate) fn publish_eager_ordered(
+    constants: &mut ConstValueStore,
+    mut metadata: ConstValueMetadata,
+    items: FoldedOrderedMembers,
+) -> Result<ConstValueId, TemplateError> {
+    let work = items.work.as_ref().ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::ConstantEvaluation,
+            "Eager ordered publication lost its fold budget.",
+        )
+    })?;
+    metadata.value_kind = ConstValueKind::Composite;
+    let mut publication = EagerOrderedPublication::new(work, metadata.span);
+    publication.charge_scratch(
+        metadata
+            .synthetic_interface_provenance
+            .owned_allocation_bytes(),
+    )?;
+    let value = publication.publish(
+        constants,
+        metadata,
+        ConstValuePayload::Collection(items.values),
+    )?;
+    if let Some(mut charge) = items.charge {
+        charge.set_bytes(0); // The published payload owns the already charged backing.
+    }
+    Ok(value)
+}
+
+pub(crate) fn publish_eager_ordered_string(
+    constants: &mut ConstValueStore,
+    strings: &StringTable,
+    value: ConstStringValue,
+    work: &TemplateWorkBudget,
+) -> Result<ConstValueId, TemplateError> {
+    let metadata = ConstValueMetadata::resolved(
+        builtin_type_ids::STRING,
+        work.span,
+        ValueMode::ImmutableOwned,
+    );
+    let mut publication = EagerOrderedPublication::new(work, metadata.span);
+    publication.retain_text_value(&value, strings, &metadata.synthetic_interface_provenance)?;
+    publication.publish(constants, metadata, ConstValuePayload::String(value))
+}
 
 use eligibility::validate_const_body_expressions;
 use instructions::{ConstInstruction, compile_body};
