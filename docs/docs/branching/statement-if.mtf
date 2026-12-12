@@ -15,7 +15,7 @@ A binary `if` statement runs a block when its condition is `true`.
 - The `if` body and optional `else` body are child scopes.
 - The condition precedes one pair of braces enclosing both branches. The opening brace starts the first body and a line-initial `else:` starts the second.
 - The closing brace completes the conditional. An `else` after it needs an enclosing conditional.
-- Statement `if` is non-exhaustive when no `else` is written.
+- A binary `if` statement without `else:` does nothing when its condition is false.
 - A statement branch does not produce a value merely because its body contains expressions.
 
 Block and branch placement follows @../language-overview/#blocks-and-statements (Blocks and statements).

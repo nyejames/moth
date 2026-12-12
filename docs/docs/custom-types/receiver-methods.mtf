@@ -52,8 +52,9 @@ its receiver:
 Variants have no separate methods. Anonymous types have no directly attached
 methods either.
 
-For a generic Custom Type, the method's parameters must align with the
-type's declaration. Methods on one concrete generic instance remain invalid.
+For a generic Custom Type, the method's parameters must match the type's
+parameters in order and limit. Methods on one concrete generic instance
+remain invalid.
 See @../generics/#generic-instances (Generic instances).
 
 Use a free function for a builtin scalar, an imported or dependency-provided
@@ -65,7 +66,8 @@ retain their own builtin operations.
 
 A file that receives a value can call the methods its type provides, even
 when that file does not bind the type name. Naming the type in an annotation,
-constructor, conformance declaration or bound requires its name in scope.
+constructor or conformance declaration requires its name in scope.
+A trait used as a generic limit must be visible at the generic declaration.
 
 A module that exposes a type also exposes its same-file methods. Methods
 cannot be imported, aliased or re-exported independently. A namespace binding

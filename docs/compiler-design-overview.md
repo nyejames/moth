@@ -476,7 +476,7 @@ Named callables put the signature and body inside braces. A colon separates the 
 
 One retained-shell parser classifies declarations from their context, markers and signature/body structure. It records bounded ranges without parse-failure retry, competing syntax scans or dependence on capitalisation. The compiler validates naming after the declaration category is known. Ordinary value-like names, including functions, fields, captures, regions, namespaces and all constants, use `snake_case`. Types, type aliases, variants and generic parameters use `PascalCase`, while traits use `UPPER_CASE`. Dependency aliases and public renames follow the resolved symbol category during binding. Unicode lexical validity stays shared, while category-specific case diagnostics remain compiler-owned. Head-only foreign annotations follow the same delimiter policy within their existing bounded ABI grammar.
 
-Retain a top-level `name = reference` once, including the unresolved reference and both source spans. Its category can depend on an imported trait. Leave that decision to binding.
+Retain a top-level `name = reference` once, including the unresolved reference and both source spans. Its category can depend on an imported trait. Defer the category and any runtime placement check for this form to binding.
 
 Source-kind adapters may synthesise ordinary declarations. The `@mod` and `@package` roles reject authored root runtime/output activity. `@entry` retains the corresponding dormant work and fragment facts.
 
@@ -498,7 +498,7 @@ Input-contract shells do not create provider edges. Config compilation precedes 
 
 Binding resolves retained clauses against immutable provider interfaces and produces `BoundModuleHeaders`: stable origins/export bindings, canonical types and folded values, final file-local visibility, source and binding-package namespaces, receiver surfaces, prelude/builtin reservations and completed collision results.
 
-Resolve the reference in a retained `name = reference` before checking the name or admitting entry work. A single visible trait or closed numeric family on the right declares file-private generic metadata. A value reference keeps the ordinary binding rules. Neither capitalisation nor a second parse chooses the role. A generic declaration requires no value initialiser or constant evaluation.
+For a retained top-level `name = reference`, check whether the right side names a visible trait or closed numeric family in the completed file scope. Include forward and imported traits. A limit declares file-private generic metadata and creates no entry work or constant evaluation. Otherwise keep the ordinary binding path. In particular, a reference absent from the file scope can read an earlier entry-local value. Stage 4 resolves those reads in statement order and diagnoses missing, forward and self references. Apply category naming after classification. Neither capitalisation nor a second parse chooses the role.
 
 Provider-created binding interfaces may be available before source compilation. Source providers must compile first. Binding never copies provider declarations into a consumer, reparses source or bypasses a facade. It passes resolved file-reference facts to AST without interpreting their value meaning.
 

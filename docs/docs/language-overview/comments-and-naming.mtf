@@ -62,8 +62,9 @@ valid in structurally determined categories. These checks use Unicode
 character properties rather than imposing an ASCII-only identifier policy.
 
 Compile-time evaluation and declaration category are separate. `#` does not
-make a name type-like or permit uppercase value constants. In `Item = ANY`, the right side resolves to a trait, so `Item` names a
-reusable generic. A value on the right keeps its ordinary binding rules.
+make a name type-like or permit uppercase value constants. In `Item = ANY`,
+the right side resolves to a trait, so `Item` names a reusable generic.
+A value on the right keeps its ordinary binding rules.
 See @../generics/#generic-declarations (Generic declarations).
 
 The parser may use case when ranking repairs for malformed input. It cannot
