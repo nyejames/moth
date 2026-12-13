@@ -1,6 +1,6 @@
 # Constraint contracts and structured comments
 
-Status: design for review, to be delivered after the coordinated syntax cutover. The approved changes in sections 1-6 supersede the named source forms when their respective migration lands. Until then, the existing language references and progress matrix describe the current surface. Section 7 is a research direction, not accepted proof syntax or a prerequisite.
+Status: accepted post-cutover design. Sections 1-6 define the approved replacement surface, to be implemented after the coordinated syntax migration and required frontend/const work. Until each follow-up lands, the existing language references govern the in-flight grammar and the progress matrix records actual support. Section 7 points to pending research, not accepted proof syntax or a prerequisite.
 
 This design separates three roles: directives configure a construct, constraints require proof of a property and comments document source. Preserve existing semantics unless this document explicitly changes them. There is no compatibility dialect.
 
@@ -47,7 +47,7 @@ sum_small {
 }
 ```
 
-A constraint is an individual comma-separated head item, prefixed by `must`. Canonical style places these items before parameters, one per line. For the initial grammar require a contiguous constraint prefix before parameters and the result arrow at that head's own depth. A head may contain constraints without parameters or results. The implementation colon still follows the head. Head-only requirements have no colon. Use one `must` per constraint, never a grouped list, bare uppercase head item, `must not` negation or `must::` selector. A duplicate name within one head is an error with both locations. Order is semantically irrelevant.
+A constraint is an individual comma-separated head item, prefixed by `must`. Canonical style places these items before parameters, one per line. Require a contiguous constraint prefix before parameters and the result arrow at that head's own depth. A head may contain constraints without parameters or results. The implementation colon still follows the head. Head-only requirements have no colon. Use one `must` per constraint, never a grouped list, bare uppercase head item, `must not` negation or `must::` selector. A duplicate name within one head is an error with both locations. Order is semantically irrelevant.
 
 A named free function, method or generic function declares its requirements in its head, not in a preceding attachment. Constraints govern invocation of its runtime body. Preserve the current rejection of numeric constraints on const function heads and inside const function bodies. Parameter defaults remain declaration-owned compile-time expressions, not runtime invocation effects. Existing argument evaluation at a call site remains the caller's work.
 
@@ -141,7 +141,7 @@ The grammar and retained constraints can be delivered before closure execution. 
 
 Protect the exact Moth source names `NOT_FAIL`, `NOT_USE_FAST_MATH` and `NOT_SUSPEND` in semantic name resolution, analogous to `ANY`. Do not place them in the shared lexical keyword/reserved-word inventory. A user cannot redefine, shadow, import or alias a declaration to one of these exact names. Do not create a case-insensitive or leading-underscore reservation. `not_fail`, `NotFail` and `_NOT_FAIL` remain available in Moth subject to ordinary category and lexical rules. All exact and variant spellings remain available as MON names. Do not reserve future candidate names.
 
-Use one compiler-owned exact-name classifier/identity for the three constraints. In a head or prefix obligation position, `must` selects this vocabulary. At a type/trait conformance site, use the existing trait resolver and reject a builtin constraint as the wrong contract kind. Resolve context structurally before naming. Unknown names in constraint position receive a constraint-specific error, never an implicit trait lookup or value lookup.
+Use one compiler-owned exact-name classifier/identity for the three constraints. For this migration, in a head or prefix obligation position, `must` selects this builtin vocabulary. At a type/trait conformance site, use the existing trait resolver and reject a builtin constraint as the wrong contract kind. Resolve context structurally before naming. Unknown names in constraint position receive a constraint-specific error, never an implicit trait lookup or value lookup. User-defined and imported constraint identities remain a separate future design.
 
 Keep authored required contracts, resolved callable effects and discharged evidence distinct. A declaration or assumed initial state is not proof. A compact finite set and source spans suffice for current requirements. Consume existing fast-use, escaping-error, trap and eventual suspension facts through the existing summary convergence. Do not store another summary or add general effect parameters, a registry of executable proof hooks, a new solver or a new fingerprint domain. Declaration-only requirements belong to signature/trait metadata, with method/statement verification consuming the existing semantic owners. Retain canonical constraint identities and declared nested requirements across interfaces, re-exports, generic materialisation and compatible invocation. Do not send donor-local IDs or spans as semantic identity.
 
@@ -167,9 +167,9 @@ add {
 
 Replace `$doc value` with a documentation template in code comment syntax. Exactly `--[` with no whitespace between dashes and bracket starts the structured form at the start of a logical code line, after optional indentation. Ordinary `--`, `-- [` and a trailing comment after executable code retain single-line comment behaviour. In raw template text, .mtf text, quoted data and embedded languages, the sequence retains its host meaning. A structured comment ends at its matching template closer, which may span lines. The inner template uses ordinary nested delimiter, text and formatter semantics. A missing or malformed closer receives the ordinary source diagnostic with the opening site. Only whitespace or an ordinary trailing comment follows the closer on that logical line.
 
-A documentation template receives `String` and uses ordinary compile-time construction and folding. It may use constants, expressions, completed wrappers, nested templates and explicit `$md`. It must fully resolve to eligible documentation text and cannot require runtime evaluation, expose an unresolved slot/helper, publish a builder slot or create an executable fragment. Preserve the old documentation operand's text/resource restrictions. No implicit Markdown mode is introduced in .moth. Use the existing declaring environment and visibility/ordering rules, not the target's parameter or body scope. Structural dependencies needed for evaluated documentation follow the normal graph, visibility and invalidation rules. Documentation and its dependencies do not create runtime calls, assets or entry fragments merely by being documented.
+A documentation template receives `String` and uses ordinary compile-time construction and folding. It may use constants, expressions, completed wrappers, nested templates and explicit `$md`. It must fully resolve to eligible documentation text and cannot require runtime evaluation, expose an unresolved slot/helper, publish a builder slot or create an executable fragment. Preserve the old documentation operand's text/resource restrictions. No implicit Markdown mode is introduced in .moth. Use the existing declaring environment and visibility/ordering rules, not the target's parameter or body scope. File documentation uses the owning file's top-level environment and existing compile-time dependency rules. Structural dependencies needed for evaluated documentation follow the normal graph, visibility and invalidation rules. Documentation and its dependencies do not create runtime calls, assets or entry fragments merely by being documented.
 
-Documentation attaches to the next eligible declaration (including existing eligible local declarations) across its prefix modifiers and ordinary comment-only lines. A blank physical line after the comment breaks attachment. The target must start on a later line. Allow one document per target. Missing, duplicate or unsuitable targets are diagnosed, never searched past. A structured comment can also document its file: an initial documentation template before the first source item, separated by a blank line or EOF, is file documentation. Permit leading ordinary comments and whitespace, and only one such file document. An initial template immediately followed by its eligible declaration (possibly via modifiers) documents that declaration instead. Blank lines inside a balanced documentation body are content, not attachment boundaries. File metadata is keyed by its owning logical source. It does not manufacture a declaration or change file roles.
+Documentation attaches to the next eligible declaration (including existing eligible local declarations) across its prefix modifiers and intervening ordinary or standalone TODO comment-only lines. A TODO contributes no attachment of its own and cannot satisfy a missing target. A blank physical line after the comment breaks attachment. The target must start on a later line. Allow one document per target. Missing, duplicate or unsuitable targets are diagnosed, never searched past. A structured comment can also document its file: an initial documentation template before the first source item, separated by a blank line or EOF, is file documentation. Permit leading ordinary comments, standalone TODO comments and whitespace, and only one such file document. An initial template immediately followed by its eligible declaration (possibly via modifiers) documents that declaration instead. Blank lines inside a balanced documentation body are content, not attachment boundaries. File metadata is keyed by its owning logical source. It does not manufacture a declaration or change file roles.
 
 ```moth
 --[$md:
@@ -190,44 +190,30 @@ This deliberately changes the old TODO's compile-time validation. It also gives 
 
 Reuse the ordinary lexer and template parser/formatter/TIR preparation. Retain the structured comment as an authored non-executable metadata occurrence, with source-owned token ranges and exact spans. Header and statement owners attach it without reparsing source. Reuse the existing folded documentation metadata owner and documentation fingerprint, adding file ownership only where needed. TODO discard should reuse the note's balanced-body skip, not add another template evaluator or scan. No documentation/TODO node enters HIR or runtime fragment assembly. Update the Moth highlighter and editor comment command without changing other language profiles or MON comment semantics.
 
-## 7. Future whole-proof constraints (exploration only)
+## 7. Future whole-proof constraints (pending design)
 
-The [verified constraints proposal in PR #62](https://github.com/nyejames/moth/pull/62) explores a module-local `proofs/` convention and a path-based `$ensures` directive. It has no active implementation. Revisit it in late beta after built-in testing. Prefer exploring the following spelling rather than a new directive or a globally reserved name per property:
+The [verified constraints with Moth predicates](verified-constraints-proposal.md)
+draft explores user-authored ALL_CAPS mathematical specifications, imported
+and applied through the same `must` syntax. The initial research direction
+is a distinct function-shaped declaration with a Bool predicate body, not
+a path-specific directive or another globally reserved name per property.
+Parameterised specifications remain a later possibility.
 
-```moth
-capped_add {
-    must @proofs/capped_sum,
-    left U8, right U8 -> U8
-:
-    return left + right catch then 255
-}
-```
+Reopen this design in late beta after built-in testing. This draft replaces
+the earlier proof-path starting point in PR #62 without accepting a new
+grammar or reserving additional names. Keep the builtin vocabulary small
+and review its stability before beta. Package specifications would supply
+properties to prove, never authority to approve their own evidence.
 
-```moth
--- proofs/capped_sum.moth
-capped_sum {
-    left U8, right U8, actual U8 -> Bool
-:
-    a U16 = cast left
-    b U16 = cast right
-    sum U16 = a + b catch { return false }
-    if sum > 255 { return actual is 255 }
-    return actual is sum
-}
-```
-
-The path would identify a required postcondition, not a function to execute at runtime, a macro or a user-supplied verifier. The first experiment retains the original proposal's exact immutable input/result matching, one Bool predicate, fixed-width integers and Bool, local bindings, branches, checked arithmetic, widening casts and local recovery. Automatically prove purity, determinism, termination, non-suspension and infallibility for both functions. Do not require manually restating the prerequisites. The predicate cannot call the implementation or depend on the guarantee it is proving. Preserve the ordinary borrow/lifetime and failure rules. A predicate about a result cannot itself prove absence of IO, intermediate traps, suspension or termination.
-
-Explore a module-local proof path first with explicit lookup, ordinary source identity and tracked proof-only dependencies. A later package may publish a named proof contract with stable origin and versioned semantics and a consumer may refer to it by an explicit package-qualified proof path or an imported proof identity. Exact export/selection grammar, the special `proofs/` ownership convention, how generic specifications and traits/callbacks apply, predicate dependency closure and evidence transport remain research. Do not enable ordinary runtime import of proof-only code merely to implement this route. Normal no-shadowing and explicit selection should govern any future imported name. A package property must not require reserving a bare builtin spelling globally.
-
-The compiler owns the proof obligation and its semantics. A proof source or package specifies what to prove, not an arbitrary Rust/JS/WAT callback that approves its own claim. Do not grant solver privileges by package origin. A future solver or verified certificate must establish the exact obligation under the compiler's trusted semantics. Never accept sampled runs, a timed-out or inconclusive proof or an unvalidated package claim as proof. No runtime fallback to assert. Keep mandatory proof independent of target and profile, with deterministic work limits, stable identity and appropriate dependency invalidation. Show a checked/replayed counterexample where possible. Keep operational tool failure distinct from an unproven source obligation. Proving an obligation must not weaken borrow or lifetime validation.
-
-A proof contract could eventually be shared by multiple implementations (for example a sortedness or length-preservation property). Execution-effect constraints and relational postconditions have different proof domains, even when both use `must`. The original late-beta experiment remains the right scope: no general contracts with preconditions, effect polymorphism, arbitrary user-defined compiler effects or solver extension framework in this migration. The separate checked-proof-budget research changes proof effort, not source semantics, and is not a constraint of its own.
-
-Before beta stability, decide and document the policy for the builtin constraint vocabulary. Prefer freezing the unqualified names and adding specialised properties through explicit proof identities rather than globally reserving more user names. An indispensable future compiler-owned guarantee may need its own explicit qualification or a versioned language change. Do not reserve `ENSURES`, `TERMINATE`, `BE_PURE`, `NOT_WRAP` or other candidates pre-emptively. Do not implement placeholder path grammar, public proof identities, proof-only package resolution or speculative extension hooks now. The required/proven/evidence separation in section 5 leaves a suitable boundary without imposing today's users or compiler on an unproved future design.
+The immediate migration keeps its closed builtin set and existing mandatory
+proof owners. It needs no solver, extension registry, general proof IR,
+proof-only package resolution or placeholder syntax. Separate required
+contracts from validated evidence and underlying execution facts as in
+section 5. The separate checked-proof-budget research changes proof effort,
+not source semantics, and is not a constraint of its own.
 
 ## 8. Delivery and authority handoff
 
 The coordinated syntax migration already owns braced heads, statement scopes, source directives and corpus conversion. Let it finish unchanged. Keep the mandatory post-syntax shared frontend preparation and remaining const-function work in their existing order. Then deliver constraint contracts and the independent structured-comment migration before closure execution, fast Core Math, foreign trust and Channels. The roadmap owns their serial position. Both follow-ups must establish their baseline against the integrated post-cutover tree, not the currently running feature worktree.
 
-The implementation plans own code changes, migration evidence and deletion. On each cutover transfer the relevant durable rules into the canonical unsuffixed references and their architecture owners. Change supported examples and progress only with actual delivery. Keep this decision record for the future proof question, or consolidate its settled rules into those authorities and retain only the research handoff. Do not maintain a second permanent grammar. The proposal is for review. The choices about exact prefix-line layout, constraint-list prefix ordering, file documentation attachment and the research spelling need review as part of this PR.
+The implementation plans own code changes, migration evidence and deletion. On each cutover transfer the relevant durable rules into the canonical unsuffixed references and their architecture owners. Change supported examples and progress only with actual delivery. Consolidate the settled rules into the permanent authorities as the two migrations land. This document owns the accepted follow-up until then. The separate proof draft owns the pending research. Do not maintain a second permanent grammar or promote the research syntax into accepted source examples.
