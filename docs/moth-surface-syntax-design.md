@@ -9,6 +9,12 @@ defines how heads, bodies, slots and wrappers build values. The
 [task dashboard](moth-final-syntax-worked-example.md) brings these forms
 together with Custom Types, failure handling, traits, callbacks and regions.
 
+This document describes the coordinated syntax cutover. The accepted
+[constraint contracts and structured comments design](constraint-and-structured-comments-design.md)
+follows that cutover and the required frontend/const work. It does not
+expand the active migration. The current grammar remains the reference
+until each follow-up lands.
+
 Use `String` for text in signatures and declarations. It is the predefined
 transparent alias for `[Char]`. For example, `[String]` is `[[Char]]` and
 `[String = I32]` maps text to integers. See [Strings and characters](docs/language-overview/strings-and-characters.mtf).
