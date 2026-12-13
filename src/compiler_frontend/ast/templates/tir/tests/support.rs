@@ -218,7 +218,7 @@ pub(crate) fn expand_tir_slot_placeholders(
         expressions,
         const_values,
         wrapper_template_id,
-        routed_contributions,
+        &routed_contributions.replay_buckets(),
         string_table,
     )
 }

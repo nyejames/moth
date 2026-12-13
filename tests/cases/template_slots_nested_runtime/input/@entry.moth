@@ -1,6 +1,6 @@
 prefix = "runtime"
 
-runtime_wrapper = [prefix:
+runtime_wrapper = [..prefix:
     BEFORE [:
         first slot lives here [$slot first]
         bridge [$slot]

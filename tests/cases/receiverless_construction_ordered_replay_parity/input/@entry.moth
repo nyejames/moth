@@ -120,12 +120,12 @@ named_prefix_late {flag Bool -> String:
     return out
 }
 spread_prefix_ready {lead_text String, flag Bool, n I32 -> String:
-    out = [:[:[n]][[..lead_text], if flag:word]]
+    out = [:[:[n]][..lead_text, if flag:word]]
     return out
 }
 spread_prefix_late {lead_text String, flag Bool -> String:
     n = 3
-    out = [:[:[n]][[..lead_text], if flag:word]]
+    out = [:[:[n]][..lead_text, if flag:word]]
     need_i32(n)
     return out
 }

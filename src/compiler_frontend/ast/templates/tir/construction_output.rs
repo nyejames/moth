@@ -9,7 +9,9 @@ use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedL
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
-use crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup;
+use crate::compiler_frontend::ast::templates::template_head_parser::{
+    TemplateHeadLookup, complete_head_operand,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     choices_control_flow, templates, types_borrows_targets,
@@ -160,7 +162,6 @@ pub(crate) struct TemplateReceivingEvidence {
     pub(crate) text_receiver: bool,
     pub(crate) classified_head_spread: Option<bool>,
     pub(crate) ordered_spread_receiver: Option<OrderedLiteralReceiver>,
-    pub(crate) complete_spread_source_wrapper: bool,
     pub(crate) retain_inferred_output: bool,
 }
 
@@ -171,7 +172,6 @@ impl TemplateReceivingEvidence {
             text_receiver: false,
             classified_head_spread: None,
             ordered_spread_receiver: None,
-            complete_spread_source_wrapper: false,
             retain_inferred_output: false,
         }
     }
@@ -422,59 +422,21 @@ fn head_items_share_receiver(
 
 fn grouped_or_reference_prefix_opens_receiver(
     cursor: &AstCursor<'_>,
-    mut position: usize,
+    position: usize,
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
 ) -> Result<bool, InfrastructureFailure> {
-    use crate::compiler_frontend::ast::field_access::StoredInsertUse;
-
-    let tag_at = |index| cursor.token_ref_at(index).map(|token| token.tag());
-    let skip_newlines = |mut index| {
-        while tag_at(index) == Some(TokenTag::NEWLINE) {
-            index += 1;
-        }
-        index
-    };
-    let mut groups = 0;
-    while tag_at(position) == Some(TokenTag::OPEN_PARENTHESIS) {
-        groups += 1;
-        position = skip_newlines(position + 1);
-    }
-    let operand = tag_at(position);
-    let last = match operand {
-        Some(TokenTag::SYMBOL) => {
-            let mut last = position;
-            while tag_at(last + 1) == Some(TokenTag::DOT)
-                && tag_at(last + 2) == Some(TokenTag::SYMBOL)
-            {
-                last += 2;
-            }
-            last
-        }
-        Some(TokenTag::TEMPLATE_HEAD) => {
-            let Some(close) = cursor.bracket_closer_position(position) else {
-                return Ok(true);
-            };
-            close
-        }
-        // Prepared path-qualified primaries are resolved by expression intake.
-        Some(TokenTag::PATH) => return Ok(true),
-        _ => return Ok(false),
-    };
-    let mut boundary = last;
-    for _ in 0..groups {
-        boundary = skip_newlines(boundary + 1);
-        if tag_at(boundary) != Some(TokenTag::CLOSE_PARENTHESIS) {
-            return Ok(false);
-        }
-    }
-    let Some(terminator) = StoredInsertUse::head_item_terminator(cursor, boundary) else {
+    let Some((operand, end)) = complete_head_operand(cursor, position) else {
         return Ok(false);
     };
-    if operand == Some(TokenTag::TEMPLATE_HEAD) {
-        return inline_template_opens_receiver(cursor, position, strings, lookup);
+    let operand_start = *operand.start();
+    if cursor
+        .token_ref_at(operand_start)
+        .is_some_and(|token| token.tag() == TokenTag::TEMPLATE_HEAD)
+    {
+        return inline_template_opens_receiver(cursor, operand_start, strings, lookup);
     }
-    lookup.head_reference_is_structural(cursor, position, last, terminator, strings)
+    lookup.head_reference_is_structural(cursor, position..=end, operand, strings)
 }
 
 /// A completed inline value is ordinary unless its authored slot layout still

@@ -2698,6 +2698,8 @@ fn classify_owned_runtime_node(
         | OwnedRuntimeTemplateNode::OrderedChild { .. }
         | OwnedRuntimeTemplateNode::ConditionalWrapper { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
+        | OwnedRuntimeTemplateNode::LoopHead(_)
+        | OwnedRuntimeTemplateNode::LoopHeadReceiver
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }

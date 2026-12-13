@@ -26,10 +26,10 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{TemplateSegmentOrigin, TemplateType};
-use crate::compiler_frontend::ast::templates::template_renderability::is_template_renderable_type;
+use crate::compiler_frontend::ast::templates::template_renderability::validate_text_body_value;
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, ContributionPosition, TemplateConstructionContext,
-    collect_tir_slot_layout_with_context, spread_operand_error,
+    ConstructionOutput, ContributionPosition, HeadReceiver, TemplateConstructionContext,
+    collect_tir_slot_layout_with_context, open_receiver_schema, spread_operand_error,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -48,7 +48,7 @@ use crate::compiler_frontend::folded_value::{
     PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
 };
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -94,32 +94,6 @@ fn is_unresolved_constant_placeholder_reference(
         })
 }
 
-fn validate_template_head_value_type(
-    type_id: TypeId,
-    span: Option<SourceSpan>,
-    type_environment: &TypeEnvironment,
-    body_interpolation: bool,
-) -> HeadExpressionResult<()> {
-    let builtins = type_environment.builtins();
-    if type_id == builtins.char
-        || type_id == builtins.string
-        || body_interpolation
-            && (is_template_renderable_type(type_id, type_environment)
-                || type_environment.collection_element_type(type_id) == Some(builtins.char))
-    {
-        return Ok(());
-    }
-
-    Err(with_source_span(
-        templates::invalid_template_structure(
-            InvalidTemplateStructureReason::UnsupportedTypeInTemplateHead { type_id },
-            span,
-        ),
-        span,
-    )
-    .into())
-}
-
 fn with_source_span(mut diagnostic: DiagnosticDraft, span: Option<SourceSpan>) -> DiagnosticDraft {
     if diagnostic.primary_span().is_none() {
         diagnostic.set_primary_span(span);
@@ -127,16 +101,16 @@ fn with_source_span(mut diagnostic: DiagnosticDraft, span: Option<SourceSpan>) -
     diagnostic
 }
 
-/// Routes Text templates and slot helpers through composition. Returns `false` for an ordered
-/// value, which the caller must validate and record as an ordinary head operand.
+/// Records an effective open wrapper or insert. Completed templates are ordinary values.
 pub(super) fn try_handle_template_value_in_template_head(
     value: &Template,
     context: &ScopeContext,
     construction_context: &mut TemplateConstructionContext,
     authored_name: Option<StringId>,
-    span: Option<SourceSpan>,
-    mut known_receiver: Option<bool>,
+    site: SourceSpanCover,
+    retained_schema: Option<crate::compiler_frontend::ast::templates::tir::TirSlotSchema>,
 ) -> HeadExpressionResult<bool> {
+    let span = site.anchor;
     let (template_kind, output) = {
         let store = context.template_ir_store.borrow();
         store
@@ -172,58 +146,57 @@ pub(super) fn try_handle_template_value_in_template_head(
         .into());
     }
 
-    let ordered = construction_context.is_ordered();
-    if output.is_ordered() && !matches!(template_kind, TemplateType::SlotInsert(_)) {
-        return Ok(false);
-    }
-    if (ordered || !construction_context.output_is_committed())
-        && !matches!(template_kind, TemplateType::SlotInsert(_))
-    {
-        if known_receiver.is_none() {
-            let reference = value.tir_reference;
-            let store = context.template_ir_store.borrow();
-            let layout =
-                crate::compiler_frontend::ast::templates::tir::collect_tir_slot_layout_with_context(
-                    &store,
-                    reference.root,
-                    reference.context,
-                )?;
-            known_receiver = Some(layout.schema.has_any_slots());
-        }
-        if known_receiver == Some(false) {
-            // A slotless template stores one value in an ordinary head.
-            return Ok(false);
-        }
-        if ordered {
-            return Err(templates::invalid_template_structure(
-                InvalidTemplateStructureReason::OrderedConstruction {
-                    restriction: OrderedConstructionRestriction::Wrapper,
-                },
-                span,
-            )
-            .into());
-        }
-    }
-
-    let child_reference = &value.tir_reference;
-    // `$in name: ...` helpers are slot contributions, not ordinary child
-    // template output. Recording them as `InsertContribution` nodes lets
-    // TIR-native slot routing bucket them by the helper's target slot key
-    // rather than treating them as loose fill content.
-    if matches!(&template_kind, TemplateType::SlotInsert(_)) {
+    if matches!(template_kind, TemplateType::SlotInsert(_)) {
+        construction_context.has_head_insert = true;
         construction_context.record_insert_contribution(
-            child_reference.root,
+            value.tir_reference.root,
             authored_name,
             TemplateSegmentOrigin::Head,
             span,
         );
-    } else {
+        return Ok(true);
+    }
+
+    let schema = match retained_schema {
+        Some(schema) => Some(schema),
+        None => open_receiver_schema(&context.template_ir_store.borrow(), value.tir_reference)?,
+    };
+    let Some(schema) = schema else {
+        return Ok(false);
+    };
+    if construction_context.single_expression_child {
+        // `[value]` in a body contributes that structural child as a unit.
+        // This is not an application of the child in its own head.
         construction_context.record_child_template(
-            child_reference,
+            &value.tir_reference,
             TemplateSegmentOrigin::Head,
             span,
-            known_receiver,
         )?;
+        if !construction_context.output_is_committed() {
+            construction_context.set_output(output);
+        }
+        return Ok(true);
+    }
+    if let Some(first) = construction_context.head_receiver.as_ref() {
+        return Err(first.second_receiver_error(site));
+    }
+    if construction_context.is_ordered() && !output.is_ordered() {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: OrderedConstructionRestriction::Wrapper,
+            },
+            span,
+        )
+        .into());
+    }
+    let node = construction_context.record_child_template(
+        &value.tir_reference,
+        TemplateSegmentOrigin::Head,
+        span,
+    )?;
+    construction_context.head_receiver = Some(HeadReceiver::new(node, schema, site));
+    if !construction_context.output_is_committed() {
+        construction_context.set_output(output);
     }
 
     Ok(true)
@@ -241,14 +214,16 @@ pub(super) fn push_parsed_template_head_expression(
     result: Result<OwnedExpr, ExpressionParseError>,
     target: TemplateHeadExpressionContext<'_>,
     spread_span: Option<SourceSpan>,
-    span: Option<SourceSpan>,
+    site: SourceSpanCover,
     string_table: &StringTable,
 ) -> HeadExpressionResult<()> {
     match result {
         Ok(expression) => {
-            push_template_head_expression(expression, target, spread_span, span, string_table)
+            push_template_head_expression(expression, target, spread_span, site, string_table)
         }
-        Err(error) => retain_template_head_numeric_deferral(error, target, spread_span, span),
+        Err(error) => {
+            retain_template_head_numeric_deferral(error, target, spread_span, site.anchor)
+        }
     }
 }
 
@@ -323,7 +298,7 @@ pub(super) fn push_template_head_expression(
     expression: OwnedExpr,
     target: TemplateHeadExpressionContext<'_>,
     spread_span: Option<SourceSpan>,
-    span: Option<SourceSpan>,
+    site: SourceSpanCover,
     string_table: &StringTable,
 ) -> HeadExpressionResult<()> {
     let expression = target.expression_builder.view_owned(expression)?;
@@ -334,12 +309,13 @@ pub(super) fn push_template_head_expression(
             target.context,
             target.construction_context,
             None,
-            span,
+            site,
             None,
         )?
     {
         return Ok(());
     }
+    let span = site.anchor;
 
     let unresolved_constant =
         is_unresolved_constant_placeholder_reference(expression, target.context, target.path_fork);
@@ -367,12 +343,9 @@ pub(super) fn push_template_head_expression(
     }
 
     let output = target.construction_context.output();
-    let waiting_for_spread = target.construction_context.waiting_for_head_spread;
     let witness = target.construction_context.first_spread_witness;
-    // The first spread may give earlier operands an Ordered receiver. Until then, keep them
-    // available for type checking instead of validating or lowering them as Text.
-    let ordinary_text_item =
-        spread_span.is_none() && output == Some(ConstructionOutput::Text) && !waiting_for_spread;
+    let text_body_value = target.construction_context.text_body_interpolation
+        || target.construction_context.head_routes_to_text_slot();
     let role = if spread_span.is_some()
         && let Some(output) = output
     {
@@ -396,42 +369,19 @@ pub(super) fn push_template_head_expression(
     } else {
         None
     };
-    if ordinary_text_item && !unresolved_constant {
+    if spread_span.is_none() && output == Some(ConstructionOutput::Text) && !unresolved_constant {
         let type_id = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
-        let body_interpolation = target.construction_context.text_body_interpolation;
-        let unformatted_scalar = !body_interpolation
-            && ![
-                target.type_environment.builtins().char,
-                target.type_environment.builtins().string,
-            ]
-            .contains(&type_id)
-            && is_template_renderable_type(type_id, target.type_environment);
-        let fixed_character_buffer = !body_interpolation
-            && target
-                .type_environment
-                .collection_shape(type_id)
-                .is_some_and(|shape| {
-                    shape.fixed_capacity.is_some()
-                        && shape.element_type == target.type_environment.builtins().char
-                });
-        let routed_to_text_slot = (unformatted_scalar || fixed_character_buffer)
-            && witness.is_none()
-            && target.construction_context.head_routes_to_text_slot();
-        if witness.is_none() && unformatted_scalar && !routed_to_text_slot {
-            // Close the structural head before rejecting a scalar. Empty-body repairs can route
-            // this value into the surrounding body, and malformed delimiters own their errors.
+        if text_body_value {
+            validate_text_body_value(type_id, span, target.type_environment)?;
+        } else if type_id != target.type_environment.builtins().char {
+            if witness.is_some() {
+                validate_text_head_element(type_id, span, target.type_environment, witness)?;
+            }
+            // Diagnose malformed or redundant colons before reporting a value type error.
             target
                 .construction_context
                 .unrouted_head_scalar
                 .get_or_insert((type_id, span));
-        } else {
-            validate_inferred_text_head_item(
-                type_id,
-                span,
-                target.type_environment,
-                witness,
-                body_interpolation || routed_to_text_slot,
-            )?;
         }
     }
 
@@ -456,7 +406,9 @@ pub(super) fn push_template_head_expression(
     // ordinary provenance-free literals keep the text fast path.
     let plain_text = match expression.operation() {
         ExpressionOperationView::Constant(value)
-            if ordinary_text_item
+            if spread_span.is_none()
+                && text_body_value
+                && output == Some(ConstructionOutput::Text)
                 && expression
                     .occurrence_facts()
                     .is_none_or(|facts| facts.provenance.is_empty()) =>
@@ -532,24 +484,24 @@ pub(crate) fn validate_ordered_head_item(
         .map_err(|error| with_spread_witness(error, witness))
 }
 
-pub(crate) fn validate_inferred_text_head_item(
+pub(crate) fn validate_text_head_element(
     type_id: TypeId,
     span: Option<SourceSpan>,
     environment: &TypeEnvironment,
     witness: Option<SourceSpan>,
-    body_interpolation: bool,
 ) -> HeadExpressionResult<()> {
-    if witness.is_some()
-        && ![environment.builtins().char, environment.builtins().string].contains(&type_id)
-    {
-        return Err(spread_witness_mismatch(
-            environment.builtins().char,
-            type_id,
-            span,
-            witness,
-        ));
+    let element = environment.builtins().char;
+    if type_id == element {
+        return Ok(());
     }
-    validate_template_head_value_type(type_id, span, environment, body_interpolation)
+    if witness.is_some() {
+        return Err(spread_witness_mismatch(element, type_id, span, witness));
+    }
+    Err(templates::invalid_template_structure(
+        InvalidTemplateStructureReason::UnsupportedTypeInTemplateHead { type_id },
+        span,
+    )
+    .into())
 }
 
 pub(crate) fn validate_head_spread(
@@ -730,7 +682,7 @@ pub(super) fn push_template_head_path_expression(
             value_mode,
         },
         None,
-        source_span,
+        source_span.into(),
         string_table,
     )
 }

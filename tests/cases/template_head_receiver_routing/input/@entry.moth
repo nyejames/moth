@@ -1,0 +1,77 @@
+@data as ws
+
+img #= [:<img src="[$slot 1 = "fallback"]" alt="[$slot]">]
+td #= [$before [:<td>], $after [:</td>]:[$slot]]
+pair #= [:[$slot 1 = "X"]|[$slot 2 = "Y"]]
+prefix #= "prefix:"
+base #= "cdn/"
+file #= "logo.png"
+logo #= [..base, ..file]
+first #= "a"
+second #= "b"
+empty #= ""
+p #= [:<p>[$slot]</p>]
+settled #= [img:]
+derived #= [p:[$slot]]
+
+folded #= [:[img, logo:Alt]|[..prefix, img, logo:Alt]|[img, [..base, ..file]:Alt]|[img, empty:Alt]|[pair, empty, second:]|[td:[first][second]]|[td:[[..first, ..second]]]|[..settled, p:New]|[derived:Fresh]]
+renamed #= [pair:[$slot left][$slot right]]
+renamed_output #= [renamed:[$in left:L][$in right:R]]
+
+emit {runtime_logo String, count I32, flag Bool -> String:
+    local #= [:<i>[$slot]</i>]
+    palette #= (lead = local)
+    alias = p
+    return [:[img, runtime_logo:Alt]|[p:[count]]|[:[count] items]|[palette.lead:local]|[ws.receiver:ns]|[ws.alias:alias]|[@data receiver:qualified]|[alias:local alias]|[:[:[count]][ws.lead, if flag:word]]|[:[:[count]][@data palette.lead, if flag:word]]]
+}
+
+emit_generic type T {values [T] -> String:
+    alias = p
+    return [alias:[values.length()]]
+}
+
+cell_groups {left_cell String, right_cell String -> String:
+    return [:[td:[left_cell][right_cell]]/[td:[[..left_cell, ..right_cell]]]]
+}
+
+Letter = |
+    letter Char,
+|
+
+need_i32 {value I32:}
+
+projected_ready {item Letter, n I32, flag Bool -> String:
+    out = [:[:[n]][item.letter, if flag:word]]
+    return out
+}
+
+projected_deferred {item Letter, flag Bool -> String:
+    n = 3
+    out = [:[:[n]][item.letter, if flag:word]]
+    need_i32(n)
+    return out
+}
+
+loop_text {text String, n I32 -> String:
+    return [ws.loop_card, text, loop 0 to n |i|:X]
+}
+
+trace {seen ~[String], item String -> String:
+    ~seen.push(item)
+    return item
+}
+
+runtime_order {-> String:
+    seen ~[String] = []
+    rendered = [ws.trace_card, trace(~seen, "pos"), [$in note:[trace(~seen, "named")]]:[trace(~seen, "body")]]
+    return [:[rendered];[loop seen |item|:[item]/]]
+}
+
+grouped {flag Bool -> String:
+    inferred = [:[(p), if flag:word]]
+    explicit String = [:[(p), if flag:word]]
+    larger = [.."Q", p, (p) is "":Body]
+    return [:[inferred]/[explicit]/[larger]]
+}
+
+~[:[folded]|[emit("runtime.png", 3, true)]|[emit_generic([7, 8])]|[cell_groups("a", "b")]|[cell_groups("", "b")]|[cell_groups("", "")]|[projected_ready(Letter('q'), 3, true)]/[projected_ready(Letter('q'), 3, false)]|[projected_deferred(Letter('z'), true)]/[projected_deferred(Letter('z'), false)]/[renamed_output]|[loop_text("R", 2)]/[loop_text("R", 0)]|[runtime_order()]|[grouped(true)]|[grouped(false)]]

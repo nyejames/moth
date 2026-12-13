@@ -52,7 +52,7 @@ fn undecorated_named_application_keeps_only_site_markers() {
     );
 
     let mut contributions = TirSlotContributions::default();
-    contributions.extend_named_nodes(title, vec![contribution]);
+    contributions.extend_nodes(&SlotKey::Named(title), [contribution]);
 
     let expressions = AstExpressionBuilder::new().expect("expression builder");
     let const_values = ConstValueStore::default();

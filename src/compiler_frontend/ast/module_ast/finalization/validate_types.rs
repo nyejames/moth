@@ -715,6 +715,8 @@ fn expand_owned_runtime_template_node<'a>(
         | OwnedRuntimeTemplateNode::OrderedChild { .. }
         | OwnedRuntimeTemplateNode::ConditionalWrapper { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
+        | OwnedRuntimeTemplateNode::LoopHead(_)
+        | OwnedRuntimeTemplateNode::LoopHeadReceiver
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }

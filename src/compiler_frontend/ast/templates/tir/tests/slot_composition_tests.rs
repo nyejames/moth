@@ -1,4 +1,4 @@
-//! Tests for TIR slot routing, expansion and head-chain composition.
+//! Tests for TIR slot routing, expansion and receiver application.
 //!
 //! Schema and occurrence facts are owned by `slot_layout`. These tests pin
 //! routing buckets, placeholder expansion and composed child identity.
@@ -19,7 +19,7 @@ use super::super::slot_composition::child_wrappers::wrap_tir_node_in_wrappers_in
 use super::super::slot_composition::contributions::route_tir_fill_nodes_against_schema;
 use super::super::slot_composition::helpers::{children_of_node, root_node_id_for_template};
 use super::super::slot_composition::{
-    TirSlotContributions, compose_tir_head_chain_from_root, compose_tir_head_chain_from_template,
+    HeadReceiver, TirSlotContributions, WrapperApplicationInputs, apply_head_receiver,
     fill_named_slot_placeholders_into, fill_named_slots_in_wrapper_root,
     fill_named_slots_in_wrapper_template,
 };
@@ -834,10 +834,8 @@ fn explicit_empty_contribution_replaces_occurrence_default() {
         },
         None,
     ));
-    let routed = TirSlotContributions {
-        default_nodes: vec![empty_node],
-        ..TirSlotContributions::default()
-    };
+    let mut routed = TirSlotContributions::default();
+    routed.extend_nodes(&SlotKey::Default, [empty_node]);
 
     let expanded = expand_tir_slot_placeholders(
         &mut store,
@@ -895,7 +893,7 @@ fn explicit_empty_named_contribution_replaces_occurrence_default() {
     // `[$in title:]` routes the named target with no content. Presence must
     // survive routing even though the node list is empty.
     let mut routed = TirSlotContributions::default();
-    routed.extend_named_nodes(name, Vec::new());
+    routed.extend_nodes(&SlotKey::Named(name), []);
 
     let expanded = expand_tir_slot_placeholders(
         &mut store,
@@ -1097,7 +1095,7 @@ fn skipped_node_kinds_do_not_contribute_to_schema() {
 
 /// Routes a fill template against a wrapper's slot layout.
 ///
-/// WHY: mirrors head-chain composition. The layout comes from the wrapper, the
+/// WHY: mirrors receiver application. The layout comes from the wrapper, the
 /// fill children come from the fill root, and routing runs through the shared
 /// schema router, so the tests exercise the production path.
 fn route_fill_against_wrapper(
@@ -1149,15 +1147,23 @@ fn route_explicit_insert_to_each_target_slot_key() {
 
         let insert_body_node = template_root_node_id(insert_template, &store);
         assert_eq!(
-            routed.nodes_for_slot(&SlotKey::Named(name)),
+            routed
+                .replay_buckets()
+                .nodes_for_slot(&SlotKey::Named(name)),
             &[insert_body_node]
         );
         assert!(
-            routed.nodes_for_slot(&SlotKey::Default).is_empty(),
+            routed
+                .replay_buckets()
+                .nodes_for_slot(&SlotKey::Default)
+                .is_empty(),
             "named insert must not spill into the default bucket"
         );
         assert!(
-            routed.nodes_for_slot(&SlotKey::Positional(0)).is_empty(),
+            routed
+                .replay_buckets()
+                .nodes_for_slot(&SlotKey::Positional(0))
+                .is_empty(),
             "named insert must not spill into a positional bucket"
         );
         assert_eq!(
@@ -1201,15 +1207,15 @@ fn route_explicit_insert_to_each_target_slot_key() {
 
         let insert_body_node = template_root_node_id(insert_template, &store);
         assert_eq!(
-            routed.nodes_for_slot(&SlotKey::Default),
+            routed.replay_buckets().nodes_for_slot(&SlotKey::Default),
             &[insert_body_node]
         );
         assert!(
-            routed.named_nodes.is_empty(),
+            routed.replay_buckets().named_nodes.is_empty(),
             "default insert must not spill into a named bucket"
         );
         assert!(
-            routed.positional_nodes.is_empty(),
+            routed.replay_buckets().positional_nodes.is_empty(),
             "default insert must not spill into a positional bucket"
         );
         assert!(
@@ -1253,11 +1259,16 @@ fn route_explicit_insert_to_each_target_slot_key() {
 
         let insert_body_node = template_root_node_id(insert_template, &store);
         assert_eq!(
-            routed.nodes_for_slot(&SlotKey::Positional(0)),
+            routed
+                .replay_buckets()
+                .nodes_for_slot(&SlotKey::Positional(0)),
             &[insert_body_node]
         );
         assert!(
-            routed.nodes_for_slot(&SlotKey::Default).is_empty(),
+            routed
+                .replay_buckets()
+                .nodes_for_slot(&SlotKey::Default)
+                .is_empty(),
             "positional insert must not spill into the default bucket"
         );
         assert!(
@@ -1353,18 +1364,25 @@ fn route_loose_content_to_positional_slots() {
     // Route the authored chunks to ascending declared keys, not declaration order
     // or a dense sequence of indices.
     assert_eq!(
-        routed.nodes_for_slot(&SlotKey::Positional(1)),
+        routed
+            .replay_buckets()
+            .nodes_for_slot(&SlotKey::Positional(1)),
         &[first_child]
     );
     assert_eq!(
-        routed.nodes_for_slot(&SlotKey::Positional(3)),
+        routed
+            .replay_buckets()
+            .nodes_for_slot(&SlotKey::Positional(3)),
         &[second_child]
     );
     assert!(
-        routed.nodes_for_slot(&SlotKey::Default).is_empty(),
+        routed
+            .replay_buckets()
+            .nodes_for_slot(&SlotKey::Default)
+            .is_empty(),
         "a positional-only wrapper has no default bucket"
     );
-    assert!(routed.named_nodes.is_empty());
+    assert!(routed.replay_buckets().named_nodes.is_empty());
 }
 
 #[test]
@@ -1396,14 +1414,16 @@ fn route_loose_content_to_default_slot_after_positional_exhaustion() {
     // Positional slots fill first in authored order; once they are exhausted
     // the remaining chunks flow into the default slot, preserving order.
     assert_eq!(
-        routed.nodes_for_slot(&SlotKey::Positional(0)),
+        routed
+            .replay_buckets()
+            .nodes_for_slot(&SlotKey::Positional(0)),
         &[leading_text]
     );
     assert_eq!(
-        routed.nodes_for_slot(&SlotKey::Default),
+        routed.replay_buckets().nodes_for_slot(&SlotKey::Default),
         &[child, trailing_text]
     );
-    assert!(routed.named_nodes.is_empty());
+    assert!(routed.replay_buckets().named_nodes.is_empty());
     assert!(
         collect_tir_slot_schema(&store, wrapper)
             .expect("wrapper schema")
@@ -1447,12 +1467,14 @@ fn route_loose_whitespace_after_head_fill_to_next_child_contribution() {
     // body whitespace separator is carried with the next body contribution and
     // never absorbed as trailing positional content.
     assert_eq!(
-        routed.nodes_for_slot(&SlotKey::Positional(0)),
+        routed
+            .replay_buckets()
+            .nodes_for_slot(&SlotKey::Positional(0)),
         &[head_fill],
         "whitespace after a head contribution must not become trailing positional content"
     );
     assert_eq!(
-        routed.nodes_for_slot(&SlotKey::Default),
+        routed.replay_buckets().nodes_for_slot(&SlotKey::Default),
         &[separator, child],
         "the separator before the body child belongs to the body contribution"
     );
@@ -1496,12 +1518,15 @@ fn route_loose_content_to_default_slot_only() {
 
     // With only a default slot, every authored loose chunk flows straight into
     // the default bucket in authored order.
-    assert_eq!(routed.nodes_for_slot(&SlotKey::Default), &[text, child]);
+    assert_eq!(
+        routed.replay_buckets().nodes_for_slot(&SlotKey::Default),
+        &[text, child]
+    );
     assert!(
-        routed.positional_nodes.is_empty(),
+        routed.replay_buckets().positional_nodes.is_empty(),
         "a default-only wrapper has no positional buckets"
     );
-    assert!(routed.named_nodes.is_empty());
+    assert!(routed.replay_buckets().named_nodes.is_empty());
     assert!(
         collect_tir_slot_schema(&store, wrapper)
             .expect("wrapper schema")
@@ -1611,15 +1636,23 @@ fn named_only_slots_discard_loose_whitespace_around_insert_contributions() {
     // insert and routes only the insert body, without needing a default slot.
     let insert_body_node = template_root_node_id(insert_template, &store);
     assert_eq!(
-        routed.nodes_for_slot(&SlotKey::Named(name)),
+        routed
+            .replay_buckets()
+            .nodes_for_slot(&SlotKey::Named(name)),
         &[insert_body_node]
     );
     assert!(
-        routed.nodes_for_slot(&SlotKey::Default).is_empty(),
+        routed
+            .replay_buckets()
+            .nodes_for_slot(&SlotKey::Default)
+            .is_empty(),
         "the discarded whitespace must not create a default bucket"
     );
     assert!(
-        routed.nodes_for_slot(&SlotKey::Positional(0)).is_empty(),
+        routed
+            .replay_buckets()
+            .nodes_for_slot(&SlotKey::Positional(0))
+            .is_empty(),
         "the discarded whitespace must not create a positional bucket"
     );
     assert!(
@@ -1682,10 +1715,15 @@ fn explicit_insert_discards_preceding_body_whitespace_before_following_text() {
     // text after it, which would render both spaces.
     let insert_body_node = template_root_node_id(insert_template, &store);
     assert_eq!(
-        routed.nodes_for_slot(&SlotKey::Named(name)),
+        routed
+            .replay_buckets()
+            .nodes_for_slot(&SlotKey::Named(name)),
         &[insert_body_node]
     );
-    assert_eq!(routed.nodes_for_slot(&SlotKey::Default), &[following_text]);
+    assert_eq!(
+        routed.replay_buckets().nodes_for_slot(&SlotKey::Default),
+        &[following_text]
+    );
 }
 
 #[test]
@@ -1729,10 +1767,15 @@ fn explicit_insert_discards_trailing_body_whitespace_after_preceding_text() {
     // authored text before it, which would render an extra trailing space.
     let insert_body_node = template_root_node_id(insert_template, &store);
     assert_eq!(
-        routed.nodes_for_slot(&SlotKey::Named(name)),
+        routed
+            .replay_buckets()
+            .nodes_for_slot(&SlotKey::Named(name)),
         &[insert_body_node]
     );
-    assert_eq!(routed.nodes_for_slot(&SlotKey::Default), &[preceding_text]);
+    assert_eq!(
+        routed.replay_buckets().nodes_for_slot(&SlotKey::Default),
+        &[preceding_text]
+    );
 }
 
 #[test]
@@ -1787,9 +1830,14 @@ fn empty_fill_template_with_slots_wrapper_routes_to_empty_contributions() {
             .positional_slots
             .is_empty()
     );
-    assert!(routed.nodes_for_slot(&SlotKey::Default).is_empty());
-    assert!(routed.named_nodes.is_empty());
-    assert!(routed.positional_nodes.is_empty());
+    assert!(
+        routed
+            .replay_buckets()
+            .nodes_for_slot(&SlotKey::Default)
+            .is_empty()
+    );
+    assert!(routed.replay_buckets().named_nodes.is_empty());
+    assert!(routed.replay_buckets().positional_nodes.is_empty());
 }
 
 #[test]
@@ -1827,15 +1875,17 @@ fn mixed_explicit_inserts_and_loose_content_are_bucketed() {
 
     let insert_body_node = template_root_node_id(insert_template, &store);
     assert_eq!(
-        routed.nodes_for_slot(&SlotKey::Named(name)),
+        routed
+            .replay_buckets()
+            .nodes_for_slot(&SlotKey::Named(name)),
         &[insert_body_node]
     );
     assert_eq!(
-        routed.nodes_for_slot(&SlotKey::Default),
+        routed.replay_buckets().nodes_for_slot(&SlotKey::Default),
         &[loose_text, loose_child]
     );
     assert!(
-        routed.positional_nodes.is_empty(),
+        routed.replay_buckets().positional_nodes.is_empty(),
         "a named+default wrapper has no positional buckets"
     );
     assert!(
@@ -1887,12 +1937,10 @@ fn expand_routes_each_slot_key_branch_to_its_contribution() {
     let named_node = template_root_node_id(named_contribution, &store);
     let positional_node = template_root_node_id(positional_contribution, &store);
 
-    let routed = TirSlotContributions {
-        default_nodes: vec![default_node],
-        named_nodes: [(name, vec![named_node])].into_iter().collect(),
-        positional_nodes: [(0, vec![positional_node])].into_iter().collect(),
-        ..TirSlotContributions::default()
-    };
+    let mut routed = TirSlotContributions::default();
+    routed.extend_nodes(&SlotKey::Default, [default_node]);
+    routed.extend_nodes(&SlotKey::Named(name), [named_node]);
+    routed.extend_nodes(&SlotKey::Positional(0), [positional_node]);
 
     let expanded_root = expand_tir_slot_placeholders(
         &mut store,
@@ -1978,10 +2026,8 @@ fn expansion_missing_wrapper_set_produces_internal_error() {
     };
     let child_template = build_single_text_template(&mut store, &mut string_table, "child");
     let child_node = build_child_template_node_for_template(&mut store, child_template);
-    let routed = TirSlotContributions {
-        default_nodes: vec![child_node],
-        ..TirSlotContributions::default()
-    };
+    let mut routed = TirSlotContributions::default();
+    routed.extend_nodes(&SlotKey::Default, [child_node]);
 
     let error = expand_tir_slot_placeholders(
         &mut store,
@@ -2041,10 +2087,8 @@ fn expansion_missing_conditional_wrapper_set_produces_internal_error() {
             None,
         )
     };
-    let routed = TirSlotContributions {
-        default_nodes: vec![conditional_node],
-        ..TirSlotContributions::default()
-    };
+    let mut routed = TirSlotContributions::default();
+    routed.extend_nodes(&SlotKey::Default, [conditional_node]);
 
     let error = expand_tir_slot_placeholders(
         &mut store,
@@ -2071,10 +2115,8 @@ fn repeated_slot_replays_same_contributions() {
     let contribution = build_single_text_template(&mut store, &mut string_table, "shared");
     let contribution_node_id = template_root_node_id(contribution, &store);
 
-    let routed = TirSlotContributions {
-        default_nodes: vec![contribution_node_id],
-        ..TirSlotContributions::default()
-    };
+    let mut routed = TirSlotContributions::default();
+    routed.extend_nodes(&SlotKey::Default, [contribution_node_id]);
 
     let expanded_root = expand_tir_slot_placeholders(
         &mut store,
@@ -2132,10 +2174,8 @@ fn nested_child_template_clone_vs_reuse_by_slot_presence() {
     let contribution = build_single_text_template(&mut store, &mut string_table, "inner text");
     let contribution_node_id = template_root_node_id(contribution, &store);
 
-    let routed = TirSlotContributions {
-        named_nodes: [(name, vec![contribution_node_id])].into_iter().collect(),
-        ..TirSlotContributions::default()
-    };
+    let mut routed = TirSlotContributions::default();
+    routed.extend_nodes(&SlotKey::Named(name), [contribution_node_id]);
 
     let expanded_root = expand_tir_slot_placeholders(
         &mut store,
@@ -2260,10 +2300,8 @@ fn nested_child_slot_expansion_preserves_phase_context_wrapper_set_and_slot_plan
 
     let contribution = build_single_text_template(&mut store, &mut string_table, "inner text");
     let contribution_node_id = template_root_node_id(contribution, &store);
-    let routed = TirSlotContributions {
-        named_nodes: [(name, vec![contribution_node_id])].into_iter().collect(),
-        ..TirSlotContributions::default()
-    };
+    let mut routed = TirSlotContributions::default();
+    routed.extend_nodes(&SlotKey::Named(name), [contribution_node_id]);
 
     let expanded_root = expand_tir_slot_placeholders(
         &mut store,
@@ -2499,10 +2537,11 @@ fn conditional_with_slot_in_body_is_expanded() {
 
     let contribution = build_single_text_template(&mut store, &mut string_table, "branch body");
 
-    let routed = TirSlotContributions {
-        default_nodes: vec![template_root_node_id(contribution, &store)],
-        ..TirSlotContributions::default()
-    };
+    let mut routed = TirSlotContributions::default();
+    routed.extend_nodes(
+        &SlotKey::Default,
+        [template_root_node_id(contribution, &store)],
+    );
 
     let expanded_root = expand_tir_slot_placeholders(
         &mut store,
@@ -2569,10 +2608,11 @@ fn loop_with_slots_in_body_is_expanded() {
 
     let contribution = build_single_text_template(&mut store, &mut string_table, "iteration");
 
-    let routed = TirSlotContributions {
-        default_nodes: vec![template_root_node_id(contribution, &store)],
-        ..TirSlotContributions::default()
-    };
+    let mut routed = TirSlotContributions::default();
+    routed.extend_nodes(
+        &SlotKey::Default,
+        [template_root_node_id(contribution, &store)],
+    );
 
     let expanded_root = expand_tir_slot_placeholders(
         &mut store,
@@ -2733,10 +2773,8 @@ fn expand_preserves_non_slot_nodes() {
     let contribution = build_single_text_template(&mut store, &mut string_table, "only slot");
     let contribution_node = template_root_node_id(contribution, &store);
 
-    let routed = TirSlotContributions {
-        default_nodes: vec![contribution_node],
-        ..TirSlotContributions::default()
-    };
+    let mut routed = TirSlotContributions::default();
+    routed.extend_nodes(&SlotKey::Default, [contribution_node]);
 
     let expanded_root = expand_tir_slot_placeholders(
         &mut store,
@@ -2786,13 +2824,41 @@ fn expand_preserves_non_slot_nodes() {
 }
 
 // -------------------------
-//  Head-Chain Composition Tests
+//  Head receiver application
 // -------------------------
 
-/// A single receiver routes both head-origin and body-origin fill into its
-/// default slot, preserving cross-origin authored order (head fill before body
-/// fill). Proves the head-children and body-children routing branches of
-/// `build_tir_chain_graph` in one labelled tree.
+fn apply_receiver_at(
+    store: &mut TemplateIrStore,
+    expressions: &AstExpressionBuilder,
+    const_values: &ConstValueStore,
+    root: TemplateIrNodeId,
+    receiver_index: Option<usize>,
+    string_table: &StringTable,
+    allow_runtime_plans: bool,
+) -> Result<TemplateIrNodeId, TemplateError> {
+    let receiver = receiver_index.map(|index| {
+        let child = root_child_node_ids_for_node(root, store)[index];
+        let reference = expect_child_template_reference(child, store);
+        let layout = collect_tir_slot_layout_with_context(store, reference.root, reference.context)
+            .expect("receiver layout");
+        HeadReceiver::new(child, layout.schema, None.into())
+    });
+    apply_head_receiver(
+        store,
+        root,
+        receiver.as_ref(),
+        &WrapperApplicationInputs {
+            expressions,
+            const_values,
+            string_table,
+            allow_runtime_plans,
+            external_package_registry: None,
+        },
+    )
+}
+
+/// A single receiver routes head and body fill to its default slot in source order.
+/// The root keeps the independent child boundary where the receiver was applied.
 #[test]
 fn single_receiver_routes_head_and_body_fill_in_authored_order() {
     let mut string_table = StringTable::new();
@@ -2819,15 +2885,14 @@ fn single_receiver_routes_head_and_body_fill_in_authored_order() {
         build_template_with_children(&mut store, vec![wrapper_node, head_fill, body_fill]);
 
     let root_node_id = template_root_node_id(template_id, &store);
-    let composed_root = compose_tir_head_chain_from_root(
+    let composed_root = apply_receiver_at(
         &mut store,
         &expressions,
         &const_values,
         root_node_id,
-        2,
+        Some(0),
         &string_table,
         false,
-        None,
     )
     .expect("composition should succeed");
 
@@ -2848,18 +2913,18 @@ fn single_receiver_routes_head_and_body_fill_in_authored_order() {
     assert_eq!(
         text_node_text(resolved_wrapper_children[0], &store, &string_table),
         Some("head fill".to_owned()),
-        "head-origin fill is routed through the head-children loop into the active receiver"
+        "the head contribution reaches the slot first"
     );
     assert_eq!(
         text_node_text(resolved_wrapper_children[1], &store, &string_table),
         Some("body fill".to_owned()),
-        "body-origin fill is routed through the body-children loop into the deepest active receiver"
+        "the body contribution follows the head contribution in the same slot"
     );
 }
 
 #[cfg(feature = "benchmark_counters")]
 #[test]
-fn head_chain_receiver_collects_one_slot_layout() {
+fn head_receiver_application_consumes_its_collected_layout() {
     use crate::compiler_frontend::instrumentation::{
         AstCounter, reset_ast_counters, test_read_ast_counter,
     };
@@ -2880,17 +2945,16 @@ fn head_chain_receiver_collects_one_slot_layout() {
 
     let root_node_id = template_root_node_id(template_id, &store);
     reset_ast_counters();
-    compose_tir_head_chain_from_root(
+    apply_receiver_at(
         &mut store,
         &expressions,
         &const_values,
         root_node_id,
-        1,
+        Some(0),
         &string_table,
         false,
-        None,
     )
-    .expect("head-chain composition should succeed");
+    .expect("head receiver application should succeed");
 
     assert_eq!(
         test_read_ast_counter(AstCounter::TirSlotSchemaWalks),
@@ -2917,15 +2981,14 @@ fn composed_wrapper_published_summary_matches_the_expanded_tree() {
     let template_id = build_template_with_children(&mut store, vec![wrapper_node, fill]);
 
     let root_node_id = template_root_node_id(template_id, &store);
-    let composed_root = compose_tir_head_chain_from_root(
+    let composed_root = apply_receiver_at(
         &mut store,
         &expressions,
         &const_values,
         root_node_id,
-        1,
+        Some(0),
         &string_table,
         false,
-        None,
     )
     .expect("composition should succeed");
     let composed_children = root_child_node_ids_for_node(composed_root, &store);
@@ -2954,35 +3017,37 @@ fn composed_wrapper_published_summary_matches_the_expanded_tree() {
 }
 
 #[test]
-fn head_chain_missing_root_authority_remains_infrastructure_error() {
+fn receiver_application_with_missing_root_reports_infrastructure_error() {
     let string_table = StringTable::new();
     let mut store = TemplateIrStore::new();
     let expressions = AstExpressionBuilder::new().unwrap();
     let const_values = ConstValueStore::default();
     let missing_root = TemplateIrNodeId::new(99);
 
-    let error = compose_tir_head_chain_from_root(
+    let wrapper = build_wrapper_with_slot_sequence(&mut store, vec![SlotKey::Default]);
+    let wrapper_node = build_child_template_node_for_template(&mut store, wrapper);
+    let layout = collect_tir_slot_layout(&store, wrapper).unwrap();
+    let receiver = HeadReceiver::new(wrapper_node, layout.schema, None.into());
+    let error = apply_head_receiver(
         &mut store,
-        &expressions,
-        &const_values,
         missing_root,
-        0,
-        &string_table,
-        false,
-        None,
+        Some(&receiver),
+        &WrapperApplicationInputs {
+            expressions: &expressions,
+            const_values: &const_values,
+            string_table: &string_table,
+            allow_runtime_plans: false,
+            external_package_registry: None,
+        },
     )
-    .expect_err("missing head-chain root authority must fail composition");
+    .expect_err("missing receiver root authority must fail");
 
-    assert_internal_authority_error(&error, "root node ID was not present");
+    assert_internal_authority_error(&error, "routed head must be a sequence");
 }
 
-/// Nested head-origin receivers resolve bottom-up: the inner receiver resolves
-/// first and becomes the outer receiver's fill, landing at the outer's slot
-/// between its surrounding text. Multiple body fills accumulate in the deepest
-/// active layer in authored order. Proves the complete nested/multiple receiver
-/// chain-order matrix in one labelled tree.
+/// An independently applied inner receiver reaches the outer slot as one child.
 #[test]
-fn nested_receivers_route_multiple_fills_in_chain_order() {
+fn explicit_nesting_preserves_inner_fill_order_and_outer_edges() {
     let mut string_table = StringTable::new();
     let mut store = TemplateIrStore::new();
     let expressions = AstExpressionBuilder::new().unwrap();
@@ -3009,26 +3074,34 @@ fn nested_receivers_route_multiple_fills_in_chain_order() {
         TemplateSegmentOrigin::Body,
     );
 
-    let template_id = build_template_with_children(
+    let inner_application = build_template_with_children(
         &mut store,
-        vec![
-            outer_wrapper_node,
-            inner_wrapper_node,
-            first_fill,
-            second_fill,
-        ],
+        vec![inner_wrapper_node, first_fill, second_fill],
     );
+    let inner_root = template_root_node_id(inner_application, &store);
+    let inner_composed = apply_receiver_at(
+        &mut store,
+        &expressions,
+        &const_values,
+        inner_root,
+        Some(0),
+        &string_table,
+        false,
+    )
+    .expect("the inner application composes independently");
+    let inner_child = root_child_node_ids_for_node(inner_composed, &store)[0];
+    let template_id =
+        build_template_with_children(&mut store, vec![outer_wrapper_node, inner_child]);
 
     let root_node_id = template_root_node_id(template_id, &store);
-    let composed_root = compose_tir_head_chain_from_root(
+    let composed_root = apply_receiver_at(
         &mut store,
         &expressions,
         &const_values,
         root_node_id,
-        2,
+        Some(0),
         &string_table,
         false,
-        None,
     )
     .expect("composition should succeed");
 
@@ -3065,17 +3138,17 @@ fn nested_receivers_route_multiple_fills_in_chain_order() {
     assert_eq!(
         text_node_text(inner_children[0], &store, &string_table),
         Some("first fill".to_owned()),
-        "body fills keep authored order in the deepest receiver"
+        "the first body fill keeps its authored position"
     );
     assert_eq!(
         text_node_text(inner_children[1], &store, &string_table),
         Some("second fill".to_owned()),
-        "body fills keep authored order in the deepest receiver"
+        "the second body fill keeps its authored position"
     );
 }
 
 #[test]
-fn receiver_with_no_fill_stays_unresolved() {
+fn receiver_without_fill_closes_its_original_slots() {
     let string_table = StringTable::new();
     let mut store = TemplateIrStore::new();
     let expressions = AstExpressionBuilder::new().unwrap();
@@ -3087,21 +3160,24 @@ fn receiver_with_no_fill_stays_unresolved() {
     let template_id = build_template_with_children(&mut store, vec![wrapper_node]);
     let original_root = template_root_node_id(template_id, &store);
 
-    let composed_root = compose_tir_head_chain_from_root(
+    let composed_root = apply_receiver_at(
         &mut store,
         &expressions,
         &const_values,
         original_root,
-        1,
+        Some(0),
         &string_table,
         false,
-        None,
     )
     .expect("composition should succeed");
 
-    assert_eq!(
-        composed_root, original_root,
-        "receiver with no fill should keep the original root unchanged"
+    let children = root_child_node_ids_for_node(composed_root, &store);
+    let reference = expect_child_template_reference(children[0], &store);
+    let layout = collect_tir_slot_layout_with_context(&store, reference.root, reference.context)
+        .expect("composed receiver layout");
+    assert!(
+        !layout.schema.has_any_slots(),
+        "applying with absent fill closes all slots owned by the receiver"
     );
 }
 
@@ -3130,15 +3206,14 @@ fn receiver_with_named_slots() {
     let template_id = build_template_with_children(&mut store, vec![wrapper_node, insert_node]);
 
     let root_node_id = template_root_node_id(template_id, &store);
-    let composed_root = compose_tir_head_chain_from_root(
+    let composed_root = apply_receiver_at(
         &mut store,
         &expressions,
         &const_values,
         root_node_id,
-        2,
+        Some(0),
         &string_table,
         false,
-        None,
     )
     .expect("composition should succeed");
 
@@ -3189,15 +3264,14 @@ fn mixed_head_text_and_receiver() {
         build_template_with_children(&mut store, vec![head_text, wrapper_node, body_text]);
 
     let root_node_id = template_root_node_id(template_id, &store);
-    let composed_root = compose_tir_head_chain_from_root(
+    let composed_root = apply_receiver_at(
         &mut store,
         &expressions,
         &const_values,
         root_node_id,
-        2,
+        Some(1),
         &string_table,
         false,
-        None,
     )
     .expect("composition should succeed");
 
@@ -3223,233 +3297,6 @@ fn mixed_head_text_and_receiver() {
 }
 
 #[test]
-fn no_receiver_returns_original_root_with_head_and_body_in_order() {
-    let mut string_table = StringTable::new();
-    let mut store = TemplateIrStore::new();
-    let expressions = AstExpressionBuilder::new().unwrap();
-    let const_values = ConstValueStore::default();
-
-    let head_text = build_text_node(
-        &mut store,
-        &mut string_table,
-        "head text",
-        TemplateSegmentOrigin::Head,
-    );
-    let body_text = build_text_node(
-        &mut store,
-        &mut string_table,
-        "body text",
-        TemplateSegmentOrigin::Body,
-    );
-
-    let template_id = build_template_with_children(&mut store, vec![head_text, body_text]);
-    let original_root = template_root_node_id(template_id, &store);
-
-    let composed_root = compose_tir_head_chain_from_root(
-        &mut store,
-        &expressions,
-        &const_values,
-        original_root,
-        1,
-        &string_table,
-        false,
-        None,
-    )
-    .expect("composition should succeed");
-
-    assert_eq!(
-        composed_root, original_root,
-        "a template without child references should keep its original root"
-    );
-
-    let composed_children = root_child_node_ids_for_node(composed_root, &store);
-    assert_eq!(
-        composed_children,
-        vec![head_text, body_text],
-        "head and body nodes should remain at the root in authored order"
-    );
-}
-
-#[test]
-fn compose_preserves_non_receiver_head_child_templates() {
-    let mut string_table = StringTable::new();
-    let mut store = TemplateIrStore::new();
-    let expressions = AstExpressionBuilder::new().unwrap();
-    let const_values = ConstValueStore::default();
-
-    let non_receiver = build_single_text_template(&mut store, &mut string_table, "no slots");
-    let non_receiver_node = build_child_template_node_for_template(&mut store, non_receiver);
-    let body_text = build_text_node(
-        &mut store,
-        &mut string_table,
-        "body text",
-        TemplateSegmentOrigin::Body,
-    );
-
-    let template_id = build_template_with_children(&mut store, vec![non_receiver_node, body_text]);
-    let original_root = template_root_node_id(template_id, &store);
-
-    let composed_root = compose_tir_head_chain_from_root(
-        &mut store,
-        &expressions,
-        &const_values,
-        original_root,
-        1,
-        &string_table,
-        false,
-        None,
-    )
-    .expect("composition should succeed");
-
-    assert_eq!(
-        composed_root, original_root,
-        "a slot-less head child should keep the original root"
-    );
-
-    let composed_children = root_child_node_ids_for_node(composed_root, &store);
-    assert_eq!(
-        composed_children,
-        vec![non_receiver_node, body_text],
-        "the receiver scan fast path should preserve both child node identities"
-    );
-
-    let preserved_child_id = expect_child_template_id(composed_children[0], &store);
-    assert_eq!(
-        preserved_child_id, non_receiver,
-        "non-receiver head child template should keep its original template ID"
-    );
-}
-
-#[test]
-fn template_head_boundary_keeps_body_structural_children_out_of_receiver_chain() {
-    let mut string_table = StringTable::new();
-    let mut store = TemplateIrStore::new();
-    let expressions = AstExpressionBuilder::new().unwrap();
-    let const_values = ConstValueStore::default();
-    let row_style = string_table.intern("row_style");
-
-    // A body-owned decorator can declare a named slot only through the wrapper
-    // context of its own fixed child. Context-aware layout exposes that name, which
-    // must not promote the body decorator into a head receiver.
-    let named_wrapper = build_wrapper_with_slots(&mut store, vec![SlotKey::Named(row_style)]);
-    let inherited_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        named_wrapper,
-        TemplateTirPhase::Composed,
-        TemplateViewContext::default(),
-    )]);
-
-    let fixed_text = string_table.intern("fixed");
-    let fixed_text_len = string_table.resolve(fixed_text).len();
-    let fixed_template = {
-        let mut builder = TemplateIrBuilder::new(&mut store);
-        let root = builder.push_text_node(
-            fixed_text,
-            fixed_text_len,
-            TemplateSegmentOrigin::Body,
-            None,
-        );
-        builder.finish_template(
-            root,
-            Style::default(),
-            TemplateType::String,
-            TemplateIrSummary::default(),
-            None,
-        )
-    };
-    let fixed_occurrence = store.next_child_template_occurrence_id();
-    let fixed_child = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::ChildTemplate {
-            reference: TemplateTirChildReference::new(
-                fixed_template,
-                TemplateTirPhase::Composed,
-                TemplateViewContext::default(),
-            ),
-            occurrence_id: fixed_occurrence,
-        },
-        None,
-    ));
-    let overlay = store
-        .allocate_wrapper_context_overlay(TirWrapperContextOverlay {
-            contexts: vec![(
-                fixed_occurrence,
-                TirWrapperContext {
-                    inherited_wrapper_set: Some(inherited_set),
-                    skip_parent_child_wrappers: false,
-                    application_mode: TirWrapperApplicationMode::Always,
-                },
-            )],
-        })
-        .expect("wrapper-context overlay allocation");
-    let nested_context = TemplateViewContext {
-        wrapper_context: Some(overlay),
-        ..TemplateViewContext::default()
-    };
-    let nested = {
-        let mut builder = TemplateIrBuilder::new(&mut store);
-        let root = builder.push_sequence_node(vec![fixed_child], None);
-        builder.finish_template(
-            root,
-            Style::default(),
-            TemplateType::String,
-            TemplateIrSummary::default(),
-            None,
-        )
-    };
-
-    let nested_layout = collect_tir_slot_layout_with_context(&store, nested, nested_context)
-        .expect("context-aware nested layout should resolve");
-    assert!(
-        nested_layout.schema.named_slots.contains(&row_style),
-        "the fixture must expose the context-only name that previously formed a receiver"
-    );
-    assert!(
-        !nested_layout.schema.has_default_slot,
-        "the body decorator must own no loose fill target"
-    );
-
-    let sibling_text = string_table.intern("sibling");
-    let sibling_text_len = string_table.resolve(sibling_text).len();
-    let (outer, original_root) = {
-        let mut builder = TemplateIrBuilder::new(&mut store);
-        let nested_child = builder.push_child_template_node_with_reference(
-            TemplateTirChildReference::new(nested, TemplateTirPhase::Composed, nested_context),
-            None,
-        );
-        let sibling = builder.push_text_node(
-            sibling_text,
-            sibling_text_len,
-            TemplateSegmentOrigin::Body,
-            None,
-        );
-        let root = builder.push_sequence_node(vec![nested_child, sibling], None);
-        let summary = TemplateIrSummary {
-            child_template_count: 1,
-            ..TemplateIrSummary::default()
-        };
-        let template_id =
-            builder.finish_template(root, Style::default(), TemplateType::String, summary, None);
-        (template_id, root)
-    };
-
-    let composed = compose_tir_head_chain_from_template(
-        &mut store,
-        &expressions,
-        &const_values,
-        outer,
-        &string_table,
-        false,
-        false,
-        None,
-    )
-    .expect("a body structural child must not consume its sibling as receiver fill");
-
-    assert_eq!(
-        composed, original_root,
-        "the authored wrapper value must keep both body children as siblings"
-    );
-}
-
-#[test]
 fn template_head_boundary_still_routes_body_structural_children_as_fill() {
     let mut string_table = StringTable::new();
     let mut store = TemplateIrStore::new();
@@ -3460,7 +3307,7 @@ fn template_head_boundary_still_routes_body_structural_children_as_fill() {
     let receiver_node = build_child_template_node_for_template(&mut store, receiver);
     let body_child = build_child_template_node(&mut store, &mut string_table);
 
-    let (outer, original_root) = {
+    let (_, original_root) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let root = builder.push_sequence_node(vec![receiver_node, body_child], None);
         let summary = TemplateIrSummary {
@@ -3473,15 +3320,14 @@ fn template_head_boundary_still_routes_body_structural_children_as_fill() {
         (template_id, root)
     };
 
-    let composed = compose_tir_head_chain_from_template(
+    let composed = apply_receiver_at(
         &mut store,
         &expressions,
         &const_values,
-        outer,
+        original_root,
+        Some(0),
         &string_table,
         false,
-        false,
-        None,
     )
     .expect("the head receiver should resolve its body structural fill");
 
@@ -3759,39 +3605,6 @@ fn wrap_direct_child_in_multiple_wrappers() {
     assert_eq!(
         text_node_text(outer_children[2], &store, &string_table),
         Some("outer-after".to_owned())
-    );
-}
-
-#[test]
-fn head_chain_returns_the_original_root_when_no_receiver_exists() {
-    let mut string_table = StringTable::new();
-    let mut store = TemplateIrStore::new();
-    let expressions = AstExpressionBuilder::new().unwrap();
-    let const_values = ConstValueStore::default();
-    let body_text = build_text_node(
-        &mut store,
-        &mut string_table,
-        "body",
-        TemplateSegmentOrigin::Body,
-    );
-    let template_id = build_template_with_children(&mut store, vec![body_text]);
-    let original_root = store.get_template(template_id).expect("template").root;
-
-    let composed_root = compose_tir_head_chain_from_root(
-        &mut store,
-        &expressions,
-        &const_values,
-        original_root,
-        0,
-        &string_table,
-        false,
-        None,
-    )
-    .expect("head-chain composition should succeed");
-
-    assert_eq!(
-        composed_root, original_root,
-        "template with no receivers should return the original root"
     );
 }
 
@@ -4711,17 +4524,16 @@ fn receiver_direct_child_wrapper_replays_named_contribution() {
         )
     };
 
-    let composed_root = compose_tir_head_chain_from_root(
+    let composed_root = apply_receiver_at(
         &mut store,
         &expressions,
         &const_values,
         caller_root,
-        1,
+        Some(0),
         &string_table,
         false,
-        None,
     )
-    .expect("head-chain composition should succeed");
+    .expect("the receiver should compose");
     let composed_children =
         children_of_node(&store, composed_root).expect("composed root children should resolve");
     assert_eq!(composed_children.len(), 1);
@@ -4954,17 +4766,16 @@ fn runtime_receiver_rebases_fixed_direct_child_wrapper_context_and_names() {
         )
     };
 
-    let composed_root = compose_tir_head_chain_from_root(
+    let composed_root = apply_receiver_at(
         &mut store,
         &expressions,
         &const_values,
         caller_root,
-        1,
+        Some(0),
         &string_table,
         true,
-        None,
     )
-    .expect("runtime head-chain composition should succeed");
+    .expect("the runtime receiver should compose");
     let composed_children =
         children_of_node(&store, composed_root).expect("composed root children should resolve");
     assert_eq!(composed_children.len(), 1);
@@ -5234,19 +5045,10 @@ fn supplied_guard_schema_and_presence_by_key() {
             assert!(schema.has_any_slots());
             assert!(schema.accepts_target(&key));
             let mut routed = TirSlotContributions::default();
-            if presence > 0 {
-                routed.routed_targets.insert(key.clone());
-            }
-            if presence == 2 {
-                match &key {
-                    SlotKey::Default => routed.default_nodes.push(contribution),
-                    SlotKey::Named(name) => {
-                        routed.named_nodes.insert(*name, vec![contribution]);
-                    }
-                    SlotKey::Positional(index) => {
-                        routed.positional_nodes.insert(*index, vec![contribution]);
-                    }
-                }
+            match presence {
+                1 => routed.extend_nodes(&key, []),
+                2 => routed.extend_nodes(&key, [contribution]),
+                _ => {}
             }
             let expanded = expand_tir_slot_placeholders(
                 &mut store,
@@ -5360,8 +5162,15 @@ fn supplied_guard_ignores_occurrence_default_and_expands_its_body() {
     assert!(
         matches!(&store.get_node(children[0]).unwrap().kind, TemplateIrNodeKind::Slot { placeholder } if placeholder.closed)
     );
-    let mut routed = TirSlotContributions::default();
-    routed.extend_default_nodes(vec![contribution]);
+    let layout = collect_tir_slot_layout(&store, template).unwrap();
+    let routed = route_tir_fill_nodes_against_schema(
+        &store,
+        &layout.schema,
+        &[contribution],
+        None,
+        &strings,
+    )
+    .unwrap();
     let present = expand_tir_slot_placeholders(
         &mut store,
         &expressions,
@@ -5469,11 +5278,14 @@ fn supplied_guard_discards_presence_only_payloads() {
     )
     .unwrap();
     assert_eq!(
-        routed.nodes_for_slot(&flag_key),
+        routed.replay_buckets().nodes_for_slot(&flag_key),
         &[discarded_payload],
         "routing must still bucket the guard-only payload before composition discards it"
     );
-    assert_eq!(routed.nodes_for_slot(&body_key), &[rendered_payload]);
+    assert_eq!(
+        routed.replay_buckets().nodes_for_slot(&body_key),
+        &[rendered_payload]
+    );
 
     let discarded = routed.discard_presence_only_payloads(&layout.schema);
 
@@ -5488,24 +5300,24 @@ fn supplied_guard_discards_presence_only_payloads() {
         "discarding the payload must keep the guard's routed presence"
     );
     assert!(
-        routed.nodes_for_slot(&flag_key).is_empty(),
+        routed.replay_buckets().nodes_for_slot(&flag_key).is_empty(),
         "no contribution node may survive for a guard-only key"
     );
     assert_eq!(
-        routed.nodes_for_slot(&body_key),
+        routed.replay_buckets().nodes_for_slot(&body_key),
         &[rendered_payload],
         "a value-consumed key keeps its routed payload"
     );
 
-    let composed_root = compose_tir_head_chain_from_template(
+    let application_root = template_root_node_id(application, &store);
+    let composed_root = apply_receiver_at(
         &mut store,
         &expressions,
         &const_values,
-        application,
+        application_root,
+        Some(0),
         &string_table,
         false,
-        false,
-        None,
     )
     .expect("guard-only application should compose");
 
@@ -5816,15 +5628,14 @@ fn supplied_guard_resolves_on_runtime_plan_path_by_routed_presence() {
             builder.push_sequence_node(children, None)
         };
 
-        let composed_root = compose_tir_head_chain_from_root(
+        let composed_root = apply_receiver_at(
             &mut store,
             &expressions,
             &const_values,
             caller_root,
-            1,
+            Some(0),
             &string_table,
             true,
-            None,
         )
         .expect("a runtime-receiving wrapper application should compose");
         let composed_children =

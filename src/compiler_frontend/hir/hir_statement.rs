@@ -35,7 +35,7 @@ use crate::hir_log;
 mod control_flow;
 mod declarations;
 mod entry_start;
-mod loop_lowering;
+pub(super) mod loop_lowering;
 mod match_captures;
 mod never_call;
 mod returns;

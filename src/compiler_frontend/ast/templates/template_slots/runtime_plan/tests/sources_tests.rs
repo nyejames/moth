@@ -30,7 +30,7 @@ fn routed_empty_named_target_still_plans_one_presence_source() {
 
     // `[$in title:]` records routing presence without producing a node.
     let mut contributions = TirSlotContributions::default();
-    contributions.extend_named_nodes(name, Vec::new());
+    contributions.extend_nodes(&SlotKey::Named(name), []);
 
     let services = RuntimeSlotPlanningServices {
         string_table: &string_table,

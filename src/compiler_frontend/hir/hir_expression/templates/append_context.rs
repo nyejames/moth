@@ -8,6 +8,7 @@
 
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionView;
 use crate::compiler_frontend::ast::templates::OwnedRuntimeSlotSite;
+use crate::compiler_frontend::ast::templates::runtime_handoff::OwnedRuntimeLoopHeadReceiver;
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotContributionSourceId;
 use crate::compiler_frontend::hir::ids::LocalId;
 
@@ -57,6 +58,14 @@ impl RuntimeSlotSourceAccumulatorContext {
     }
 }
 
+/// A loop suffix captures its receiving application's head contributions on first entry.
+/// Its replay borrows these same source locals after the body aggregate is complete.
+pub(super) struct RuntimeLoopSlotCapture<'a> {
+    pub(super) receiver: &'a OwnedRuntimeLoopHeadReceiver,
+    pub(super) sources: Option<RuntimeSlotSourceAccumulatorContext>,
+    pub(super) aggregate: LocalId,
+}
+
 /// Policy for unresolved `OwnedRuntimeTemplateNode::Slot` placeholders.
 ///
 /// WHAT: distinguishes the two runtime contexts in which HIR can see a slot
@@ -83,6 +92,7 @@ pub(super) struct RuntimeTemplateAppendContext<'a> {
     pub(super) emitted_output: Option<LocalId>,
     pub(super) source_accumulators: Option<&'a RuntimeSlotSourceAccumulatorContext>,
     pub(super) slot_sites: Option<&'a [OwnedRuntimeSlotSite]>,
+    pub(super) loop_slot_capture: Option<&'a RuntimeLoopSlotCapture<'a>>,
     pub(super) slot_placeholder_policy: RuntimeSlotPlaceholderPolicy,
 }
 
@@ -94,6 +104,7 @@ impl<'a> RuntimeTemplateAppendContext<'a> {
             emitted_output: None,
             source_accumulators: None,
             slot_sites: None,
+            loop_slot_capture: None,
             slot_placeholder_policy: RuntimeSlotPlaceholderPolicy::MissingSlotRendersEmpty,
         }
     }
@@ -115,6 +126,14 @@ impl<'a> RuntimeTemplateAppendContext<'a> {
     ) -> Self {
         self.source_accumulators = Some(source_accumulators);
         self.slot_sites = Some(slot_sites);
+        self
+    }
+
+    pub(super) fn with_loop_slot_capture(
+        mut self,
+        capture: &'a RuntimeLoopSlotCapture<'a>,
+    ) -> Self {
+        self.loop_slot_capture = Some(capture);
         self
     }
 

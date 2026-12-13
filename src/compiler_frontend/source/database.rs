@@ -737,6 +737,32 @@ impl SourceDatabase {
         self.loaded.get(loaded_index.index())
     }
 
+    /// Opens a loaded source's span table for the diagnostic freeze boundary to append covers.
+    /// Existing token indices do not change. The exclusive boundary restores the table before
+    /// publishing the frozen database.
+    pub(crate) fn take_diagnostic_span_builder(&mut self, id: SourceId) -> ExtendedSpanBuilder {
+        let SourceLoadStatus::Loaded(index) = self.slots[id.index()].load else {
+            crate::compiler_bug!(
+                CompilerStage::DiagnosticReporting,
+                "a pending diagnostic cover must name a loaded source"
+            );
+        };
+        self.loaded[index.index()]
+            .extended_spans
+            .take()
+            .expect("diagnostic cover's source had no installed span table")
+            .into_builder()
+    }
+
+    pub(crate) fn restore_diagnostic_span_builder(
+        &mut self,
+        id: SourceId,
+        builder: ExtendedSpanBuilder,
+    ) {
+        self.install_extended_spans(id, builder.freeze())
+            .expect("the diagnostic boundary restores each loaded span table once");
+    }
+
     /// Resolve the loaded record addressed by a source identity for frozen span consumers.
     ///
     /// The reserved compilation root is not resolved here: its database-backed span resolution

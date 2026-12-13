@@ -26,11 +26,90 @@ use crate::compiler_frontend::compiler_messages::diagnostics::test_support::Comp
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_first_error_rendered_message, parse_single_file_ast,
-    parse_single_file_ast_diagnostic,
+    LayoutSite, assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
+    ast_first_error_rendered_message, parse_single_file_ast, parse_single_file_ast_diagnostic,
 };
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use std::sync::Arc;
+
+#[test]
+fn head_router_rejects_arguments_in_the_authored_lane() {
+    let declarations = concat!(
+        "img #= [:<img src=\"[$slot 1]\" alt=\"[$slot]\">]\n",
+        "inner #= [:<p>[$slot]</p>]\n",
+        "logo #= \"logo.png\"\n",
+        "base #= \"cdn/\"\n",
+        "file #= \"logo.png\"\n",
+    );
+    for (head, reason, primary, first) in [
+        (
+            "[img, ..logo:Alt]",
+            "spread_in_slot_argument",
+            LayoutSite::first(".."),
+            None,
+        ),
+        (
+            "[img, [base, file]:Alt]",
+            "unsupported_type_in_template_head",
+            LayoutSite::nth("[", 6),
+            None,
+        ),
+        (
+            "[img, inner:Alt]",
+            "second_head_receiver",
+            LayoutSite::nth("inner", 1),
+            Some(LayoutSite::nth("img", 2)),
+        ),
+        (
+            "[count: items]",
+            "unsupported_type_in_template_head",
+            LayoutSite::nth("count", 1),
+            None,
+        ),
+        (
+            "[1:[2][3]]",
+            "unsupported_type_in_template_head",
+            LayoutSite::nth("1", 1),
+            None,
+        ),
+    ] {
+        let source = format!("{declarations}run {{count I32 -> String: return {head} }}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some(&format!("invalid_template_structure.{reason}")),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(primary.span_in(&source)),
+            "{head}"
+        );
+        if let Some(first) = first {
+            assert_eq!(
+                ast_error_label_spans(diagnostic),
+                vec![Some(first.span_in(&source))],
+                "{head}"
+            );
+        }
+    }
+}
+
+#[test]
+fn non_text_slot_reports_its_declaration() {
+    let source = "typed_slots #[I32] = [:[0][$slot 1]]\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.ordered_construction"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("$slot").span_in(source))
+    );
+    assert!(ast_first_error_rendered_message(&failure).contains("Typed slots are not available"));
+}
 
 /// Parses one template source that must fail and keeps the span builder that owns its
 /// authored spans.
@@ -459,9 +538,9 @@ fn empty_body_repairs_render_valid_text_at_the_same_boundary() {
         ("[:[1:]]", "[:[1]]", "[:[1]]", "1"),
         ("[:[1, 2:]]", "[:[1][2]]", "[:[1][2]]", "12"),
         (
-            r#"["head", $md:]"#,
+            r#"[.."head", $md:]"#,
             "supply body content",
-            r#"["head", $md:body]"#,
+            r#"[.."head", $md:body]"#,
             "head<p>body</p>",
         ),
         (
@@ -471,15 +550,15 @@ fn empty_body_repairs_render_valid_text_at_the_same_boundary() {
             "<p>body</p>",
         ),
         (
-            r#"["head", $before "x"]"#,
+            r#"[.."head", $before "x"]"#,
             "supply body content",
-            r#"["head", $before "x":body]"#,
+            r#"[.."head", $before "x":body]"#,
             "headbody",
         ),
         (
-            r#"["head", $after "x"]"#,
+            r#"[.."head", $after "x"]"#,
             "supply body content",
-            r#"["head", $after "x":body]"#,
+            r#"[.."head", $after "x":body]"#,
             "headbody",
         ),
     ] {
@@ -516,7 +595,7 @@ fn empty_body_uses_immutable_binding_initializer_evidence() {
         "{wrapper}show {{ -> String:\n    alias = card\n    return [alias:]\n}}\n"
     ));
     let failure = parse_single_file_ast_diagnostic(
-        "show { -> String:\n    alias = \"completed text\"\n    return [alias:]\n}\n",
+        "show { -> String:\n    alias = \"completed text\"\n    return [..alias:]\n}\n",
     );
     assert_ast_diagnostic(
         &failure,

@@ -10,8 +10,7 @@ use super::super::expression_overlays::{
     collect_tir_expression_overlay_payloads, replace_expression_overlay_entries,
 };
 use super::super::expression_sites::{
-    TemplatePayload, walk_expression_payloads_with_nested_tir_views,
-    walk_tir_view_expression_payloads, walk_tir_view_failure_payloads,
+    TemplatePayload, walk_tir_view_expression_payloads, walk_tir_view_failure_payloads,
 };
 use super::super::ids::{ExpressionSiteId, TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId};
 use super::super::node::{
@@ -43,6 +42,7 @@ use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnIte
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView,
 };
+use crate::compiler_frontend::ast::expressions::failure_classification::collect_expression_failure_facts;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Style, Template, TemplateSegmentOrigin, TemplateType,
 };
@@ -572,12 +572,12 @@ fn view_walker_reads_expression_overlay() {
 }
 
 #[test]
-fn nested_expression_walker_enters_same_store_template_view() {
+fn failure_projection_enters_same_store_template_view() {
     let mut store = TemplateIrStore::new();
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
-    let root = dynamic_node(&mut store, &mut expressions, &mut const_values, 7);
-    let template_id = push_template(&mut store, root, TemplateType::StringFunction);
+    let template_id =
+        template_with_generated_loop_failure(&mut store, &mut expressions, &mut const_values);
     let expression = expressions
         .template(
             Template {
@@ -593,21 +593,16 @@ fn nested_expression_walker_enters_same_store_template_view() {
         )
         .expect("test template expression should construct")
         .id();
-    let mut payloads = Vec::new();
 
     let view = expressions
         .view(expression)
         .expect("test template expression should exist");
-    walk_expression_payloads_with_nested_tir_views(view, &store, &expressions, &mut |value| {
-        payloads.push(value.id());
-        Ok(())
-    })
-    .expect("nested expression walk should succeed");
-
-    assert!(
-        payloads
-            .iter()
-            .any(|value| is_i32_literal(&expressions, &const_values, *value, 7))
+    let facts = collect_expression_failure_facts(view, &store, &expressions)
+        .expect("template failure projection should succeed");
+    assert_eq!(
+        facts.implicit.len(),
+        1,
+        "the loop's authored step needs one guard"
     );
 }
 
@@ -739,20 +734,40 @@ fn coerced_expression(expressions: &mut AstExpressionBuilder, value: ExprId) -> 
         .id()
 }
 
-fn collect_nested_expression_payloads(
-    expression: ExprId,
-    store: &TemplateIrStore,
-    expressions: &AstExpressionBuilder,
-) -> Result<Vec<ExprId>, InfrastructureFailure> {
-    let mut payloads = Vec::new();
-    let view = expressions
-        .view(expression)
-        .expect("test expression should exist");
-    walk_expression_payloads_with_nested_tir_views(view, store, expressions, &mut |payload| {
-        payloads.push(payload.id());
-        Ok(())
-    })?;
-    Ok(payloads)
+fn template_with_generated_loop_failure(
+    store: &mut TemplateIrStore,
+    expressions: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+) -> TemplateIrId {
+    let body = store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::Sequence { children: vec![] },
+        None,
+    ));
+    let header = TemplateLoopHeader::Range {
+        bindings: Box::new(LoopBindings {
+            item: None,
+            index: None,
+        }),
+        range: Box::new(RangeLoopSpec {
+            start: expression(expressions, const_values, 1),
+            end: expression(expressions, const_values, 10),
+            end_kind: RangeEndKind::Exclusive,
+            step: Some(expression(expressions, const_values, 2)),
+            domain: NumericScalar::Fixed(FixedScalar::I32),
+            fast_math: false,
+        }),
+    };
+    let header_sites = store.allocate_loop_header_expression_sites(&header);
+    let root = store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::Loop {
+            header,
+            header_sites,
+            body,
+            aggregate_wrapper: None,
+        },
+        None,
+    ));
+    push_template(store, root, TemplateType::StringFunction)
 }
 
 fn runtime_slot_plan_store(
@@ -2784,22 +2799,16 @@ fn view_walker_reports_missing_insert_contribution_template() {
     );
 }
 
-// -------------------------
-//  Nested expression-and-TIR-view walker
-// -------------------------
-
 #[test]
-fn nested_walker_inspects_runtime_and_coerced_operands() {
+fn failure_projection_enters_coerced_template_operands() {
     let mut store = TemplateIrStore::new();
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let type_environment = TypeEnvironment::new();
     let empty_context = TemplateViewContext::default();
 
-    let template_id = {
-        let root = dynamic_node(&mut store, &mut expressions, &mut const_values, 99);
-        push_template(&mut store, root, TemplateType::StringFunction)
-    };
+    let template_id =
+        template_with_generated_loop_failure(&mut store, &mut expressions, &mut const_values);
 
     let template = template_with_reference(finalized_tir_reference(template_id, empty_context));
     let template_expr = template_expression(&mut expressions, template);
@@ -2811,18 +2820,18 @@ fn nested_walker_inspects_runtime_and_coerced_operands() {
         coerced,
     );
 
-    let payloads = collect_nested_expression_payloads(expression, &store, &expressions)
-        .expect("walk should succeed");
-
-    assert_eq!(payloads.len(), 1);
-    assert!(
-        is_i32_literal(&expressions, &const_values, payloads[0], 99),
-        "TIR dynamic expression behind Coerced and Runtime should be visited"
+    let view = expressions.view(expression).expect("test comparison");
+    let facts = collect_expression_failure_facts(view, &store, &expressions)
+        .expect("nested failure projection should succeed");
+    assert_eq!(
+        facts.implicit.len(),
+        1,
+        "the same template behind both coerced operands contributes its loop guard once"
     );
 }
 
 #[test]
-fn nested_walker_shares_visited_set_between_tir_child_and_expression_template() {
+fn effective_view_walk_visits_one_template_shared_by_structural_children_once() {
     let mut store = TemplateIrStore::new();
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
@@ -2833,49 +2842,39 @@ fn nested_walker_shares_visited_set_between_tir_child_and_expression_template() 
         push_template(&mut store, child_root, TemplateType::StringFunction)
     };
 
-    let child_template_for_expr =
-        template_with_reference(finalized_tir_reference(child_template_id, empty_context));
-
     let parent_template_id = {
-        let occurrence_id = store.next_child_template_occurrence_id();
-        let child_ref = TemplateTirChildReference::new(
-            child_template_id,
-            TemplateTirPhase::Finalized,
-            empty_context,
-        );
-        let child_node = store.push_node(TemplateIrNode::new(
-            TemplateIrNodeKind::ChildTemplate {
-                reference: child_ref,
-                occurrence_id,
-            },
-            None,
-        ));
-
-        let site_id = store.next_expression_site_id();
-        let expr_node = store.push_node(TemplateIrNode::new(
-            TemplateIrNodeKind::DynamicExpression {
-                expression: template_expression(&mut expressions, child_template_for_expr),
-                origin: TemplateSegmentOrigin::Body,
-                site_id,
-            },
-            None,
-        ));
+        let mut children = Vec::new();
+        for _ in 0..2 {
+            let occurrence_id = store.next_child_template_occurrence_id();
+            let child_ref = TemplateTirChildReference::new(
+                child_template_id,
+                TemplateTirPhase::Finalized,
+                empty_context,
+            );
+            children.push(store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::ChildTemplate {
+                    reference: child_ref,
+                    occurrence_id,
+                },
+                None,
+            )));
+        }
 
         let parent_root = store.push_node(TemplateIrNode::new(
-            TemplateIrNodeKind::Sequence {
-                children: vec![child_node, expr_node],
-            },
+            TemplateIrNodeKind::Sequence { children },
             None,
         ));
         push_template(&mut store, parent_root, TemplateType::StringFunction)
     };
 
-    let parent_template =
-        template_with_reference(finalized_tir_reference(parent_template_id, empty_context));
-    let expression = template_expression(&mut expressions, parent_template);
-
-    let payloads = collect_nested_expression_payloads(expression, &store, &expressions)
-        .expect("walk should succeed");
+    let view = TirView::new(
+        &store,
+        parent_template_id,
+        TemplateTirPhase::Finalized,
+        empty_context,
+    )
+    .expect("parent view");
+    let payloads = collect_view(&view, &expressions).expect("walk should succeed");
 
     let int_42_count = payloads
         .iter()
@@ -2883,6 +2882,6 @@ fn nested_walker_shares_visited_set_between_tir_child_and_expression_template() 
         .count();
     assert_eq!(
         int_42_count, 1,
-        "shared visited set should visit child B only once across TIR child and expression template paths"
+        "both structural children refer to the same effective view"
     );
 }

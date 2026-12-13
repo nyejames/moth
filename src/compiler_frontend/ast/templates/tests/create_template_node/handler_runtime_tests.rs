@@ -76,7 +76,7 @@ fn const_required_template_head_folds_const_record_instance_field() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        r#"[$html, html_defaults.color:[""]]"#,
+        r#"[$html, ..html_defaults.color:[""]]"#,
         &mut string_table,
         &mut span_builder,
         &mut path_fork,

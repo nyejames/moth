@@ -33,7 +33,7 @@ use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable}
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::child_wrappers::wrap_tir_node_in_wrappers_into;
-use super::contributions::TirSlotContributions;
+use super::contributions::{TirSlotContributions, TirSlotReplay};
 use super::helpers::{build_composed_wrapper_template, internal_infrastructure_failure};
 
 type SlotSchemaResult<T> = Result<T, TemplateError>;
@@ -67,12 +67,12 @@ struct SlotFillServices<'a> {
 ///       plan copies the wrapper tree before the handoff store becomes read-only, so the
 ///       guards in that tree are the one composition fact it must fix up front; slots stay
 ///       open for the plan's own site planning.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SlotExpansionScope {
-    All,
+#[derive(Clone, Copy)]
+enum SlotExpansionScope<'a> {
+    All(&'a TirSlotReplay<'a>),
     NamedOnly,
     ContextOnly,
-    GuardsOnly,
+    GuardsOnly(&'a TirSlotContributions),
 }
 
 // Boundary ownership: a runtime slot plan treats its template as a leaf. Constant
@@ -136,7 +136,7 @@ pub(crate) fn expand_tir_slot_placeholders_into(
     expressions: &AstExpressionBuilder,
     const_values: &ConstValueStore,
     wrapper_template_id: TemplateIrId,
-    routed_contributions: &TirSlotContributions,
+    replay: &TirSlotReplay<'_>,
     string_table: &StringTable,
 ) -> SlotSchemaResult<TemplateIrNodeId> {
     let Some(template) = store.get_template(wrapper_template_id) else {
@@ -157,11 +157,10 @@ pub(crate) fn expand_tir_slot_placeholders_into(
         store,
         services,
         root,
-        routed_contributions,
-        &routed_contributions.named_nodes,
+        &replay.named_nodes,
         &mut named_filled_wrapper_sets,
         &mut visiting_wrapper_sets,
-        SlotExpansionScope::All,
+        SlotExpansionScope::All(replay),
     )
 }
 
@@ -196,11 +195,10 @@ pub(crate) fn resolve_supplied_guards_in_wrapper_tree(
         store,
         services,
         wrapper_root,
-        routed_contributions,
-        &routed_contributions.named_nodes,
+        &FxHashMap::default(),
         &mut named_filled_wrapper_sets,
         &mut visiting_wrapper_sets,
-        SlotExpansionScope::GuardsOnly,
+        SlotExpansionScope::GuardsOnly(routed_contributions),
     )
 }
 
@@ -259,14 +257,12 @@ fn fill_named_slot_placeholders_into_with_guard(
     }
 
     let original_root = template.root;
-    let no_routed_contributions = TirSlotContributions::default();
     let mut named_filled_wrapper_sets = NamedFilledWrapperSetCache::default();
 
     let expanded_root = expand_tir_slot_placeholders_from_node(
         store,
         services,
         original_root,
-        &no_routed_contributions,
         named_fill,
         &mut named_filled_wrapper_sets,
         visiting_wrapper_sets,
@@ -301,19 +297,14 @@ fn fill_named_slot_placeholders_into_with_guard(
 /// A child template that already owns a runtime slot plan is a leaf for every
 /// scope: its own plan resolved its sites and filled its child-edge overlays, so
 /// this fill must not enter its tree or rewrite its contexts.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the walk needs the store, the immutable fill services, the routes, the named fill and its application cache, the in-progress wrapper-set guard and the scope"
-)]
 fn expand_tir_slot_placeholders_from_node(
     store: &mut TemplateIrStore,
     services: SlotFillServices<'_>,
     node_id: TemplateIrNodeId,
-    routed_contributions: &TirSlotContributions,
     named_fill: &FxHashMap<StringId, Vec<TemplateIrNodeId>>,
     named_filled_wrapper_sets: &mut NamedFilledWrapperSetCache,
     visiting_wrapper_sets: &mut FxHashSet<TemplateWrapperSetId>,
-    scope: SlotExpansionScope,
+    scope: SlotExpansionScope<'_>,
 ) -> SlotSchemaResult<TemplateIrNodeId> {
     let Some(node) = store.get_node(node_id).cloned() else {
         return Err(internal_infrastructure_failure(
@@ -331,7 +322,6 @@ fn expand_tir_slot_placeholders_from_node(
                     store,
                     services,
                     *child_id,
-                    routed_contributions,
                     named_fill,
                     named_filled_wrapper_sets,
                     visiting_wrapper_sets,
@@ -372,8 +362,11 @@ fn expand_tir_slot_placeholders_from_node(
 
         TemplateIrNodeKind::SuppliedGuard { key, body } => {
             let presence = match scope {
-                SlotExpansionScope::All | SlotExpansionScope::GuardsOnly => {
-                    Some(routed_contributions.slot_has_routed_presence(key))
+                SlotExpansionScope::All(replay) => {
+                    Some(replay.routes.slot_has_routed_presence(key))
+                }
+                SlotExpansionScope::GuardsOnly(routes) => {
+                    Some(routes.slot_has_routed_presence(key))
                 }
                 SlotExpansionScope::NamedOnly => match key {
                     SlotKey::Named(name) => Some(named_fill.contains_key(name)),
@@ -393,7 +386,6 @@ fn expand_tir_slot_placeholders_from_node(
                 store,
                 services,
                 *body,
-                routed_contributions,
                 named_fill,
                 named_filled_wrapper_sets,
                 visiting_wrapper_sets,
@@ -427,12 +419,12 @@ fn expand_tir_slot_placeholders_from_node(
             // Routing owns presence, not content: an explicit empty contribution
             // suppresses the occurrence default even though it contributes no nodes.
             let (contribution_nodes, has_routed_presence) = match scope {
-                SlotExpansionScope::ContextOnly | SlotExpansionScope::GuardsOnly => {
+                SlotExpansionScope::ContextOnly | SlotExpansionScope::GuardsOnly(_) => {
                     return Ok(node_id);
                 }
-                SlotExpansionScope::All => (
-                    routed_contributions.nodes_for_slot(&placeholder.key),
-                    routed_contributions.slot_has_routed_presence(&placeholder.key),
+                SlotExpansionScope::All(replay) => (
+                    replay.nodes_for_slot(&placeholder.key),
+                    replay.routes.slot_has_routed_presence(&placeholder.key),
                 ),
                 SlotExpansionScope::NamedOnly => {
                     let SlotKey::Named(name) = &placeholder.key else {
@@ -549,7 +541,6 @@ fn expand_tir_slot_placeholders_from_node(
                 store,
                 services,
                 child_root,
-                routed_contributions,
                 named_fill,
                 named_filled_wrapper_sets,
                 visiting_wrapper_sets,
@@ -566,8 +557,8 @@ fn expand_tir_slot_placeholders_from_node(
             // plan resolves those names with its own markers afterwards, so it must
             // leave the overlay exactly as authored.
             let filled_context = match scope {
-                SlotExpansionScope::GuardsOnly => reference.context,
-                SlotExpansionScope::All
+                SlotExpansionScope::GuardsOnly(_) => reference.context,
+                SlotExpansionScope::All(_)
                 | SlotExpansionScope::NamedOnly
                 | SlotExpansionScope::ContextOnly => fill_direct_child_wrapper_names_inner(
                     store,
@@ -599,13 +590,15 @@ fn expand_tir_slot_placeholders_from_node(
             let expanded_reference = reference
                 .with_root(expanded_child_template_id)
                 .with_context(filled_context);
-            Ok(store.push_node(TemplateIrNode::new(
+            let mut expanded = TemplateIrNode::new(
                 TemplateIrNodeKind::ChildTemplate {
                     reference: expanded_reference,
                     occurrence_id: *occurrence_id,
                 },
                 node.span,
-            )))
+            );
+            expanded.is_head_receiver_application = node.is_head_receiver_application;
+            Ok(store.push_node(expanded))
         }
 
         TemplateIrNodeKind::Conditional {
@@ -617,7 +610,6 @@ fn expand_tir_slot_placeholders_from_node(
                 store,
                 services,
                 *body,
-                routed_contributions,
                 named_fill,
                 named_filled_wrapper_sets,
                 visiting_wrapper_sets,
@@ -648,7 +640,6 @@ fn expand_tir_slot_placeholders_from_node(
                 store,
                 services,
                 *body,
-                routed_contributions,
                 named_fill,
                 named_filled_wrapper_sets,
                 visiting_wrapper_sets,
@@ -663,7 +654,6 @@ fn expand_tir_slot_placeholders_from_node(
                         store,
                         services,
                         *aggregate_wrapper_id,
-                        routed_contributions,
                         named_fill,
                         named_filled_wrapper_sets,
                         visiting_wrapper_sets,
@@ -1324,7 +1314,6 @@ pub(crate) fn fill_wrapper_tree_named_contexts(
         return Ok(None);
     }
 
-    let no_routed_contributions = TirSlotContributions::default();
     let mut named_filled_wrapper_sets = NamedFilledWrapperSetCache::default();
     let mut visiting_wrapper_sets = FxHashSet::default();
     let services = SlotFillServices {
@@ -1336,7 +1325,6 @@ pub(crate) fn fill_wrapper_tree_named_contexts(
         store,
         services,
         root_node_id,
-        &no_routed_contributions,
         named_fill,
         &mut named_filled_wrapper_sets,
         &mut visiting_wrapper_sets,

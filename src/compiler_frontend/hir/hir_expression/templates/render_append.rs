@@ -32,6 +32,9 @@ use crate::compiler_frontend::hir::expression_store::{
 };
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::{HirBuilder, LoopExitPolicy};
+use crate::compiler_frontend::hir::hir_statement::loop_lowering::{
+    LoopBodyEmitter, LoopFirstEntry,
+};
 use crate::compiler_frontend::hir::ids::{HirValueId, LocalId, RegionId};
 use crate::compiler_frontend::hir::operators::HirBinOp;
 use crate::compiler_frontend::hir::places::HirPlace;
@@ -39,7 +42,7 @@ use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget
 use crate::compiler_frontend::source::SourceSpan;
 
 use super::aggregate::RuntimeTemplateAggregateAppend;
-use super::append_context::RuntimeTemplateAppendContext;
+use super::append_context::{RuntimeSlotSourceLocals, RuntimeTemplateAppendContext};
 
 /// Classifies append construction; runtime output flags still track actual selected-path output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,6 +350,7 @@ impl<'a> HirBuilder<'a> {
                     child,
                     wrapper,
                     append_context,
+                    aggregate_local,
                     span_ref,
                 ),
 
@@ -376,6 +380,28 @@ impl<'a> HirBuilder<'a> {
                 span,
             ),
 
+            OwnedRuntimeTemplateNode::LoopHead(_) => {
+                Err(InfrastructureFailure::hir_transformation(
+                    "Owned runtime loop head appeared outside its loop aggregate.",
+                )
+                .into())
+            }
+
+            OwnedRuntimeTemplateNode::LoopHeadReceiver => {
+                let capture = append_context.loop_slot_capture.ok_or_else(|| {
+                    InfrastructureFailure::hir_transformation(
+                        "Owned runtime loop receiver replay appeared without its capture.",
+                    )
+                })?;
+                let emission =
+                    self.replay_runtime_loop_slot_application(capture, append_context, span_ref)?;
+                self.mark_owned_runtime_template_output_if_needed(
+                    emission,
+                    append_context,
+                    span_ref,
+                )?;
+                Ok(emission)
+            }
             OwnedRuntimeTemplateNode::AggregateOutput => {
                 let Some(aggregate) = aggregate_local else {
                     return Err(InfrastructureFailure::hir_transformation("Owned runtime template aggregate output appeared outside an aggregate wrapper context.").into());
@@ -471,9 +497,13 @@ impl<'a> HirBuilder<'a> {
                     span_ref,
                 ),
 
-            OwnedRuntimeTemplateBody::RuntimeSlotApplication(handoff) => {
-                self.append_runtime_slot_application_with_context(handoff, append_context, span_ref)
-            }
+            OwnedRuntimeTemplateBody::RuntimeSlotApplication(handoff) => self
+                .append_runtime_slot_application_with_context(
+                    handoff,
+                    append_context,
+                    aggregate_local,
+                    span_ref,
+                ),
         }
     }
 
@@ -540,12 +570,76 @@ impl<'a> HirBuilder<'a> {
     ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
         let aggregate = self.initialize_runtime_template_accumulator(span_ref)?;
         let emitted_any_iteration = self.initialize_runtime_template_emitted_flag(span_ref)?;
-        let emit_template_iteration =
-            |builder: &mut HirBuilder<'_>| -> Result<(), HirConstructionFailure> {
+        let (head, replay) = match aggregate_wrapper {
+            Some(OwnedRuntimeTemplateNode::LoopHead(head)) => {
+                (Some(head.as_ref()), Some(&head.replay))
+            }
+            _ => (None, aggregate_wrapper),
+        };
+        let prefix_capture = if head.is_some_and(|head| !head.prefix.is_empty()) {
+            Some(RuntimeSlotSourceLocals {
+                accumulator: self.initialize_runtime_template_accumulator(span_ref)?,
+                emitted_output: Some(self.initialize_runtime_template_emitted_flag(span_ref)?),
+            })
+        } else {
+            None
+        };
+        let slot_capture = head
+            .and_then(|head| head.receiver.as_ref())
+            .map(|receiver| {
+                self.initialize_runtime_loop_slot_capture(
+                    receiver,
+                    aggregate,
+                    append_context.anchor,
+                    span_ref,
+                )
+            })
+            .transpose()?;
+        let mut emit_first_entry = |builder: &mut HirBuilder<'_>| {
+            if let (
+                Some(head),
+                Some(RuntimeSlotSourceLocals {
+                    accumulator,
+                    emitted_output: Some(emitted),
+                }),
+            ) = (head, prefix_capture)
+            {
+                let prefix_context = append_context
+                    .with_target_accumulator(accumulator)
+                    .with_emitted_output(emitted);
+                for node in &head.prefix {
+                    builder.append_owned_runtime_template_node_to_accumulator(
+                        node,
+                        prefix_context,
+                        aggregate_local,
+                        span_ref,
+                    )?;
+                    if builder
+                        .block_has_explicit_terminator(builder.current_block_id_or_error()?)?
+                    {
+                        return Ok(());
+                    }
+                }
+            }
+            if let Some(capture) = &slot_capture {
+                builder.capture_runtime_loop_slot_sources(
+                    capture,
+                    append_context.anchor,
+                    span_ref,
+                )?;
+            }
+            Ok(())
+        };
+        let needs_first_entry = prefix_capture.is_some()
+            || slot_capture
+                .as_ref()
+                .is_some_and(|capture| capture.sources.is_some());
+        let emitter = LoopBodyEmitter {
+            first_entry: needs_first_entry.then_some(&mut emit_first_entry as LoopFirstEntry<'_>),
+            body: |builder: &mut HirBuilder<'_>| {
                 let iteration_context = append_context
                     .with_target_accumulator(aggregate)
                     .with_emitted_output(emitted_any_iteration);
-
                 builder.append_owned_runtime_template_node_to_accumulator(
                     body,
                     iteration_context,
@@ -553,20 +647,19 @@ impl<'a> HirBuilder<'a> {
                     span_ref,
                 )?;
                 Ok(())
-            };
-
-        self.lower_template_loop(
-            header,
-            append_context.anchor,
-            span_ref,
-            emit_template_iteration,
-        )?;
-
+            },
+        };
+        self.lower_template_loop(header, append_context.anchor, span_ref, emitter)?;
+        let replay_context = match &slot_capture {
+            Some(capture) => append_context.with_loop_slot_capture(capture),
+            None => append_context,
+        };
         self.append_owned_runtime_template_aggregate_wrapper_if_emitted(
-            aggregate_wrapper,
+            replay,
+            prefix_capture,
             aggregate,
             emitted_any_iteration,
-            append_context,
+            replay_context,
             span_ref,
         )?;
 
@@ -586,7 +679,10 @@ impl<'a> HirBuilder<'a> {
         header: &TemplateLoopHeader,
         anchor: ExpressionView<'_>,
         span: &Option<SourceSpan>,
-        emit_body: impl FnMut(&mut HirBuilder<'_>) -> Result<(), HirConstructionFailure>,
+        emitter: LoopBodyEmitter<
+            '_,
+            impl FnMut(&mut HirBuilder<'_>) -> Result<(), HirConstructionFailure>,
+        >,
     ) -> Result<(), HirConstructionFailure> {
         match header {
             TemplateLoopHeader::Conditional { condition } => self.lower_while_with_body_emitter(
@@ -594,10 +690,10 @@ impl<'a> HirBuilder<'a> {
                 LoopExitPolicy::Template,
                 span,
                 None,
-                emit_body,
+                emitter,
             ),
             TemplateLoopHeader::Range { bindings, range } => {
-                self.lower_range_loop_with_body_emitter(anchor, bindings, range, span, emit_body)
+                self.lower_range_loop_with_body_emitter(anchor, bindings, range, span, emitter)
             }
             TemplateLoopHeader::Collection {
                 bindings,
@@ -608,7 +704,7 @@ impl<'a> HirBuilder<'a> {
                 anchor.bind(*iterable)?,
                 *step,
                 span,
-                emit_body,
+                emitter,
             ),
         }
     }
@@ -616,6 +712,7 @@ impl<'a> HirBuilder<'a> {
     fn append_owned_runtime_template_aggregate_wrapper_if_emitted(
         &mut self,
         aggregate_wrapper: Option<&OwnedRuntimeTemplateNode>,
+        prefix_capture: Option<RuntimeSlotSourceLocals>,
         aggregate: LocalId,
         emitted_output: LocalId,
         append_context: RuntimeTemplateAppendContext<'_>,
@@ -633,6 +730,13 @@ impl<'a> HirBuilder<'a> {
             },
             span_ref,
             |builder, append, span_ref| {
+                if let Some(prefix) = prefix_capture {
+                    builder.append_captured_runtime_template_source(
+                        prefix,
+                        append.append_context,
+                        span_ref,
+                    )?;
+                }
                 builder.append_owned_runtime_template_node_to_accumulator(
                     aggregate_wrapper,
                     append.append_context,
@@ -658,6 +762,7 @@ impl<'a> HirBuilder<'a> {
                 .append_runtime_slot_application_with_context(
                     handoff,
                     append_context,
+                    None,
                     &expression.span(),
                 )
                 .map(Some),
@@ -667,6 +772,7 @@ impl<'a> HirBuilder<'a> {
                     .append_runtime_slot_application_with_context(
                         handoff,
                         append_context,
+                        None,
                         &expression.span(),
                     )
                     .map(Some),
@@ -730,7 +836,15 @@ impl<'a> HirBuilder<'a> {
             )
             .into());
         };
+        self.append_captured_runtime_template_source(source_locals, append_context, span_ref)
+    }
 
+    fn append_captured_runtime_template_source(
+        &mut self,
+        source_locals: RuntimeSlotSourceLocals,
+        append_context: RuntimeTemplateAppendContext<'_>,
+        span_ref: &Option<SourceSpan>,
+    ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
         // Replay authored bytes even when whitespace-only text did not set the structural flag.
         self.append_aggregate_local_to_accumulator(
             source_locals.accumulator,
@@ -773,6 +887,7 @@ impl<'a> HirBuilder<'a> {
         node: &OwnedRuntimeTemplateNode,
         wrapper_node: &OwnedRuntimeTemplateNode,
         append_context: RuntimeTemplateAppendContext<'_>,
+        aggregate_local: Option<LocalId>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
         let child_accumulator = self.initialize_runtime_template_accumulator(span_ref)?;
@@ -784,7 +899,7 @@ impl<'a> HirBuilder<'a> {
         let emission = self.append_owned_runtime_template_node_to_accumulator(
             node,
             child_context,
-            None,
+            aggregate_local,
             span_ref,
         )?;
 

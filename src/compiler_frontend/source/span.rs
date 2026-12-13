@@ -57,6 +57,43 @@ pub struct SourceSpan {
     local: LocalSpan,
 }
 
+/// One authored range whose endpoints came from the same source. An oversized cover
+/// keeps both until the source owner can encode it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SourceSpanCover {
+    pub(crate) anchor: Option<SourceSpan>,
+    pub(crate) end: Option<SourceSpan>,
+}
+
+impl From<Option<SourceSpan>> for SourceSpanCover {
+    fn from(anchor: Option<SourceSpan>) -> Self {
+        Self { anchor, end: None }
+    }
+}
+
+impl SourceSpanCover {
+    pub(crate) fn between(first: SourceSpan, last: SourceSpan) -> Self {
+        debug_assert_eq!(first.source(), last.source());
+        if first == last {
+            return Some(first).into();
+        }
+        let inline = first
+            .local()
+            .inline_range()
+            .zip(last.local().inline_range())
+            .and_then(|(left, right)| {
+                LocalSpan::exact_inline(left.start(), right.end() - left.start())
+            });
+        match inline {
+            Some(local) => Some(SourceSpan::new(first.source(), local)).into(),
+            None => Self {
+                anchor: Some(first),
+                end: Some(last),
+            },
+        }
+    }
+}
+
 /// Source-local overflow row holding an exact start and length that do not fit inline.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -624,6 +661,12 @@ impl ExtendedSpanBuilder {
 impl ExtendedSpanTable {
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    pub(super) fn into_builder(self) -> ExtendedSpanBuilder {
+        ExtendedSpanBuilder {
+            entries: self.entries.into_vec(),
+        }
     }
     #[cfg(feature = "data_layout_memory_probe")]
     pub(crate) fn storage_bytes(&self) -> usize {

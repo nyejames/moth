@@ -5,9 +5,9 @@
 //! WHY: the hot record stays 32 bytes, and diagnostics without extra data pay nothing for these arenas.
 
 use super::facts::{FactCapacityError, IdRemap};
-use super::foreign::ForeignSiteDraft;
+use super::foreign::{ForeignSiteDraft, ForeignSlot};
 use super::labels::{DraftLabel, DraftSubstitution, LabelWord};
-use crate::compiler_frontend::source::FrozenIdentityHandle;
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use std::num::NonZeroU32;
 use std::ops::Range;
@@ -102,6 +102,8 @@ pub(super) struct DiagnosticExtraDraft {
     /// The message for the draft's primary span. Its encoded span is unused: the record owns the span.
     pub(super) primary_label: Option<DraftLabel>,
     pub(super) foreign_sites: Vec<ForeignSiteDraft>,
+    /// A local site whose full cover must be encoded by the source owner at freeze.
+    pub(super) local_span_ends: Vec<(ForeignSlot, SourceSpan)>,
     /// Owners retained when a capacity fault drops the diagnostic's foreign-site rows.
     pub(super) owner_handles: Vec<FrozenIdentityHandle>,
     /// Entries of generic substitution labels. Each such label's data names a run of these entries.

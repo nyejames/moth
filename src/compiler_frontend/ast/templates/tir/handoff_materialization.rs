@@ -16,8 +16,9 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOperationView,
 };
 use crate::compiler_frontend::ast::templates::runtime_handoff::{
-    OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeSlotContributionSource, OwnedRuntimeSlotSite,
-    OwnedRuntimeTemplateBody, OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
+    OwnedRuntimeLoopHead, OwnedRuntimeLoopHeadReceiver, OwnedRuntimeSlotApplicationHandoff,
+    OwnedRuntimeSlotContributionSource, OwnedRuntimeSlotSite, OwnedRuntimeTemplateBody,
+    OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
 };
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
@@ -238,46 +239,49 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         };
 
         let body = if let Some(wrapper_set_id) = conditional_child_wrapper_set {
-            let wrapper_references = view
-                .store()
-                .get_wrapper_set(wrapper_set_id)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                        "TIR HIR handoff: conditional child wrapper set referenced by a template is missing.",
-                    )
-                })?
-                .wrappers
-                .as_slice();
-
-            if wrapper_references.is_empty() {
-                body
-            } else {
-                let child_handoff = match body {
-                    OwnedRuntimeTemplateBody::Render(node) => node,
-                    OwnedRuntimeTemplateBody::RuntimeSlotApplication(application) => {
-                        OwnedRuntimeTemplateNode::ChildTemplate {
-                            template: Box::new(OwnedRuntimeTemplateHandoff {
-                                body: OwnedRuntimeTemplateBody::RuntimeSlotApplication(application),
-                            }),
-                            span,
-                        }
+            let child_handoff = match body {
+                OwnedRuntimeTemplateBody::Render(node) => node,
+                OwnedRuntimeTemplateBody::RuntimeSlotApplication(application) => {
+                    OwnedRuntimeTemplateNode::ChildTemplate {
+                        template: Box::new(OwnedRuntimeTemplateHandoff {
+                            body: OwnedRuntimeTemplateBody::RuntimeSlotApplication(application),
+                        }),
+                        span,
                     }
-                };
-
-                OwnedRuntimeTemplateBody::Render(
-                    self.apply_conditional_wrapper_templates_around_child_handoff(
-                        view,
-                        wrapper_references,
-                        child_handoff,
-                        runtime_slot_plan.or(active_slot_plan),
-                    )?,
-                )
-            }
+                }
+            };
+            OwnedRuntimeTemplateBody::Render(self.apply_conditional_wrappers_from_set(
+                view,
+                wrapper_set_id,
+                child_handoff,
+                runtime_slot_plan.or(active_slot_plan),
+            )?)
         } else {
             body
         };
 
         Ok(OwnedRuntimeTemplateHandoff { body })
+    }
+
+    fn apply_conditional_wrappers_from_set(
+        &mut self,
+        view: &TirView<'_>,
+        wrapper_set: TemplateWrapperSetId,
+        child: OwnedRuntimeTemplateNode,
+        active_slot_plan: Option<TemplateSlotPlanId>,
+    ) -> Result<OwnedRuntimeTemplateNode, InfrastructureFailure> {
+        let wrappers = view.store().get_wrapper_set(wrapper_set).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "TIR HIR handoff: conditional child wrapper set referenced by a template is missing.",
+            )
+        })?;
+        self.apply_conditional_wrapper_templates_around_child_handoff(
+            view,
+            &wrappers.wrappers,
+            child,
+            active_slot_plan,
+        )
     }
 
     fn materialize_runtime_slot_application_by_parts(
@@ -498,7 +502,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     self.materialize_node_with_injection(view, *body, active_slot_plan, injection)?;
 
                 let aggregate_wrapper = if let Some(wrapper_id) = aggregate_wrapper {
-                    Some(Box::new(self.materialize_node_with_injection(
+                    Some(Box::new(self.materialize_loop_aggregate(
                         view,
                         *wrapper_id,
                         active_slot_plan,
@@ -665,6 +669,118 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
 
         increment_ast_counter(AstCounter::RuntimeSlotHandoffOwnedNodesMaterialized);
         Ok(owned_node)
+    }
+
+    fn materialize_loop_aggregate(
+        &mut self,
+        view: &TirView<'_>,
+        root: TemplateIrNodeId,
+        active_slot_plan: Option<TemplateSlotPlanId>,
+        injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
+    ) -> Result<OwnedRuntimeTemplateNode, InfrastructureFailure> {
+        // Composition installs the marked receiver after its preserved ordinary prefix.
+        if let TemplateIrNodeKind::Sequence { children } = &view.effective_node(root)?.kind
+            && let Some((&child, prefix_nodes)) = children.split_last()
+            && view.effective_node(child)?.is_head_receiver_application
+        {
+            let mut prefix = Vec::with_capacity(prefix_nodes.len());
+            for &node in prefix_nodes {
+                prefix.push(self.materialize_node_with_injection(
+                    view,
+                    node,
+                    active_slot_plan,
+                    injection,
+                )?);
+            }
+            let (receiver, replay) =
+                self.materialize_loop_receiver(view, child, active_slot_plan, injection)?;
+            increment_ast_counter(AstCounter::RuntimeSlotHandoffOwnedNodesMaterialized);
+            return Ok(OwnedRuntimeTemplateNode::LoopHead(Box::new(
+                OwnedRuntimeLoopHead {
+                    prefix,
+                    receiver,
+                    replay,
+                },
+            )));
+        }
+        self.materialize_node_with_injection(view, root, active_slot_plan, injection)
+    }
+
+    fn materialize_loop_receiver(
+        &mut self,
+        view: &TirView<'_>,
+        child: TemplateIrNodeId,
+        active_slot_plan: Option<TemplateSlotPlanId>,
+        injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
+    ) -> Result<
+        (
+            Option<OwnedRuntimeLoopHeadReceiver>,
+            OwnedRuntimeTemplateNode,
+        ),
+        InfrastructureFailure,
+    > {
+        let node = view.effective_node(child)?;
+        let TemplateIrNodeKind::ChildTemplate {
+            reference,
+            occurrence_id,
+        } = &node.kind
+        else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "A routed loop head must name a receiving child.",
+            ));
+        };
+        let child_view = view.structural_child(*reference)?;
+        let template = self.get_template(&child_view, reference.root)?;
+        let Some(plan_id) = template.runtime_slot_plan else {
+            let replay =
+                self.materialize_node_with_injection(view, child, active_slot_plan, injection)?;
+            return Ok((None, replay));
+        };
+        let plan = self.get_slot_plan(&child_view, plan_id)?;
+        // The authored route ends at the synthetic body fill (or has no such source
+        // when the receiving target consumes presence only).
+        let mut capture_source_count = 0;
+        for source in &plan.contribution_sources {
+            if matches!(
+                &child_view.effective_node(source.render_root)?.kind,
+                TemplateIrNodeKind::AggregateOutput
+            ) {
+                break;
+            }
+            capture_source_count += 1;
+        }
+        let application = self.materialize_runtime_slot_application_by_parts(
+            &child_view,
+            template.root,
+            plan_id,
+            injection,
+        )?;
+        let mut replay = OwnedRuntimeTemplateNode::LoopHeadReceiver;
+        increment_ast_counter(AstCounter::RuntimeSlotHandoffOwnedNodesMaterialized);
+        if let Some(wrapper_set) = template.conditional_child_wrapper_set {
+            replay = self.apply_conditional_wrappers_from_set(
+                &child_view,
+                wrapper_set,
+                replay,
+                Some(plan_id),
+            )?;
+        }
+        if let Some(context) = view.effective_wrapper_context(*occurrence_id)? {
+            replay = self.apply_wrapper_context_overlay_to_child_handoff(
+                view,
+                context,
+                replay,
+                active_slot_plan,
+            )?;
+        }
+        Ok((
+            Some(OwnedRuntimeLoopHeadReceiver {
+                application,
+                capture_source_count,
+            }),
+            replay,
+        ))
     }
 
     fn get_template<'store>(

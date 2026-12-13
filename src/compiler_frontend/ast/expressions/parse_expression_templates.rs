@@ -91,7 +91,7 @@ pub(super) fn parse_template_expression(
                 type_interner.environment(),
                 token_stream,
                 string_table,
-                crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context, expression_builder, const_values, path_fork },
+                crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context, expression_builder, const_values, path_fork, environment: type_interner.environment() },
             ),
             Ok(Some(ConstructionOutput::Text))
         )

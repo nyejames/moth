@@ -387,7 +387,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
         &expression_builder,
         &const_values,
         rebuilt.tir_reference.root,
-        &TirSlotContributions::default(),
+        &TirSlotContributions::default().replay_buckets(),
         &string_table,
     )
     .expect("an unrouted application should expand the rebuilt wrapper");
@@ -402,13 +402,13 @@ fn rebuilt_supplied_guard_resolves_on_application() {
     );
 
     let mut routed = TirSlotContributions::default();
-    routed.extend_named_nodes(disabled, Vec::new());
+    routed.extend_nodes(&SlotKey::Named(disabled), []);
     let present = expand_tir_slot_placeholders_into(
         &mut store,
         &expression_builder,
         &const_values,
         rebuilt.tir_reference.root,
-        &routed,
+        &routed.replay_buckets(),
         &string_table,
     )
     .expect("a routed application should expand the rebuilt wrapper");

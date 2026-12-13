@@ -643,7 +643,7 @@ fn text_contributions_share_the_enclosing_catch() {
     for construction in [
         "[:[source.get(9)]]",
         "([:[source.get(9)]])",
-        "[source.get(9):tail]",
+        "[..source.get(9):tail]",
         "[..source.get(9)]",
     ] {
         let source = format!(

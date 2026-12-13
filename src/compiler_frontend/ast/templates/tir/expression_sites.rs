@@ -3,10 +3,11 @@
 //! overlays. Nested template values enter their independently retained view.
 
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
+    AstExpressionBuilder, ExprId, ExpressionView,
 };
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
+use crate::compiler_frontend::ast::templates::tir::TemplateIrNodeId;
 use crate::compiler_frontend::ast::templates::tir::collect_tir_slot_schema_with_context;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ChildTemplateOccurrenceId, TemplateSlotPlanId,
@@ -18,13 +19,10 @@ use crate::compiler_frontend::ast::templates::tir::overlays::{
     TirSlotResolutionKind, TirWrapperApplicationMode,
 };
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
-use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::view::{TirView, TirViewIdentity};
-use crate::compiler_frontend::ast::templates::tir::{TemplateIrNodeId, TemplateTirReference};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 /// One item emitted by the structural payload walk in authored order.
@@ -85,69 +83,6 @@ pub(crate) fn walk_tir_view_failure_payloads<'expressions>(
 ) -> Result<(), InfrastructureFailure> {
     let mut state = PayloadWalkState::new(expressions, visitor, false);
     walk_view(&mut state, view, None, None)
-}
-
-/// Expression payloads reached from independently retained nested template values.
-///
-/// WHAT: inspects one expression tree, deferring each nested template value to an exact
-///       `TirView` walk, then follows the same effective render traversal for those views.
-/// WHY: nested template values own their own view context. Reusing the shared view walk keeps
-///      slot plans, inherited wrappers and slot resolutions in the same emitted order the
-///      runtime handoff later renders.
-pub(crate) fn walk_expression_payloads_with_nested_tir_views<'expressions>(
-    expression: ExpressionView<'expressions>,
-    store: &TemplateIrStore,
-    expressions: &'expressions AstExpressionBuilder,
-    visitor: &mut impl FnMut(ExpressionView<'expressions>) -> Result<(), InfrastructureFailure>,
-) -> Result<(), InfrastructureFailure> {
-    // The worklist and the view walk share one completed-view set, so a template reached
-    // through both a TIR child and an expression operand is entered once.
-    let pending = RefCell::new(Vec::new());
-    inspect_expression(expression, visitor, &mut pending.borrow_mut())?;
-
-    let mut inspect = |payload| match payload {
-        TemplatePayload::Expression(expression) => {
-            inspect_expression(expression, visitor, &mut pending.borrow_mut())
-        }
-        TemplatePayload::LoopFailure(_) | TemplatePayload::Retained(_) => Ok(()),
-    };
-    let mut state = PayloadWalkState::new(expressions, &mut inspect, true);
-    loop {
-        let Some(reference) = pending.borrow_mut().pop() else {
-            break;
-        };
-        let view = TirView::new(store, reference.root, reference.phase, reference.context)?;
-        walk_view(&mut state, &view, None, None)?;
-    }
-    Ok(())
-}
-
-fn inspect_expression<'expressions>(
-    expression: ExpressionView<'expressions>,
-    visitor: &mut impl FnMut(ExpressionView<'expressions>) -> Result<(), InfrastructureFailure>,
-    pending: &mut Vec<TemplateTirReference>,
-) -> Result<(), InfrastructureFailure> {
-    match expression.operation() {
-        ExpressionOperationView::Template(template) => pending.push(template.tir_reference),
-        ExpressionOperationView::Coerce { value, .. } => {
-            inspect_expression(value, visitor, pending)?
-        }
-        ExpressionOperationView::NumericUnary { .. }
-        | ExpressionOperationView::NumericBinary { .. }
-        | ExpressionOperationView::LogicalNot { .. }
-        | ExpressionOperationView::LogicalBinary { .. }
-        | ExpressionOperationView::Compare { .. } => {
-            let mut result = Ok(());
-            expression.visit_children(|child| {
-                if result.is_ok() {
-                    result = inspect_expression(child, visitor, pending);
-                }
-            });
-            result?;
-        }
-        _ => visitor(expression)?,
-    }
-    Ok(())
 }
 
 /// Shared state for the effective render walk.

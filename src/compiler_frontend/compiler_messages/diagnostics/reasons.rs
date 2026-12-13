@@ -1163,6 +1163,8 @@ pub enum InvalidTemplateStructureReason {
         type_id: TypeId,
     },
     SpreadRequiresCompletedValue,
+    SecondHeadReceiver,
+    OpenHeadWrapperRequiresBody,
     OrderedConstruction {
         restriction: OrderedConstructionRestriction,
     },

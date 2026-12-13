@@ -3,6 +3,7 @@
 //! Canonical parser paths borrow one [`TokenCursor`] over [`SourceTokens`]. Retained parser
 //! payloads stay in the canonical source owner and are read through checked [`TokenRef`] views.
 
+use crate::compiler_frontend::ast::templates::template_head_parser::PrescannedHeadRole;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::{ChoiceVariantSeparatorGap, DiagnosticToken};
@@ -18,6 +19,8 @@ use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenPayloadOrigin, TokenRange, TokenRangeError,
     TokenRef, TokenSequenceId, TokenTag, TokenViewError,
 };
+use rustc_hash::FxHashMap;
+use std::cell::RefCell;
 use std::sync::Arc;
 
 /// Mutable AST parser position over a canonical source-token view.
@@ -38,6 +41,8 @@ pub(crate) struct AstCursor<'a> {
     /// WHAT: reports the declaration EOF span without materialising a trailing token.
     /// WHY: canonical initializer cursors share source storage; the EOF is parser data only.
     synthetic_eof: Option<SourceSpan>,
+    /// Retains structural evidence so nested-control lookahead and head intake agree.
+    head_roles: RefCell<FxHashMap<usize, PrescannedHeadRole>>,
     callable_closer: Option<TokenIndex>,
 }
 
@@ -49,6 +54,7 @@ impl<'a> AstCursor<'a> {
             payload_origin: None,
             synthetic_eof: None,
             callable_closer: None,
+            head_roles: RefCell::default(),
         }
     }
 
@@ -383,6 +389,11 @@ impl<'a> AstCursor<'a> {
         while self.current_tag() == TokenTag::NEWLINE && !self.is_at_end() {
             self.advance();
         }
+    }
+
+    /// Structural head evidence resolved while looking ahead on this cursor.
+    pub(crate) fn head_roles(&self) -> &RefCell<FxHashMap<usize, PrescannedHeadRole>> {
+        &self.head_roles
     }
 
     pub(crate) fn position(&self) -> usize {

@@ -26,9 +26,9 @@ mod head_parser;
 
 pub(crate) use child_decorators::finish_child_decorators;
 pub(crate) use head_expressions::{
-    validate_head_spread, validate_inferred_text_head_item, with_spread_witness,
+    validate_head_spread, validate_text_head_element, with_spread_witness,
 };
 pub(crate) use head_parser::{
-    ParsedTemplateHead, TemplateHeadLookup, TemplateHeadParseRequest, parse_template_head,
-    resolve_eager_ordered_constant_reference,
+    ParsedTemplateHead, PrescannedHeadRole, TemplateHeadLookup, TemplateHeadParseRequest,
+    complete_head_operand, parse_template_head, resolve_eager_ordered_constant_reference,
 };

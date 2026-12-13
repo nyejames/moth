@@ -324,7 +324,8 @@ pub(crate) fn reference_expression_from_declaration(
     }
     let resolve_constant = context.kind.is_constant_context()
         || insert_use == StoredInsertUse::ConstantComposition
-        || (is_insert_helper && insert_use == StoredInsertUse::TemplateHead);
+        || (insert_use == StoredInsertUse::TemplateHead
+            && (is_insert_helper || context.is_explicit_compile_time_constant(reference_arg)));
     let initializer = reference_arg.value.initializer();
     let default = reference_arg.value.default();
     let const_record_state = match (initializer, default) {

@@ -616,7 +616,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             && input.build_state.child_wrappers.is_empty()
             && crate::compiler_frontend::ast::templates::tir::control_shares_receiver(
                 self.token_stream, self.token_stream.position(), control, self.string_table,
-                crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context: input.context, expression_builder: self.expression_builder, const_values: self.const_values, path_fork: self.path_fork },
+                crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context: input.context, expression_builder: self.expression_builder, const_values: self.const_values, path_fork: self.path_fork, environment: self.type_interner.environment() },
             )?
         {
             return self.parse_unresolved_structural_child(input.context, construction_context);
@@ -626,7 +626,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             && construction_establishes_text(
                 self.token_stream,
                 self.string_table,
-                crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context: input.context, expression_builder: self.expression_builder, const_values: self.const_values, path_fork: self.path_fork },
+                crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context: input.context, expression_builder: self.expression_builder, const_values: self.const_values, path_fork: self.path_fork, environment: self.type_interner.environment() },
             )?;
 
         let nested_direct_child_wrappers = input.build_state.child_wrappers.to_owned();
@@ -774,7 +774,6 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                         &child_template.tir_reference,
                         TemplateSegmentOrigin::Body,
                         child_template.span,
-                        None,
                     )?;
                     let environment = self.type_interner.environment();
                     let child_type = match child_output {
@@ -938,8 +937,6 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                     construction_span: span,
                     control_flow_validation: self.control_flow_validation,
                     preparation_mode: TemplatePreparationMode::Value,
-                    complete_spread_source_wrapper: false,
-                    has_explicit_body: head.has_explicit_body,
                     complete_independent_body: false,
                 },
                 services,
@@ -950,7 +947,6 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 &template.tir_reference,
                 TemplateSegmentOrigin::Body,
                 span,
-                None,
             )?;
             parent.record_contribution(
                 node,

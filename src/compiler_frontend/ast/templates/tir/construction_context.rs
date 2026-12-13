@@ -23,9 +23,9 @@ use crate::compiler_frontend::ast::templates::template::{
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
 };
+use crate::compiler_frontend::ast::templates::tir::HeadReceiver;
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrId, TemplateIrNodeId};
-use crate::compiler_frontend::ast::templates::tir::is_tir_receiver;
 use crate::compiler_frontend::ast::templates::tir::node::{
     RetainedNumericIntakeRole, TemplateBranchSelectorKind, TemplateIr, TemplateIrNode,
     TemplateIrNodeKind, TemplateLoopHeaderExpressionSites,
@@ -83,7 +83,9 @@ pub(crate) struct TemplateConstructionContext {
     store: Rc<RefCell<TemplateIrStore>>,
     children: Vec<TemplateIrNodeId>,
     head_node_count: u32,
-    preceding_text_receiver: bool,
+    pub(in crate::compiler_frontend::ast::templates) head_receiver: Option<HeadReceiver>,
+    pub(in crate::compiler_frontend::ast::templates) has_head_insert: bool,
+    pub(in crate::compiler_frontend::ast::templates) single_expression_child: bool,
     control_flow_node_id: Option<TemplateIrNodeId>,
     span: Option<SourceSpan>,
     /// Lexical source constraints active while this template is parsed.
@@ -104,7 +106,6 @@ pub(crate) struct TemplateConstructionContext {
         Vec<(TemplateIrNodeId, Self)>,
     pub(in crate::compiler_frontend::ast::templates) first_spread_witness: Option<SourceSpan>,
     spread_hint: Option<ConstructionOutput>,
-    pub(in crate::compiler_frontend::ast::templates) waiting_for_head_spread: bool,
     pub(in crate::compiler_frontend::ast::templates) classified_head_spread: Option<bool>,
     pub(in crate::compiler_frontend::ast::templates) ordered_spread_receiver:
         Option<OrderedLiteralReceiver>,
@@ -134,7 +135,9 @@ impl TemplateConstructionContext {
             store,
             children: Vec::new(),
             head_node_count: 0,
-            preceding_text_receiver: false,
+            head_receiver: None,
+            has_head_insert: false,
+            single_expression_child: false,
             control_flow_node_id: None,
             span,
             source_constraints: SourceConstraintSet::default(),
@@ -146,7 +149,6 @@ impl TemplateConstructionContext {
             inferred_controls: Vec::new(),
             first_spread_witness: None,
             spread_hint: None,
-            waiting_for_head_spread: false,
             classified_head_spread: None,
             ordered_spread_receiver: None,
             text_body_interpolation: false,
@@ -157,7 +159,7 @@ impl TemplateConstructionContext {
 
     /// A preceding open receiver routes subsequent head operands into its loose text slots.
     pub(in crate::compiler_frontend::ast::templates) fn head_routes_to_text_slot(&self) -> bool {
-        self.preceding_text_receiver
+        self.head_receiver.is_some()
     }
 
     /// Records the lexical source-constraint set active while this template is parsed.
@@ -331,7 +333,6 @@ impl TemplateConstructionContext {
         environment: &mut crate::compiler_frontend::datatypes::environment::TypeEnvironment,
     ) {
         self.first_spread_witness.get_or_insert(span);
-        self.waiting_for_head_spread = false;
         if self.spread_hint.is_none()
             && let Some(element_type) =
                 type_id.and_then(|type_id| environment.collection_element_type(type_id))
@@ -741,7 +742,6 @@ impl TemplateConstructionContext {
         child_reference: &TemplateTirReference,
         origin: TemplateSegmentOrigin,
         span: Option<SourceSpan>,
-        known_receiver: Option<bool>,
     ) -> Result<TemplateIrNodeId, TemplateError> {
         let node_id = {
             let mut store = self.store.borrow_mut();
@@ -760,18 +760,6 @@ impl TemplateConstructionContext {
             ))
         };
 
-        if origin == TemplateSegmentOrigin::Head && !self.preceding_text_receiver {
-            self.preceding_text_receiver = match known_receiver {
-                Some(receiver) => receiver,
-                None => is_tir_receiver(&self.store.borrow(), node_id)?.is_some(),
-            };
-        }
-        if origin == TemplateSegmentOrigin::Head
-            && self.preceding_text_receiver
-            && self.output.is_none()
-        {
-            self.set_output(ConstructionOutput::Text);
-        }
         self.children.push(node_id);
         self.note_head_origin(origin);
         Ok(node_id)

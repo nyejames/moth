@@ -19,7 +19,8 @@ use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable}
 
 use rustc_hash::FxHashMap;
 
-use super::head_chain::HeadChainResolutionInputs;
+use super::contributions::route_tir_fill_nodes_against_schema;
+use super::helpers::WrapperApplicationInputs;
 use super::helpers::{compose_wrapper_application, internal_infrastructure_failure};
 
 type ChildWrapperResult<T> = Result<T, TemplateError>;
@@ -58,21 +59,26 @@ pub(crate) fn wrap_tir_node_in_wrappers_into(
         )?;
 
         if layout.schema.has_any_slots() {
+            let routed = route_tir_fill_nodes_against_schema(
+                store,
+                &layout.schema,
+                &[current_child_node_id],
+                child_span,
+                string_table,
+            )?;
             let resolved = compose_wrapper_application(
                 store,
-                &HeadChainResolutionInputs {
+                &WrapperApplicationInputs {
                     string_table,
                     expressions,
                     const_values,
                     external_package_registry: None,
                     allow_runtime_plans: false,
-                    apply_empty_body: false,
                 },
                 *wrapper_reference,
-                &layout,
-                vec![current_child_node_id],
+                &layout.schema,
+                routed,
                 named_fill,
-                child_span,
             )?;
 
             let occurrence_id = store.next_child_template_occurrence_id();

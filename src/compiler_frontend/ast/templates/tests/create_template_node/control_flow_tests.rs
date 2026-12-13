@@ -109,7 +109,7 @@ fn template_loop_composition_formats_body_without_repeating_shared_head_prefix()
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, context, string_table) = parse_control_flow_template_after_composition(
-        "[\"prefix\", $md, loop 0 to 3 |i|:
+        "[..\"prefix\", $md, loop 0 to 3 |i|:
             # Item
         ]",
         &mut expression_builder,

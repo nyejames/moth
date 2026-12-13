@@ -526,12 +526,17 @@ fn resolve_field_member(
         )?,
         None => None,
     };
-    // Composition needs the projected value itself so the head can give it to slot routing.
-    if let (Some(field), Some(scope)) = (projected_field, scope_context)
-        && projected_field_is_slot_insert_helper(field, scope, expression_builder, const_values)?
-    {
-        insert_use.validate(scope, member_span)?;
-        if insert_use == StoredInsertUse::TemplateHead {
+    // A complete head item can retain an exact const-record field or a stored insert
+    // helper. Ordinary runtime field reads must still read the place, not its initializer.
+    if let (Some(field), Some(scope)) = (projected_field, scope_context) {
+        let is_insert_helper =
+            projected_field_is_slot_insert_helper(field, scope, expression_builder, const_values)?;
+        if is_insert_helper {
+            insert_use.validate(scope, member_span)?;
+        }
+        if insert_use == StoredInsertUse::TemplateHead
+            && (receiver_is_const_record || is_insert_helper)
+        {
             let facts = projected_field_facts(
                 field,
                 receiver_is_const_record,

@@ -33,11 +33,11 @@ use crate::compiler_frontend::ast::templates::template_render_units::{
     prepare_control_flow_render_units,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, OrderedReceiverRejection, RuntimeTemplateReason,
+    ConstructionOutput, DerivedTemplateMetadata, OrderedReceiverRejection, RuntimeTemplateReason,
     TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore,
     TemplatePreparation, TemplatePreparationMode, TemplatePreparationOutcome,
-    TemplateReceivingEvidence, TemplateTirPhase, TemplateTirReference, TemplateWrapperReference,
-    TirView, attach_wrapper_context_overlay, compose_tir_head_chain_from_template,
+    TemplateReceivingEvidence, TemplateTirPhase, TemplateWrapperReference, TirView,
+    WrapperApplicationInputs, apply_head_receiver, attach_wrapper_context_overlay,
     prepare_tir_view_with_source_scope, resolve_construction_output,
 };
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -55,9 +55,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{
     InvalidTemplateSlotReason, InvalidTemplateStructureReason, OrderedConstructionRestriction,
 };
-use crate::compiler_frontend::instrumentation::{
-    AstCounter, FrontendCounter, add_ast_counter, increment_frontend_counter,
-};
+use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -96,8 +94,6 @@ pub(super) struct TemplateFinish {
     pub(super) construction_span: Option<SourceSpan>,
     pub(super) control_flow_validation: TemplateControlFlowValidationMode,
     pub(super) preparation_mode: TemplatePreparationMode,
-    pub(super) complete_spread_source_wrapper: bool,
-    pub(super) has_explicit_body: bool,
     pub(super) complete_independent_body: bool,
 }
 
@@ -501,7 +497,7 @@ impl Template {
                 type_interner.environment(),
                 token_stream,
                 string_table,
-                crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context, expression_builder, const_values, path_fork },
+                crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context, expression_builder, const_values, path_fork, environment: type_interner.environment() },
             ) {
                 Ok(Some(output)) => construction_context.set_output(output),
                 Ok(None) => {}
@@ -530,7 +526,6 @@ impl Template {
                 ParsedTemplateHead {
                     body_mode: TemplateBodyParseMode::Normal,
                     has_explicit_template_directive: true,
-                    has_explicit_body: false,
                 },
                 Some(markdown_default_style()),
                 TemplateBodyEndPolicy::DonorExhaustionIsClose,
@@ -601,8 +596,6 @@ impl Template {
             construction_span,
             control_flow_validation,
             preparation_mode,
-            complete_spread_source_wrapper: receiving.complete_spread_source_wrapper,
-            has_explicit_body: parsed_head.has_explicit_body,
             complete_independent_body: context.is_numeric_body_root(),
         };
         use crate::compiler_frontend::ast::templates::tir::ContributionEvidence;
@@ -988,8 +981,6 @@ fn finish_prepared_template(
         construction_span,
         control_flow_validation,
         preparation_mode,
-        complete_spread_source_wrapper,
-        has_explicit_body,
         complete_independent_body,
     } = finish;
     let crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices {
@@ -1002,6 +993,8 @@ fn finish_prepared_template(
     } = services;
     let has_control_flow = construction_context.control_flow_node_id().is_some();
     let skip_linear_formatting = construction_context.is_ordered();
+    let mut construction_context = construction_context;
+    let head_receiver = construction_context.head_receiver.take();
 
     // Finish parser-emitted TIR with a provisional kind. The kind is
     // updated after classification once the TIR-native composition block
@@ -1033,88 +1026,47 @@ fn finish_prepared_template(
         )?;
     }
 
-    {
-        // Head-chain composition materializes slot routing as needed, while
-        // `$before`/`$after` direct-child wrappers are represented as
-        // wrapper-context overlays. Both passes update the parser-owned TIR
-        // reference directly. There is no second template representation to
-        // reconstruct here.
-        //
-        // Wrapper-context overlays are attached after head-chain composition
-        // so they use the final child occurrence IDs. Slot-resolution
-        // context lives on each composed child reference.
-
+    if !has_control_flow && let Some(receiver) = head_receiver.as_ref() {
+        let mut store = context.template_ir_store.borrow_mut();
         let template_id = tir_reference.root;
-
-        // --- Head-chain composition ---
-
-        add_ast_counter(AstCounter::TemplateTirHeadChainCompositionCalls, 1);
-
-        let original_root = {
-            let store = context.template_ir_store.borrow();
-            store
-                .get_template(template_id)
-                .map(|t| t.root)
-                .ok_or_else(|| {
-                    TemplateError::from(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "Template head-chain composition started from a missing TIR root.",
-                    ))
-                })?
-        };
-
-        let composed_root = compose_tir_head_chain_from_template(
-            &mut context.template_ir_store.borrow_mut(),
-            expression_builder,
-            const_values,
-            template_id,
-            string_table,
-            matches!(
-                control_flow_validation,
-                TemplateControlFlowValidationMode::RuntimeCapable
-            ),
-            complete_spread_source_wrapper && has_explicit_body,
-            Some(context.external_package_registry.as_ref()),
+        let root = store
+            .get_template(template_id)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Head receiver application started from an absent template.",
+                )
+            })?
+            .root;
+        let composed = apply_head_receiver(
+            &mut store,
+            root,
+            Some(receiver),
+            &WrapperApplicationInputs {
+                expressions: expression_builder,
+                const_values,
+                string_table,
+                allow_runtime_plans: matches!(
+                    control_flow_validation,
+                    TemplateControlFlowValidationMode::RuntimeCapable
+                ),
+                external_package_registry: Some(context.external_package_registry.as_ref()),
+            },
         )?;
+        tir_reference.root = store.push_structurally_derived_template(
+            template_id,
+            composed,
+            DerivedTemplateMetadata::preserve_source(),
+        )?;
+    }
 
-        if composed_root != original_root {
-            add_ast_counter(AstCounter::TemplateTirHeadChainCompositionHits, 1);
-
-            let mut template_ir_store = context.template_ir_store.borrow_mut();
-            let composed_template_id = template_ir_store.push_structurally_derived_template(
-                    template_id,
-                    composed_root,
-                    crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(),
-                )?;
-
-            let phase = if tir_reference.phase.is_at_least(TemplateTirPhase::Formatted) {
-                TemplateTirPhase::Formatted
-            } else {
-                TemplateTirPhase::Composed
-            };
-
-            tir_reference = TemplateTirReference {
-                root: composed_template_id,
-                phase,
-                context: tir_reference.context,
-            };
-        }
-
-        let wrapper_context_owns_direct_children = !build_state.child_wrappers.is_empty();
-
-        // --- Wrapper-context overlay ---
-        //
-        // Record `$fresh` suppression and inherited wrapper-set context on
-        // the final authoritative root after head-chain composition so the
-        // occurrence keys match the structural root consumed downstream.
-        if wrapper_context_owns_direct_children {
-            attach_wrapper_context_overlay(
-                &mut tir_reference,
-                &build_state.child_wrappers,
-                &context.template_ir_store,
-            )
-            .map_err(TemplateError::from)?;
-        }
+    // Wrapper overlays use the final occurrence IDs after the receiver application.
+    if !build_state.child_wrappers.is_empty() {
+        attach_wrapper_context_overlay(
+            &mut tir_reference,
+            &build_state.child_wrappers,
+            &context.template_ir_store,
+        )?;
     }
     if skip_linear_formatting && !tir_reference.phase.is_at_least(TemplateTirPhase::Composed) {
         tir_reference.phase = TemplateTirPhase::Composed;
@@ -1167,8 +1119,8 @@ fn finish_prepared_template(
 
     build_state.refresh_kind_from_preparation(&template_preparation.facts);
 
-    // A compile-time template has no parent template to receive an escaped `$in name: ...`
-    // helper. Head-chain composition already ran, so a surviving contribution cannot be
+    // A compile-time template has no parent to receive an escaped `$in name: ...` helper.
+    // The head receiver has already taken its fill. A surviving contribution cannot be
     // routed and the constant would otherwise fail later as a generic non-foldable value.
     if matches!(preparation_mode, TemplatePreparationMode::ConstRequired)
         && matches!(

@@ -100,7 +100,7 @@ demo_card #= [:<p>[$slot]</p>]
 empty_head #= [[]:[row_seed]]
 loop_rows #= [loop 0 to 2 |i|:[[[:[i]]]]]
 spread_control #= [:[..spread_seed, if true:[1]]]
-wrapped_text #= ["prefix", demo_card:[5]]
+wrapped_text #= [.."prefix", demo_card:[5]]
 
 folded_widths #{ -> [I64]:
     n = 3
@@ -165,7 +165,7 @@ live_value = live_last.get(0) catch then -1
 last = loop_rows.get(1) catch then [99]
 last_value = last.get(0) catch then -1
 empty_first = empty_head.get(0) catch then [99]
-page = ["prefix", demo_card:[5]]
+page = [.."prefix", demo_card:[5]]
 wide_total = keep_i64(widths) + keep_i64(runtime_widths())
 late_total = keep_i64(late) + keep_i64(runtime_late())
 control_size = keep_u64(spread_control)
@@ -214,11 +214,11 @@ ready_catches {selected Bool -> String:
     e = pending_range.get(0) catch then 0
     return [:[a]/[b]/[c]/[d]/[e]]
 }
-wrapper_control #= [:["prefix", demo_card, if true:[5]]]
-pre_char #= ['x', "prefix", demo_card:[5]]
-post_char #= ["prefix", 'x', demo_card:[5]]
+wrapper_control #= [:[.."prefix", demo_card, if true:[5]]]
+pre_char #= ['x', .."prefix", demo_card:[5]]
+post_char #= [.."prefix", 'x', demo_card:[5]]
 wrapped_control {selected Bool -> String:
-    result = [:["prefix", demo_card, if selected:[5]]]
+    result = [:[.."prefix", demo_card, if selected:[5]]]
     if result is "":
         return "empty"
     ;

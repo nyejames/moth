@@ -1,6 +1,6 @@
 const_prefix = [:const]
 
-slot_wrapper = [const_prefix:
+slot_wrapper = [..const_prefix:
     pre [$slot a] mid [$slot] end [$slot b]
 ]
 

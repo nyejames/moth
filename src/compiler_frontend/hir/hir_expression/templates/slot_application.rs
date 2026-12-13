@@ -12,6 +12,7 @@ use crate::compiler_frontend::ast::const_values::store::{
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, ExpressionView,
 };
+use crate::compiler_frontend::ast::templates::runtime_handoff::OwnedRuntimeLoopHeadReceiver;
 use crate::compiler_frontend::ast::templates::{
     OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeSlotContributionSource, OwnedRuntimeSlotSite,
     OwnedRuntimeTemplateBody, OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
@@ -32,7 +33,8 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 use super::append_context::{
-    RuntimeSlotSourceAccumulatorContext, RuntimeSlotSourceLocals, RuntimeTemplateAppendContext,
+    RuntimeLoopSlotCapture, RuntimeSlotSourceAccumulatorContext, RuntimeSlotSourceLocals,
+    RuntimeTemplateAppendContext,
 };
 use super::render_append::RuntimeTemplateEmission;
 
@@ -50,7 +52,7 @@ impl<'a> HirBuilder<'a> {
     ) -> Result<LoweredExpression, HirConstructionFailure> {
         let output_accumulator = self.initialize_runtime_template_accumulator(span_ref)?;
         let append_context = RuntimeTemplateAppendContext::new(output_accumulator, anchor);
-        self.append_runtime_slot_application_with_context(handoff, append_context, span_ref)?;
+        self.append_runtime_slot_application_with_context(handoff, append_context, None, span_ref)?;
 
         let region = self.current_region_or_error()?;
         let value = self.make_expression(
@@ -74,18 +76,64 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         handoff: &OwnedRuntimeSlotApplicationHandoff,
         append_context: RuntimeTemplateAppendContext<'_>,
+        aggregate_local: Option<LocalId>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
-        let source_accumulators = self.initialize_runtime_slot_source_accumulators(
+        let sources = self.initialize_runtime_slot_source_accumulators(
             handoff,
             append_context.anchor,
             span_ref,
         )?;
+        self.append_runtime_slot_application_using_sources(
+            handoff,
+            append_context,
+            aggregate_local,
+            &sources,
+            0,
+            span_ref,
+        )
+    }
 
+    pub(super) fn replay_runtime_loop_slot_application(
+        &mut self,
+        capture: &RuntimeLoopSlotCapture<'_>,
+        append_context: RuntimeTemplateAppendContext<'_>,
+        span_ref: &Option<SourceSpan>,
+    ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
+        if let Some(sources) = &capture.sources {
+            self.append_runtime_slot_application_using_sources(
+                &capture.receiver.application,
+                append_context,
+                Some(capture.aggregate),
+                sources,
+                capture.receiver.capture_source_count,
+                span_ref,
+            )
+        } else {
+            self.append_runtime_slot_application_with_context(
+                &capture.receiver.application,
+                append_context,
+                Some(capture.aggregate),
+                span_ref,
+            )
+        }
+    }
+
+    fn append_runtime_slot_application_using_sources(
+        &mut self,
+        handoff: &OwnedRuntimeSlotApplicationHandoff,
+        append_context: RuntimeTemplateAppendContext<'_>,
+        aggregate_local: Option<LocalId>,
+        source_accumulators: &RuntimeSlotSourceAccumulatorContext,
+        head_source_count: usize,
+        span_ref: &Option<SourceSpan>,
+    ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
         let emitted_any_contribution = self.append_runtime_slot_contributions(
             handoff,
-            &source_accumulators,
+            source_accumulators,
             append_context.anchor,
+            aggregate_local,
+            head_source_count,
             span_ref,
         )?;
 
@@ -93,13 +141,59 @@ impl<'a> HirBuilder<'a> {
             return self.append_runtime_slot_wrapper_if_contributed(
                 handoff,
                 append_context,
-                &source_accumulators,
+                source_accumulators,
                 emitted_any_contribution,
                 span_ref,
             );
         }
 
-        self.append_runtime_slot_wrapper(handoff, append_context, &source_accumulators, span_ref)
+        self.append_runtime_slot_wrapper(handoff, append_context, source_accumulators, span_ref)
+    }
+
+    pub(super) fn initialize_runtime_loop_slot_capture<'handoff>(
+        &mut self,
+        receiver: &'handoff OwnedRuntimeLoopHeadReceiver,
+        aggregate: LocalId,
+        anchor: ExpressionView<'_>,
+        span_ref: &Option<SourceSpan>,
+    ) -> Result<RuntimeLoopSlotCapture<'handoff>, HirConstructionFailure> {
+        let handoff = &receiver.application;
+        let sources = if receiver.capture_source_count == 0 {
+            None
+        } else {
+            Some(self.initialize_runtime_slot_source_accumulators(handoff, anchor, span_ref)?)
+        };
+        Ok(RuntimeLoopSlotCapture {
+            receiver,
+            sources,
+            aggregate,
+        })
+    }
+
+    pub(super) fn capture_runtime_loop_slot_sources(
+        &mut self,
+        capture: &RuntimeLoopSlotCapture<'_>,
+        anchor: ExpressionView<'_>,
+        span_ref: &Option<SourceSpan>,
+    ) -> Result<(), HirConstructionFailure> {
+        if let Some(sources) = &capture.sources {
+            for source in &capture.receiver.application.contribution_sources
+                [..capture.receiver.capture_source_count]
+            {
+                let source_locals = require_slot_source_locals(sources, source)?;
+                self.append_runtime_slot_contribution_content(
+                    source,
+                    source_locals,
+                    anchor,
+                    None,
+                    span_ref,
+                )?;
+                if self.block_has_explicit_terminator(self.current_block_id_or_error()?)? {
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn initialize_runtime_slot_source_accumulators(
@@ -142,6 +236,8 @@ impl<'a> HirBuilder<'a> {
         handoff: &OwnedRuntimeSlotApplicationHandoff,
         source_accumulators: &RuntimeSlotSourceAccumulatorContext,
         anchor: ExpressionView<'_>,
+        aggregate_local: Option<LocalId>,
+        head_source_count: usize,
         span_ref: &Option<SourceSpan>,
     ) -> Result<Option<LocalId>, HirConstructionFailure> {
         // Wrapper-owned output, such as a list shell or an unresolved slot
@@ -163,12 +259,7 @@ impl<'a> HirBuilder<'a> {
                 break;
             }
 
-            let Some(source_locals) = source_accumulators.for_source(source.source) else {
-                return Err(InfrastructureFailure::hir_transformation(
-                    "Runtime slot contribution referenced a source with no allocated accumulator.",
-                )
-                .into());
-            };
+            let source_locals = require_slot_source_locals(source_accumulators, source)?;
 
             if source.renders_wrapper_unconditionally && source_locals.emitted_output.is_none() {
                 renders_wrapper_unconditionally = true;
@@ -181,19 +272,19 @@ impl<'a> HirBuilder<'a> {
             Some(self.initialize_runtime_template_emitted_flag(span_ref)?)
         };
 
-        for source in &handoff.contribution_sources {
-            let Some(source_locals) = source_accumulators.for_source(source.source) else {
-                return Err(InfrastructureFailure::hir_transformation(
-                    "Runtime slot contribution referenced a source with no allocated accumulator.",
-                )
-                .into());
-            };
-
-            self.append_runtime_slot_contribution_content(source, source_locals, anchor, span_ref)?;
-
-            let current_block = self.current_block_id_or_error()?;
-            if self.block_has_explicit_terminator(current_block)? {
-                break;
+        for (index, source) in handoff.contribution_sources.iter().enumerate() {
+            let source_locals = require_slot_source_locals(source_accumulators, source)?;
+            if index >= head_source_count {
+                self.append_runtime_slot_contribution_content(
+                    source,
+                    source_locals,
+                    anchor,
+                    aggregate_local,
+                    span_ref,
+                )?;
+                if self.block_has_explicit_terminator(self.current_block_id_or_error()?)? {
+                    break;
+                }
             }
 
             if let Some(emitted_any_contribution) = emitted_any_contribution {
@@ -217,6 +308,7 @@ impl<'a> HirBuilder<'a> {
         source: &OwnedRuntimeSlotContributionSource,
         source_locals: RuntimeSlotSourceLocals,
         anchor: ExpressionView<'_>,
+        aggregate_local: Option<LocalId>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
         let append_context = match source_locals.emitted_output {
@@ -230,7 +322,7 @@ impl<'a> HirBuilder<'a> {
         self.append_owned_runtime_template_node_to_accumulator(
             &source.render_root,
             append_context,
-            None,
+            aggregate_local,
             span_ref,
         )?;
 
@@ -374,6 +466,18 @@ impl<'a> HirBuilder<'a> {
     }
 }
 
+fn require_slot_source_locals(
+    accumulators: &RuntimeSlotSourceAccumulatorContext,
+    source: &OwnedRuntimeSlotContributionSource,
+) -> Result<RuntimeSlotSourceLocals, HirConstructionFailure> {
+    accumulators.for_source(source.source).ok_or_else(|| {
+        InfrastructureFailure::hir_transformation(
+            "Runtime slot contribution referenced a source with no allocated accumulator.",
+        )
+        .into()
+    })
+}
+
 fn owned_runtime_template_node_guarantees_output(
     node: &OwnedRuntimeTemplateNode,
     anchor: ExpressionView<'_>,
@@ -429,6 +533,8 @@ fn owned_runtime_template_node_guarantees_output(
         OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::Conditional { .. }
         | OwnedRuntimeTemplateNode::Loop { .. }
+        | OwnedRuntimeTemplateNode::LoopHead(_)
+        | OwnedRuntimeTemplateNode::LoopHeadReceiver
         | OwnedRuntimeTemplateNode::Ordered { .. }
         | OwnedRuntimeTemplateNode::OrderedExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedChild { .. }

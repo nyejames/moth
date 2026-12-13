@@ -31,7 +31,7 @@ guarded_payload = [guarded:[$in x:[payload:deep]]]
 repeated_slots = [repeated:[$in x:A][$in x:B]]
 two_guards = [double_guard:[$in x:C]]
 head_only = [open:]
-head_only_stored = [stored_open:]
+head_only_stored = stored_open
 head_only_filled = [open:[$in x:]]
 
 ~[:bare=[bare]|outer=[outer_only]|inner=[inner_only]|both=[both]|fwd=[forwarded]|fwd0=[forwarded_absent]|gpay=[guarded_payload]|repeat=[repeated_slots]|dguard=[two_guards]|head=[head_only]|stored=[head_only_stored]|filled=[head_only_filled]]

@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "pos|body|pos;pos/body/#pos|bodybody|pos;pos/body/body/#;#before|body|before#before|bodybody|before#<b>before|<b>body|before##before<head|0|head>##prefix<head|bodybody|head>;prefix/head/body/body/#;#prefix<head|body|head>;prefix/head/body/#;#prefix<head|body|head>;prefix/head/#;#prefix<head|12|head>,prefix<head|21|head>;prefix/head/prefix/head/#,;"

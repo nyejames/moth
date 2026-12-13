@@ -1,5 +1,6 @@
 use super::*;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView;
 use crate::compiler_frontend::ast::templates::styles::markdown::markdown_formatter;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{
@@ -418,7 +419,7 @@ fn conditional_body_tir_root_derives_shared_head_prefix_from_parser_tir() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[\"prefix\", if true:body]",
+        "[..\"prefix\", if true:body]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -433,21 +434,20 @@ fn conditional_body_tir_root_derives_shared_head_prefix_from_parser_tir() {
     // text, proving the shared prefix still applies through the TIR-derived
     // body root.
     let body_children = sequence_child_ids(body, &store);
-    let conditional_body_text = body_children
-        .iter()
-        .map(|child_id| parser_tir_text(*child_id, &store, &string_table))
-        .collect::<Vec<_>>()
-        .join("");
-    assert_eq!(conditional_body_text, "prefixbody");
-
-    // The head-prefix portion of the body root retains the parser-emitted TIR node.
-    // The owner root is the `Conditional`, so the prefix lives only inside its selected
-    // body.
+    let [prefix, body] = body_children.as_slice() else {
+        panic!("expected one prefix and one body item");
+    };
     assert_eq!(
-        parser_tir_text(body_children[0], &store, &string_table),
-        "prefix",
-        "conditional body root should start with the shared head-prefix text"
+        head_spread_text(
+            *prefix,
+            &store,
+            &expression_builder,
+            &const_values,
+            &string_table
+        ),
+        "prefix"
     );
+    assert_eq!(parser_tir_text(*body, &store, &string_table), "body");
 }
 
 #[test]
@@ -667,14 +667,14 @@ fn parser_tir_records_positional_slot_placeholder() {
 }
 
 #[test]
-fn parser_tir_records_string_literal_head_before_body_with_head_origin() {
+fn parser_tir_records_string_spread_before_body_with_head_origin() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[\"head\": body]",
+        "[..\"head\": body]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -685,12 +685,46 @@ fn parser_tir_records_string_literal_head_before_body_with_head_origin() {
 
     let children = tir_root_child_ids(&template, &store);
     assert_eq!(children.len(), 2);
-    assert_eq!(parser_tir_text(children[0], &store, &string_table), "head");
+    assert_eq!(
+        head_spread_text(
+            children[0],
+            &store,
+            &expression_builder,
+            &const_values,
+            &string_table
+        ),
+        "head"
+    );
     assert_eq!(parser_tir_text(children[1], &store, &string_table), " body");
     assert_eq!(
         parser_tir_root_child_origins(&template, &store),
         vec![TemplateSegmentOrigin::Head, TemplateSegmentOrigin::Body]
     );
+}
+
+fn head_spread_text<'a>(
+    node_id: TemplateIrNodeId,
+    store: &TemplateIrStore,
+    expressions: &AstExpressionBuilder,
+    const_values: &ConstValueStore,
+    strings: &'a StringTable,
+) -> &'a str {
+    let kind = &store.get_node(node_id).expect("prefix exists").kind;
+    let TemplateIrNodeKind::DynamicExpression {
+        expression,
+        origin: TemplateSegmentOrigin::Head,
+        ..
+    } = kind
+    else {
+        panic!("expected a head expression, found {kind:?}");
+    };
+    let expression = expressions
+        .view(*expression)
+        .expect("prefix expression exists");
+    let ExpressionOperationView::Constant(value) = expression.operation() else {
+        panic!("expected a folded literal spread");
+    };
+    strings.resolve(const_values.string_value(value).expect("literal String"))
 }
 
 #[test]
@@ -921,16 +955,15 @@ fn inline_code_head_insert_records_formatted_tir_phase() {
 }
 
 #[test]
-fn head_stringslice_records_formatted_tir_phase() {
-    // Head-origin literal text is preserved unchanged by formatters, so the
-    // module-local `Formatted` TIR root remains available.
+fn head_spread_records_formatted_tir_phase() {
+    // Head-origin spread output stays unchanged by body formatters.
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, _store) = parse_template(
-        "[\"prefix\", $md: body]",
+        "[..\"prefix\", $md: body]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -942,12 +975,12 @@ fn head_stringslice_records_formatted_tir_phase() {
     assert_eq!(
         reference.phase,
         TemplateTirPhase::Formatted,
-        "setup: head-stringslice markdown template must have a Formatted TIR reference"
+        "setup: prefix spread must have a Formatted TIR reference"
     );
-    let rendered = folded_template_output("[\"prefix\", $md: body]");
+    let rendered = folded_template_output("[..\"prefix\", $md: body]");
     assert_eq!(
         rendered, "prefix<p> body</p>",
-        "head-stringslice formatted TIR root must preserve the head prefix before the formatted body"
+        "formatted TIR root must preserve the spread prefix before the formatted body"
     );
 }
 
@@ -983,14 +1016,14 @@ fn style_before_wrapper_no_children_records_formatted_tir_phase() {
 }
 
 #[test]
-fn head_literal_text_keeps_its_prefix_before_formatted_body() {
+fn head_literal_spread_keeps_its_prefix_before_formatted_body() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, _store) = parse_template(
-        "[\"head\", $md:Body]",
+        "[..\"head\", $md:Body]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1005,7 +1038,7 @@ fn head_literal_text_keeps_its_prefix_before_formatted_body() {
         "setup: literal head with a markdown body must have a Formatted TIR reference"
     );
     assert_eq!(
-        folded_template_output("[\"head\", $md:Body]"),
+        folded_template_output("[..\"head\", $md:Body]"),
         "head<p>Body</p>",
         "markdown formatting must preserve the head prefix unchanged"
     );
@@ -1461,7 +1494,7 @@ fn formatted_tir_reference_installs_with_opaque_body_child_template() {
 }
 
 #[test]
-fn formatter_head_chain_composition_keeps_formatted_reference() {
+fn formatter_head_receiver_application_keeps_formatted_reference() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
@@ -1505,11 +1538,11 @@ fn formatter_head_chain_composition_keeps_formatted_reference() {
         &mut string_table,
         &mut path_fork,
     )
-    .expect("head-chain wrapper should parse");
+    .expect("receiving wrapper should parse");
 
     let value = expression_builder
         .template(wrapper, ValueMode::ImmutableOwned)
-        .expect("head-chain wrapper should convert to an expression")
+        .expect("receiving wrapper should convert to an expression")
         .id();
     let declaration = make_test_variable(wrapper_path, value, &expression_builder);
 
@@ -1541,14 +1574,14 @@ fn formatter_head_chain_composition_keeps_formatted_reference() {
         &mut string_table,
         &mut path_fork,
     )
-    .expect("formatted head-chain template should parse");
+    .expect("formatted receiver application should parse");
 
     let reference = &template.tir_reference;
 
     assert_eq!(
         reference.phase,
         TemplateTirPhase::Formatted,
-        "formatted head-chain output should install a Formatted TIR reference"
+        "formatted receiver application should install a Formatted TIR reference"
     );
 
     let folded = fold_template_in_context(
@@ -1561,7 +1594,7 @@ fn formatter_head_chain_composition_keeps_formatted_reference() {
     assert_eq!(
         string_table.resolve(folded),
         "<article><p> body</p></article>",
-        "head-chain composition should consume the formatted body without changing output shape"
+        "receiver application should consume the formatted body without changing output shape"
     );
 }
 
@@ -2182,7 +2215,7 @@ fn parser_tir_records_finalized_child_template_as_child_template_node() {
 }
 
 #[test]
-fn parser_tir_records_template_valued_head_reference_as_child_template() {
+fn parser_tir_records_completed_template_valued_body_child() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
@@ -2235,7 +2268,7 @@ fn parser_tir_records_template_valued_head_reference_as_child_template() {
     let declaration = make_test_variable(wrapper_path, value, &expression_builder);
 
     let parent_file_tokens = template_tokens_from_source(
-        "[wrapper: body]",
+        "[:[wrapper] body]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -2275,29 +2308,27 @@ fn parser_tir_records_template_valued_head_reference_as_child_template() {
 
     let child_template_id = match &store
         .get_node(parent_child_ids[0])
-        .expect("head child node should exist")
+        .expect("body child node should exist")
         .kind
     {
         TemplateIrNodeKind::ChildTemplate { reference, .. } => reference.root,
         other => panic!("expected ChildTemplate head node, found {other:?}"),
     };
 
-    let child_template = store
-        .get_template(child_template_id)
-        .expect("referenced child parser TIR template should exist");
-    assert_eq!(child_template.summary.text_node_count, 1);
-
-    let child_root_children = sequence_child_ids(child_template.root, &store);
-    assert_eq!(child_root_children.len(), 1);
-    assert_eq!(
-        parser_tir_text(child_root_children[0], &store, &string_table),
-        "head"
-    );
-
+    assert!(store.get_template(child_template_id).is_some());
     assert_eq!(
         parser_tir_text(parent_child_ids[1], &store, &string_table),
         " body"
     );
+    drop(store);
+    let rendered = fold_template_in_context(
+        &parent,
+        &parent_context,
+        &mut string_table,
+        &mut expression_builder,
+        &mut const_values,
+    );
+    assert_eq!(string_table.resolve(rendered), "head body");
 }
 
 #[test]
@@ -2975,7 +3006,7 @@ fn supplied_guard_in_contribution_body_mirrors_slot_reachability() {
             unresolved_composition_counts(&slot_fixture.template, &slot_fixture.context, slot_key);
         assert_eq!(
             (slot_guards, slot_count),
-            (0, 0),
+            (0, 1),
             "a slot authored in a {placement} is a declaration, not receiver content, so the \
              receiver must not splice or fill it"
         );

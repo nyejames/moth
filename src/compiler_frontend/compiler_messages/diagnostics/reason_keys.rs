@@ -549,6 +549,8 @@ define_stable_reason_keys! {
         &InvalidTemplateStructureCode::SpreadRequiresCollection => "invalid_template_structure.spread_requires_collection",
         &InvalidTemplateStructureCode::SpreadRequiresString => "invalid_template_structure.spread_requires_string",
         &InvalidTemplateStructureCode::SpreadRequiresCompletedValue => "invalid_template_structure.spread_requires_completed_value",
+        &InvalidTemplateStructureCode::SecondHeadReceiver => "invalid_template_structure.second_head_receiver",
+        &InvalidTemplateStructureCode::OpenHeadWrapperRequiresBody => "invalid_template_structure.open_head_wrapper_requires_body",
         &InvalidTemplateStructureCode::OrderedConstruction => "invalid_template_structure.ordered_construction",
     },
 

@@ -147,6 +147,8 @@ pub(crate) struct TemplateIrNode {
     pub(crate) ordered_role: Option<OrderedContributionRole>,
     /// For direct head spreads the node's authored span is the spread operator.
     pub(crate) authored_spread: bool,
+    /// The composed child is the explicit receiver, not an ordinary prefix contribution.
+    pub(crate) is_head_receiver_application: bool,
 }
 
 impl TemplateIrNode {
@@ -157,6 +159,7 @@ impl TemplateIrNode {
             span,
             ordered_role: None,
             authored_spread: false,
+            is_head_receiver_application: false,
         }
     }
 }
@@ -363,7 +366,7 @@ pub(crate) enum TemplateIrNodeKind {
     ///      numeric origin has no selected type, so parse-time TIR must not hold a payload (or a
     ///      fabricated type) for the position. Carrying the position as a node keeps the
     ///      completed value in authored document order through render-unit preparation,
-    ///      head-chain composition, formatting and subtree copies, and body-root completion
+    ///      receiver application, formatting and subtree copies, and body-root completion
     ///      replaces this node with the exact payload shape its role names.
     RetainedNumericIntake(RetainedNumericIntakeRole),
 }

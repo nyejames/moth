@@ -340,7 +340,7 @@ fn template_head_content_path_uses_stage0_resolution_without_project_resolver() 
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        r#"[$html, @docs/intro.mtf:[""]]"#,
+        r#"[$html, ..@docs/intro.mtf:[""]]"#,
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1112,7 +1112,7 @@ fn required_absent_conflict_labels_the_earlier_expression() {
 
 #[test]
 fn compatible_head_items_still_parse_together() {
-    assert_eq!(folded_template_output("[$fresh, \"x\"]"), "x");
+    assert_eq!(folded_template_output("[$fresh, ..\"x\"]"), "x");
 }
 
 #[test]

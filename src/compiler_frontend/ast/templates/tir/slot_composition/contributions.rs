@@ -1,13 +1,6 @@
-//! TIR-native slot contribution routing.
-//!
-//! WHAT: partitions fill-template content into the slot buckets declared by a
-//!       wrapper template's schema. Explicit `$in` helpers are routed
-//!       by target key; remaining loose content is coalesced into chunks and
-//!       assigned to positional slots first, then the default slot.
-//!
-//! WHY: this is the TIR-native routing phase. Separating routing from schema
-//!      discovery and placeholder expansion keeps each file focused on one
-//!      step of the composition pipeline.
+//! Routes fill payloads in authored order so runtime evaluation does not follow
+//! placeholder order. Presence is separate because even an empty insert
+//! suppresses defaults. Structural replay builds its per-key buckets on demand.
 
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{
@@ -23,7 +16,7 @@ use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counte
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use super::helpers::{
     children_of_node, extra_loose_content_without_default_slot_error,
@@ -35,138 +28,158 @@ use crate::compiler_frontend::ast::templates::tir::slot_layout::TirSlotSchema;
 /// Typed result for slot-contribution routing.
 type ContributionResult<T> = Result<T, TemplateError>;
 
-/// Partitioned TIR node IDs bucketed by slot target.
-///
-/// WHAT: holds the routed TIR content for each slot key.
-/// WHY: TIR-native slot composition needs to partition fill content by target
-///      slot before expanding placeholders or building runtime plans.
+/// Routed payloads in authored order. A present key may have no payload.
 #[derive(Debug, Default)]
 pub(crate) struct TirSlotContributions {
-    pub(crate) default_nodes: Vec<TemplateIrNodeId>,
-    pub(crate) named_nodes: FxHashMap<StringId, Vec<TemplateIrNodeId>>,
-    pub(crate) positional_nodes: FxHashMap<usize, Vec<TemplateIrNodeId>>,
-    /// Targets that received an explicit routing decision, even when the routed
-    /// content was empty.
-    ///
-    /// WHAT: records slot presence independently of the contribution node list.
-    /// WHY: an explicitly empty contribution (`[$in title:]`) still suppresses the
-    ///      occurrence default, but an empty node list alone cannot distinguish that
-    ///      from an unrouted slot.
-    pub(crate) routed_targets: FxHashSet<SlotKey>,
+    authored_nodes: Vec<RoutedPayload>,
+    presence: FxHashMap<SlotKey, SlotPresence>,
+}
+
+#[derive(Debug)]
+struct RoutedPayload {
+    /// None while loose content is waiting for a positional or default target.
+    target: Option<SlotKey>,
+    node: TemplateIrNodeId,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SlotPresence {
+    #[default]
+    Empty,
+    Content,
 }
 
 impl TirSlotContributions {
-    /// Appends routed nodes to the default-slot bucket.
-    pub(crate) fn extend_default_nodes(&mut self, nodes: Vec<TemplateIrNodeId>) {
-        self.routed_targets.insert(SlotKey::Default);
-        self.default_nodes.extend(nodes);
+    /// Append one explicit fill, including empty presence.
+    pub(crate) fn extend_nodes(
+        &mut self,
+        target: &SlotKey,
+        nodes: impl IntoIterator<Item = TemplateIrNodeId>,
+    ) {
+        let start = self.authored_nodes.len();
+        for node in nodes {
+            self.push_authored_node(target, node);
+        }
+        self.record_presence(target, self.authored_nodes.len() != start);
     }
 
-    /// Appends routed nodes to one named-slot bucket.
-    pub(crate) fn extend_named_nodes(&mut self, name: StringId, nodes: Vec<TemplateIrNodeId>) {
-        self.routed_targets.insert(SlotKey::Named(name));
-        self.named_nodes.entry(name).or_default().extend(nodes);
-    }
-
-    /// Appends routed nodes to one positional-slot bucket.
-    pub(crate) fn extend_positional_nodes(&mut self, index: usize, nodes: Vec<TemplateIrNodeId>) {
-        self.routed_targets.insert(SlotKey::Positional(index));
-        self.positional_nodes
-            .entry(index)
-            .or_default()
-            .extend(nodes);
-    }
-
-    /// Appends routed nodes to the bucket selected by an explicit insert target.
-    ///
-    /// WHAT: dispatches one contribution list to the default, named or positional
-    ///       bucket for `target`.
-    /// WHY: explicit inserts occur both in fill content and inside helper bodies,
-    ///      so one routing step keeps every insert path on the same bucket rules.
-    fn extend_nodes_for_target(&mut self, target: &SlotKey, nodes: Vec<TemplateIrNodeId>) {
-        match target {
-            SlotKey::Default => self.extend_default_nodes(nodes),
-            SlotKey::Named(name) => self.extend_named_nodes(*name, nodes),
-            SlotKey::Positional(index) => self.extend_positional_nodes(*index, nodes),
+    fn record_presence(&mut self, target: &SlotKey, has_content: bool) {
+        if has_content {
+            self.presence.insert(target.clone(), SlotPresence::Content);
+        } else {
+            self.presence.entry(target.clone()).or_default();
         }
     }
 
-    /// Returns whether routing decided this slot key, even when the decision was empty.
-    ///
-    /// WHAT: reports presence independently of rendered content.
-    /// WHY: occurrence defaults fall back only when the slot was never routed. Callers
-    ///      must not infer presence from a nonempty node list, because an explicit empty
-    ///      contribution is still a routed contribution.
+    fn push_authored_node(&mut self, target: &SlotKey, node: TemplateIrNodeId) {
+        self.authored_nodes.push(RoutedPayload {
+            target: Some(target.clone()),
+            node,
+        });
+    }
+
+    fn route_loose_chunk(&mut self, target: &SlotKey, nodes: Vec<usize>) {
+        self.presence.insert(target.clone(), SlotPresence::Content);
+        for authored in nodes {
+            self.authored_nodes[authored].target = Some(target.clone());
+        }
+    }
+
     pub(crate) fn slot_has_routed_presence(&self, key: &SlotKey) -> bool {
-        self.routed_targets.contains(key) || !self.nodes_for_slot(key).is_empty()
+        self.presence.contains_key(key)
     }
 
-    /// Returns the routed node IDs for a given slot key.
-    ///
-    /// WHAT: looks up the bucket matching `key`, returning an empty slice when
-    ///       the slot received no contributions.
-    /// WHY: callers (placeholder expansion, runtime plan building) need a
-    ///      uniform view of every slot's content, including empty slots.
-    ///
-    /// An empty slice does not prove the slot was unrouted. Callers deciding
-    /// whether an occurrence default falls back must ask
-    /// [`Self::slot_has_routed_presence`] instead.
-    pub(crate) fn nodes_for_slot(&self, key: &SlotKey) -> &[TemplateIrNodeId] {
-        match key {
-            SlotKey::Default => &self.default_nodes,
-            SlotKey::Named(name) => self
-                .named_nodes
-                .get(name)
-                .map(|nodes| nodes.as_slice())
-                .unwrap_or(&[]),
-            SlotKey::Positional(index) => self
-                .positional_nodes
-                .get(index)
-                .map(|nodes| nodes.as_slice())
-                .unwrap_or(&[]),
+    pub(crate) fn slot_is_routed_empty(&self, key: &SlotKey) -> bool {
+        self.presence.get(key) == Some(&SlotPresence::Empty)
+    }
+
+    pub(crate) fn authored_nodes(&self) -> impl Iterator<Item = (&SlotKey, TemplateIrNodeId)> {
+        // Routing drops layout-only payloads before it publishes the contributions.
+        self.authored_nodes.iter().map(|payload| {
+            (
+                payload
+                    .target
+                    .as_ref()
+                    .expect("a routed payload has a target"),
+                payload.node,
+            )
+        })
+    }
+
+    /// Build per-key buckets only for structural expansion. Runtime sites use the
+    /// already-materialized source plan; guards read presence without an index.
+    pub(crate) fn replay_buckets(&self) -> TirSlotReplay<'_> {
+        let mut replay = TirSlotReplay {
+            routes: self,
+            default_nodes: Vec::new(),
+            named_nodes: FxHashMap::default(),
+            positional_nodes: FxHashMap::default(),
+        };
+        for (target, presence) in &self.presence {
+            if let (SlotKey::Named(name), SlotPresence::Empty) = (target, presence) {
+                replay.named_nodes.entry(*name).or_default();
+            }
         }
+        for (target, node) in self.authored_nodes() {
+            match target {
+                SlotKey::Default => replay.default_nodes.push(node),
+                SlotKey::Named(name) => replay.named_nodes.entry(*name).or_default().push(node),
+                SlotKey::Positional(index) => replay
+                    .positional_nodes
+                    .entry(*index)
+                    .or_default()
+                    .push(node),
+            }
+        }
+        replay
     }
 
-    /// Drops routed payloads for keys that only `$supplied` guards consume.
-    ///
-    /// WHAT: moves each routed key's node bucket out when the schema records no value
-    ///       consumer for it, keeping the key's routed presence, and returns the moved
-    ///       payload nodes in authored order.
-    /// WHY: a guard tests structural presence, so its body must still emit and later
-    ///      named-only fills must still see the slot was addressed. The payload has no
-    ///      occurrence that can render it, so splicing it into the composed tree or
-    ///      copying it into runtime sources would evaluate work whose output cannot
-    ///      appear. The caller keeps the returned nodes for const validation only. The
-    ///      named bucket keeps an empty entry because named-only fills treat an empty
-    ///      list as an explicit empty contribution, while a missing name means the slot
-    ///      was never addressed.
+    /// Keep guard-only presence, but return its payload in authored order for const
+    /// validation rather than evaluating it or splicing it into the composed tree.
     pub(crate) fn discard_presence_only_payloads(
         &mut self,
         schema: &TirSlotSchema,
     ) -> Vec<TemplateIrNodeId> {
-        let mut discarded = Vec::new();
-        // Disjoint field borrows: presence is read while the payload buckets are drained.
-        for key in &self.routed_targets {
-            if schema.has_value_consumer(key) {
-                continue;
-            }
-            match key {
-                SlotKey::Default => discarded.append(&mut self.default_nodes),
-                SlotKey::Named(name) => {
-                    discarded.append(self.named_nodes.entry(*name).or_default());
-                }
-                SlotKey::Positional(index) => {
-                    if let Some(mut nodes) = self.positional_nodes.remove(index) {
-                        discarded.append(&mut nodes);
-                    }
-                }
+        for (key, presence) in &mut self.presence {
+            if !schema.has_value_consumer(key) {
+                *presence = SlotPresence::Empty;
             }
         }
-        // Keys come from a hash set, so their visit order is arbitrary. Node indices follow
-        // parse order, so sorting by index restores the authored order and keeps the first
-        // reported const diagnostic deterministic.
-        discarded.sort_unstable_by_key(|node| node.index());
+        let mut discarded = Vec::new();
+        // The completed route contains only payloads with assigned targets.
+        self.authored_nodes.retain(|payload| {
+            if schema.has_value_consumer(
+                payload
+                    .target
+                    .as_ref()
+                    .expect("a routed payload has a target"),
+            ) {
+                true
+            } else {
+                discarded.push(payload.node);
+                false
+            }
+        });
         discarded
+    }
+}
+
+pub(crate) struct TirSlotReplay<'a> {
+    pub(super) routes: &'a TirSlotContributions,
+    default_nodes: Vec<TemplateIrNodeId>,
+    pub(crate) named_nodes: FxHashMap<StringId, Vec<TemplateIrNodeId>>,
+    pub(crate) positional_nodes: FxHashMap<usize, Vec<TemplateIrNodeId>>,
+}
+
+impl TirSlotReplay<'_> {
+    pub(crate) fn nodes_for_slot(&self, key: &SlotKey) -> &[TemplateIrNodeId] {
+        match key {
+            SlotKey::Default => &self.default_nodes,
+            SlotKey::Named(name) => self.named_nodes.get(name).map_or(&[], Vec::as_slice),
+            SlotKey::Positional(index) => {
+                self.positional_nodes.get(index).map_or(&[], Vec::as_slice)
+            }
+        }
     }
 }
 
@@ -176,7 +189,7 @@ impl TirSlotContributions {
 ///       groups the remaining nodes into loose contribution chunks, and routes
 ///       those chunks to positional slots first, then the default slot.
 ///       Body formatting whitespace around explicit inserts is not routed.
-/// WHY: head-chain composition has already collected the receiver's fill nodes,
+/// WHY: receiver application has already collected the fill nodes,
 ///      so routing consumes that list directly.
 pub(crate) fn route_tir_fill_nodes_against_schema(
     store: &TemplateIrStore,
@@ -226,18 +239,7 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
                 }
             }
 
-            // Slots in fill content are slot declarations, not contributions.
-            // They would only appear inside a wrapper, so they are ignored here.
-            TemplateIrNodeKind::Slot { .. } => {
-                continue;
-            }
-
-            // All other node kinds are loose content that must be grouped and
-            // routed to positional/default slots.
-            _ => {
-                loose_nodes.push(child_id);
-                continue;
-            }
+            _ => None,
         };
 
         if let Some(insert_template_id) = insert_info {
@@ -246,7 +248,12 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
             // Leaving the run pending would merge it with the content after the
             // insert, so `[$in note:] Go` would render both the formatting space
             // and the authored space.
-            discard_trailing_body_whitespace(&mut loose_nodes, store, string_table)?;
+            discard_trailing_body_whitespace(
+                &mut loose_nodes,
+                &contributions.authored_nodes,
+                store,
+                string_table,
+            )?;
 
             let target_template = store.get_template(insert_template_id).ok_or_else(|| {
                 internal_infrastructure_failure(
@@ -270,22 +277,23 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
             // the target slot. Expand the helper's root children into the target
             // bucket so the composed tree contains the actual content, not the
             // marker node.
-            let contribution_nodes = collect_insert_contribution_content(
+            collect_insert_contribution_content(
                 store,
                 insert_template_id,
+                target_key,
                 schema,
                 &mut contributions,
             )?;
-
-            contributions.extend_nodes_for_target(target_key, contribution_nodes);
 
             // The loose run that follows this insert starts at the current end
             // of the loose stream.
             loose_run_start_after_insert = Some(loose_nodes.len());
         } else {
-            // ChildTemplate references that are not slot-insert helpers are
-            // ordinary fill content.
-            loose_nodes.push(child_id);
+            loose_nodes.push(contributions.authored_nodes.len());
+            contributions.authored_nodes.push(RoutedPayload {
+                target: None,
+                node: child_id,
+            });
         }
     }
 
@@ -294,14 +302,24 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
     // backward into the meaningful text before the insert and render an extra
     // space. Classify it here while the insert boundary is still known.
     if let Some(run_start) = loose_run_start_after_insert
-        && tir_nodes_are_body_whitespace_only_text(&loose_nodes[run_start..], store, string_table)?
+        && tir_nodes_are_body_whitespace_only_text(
+            &loose_nodes[run_start..],
+            &contributions.authored_nodes,
+            store,
+            string_table,
+        )?
     {
         loose_nodes.truncate(run_start);
     }
 
     // Route loose content to positional slots first, then to the default slot.
     // Keep the closest positional slot receiving the next authored chunk.
-    let loose_chunks = collect_loose_tir_contributions(loose_nodes, store, string_table)?;
+    let loose_chunks = collect_loose_tir_contributions(
+        loose_nodes,
+        &contributions.authored_nodes,
+        store,
+        string_table,
+    )?;
     let mut positional_slots = schema.positional_slots.iter();
 
     for chunk in loose_chunks {
@@ -311,25 +329,35 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
         // addressed. Actual loose content, including explicit whitespace strings,
         // is unaffected.
         if has_explicit_inserts
-            && tir_nodes_are_body_whitespace_only_text(&chunk.nodes, store, string_table)?
+            && tir_nodes_are_body_whitespace_only_text(
+                &chunk.nodes,
+                &contributions.authored_nodes,
+                store,
+                string_table,
+            )?
         {
             continue;
         }
 
         if let Some(&slot_index) = positional_slots.next() {
-            contributions.extend_positional_nodes(slot_index, chunk.nodes);
+            contributions.route_loose_chunk(&SlotKey::Positional(slot_index), chunk.nodes);
             continue;
         }
 
         if schema.has_default_slot {
-            contributions.extend_default_nodes(chunk.nodes);
+            contributions.route_loose_chunk(&SlotKey::Default, chunk.nodes);
             continue;
         }
 
         // Formatting whitespace carries no value when the wrapper has nowhere to
         // render loose content. Discard it while preserving diagnostics for every
         // meaningful loose contribution.
-        if tir_nodes_are_body_whitespace_only_text(&chunk.nodes, store, string_table)? {
+        if tir_nodes_are_body_whitespace_only_text(
+            &chunk.nodes,
+            &contributions.authored_nodes,
+            store,
+            string_table,
+        )? {
             continue;
         }
 
@@ -339,6 +367,9 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
 
         return Err(extra_loose_content_without_default_slot_error(fill_span).into());
     }
+    contributions
+        .authored_nodes
+        .retain(|payload| payload.target.is_some());
 
     Ok(contributions)
 }
@@ -354,12 +385,13 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
 fn collect_insert_contribution_content(
     store: &TemplateIrStore,
     insert_template_id: TemplateIrId,
+    target: &SlotKey,
     schema: &TirSlotSchema,
     contributions: &mut TirSlotContributions,
-) -> ContributionResult<Vec<TemplateIrNodeId>> {
+) -> ContributionResult<()> {
     let insert_root = root_node_id_for_template(store, insert_template_id)?;
     let insert_children = children_of_node(store, insert_root)?;
-    let mut target_nodes = Vec::new();
+    let mut has_content = false;
 
     for child_id in insert_children {
         let Some(child_node) = store.get_node(child_id) else {
@@ -390,23 +422,26 @@ fn collect_insert_contribution_content(
                     .into());
                 }
 
-                let nested_nodes =
-                    collect_insert_contribution_content(store, *template, schema, contributions)?;
-                contributions.extend_nodes_for_target(target_key, nested_nodes);
+                collect_insert_contribution_content(
+                    store,
+                    *template,
+                    target_key,
+                    schema,
+                    contributions,
+                )?;
             }
-
-            // Slot declarations do not appear inside a SlotInsert helper body.
-            TemplateIrNodeKind::Slot { .. } => {}
 
             // All other nodes are the helper's body content and fill the helper's
             // own target slot.
             _ => {
-                target_nodes.push(child_id);
+                contributions.push_authored_node(target, child_id);
+                has_content = true;
             }
         }
     }
+    contributions.record_presence(target, has_content);
 
-    Ok(target_nodes)
+    Ok(())
 }
 
 /// A group of loose TIR node IDs treated as one positional contribution chunk.
@@ -417,7 +452,7 @@ fn collect_insert_contribution_content(
 ///      assigned to positional slots, so body-level whitespace does not consume
 ///      positional slot positions.
 struct LooseTirContribution {
-    nodes: Vec<TemplateIrNodeId>,
+    nodes: Vec<usize>,
 }
 
 /// Resolves a loose contribution node, or reports a missing node as an internal failure.
@@ -444,18 +479,20 @@ fn loose_node_or_error(
 ///      separator after `:` belongs to the default body contribution, not the
 ///      preceding positional head argument.
 fn collect_loose_tir_contributions(
-    loose_nodes: Vec<TemplateIrNodeId>,
+    loose_nodes: Vec<usize>,
+    authored: &[RoutedPayload],
     store: &TemplateIrStore,
     string_table: &StringTable,
 ) -> ContributionResult<Vec<LooseTirContribution>> {
     let mut chunks = Vec::new();
     let mut pending_nodes = Vec::new();
 
-    for node_id in loose_nodes {
-        let node = loose_node_or_error(store, node_id)?;
+    for loose in loose_nodes {
+        let node = loose_node_or_error(store, authored[loose].node)?;
         let starts_new_chunk = matches!(
             &node.kind,
             TemplateIrNodeKind::ChildTemplate { .. }
+                | TemplateIrNodeKind::Slot { .. }
                 | TemplateIrNodeKind::Text {
                     origin: TemplateSegmentOrigin::Head,
                     ..
@@ -474,9 +511,14 @@ fn collect_loose_tir_contributions(
 
         if starts_new_chunk {
             if pending_nodes.is_empty()
-                || tir_nodes_are_body_whitespace_only_text(&pending_nodes, store, string_table)?
+                || tir_nodes_are_body_whitespace_only_text(
+                    &pending_nodes,
+                    authored,
+                    store,
+                    string_table,
+                )?
             {
-                pending_nodes.push(node_id);
+                pending_nodes.push(loose);
                 chunks.push(LooseTirContribution {
                     nodes: std::mem::take(&mut pending_nodes),
                 });
@@ -486,13 +528,11 @@ fn collect_loose_tir_contributions(
             chunks.push(LooseTirContribution {
                 nodes: std::mem::take(&mut pending_nodes),
             });
-            chunks.push(LooseTirContribution {
-                nodes: vec![node_id],
-            });
+            chunks.push(LooseTirContribution { nodes: vec![loose] });
             continue;
         }
 
-        pending_nodes.push(node_id);
+        pending_nodes.push(loose);
     }
 
     if !pending_nodes.is_empty() {
@@ -513,12 +553,13 @@ fn collect_loose_tir_contributions(
 ///      formatting whitespace out of routed content without splitting meaningful
 ///      authored text.
 fn discard_trailing_body_whitespace(
-    loose_nodes: &mut Vec<TemplateIrNodeId>,
+    loose_nodes: &mut Vec<usize>,
+    authored: &[RoutedPayload],
     store: &TemplateIrStore,
     string_table: &StringTable,
 ) -> ContributionResult<()> {
-    while let Some(node_id) = loose_nodes.last() {
-        let node = loose_node_or_error(store, *node_id)?;
+    while let Some(loose) = loose_nodes.last() {
+        let node = loose_node_or_error(store, authored[*loose].node)?;
 
         if !tir_node_is_body_whitespace_only_text(node, string_table) {
             break;
@@ -538,7 +579,8 @@ fn discard_trailing_body_whitespace(
 ///      text node came from an authored head expression such as `" "` and is real
 ///      contribution content even when it is blank.
 fn tir_nodes_are_body_whitespace_only_text(
-    nodes: &[TemplateIrNodeId],
+    nodes: &[usize],
+    authored: &[RoutedPayload],
     store: &TemplateIrStore,
     string_table: &StringTable,
 ) -> ContributionResult<bool> {
@@ -546,8 +588,8 @@ fn tir_nodes_are_body_whitespace_only_text(
         return Ok(false);
     }
 
-    for node_id in nodes {
-        let node = loose_node_or_error(store, *node_id)?;
+    for loose in nodes {
+        let node = loose_node_or_error(store, authored[*loose].node)?;
 
         if !tir_node_is_body_whitespace_only_text(node, string_table) {
             return Ok(false);

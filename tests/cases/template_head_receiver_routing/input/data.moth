@@ -1,0 +1,6 @@
+receiver #= [:<i>[$slot]</i>]
+alias #= receiver
+lead #Char = 'a'
+palette #= (lead = 'b')
+loop_card #= [:<p>[$slot]</p>]
+trace_card #= [:[$slot]|[$slot 1]|[$slot note]|[$slot 1]]

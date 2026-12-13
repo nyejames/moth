@@ -16,7 +16,6 @@ use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionB
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::Style;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 
 use crate::compiler_frontend::ast::templates::tir::formatter_view::{
     TirFormatterResult, format_tir_body_node_root, format_tir_template,
@@ -24,7 +23,9 @@ use crate::compiler_frontend::ast::templates::tir::formatter_view::{
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrId, TemplateIrNodeId};
 use crate::compiler_frontend::ast::templates::tir::node::{TemplateIrNode, TemplateIrNodeKind};
 use crate::compiler_frontend::ast::templates::tir::overlays::TemplateViewContext;
-use crate::compiler_frontend::ast::templates::tir::slot_composition::compose_tir_head_chain_from_root;
+use crate::compiler_frontend::ast::templates::tir::slot_composition::{
+    HeadReceiver, WrapperApplicationInputs, apply_head_receiver,
+};
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::view::TemplateTirPhase;
 
@@ -34,8 +35,7 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 //  Aggregate-wrapper candidates
 // ------------------------------
 
-/// Builds a loop aggregate-wrapper candidate root node for head-chain
-/// composition.
+/// Builds a loop aggregate-wrapper candidate root for receiver application.
 ///
 /// WHAT: reuses the owning template's already-materialized head-prefix TIR
 ///       nodes and appends a compiler-internal `AggregateOutput` node as the
@@ -66,7 +66,7 @@ pub(in crate::compiler_frontend::ast::templates) fn build_aggregate_wrapper_cand
     )))
 }
 
-/// Builds a conditional body-root candidate node for head-chain composition.
+/// Builds a conditional body-root candidate for receiver application.
 ///
 /// WHAT: reuses the owning template's parser-emitted head-prefix TIR nodes
 ///       and appends the already-materialized body-only children as the body
@@ -235,7 +235,7 @@ pub(in crate::compiler_frontend::ast::templates) fn format_tir_body_root(
 ///       nodes in a conditional body candidate.
 /// WHY: parser-emitted body roots are sealed under a `Sequence` node; flattening
 ///      that wrapper keeps the body nodes at the same level as the head-prefix
-///      nodes so head-chain composition can partition them correctly.
+///      nodes so receiver application can partition them correctly.
 pub(in crate::compiler_frontend::ast::templates) fn sequence_children(
     store: &TemplateIrStore,
     node_id: TemplateIrNodeId,
@@ -269,17 +269,14 @@ pub(in crate::compiler_frontend::ast::templates) fn sequence_children(
 ///
 /// WHAT: derives the head-prefix TIR nodes from the owning template's
 ///       parser-emitted root children, builds an aggregate-wrapper
-///       candidate root, composes it through `compose_tir_head_chain_from_root`, and
-///       returns its authoritative composed root.
+///       candidate root and applies the selected receiver to its aggregate marker.
 /// WHY: loop aggregate wrapping should consume the exact parser-emitted TIR
 ///      nodes so one structural authority owns aggregate preparation.
 pub(in crate::compiler_frontend::ast::templates) fn prepare_loop_aggregate_wrapper(
     root_children: &[TemplateIrNodeId],
-    string_table: &StringTable,
+    receiver: Option<&HeadReceiver>,
     template_ir_store: &mut TemplateIrStore,
-    expression_builder: &AstExpressionBuilder,
-    const_values: &ConstValueStore,
-    external_package_registry: Option<&ExternalPackageRegistry>,
+    inputs: &WrapperApplicationInputs<'_>,
 ) -> Result<TemplateIrNodeId, TemplateError> {
     // Derive the head-prefix TIR nodes from the owning template's parser-emitted
     // root children. Reusing those exact nodes preserves parser identity and
@@ -291,19 +288,7 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_loop_aggregate_wrapp
         &head_prefix_nodes,
         template_ir_store,
     )?;
-    // The candidate root is the authored head prefix followed by the aggregate
-    // output marker, so its head boundary is the prefix length.
-    let composed_root = compose_tir_head_chain_from_root(
-        template_ir_store,
-        expression_builder,
-        const_values,
-        aggregate_root,
-        head_prefix_nodes.len(),
-        string_table,
-        true,
-        external_package_registry,
-    )?;
-    Ok(composed_root)
+    apply_head_receiver(template_ir_store, aggregate_root, receiver, inputs)
 }
 
 /// Extracts the head-prefix TIR nodes from the owning template's parser-emitted

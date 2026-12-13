@@ -1,0 +1,15 @@
+card #= [:[$slot 1]|[$slot]|[$slot 1]]
+
+mutate {text ~String -> String:
+    ~text = "after"
+    return "body"
+}
+
+render {n I32 -> String:
+    text ~= "before"
+    alias = text
+    output = [card, alias, loop 0 to n |i|:[mutate(~text)]]
+    return [:[output][alias]]
+}
+
+~[:[render(2)]]

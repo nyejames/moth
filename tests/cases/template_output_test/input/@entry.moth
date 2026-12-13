@@ -5,5 +5,5 @@ test {  -> String:
     return [: why oh [: why]]
 }
 
-temp3 = [test(): temp2]
+temp3 = [..test(): temp2]
 ~[:template_output_test [temp3]]

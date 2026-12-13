@@ -498,11 +498,17 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         InvalidTemplateStructureReason::SpreadRequiresCompletedValue => {
             "A spread needs a completed value. Apply the wrapper first, as in `[card:]`.".to_owned()
         }
+        InvalidTemplateStructureReason::SecondHeadReceiver => {
+            "A template head can apply only one receiving wrapper. Nest the second application in the body, as in `[outer:[inner:Body]]`.".to_owned()
+        }
+        InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody => {
+            "An open wrapper cannot be stored in a head. Apply it with a colon, as in `[card:]`.".to_owned()
+        }
         InvalidTemplateStructureReason::MissingClosingBracket => {
             "This template is not closed before the end of the file. Add `]`.".to_string()
         }
         InvalidTemplateStructureReason::SlotInHead => {
-            "Slot insertions cannot appear in template heads.".to_string()
+            "`$slot` declares a slot as the only item in a template body child, without a colon.".to_owned()
         }
         InvalidTemplateStructureReason::MissingHandlerBody => {
             "Template handler is missing a body.".to_string()

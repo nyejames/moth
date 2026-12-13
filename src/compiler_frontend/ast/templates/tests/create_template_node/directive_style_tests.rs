@@ -682,7 +682,7 @@ fn slot_declaration_folded_default_keeps_occurrence_provenance() {
     let mut expression_builder = AstExpressionBuilder::new().expect("test expression builder");
     let mut const_values = ConstValueStore::default();
     let file_tokens = directive_tokens(
-        "[$slot title = [configured_label:[\"\"]]]",
+        "[$slot title = [..configured_label:[\"\"]]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1175,7 +1175,7 @@ fn insert_directive_can_coexist_with_other_meaningful_head_items() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[\"prefix\", $in style: body]",
+        "[..\"prefix\", $in style: body]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1476,7 +1476,7 @@ fn inline_css_warns_when_blocks_are_used() {
 fn runtime_css_templates_emit_warnings_for_static_body_segments() {
     let style_directives = frontend_test_style_directives();
     let warnings = template_warnings_with_style_directives(
-        "[value, $css:\n.button { color red; }\n]",
+        "[..value, $css:\n.button { color red; }\n]",
         true,
         &style_directives,
     );
@@ -1569,7 +1569,7 @@ fn runtime_templates_with_code_format_only_static_body_strings() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[value, $code \"moth\":\nloop x\n]",
+        "[..value, $code \"moth\":\nloop x\n]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,

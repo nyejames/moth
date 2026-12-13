@@ -55,7 +55,7 @@
 //! | `render_unit.rs` | Construct branch and aggregate render-unit roots |
 //! | `formatter_view.rs` | Adapt formatter input/output to TIR views |
 //! | `slot_layout.rs` | One cycle-guarded slot-schema and placeholder-occurrence walk |
-//! | `slot_composition/` | Compose head chains and route slot contributions |
+//! | `slot_composition/` | Apply receiving wrappers and route slot contributions |
 //! | `slot_plan.rs` | Store-owned runtime slot site and source plans |
 //! | `wrapper_sets.rs` | Compose wrapper sets and build wrapper contexts |
 //! | `contribution_shape.rs` | Share child and control-flow contribution decisions |
@@ -125,8 +125,8 @@ pub(crate) use expression_overlays::{
     collect_reachable_expression_sites, replace_expression_overlay_entries,
 };
 pub(crate) use expression_sites::{
-    LoopFailureSite, TemplatePayload, walk_expression_payloads_with_nested_tir_views,
-    walk_tir_view_expression_payloads, walk_tir_view_failure_payloads,
+    LoopFailureSite, TemplatePayload, walk_tir_view_expression_payloads,
+    walk_tir_view_failure_payloads,
 };
 
 #[cfg(test)]
@@ -173,14 +173,16 @@ pub(crate) use slot_layout::{
     collect_tir_slot_layout_with_context, collect_tir_slot_schema_with_context,
 };
 
+pub(super) use slot_composition::{
+    HeadReceiver, WrapperApplicationInputs, apply_head_receiver, open_receiver_schema,
+    reject_direct_slot_spread,
+};
 pub(crate) use slot_composition::{
     TirSlotContributions, apply_slot_wrapper_sets_to_deferred_fill, attach_conditional_wrapper_set,
-    compose_tir_head_chain_from_root, compose_tir_head_chain_from_template,
     fill_direct_child_wrapper_names_into, fill_named_slots_in_wrapper_root,
     fill_named_slots_in_wrapper_template, fill_wrapper_tree_named_contexts,
     resolve_supplied_guards_in_wrapper_tree, stored_insert_contribution_templates,
 };
-pub(super) use slot_composition::{is_tir_receiver, reject_direct_slot_spread};
 
 pub(crate) use construction_context::{
     ConstructionContribution, ContributionEvidence, TemplateConstructionContext,

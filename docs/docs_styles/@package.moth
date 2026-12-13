@@ -19,7 +19,7 @@ Palette = |
 palette_instance #= Palette()
 
 $export
-theme_css #= [docs_font, $css:
+theme_css #= [..docs_font, $css:
     body {
         font-family:
             "Computer Modern Sans",

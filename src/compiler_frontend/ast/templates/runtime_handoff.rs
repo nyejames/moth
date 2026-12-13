@@ -161,6 +161,12 @@ pub(crate) enum OwnedRuntimeTemplateNode {
         span: Option<SourceSpan>,
     },
 
+    /// First-entry evaluation and post-loop rendering are separate execution boundaries.
+    LoopHead(Box<OwnedRuntimeLoopHead>),
+
+    /// Replays the selected receiver inside its decorations, using already captured sources.
+    LoopHeadReceiver,
+
     AggregateOutput,
 
     RuntimeSlotSite {
@@ -208,6 +214,20 @@ pub(crate) struct OwnedRuntimeSlotSite {
     pub(crate) site: RuntimeSlotSiteId,
     pub(crate) render_root: OwnedRuntimeTemplateNode,
     pub(crate) span: Option<SourceSpan>,
+}
+
+/// The selected receiver and its authored capture order, independent of the replay tree.
+#[derive(Clone, Debug)]
+pub(crate) struct OwnedRuntimeLoopHead {
+    pub(crate) prefix: Vec<OwnedRuntimeTemplateNode>,
+    pub(crate) receiver: Option<OwnedRuntimeLoopHeadReceiver>,
+    pub(crate) replay: OwnedRuntimeTemplateNode,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct OwnedRuntimeLoopHeadReceiver {
+    pub(crate) application: OwnedRuntimeSlotApplicationHandoff,
+    pub(crate) capture_source_count: usize,
 }
 
 impl OwnedRuntimeTemplateHandoff {
@@ -393,12 +413,22 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
             }
         }
 
+        OwnedRuntimeTemplateNode::LoopHead(head) => {
+            for prefix in &head.prefix {
+                walk_owned_runtime_template_node(prefix, callback)?;
+            }
+            if let Some(receiver) = &head.receiver {
+                walk_owned_runtime_slot_application_handoff(&receiver.application, callback)?;
+            }
+            walk_owned_runtime_template_node(&head.replay, callback)?;
+        }
         OwnedRuntimeTemplateNode::Text { .. }
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedExpression { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
+        | OwnedRuntimeTemplateNode::LoopHeadReceiver
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }
         | OwnedRuntimeTemplateNode::Slot { .. } => {}
@@ -491,12 +521,25 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
             }
         }
 
+        OwnedRuntimeTemplateNode::LoopHead(head) => {
+            for prefix in &mut head.prefix {
+                walk_owned_runtime_template_node_mut(prefix, callback)?;
+            }
+            if let Some(receiver) = &mut head.receiver {
+                walk_owned_runtime_slot_application_handoff_mut(
+                    &mut receiver.application,
+                    callback,
+                )?;
+            }
+            walk_owned_runtime_template_node_mut(&mut head.replay, callback)?;
+        }
         OwnedRuntimeTemplateNode::Text { .. }
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedExpression { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
+        | OwnedRuntimeTemplateNode::LoopHeadReceiver
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }
         | OwnedRuntimeTemplateNode::Slot { .. } => {}

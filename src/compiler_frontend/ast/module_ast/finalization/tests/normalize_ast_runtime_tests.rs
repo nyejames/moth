@@ -213,8 +213,23 @@ fn loop_tir_root_normalizes_into_owned_runtime_handoff() {
         expression_results: Vec::new(),
     };
 
+    #[cfg(feature = "benchmark_counters")]
+    use crate::compiler_frontend::instrumentation::{
+        AstCounter, lock_counter_test, reset_ast_counters, test_read_ast_counter,
+    };
+    #[cfg(feature = "benchmark_counters")]
+    let _guard = lock_counter_test();
+    #[cfg(feature = "benchmark_counters")]
+    reset_ast_counters();
+
     normalize_expression_templates(&mut expression, &mut context)
         .expect("loop TIR root should normalize through the finalized effective view");
+    #[cfg(feature = "benchmark_counters")]
+    assert_eq!(
+        test_read_ast_counter(AstCounter::RuntimeSlotHandoffOwnedNodesMaterialized),
+        6,
+        "the loop, body, aggregate sequence, and its three children are materialized",
+    );
 
     let handoff = runtime_template_handoff_from_expression(&expressions, expression);
     let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Loop { .. }) = handoff.body
@@ -229,55 +244,16 @@ fn collect_owned_handoff_string_slice_expressions_with_owners(
     handoff: &OwnedRuntimeTemplateHandoff,
     string_slices: &mut Vec<crate::compiler_frontend::symbols::string_interning::StringId>,
 ) {
-    match &handoff.body {
-        OwnedRuntimeTemplateBody::Render(root) => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                root,
-                string_slices,
-            );
-        }
-        OwnedRuntimeTemplateBody::RuntimeSlotApplication(slot_handoff) => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                &slot_handoff.wrapper,
-                string_slices,
-            );
-            for source in &slot_handoff.contribution_sources {
-                collect_owned_node_string_slice_expressions(
-                    expressions,
-                    constants,
-                    &source.render_root,
-                    string_slices,
-                );
-            }
-            for site in &slot_handoff.slot_sites {
-                collect_owned_node_string_slice_expressions(
-                    expressions,
-                    constants,
-                    &site.render_root,
-                    string_slices,
-                );
-            }
-        }
-    }
-}
+    use crate::compiler_frontend::ast::templates::runtime_handoff::walk_owned_runtime_template_handoff;
 
-fn collect_owned_node_string_slice_expressions(
-    expressions: &AstExpressionBuilder,
-    constants: &ConstValueStore,
-    node: &OwnedRuntimeTemplateNode,
-    string_slices: &mut Vec<crate::compiler_frontend::symbols::string_interning::StringId>,
-) {
-    match node {
-        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. }
-        | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => {
-            if let ExpressionOperationView::Constant(value) = expressions
-                .view(*expression)
-                .expect("validated handoff leaf")
-                .operation()
+    let result: Result<(), std::convert::Infallible> =
+        walk_owned_runtime_template_handoff(handoff, &mut |node| {
+            if let OwnedRuntimeTemplateNode::DynamicExpression { expression, .. }
+            | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } = node
+                && let ExpressionOperationView::Constant(value) = expressions
+                    .view(*expression)
+                    .expect("validated handoff leaf")
+                    .operation()
                 && let Some(
                     crate::compiler_frontend::ast::const_values::store::ConstValuePayload::String(
                         crate::compiler_frontend::ast::const_values::store::ConstStringValue::Text(
@@ -288,77 +264,9 @@ fn collect_owned_node_string_slice_expressions(
             {
                 string_slices.push(*text);
             }
-        }
-        OwnedRuntimeTemplateNode::Sequence { children, .. } => {
-            for child in children {
-                collect_owned_node_string_slice_expressions(
-                    expressions,
-                    constants,
-                    child,
-                    string_slices,
-                );
-            }
-        }
-        OwnedRuntimeTemplateNode::Conditional { body, .. }
-        | OwnedRuntimeTemplateNode::Ordered { body, .. }
-        | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                body,
-                string_slices,
-            );
-        }
-        OwnedRuntimeTemplateNode::Loop {
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                body,
-                string_slices,
-            );
-            if let Some(wrapper) = aggregate_wrapper {
-                collect_owned_node_string_slice_expressions(
-                    expressions,
-                    constants,
-                    wrapper,
-                    string_slices,
-                );
-            }
-        }
-        OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
-            collect_owned_handoff_string_slice_expressions_with_owners(
-                expressions,
-                constants,
-                template,
-                string_slices,
-            );
-        }
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                child,
-                string_slices,
-            );
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                wrapper,
-                string_slices,
-            );
-        }
-        OwnedRuntimeTemplateNode::Text { .. }
-        | OwnedRuntimeTemplateNode::ConstantText { .. }
-        | OwnedRuntimeTemplateNode::AggregateOutput
-        | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
-        | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }
-        | OwnedRuntimeTemplateNode::Slot { .. }
-        | OwnedRuntimeTemplateNode::Provenance(_) => {}
-    }
+            Ok(())
+        });
+    result.unwrap_or_else(|never| match never {});
 }
 
 /// Builds a `Template` with a registered TIR root containing a text segment and

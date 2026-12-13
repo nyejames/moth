@@ -373,22 +373,11 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
 - Nested variant: publish `nested #= [:[box:[if true: ]][$slot]]` from another module. With a runtime sibling `[if show:extra]` and `show = false`, rendering a local copy produces `""`, but rendering the import produces `"<b> </b>"`. Const publication flattens the nested decorator with its already-selected body. The nested runtime mismatch reproduces unchanged on base `d546a67e2`.
 - Next: agree on one rule for both lanes, then verify both direct and nested decorators across imports.
 
-### A projected wrapper loses its slot receiver at runtime
-
-- Confirmed on `db667b80b` and V4.3a. Define `lead #= [:<i>[$slot]</i>]` and `palette #= (lead = [:<i>[$slot]</i>])`. Build `show { -> String: return [palette.lead:word] }` with `~[:[show()]]` as the entry fragment. Generated JavaScript appends `<i></i>` and `word` instead of the single `<i>word</i>` constructed by `[lead:word]`.
-- Preserve the open receiver when a complete template head item selects a field from a compile-time record. Ordinary value reads should still require completed output.
-
-### A path-qualified control prefix can require an explicit `String` receiver
-
-- In `data.moth`, define `lead #Char = 'a'` and `palette #= (lead = 'b')`. In another file, with `n I32` and `flag Bool`, write `out = [:[:[n]][@data lead, if flag:word]]` or use `@data palette.lead` as the control prefix.
-- Both inferred forms report `MOTH-SYNTAX-0022`. `out String = ...` compiles in both cases. The raw-text pre-check cannot prove that a path-qualified head contributes an ordinary value, so the control keeps its own receiver.
-- Revisit this boundary in [V4.3b's source-order receiver router](roadmap/plans/moth-new-syntax-implementation-plan.md#4e-resolve-typed-brackets-and-remove-wrapper-chains).
-
 ### An open wrapper in an ordered const body can reach an internal error
 
-- In `@entry.moth`, define `card #= [:<i>[$slot]</i>]`. Both `out #= [:[[card]]]` and `out #= [:[[[card:]]]]` report `MOTH-INFRA-0001`: "ordered membership crossed execution lanes".
-- Put either body child inside `[if false:...]` and the compiler instead reports "ordered collection fold cannot project as a const template string".
-- Both failures also reproduce on `db667b80b` with an explicit `out #[String]` receiver. V4.4's [storage rejection for open wrappers](roadmap/plans/moth-new-syntax-implementation-plan.md#known-bug-report-closure) should reject the unresolved value at its storage site, before folding.
+- In `@entry.moth`, define `card #= [:<i>[$slot]</i>]`. Both `out #= [:[[card]]]` and `out #[String] = [:[[card]]]` report `MOTH-INFRA-0001`: "ordered membership crossed execution lanes".
+- `out #[String] = [:[if false:[[card]]]]` accepts the same open value in inactive content. The settled control `out #[String] = [:[[[card:]]]]` checks without errors.
+- V4.4's [storage rejection for open wrappers](roadmap/plans/moth-new-syntax-implementation-plan.md#known-bug-report-closure) should reject the unresolved value at its storage site, before folding.
 
 ### A generic call with a deferred argument can abandon its request inside a wrapper
 

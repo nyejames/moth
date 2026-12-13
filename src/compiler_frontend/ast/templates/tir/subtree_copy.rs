@@ -520,14 +520,15 @@ fn copy_tir_node_with_active_slot_plan(
             let reference = reference
                 .with_root(new_child_id)
                 .with_context(reference_context);
-            let node_id = store.push_node(TemplateIrNode::new(
+            let mut node = TemplateIrNode::new(
                 TemplateIrNodeKind::ChildTemplate {
                     reference,
                     occurrence_id: copied_occurrence_id,
                 },
                 span,
-            ));
-            Ok(node_id)
+            );
+            node.is_head_receiver_application = source_node.is_head_receiver_application;
+            Ok(store.push_node(node))
         }
 
         TemplateIrNodeKind::InsertContribution { template } => {

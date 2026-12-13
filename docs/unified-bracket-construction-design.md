@@ -525,15 +525,13 @@ Preserve exact-view validation even for runtime classifications and inactive req
 
 ### 20. Remove multi-receiver chain machinery and consolidate slot ownership
 
-In `ast/templates/tir/slot_composition/head_chain.rs`, `is_tir_receiver` obtains a contextual slot layout. `build_tir_chain_graph` accumulates `TirChainLayer`/`TirChainItem` vectors and switches the active layer. `push_tir_chain_item` routes items and `resolve_tir_chain_items`/`resolve_tir_chain_layer` perform recursive bottom-up resolution. One receiver needs no implicit layer graph.
+Head intake selects the optional receiver once. `slot_composition/head_receiver.rs` applies it through the selected schema. `slot_composition/contributions.rs` routes the fill in authored order. Ordinary prefix output stays outside the application. Explicit nesting uses the same child-template transitions as other body children.
 
-Identify the optional receiver once, collect its fills in authored order, route once with its slot schema and emit the existing composed view. Keep any legitimate root-prefix output and current head/body boundary. Delete chain-only layer/item types, switching, recursive layer-reference resolution and obsolete conflict/recovery logic after checking callers. Explicit nesting uses existing child-template transitions. Do not merely constrain a multi-layer graph to length one and leave the redundant mechanism behind.
+`template_head_parser/head_parser.rs` uses declaration or imported-value evidence to distinguish completed values, open receivers and stored inserts. Only head intake reports a second receiver. `parse_expression_templates.rs` distinguishes folded and open results.
 
-`template_head_parser/head_parser.rs` owns `InlinableHeadTemplate`, `should_inline_template_head_reference`, head compatibility and local/imported template lookup. `parse_expression_templates.rs` distinguishes folded and open results. Classify a reference as a completed value, receiver or stored insert from its declaration or imported value. Keep this distinct from the contextual slot layout needed for routing. Avoid rescanning initialisers, repeated schema walks, a global registry or cached copies of every schema. Only the head owner reports a second receiver.
+`slot_composition/schema.rs` owns placeholder expansion, named child-wrapper contexts and guards. Explicit nesting, repeated slots, `$fresh`, `$before`, `$after` and presence guards still use those operations. Keep routing independent of the text or sequence store.
 
-Preserve placeholder expansion, named child-wrapper contexts and guards in `slot_composition/schema.rs`. Check callers in `contributions.rs`, `slot_layout.rs`, the wrapper-set owners and exact-view overlays before deleting or merging anything. Explicit nesting, repeated slots, `$fresh`, `$before`/`$after` and presence guards still need those operations. Keep routing independent of the text or sequence store.
-
-Measure graph construction, slot-layout walks, copies, retained payloads and source lines before and after deletion. Use real Core HTML tables and style groups to check both cost and behaviour.
+Measure slot-layout walks, copies and retained payloads. Use real Core HTML tables and style groups to check both cost and behaviour.
 
 ### 21. Const evaluation and completed value publication
 

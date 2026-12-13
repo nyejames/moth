@@ -84,7 +84,7 @@ use crate::compiler_frontend::ast::statements::match_patterns::{
 use crate::compiler_frontend::ast::statements::never_call::{NeverCall, NeverCallTarget};
 use crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin;
 use crate::compiler_frontend::ast::templates::template_head_parser::{
-    validate_head_spread, validate_inferred_text_head_item, with_spread_witness,
+    validate_head_spread, validate_text_head_element, with_spread_witness,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionOutput, ContributionPosition, NumericTemplateIntakePosition,
@@ -296,13 +296,13 @@ pub(crate) fn install_template_contribution_role(
                 .map_err(|error| with_spread_witness(error, witness))?,
         )
     } else {
-        validate_inferred_text_head_item(
-            type_id,
-            span,
-            environment,
-            witness,
-            text_body_interpolation,
-        )?;
+        if text_body_interpolation {
+            crate::compiler_frontend::ast::templates::template_renderability::validate_text_body_value(
+                type_id, span, environment,
+            )?;
+        } else {
+            validate_text_head_element(type_id, span, environment, witness)?;
+        }
         None
     };
     if let Some(role) = role {

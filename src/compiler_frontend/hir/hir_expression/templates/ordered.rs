@@ -12,6 +12,7 @@ use crate::compiler_frontend::hir::expression_store::{HirConstructionFailure, Hi
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
 use crate::compiler_frontend::hir::hir_expression::LoweredExpression;
+use crate::compiler_frontend::hir::hir_statement::loop_lowering::LoopBodyEmitter;
 use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
@@ -133,9 +134,14 @@ impl HirBuilder<'_> {
                 body,
                 aggregate_wrapper: None,
                 span,
-            } => self.lower_template_loop(header, anchor, span, |builder| {
-                builder.append_ordered_template_node(body, accumulator, anchor)
-            }),
+            } => self.lower_template_loop(
+                header,
+                anchor,
+                span,
+                LoopBodyEmitter::repeating(|builder: &mut HirBuilder<'_>| {
+                    builder.append_ordered_template_node(body, accumulator, anchor)
+                }),
+            ),
             _ => Err(invalid_ordered_node()),
         }
     }

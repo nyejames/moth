@@ -8058,6 +8058,55 @@ contract = "language.templates.slot_defaults_runtime_application"
 role = "primary"
 
 [[case]]
+id = "template_head_receiver_routing"
+path = "template_head_receiver_routing"
+tags = ["integration", "templates", "slots", "runtime", "imports"]
+contract = "language.templates.head_receiver_routing"
+role = "primary"
+
+[[case]]
+id = "template_loop_head_source_capture"
+path = "template_loop_head_source_capture"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.loop_head_source_capture"
+role = "primary"
+
+[[case]]
+id = "template_loop_head_source_capture_catch"
+path = "template_loop_head_source_capture_catch"
+tags = ["integration", "templates", "slots", "runtime", "control-flow", "error-handling"]
+contract = "language.templates.loop_head_source_capture_catch"
+role = "primary"
+
+[[case]]
+id = "template_loop_head_source_replay"
+path = "template_loop_head_source_replay"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.loop_head_source_replay"
+role = "primary"
+
+[[case]]
+id = "template_loop_head_first_effect"
+path = "template_loop_head_first_effect"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.loop_head_first_effect"
+role = "primary"
+
+[[case]]
+id = "template_loop_head_live_alias_rejected"
+path = "template_loop_head_live_alias_rejected"
+tags = ["integration", "templates", "slots", "runtime", "control-flow", "borrows"]
+contract = "language.templates.loop_head_live_alias_rejected"
+role = "primary"
+
+[[case]]
+id = "template_prescanned_receiver_nested_namespace_rejected"
+path = "template_prescanned_receiver_nested_namespace_rejected"
+tags = ["integration", "templates", "slots", "imports"]
+contract = "language.templates.prescanned_receiver_nested_namespace_rejected"
+role = "primary"
+
+[[case]]
 id = "template_slot_defaults_stored_insert"
 path = "template_slot_defaults_stored_insert"
 tags = ["integration", "templates", "slots", "const-folding"]

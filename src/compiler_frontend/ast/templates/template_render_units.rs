@@ -17,9 +17,10 @@ use crate::compiler_frontend::ast::templates::template::Style;
 use crate::compiler_frontend::ast::templates::tir::{
     ControlFlowBodyKind, DerivedTemplateMetadata, RetainedControlFlowRenderUnit,
     RetainedNumericIntakeRole, TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind,
-    TemplateTirPhase, TemplateTirReference, build_conditional_body_candidate_root_from_tir_nodes,
-    compose_tir_head_chain_from_root, format_tir_body_root, head_prefix_tir_nodes,
-    prepare_loop_aggregate_wrapper, run_tir_formatter_with_warnings, sequence_children,
+    TemplateTirPhase, TemplateTirReference, WrapperApplicationInputs, apply_head_receiver,
+    build_conditional_body_candidate_root_from_tir_nodes, format_tir_body_root,
+    head_prefix_tir_nodes, prepare_loop_aggregate_wrapper, run_tir_formatter_with_warnings,
+    sequence_children,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -77,7 +78,7 @@ pub(in crate::compiler_frontend::ast::templates) fn install_formatted_tir_refere
 }
 
 struct TirBodyRootInput<'a> {
-    root_children: &'a [TemplateIrNodeId],
+    construction: &'a TemplateConstructionContext,
     style: &'a Style,
     body_root: TemplateIrNodeId,
     control_flow_node_id: TemplateIrNodeId,
@@ -87,12 +88,12 @@ struct TirBodyRootInput<'a> {
 /// plus the parsed body root.
 ///
 /// WHAT: formats the body, combines it with the owning template's head prefix,
-///       and composes the shared head chain. Inherited child wrappers
+///       applies its selected receiver. Inherited child wrappers
 ///       stay on the wrapper-context overlay attached after composition.
 /// WHY: concrete and retained conditional positions use the same TIR composition
 ///      authority without rebuilding a second template representation.
 fn compose_conditional_body_tir_root(
-    root_children: &[TemplateIrNodeId],
+    construction: &TemplateConstructionContext,
     style: &Style,
     body_root: TemplateIrNodeId,
     context: &ScopeContext,
@@ -104,11 +105,10 @@ fn compose_conditional_body_tir_root(
     // root children. Reusing them avoids rebuilding TIR from formatted output.
     let head_prefix_nodes = {
         let store = context.template_ir_store.borrow();
-        head_prefix_tir_nodes(&store, root_children).map_err(TemplateError::from)?
+        head_prefix_tir_nodes(&store, construction.root_children()).map_err(TemplateError::from)?
     };
 
-    // The parser-emitted body is formatted before head-chain composition so the
-    // final body tree carries formatted text.
+    // Format before applying the head receiver so it consumes formatted body text.
     let body_root = format_tir_body_root(
         body_root,
         style,
@@ -126,18 +126,17 @@ fn compose_conditional_body_tir_root(
         &mut store,
     )?;
 
-    // The candidate root is the authored head prefix followed by the branch
-    // body, so its head boundary is the prefix length even when the body starts
-    // with a structural child template.
-    compose_tir_head_chain_from_root(
+    apply_head_receiver(
         &mut store,
-        expression_builder,
-        const_values,
         candidate_root,
-        head_prefix_nodes.len(),
-        string_table,
-        true,
-        Some(context.external_package_registry.as_ref()),
+        construction.head_receiver.as_ref(),
+        &WrapperApplicationInputs {
+            expressions: expression_builder,
+            const_values,
+            string_table,
+            allow_runtime_plans: true,
+            external_package_registry: Some(context.external_package_registry.as_ref()),
+        },
     )
 }
 
@@ -150,14 +149,14 @@ fn prepare_conditional_body_tir_root(
     string_table: &mut StringTable,
 ) -> Result<(), TemplateError> {
     let TirBodyRootInput {
-        root_children,
+        construction,
         style,
         body_root,
         control_flow_node_id,
     } = input;
 
     let composed_root = compose_conditional_body_tir_root(
-        root_children,
+        construction,
         style,
         body_root,
         context,
@@ -207,11 +206,15 @@ fn prepare_loop_render_unit_roots(
     let mut store = context.template_ir_store.borrow_mut();
     let aggregate_wrapper = prepare_loop_aggregate_wrapper(
         construction_context.root_children(),
-        string_table,
+        construction_context.head_receiver.as_ref(),
         &mut store,
-        expression_builder,
-        const_values,
-        Some(context.external_package_registry.as_ref()),
+        &WrapperApplicationInputs {
+            expressions: expression_builder,
+            const_values,
+            string_table,
+            allow_runtime_plans: true,
+            external_package_registry: Some(context.external_package_registry.as_ref()),
+        },
     )?;
     Ok(PreparedLoopRenderUnit {
         body,
@@ -327,7 +330,7 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_control_flow_render_
             ControlFlowBodyKind::ConditionalBody => {
                 prepare_conditional_body_tir_root(
                     TirBodyRootInput {
-                        root_children: construction_context.root_children(),
+                        construction: construction_context,
                         style: request.style,
                         body_root,
                         control_flow_node_id,
@@ -354,7 +357,7 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_control_flow_render_
             let (body, render_unit) = match body_kind {
                 ControlFlowBodyKind::ConditionalBody => (
                     compose_conditional_body_tir_root(
-                        construction_context.root_children(),
+                        construction_context,
                         request.style,
                         body_root,
                         request.context,

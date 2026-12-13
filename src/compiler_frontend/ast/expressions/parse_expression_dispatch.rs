@@ -122,7 +122,6 @@ pub(super) struct ExpressionDispatchState<'a> {
     pub(super) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
     pub(super) ordered_literal_receiver:
         Option<super::parse_expression_input::OrderedLiteralReceiver>,
-    pub(super) complete_spread_source_wrapper: bool,
     pub(super) value_mode: &'a ValueMode,
     pub(super) consume_closing_parenthesis: bool,
     pub(super) allow_boundary_catch: bool,
@@ -1012,7 +1011,6 @@ fn dispatch_non_group_expression_token(
                 classified_head_spread: Some(spread),
                 retain_inferred_output: true,
                 ordered_spread_receiver,
-                complete_spread_source_wrapper: state.complete_spread_source_wrapper,
                 ..receiving_hints
             };
             // An active group owns `)` and closes before the enclosing suffix is dispatched.

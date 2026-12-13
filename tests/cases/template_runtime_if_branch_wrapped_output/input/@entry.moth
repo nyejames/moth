@@ -4,7 +4,7 @@ list #= [$before [:<li class="branch-item">], $after [:</li>]:
 
 render {pick_first Bool  -> String:
     return [list:
-        ["branch-head", if pick_first:
+        [.."branch-head", if pick_first:
             first branch
         ]
     ]

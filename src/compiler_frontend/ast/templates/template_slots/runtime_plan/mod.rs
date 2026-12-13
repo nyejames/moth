@@ -38,7 +38,7 @@ pub(crate) use types::{RuntimeSlotContributionSourceId, RuntimeSlotSiteId};
 
 /// Materializes a TIR-native runtime slot plan from routed TIR contributions.
 ///
-/// WHAT: when the TIR-native head-chain composition detects that a wrapper's
+/// WHAT: when a wrapper application detects that the receiving wrapper's
 ///       fill content is non-const-evaluable (runtime), this function produces a
 ///       new TIR template entry whose `runtime_slot_plan` carries the
 ///       contribution sources and slot sites, starting from already-routed

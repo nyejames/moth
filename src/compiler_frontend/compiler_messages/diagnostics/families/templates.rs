@@ -480,6 +480,8 @@ unit_code! {
         SpreadRequiresCollection = 48,
         SpreadRequiresString = 49,
         SpreadRequiresCompletedValue = 50,
+        SecondHeadReceiver = 51,
+        OpenHeadWrapperRequiresBody = 52,
     }
 }
 
@@ -658,6 +660,12 @@ impl InvalidTemplateStructureCode {
             InvalidTemplateStructureReason::SpreadRequiresCompletedValue => {
                 (Self::SpreadRequiresCompletedValue, None, None)
             }
+            InvalidTemplateStructureReason::SecondHeadReceiver => {
+                (Self::SecondHeadReceiver, None, None)
+            }
+            InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody => {
+                (Self::OpenHeadWrapperRequiresBody, None, None)
+            }
             InvalidTemplateStructureReason::OrderedConstruction { restriction } => (
                 Self::OrderedConstruction,
                 None,
@@ -801,6 +809,10 @@ impl InvalidTemplateStructureCode {
             }
             Self::SpreadRequiresCompletedValue => {
                 InvalidTemplateStructureReason::SpreadRequiresCompletedValue
+            }
+            Self::SecondHeadReceiver => InvalidTemplateStructureReason::SecondHeadReceiver,
+            Self::OpenHeadWrapperRequiresBody => {
+                InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody
             }
             Self::OrderedConstruction => InvalidTemplateStructureReason::OrderedConstruction {
                 restriction: ordered_construction_restriction_from_code(limit?)?,
