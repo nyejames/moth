@@ -50,7 +50,7 @@ Share behaviour only where its meaning and ownership match. Restructure data flo
 
 Resolve routine implementation choices from the authorities and evidence. Escalate unsettled semantic or architectural decisions and costly-to-reverse trade-offs with evidence and a recommendation. Continue independent authorised work.
 
-Use `./tmp` for untracked temporary snippets and artefacts.
+Use `./tmp` for untracked temporary snippets and artefacts. Clean up artefacts in `./tmp` after they are no longer needed.
 
 ## Testing
 
