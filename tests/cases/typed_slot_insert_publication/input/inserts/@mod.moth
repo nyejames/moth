@@ -1,0 +1,3 @@
+frame #[8 Char] = [:<[$slot]>]
+$export
+contribution #String = [$in named:[frame:[$slot tone = "q"]]]

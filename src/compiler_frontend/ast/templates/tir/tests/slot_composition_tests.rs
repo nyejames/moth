@@ -58,11 +58,14 @@ use crate::compiler_frontend::ast::templates::template_folding::{
 use crate::compiler_frontend::ast::templates::template_slots::{
     RuntimeSlotContributionSourceId, RuntimeSlotSiteId,
 };
+use crate::compiler_frontend::ast::{ContextKind, ScopeContext, TopLevelDeclarationTable};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::InvalidTemplateSlotView;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, InvalidTemplateSlotReason};
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::module_compilation::DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -490,7 +493,7 @@ fn schema_from_positional_slots() {
 
     assert!(!schema.has_default_slot);
     assert!(schema.named_slots.is_empty());
-    assert_eq!(schema.positional_slots, [0, 1, 2].into_iter().collect());
+    assert_eq!(schema.positional_slots, [0, 1, 2]);
     assert!(schema.has_any_slots());
 }
 
@@ -519,7 +522,7 @@ fn schema_from_mixed_slot_types() {
 
     assert!(schema.has_default_slot);
     assert_eq!(schema.named_slots, [name_id].into_iter().collect());
-    assert_eq!(schema.positional_slots, [0].into_iter().collect());
+    assert_eq!(schema.positional_slots, [0]);
     assert!(schema.has_any_slots());
 }
 
@@ -656,7 +659,7 @@ fn loose_fill_target_prefers_positional_slot_after_default_in_conditional_body()
 
     assert!(schema.has_default_slot);
     assert!(schema.named_slots.is_empty());
-    assert_eq!(schema.positional_slots, [2].into_iter().collect());
+    assert_eq!(schema.positional_slots, [2]);
     assert!(schema.has_any_slots());
 
     assert_eq!(
@@ -697,7 +700,7 @@ fn loose_fill_target_prefers_aggregate_positional_slot_after_loop_body_default()
 
     assert!(schema.has_default_slot);
     assert!(schema.named_slots.is_empty());
-    assert_eq!(schema.positional_slots, [1].into_iter().collect());
+    assert_eq!(schema.positional_slots, [1]);
     assert!(schema.has_any_slots());
 
     assert_eq!(
@@ -1026,12 +1029,19 @@ fn accepts_target_validates_correctly() {
     let mut string_table = StringTable::new();
     let known_name = string_table.intern("known");
 
-    let mut schema = TirSlotSchema {
-        has_default_slot: true,
-        ..TirSlotSchema::default()
-    };
-    schema.named_slots.insert(known_name);
-    schema.positional_slots.insert(1);
+    let mut schema = TirSlotSchema::default();
+    for key in [
+        SlotKey::Default,
+        SlotKey::Named(known_name),
+        SlotKey::Positional(1),
+    ] {
+        schema.record_key(
+            &key,
+            super::super::construction_output::ConstructionOutput::Text,
+            None,
+            true,
+        );
+    }
 
     assert!(schema.accepts_target(&SlotKey::Default));
     assert!(schema.accepts_target(&SlotKey::Named(known_name)));
@@ -1286,7 +1296,7 @@ fn route_explicit_insert_to_each_target_slot_key() {
             collect_tir_slot_schema(&store, wrapper)
                 .expect("wrapper schema")
                 .positional_slots,
-            [0].into_iter().collect()
+            [0]
         );
     }
 }
@@ -1433,7 +1443,7 @@ fn route_loose_content_to_default_slot_after_positional_exhaustion() {
         collect_tir_slot_schema(&store, wrapper)
             .expect("wrapper schema")
             .positional_slots,
-        [0].into_iter().collect()
+        [0]
     );
 }
 
@@ -1493,7 +1503,7 @@ fn route_loose_whitespace_after_head_fill_to_next_child_contribution() {
         collect_tir_slot_schema(&store, wrapper)
             .expect("wrapper schema")
             .positional_slots,
-        [0].into_iter().collect()
+        [0]
     );
 }
 
@@ -2826,6 +2836,20 @@ fn expand_preserves_non_slot_nodes() {
 //  Head receiver application
 // -------------------------
 
+fn receiver_test_scope() -> ScopeContext {
+    let mut paths = PathInternerFork::empty();
+    let path = paths
+        .try_intern_portable_path("slot_composition.moth", &mut StringTable::new())
+        .unwrap();
+    ScopeContext::new_for_tests(
+        ContextKind::Function,
+        path,
+        std::rc::Rc::new(TopLevelDeclarationTable::new(vec![], &paths)),
+        std::sync::Arc::new(ExternalPackageRegistry::default()),
+        0,
+    )
+}
+
 fn apply_receiver_at(
     store: &mut TemplateIrStore,
     expressions: &AstExpressionBuilder,
@@ -2840,7 +2864,12 @@ fn apply_receiver_at(
         let reference = expect_child_template_reference(child, store);
         let layout = collect_tir_slot_layout_with_context(store, reference.root, reference.context)
             .expect("receiver layout");
-        HeadReceiver::new(child, layout.schema, None.into())
+        HeadReceiver::new(
+            child,
+            layout.schema,
+            store.get_template(reference.root).unwrap().output,
+            None.into(),
+        )
     });
     apply_head_receiver(
         store,
@@ -2853,6 +2882,8 @@ fn apply_receiver_at(
             allow_runtime_plans,
             external_package_registry: None,
         },
+        &TypeEnvironment::new(),
+        &receiver_test_scope(),
     )
 }
 
@@ -3026,7 +3057,12 @@ fn receiver_application_with_missing_root_reports_infrastructure_error() {
     let wrapper = build_wrapper_with_slot_sequence(&mut store, vec![SlotKey::Default]);
     let wrapper_node = build_child_template_node_for_template(&mut store, wrapper);
     let layout = collect_tir_slot_layout(&store, wrapper).unwrap();
-    let receiver = HeadReceiver::new(wrapper_node, layout.schema, None.into());
+    let receiver = HeadReceiver::new(
+        wrapper_node,
+        layout.schema,
+        store.get_template(wrapper).unwrap().output,
+        None.into(),
+    );
     let error = apply_head_receiver(
         &mut store,
         missing_root,
@@ -3038,6 +3074,8 @@ fn receiver_application_with_missing_root_reports_infrastructure_error() {
             allow_runtime_plans: false,
             external_package_registry: None,
         },
+        &TypeEnvironment::new(),
+        &receiver_test_scope(),
     )
     .expect_err("missing receiver root authority must fail");
 
@@ -4712,6 +4750,7 @@ fn runtime_receiver_rebases_fixed_direct_child_wrapper_context_and_names() {
     let nested_plan = store.push_slot_plan(TemplateSlotPlan {
         contribution_sources: vec![],
         slot_sites: vec![TemplateSlotSitePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             site: RuntimeSlotSiteId(0),
             key: SlotKey::Default,
             render_root: nested_site_root,
@@ -4949,7 +4988,7 @@ fn child_decorator_composite_exposes_one_default_slot_and_resolves_named_content
     let keys = layout
         .placeholders
         .iter()
-        .map(|placeholder| placeholder.key.clone())
+        .map(|placeholder| placeholder.key)
         .collect::<Vec<_>>();
     assert_eq!(
         keys,
@@ -5031,7 +5070,7 @@ fn supplied_guard_schema_and_presence_by_key() {
                     None,
                 );
                 let body = builder.push_child_template_node(child, None);
-                let guard = builder.push_supplied_guard_node(key.clone(), body, None);
+                let guard = builder.push_supplied_guard_node(key, body, None);
                 let template = builder.finish_template(
                     guard,
                     Style::default(),
@@ -5210,8 +5249,8 @@ fn supplied_guard_discards_presence_only_payloads() {
     let guard_body_node = build_child_template_node_for_template(&mut store, guard_body);
     let wrapper = {
         let mut builder = TemplateIrBuilder::new(&mut store);
-        let guard = builder.push_supplied_guard_node(flag_key.clone(), guard_body_node, None);
-        let slot = builder.push_slot_node(body_key.clone(), None);
+        let guard = builder.push_supplied_guard_node(flag_key, guard_body_node, None);
+        let slot = builder.push_slot_node(body_key, None);
         let root = builder.push_sequence_node(vec![guard, slot], None);
         builder.finish_template(
             root,
@@ -5222,18 +5261,10 @@ fn supplied_guard_discards_presence_only_payloads() {
         )
     };
 
-    let discarded_insert = build_slot_insert_template(
-        &mut store,
-        flag_key.clone(),
-        "discarded payload",
-        &mut string_table,
-    );
-    let rendered_insert = build_slot_insert_template(
-        &mut store,
-        body_key.clone(),
-        "rendered payload",
-        &mut string_table,
-    );
+    let discarded_insert =
+        build_slot_insert_template(&mut store, flag_key, "discarded payload", &mut string_table);
+    let rendered_insert =
+        build_slot_insert_template(&mut store, body_key, "rendered payload", &mut string_table);
     let discarded_payload = template_root_node_id(discarded_insert, &store);
     let rendered_payload = template_root_node_id(rendered_insert, &store);
 
@@ -5363,6 +5394,7 @@ fn build_runtime_contribution_template(
     let plan = store.push_slot_plan(TemplateSlotPlan {
         contribution_sources: vec![],
         slot_sites: vec![TemplateSlotSitePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             site: RuntimeSlotSiteId(0),
             key: SlotKey::Default,
             render_root,

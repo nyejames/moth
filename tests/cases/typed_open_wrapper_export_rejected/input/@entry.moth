@@ -1,0 +1,3 @@
+@typed wrap
+items = [wrap, 1:]
+~[:[items.length()]]

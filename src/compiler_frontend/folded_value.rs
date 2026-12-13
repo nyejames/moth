@@ -558,18 +558,18 @@ pub(crate) fn owned_folded_string_from_store_string(
     }
 }
 
-/// Resolve one compile-time `String` constant through transparent coercion wrappers.
-///
-/// WHAT: returns the underlying text/pieces and the synthetic-interface provenance of
-/// every wrapper visited on the way. Slot defaults are validated as constant `String`s
-/// when authored, but the stored value may still be wrapped by coercion nodes.
-/// WHY: const-template projection, compile-time folding and runtime handoff must read
-/// the same resolved fallback and keep authored provenance without exposing a local
-/// `ConstValueId` across a module boundary.
-pub(crate) fn resolve_const_string_value(
+/// Resolve a completed constant and retain provenance across transparent coercions.
+pub(crate) fn resolve_const_value(
     const_values: &ConstValueStore,
     value_id: ConstValueId,
-) -> Result<(&ConstStringValue, SyntheticInterfaceProvenance), InfrastructureFailure> {
+) -> Result<
+    (
+        ConstValueId,
+        &ConstValuePayload,
+        SyntheticInterfaceProvenance,
+    ),
+    InfrastructureFailure,
+> {
     let mut provenance = SyntheticInterfaceProvenance::empty();
     let mut current = value_id;
 
@@ -577,22 +577,37 @@ pub(crate) fn resolve_const_string_value(
         let metadata = const_values.metadata(current).ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::ConstantEvaluation,
-                "constant String resolution reached a value outside its content owner.",
+                "constant resolution reached a value outside its content owner.",
             )
         })?;
         provenance.merge(&metadata.synthetic_interface_provenance);
 
         match const_values.payload(current) {
-            Some(ConstValuePayload::String(value)) => return Ok((value, provenance)),
             Some(ConstValuePayload::Coerced(inner)) => current = *inner,
-            _ => {
+            Some(value) => return Ok((current, value, provenance)),
+            None => {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::ConstantEvaluation,
-                    "validated compile-time String resolved to a non-String constant payload.",
+                    "completed constant resolution found no stored payload.",
                 ));
             }
         }
     }
+}
+
+/// Read the text-only representation used by portable template patterns.
+pub(crate) fn resolve_const_string_value(
+    const_values: &ConstValueStore,
+    value_id: ConstValueId,
+) -> Result<(&ConstStringValue, SyntheticInterfaceProvenance), InfrastructureFailure> {
+    let (_, value, provenance) = resolve_const_value(const_values, value_id)?;
+    let ConstValuePayload::String(value) = value else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::ConstantEvaluation,
+            "validated compile-time String resolved to a non-String constant payload.",
+        ));
+    };
+    Ok((value, provenance))
 }
 
 /// Own one compile-time `String` constant for the runtime template handoff.
@@ -815,7 +830,10 @@ fn project_folded_value(
             }
             ConstValueVisit::OptionNone => Ok(PublicFoldedValue::OptionNone),
             ConstValueVisit::Template { template, folded } => Ok(PublicFoldedValue::ConstTemplate {
-                template: template.clone(),
+                template: template.portable().ok_or_else(|| InfrastructureFailure::internal(
+                    CompilerStage::ConstantEvaluation,
+                    "Public value projection bypassed the typed-wrapper publication check.",
+                ))?.clone(),
                 folded: folded.map(owned_string).transpose()?,
             }),
         }?;

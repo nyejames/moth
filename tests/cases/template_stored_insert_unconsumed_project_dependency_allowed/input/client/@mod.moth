@@ -12,7 +12,7 @@ render_without_guard {  -> String:
     return [blank:]
 }
 
-selected_card #= [:[$slot presence]]
+selected_card #String = [:[$slot presence]]
 record #= (sensitive = [selected_card:[helpers.presence_only]], portable = "sibling")
 $export
 render_portable_sibling {  -> String:

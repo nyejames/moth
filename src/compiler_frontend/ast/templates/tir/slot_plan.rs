@@ -13,6 +13,7 @@ use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::template_slots::{
     RuntimeSlotContributionSourceId, RuntimeSlotSiteId,
 };
+use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::contribution_shape::ContributionShape;
 use crate::compiler_frontend::ast::templates::tir::copy_state::TirCopyState;
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrNodeId, TemplateSlotPlanId};
@@ -51,6 +52,7 @@ pub(crate) struct TemplateSlotPlan {
 pub(crate) struct TemplateSlotContributionSourcePlan {
     pub(crate) source: RuntimeSlotContributionSourceId,
     pub(crate) target: SlotKey,
+    pub(crate) output: ConstructionOutput,
     pub(crate) render_root: TemplateIrNodeId,
     pub(crate) span: Option<SourceSpan>,
 }
@@ -64,6 +66,7 @@ pub(crate) struct TemplateSlotContributionSourcePlan {
 pub(crate) struct TemplateSlotSitePlan {
     pub(crate) site: RuntimeSlotSiteId,
     pub(crate) key: SlotKey,
+    pub(crate) output: ConstructionOutput,
     pub(crate) render_root: TemplateIrNodeId,
     pub(crate) span: Option<SourceSpan>,
 }

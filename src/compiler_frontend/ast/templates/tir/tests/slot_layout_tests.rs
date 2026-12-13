@@ -4,6 +4,7 @@
 //! `has_slots` come from one cycle-guarded walk. Missing authority and cycles
 //! are `InfrastructureFailure`.
 
+use super::super::construction_output::ConstructionOutput;
 use super::super::ids::{TemplateIrId, TemplateIrNodeId};
 use super::super::node::{TemplateIr, TemplateIrNode, TemplateIrNodeKind};
 use super::super::overlays::{
@@ -12,7 +13,7 @@ use super::super::overlays::{
 use super::super::refs::{TemplateTirChildReference, TemplateWrapperReference};
 use super::super::slot_layout::{
     collect_tir_slot_layout, collect_tir_slot_layout_from_root,
-    collect_tir_slot_layout_with_context,
+    collect_tir_slot_layout_with_context, collect_tir_slot_schema_with_context,
 };
 use super::super::slot_plan::{TemplateSlotPlan, TemplateSlotSitePlan};
 use super::super::store::{MalformedTirStore, TemplateIrStore};
@@ -41,8 +42,8 @@ fn layout_rejects_a_missing_root_node() {
     let store = TemplateIrStore::new();
     let missing = TemplateIrNodeId::new(42);
 
-    let error =
-        collect_tir_slot_layout_from_root(&store, missing).expect_err("missing root must fail");
+    let error = collect_tir_slot_layout_from_root(&store, missing, ConstructionOutput::Text)
+        .expect_err("missing root must fail");
     let message = format!("{error:?}");
     assert!(
         message.contains("missing node"),
@@ -247,7 +248,7 @@ fn layout_does_not_route_through_a_fixed_runtime_plan_child() {
     let key = SlotKey::Named(tone);
     let (child, parent, render_root) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
-        let child_root = builder.push_slot_node(key.clone(), None);
+        let child_root = builder.push_slot_node(key, None);
         let child = finish_string_template(&mut builder, child_root);
         let child_edge = builder.push_child_template_node(child, None);
         let outer_slot = builder.push_slot_node(SlotKey::Default, None);
@@ -262,6 +263,7 @@ fn layout_does_not_route_through_a_fixed_runtime_plan_child() {
     let plan = store.push_slot_plan(TemplateSlotPlan {
         contribution_sources: Vec::new(),
         slot_sites: vec![TemplateSlotSitePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             site: RuntimeSlotSiteId(0),
             key,
             render_root,
@@ -405,6 +407,11 @@ fn layout_includes_named_inherited_wrapper_slots_from_exact_contexts() {
         layout.schema.named_slots.contains(&deep_style),
         "nested fixed-child wrapper contexts must contribute their named targets"
     );
+    let schema_only = collect_tir_slot_schema_with_context(&store, prefix_template, top_context)
+        .expect("the schema-only walk must see named targets behind fixed children");
+    assert!(schema_only.named_slots.contains(&row_style));
+    assert!(schema_only.named_slots.contains(&deep_style));
+    assert_eq!(schema_only.loose_fill_target_key(), None);
     assert!(
         !layout.schema.has_default_slot,
         "an inherited wrapper's default slot stays owned by the fixed child"
@@ -437,8 +444,9 @@ fn layout_includes_named_inherited_wrapper_slots_from_exact_contexts() {
         },
         None,
     ));
-    let nested_layout = collect_tir_slot_layout_from_root(&store, nested_reference)
-        .expect("nested reference layout should resolve");
+    let nested_layout =
+        collect_tir_slot_layout_from_root(&store, nested_reference, ConstructionOutput::Text)
+            .expect("nested reference layout should resolve");
     assert!(
         nested_layout.schema.named_slots.contains(&row_style)
             && nested_layout.schema.named_slots.contains(&deep_style),
@@ -464,4 +472,105 @@ fn layout_includes_named_inherited_wrapper_slots_from_exact_contexts() {
             && preserved_deep_context.application_mode == TirWrapperApplicationMode::IfChildEmits,
         "layout collection must preserve nested context flags and application mode"
     );
+}
+
+#[test]
+fn layout_types_keys_at_their_enclosing_construction() {
+    use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+    use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+
+    let mut types = TypeEnvironment::new();
+    let element_type =
+        builtin_type_ids::fixed_scalar(moth_lexical::numeric::fixed_scalar::FixedScalar::I32);
+    let ordered = ConstructionOutput::Ordered {
+        collection_type: types.intern_collection(element_type, None),
+        element_type,
+    };
+    let fixed =
+        ConstructionOutput::FixedText(types.intern_collection(builtin_type_ids::CHAR, Some(8)));
+    let mut store = TemplateIrStore::new();
+    let mut b = TemplateIrBuilder::new(&mut store);
+    let positional = SlotKey::Positional(1);
+    let guard = SlotKey::Positional(2);
+    let fixed_key = SlotKey::Positional(3);
+    let text_key = SlotKey::Default;
+    let authored_span = |start| {
+        use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
+        Some(SourceSpan::new(
+            SourceId::from_index(1),
+            LocalSpan::exact_inline(start, 4).unwrap(),
+        ))
+    };
+    let first_span = authored_span(10);
+    let later_span = authored_span(40);
+    let one = b.push_slot_node(positional.clone(), first_span);
+    let two = b.push_slot_node(positional.clone(), None);
+    let empty = b.push_sequence_node(Vec::new(), None);
+    let guard_body = b.push_supplied_guard_node(guard, empty, None);
+    let text_slot = b.push_slot_node(text_key, None);
+    let text_id = finish_string_template(&mut b, text_slot);
+    let text_child = b.push_child_template_node(text_id, None);
+    let fixed_slot = b.push_slot_node(fixed_key, None);
+    let mut fixed_template = TemplateIr::new(
+        fixed_slot,
+        Style::default(),
+        TemplateType::String,
+        TemplateIrSummary::empty(),
+        None,
+    );
+    fixed_template.output = fixed;
+    let fixed_id = b.store.push_template(fixed_template);
+    let fixed_child = b.push_child_template_node(fixed_id, None);
+    let root = b.push_sequence_node(vec![one, two, guard_body, text_child, fixed_child], None);
+    let schema = collect_tir_slot_layout_from_root(&store, root, ordered)
+        .unwrap()
+        .schema;
+    for (key, output) in [
+        (positional.clone(), ordered),
+        (guard.clone(), ordered),
+        (fixed_key, fixed),
+        (text_key, ConstructionOutput::Text),
+    ] {
+        assert_eq!(schema.receiving_type(&key).unwrap().output, output);
+    }
+    assert!(schema.has_value_consumer(&positional));
+    assert!(!schema.has_value_consumer(&guard));
+    assert!(schema.conflict().is_none());
+
+    let mut b = TemplateIrBuilder::new(&mut store);
+    let slot = b.push_slot_node(positional, later_span);
+    let template = finish_string_template(&mut b, slot);
+    let child = b.push_child_template_node(template, None);
+    let conflicted = b.push_sequence_node(vec![root, child], None);
+    let conflict = collect_tir_slot_layout_from_root(&store, conflicted, ordered)
+        .unwrap()
+        .schema
+        .conflict()
+        .unwrap();
+    assert_eq!(conflict.earlier.output, ordered);
+    assert_eq!(conflict.later.output, ConstructionOutput::Text);
+    assert_eq!(conflict.earlier.span, first_span);
+    assert_eq!(conflict.later.span, later_span);
+}
+
+#[test]
+fn value_consumers_set_the_contract_regardless_of_guard_output_or_order() {
+    use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+
+    let key = SlotKey::Default;
+    let fixed = ConstructionOutput::FixedText(builtin_type_ids::STRING);
+    let text = ConstructionOutput::Text;
+    let mut guards = super::super::TirSlotSchema::default();
+    guards.record_key(&key, text, None, false);
+    guards.record_key(&key, fixed, None, false);
+    assert!(guards.conflict().is_some());
+    guards.record_key(&key, fixed, None, true);
+    assert!(guards.conflict().is_none());
+    assert_eq!(guards.receiving_type(&key).unwrap().output, fixed);
+
+    let mut slot_first = super::super::TirSlotSchema::default();
+    slot_first.record_key(&key, fixed, None, true);
+    slot_first.record_key(&key, text, None, false);
+    assert!(slot_first.conflict().is_none());
+    assert_eq!(slot_first.receiving_type(&key).unwrap().output, fixed);
 }

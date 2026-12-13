@@ -56,7 +56,10 @@ use crate::compiler_frontend::ast::statements::fallible_handling::{
     parse_cast_catch_handling_suffix, parse_fallible_handling_suffix_for_expression,
 };
 use crate::compiler_frontend::ast::statements::match_arm_boundaries::token_index_starts_match_arm_header;
-use crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence;
+use crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup;
+use crate::compiler_frontend::ast::templates::tir::{
+    TemplateReceivingEvidence, head_opens_own_receiver,
+};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
 use crate::compiler_frontend::builtins::casts::resolution::{
@@ -123,6 +126,8 @@ pub(super) struct ExpressionDispatchState<'a> {
     pub(super) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
     pub(super) ordered_literal_receiver:
         Option<super::parse_expression_input::OrderedLiteralReceiver>,
+    pub(super) slot_intake:
+        Option<&'a crate::compiler_frontend::ast::templates::tir::SlotIntakeCursor>,
     pub(super) value_mode: &'a ValueMode,
     pub(super) consume_closing_parenthesis: bool,
     pub(super) allow_boundary_catch: bool,
@@ -985,7 +990,31 @@ fn dispatch_non_group_expression_token(
                     bracket_has_typed_suffix(token_stream, close, state.group_frames.len())
                 });
             let ordered_spread_receiver = if spread { ordered } else { None };
-            let receiving_hints = if is_postfix_base || ordered_spread_receiver.is_some() {
+            // A completed ordered operand may store one element or splice.
+            // An authored wrapper application establishes which value it
+            // produces before the enclosing operand classifies that value.
+            let owns_ordered_operand_output = if ordered.is_some()
+                && let Some(body_start) = head.body_start
+            {
+                head_opens_own_receiver(
+                    token_stream,
+                    body_start - 1,
+                    string_table,
+                    TemplateHeadLookup {
+                        context,
+                        expression_builder,
+                        const_values,
+                        path_fork,
+                        environment: type_interner.environment(),
+                    },
+                )?
+            } else {
+                false
+            };
+            let receiving_hints = if is_postfix_base
+                || ordered_spread_receiver.is_some()
+                || owns_ordered_operand_output
+            {
                 TemplateReceivingEvidence::infer()
             } else {
                 TemplateReceivingEvidence::from_parse_hints(
@@ -1000,6 +1029,7 @@ fn dispatch_non_group_expression_token(
                 classified_head: Some((&head).into()),
                 retain_inferred_output: true,
                 ordered_spread_receiver,
+                slot_intake: state.slot_intake.cloned(),
                 ..receiving_hints
             };
             // An active group owns `)` and closes before the enclosing suffix is dispatched.

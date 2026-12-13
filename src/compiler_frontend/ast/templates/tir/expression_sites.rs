@@ -566,7 +566,7 @@ where
     let wrapper_view = view.wrapper(reference)?;
     let root = wrapper_view.root_template()?.root;
     let fill_target = match state.wrapper_fill_targets.get(&reference) {
-        Some(fill_target) => fill_target.clone(),
+        Some(fill_target) => *fill_target,
         None => {
             let schema = collect_tir_slot_schema_with_context(
                 view.store(),
@@ -574,9 +574,7 @@ where
                 reference.context,
             )?;
             let fill_target = schema.loose_fill_target_key();
-            state
-                .wrapper_fill_targets
-                .insert(reference, fill_target.clone());
+            state.wrapper_fill_targets.insert(reference, fill_target);
             fill_target
         }
     };

@@ -2,6 +2,8 @@
 //! placeholder order. Presence is separate because even an empty insert
 //! suppresses defaults. Structural replay builds its per-key buckets on demand.
 
+use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, TemplateSegmentOrigin, TemplateType,
@@ -12,6 +14,7 @@ use crate::compiler_frontend::ast::templates::tir::node::{
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrId, TemplateIrNodeId, TemplateIrStore,
 };
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -39,6 +42,7 @@ pub(crate) struct TirSlotContributions {
 struct RoutedPayload {
     /// None while loose content is waiting for a positional or default target.
     target: Option<SlotKey>,
+    argument: Option<super::super::RoutedSlotArgument>,
     node: TemplateIrNodeId,
 }
 
@@ -58,30 +62,37 @@ impl TirSlotContributions {
     ) {
         let start = self.authored_nodes.len();
         for node in nodes {
-            self.push_authored_node(target, node);
+            self.push_authored_node(target, node, None);
         }
         self.record_presence(target, self.authored_nodes.len() != start);
     }
 
     fn record_presence(&mut self, target: &SlotKey, has_content: bool) {
         if has_content {
-            self.presence.insert(target.clone(), SlotPresence::Content);
+            self.presence.insert(*target, SlotPresence::Content);
         } else {
-            self.presence.entry(target.clone()).or_default();
+            self.presence.entry(*target).or_default();
         }
     }
 
-    fn push_authored_node(&mut self, target: &SlotKey, node: TemplateIrNodeId) {
+    fn push_authored_node(
+        &mut self,
+        target: &SlotKey,
+        node: TemplateIrNodeId,
+        argument: Option<super::super::RoutedSlotArgument>,
+    ) {
         self.authored_nodes.push(RoutedPayload {
-            target: Some(target.clone()),
+            target: Some(*target),
+            argument,
             node,
         });
     }
 
-    fn route_loose_chunk(&mut self, target: &SlotKey, nodes: Vec<usize>) {
-        self.presence.insert(target.clone(), SlotPresence::Content);
+    fn route_loose_chunk(&mut self, argument: super::super::RoutedSlotArgument, nodes: Vec<usize>) {
+        self.presence.insert(argument.key, SlotPresence::Content);
         for authored in nodes {
-            self.authored_nodes[authored].target = Some(target.clone());
+            self.authored_nodes[authored].target = Some(argument.key);
+            self.authored_nodes[authored].argument = Some(argument);
         }
     }
 
@@ -104,6 +115,62 @@ impl TirSlotContributions {
                 payload.node,
             )
         })
+    }
+
+    /// Resolve composition only after each authored group has received its key.
+    pub(super) fn type_arguments(
+        &mut self,
+        store: &mut TemplateIrStore,
+        expressions: &AstExpressionBuilder,
+        environment: &TypeEnvironment,
+        scope: &ScopeContext,
+    ) -> ContributionResult<()> {
+        for payload in &mut self.authored_nodes {
+            let receiving = payload
+                .argument
+                .expect("the authored route carries its selected contract");
+            let node = store.get_node(payload.node).ok_or_else(|| {
+                internal_infrastructure_failure("A routed contribution was absent.")
+            })?;
+            if node.inherits_slot_contract {
+                continue;
+            }
+            let contributed = match &node.kind {
+                TemplateIrNodeKind::Text { .. } => environment.builtins().string,
+                TemplateIrNodeKind::DynamicExpression { expression, .. } => {
+                    expressions.view(*expression)?.value_type_id()?
+                }
+                TemplateIrNodeKind::ChildTemplate { reference, .. } => store
+                    .get_template(reference.root)
+                    .ok_or_else(|| internal_infrastructure_failure("A routed child was absent."))?
+                    .output
+                    .result_type(),
+                TemplateIrNodeKind::RetainedNumericIntake(
+                    RetainedNumericIntakeRole::Expression { .. },
+                ) => {
+                    let TemplateIrNodeKind::RetainedNumericIntake(
+                        RetainedNumericIntakeRole::Expression {
+                            routed_argument, ..
+                        },
+                    ) = &mut store.node_mut(payload.node)?.kind
+                    else {
+                        unreachable!("the routed intake kind was just checked");
+                    };
+                    *routed_argument = Some(receiving);
+                    continue;
+                }
+                // Controls and aggregate markers already carry their inherited body
+                // composition, and unresolved occurrences are not completed values.
+                _ => continue,
+            };
+            let role = receiving.contribution_role(contributed, environment, scope, node.span)?;
+            if role != node.ordered_role {
+                let mut typed = node.clone();
+                typed.ordered_role = role;
+                payload.node = store.push_node(typed);
+            }
+        }
+        Ok(())
     }
 
     /// Build per-key buckets only for structural expansion. Runtime sites use the
@@ -292,6 +359,7 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
             loose_nodes.push(contributions.authored_nodes.len());
             contributions.authored_nodes.push(RoutedPayload {
                 target: None,
+                argument: None,
                 node: child_id,
             });
         }
@@ -312,16 +380,15 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
         loose_nodes.truncate(run_start);
     }
 
-    // Route loose content to positional slots first, then to the default slot.
-    // Keep the closest positional slot receiving the next authored chunk.
+    // Typed positional routing separates adjacent interpolations so each argument
+    // reaches its own contract. Pure text receivers keep an interpolated text run together.
     let loose_chunks = collect_loose_tir_contributions(
         loose_nodes,
         &contributions.authored_nodes,
         store,
         string_table,
+        !schema.positional_slots.is_empty() && !schema.is_portable_text(),
     )?;
-    let mut positional_slots = schema.positional_slots.iter();
-
     for chunk in loose_chunks {
         // Formatting whitespace around explicit inserts is not an authored loose
         // contribution. Routing it would consume a positional slot or mark the
@@ -339,13 +406,10 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
             continue;
         }
 
-        if let Some(&slot_index) = positional_slots.next() {
-            contributions.route_loose_chunk(&SlotKey::Positional(slot_index), chunk.nodes);
-            continue;
-        }
-
-        if schema.has_default_slot {
-            contributions.route_loose_chunk(&SlotKey::Default, chunk.nodes);
+        if let Some(argument) =
+            super::head_receiver::LooseSlotCursor::argument_at(schema, chunk.position)
+        {
+            contributions.route_loose_chunk(argument, chunk.nodes);
             continue;
         }
 
@@ -391,6 +455,7 @@ fn collect_insert_contribution_content(
 ) -> ContributionResult<()> {
     let insert_root = root_node_id_for_template(store, insert_template_id)?;
     let insert_children = children_of_node(store, insert_root)?;
+    let argument = schema.routed_argument(*target);
     let mut has_content = false;
 
     for child_id in insert_children {
@@ -434,7 +499,7 @@ fn collect_insert_contribution_content(
             // All other nodes are the helper's body content and fill the helper's
             // own target slot.
             _ => {
-                contributions.push_authored_node(target, child_id);
+                contributions.push_authored_node(target, child_id, argument);
                 has_content = true;
             }
         }
@@ -452,6 +517,7 @@ fn collect_insert_contribution_content(
 ///      assigned to positional slots, so body-level whitespace does not consume
 ///      positional slot positions.
 struct LooseTirContribution {
+    position: usize,
     nodes: Vec<usize>,
 }
 
@@ -467,25 +533,20 @@ fn loose_node_or_error(
     })
 }
 
-/// Groups loose TIR node IDs into logical contribution chunks.
-///
-/// WHAT: walks loose nodes in authored order and splits them into chunks.
-///       A child template or head-origin contribution starts a new chunk,
-///       including a head whose operand has not completed. Whitespace-only body text
-///       before a new contribution is carried with that contribution; meaningful
-///       body text stays as its own chunk.
-/// WHY: whitespace handling stays local to TIR while preserving the existing
-///      treatment of meaningful body text. In `[row, item: [item]]`, the
-///      separator after `:` belongs to the default body contribution, not the
-///      preceding positional head argument.
+/// Groups loose nodes before assigning positional keys. Layout before a separate
+/// contribution belongs with that contribution. In `[row, item: [item]]`, this
+/// keeps the space after `:` with the body rather than the positional head item.
 fn collect_loose_tir_contributions(
     loose_nodes: Vec<usize>,
     authored: &[RoutedPayload],
     store: &TemplateIrStore,
     string_table: &StringTable,
+    split_body_interpolations: bool,
 ) -> ContributionResult<Vec<LooseTirContribution>> {
     let mut chunks = Vec::new();
     let mut pending_nodes = Vec::new();
+    let mut cursor = super::head_receiver::LooseSlotCursor::default();
+    let mut pending_index = None;
 
     for loose in loose_nodes {
         let node = loose_node_or_error(store, authored[loose].node)?;
@@ -507,36 +568,37 @@ fn collect_loose_tir_contributions(
                         ..
                     }
                 )
-        );
+        ) || split_body_interpolations
+            && matches!(
+                &node.kind,
+                TemplateIrNodeKind::DynamicExpression { .. }
+                    | TemplateIrNodeKind::RetainedNumericIntake(
+                        RetainedNumericIntakeRole::Expression { .. }
+                    )
+            );
 
-        if starts_new_chunk {
-            if pending_nodes.is_empty()
-                || tir_nodes_are_body_whitespace_only_text(
-                    &pending_nodes,
-                    authored,
-                    store,
-                    string_table,
-                )?
-            {
-                pending_nodes.push(loose);
-                chunks.push(LooseTirContribution {
-                    nodes: std::mem::take(&mut pending_nodes),
-                });
-                continue;
-            }
-
+        use super::SlotContributionPart;
+        let part = if starts_new_chunk {
+            SlotContributionPart::Separate
+        } else if tir_node_is_body_whitespace_only_text(node, string_table) {
+            SlotContributionPart::Layout
+        } else {
+            SlotContributionPart::Run
+        };
+        let index = cursor.select(part);
+        if let Some(pending) = pending_index.filter(|&pending| pending != index) {
             chunks.push(LooseTirContribution {
+                position: pending,
                 nodes: std::mem::take(&mut pending_nodes),
             });
-            chunks.push(LooseTirContribution { nodes: vec![loose] });
-            continue;
         }
-
+        pending_index = Some(index);
         pending_nodes.push(loose);
     }
 
-    if !pending_nodes.is_empty() {
+    if let Some(position) = pending_index {
         chunks.push(LooseTirContribution {
+            position,
             nodes: pending_nodes,
         });
     }
@@ -608,5 +670,6 @@ fn tir_node_is_body_whitespace_only_text(
         return false;
     };
 
-    *origin == TemplateSegmentOrigin::Body && string_table.resolve(*text).trim().is_empty()
+    *origin == TemplateSegmentOrigin::Body
+        && super::super::is_layout_text(string_table.resolve(*text))
 }

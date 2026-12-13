@@ -8,7 +8,8 @@ use super::super::types::RuntimeSlotContributionSourceDraft;
 use super::build_tir_native_contribution_sources;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateIrNodeKind, TemplateIrStore, TirCopyState, TirSlotContributions, TirSlotSchema,
+    ConstructionOutput, TemplateIrNodeKind, TemplateIrStore, TirCopyState, TirSlotContributions,
+    TirSlotSchema,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
@@ -18,10 +19,8 @@ fn routed_empty_named_target_still_plans_one_presence_source() {
     let name = string_table.intern("title");
     let mut store = TemplateIrStore::new();
     let mut copy_state = TirCopyState::new();
-    let schema = TirSlotSchema {
-        named_slots: [name].into_iter().collect(),
-        ..TirSlotSchema::default()
-    };
+    let mut schema = TirSlotSchema::default();
+    schema.record_key(&SlotKey::Named(name), ConstructionOutput::Text, None, true);
 
     // `[$in title:]` records routing presence without producing a node.
     let mut contributions = TirSlotContributions::default();

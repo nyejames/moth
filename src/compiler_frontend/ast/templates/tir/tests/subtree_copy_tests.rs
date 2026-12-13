@@ -1275,12 +1275,14 @@ fn copied_context_preserves_overrides_of_retained_runtime_slot_plan_roots() {
     // sites stay addressable through the copied template.
     let slot_plan = store.push_slot_plan(TemplateSlotPlan {
         contribution_sources: vec![TemplateSlotContributionSourcePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             source: RuntimeSlotContributionSourceId(0),
             target: SlotKey::Default,
             render_root: source_root_node,
             span: None,
         }],
         slot_sites: vec![TemplateSlotSitePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             site: RuntimeSlotSiteId(0),
             key: SlotKey::Default,
             render_root: site_root_node,

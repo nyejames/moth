@@ -53,6 +53,19 @@ pub(crate) fn invalid_template_slot_message(
         InvalidTemplateSlotReason::SlotDefinitionOutsideTemplateBody => {
             "$slot markers are only valid as direct nested templates inside template bodies.".to_string()
         }
+        InvalidTemplateSlotReason::ArgumentTypeMismatch
+        | InvalidTemplateSlotReason::TextCollectionArgumentMismatch => {
+            "This contribution does not match the slot's receiving type.".to_owned()
+        }
+        InvalidTemplateSlotReason::ReceiverOutputMismatch => {
+            "This wrapper's output is incompatible with the receiving construction.".to_owned()
+        }
+        InvalidTemplateSlotReason::ConflictingReceivingTypes => {
+            "Occurrences of one slot key must agree on the receiving type.".to_owned()
+        }
+        InvalidTemplateSlotReason::NonPortableTypedWrapper => {
+            "An open wrapper with a non-text output or slot cannot cross a module boundary yet. Apply it locally and export the completed value instead.".to_owned()
+        }
         InvalidTemplateSlotReason::DefaultSlotInChildDecorator => {
             "A `$before` or `$after` value may only contain named slots. An unnamed `[$slot]` would add a second child insertion point; use `[$slot name]` instead.".to_string()
         }
@@ -102,16 +115,35 @@ fn named_insert_outside_parent_slot_message(
 /// Renders a template-slot diagnostic from its compact facts.
 /// WHY: the reason and optional names are the complete input to `invalid_template_slot_message`.
 pub(crate) fn render_invalid_template_slot(
-    _diagnostic: &DiagnosticView<'_>,
+    diagnostic: &DiagnosticView<'_>,
     facts: &InvalidTemplateSlotView,
     context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
-    let message = invalid_template_slot_message(
+    let mut message = invalid_template_slot_message(
         facts.reason,
         facts.slot_name,
-        facts.insert_name,
+        diagnostic.string_ids().first().copied(),
         context.string_table,
     );
+    if let (Some(expected), Some(actual)) = (facts.expected_type, facts.actual_type) {
+        let display = |type_id| {
+            diagnostic.types().display_for_render(
+                type_id,
+                context.string_table,
+                context.path_table(),
+            )
+        };
+        use std::fmt::Write;
+        let _ = write!(
+            message,
+            " Expected `{}`, found `{}`.",
+            display(expected),
+            display(actual)
+        );
+    }
+    if facts.reason == InvalidTemplateSlotReason::TextCollectionArgumentMismatch {
+        message.push_str(" To join text pieces into one path, spread them inside the inner construction, as in `[..base, ..file]`.");
+    }
     let guidance = match facts.reason {
         InvalidTemplateSlotReason::NamedInsertOutsideParentSlot => {
             vec![named_insert_outside_parent_slot_guidance(
@@ -643,9 +675,6 @@ fn ordered_construction_restriction_message(
     restriction: OrderedConstructionRestriction,
 ) -> &'static str {
     match restriction {
-        OrderedConstructionRestriction::Slot => {
-            "Typed slots are not available in an ordered construction yet."
-        }
         OrderedConstructionRestriction::Insert => {
             "Named inserts cannot appear in an ordered construction."
         }
@@ -670,7 +699,7 @@ fn ordered_construction_restriction_message(
             "`$raw` requires character output and cannot apply to an ordered construction."
         }
         OrderedConstructionRestriction::MissingEvidence => {
-            "These contributions do not establish an element type. Add a receiving type."
+            "These contributions do not establish an element type. Add an explicit output type to the definition, such as `#String` for a text wrapper."
         }
         OrderedConstructionRestriction::ConflictingEvidence => {
             "These contributions do not share one element type. Add a receiving type."

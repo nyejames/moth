@@ -84,9 +84,9 @@ pub(super) fn parse_template_expression(
         )
         && let Ok(Some(output)) =
             crate::compiler_frontend::ast::templates::tir::resolve_construction_output(
-                TemplateReceivingEvidence {
+                &TemplateReceivingEvidence {
                     text_receiver: true,
-                    ..receiving
+                    ..receiving.clone()
                 },
                 type_interner.environment(),
                 token_stream,
@@ -121,6 +121,7 @@ pub(super) fn parse_template_expression(
         )?);
     }
     let template_context = context.new_template_parsing_context();
+    let expected = receiving.expected;
     let template = if context.kind.is_constant_context() {
         Template::new_const_required_with_type_interner(
             token_stream,
@@ -160,7 +161,7 @@ pub(super) fn parse_template_expression(
                 items: vec![super::expression_rpn::ExpressionRpnItem::PendingNumericExpression {
                     expression: Box::new(crate::compiler_frontend::ast::numeric_construction::DeferredExpression::Template(template)), span: template_span,
                 }],
-                expected: receiving.expected,
+                expected,
                 value_mode: *value_mode,
                 span: template_span,
                 suffix: crate::compiler_frontend::ast::numeric_construction::DeferredExpressionSuffix::None,
@@ -279,6 +280,7 @@ pub(super) fn parse_template_expression(
                     context,
                 );
             }
+            let skipped = !fold_result.emission.emitted_output();
             let (value, type_id) = match fold_result.emission {
                 TemplateEmission::Output(value) => (
                     const_values.insert_resolved(
@@ -288,17 +290,14 @@ pub(super) fn parse_template_expression(
                     )?,
                     builtin_type_ids::STRING,
                 ),
-                TemplateEmission::NoOutput => {
-                    // A nested template with no selected output is not an authored empty
-                    // string. Keep its emission until composition or an ordinary value sink.
-                    return retain_template_expression(
-                        expression_builder,
-                        template,
-                        result_type,
-                        *value_mode,
-                        context,
-                    );
-                }
+                TemplateEmission::NoOutput => (
+                    const_values.insert_resolved(
+                        builtin_type_ids::STRING,
+                        ConstValuePayload::String(ConstStringValue::Text(string_table.intern(""))),
+                        template_span,
+                    )?,
+                    builtin_type_ids::STRING,
+                ),
                 TemplateEmission::Collection {
                     items: OrderedTemplateItems::Folded(items),
                     collection_type,
@@ -322,8 +321,16 @@ pub(super) fn parse_template_expression(
             };
             let folded_expression =
                 expression_builder.constant(value, type_id, template_span, *value_mode)?;
-            Ok(expression_builder
-                .with_synthetic_interface_provenance(folded_expression, fold_result.provenance)?)
+            let folded_expression = expression_builder
+                .with_synthetic_interface_provenance(folded_expression, fold_result.provenance)?;
+            if skipped {
+                drop(store);
+                template_context
+                    .template_ir_store
+                    .borrow_mut()
+                    .record_skipped_inline_fold(folded_expression.id());
+            }
+            Ok(folded_expression)
         }
 
         // A `$note` is a discarded child of a template body, never a value or a skip marker.

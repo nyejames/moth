@@ -18,13 +18,16 @@ use super::store::TemplateIrStore;
 use super::summary::summarize_existing_root;
 use super::view::TemplateTirPhase;
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringPiece, ConstStringValue, ConstValueMetadata,
+    ConstStringPiece, ConstStringValue, ConstValueMetadata, StoredConstTemplate,
 };
 use crate::compiler_frontend::ast::const_values::{
     ConstValueId, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExpressionOperationView,
+};
+use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::file_value_resolution::structural_string;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Style, Template, TemplateSegmentOrigin, TemplateType,
@@ -60,10 +63,47 @@ pub(crate) fn rebuild_const_template_reference(
     string_table: &mut StringTable,
     span: Option<SourceSpan>,
 ) -> Result<Option<Template>, ExpressionParseError> {
+    if let Some(ConstValuePayload::Template {
+        template:
+            StoredConstTemplate::Local {
+                authored,
+                output,
+                schema,
+                kind,
+            },
+        ..
+    }) = const_values.payload(value)
+    {
+        let authored = expression_builder.view(*authored)?;
+        let ExpressionOperationView::Template(template) = authored.operation() else {
+            return Err(InfrastructureFailure::internal(
+                crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                "Local wrapper content lost its authored construction.",
+            )
+            .into());
+        };
+        debug_assert_eq!(authored.value_type_id()?, output.result_type());
+        debug_assert!(schema.has_any_slots());
+        let mut template = template.clone();
+        template.span = span.or(template.span);
+        store.remember_completed_slot_schema(template.tir_reference, std::rc::Rc::clone(schema));
+        store.remember_stored_template_kind(
+            template.tir_reference,
+            if matches!(kind, ConstValueKind::SlotInsertTemplate) {
+                crate::compiler_frontend::ast::templates::template::StoredTemplateKind::Insert
+            } else {
+                crate::compiler_frontend::ast::templates::template::StoredTemplateKind::OpenWrapper
+            },
+        );
+        return Ok(Some(template));
+    }
     let root = match store.rebuilt_const_template_root(value) {
         Some(root) => root,
         None => {
-            let Some(ConstValuePayload::Template { template, .. }) = const_values.payload(value)
+            let Some(ConstValuePayload::Template {
+                template: StoredConstTemplate::Portable(template),
+                ..
+            }) = const_values.payload(value)
             else {
                 return Ok(None);
             };

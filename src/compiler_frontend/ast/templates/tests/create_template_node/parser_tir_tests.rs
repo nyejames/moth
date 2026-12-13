@@ -1682,13 +1682,19 @@ fn positional_default_slot_before_wrappers_preserve_separator_whitespace() {
         .expect("test token stream position must remain in canonical range");
     let wrapper_context = new_constant_context(wrapper_source_path, &path_fork)
         .with_template_ir_store(Rc::clone(&shared_store));
-    let wrapper = Template::new(
+    let mut types = TypeEnvironment::new();
+    let mut compatibility = TypeCompatibilityCache::new();
+    let mut type_interner = AstTypeInterner::new(&mut types, &mut compatibility);
+    let wrapper = Template::new_with_type_interner(
         &mut wrapper_tokens,
         wrapper_source_path,
         &wrapper_context,
+        &mut type_interner,
         &mut expression_builder,
         &mut const_values,
         vec![],
+        TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::text(),
         &mut string_table,
         &mut path_fork,
     )
@@ -2523,7 +2529,7 @@ fn parser_tir_supplied_guard(
         .expect("parser TIR guard node should exist")
         .kind
     {
-        TemplateIrNodeKind::SuppliedGuard { key, body } => (key.clone(), *body),
+        TemplateIrNodeKind::SuppliedGuard { key, body } => (*key, *body),
         other => panic!("expected parser TIR SuppliedGuard node, found {other:?}"),
     }
 }
@@ -2576,7 +2582,7 @@ fn parser_tir_records_named_supplied_guard() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[:[$supplied title: disabled]]",
+        "[$raw:[$supplied title: disabled]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -2603,7 +2609,7 @@ fn parser_tir_records_positional_supplied_guard() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[:[$supplied 1: one]]",
+        "[$raw:[$supplied 1: one]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -2629,7 +2635,7 @@ fn parser_tir_records_default_supplied_guard() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[:[$supplied: any]]",
+        "[$raw:[$supplied: any]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -2655,7 +2661,7 @@ fn parser_tir_supplied_guard_keeps_authored_formatter() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[:[$html, $supplied title:[\"<i>x</i>\"]]]",
+        "[$raw:[$html, $supplied title:[\"<i>x</i>\"]]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -2822,8 +2828,8 @@ fn folded_wrapper_application(wrapper_source: &str, application_source: &str) ->
 #[test]
 fn balanced_formatter_with_supplied_guard_renders_in_either_order() {
     for wrapper in [
-        "[:[$code \"text\", $supplied title:[$not_a_directive]]]",
-        "[:[$supplied title, $code \"text\":[$not_a_directive]]]",
+        "[$raw:[$code \"text\", $supplied title:[$not_a_directive]]]",
+        "[$raw:[$supplied title, $code \"text\":[$not_a_directive]]]",
     ] {
         assert_eq!(
             folded_wrapper_application(wrapper, "[wrapper:[$in title:]]"),
@@ -2832,8 +2838,8 @@ fn balanced_formatter_with_supplied_guard_renders_in_either_order() {
         );
     }
     for wrapper in [
-        "[:[$css, $supplied title:.button[data-kind=\"cta\"] { color: red; }]]",
-        "[:[$supplied title, $css:.button[data-kind=\"cta\"] { color: red; }]]",
+        "[$raw:[$css, $supplied title:.button[data-kind=\"cta\"] { color: red; }]]",
+        "[$raw:[$supplied title, $css:.button[data-kind=\"cta\"] { color: red; }]]",
     ] {
         assert_eq!(
             folded_wrapper_application(wrapper, "[wrapper:[$in title:]]"),

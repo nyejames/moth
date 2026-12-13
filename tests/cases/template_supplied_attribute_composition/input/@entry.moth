@@ -6,7 +6,7 @@ card #= [$html:<div[$supplied style:[" style=\""][$slot style]["\""]]>[$slot]</d
 button #= [$html:<button[$supplied disabled:[" disabled"]]>[$slot]</button>]
 link #= [$html:<a[$supplied 1:[" data-n=\""][$slot 1]["\""]]></a>]
 banner #= [$html:<section[$supplied:[" data-filled"]]></section>]
-probe #= [$before [:<b>], $after [:</b>]:[$supplied seen:]]
+probe #String = [$before [:<b>], $after [:</b>]:[$supplied seen:]]
 
 plain = [card:]
 styled = [card:[$in style:red]body]

@@ -19,6 +19,6 @@ forwarded_grouped { -> String:
     return [(((b))):]
 }
 
-card #= [:[$slot = "Draft"]]
+card #String = [:[$slot = "Draft"]]
 closed #= [card:]
 [:done]

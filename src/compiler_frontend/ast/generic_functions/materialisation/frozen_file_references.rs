@@ -9,7 +9,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
     Stage0ResolvedFileReferenceOutcome, Stage0ResolvedFileReferenceView,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::paths::file_references::PreparedFileReferenceClass;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
@@ -35,8 +35,8 @@ impl StableResolvedFileReference {
     pub(super) fn capture(
         path_syntax: PathSyntaxId,
         resolved: Stage0ResolvedFileReferenceView<'_>,
-        content_value_at_path: &impl Fn(&PathId) -> Result<PublicFoldedValue, InfrastructureFailure>,
-    ) -> Result<Self, InfrastructureFailure> {
+        content_value_at_path: &impl Fn(&PathId) -> Result<PublicFoldedValue, PreparedFailure>,
+    ) -> Result<Self, PreparedFailure> {
         let outcome = match resolved.outcome {
             Stage0ResolvedFileReferenceOutcome::NoPhysicalTarget => {
                 StableResolvedFileReferenceOutcome::NoPhysicalTarget
@@ -71,7 +71,7 @@ impl StableResolvedFileReference {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::GenericMaterialisation,
                     "persistent generic body retained a diagnosed file reference; generic body validation must report it before capture",
-                ));
+                ).into());
             }
         };
 

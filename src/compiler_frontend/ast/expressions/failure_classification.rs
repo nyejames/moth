@@ -2693,6 +2693,7 @@ fn classify_owned_runtime_node(
         OwnedRuntimeTemplateNode::Sequence { .. }
         | OwnedRuntimeTemplateNode::Text { .. }
         | OwnedRuntimeTemplateNode::ConstantText { .. }
+        | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::ChildTemplate { .. }
         | OwnedRuntimeTemplateNode::Ordered { .. }
         | OwnedRuntimeTemplateNode::FixedText { .. }

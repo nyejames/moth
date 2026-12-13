@@ -13,7 +13,7 @@ use crate::compiler_frontend::ast::const_eval::{
     ConstBudgetCategory, ConstBudgetExhaustion, ConstBudgetUnit,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    CoercionOperation, ConstructorFieldView, ExpressionOperationView, ExpressionView,
+    CoercionOperation, ConstructorFieldView, ExprId, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::{
     ConstRecordState, ConstValueKind,
@@ -23,6 +23,7 @@ use crate::compiler_frontend::ast::module_ast::environment::declaration_table::{
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{StoredTemplateKind, Template};
+use crate::compiler_frontend::ast::templates::tir::{ConstructionOutput, TirSlotSchema};
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::AstCapacityResource;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -99,6 +100,11 @@ pub(crate) enum ConstTemplateValue {
     Folded {
         value: ConstStringValue,
         provenance: SyntheticInterfaceProvenance,
+    },
+    Local {
+        output: ConstructionOutput,
+        schema: Rc<TirSlotSchema>,
+        kind: ConstValueKind,
     },
     Public {
         template: PublicConstTemplate,
@@ -351,9 +357,37 @@ pub(crate) enum ConstValuePayload {
     OptionSome(ConstValueId),
     OptionNone,
     Template {
-        template: PublicConstTemplate,
+        template: StoredConstTemplate,
         folded: Option<ConstStringValue>,
     },
+}
+
+/// Composition metadata stays in the template carrier even when no portable
+/// representation can express the receiving contract yet.
+#[derive(Clone, Debug)]
+pub(crate) enum StoredConstTemplate {
+    Portable(PublicConstTemplate),
+    Local {
+        output: ConstructionOutput,
+        schema: Rc<TirSlotSchema>,
+        authored: ExprId,
+        kind: ConstValueKind,
+    },
+}
+
+impl From<PublicConstTemplate> for StoredConstTemplate {
+    fn from(value: PublicConstTemplate) -> Self {
+        Self::Portable(value)
+    }
+}
+
+impl StoredConstTemplate {
+    pub(crate) fn portable(&self) -> Option<&PublicConstTemplate> {
+        match self {
+            Self::Portable(template) => Some(template),
+            Self::Local { .. } => None,
+        }
+    }
 }
 
 impl ConstValuePayload {
@@ -412,31 +446,48 @@ impl ConstValue {
 struct StoredTemplateVerdict {
     direct: Option<StoredTemplateKind>,
     contained: Option<StoredTemplateKind>,
+    nonportable: bool,
 }
 
 impl StoredTemplateVerdict {
     fn classify(payload: &ConstValuePayload, child: impl Fn(ConstValueId) -> Self) -> Self {
         match payload {
             ConstValuePayload::Template { template, .. } => {
-                let kind = match template.kind {
-                    PublicConstTemplateKind::Wrapper => StoredTemplateKind::OpenWrapper,
-                    PublicConstTemplateKind::SlotInsert(_) => StoredTemplateKind::Insert,
+                let kind = match template {
+                    StoredConstTemplate::Portable(template)
+                        if matches!(template.kind, PublicConstTemplateKind::SlotInsert(_)) =>
+                    {
+                        StoredTemplateKind::Insert
+                    }
+                    StoredConstTemplate::Local {
+                        kind: ConstValueKind::SlotInsertTemplate,
+                        ..
+                    } => StoredTemplateKind::Insert,
+                    _ => StoredTemplateKind::OpenWrapper,
                 };
                 Self {
                     direct: Some(kind),
                     contained: Some(kind),
+                    nonportable: matches!(template, StoredConstTemplate::Local { .. }),
                 }
             }
             ConstValuePayload::Coerced(inner) | ConstValuePayload::OptionSome(inner) => {
                 child(*inner)
             }
-            _ => Self {
-                direct: None,
-                contained: try_visit_payload_children(payload, |id| {
-                    child(id).contained.map_or(Ok(()), Err)
-                })
-                .err(),
-            },
+            _ => {
+                let mut verdict = Self::default();
+                let _ = try_visit_payload_children(payload, |id| {
+                    let member = child(id);
+                    verdict.contained = verdict.contained.or(member.contained);
+                    verdict.nonportable |= member.nonportable;
+                    if verdict.nonportable && verdict.contained.is_some() {
+                        Err(())
+                    } else {
+                        Ok(())
+                    }
+                });
+                verdict
+            }
         }
     }
 }
@@ -467,7 +518,7 @@ pub(crate) enum ConstValueVisit<'a, T> {
     OptionSome(T),
     OptionNone,
     Template {
-        template: &'a PublicConstTemplate,
+        template: &'a StoredConstTemplate,
         folded: Option<&'a ConstStringValue>,
     },
 }
@@ -1975,9 +2026,29 @@ fn const_template_content(
             folded,
             provenance,
         } => (
-            ConstValuePayload::Template { template, folded },
+            ConstValuePayload::Template {
+                template: template.into(),
+                folded,
+            },
             kind,
             provenance,
+        ),
+        ConstTemplateValue::Local {
+            output,
+            schema,
+            kind,
+        } => (
+            ConstValuePayload::Template {
+                template: StoredConstTemplate::Local {
+                    output,
+                    schema,
+                    authored: expression.id(),
+                    kind,
+                },
+                folded: None,
+            },
+            kind,
+            SyntheticInterfaceProvenance::empty(),
         ),
     };
     let mut metadata = ConstValueStore::metadata_from_view(expression, kind)?;
@@ -2364,6 +2435,11 @@ impl ConstValueStore {
         self.value(id)?.structural.direct
     }
 
+    pub(crate) fn contains_nonportable_template(&self, id: ConstValueId) -> bool {
+        self.value(id)
+            .is_some_and(|value| value.structural.nonportable)
+    }
+
     pub(crate) fn value_for_path(&self, path: &PathId) -> Option<ConstValueId> {
         self.values_by_path.get(path).map(|binding| binding.value)
     }
@@ -2445,7 +2521,7 @@ impl ConstValueStore {
                 ConstValuePayload::Template {
                     template,
                     folded: Some(_),
-                } => break Cow::Borrowed(&template.folded_provenance),
+                } => break Cow::Borrowed(&template.portable()?.folded_provenance),
                 ConstValuePayload::Coerced(inner) => selected = *inner,
                 _ => return None,
             }

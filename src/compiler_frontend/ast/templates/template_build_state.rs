@@ -4,6 +4,7 @@
 //! constructions keep these facts until they can prepare render units and
 //! publish a durable `Template` handle.
 
+use super::template_head_parser::core_directives::RetainedSlotDefault;
 use crate::compiler_frontend::ast::templates::template::{Style, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::{
     TemplatePreparationFacts, TemplateWrapperReference, refresh_kind_from_preparation,
@@ -20,6 +21,7 @@ use crate::compiler_frontend::source::SourceSpan;
 #[derive(Debug)]
 pub(crate) struct TemplateBuildState {
     pub(crate) kind: TemplateType,
+    pub(super) retained_slot_default: Option<Box<RetainedSlotDefault>>,
     pub(crate) style: Style,
     /// Authored `$before` wrapper value, awaiting composition with `$after`.
     pub(crate) child_wrapper_before: Option<TemplateWrapperReference>,
@@ -52,6 +54,7 @@ impl TemplateBuildState {
     pub(crate) fn new() -> Self {
         Self {
             kind: TemplateType::StringFunction,
+            retained_slot_default: None,
             style: Style::default(),
             child_wrapper_before: None,
             child_wrapper_after: None,

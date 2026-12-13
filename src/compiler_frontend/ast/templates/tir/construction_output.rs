@@ -23,7 +23,7 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::{
-    CoreStyleDirectiveKind, StyleDirectiveKind, StyleDirectiveSpec, TemplateHeadTag,
+    CoreStyleDirectiveKind, StyleDirectiveKind, StyleDirectiveSpec, TemplateOutputRequirement,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
@@ -35,7 +35,7 @@ use crate::compiler_frontend::utilities::token_scan::{
 };
 
 /// TIR-local result of one structural construction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ConstructionOutput {
     /// Character construction.
     FixedText(TypeId),
@@ -98,6 +98,33 @@ impl ConstructionOutput {
         context: &ScopeContext,
         span: Option<SourceSpan>,
     ) -> Result<OrderedContributionRole, TemplateError> {
+        self.contribution_role_with_mismatch(
+            contributed,
+            position,
+            environment,
+            context,
+            span,
+            |expected| {
+                types_borrows_targets::type_mismatch(
+                    expected,
+                    contributed,
+                    TypeMismatchContext::General,
+                    span,
+                )
+                .into()
+            },
+        )
+    }
+
+    pub(super) fn contribution_role_with_mismatch(
+        self,
+        contributed: TypeId,
+        position: ContributionPosition,
+        environment: &TypeEnvironment,
+        context: &ScopeContext,
+        span: Option<SourceSpan>,
+        mismatch: impl FnOnce(TypeId) -> TemplateError,
+    ) -> Result<OrderedContributionRole, TemplateError> {
         let Self::Ordered {
             collection_type,
             element_type,
@@ -130,17 +157,13 @@ impl ConstructionOutput {
                 )
                 .into());
             }
-            return Err(types_borrows_targets::type_mismatch(
+            return Err(mismatch(
                 if retained_role == Some(OrderedContributionRole::SpliceElements) {
                     collection_type
                 } else {
                     element_type
                 },
-                contributed,
-                TypeMismatchContext::General,
-                span,
-            )
-            .into());
+            ));
         };
         // The const interpreter cannot fold maps; runtime values use ordinary storage.
         if (context.kind.is_constant_context() || context.is_const_body())
@@ -192,13 +215,16 @@ impl From<&BracketHead> for TemplateHeadForm {
 }
 
 /// Receiving evidence carried through `parse_template_expression` and `Template::new_*`.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct TemplateReceivingEvidence {
     pub(crate) expected: ExpectedType,
     pub(crate) text_receiver: bool,
     pub(crate) classified_head: Option<TemplateHeadForm>,
     pub(crate) ordered_spread_receiver: Option<OrderedLiteralReceiver>,
     pub(crate) retain_inferred_output: bool,
+    pub(crate) enclosing_output: Option<ConstructionOutput>,
+    pub(crate) inherited_slot_output: Option<ConstructionOutput>,
+    pub(crate) slot_intake: Option<super::SlotIntakeCursor>,
 }
 
 impl TemplateReceivingEvidence {
@@ -209,6 +235,9 @@ impl TemplateReceivingEvidence {
             classified_head: None,
             ordered_spread_receiver: None,
             retain_inferred_output: false,
+            enclosing_output: None,
+            inherited_slot_output: None,
+            slot_intake: None,
         }
     }
 
@@ -246,7 +275,7 @@ impl TemplateReceivingEvidence {
 /// An established `[T]` wins even over raw text. Otherwise a receiverless
 /// construction remains uncommitted until its authored contributions are parsed.
 pub(crate) fn resolve_construction_output(
-    evidence: TemplateReceivingEvidence,
+    evidence: &TemplateReceivingEvidence,
     environment: &TypeEnvironment,
     token_stream: &AstCursor<'_>,
     string_table: &mut StringTable,
@@ -302,7 +331,7 @@ pub(crate) fn construction_establishes_text(
     let closing = source.bracket_closer(opening.index());
     let mut index = token_stream.position() + 1;
     let mut depth = NestingDepth::default();
-    let mut in_body = false;
+    let mut head_end = None;
     'receiving_body: while let Some(token) = token_stream.token_ref_at(index) {
         if closing.is_some_and(|close| token.index() >= close) {
             break;
@@ -314,27 +343,22 @@ pub(crate) fn construction_establishes_text(
         if tag == TokenTag::TEMPLATE_HEAD
             && let Some(close) = token_stream.bracket_closer_position(index)
         {
-            // An immediate slot declaration fixes the body sink even when it
-            // appears after an interpolation. Other child views own their types.
-            if in_body {
-                if closing.is_some()
-                    && let Some(control) = classify_ast_bracket_at(token_stream, index).control_body
-                    && control_shares_receiver(token_stream, index, control, string_table, lookup)?
-                {
-                    index = control.start;
-                    continue 'receiving_body;
-                }
-                if has_slot_directive(token_stream, index + 1, close, string_table, lookup, false)?
-                {
-                    return Ok(true);
-                }
+            // Only a control sharing this construction can establish its
+            // output from raw body text. Other children own their output.
+            if head_end.is_some()
+                && closing.is_some()
+                && let Some(control) = classify_ast_bracket_at(token_stream, index).control_body
+                && control_shares_receiver(token_stream, index, control, string_table, lookup)?
+            {
+                index = control.start;
+                continue 'receiving_body;
             }
             index = close + 1;
             continue;
         }
-        if !in_body {
+        let Some(head_prefix_end) = head_end else {
             if depth.is_top_level() && tag == TokenTag::START_TEMPLATE_BODY {
-                in_body = true;
+                head_end = Some(index);
                 index += 1;
                 continue;
             }
@@ -350,7 +374,7 @@ pub(crate) fn construction_establishes_text(
             depth.step_tag(tag);
             index += 1;
             continue;
-        }
+        };
         match tag {
             TokenTag::TEMPLATE_CLOSE if closing.is_none() => break,
             TokenTag::CLOSE_CURLY => break,
@@ -358,7 +382,20 @@ pub(crate) fn construction_establishes_text(
                 if let Some(text_id) = token_stream.token_string_id_at_in(index, string_table)? {
                     let text = string_table.resolve(text_id);
                     if !is_layout_text(text) {
-                        return Ok(true);
+                        // The candidate text only belongs to the caller when no head receiver
+                        // routes it. This also covers raw text found through a shared control.
+                        let prefix_end =
+                            classify_ast_bracket_at(token_stream, token_stream.position())
+                                .control_body
+                                .map_or(head_prefix_end, |control| control.prefix_end);
+                        return head_items_share_receiver(
+                            token_stream,
+                            token_stream.position() + 1,
+                            prefix_end,
+                            string_table,
+                            lookup,
+                            true,
+                        );
                     }
                 }
             }
@@ -377,7 +414,32 @@ pub(crate) fn control_shares_receiver(
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
 ) -> Result<bool, InfrastructureFailure> {
-    head_items_share_receiver(cursor, opening + 1, control.prefix_end, strings, lookup)
+    head_items_share_receiver(
+        cursor,
+        opening + 1,
+        control.prefix_end,
+        strings,
+        lookup,
+        false,
+    )
+}
+
+/// A nested payload with its own open receiver chooses its result before its
+/// surrounding slot classifies that result as a store or splice.
+pub(crate) fn head_opens_own_receiver(
+    cursor: &AstCursor<'_>,
+    body_colon: usize,
+    strings: &mut StringTable,
+    lookup: TemplateHeadLookup<'_>,
+) -> Result<bool, InfrastructureFailure> {
+    Ok(!head_items_share_receiver(
+        cursor,
+        cursor.position() + 1,
+        body_colon,
+        strings,
+        lookup,
+        true,
+    )?)
 }
 
 fn head_items_share_receiver(
@@ -386,6 +448,7 @@ fn head_items_share_receiver(
     end: usize,
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
+    receiver_only: bool,
 ) -> Result<bool, InfrastructureFailure> {
     let mut depth = NestingDepth::default();
     let mut item_start = true;
@@ -401,13 +464,21 @@ fn head_items_share_receiver(
                 let opens_receiver = match tag {
                     TokenTag::SYMBOL | TokenTag::OPEN_PARENTHESIS | TokenTag::PATH => {
                         grouped_or_reference_prefix_opens_receiver(
-                            cursor, position, strings, lookup,
+                            cursor,
+                            position,
+                            strings,
+                            lookup,
+                            receiver_only,
                         )?
                     }
-                    TokenTag::TEMPLATE_HEAD => {
-                        inline_template_opens_receiver(cursor, position, strings, lookup)?
-                    }
-                    TokenTag::STYLE_DIRECTIVE => {
+                    TokenTag::TEMPLATE_HEAD => inline_template_opens_receiver(
+                        cursor,
+                        position,
+                        strings,
+                        lookup,
+                        receiver_only,
+                    )?,
+                    TokenTag::STYLE_DIRECTIVE if !receiver_only => {
                         // `$fresh` changes inheritance, not the control's output.
                         !cursor
                             .token_string_id_at_in(position, strings)?
@@ -449,6 +520,7 @@ fn grouped_or_reference_prefix_opens_receiver(
     position: usize,
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
+    receiver_only: bool,
 ) -> Result<bool, InfrastructureFailure> {
     let Some((operand, end)) = complete_head_operand(cursor, position) else {
         return Ok(false);
@@ -458,9 +530,15 @@ fn grouped_or_reference_prefix_opens_receiver(
         .token_ref_at(operand_start)
         .is_some_and(|token| token.tag() == TokenTag::TEMPLATE_HEAD)
     {
-        return inline_template_opens_receiver(cursor, operand_start, strings, lookup);
+        return inline_template_opens_receiver(
+            cursor,
+            operand_start,
+            strings,
+            lookup,
+            receiver_only,
+        );
     }
-    lookup.head_reference_is_structural(cursor, position..=end, operand, strings)
+    lookup.head_reference_blocks_body_text(cursor, position..=end, operand, strings, receiver_only)
 }
 
 /// A completed inline value is ordinary unless its authored slot layout still
@@ -470,6 +548,7 @@ fn inline_template_opens_receiver(
     opening: usize,
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
+    receiver_only: bool,
 ) -> Result<bool, InfrastructureFailure> {
     let head = classify_ast_bracket_at(cursor, opening);
     let Some(close) = head.closing_position else {
@@ -479,7 +558,14 @@ fn inline_template_opens_receiver(
         return Ok(false);
     }
     let head_end = head.body_start.unwrap_or(close);
-    if has_slot_directive(cursor, opening + 1, head_end, strings, lookup, true)? {
+    if has_slot_directive(
+        cursor,
+        opening + 1,
+        head_end,
+        strings,
+        lookup,
+        !receiver_only,
+    )? {
         return Ok(true);
     }
     if let Some(body_start) = head.body_start {
@@ -507,6 +593,7 @@ fn inline_template_opens_receiver(
             .map_or(head_end, |control| control.prefix_end),
         strings,
         lookup,
+        receiver_only,
     )?)
 }
 
@@ -532,6 +619,7 @@ fn has_slot_directive(
             if tag == TokenTag::STYLE_DIRECTIVE
                 && let Some(name) = cursor.token_string_id_at_in(position, strings)?
                 && let Some(spec) = lookup.context.style_directives.find(strings.resolve(name))
+                && spec.output_requirement == TemplateOutputRequirement::Any
                 && let StyleDirectiveKind::Core(kind) = spec.kind
                 && (matches!(
                     kind,
@@ -559,22 +647,7 @@ pub(crate) fn is_layout_text(text: &str) -> bool {
 }
 
 fn directive_establishes_text(spec: &StyleDirectiveSpec) -> bool {
-    spec.head_compatibility
-        .presence_tags
-        .intersects(TemplateHeadTag::FORMATTER_DIRECTIVE)
-        || matches!(
-            spec.kind,
-            StyleDirectiveKind::Handler(_)
-                | StyleDirectiveKind::Core(
-                    CoreStyleDirectiveKind::Raw
-                        | CoreStyleDirectiveKind::Slot
-                        | CoreStyleDirectiveKind::In
-                        | CoreStyleDirectiveKind::Supplied
-                        | CoreStyleDirectiveKind::Before
-                        | CoreStyleDirectiveKind::After
-                        | CoreStyleDirectiveKind::Note
-                )
-        )
+    spec.output_requirement == TemplateOutputRequirement::Character
 }
 
 fn is_string_cast_target(cast_target: CastTargetContext, environment: &TypeEnvironment) -> bool {

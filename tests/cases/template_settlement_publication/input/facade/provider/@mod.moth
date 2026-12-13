@@ -9,15 +9,15 @@ numbers #[I32] = [:[1][2]]
 $export
 rows #[String] = [:[[[card:]]]]
 $export
-presence #= [:[$supplied a:][$supplied b:B][$slot]]
+presence #String = [:[$supplied a:][$supplied b:B][$slot]]
 $export
-printing #= [:[$slot a][$supplied b:B]]
+printing #String = [:[$slot a][$supplied b:B]]
 $export
 closed_guard #= [:[presence:][$slot dummy]]
 $export
 closed_empty #= [:[printing:[$in a:[""]]][$slot dummy]]
 $export
-guard_only #= [:[$supplied a:][$supplied b:B]]
+guard_only #String = [:[$supplied a:][$supplied b:B]]
 $export
 grouped #= ((
     card
@@ -32,10 +32,10 @@ file_card #= @article.mtf
 $export
 grouped_file_card #= ((@article.mtf))
 $export
-selected_loop #= [:[$supplied flag:[loop 0 to 1 |i|:[i][" "]]][$slot]]
+selected_loop #String = [:[$supplied flag:[loop 0 to 1 |i|:[i][" "]]][$slot]]
 $export
-skipped_guard #= [:[$supplied flag:[if false:never]]]
+skipped_guard #String = [:[$supplied flag:[if false:never]]]
 $export
-prefix #= [:[$slot pre]]
+prefix #String = [:[$slot pre]]
 $export
-suffix #= [:[$slot post]]
+suffix #String = [:[$slot post]]

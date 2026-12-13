@@ -1,4 +1,4 @@
-card #= [:[$slot]]
+card #String = [:[$slot]]
 held #= (wrap = card, ready = "RD")
 
 read type T {value T -> String: return held.ready}

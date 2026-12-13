@@ -96,6 +96,7 @@ enum SlotExpansionScope<'a> {
 #[derive(Default)]
 struct NamedFilledWrapperSetCache {
     resolved: FxHashMap<TemplateWrapperSetId, TemplateWrapperSetId>,
+    capture_remaps: FxHashMap<TemplateIrNodeId, TemplateIrNodeId>,
 }
 
 impl NamedFilledWrapperSetCache {
@@ -138,7 +139,10 @@ pub(crate) fn expand_tir_slot_placeholders_into(
     wrapper_template_id: TemplateIrId,
     replay: &TirSlotReplay<'_>,
     string_table: &StringTable,
-) -> SlotSchemaResult<TemplateIrNodeId> {
+) -> SlotSchemaResult<(
+    TemplateIrNodeId,
+    FxHashMap<TemplateIrNodeId, TemplateIrNodeId>,
+)> {
     let Some(template) = store.get_template(wrapper_template_id) else {
         return Err(internal_infrastructure_failure(
             "TIR slot expansion: wrapper template ID was not present in the store.",
@@ -153,7 +157,7 @@ pub(crate) fn expand_tir_slot_placeholders_into(
         string_table,
     };
 
-    expand_tir_slot_placeholders_from_node(
+    let root = expand_tir_slot_placeholders_from_node(
         store,
         services,
         root,
@@ -161,7 +165,8 @@ pub(crate) fn expand_tir_slot_placeholders_into(
         &mut named_filled_wrapper_sets,
         &mut visiting_wrapper_sets,
         SlotExpansionScope::All(replay),
-    )
+    )?;
+    Ok((root, named_filled_wrapper_sets.capture_remaps))
 }
 
 /// Resolves the `$supplied` guards of one wrapper application before runtime planning.
@@ -306,6 +311,39 @@ fn expand_tir_slot_placeholders_from_node(
     visiting_wrapper_sets: &mut FxHashSet<TemplateWrapperSetId>,
     scope: SlotExpansionScope<'_>,
 ) -> SlotSchemaResult<TemplateIrNodeId> {
+    if let Some(&expanded) = named_filled_wrapper_sets.capture_remaps.get(&node_id) {
+        return Ok(expanded);
+    }
+    let capture = store
+        .get_node(node_id)
+        .and_then(|node| node.ordered_slot_capture);
+    let expanded = expand_slot_node_inner(
+        store,
+        services,
+        node_id,
+        named_fill,
+        named_filled_wrapper_sets,
+        visiting_wrapper_sets,
+        scope,
+    )?;
+    if let Some(capture) = capture {
+        store.node_mut(expanded)?.ordered_slot_capture = Some(capture);
+        named_filled_wrapper_sets
+            .capture_remaps
+            .insert(node_id, expanded);
+    }
+    Ok(expanded)
+}
+
+fn expand_slot_node_inner(
+    store: &mut TemplateIrStore,
+    services: SlotFillServices<'_>,
+    node_id: TemplateIrNodeId,
+    named_fill: &FxHashMap<StringId, Vec<TemplateIrNodeId>>,
+    named_filled_wrapper_sets: &mut NamedFilledWrapperSetCache,
+    visiting_wrapper_sets: &mut FxHashSet<TemplateWrapperSetId>,
+    scope: SlotExpansionScope<'_>,
+) -> SlotSchemaResult<TemplateIrNodeId> {
     let Some(node) = store.get_node(node_id).cloned() else {
         return Err(internal_infrastructure_failure(
             "TIR slot expansion: node ID was not present in the store.",
@@ -399,7 +437,7 @@ fn expand_tir_slot_placeholders_from_node(
             }
             Ok(store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::SuppliedGuard {
-                    key: key.clone(),
+                    key: *key,
                     body: expanded,
                 },
                 node.span,
@@ -461,6 +499,39 @@ fn expand_tir_slot_placeholders_from_node(
             // publish an equivalent derived set on every replay.
             let mut wrapped_nodes = Vec::with_capacity(contribution_nodes.len());
             for node_id in contribution_nodes {
+                if let Some(forwarded_node) = store.get_node(*node_id)
+                    && let TemplateIrNodeKind::Slot {
+                        placeholder: forwarded,
+                    } = &forwarded_node.kind
+                    && !forwarded.closed
+                {
+                    let mut forwarded_node = forwarded_node.clone();
+                    let skips_parent_child_wrappers = forwarded.skip_parent_child_wrappers;
+                    let Some(set) = conditional_wrapper_set_for_contribution(
+                        store,
+                        placeholder.child_wrapper_set,
+                        placeholder.applied_child_wrapper_set,
+                        placeholder.skip_parent_child_wrappers,
+                        super::super::contribution_shape::ContributionShape::Child {
+                            skips_parent_child_wrappers,
+                        },
+                    )?
+                    else {
+                        wrapped_nodes.push(*node_id);
+                        continue;
+                    };
+                    let TemplateIrNodeKind::Slot { placeholder } = &mut forwarded_node.kind else {
+                        unreachable!("the forwarded node is a slot");
+                    };
+                    placeholder.applied_child_wrapper_set = Some(merge_wrapper_sets(
+                        store,
+                        placeholder.applied_child_wrapper_set,
+                        set,
+                    )?);
+                    placeholder.occurrence_id = store.next_slot_occurrence_id();
+                    wrapped_nodes.push(store.push_node(forwarded_node));
+                    continue;
+                }
                 let shape = classify_tir_contribution_node(store, *node_id)?;
                 let current_node_id = if shape.is_child_template_contribution()
                     || tir_node_is_control_flow_root(store, *node_id)?
@@ -572,11 +643,16 @@ fn expand_tir_slot_placeholders_from_node(
             let expanded_child_template_id = if expanded_child_root == child_root {
                 child_template_id
             } else {
-                store.push_structurally_derived_template(
+                let derived = store.push_structurally_derived_template(
                     child_template_id,
                     expanded_child_root,
                     DerivedTemplateMetadata::preserve_source(),
-                )?
+                )?;
+                store.remap_ordered_slot_fold_sources(
+                    derived,
+                    &named_filled_wrapper_sets.capture_remaps,
+                );
+                derived
             };
 
             // The derived template is a structural version of this same occurrence, so it
@@ -594,6 +670,8 @@ fn expand_tir_slot_placeholders_from_node(
                 node.span,
             );
             expanded.is_head_receiver_application = node.is_head_receiver_application;
+            expanded.inherits_slot_contract = node.inherits_slot_contract;
+            expanded.ordered_role = node.ordered_role;
             Ok(store.push_node(expanded))
         }
 

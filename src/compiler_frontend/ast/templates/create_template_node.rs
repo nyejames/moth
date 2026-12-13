@@ -83,6 +83,8 @@ type TemplateConstructionResult = Result<Template, TemplateError>;
 pub(crate) struct PreparedTemplateConstruction {
     pub(crate) template: Template,
     pub(crate) preparation: TemplatePreparation,
+    pub(super) retained_slot_default:
+        Option<Box<super::template_head_parser::core_directives::RetainedSlotDefault>>,
 }
 
 type PreparedTemplateConstructionResult = Result<PreparedTemplateConstruction, TemplateError>;
@@ -471,6 +473,8 @@ impl Template {
                 ..
             },
         );
+        construction_context.enclosing_output = receiving.enclosing_output;
+        construction_context.inherited_slot_output = receiving.inherited_slot_output;
 
         construction_context.classified_head = receiving.classified_head;
         construction_context.ordered_spread_receiver = receiving.ordered_spread_receiver;
@@ -494,7 +498,7 @@ impl Template {
             });
         } else {
             if let Some(output) = resolve_construction_output(
-                receiving,
+                &receiving,
                 type_interner.environment(),
                 token_stream,
                 string_table,
@@ -557,12 +561,46 @@ impl Template {
         // parser hands wrappers to nested templates and slot declarations.
         finish_child_decorators(&mut build_state, &context.template_ir_store)?;
 
+        let slot_intake = receiving.slot_intake.as_ref();
+        let routed_body_argument = match build_state.kind {
+            TemplateType::SlotInsert(key) => slot_intake.and_then(|cursor| cursor.named(key)),
+            TemplateType::Supplied(_) => slot_intake
+                .and_then(|cursor| cursor.argument(super::tir::SlotContributionPart::Run)),
+            _ if receiving.inherited_slot_output.is_some() => slot_intake
+                .and_then(|cursor| cursor.argument(super::tir::SlotContributionPart::Separate)),
+            _ => None,
+        };
+        if let Some(argument) = routed_body_argument {
+            construction_context.inherited_slot_output = Some(argument.output());
+            construction_context.inherited_slot_intake =
+                slot_intake.map(|cursor| cursor.for_argument(argument));
+        } else if matches!(build_state.kind, TemplateType::Supplied(_)) {
+            // The guard owns its render scratch, not the contract for the slots it declares.
+            construction_context.inherited_slot_output = construction_context
+                .enclosing_output
+                .or(construction_context.output());
+        }
+
+        if construction_context.output().is_none()
+            && matches!(
+                build_state.kind,
+                TemplateType::Comment | TemplateType::SlotDefinition(_)
+            )
+        {
+            // A marker has no construction of its own. Its helper root supplies
+            // neither a value nor type evidence to the surrounding body.
+            construction_context.set_output(ConstructionOutput::Text);
+        }
+
         if token_stream.current_tag() == TokenTag::TEMPLATE_CLOSE
             && matches!(
                 build_state.kind,
                 TemplateType::SlotInsert(_) | TemplateType::Supplied(_)
             )
         {
+            if construction_context.output().is_none() {
+                construction_context.set_output(ConstructionOutput::Text);
+            }
             // An explicitly empty insert or selected guard emits empty text. A body
             // that exists but produces no output remains structurally unselected.
             construction_context.record_text(
@@ -843,11 +881,9 @@ pub(crate) fn complete_deferred_template<'env>(
             }
         }
     }
-    let services = session.session_services();
     let output = select_inferred_output(
         construction,
-        services.context,
-        services.type_interner,
+        &mut session.session_services(),
         retained_failure,
     )?;
     let mut intakes = intakes.into_iter().peekable();
@@ -948,6 +984,7 @@ fn prepare_template_finish(
                 expression_builder: services.expression_builder,
                 const_values: services.const_values,
                 string_table: services.string_table,
+                environment: services.type_interner.environment(),
             },
         )?;
     }
@@ -1050,6 +1087,8 @@ fn finish_prepared_template(
                 ),
                 external_package_registry: Some(context.external_package_registry.as_ref()),
             },
+            type_interner.environment(),
+            context,
         )?;
         tir_reference.root = store.push_structurally_derived_template(
             template_id,
@@ -1068,6 +1107,40 @@ fn finish_prepared_template(
     }
     if skip_linear_formatting && !tir_reference.phase.is_at_least(TemplateTirPhase::Composed) {
         tir_reference.phase = TemplateTirPhase::Composed;
+    }
+
+    {
+        let mut store = context.template_ir_store.borrow_mut();
+        let root = store.get_template(tir_reference.root).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Completed template was absent while validating its slot schema.",
+            )
+        })?;
+        if root.summary.has_open_slots_or_guards()
+            || root.summary.insert_contribution_count != 0
+            || root.conditional_child_wrapper_set.is_some()
+            || tir_reference.context.wrapper_context.is_some()
+            || matches!(root.kind, TemplateType::SlotInsert(_))
+        {
+            let schema = super::tir::collect_tir_slot_schema_with_context(
+                &store,
+                tir_reference.root,
+                tir_reference.context,
+            )?;
+            if let Some(conflict) = schema.conflict() {
+                return Err(templates::invalid_template_slot(
+                    InvalidTemplateSlotReason::ConflictingReceivingTypes,
+                    None,
+                    None,
+                    conflict.later.span,
+                )
+                .with_local_label_cover(conflict.earlier.span.into(),
+                    crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage::PreviousDeclaration)
+                .into());
+            }
+            store.remember_completed_slot_schema(tir_reference, std::rc::Rc::new(schema));
+        }
     }
 
     // A const-required template whose scope is an independent numeric root owns its retained
@@ -1114,16 +1187,10 @@ fn finish_prepared_template(
             context,
         )?;
         let capacity_bound = if preparation.facts.has_retained_numeric_intakes {
-            if type_interner
-                .environment()
-                .collection_fixed_capacity(view.root_template()?.output.result_type())
-                .is_some()
-            {
-                context
-                    .numeric_state_mut()
-                    .pending_capacity_proofs
-                    .push(tir_reference);
-            }
+            context
+                .numeric_state_mut()
+                .pending_capacity_proofs
+                .push(tir_reference);
             None
         } else {
             prove_fixed_template_capacity(
@@ -1217,6 +1284,7 @@ fn finish_prepared_template(
     Ok(PreparedTemplateConstruction {
         template,
         preparation: template_preparation,
+        retained_slot_default: build_state.retained_slot_default,
     })
 }
 
@@ -1359,9 +1427,6 @@ fn reject_ordered_lane_node(
         return Ok(());
     };
     let restriction = match &node.kind {
-        TemplateIrNodeKind::Slot { .. } | TemplateIrNodeKind::RuntimeSlotSite { .. } => {
-            Some(OrderedConstructionRestriction::Slot)
-        }
         TemplateIrNodeKind::InsertContribution { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => {
             Some(OrderedConstructionRestriction::Insert)

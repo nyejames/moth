@@ -111,6 +111,15 @@ pub(super) fn parse_child_decorator_directive(
     let assignment_span = Some(token_stream.current_span());
     // The decorator owns one operand, so its value parse stops before a second operand and this
     // boundary reports the extra value with the directive name and span.
+    // The operand's contract does not establish the enclosing template's output.
+    // Inline decorator templates are still parsed as character constructions.
+    let expected = if token_stream.current_tag() == TokenTag::TEMPLATE_HEAD {
+        crate::compiler_frontend::type_coercion::parse_context::ExpectedType::Known(
+            type_interner.environment().builtins().string,
+        )
+    } else {
+        crate::compiler_frontend::type_coercion::parse_context::ExpectedType::Infer
+    };
     let expression = match parse_directive_operand_expression(
         token_stream,
         context,
@@ -121,6 +130,7 @@ pub(super) fn parse_child_decorator_directive(
         string_table,
         path_fork,
         StoredTemplateUse::TEMPLATE_HEAD,
+        expected,
     ) {
         Ok(expression) => expression.id(),
         // A decorator value must be known at this boundary, so a retained

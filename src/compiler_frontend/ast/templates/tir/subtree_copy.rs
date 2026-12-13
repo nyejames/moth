@@ -353,7 +353,7 @@ fn copy_tir_node_with_active_slot_plan(
 
     let span = source_node.span;
 
-    match source_node.kind {
+    let copied: Result<_, TemplateError> = match source_node.kind {
         TemplateIrNodeKind::Text {
             text,
             byte_len,
@@ -420,7 +420,7 @@ fn copy_tir_node_with_active_slot_plan(
                 ));
             }
 
-            copy_state.record_slot();
+            copy_state.record_slot(placeholder.closed);
             let source_occurrence_id = placeholder.occurrence_id;
             let copied_occurrence_id = store.next_slot_occurrence_id();
             if let Some(identity_remap) = identity_remap.as_deref_mut() {
@@ -528,6 +528,8 @@ fn copy_tir_node_with_active_slot_plan(
                 span,
             );
             node.is_head_receiver_application = source_node.is_head_receiver_application;
+            node.inherits_slot_contract = source_node.inherits_slot_contract;
+            node.ordered_role = source_node.ordered_role;
             Ok(store.push_node(node))
         }
 
@@ -690,6 +692,7 @@ fn copy_tir_node_with_active_slot_plan(
                     expression_site,
                     origin,
                     output,
+                    routed_argument,
                     receiver_witness,
                     text_body_interpolation,
                 } => {
@@ -704,6 +707,7 @@ fn copy_tir_node_with_active_slot_plan(
                         expression_site: copied_site,
                         origin,
                         output,
+                        routed_argument,
                         receiver_witness,
                         text_body_interpolation,
                     }
@@ -833,7 +837,16 @@ fn copy_tir_node_with_active_slot_plan(
                 .map_err(TemplateError::from)?;
             Ok(node_id)
         }
+    };
+    let copied = copied?;
+    if let Some(capture) = source_node.ordered_slot_capture {
+        store.node_mut(copied)?.ordered_slot_capture = Some(capture);
+        copy_state
+            .ordered_capture_remaps
+            .entry(source_node_id)
+            .or_insert(copied);
     }
+    Ok(copied)
 }
 
 /// Copies a retained control-flow body and its optional prepared loop wrapper.
@@ -950,6 +963,10 @@ fn copy_tir_template_with_active_slot_plan(
         new_root,
         crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(),
     )?;
+    store.remap_ordered_slot_fold_sources(template_id, &child_state.ordered_capture_remaps);
+    copy_state
+        .ordered_capture_remaps
+        .extend(child_state.ordered_capture_remaps);
     if let Some(identity_remap) = identity_remap {
         identity_remap
             .reachability

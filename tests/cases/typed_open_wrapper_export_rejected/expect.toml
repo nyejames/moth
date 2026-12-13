@@ -1,0 +1,11 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052"]
+message_contains = ["Apply it locally and export the completed value"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+reason = "invalid_template_slot.non_portable_typed_wrapper"
+path = "input/typed/@mod.moth"
+line = 2

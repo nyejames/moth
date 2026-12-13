@@ -44,6 +44,8 @@ pub(crate) struct TemplateIrSummary {
 
     /// Structural `Slot` placeholders, including closed fallback occurrences.
     pub(crate) slot_count: u32,
+    pub(crate) closed_slot_count: u32,
+    pub(crate) has_nested_slots_or_guards: bool,
 
     /// Converted runtime slot sites. Separate from `slot_count`.
     pub(crate) runtime_slot_site_count: u32,
@@ -67,6 +69,8 @@ impl TemplateIrSummary {
             child_template_count: 0,
             head_node_count: 0,
             slot_count: 0,
+            closed_slot_count: 0,
+            has_nested_slots_or_guards: false,
             runtime_slot_site_count: 0,
             runtime_slot_contribution_source_count: 0,
             insert_contribution_count: 0,
@@ -104,8 +108,13 @@ impl TemplateIrSummary {
         self.child_template_count += 1;
     }
 
-    pub(crate) fn record_slot(&mut self) {
+    pub(crate) fn record_slot(&mut self, closed: bool) {
         self.slot_count += 1;
+        self.closed_slot_count += u32::from(closed);
+    }
+
+    pub(crate) fn has_open_slots_or_guards(&self) -> bool {
+        self.slot_count > self.closed_slot_count || self.has_nested_slots_or_guards
     }
 
     pub(crate) fn record_control_flow(&mut self) {
@@ -141,6 +150,8 @@ impl TemplateIrSummary {
         self.dynamic_expression_count += fill.dynamic_expression_count;
         self.child_template_count += fill.child_template_count;
         self.slot_count += fill.slot_count;
+        self.closed_slot_count += fill.closed_slot_count;
+        self.has_nested_slots_or_guards |= fill.has_nested_slots_or_guards;
         self.runtime_slot_site_count += fill.runtime_slot_site_count;
         self.runtime_slot_contribution_source_count += fill.runtime_slot_contribution_source_count;
         self.insert_contribution_count += fill.insert_contribution_count;
@@ -159,6 +170,7 @@ impl TemplateIrSummary {
     pub(crate) fn apply_fill_replacements(
         &mut self,
         removed_slots: u32,
+        removed_closed_slots: u32,
         fill_facts: &TemplateIrSummary,
         introduced_depth: usize,
     ) -> Result<(), InfrastructureFailure> {
@@ -168,6 +180,7 @@ impl TemplateIrSummary {
                 "TIR summary replacement removed more slots than the source template summary records.",
             )
         })?;
+        self.closed_slot_count -= removed_closed_slots;
         self.add_fill_facts(fill_facts);
         self.max_depth = self.max_depth.max(introduced_depth);
         Ok(())
@@ -322,16 +335,23 @@ fn accumulate_nodes(
                     completed_templates,
                 )?;
                 summary.record_child_template();
+                if let Some(child) = store.get_template(reference.root) {
+                    summary.has_nested_slots_or_guards |= child.summary.has_open_slots_or_guards()
+                        || reference.context.wrapper_context.is_some()
+                        || child.conditional_child_wrapper_set.is_some()
+                        || child.summary.insert_contribution_count != 0;
+                }
             }
 
-            TemplateIrNodeKind::Slot { .. } => {
-                summary.record_slot();
+            TemplateIrNodeKind::Slot { placeholder } => {
+                summary.record_slot(placeholder.closed);
             }
 
             TemplateIrNodeKind::SuppliedGuard { body, .. } => {
                 // A guard may emit nothing, so a child template whose output contains one
                 // must take output-conditioned wrappers rather than unconditional ones.
                 summary.record_control_flow();
+                summary.has_nested_slots_or_guards = true;
                 accumulate_nodes(
                     store,
                     std::slice::from_ref(body),

@@ -298,7 +298,7 @@ pub(super) fn compose_wrapper_application(
         (runtime_template_id, rebased_context)
     } else {
         let replay = routed.replay_buckets();
-        let expanded_root = super::schema::expand_tir_slot_placeholders_into(
+        let (expanded_root, capture_remaps) = super::schema::expand_tir_slot_placeholders_into(
             store,
             inputs.expressions,
             inputs.const_values,
@@ -327,6 +327,30 @@ pub(super) fn compose_wrapper_application(
 
         let composed_template_id =
             build_composed_wrapper_template(store, wrapper_reference.root, expanded_root)?;
+        store.remap_ordered_slot_fold_sources(composed_template_id, &capture_remaps);
+        let mut ordered_sources = Vec::new();
+        for (key, node) in routed.authored_nodes() {
+            let Some(receiving) = schema.receiving_type(key) else {
+                continue;
+            };
+            if !receiving.output.is_ordered() {
+                continue;
+            }
+            let Some(authored) = store.get_node(node) else {
+                continue;
+            };
+            // A forwarded placeholder is not an authored value. Its later
+            // application captures the payload that actually supplies it.
+            if matches!(&authored.kind, TemplateIrNodeKind::Slot { .. }) {
+                continue;
+            }
+            let capture = &mut store.node_mut(node)?.ordered_slot_capture;
+            if capture.is_none() {
+                *capture = Some((node, receiving.output));
+            }
+            ordered_sources.push(node);
+        }
+        store.record_ordered_slot_fold_sources(composed_template_id, ordered_sources);
 
         (composed_template_id, composed_context)
     };

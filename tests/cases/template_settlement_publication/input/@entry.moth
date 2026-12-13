@@ -6,12 +6,12 @@
 
 local #= [:<p>[$slot = "Draft"]</p>]
 local_text #= [local:]
-box #= [$before "<b>", $after "</b>":[$slot]]
-local_presence #= [:[$supplied a:][$supplied b:B][$slot]]
-local_printing #= [:[$slot a][$supplied b:B]]
+box #String = [$before "<b>", $after "</b>":[$slot]]
+local_presence #String = [:[$supplied a:][$supplied b:B][$slot]]
+local_printing #String = [:[$slot a][$supplied b:B]]
 local_closed_guard #= [:[local_presence:][$slot dummy]]
 local_closed_empty #= [:[local_printing:[$in a:[""]]][$slot dummy]]
-local_guard_only #= [:[$supplied a:][$supplied b:B]]
+local_guard_only #String = [:[$supplied a:][$supplied b:B]]
 local_bare_alias #= local
 local_grouped #= ((local))
 local_grouped_record #= (wrapped = (local), ready = "ok")
@@ -19,17 +19,17 @@ fill #= [$in a:chosen]
 local_grouped_fill #= (fill)
 local_file_card #= @article.mtf
 local_grouped_file_card #= ((@article.mtf))
-local_selected_loop #= [:[$supplied flag:[loop 0 to 1 |i|:[i][" "]]][$slot]]
-local_skipped_guard #= [:[$supplied flag:[if false:never]]]
+local_selected_loop #String = [:[$supplied flag:[loop 0 to 1 |i|:[i][" "]]][$slot]]
+local_skipped_guard #String = [:[$supplied flag:[if false:never]]]
 local_mixed_skip #= [:[loop 0 to 0 |i|:never][loop false:never][if false:never][$slot]]
-local_prefix #= [:[$slot pre]]
-local_suffix #= [:[$slot post]]
-bare_decorators #= [$before local_prefix, $after local_suffix:[$slot]]
-grouped_decorators #= [$before (local_prefix), $after ((local_suffix)):[$slot]]
-imported_decorators #= [$before (imported.prefix), $after ((imported.suffix)):[$slot]]
-forwarded_decorators #= [$before (forwarded.prefix), $after ((forwarded.suffix)):[$slot]]
-bare_file_decorator #= [$before @prefix.mtf:[$slot]]
-grouped_file_decorator #= [$before (@prefix.mtf):[$slot]]
+local_prefix #String = [:[$slot pre]]
+local_suffix #String = [:[$slot post]]
+bare_decorators #String = [$before local_prefix, $after local_suffix:[$slot]]
+grouped_decorators #String = [$before (local_prefix), $after ((local_suffix)):[$slot]]
+imported_decorators #String = [$before (imported.prefix), $after ((imported.suffix)):[$slot]]
+forwarded_decorators #String = [$before (forwarded.prefix), $after ((forwarded.suffix)):[$slot]]
+bare_file_decorator #String = [$before @prefix.mtf:[$slot]]
+grouped_file_decorator #String = [$before (@prefix.mtf):[$slot]]
 
 count #{numbers [I32], rows [String] -> I32:
     return numbers.length() * 10 + rows.length()

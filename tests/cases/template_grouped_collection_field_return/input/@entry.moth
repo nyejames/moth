@@ -1,4 +1,4 @@
-card #= [:[$slot]]
+card #String = [:[$slot]]
 held #= (wrap = card, members = ["A", "B"])
 
 read_members {-> [String]: return held.members}

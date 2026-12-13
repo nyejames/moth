@@ -39,22 +39,13 @@ pub(in crate::compiler_frontend::ast) fn prove_fixed_template_capacity(
     constants: &ConstValueStore,
     strings: &StringTable,
 ) -> Result<Option<usize>, TemplateError> {
-    let template = view.root_template()?;
-    let Some(capacity) = types.collection_fixed_capacity(template.output.result_type()) else {
-        return Ok(None);
-    };
     let proof = Proof {
         types,
         expressions,
         constants,
         strings,
     };
-    let bound = proof.template(view, Input::default())?;
-    Ok(Some(
-        bound
-            .maximum
-            .prove(capacity, bound.span.or(template.span))?,
-    ))
+    Ok(proof.template_with_capacity(view, Input::default())?.1)
 }
 
 struct Proof<'a> {
@@ -139,12 +130,30 @@ impl Bound {
 
 impl Proof<'_> {
     fn template(&self, view: &TirView<'_>, input: Input<'_>) -> Result<Bound, TemplateError> {
+        Ok(self.template_with_capacity(view, input)?.0)
+    }
+
+    fn template_with_capacity(
+        &self,
+        view: &TirView<'_>,
+        input: Input<'_>,
+    ) -> Result<(Bound, Option<usize>), TemplateError> {
         let template = view.root_template()?;
         let output = self.node(view, template.root, input)?;
-        match template.conditional_child_wrapper_set {
-            Some(set) if output.can_emit => self.wrappers(view, set, output, template.span),
-            _ => Ok(output),
-        }
+        let output = match template.conditional_child_wrapper_set {
+            Some(set) if output.can_emit => self.wrappers(view, set, output, template.span)?,
+            _ => output,
+        };
+        let proven = self
+            .types
+            .collection_fixed_capacity(template.output.result_type())
+            .map(|capacity| {
+                output
+                    .maximum
+                    .prove(capacity, output.span.or(template.span))
+            })
+            .transpose()?;
+        Ok((output, proven))
     }
 
     fn node(
@@ -178,33 +187,43 @@ impl Proof<'_> {
                 site_id,
                 ..
             } => {
-                if node.ordered_role == Some(OrderedContributionRole::StoreOne) {
-                    return Ok(Bound::known(1, span));
-                }
+                let store_one = node.ordered_role == Some(OrderedContributionRole::StoreOne);
                 let value = view
                     .effective_expression_for_site(self.expressions, *site_id)?
                     .unwrap_or(self.expressions.view(*expression)?);
+                if store_one {
+                    if let ExpressionOperationView::Template(template) = value.operation() {
+                        self.template(&view.nested_template_value(template.tir_reference)?, input)?;
+                    }
+                    return Ok(Bound::known(1, span));
+                }
                 if node.ordered_role == Some(OrderedContributionRole::SpliceElements) {
+                    let bound = if let ExpressionOperationView::Template(template) =
+                        value.operation()
+                    {
+                        self.template(&view.nested_template_value(template.tir_reference)?, input)?
+                    } else {
+                        self.sequence(value)?
+                    };
                     Bound {
                         span: span.or(value.span()),
-                        ..self.sequence(value)?
+                        ..bound
                     }
+                } else if view.store().is_skipped_inline_fold(*expression) {
+                    Bound::known(0, span)
                 } else {
-                    Bound {
-                        can_emit: true,
-                        ..self.formatted_expression(view, value, input)?
-                    }
+                    self.formatted_expression(view, value, input)?
                 }
             }
             TemplateIrNodeKind::ChildTemplate {
                 reference,
                 occurrence_id,
             } => {
+                let child = view.structural_child(*reference)?;
+                let mut bound = self.template(&child, input)?;
                 if node.ordered_role == Some(OrderedContributionRole::StoreOne) {
                     return Ok(Bound::known(1, span));
                 }
-                let child = view.structural_child(*reference)?;
-                let mut bound = self.template(&child, input)?;
                 if node.is_head_receiver_application {
                     bound = bound.at(view.root_template()?.span.or(span));
                 }
@@ -252,13 +271,13 @@ impl Proof<'_> {
             } => {
                 let effective =
                     effective_loop_header_for_view(view, self.expressions, header, *header_sites)?;
-                let Some(count) = self.loop_count(effective.as_ref().unwrap_or(header))? else {
-                    return Ok(Bound::unknown(span));
-                };
-                if count == 0 {
+                let count = self.loop_count(effective.as_ref().unwrap_or(header))?;
+                if count == Some(0) {
                     return Ok(Bound::known(0, span));
                 }
-                let aggregate = self.node(view, *body, input)?.repeat(count, span);
+                let body = self.node(view, *body, input)?;
+                let aggregate =
+                    count.map_or_else(|| Bound::unknown(span), |count| body.repeat(count, span));
                 match aggregate_wrapper {
                     Some(wrapper) if aggregate.can_emit => self.node(
                         view,
@@ -365,9 +384,15 @@ impl Proof<'_> {
             .ok_or_else(missing_proof_input)?;
         for &wrapper in &wrappers.wrappers {
             let wrapped = view.wrapper(wrapper)?;
-            let route =
+            let route = if let Some(schema) = view
+                .store()
+                .completed_slot_schema(wrapper.root, wrapper.context)
+            {
+                schema.wrapper_slot_routing()
+            } else {
                 collect_tir_slot_schema_with_context(view.store(), wrapper.root, wrapper.context)?
-                    .wrapper_slot_routing();
+                    .wrapper_slot_routing()
+            };
             let output = self.template(
                 &wrapped,
                 Input {
@@ -375,7 +400,7 @@ impl Proof<'_> {
                     aggregate: None,
                 },
             )?;
-            child = if route.has_any_slots {
+            child = if route.loose_fill_target_key.is_some() {
                 output.at(applying_span)
             } else {
                 child.add(output, applying_span).at(applying_span)
@@ -415,19 +440,25 @@ impl Proof<'_> {
         value: ExpressionView<'_>,
         input: Input<'_>,
     ) -> Result<Bound, TemplateError> {
-        let type_id = value.value_type_id()?;
-        if self.types.collection_element_type(type_id) == Some(self.types.builtins().char) {
-            if let ExpressionOperationView::Template(template) = value.operation() {
-                return self.template(&view.nested_template_value(template.tir_reference)?, input);
-            }
-            return self.sequence(value);
+        if let ExpressionOperationView::Template(template) = value.operation() {
+            return self.template(&view.nested_template_value(template.tir_reference)?, input);
         }
-        Ok(
+        let type_id = value.value_type_id()?;
+        let bound = if type_id == self.types.builtins().string
+            || self.types.collection_element_type(type_id) == Some(self.types.builtins().char)
+        {
+            self.sequence(value)?
+        } else {
             maximum_scalar_format_width(type_id, self.types).map_or_else(
                 || Bound::unknown(value.span()),
                 |width| Bound::known(width, value.span()),
-            ),
-        )
+            )
+        };
+        // Interpolating a completed value selects it even when it is empty.
+        Ok(Bound {
+            can_emit: true,
+            ..bound
+        })
     }
 
     fn sequence(&self, value: ExpressionView<'_>) -> Result<Bound, TemplateError> {

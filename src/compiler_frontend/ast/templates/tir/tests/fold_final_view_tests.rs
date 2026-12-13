@@ -2760,6 +2760,7 @@ fn final_view_runtime_slot_application_requires_handoff() {
                 },
                 contribution_sources: Vec::new(),
                 slot_sites: Vec::new(),
+                inherits_slot_plan: false,
             };
             let expression = runtime_slot_application_handoff_expr(
                 expressions,

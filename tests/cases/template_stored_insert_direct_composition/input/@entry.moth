@@ -25,7 +25,7 @@ $safe_math
 inactive {  -> String:
     $fast_math
     if false:
-        insert #= [$in title:[1 + 2]]
+        insert #String = [$in title:[1 + 2]]
     ;
     return "selected"
 }

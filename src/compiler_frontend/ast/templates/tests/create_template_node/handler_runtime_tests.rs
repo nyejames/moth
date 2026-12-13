@@ -242,7 +242,7 @@ fn const_required_template_if_allows_unresolved_slot_wrapper() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, context, _string_table) = parse_const_required_template(
-        "[if true:
+        "[$raw, if true:
             [$slot]
         ]",
         &mut expression_builder,
@@ -2174,7 +2174,7 @@ fn runtime_template_if_allows_resolved_slot_through_tir_view_overlay() {
         &mut template,
         &mut store,
         occurrence_id,
-        TirSlotResolution::missing(key.clone()),
+        TirSlotResolution::missing(key),
     );
 
     drop(store);

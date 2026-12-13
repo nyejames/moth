@@ -18,7 +18,6 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathTable};
 use crate::compiler_frontend::symbols::string_interning::FrozenStringTable;
 use crate::compiler_frontend::tokenizer::tokens::SourceTokens;
 use crate::compiler_frontend::tokenizer::tokens::TokenCursor;
-use crate::compiler_frontend::tokenizer::tokens::TokenPayloadOrigin;
 use crate::compiler_frontend::tokenizer::tokens::TokenRange;
 use crate::compiler_frontend::tokenizer::tokens::TokenSequenceId;
 use crate::compiler_frontend::tokenizer::tokens::TokenSequenceView;
@@ -104,7 +103,7 @@ pub(crate) struct BodyParseOwner<'a> {
     pub(crate) owner: &'a Arc<SourceTokens>,
     pub(crate) token_range: TokenRange,
     pub(crate) token_sequence: Option<TokenSequenceId>,
-    pub(crate) payload_origin: Option<TokenPayloadOrigin<'a>>,
+    pub(crate) payload_origin: Option<&'a Arc<FrozenStringTable>>,
 }
 
 impl BodyParseOwner<'_> {
@@ -120,7 +119,7 @@ impl BodyParseOwner<'_> {
             None => AstCursor::from_source_tokens(self.owner, self.token_range)?,
         };
         let cursor = match self.payload_origin {
-            Some(origin) => cursor.with_payload_origin(origin),
+            Some(strings) => cursor.with_payload_strings(strings),
             None => cursor,
         };
         Ok((cursor, self.owner.source()))
@@ -215,9 +214,7 @@ impl GenericFunctionBody {
             Self::Materialised {
                 source_string_table: Some(source_strings),
                 ..
-            } => Some(TokenPayloadOrigin {
-                strings: source_strings.as_ref(),
-            }),
+            } => Some(source_strings),
             Self::Source { .. } | Self::Materialised { .. } => None,
         };
         BodyParseOwner {

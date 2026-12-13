@@ -277,6 +277,8 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_loop_aggregate_wrapp
     receiver: Option<&HeadReceiver>,
     template_ir_store: &mut TemplateIrStore,
     inputs: &WrapperApplicationInputs<'_>,
+    environment: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
+    scope: &crate::compiler_frontend::ast::ScopeContext,
 ) -> Result<TemplateIrNodeId, TemplateError> {
     // Derive the head-prefix TIR nodes from the owning template's parser-emitted
     // root children. Reusing those exact nodes preserves parser identity and
@@ -288,7 +290,14 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_loop_aggregate_wrapp
         &head_prefix_nodes,
         template_ir_store,
     )?;
-    apply_head_receiver(template_ir_store, aggregate_root, receiver, inputs)
+    apply_head_receiver(
+        template_ir_store,
+        aggregate_root,
+        receiver,
+        inputs,
+        environment,
+        scope,
+    )
 }
 
 /// Extracts the head-prefix TIR nodes from the owning template's parser-emitted

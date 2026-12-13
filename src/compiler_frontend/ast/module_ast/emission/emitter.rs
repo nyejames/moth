@@ -1854,6 +1854,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         let PreparedTemplateConstruction {
             template,
             preparation,
+            ..
         } = construction;
         let reference = template.tir_reference;
         let store = context.template_ir_store.borrow();

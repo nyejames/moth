@@ -1,7 +1,7 @@
 @provider as imported
 @provider holder as imported_holder
 
-card #= [:[$slot]]
+card #String = [:[$slot]]
 holder #= (open = card, done = "local")
 
 local_bare { -> String: return holder.open }

@@ -1,10 +1,11 @@
 //! Applies the single receiver selected by head intake to an authored fill.
 
+use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::TemplateType;
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
-use crate::compiler_frontend::ast::templates::tir::slot_layout::{
-    TirSlotSchema, collect_tir_slot_schema_with_context,
+use crate::compiler_frontend::ast::templates::tir::{
+    ConstructionOutput, RoutedSlotArgument, TirSlotSchema, collect_tir_slot_schema_with_context,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrNode, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore, TemplateTirReference,
@@ -14,9 +15,11 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
 use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
 use super::contributions::route_tir_fill_nodes_against_schema;
 use super::helpers::{
@@ -24,21 +27,132 @@ use super::helpers::{
     rebuild_root_sequence,
 };
 
+/// One positional boundary rule for authored intake and completed TIR routing.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct LooseSlotCursor {
+    next: usize,
+    pending: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SlotContributionPart {
+    Separate,
+    Run,
+    Layout,
+}
+
+impl LooseSlotCursor {
+    pub(super) fn select(&mut self, part: SlotContributionPart) -> usize {
+        use SlotContributionPart::*;
+        if !matches!(part, Separate)
+            && let Some(index) = self.pending
+        {
+            return index;
+        }
+        let index = self.next;
+        if !matches!(part, Layout) {
+            self.next += 1;
+            self.pending = matches!(part, Run).then_some(index);
+        }
+        index
+    }
+
+    pub(super) fn argument_at(
+        schema: &TirSlotSchema,
+        position: usize,
+    ) -> Option<RoutedSlotArgument> {
+        schema.routed_argument(schema.loose_target_at(position)?)
+    }
+}
+
+/// A receiver's schema and current boundary, also lent to an immediate structural body.
+#[derive(Clone, Debug)]
+pub(crate) struct SlotIntakeCursor {
+    schema: Rc<TirSlotSchema>,
+    loose: LooseSlotCursor,
+    inherited: Option<RoutedSlotArgument>,
+}
+
+impl SlotIntakeCursor {
+    pub(crate) fn argument(&self, part: SlotContributionPart) -> Option<RoutedSlotArgument> {
+        self.inherited.or_else(|| {
+            let mut loose = self.loose;
+            LooseSlotCursor::argument_at(&self.schema, loose.select(part))
+        })
+    }
+
+    pub(crate) fn named(
+        &self,
+        key: crate::compiler_frontend::ast::templates::template::SlotKey,
+    ) -> Option<RoutedSlotArgument> {
+        self.schema.routed_argument(key)
+    }
+
+    pub(crate) fn for_argument(&self, argument: RoutedSlotArgument) -> Self {
+        Self {
+            inherited: Some(argument),
+            ..self.clone()
+        }
+    }
+}
+
 /// Parser-owned receiver identity. The node ID survives formatting of its siblings.
 #[derive(Debug)]
 pub(in crate::compiler_frontend::ast::templates) struct HeadReceiver {
     pub(super) node: TemplateIrNodeId,
-    schema: TirSlotSchema,
+    pub(in crate::compiler_frontend::ast::templates) intake: SlotIntakeCursor,
+    pub(in crate::compiler_frontend::ast::templates) output: ConstructionOutput,
     pub(in crate::compiler_frontend::ast::templates) span: SourceSpanCover,
 }
 
 impl HeadReceiver {
     pub(in crate::compiler_frontend::ast::templates) fn new(
         node: TemplateIrNodeId,
-        schema: TirSlotSchema,
+        schema: impl Into<Rc<TirSlotSchema>>,
+        output: ConstructionOutput,
         span: SourceSpanCover,
     ) -> Self {
-        Self { node, schema, span }
+        Self {
+            node,
+            intake: SlotIntakeCursor {
+                schema: schema.into(),
+                loose: LooseSlotCursor::default(),
+                inherited: None,
+            },
+            output,
+            span,
+        }
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn record_argument(
+        &mut self,
+        part: SlotContributionPart,
+    ) {
+        self.intake.loose.select(part);
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn has_typed_contract(&self) -> bool {
+        self.output.constructs_collection() || !self.intake.schema.is_portable_text()
+    }
+
+    /// Owns the positional advance for one contiguous run of authored body text.
+    pub(in crate::compiler_frontend::ast::templates) fn route_body_text(
+        &mut self,
+        layout: bool,
+    ) -> bool {
+        if self.intake.loose.pending.is_some() {
+            return true;
+        }
+        if layout
+            || !self
+                .intake
+                .argument(SlotContributionPart::Run)
+                .is_some_and(|argument| argument.output().is_text())
+        {
+            return false;
+        }
+        self.intake.loose.select(SlotContributionPart::Run);
+        true
     }
 
     pub(in crate::compiler_frontend::ast::templates) fn second_receiver_error(
@@ -58,7 +172,7 @@ impl HeadReceiver {
 pub(in crate::compiler_frontend::ast::templates) fn open_receiver_schema(
     store: &TemplateIrStore,
     reference: TemplateTirReference,
-) -> Result<Option<TirSlotSchema>, InfrastructureFailure> {
+) -> Result<Option<Rc<TirSlotSchema>>, InfrastructureFailure> {
     let template = store.get_template(reference.root).ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -71,8 +185,11 @@ pub(in crate::compiler_frontend::ast::templates) fn open_receiver_schema(
     ) {
         return Ok(None);
     }
+    if let Some(schema) = store.completed_slot_schema(reference.root, reference.context) {
+        return Ok(schema.has_any_slots().then(|| Rc::clone(schema)));
+    }
     let schema = collect_tir_slot_schema_with_context(store, reference.root, reference.context)?;
-    Ok(schema.has_any_slots().then_some(schema))
+    Ok(schema.has_any_slots().then(|| Rc::new(schema)))
 }
 
 pub(in crate::compiler_frontend::ast::templates) fn reject_direct_slot_spread(
@@ -94,6 +211,8 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
     root: TemplateIrNodeId,
     receiver: Option<&HeadReceiver>,
     inputs: &WrapperApplicationInputs<'_>,
+    environment: &TypeEnvironment,
+    scope: &ScopeContext,
 ) -> Result<TemplateIrNodeId, TemplateError> {
     let Some(receiver) = receiver else {
         return Ok(root);
@@ -130,18 +249,19 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
         TemplateWrapperReference::new(reference.root, reference.phase, reference.context);
     let mut output = Vec::with_capacity(boundary + 1);
     output.extend_from_slice(&children[..boundary]);
-    let fill = route_tir_fill_nodes_against_schema(
+    let mut fill = route_tir_fill_nodes_against_schema(
         store,
-        &receiver.schema,
+        &receiver.intake.schema,
         &children[boundary + 1..],
         span,
         inputs.string_table,
     )?;
+    fill.type_arguments(store, inputs.expressions, environment, scope)?;
     let reference = compose_wrapper_application(
         store,
         inputs,
         reference,
-        &receiver.schema,
+        &receiver.intake.schema,
         fill,
         &FxHashMap::default(),
     )?;

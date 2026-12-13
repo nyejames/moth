@@ -150,7 +150,8 @@ fn folded_string_read_retains_coercion_provenance_and_excludes_open_guards() {
                 }],
                 conditional_child_wrappers: Vec::new(),
                 folded_provenance: selected.clone(),
-            },
+            }
+            .into(),
             folded: Some(ConstStringValue::Text(text)),
         },
         guard.union(&selected),

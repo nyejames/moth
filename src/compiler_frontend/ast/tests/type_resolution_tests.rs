@@ -1102,7 +1102,7 @@ fn struct_field_default_inlines_slot_template_through_module_store() {
                 value_kind: ConstValueKind::TemplateWrapper,
             },
             ConstValuePayload::Template {
-                template: wrapper_template,
+                template: wrapper_template.into(),
                 folded: None,
             },
         )

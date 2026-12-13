@@ -10,7 +10,7 @@
 //! consumes directly.
 
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstValuePayload, ConstValueStore,
+    ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOperationView,
@@ -30,6 +30,7 @@ use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, owned_folded_string_from_const_string, owned_folded_string_from_const_value,
 };
 
+use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotContributionSourceId;
 use crate::compiler_frontend::ast::templates::tir::collect_tir_slot_schema_with_context;
 use crate::compiler_frontend::ast::templates::tir::expression_constness::{
     effective_branch_selector_for_view, effective_loop_header_for_view,
@@ -53,6 +54,7 @@ use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counte
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use rustc_hash::FxHashMap;
 use std::collections::HashSet;
 
 /// Materializes a prepared runtime slot application from its exact view.
@@ -118,8 +120,39 @@ fn validate_prepared_runtime(
     Ok(())
 }
 
+fn ordered_slot_root(
+    root: OwnedRuntimeTemplateNode,
+    output: ConstructionOutput,
+    capacity_bound: Option<usize>,
+) -> OwnedRuntimeTemplateNode {
+    match output {
+        ConstructionOutput::Ordered {
+            collection_type,
+            element_type,
+        } => OwnedRuntimeTemplateNode::Ordered {
+            collection_type,
+            element_type,
+            capacity_bound,
+            body: Box::new(root),
+        },
+        _ => root,
+    }
+}
+
+#[derive(Default)]
+struct OrderedCaptureFrame {
+    minimum_owner: usize,
+    ids: FxHashMap<(usize, TemplateIrNodeId), RuntimeSlotContributionSourceId>,
+    inherited_sources: Vec<OwnedRuntimeSlotContributionSource>,
+}
+
 struct RuntimeHandoffMaterializer<'a> {
     active_views: HashSet<TirViewIdentity>,
+    ordered_captures: Vec<OrderedCaptureFrame>,
+    capture_owners: Vec<(TemplateIrId, usize)>,
+    next_capture_owner: usize,
+    next_capture_source: usize,
+    capture_execution_boundary: Option<usize>,
     expressions: &'a AstExpressionBuilder,
     const_values: &'a ConstValueStore,
     string_table: &'a StringTable,
@@ -135,6 +168,11 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
     ) -> Self {
         Self {
             active_views: HashSet::new(),
+            ordered_captures: Vec::new(),
+            capture_owners: Vec::new(),
+            next_capture_owner: 0,
+            next_capture_source: 0,
+            capture_execution_boundary: None,
             expressions,
             const_values,
             string_table,
@@ -186,9 +224,24 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             ));
         }
 
+        let scoped = self.push_capture_owner(view, id);
         let result = self.materialize_template_body(view, id, active_slot_plan, injection);
+        if scoped {
+            self.capture_owners.pop();
+        }
         self.active_views.remove(&identity);
         result
+    }
+
+    /// Captures are owned by an application occurrence, not just by a reusable
+    /// authored source or by the runtime plan that contains the occurrence.
+    fn push_capture_owner(&mut self, view: &TirView<'_>, id: TemplateIrId) -> bool {
+        if view.store().ordered_slot_fold_sources(id).is_empty() {
+            return false;
+        }
+        self.capture_owners.push((id, self.next_capture_owner));
+        self.next_capture_owner += 1;
+        true
     }
 
     fn materialize_template_body(
@@ -203,25 +256,51 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         let runtime_slot_plan = template.runtime_slot_plan;
         let conditional_child_wrapper_set = template.conditional_child_wrapper_set;
         let root = template.root;
-        let capacity_bound = template.capacity_bound;
+        // A nested view may have been filled since the estimate on the
+        // definition was recorded. The completed view proved its declared cap.
+        let capacity_bound = template
+            .capacity_bound
+            .filter(|_| self.active_views.len() == 1);
         let output = template.output;
-        match output {
-            ConstructionOutput::Text | ConstructionOutput::FixedText(_) => {}
-            ConstructionOutput::Ordered {
-                collection_type,
-                element_type,
-            } => {
-                let body =
-                    self.materialize_node_with_injection(view, root, active_slot_plan, injection)?;
-                return Ok(OwnedRuntimeTemplateHandoff {
-                    body: OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Ordered {
-                        collection_type,
-                        element_type,
-                        capacity_bound,
-                        body: Box::new(body),
-                    }),
+        if output.is_ordered() && runtime_slot_plan.is_none() {
+            let local_owner = self.capture_execution_boundary.and_then(|start| {
+                let &(owner, serial) = self.capture_owners.get(start..)?.last()?;
+                (owner == id).then_some(serial)
+            });
+            let needs_capture_frame = (self.ordered_captures.is_empty() || local_owner.is_some())
+                && !view.store().ordered_slot_fold_sources(id).is_empty();
+            if needs_capture_frame {
+                self.ordered_captures.push(OrderedCaptureFrame {
+                    minimum_owner: local_owner.unwrap_or_default(),
+                    ..OrderedCaptureFrame::default()
                 });
             }
+            let body = (|| {
+                if !self.ordered_captures.is_empty() {
+                    self.stage_ordered_captures(view, id, active_slot_plan, injection)?;
+                }
+                self.materialize_node_with_injection(view, root, active_slot_plan, injection)
+            })();
+            // Restore the enclosing scope before propagating a failed body.
+            let captures = needs_capture_frame.then(|| {
+                self.ordered_captures
+                    .pop()
+                    .expect("this body pushed a capture frame")
+            });
+            let wrapper = ordered_slot_root(body?, output, capacity_bound);
+            let body = if let Some(captures) = captures {
+                OwnedRuntimeTemplateBody::RuntimeSlotApplication(Box::new(
+                    OwnedRuntimeSlotApplicationHandoff {
+                        wrapper,
+                        contribution_sources: captures.inherited_sources,
+                        slot_sites: Vec::new(),
+                        inherits_slot_plan: !self.ordered_captures.is_empty(),
+                    },
+                ))
+            } else {
+                OwnedRuntimeTemplateBody::Render(wrapper)
+            };
+            return Ok(OwnedRuntimeTemplateHandoff { body });
         }
 
         let body = if let Some(slot_plan_id) = runtime_slot_plan {
@@ -265,11 +344,11 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         };
 
         if let ConstructionOutput::FixedText(collection_type) = output {
-            let capacity_bound = capacity_bound.ok_or_else(|| {
-                InfrastructureFailure::hir_transformation(
+            if self.active_views.len() == 1 && capacity_bound.is_none() {
+                return Err(InfrastructureFailure::hir_transformation(
                     "Fixed text handoff is missing its capacity proof.",
-                )
-            })?;
+                ));
+            }
             let node = match body {
                 OwnedRuntimeTemplateBody::Render(node) => node,
                 OwnedRuntimeTemplateBody::RuntimeSlotApplication(application) => {
@@ -290,6 +369,21 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             });
         }
         Ok(OwnedRuntimeTemplateHandoff { body })
+    }
+
+    fn materialize_control_body(
+        &mut self,
+        view: &TirView<'_>,
+        body: TemplateIrNodeId,
+        active_slot_plan: Option<TemplateSlotPlanId>,
+        injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
+    ) -> Result<OwnedRuntimeTemplateNode, InfrastructureFailure> {
+        let previous = self
+            .capture_execution_boundary
+            .replace(self.capture_owners.len());
+        let result = self.materialize_node_with_injection(view, body, active_slot_plan, injection);
+        self.capture_execution_boundary = previous;
+        result
     }
 
     fn apply_conditional_wrappers_from_set(
@@ -321,21 +415,64 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
     ) -> Result<OwnedRuntimeSlotApplicationHandoff, InfrastructureFailure> {
         let slot_plan = self.get_slot_plan(view, slot_plan_id)?;
-        let wrapper = self.materialize_node_with_injection(
-            view,
-            wrapper_root,
-            Some(slot_plan_id),
-            injection,
-        )?;
+        self.next_capture_source = self
+            .next_capture_source
+            .max(slot_plan.contribution_sources.len());
         let contribution_sources =
             self.materialize_contribution_sources(view, slot_plan, slot_plan_id)?;
-        let slot_sites = self.materialize_slot_sites(view, slot_plan, slot_plan_id)?;
+        self.ordered_captures.push(OrderedCaptureFrame::default());
+        let scoped = self
+            .capture_owners
+            .last()
+            .is_none_or(|(owner, _)| *owner != view.root_ref())
+            && self.push_capture_owner(view, view.root_ref());
+        let application = (|| {
+            self.stage_ordered_captures(view, view.root_ref(), Some(slot_plan_id), injection)?;
+            let wrapper = self.materialize_node_with_injection(
+                view,
+                wrapper_root,
+                Some(slot_plan_id),
+                injection,
+            )?;
+            let slot_sites = self.materialize_slot_sites(view, slot_plan, slot_plan_id)?;
+            let receiver = view.root_template()?;
+            let bound = receiver
+                .capacity_bound
+                .filter(|_| self.active_views.len() <= 1);
+            let wrapper = ordered_slot_root(wrapper, receiver.output, bound);
 
-        Ok(OwnedRuntimeSlotApplicationHandoff {
-            wrapper,
-            contribution_sources,
-            slot_sites,
-        })
+            Ok(OwnedRuntimeSlotApplicationHandoff {
+                wrapper,
+                contribution_sources,
+                slot_sites,
+                inherits_slot_plan: false,
+            })
+        })();
+        if scoped {
+            self.capture_owners.pop();
+        }
+        let captures = self
+            .ordered_captures
+            .pop()
+            .expect("this slot application pushed a capture frame");
+        let mut application = application?;
+        application
+            .contribution_sources
+            .extend(captures.inherited_sources);
+        Ok(application)
+    }
+
+    fn stage_ordered_captures(
+        &mut self,
+        view: &TirView<'_>,
+        template: TemplateIrId,
+        active_slot_plan: Option<TemplateSlotPlanId>,
+        injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
+    ) -> Result<(), InfrastructureFailure> {
+        for &source in view.store().ordered_slot_fold_sources(template) {
+            self.materialize_node_with_injection(view, source, active_slot_plan, injection)?;
+        }
+        Ok(())
     }
 
     fn materialize_contribution_sources(
@@ -347,9 +484,10 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         let mut sources = Vec::with_capacity(slot_plan.contribution_sources.len());
 
         for source in &slot_plan.contribution_sources {
+            let root = self.materialize_node(view, source.render_root, Some(slot_plan_id))?;
             sources.push(OwnedRuntimeSlotContributionSource {
                 source: source.source,
-                render_root: self.materialize_node(view, source.render_root, Some(slot_plan_id))?,
+                render_root: ordered_slot_root(root, source.output, None),
             });
         }
 
@@ -365,9 +503,17 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         let mut sites = Vec::with_capacity(slot_plan.slot_sites.len());
 
         for site in &slot_plan.slot_sites {
+            let root = if let TemplateIrNodeKind::Slot { placeholder } =
+                &view.effective_node(site.render_root)?.kind
+                && let Some(default) = placeholder.default
+            {
+                self.materialize_slot_default(default, site.output, site.span)?
+            } else {
+                self.materialize_node(view, site.render_root, Some(slot_plan_id))?
+            };
             sites.push(OwnedRuntimeSlotSite {
                 site: site.site,
-                render_root: self.materialize_node(view, site.render_root, Some(slot_plan_id))?,
+                render_root: root,
                 span: site.span,
             });
         }
@@ -401,7 +547,62 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
     ) -> Result<OwnedRuntimeTemplateNode, InfrastructureFailure> {
         let node = view.effective_node(id)?;
+        if let Some((identity, output)) = node.ordered_slot_capture
+            && let Some(owner) = self
+                .capture_owners
+                .iter()
+                .rev()
+                .find_map(|&(template, owner)| {
+                    view.store()
+                        .ordered_slot_fold_sources(template)
+                        .iter()
+                        .any(|source| {
+                            view.store()
+                                .get_node(*source)
+                                .and_then(|source| source.ordered_slot_capture)
+                                .is_some_and(|(authored, _)| identity == authored)
+                        })
+                        .then_some(owner)
+                })
+            && let Some(frame_index) = self
+                .ordered_captures
+                .iter()
+                .rposition(|frame| owner >= frame.minimum_owner)
+        {
+            let key = (owner, identity);
+            let source = if let Some(&source) = self.ordered_captures[frame_index].ids.get(&key) {
+                source
+            } else {
+                // Lower children first: a capture can consume an earlier inherited
+                // capture as well as this application's authored slot sources.
+                let root = self.materialize_node_body(view, node, active_slot_plan, injection)?;
+                let source = RuntimeSlotContributionSourceId(self.next_capture_source);
+                self.next_capture_source += 1;
+                let frame = &mut self.ordered_captures[frame_index];
+                frame.ids.insert(key, source);
+                frame
+                    .inherited_sources
+                    .push(OwnedRuntimeSlotContributionSource {
+                        source,
+                        render_root: ordered_slot_root(root, output, None),
+                    });
+                source
+            };
+            return Ok(OwnedRuntimeTemplateNode::RuntimeSlotContributionSource {
+                source,
+                span: node.span,
+            });
+        }
+        self.materialize_node_body(view, node, active_slot_plan, injection)
+    }
 
+    fn materialize_node_body(
+        &mut self,
+        view: &TirView<'_>,
+        node: &super::node::TemplateIrNode,
+        active_slot_plan: Option<TemplateSlotPlanId>,
+        injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
+    ) -> Result<OwnedRuntimeTemplateNode, InfrastructureFailure> {
         let owned_node = match &node.kind {
             TemplateIrNodeKind::Sequence { children } => {
                 let mut owned_children = Vec::with_capacity(children.len());
@@ -445,6 +646,18 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     Ok(OwnedRuntimeTemplateNode::OrderedExpression {
                         expression: effective_expression.id(),
                         role,
+                        span: node.span,
+                    })
+                } else if view.store().is_skipped_inline_fold(*expression) {
+                    if let Some(facts) = effective_expression.occurrence_facts()
+                        && !facts.provenance.is_empty()
+                    {
+                        return Ok(OwnedRuntimeTemplateNode::Provenance(
+                            facts.provenance.clone(),
+                        ));
+                    }
+                    Ok(OwnedRuntimeTemplateNode::Sequence {
+                        children: Vec::new(),
                         span: node.span,
                     })
                 } else if let ExpressionOperationView::Template(template) =
@@ -497,6 +710,24 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     injection,
                     node.span,
                 )?;
+                let child_handoff = if node.is_head_receiver_application {
+                    match child_handoff {
+                        OwnedRuntimeTemplateNode::ChildTemplate { mut template, span } => {
+                            match template.body {
+                                OwnedRuntimeTemplateBody::Render(
+                                    OwnedRuntimeTemplateNode::FixedText { body, .. },
+                                ) => *body,
+                                body => {
+                                    template.body = body;
+                                    OwnedRuntimeTemplateNode::ChildTemplate { template, span }
+                                }
+                            }
+                        }
+                        child => child,
+                    }
+                } else {
+                    child_handoff
+                };
 
                 let child = if let Some(context) = wrapper_context {
                     self.apply_wrapper_context_overlay_to_child_handoff(
@@ -532,7 +763,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 )?;
                 let selector = effective_selector.unwrap_or_else(|| selector.as_ref().clone());
                 let body =
-                    self.materialize_node_with_injection(view, *body, active_slot_plan, injection)?;
+                    self.materialize_control_body(view, *body, active_slot_plan, injection)?;
 
                 Ok(OwnedRuntimeTemplateNode::Conditional {
                     selector: Box::new(selector),
@@ -549,7 +780,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 ..
             } => {
                 let body_node =
-                    self.materialize_node_with_injection(view, *body, active_slot_plan, injection)?;
+                    self.materialize_control_body(view, *body, active_slot_plan, injection)?;
 
                 let aggregate_wrapper = if let Some(wrapper_id) = aggregate_wrapper {
                     Some(Box::new(self.materialize_loop_aggregate(
@@ -681,18 +912,11 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 }
 
                 if let Some(default) = placeholder.default {
-                    let text = owned_folded_string_from_const_value(
-                        self.const_values,
+                    return self.materialize_slot_default(
                         default,
-                        self.module_resources,
-                        self.string_table,
-                    )?;
-
-                    // A selected fallback is authored output even when it is empty or
-                    // whitespace-only. Keep that provenance distinct from ordinary
-                    // template text so HIR output classification and conditioned
-                    // wrappers match constant composition.
-                    return Ok(OwnedRuntimeTemplateNode::ConstantText { text });
+                        view.root_template()?.output,
+                        node.span,
+                    );
                 }
 
                 Ok(OwnedRuntimeTemplateNode::Slot { span: node.span })
@@ -1211,6 +1435,41 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             child_handoff,
             active_slot_plan,
         )
+    }
+
+    fn materialize_slot_default(
+        &self,
+        default: ConstValueId,
+        output: ConstructionOutput,
+        span: Option<SourceSpan>,
+    ) -> Result<OwnedRuntimeTemplateNode, InfrastructureFailure> {
+        if output.is_ordered() {
+            return Ok(OwnedRuntimeTemplateNode::OrderedConstant {
+                value: default,
+                span,
+            });
+        }
+        let text = if matches!(output, ConstructionOutput::FixedText(_)) {
+            let text = crate::compiler_frontend::type_coercion::string::fold_constant_to_string(
+                default,
+                self.const_values,
+                self.string_table,
+            )?
+            .ok_or_else(|| {
+                InfrastructureFailure::hir_transformation(
+                    "A fixed character slot default does not contain characters.",
+                )
+            })?;
+            OwnedFoldedString::Text(text)
+        } else {
+            owned_folded_string_from_const_value(
+                self.const_values,
+                default,
+                self.module_resources,
+                self.string_table,
+            )?
+        };
+        Ok(OwnedRuntimeTemplateNode::ConstantText { text })
     }
 
     fn get_slot_plan<'store>(

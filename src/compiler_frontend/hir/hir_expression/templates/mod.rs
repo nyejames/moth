@@ -48,7 +48,7 @@ impl<'a> HirBuilder<'a> {
             }
 
             OwnedRuntimeTemplateBody::Render(node) => {
-                self.lower_runtime_template_render_expression(node, anchor, span_ref)
+                self.lower_runtime_template_render_expression(node, anchor, None, span_ref)
             }
         }
     }

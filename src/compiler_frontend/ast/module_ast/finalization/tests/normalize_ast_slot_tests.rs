@@ -229,7 +229,8 @@ fn const_template_projection_keeps_per_occurrence_public_defaults() {
         panic!("consumer const-template materialization should keep the template payload");
     };
     assert_eq!(
-        imported_template, &public,
+        imported_template.portable(),
+        Some(&public),
         "import projection must keep occurrence defaults and their stable provenance intact"
     );
 }
@@ -439,7 +440,8 @@ fn const_template_projection_round_trips_structural_resource_and_site_root() {
         panic!("consumer const-template materialization should keep the template payload");
     };
     assert_eq!(
-        imported_template, &public,
+        imported_template.portable(),
+        Some(&public),
         "consumer materialization must keep the structural template intact",
     );
 

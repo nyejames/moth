@@ -7,10 +7,16 @@
 //! owned runtime-template nodes.
 
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionView;
-use crate::compiler_frontend::ast::templates::OwnedRuntimeSlotSite;
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OwnedRuntimeLoopHeadReceiver;
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotContributionSourceId;
+use crate::compiler_frontend::ast::templates::{
+    OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeSlotContributionSource, OwnedRuntimeSlotSite,
+};
+use crate::compiler_frontend::hir::expression_store::HirValueRange;
+use crate::compiler_frontend::hir::ids::HirValueId;
 use crate::compiler_frontend::hir::ids::LocalId;
+use rustc_hash::FxHashMap;
 
 /// Accumulator and optional emitted state owned by one runtime slot contribution source.
 ///
@@ -21,6 +27,19 @@ pub(super) struct RuntimeSlotSourceLocals {
     pub(super) emitted_output: Option<LocalId>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum OrderedSlotOperand {
+    Value(HirValueId, OrderedContributionRole),
+    Members(HirValueRange),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum RuntimeSlotSourceCapture {
+    Accumulator(RuntimeSlotSourceLocals),
+    OrderedOperand(Option<OrderedSlotOperand>),
+    InlineOrderedSource,
+}
+
 /// Source locals available while HIR lowers a runtime slot application wrapper.
 ///
 /// WHAT: pairs each AST source ID with its accumulator and any required structural emitted flag.
@@ -28,33 +47,40 @@ pub(super) struct RuntimeSlotSourceLocals {
 /// separately without re-lowering authored contribution expressions. Guaranteed-output sources
 /// need no per-source flag.
 pub(super) struct RuntimeSlotSourceAccumulatorContext {
-    locals_by_source: Vec<RuntimeSlotSourceLocals>,
+    locals_by_source: FxHashMap<RuntimeSlotContributionSourceId, RuntimeSlotSourceCapture>,
 }
 
 impl RuntimeSlotSourceAccumulatorContext {
     pub(super) fn new() -> Self {
         Self {
-            locals_by_source: Vec::new(),
+            locals_by_source: FxHashMap::default(),
         }
     }
 
     pub(super) fn insert(
         &mut self,
         id: RuntimeSlotContributionSourceId,
-        locals: RuntimeSlotSourceLocals,
+        capture: RuntimeSlotSourceCapture,
     ) {
-        if self.locals_by_source.len() <= id.0 {
-            self.locals_by_source.resize(id.0 + 1, locals);
-        }
-
-        self.locals_by_source[id.0] = locals;
+        self.locals_by_source.insert(id, capture);
     }
 
     pub(super) fn for_source(
         &self,
         id: RuntimeSlotContributionSourceId,
+    ) -> Option<RuntimeSlotSourceCapture> {
+        self.locals_by_source.get(&id).copied()
+    }
+
+    pub(super) fn accumulator_for_source(
+        &self,
+        id: RuntimeSlotContributionSourceId,
     ) -> Option<RuntimeSlotSourceLocals> {
-        self.locals_by_source.get(id.0).copied()
+        match self.for_source(id)? {
+            RuntimeSlotSourceCapture::Accumulator(locals) => Some(locals),
+            RuntimeSlotSourceCapture::OrderedOperand(_)
+            | RuntimeSlotSourceCapture::InlineOrderedSource => None,
+        }
     }
 }
 
@@ -92,6 +118,8 @@ pub(super) struct RuntimeTemplateAppendContext<'a> {
     pub(super) emitted_output: Option<LocalId>,
     pub(super) source_accumulators: Option<&'a RuntimeSlotSourceAccumulatorContext>,
     pub(super) slot_sites: Option<&'a [OwnedRuntimeSlotSite]>,
+    pub(super) slot_sources: Option<&'a [OwnedRuntimeSlotContributionSource]>,
+    slot_parent: Option<&'a Self>,
     pub(super) loop_slot_capture: Option<&'a RuntimeLoopSlotCapture<'a>>,
     pub(super) slot_placeholder_policy: RuntimeSlotPlaceholderPolicy,
 }
@@ -104,6 +132,8 @@ impl<'a> RuntimeTemplateAppendContext<'a> {
             emitted_output: None,
             source_accumulators: None,
             slot_sites: None,
+            slot_sources: None,
+            slot_parent: None,
             loop_slot_capture: None,
             slot_placeholder_policy: RuntimeSlotPlaceholderPolicy::MissingSlotRendersEmpty,
         }
@@ -119,14 +149,58 @@ impl<'a> RuntimeTemplateAppendContext<'a> {
         self
     }
 
+    pub(super) fn for_nested_value(mut self, target: LocalId) -> Self {
+        self.target_accumulator = target;
+        self.emitted_output = None;
+        self
+    }
+
     pub(super) fn with_runtime_slot_sites(
         mut self,
         source_accumulators: &'a RuntimeSlotSourceAccumulatorContext,
-        slot_sites: &'a [OwnedRuntimeSlotSite],
+        handoff: &'a OwnedRuntimeSlotApplicationHandoff,
+        parent: Option<&'a Self>,
     ) -> Self {
         self.source_accumulators = Some(source_accumulators);
-        self.slot_sites = Some(slot_sites);
+        self.slot_parent = parent.filter(|_| handoff.inherits_slot_plan);
+        self.slot_sites = if handoff.inherits_slot_plan {
+            self.slot_parent.and_then(|parent| parent.slot_sites)
+        } else {
+            Some(&handoff.slot_sites)
+        };
+        self.slot_sources = Some(&handoff.contribution_sources);
         self
+    }
+
+    pub(super) fn source_capture(
+        &self,
+        id: RuntimeSlotContributionSourceId,
+    ) -> Option<RuntimeSlotSourceCapture> {
+        self.source_accumulators
+            .and_then(|sources| sources.for_source(id))
+            .or_else(|| {
+                self.slot_parent
+                    .and_then(|parent| parent.source_capture(id))
+            })
+    }
+
+    pub(super) fn slot_source(
+        &self,
+        id: RuntimeSlotContributionSourceId,
+    ) -> Option<&'a OwnedRuntimeSlotContributionSource> {
+        self.slot_sources
+            .and_then(|sources| {
+                sources
+                    .get(id.0)
+                    .filter(|source| source.source == id)
+                    .or_else(|| {
+                        sources
+                            .binary_search_by_key(&id.0, |source| source.source.0)
+                            .ok()
+                            .map(|index| &sources[index])
+                    })
+            })
+            .or_else(|| self.slot_parent.and_then(|parent| parent.slot_source(id)))
     }
 
     pub(super) fn with_loop_slot_capture(

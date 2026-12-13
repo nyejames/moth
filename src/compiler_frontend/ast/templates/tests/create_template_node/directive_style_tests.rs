@@ -180,7 +180,7 @@ fn parse_slot_declaration_and_constants_for_test(
     let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
-    let declaration = parse_slot_declaration(
+    let (declaration, _) = parse_slot_declaration(
         directive_name,
         tokens,
         &context,
@@ -189,6 +189,10 @@ fn parse_slot_declaration_and_constants_for_test(
         &mut const_values,
         string_table,
         path_fork,
+        (
+            Some(crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text),
+            None,
+        ),
     )
     .map_err(directive_diagnostic)?;
     Ok((declaration, const_values))
@@ -215,7 +219,12 @@ fn parse_slot_declaration_with_shared_state_for_test(
         const_values,
         string_table,
         path_fork,
+        (
+            Some(crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text),
+            None,
+        ),
     )
+    .map(|(declaration, _)| declaration)
     .map_err(directive_diagnostic)
 }
 

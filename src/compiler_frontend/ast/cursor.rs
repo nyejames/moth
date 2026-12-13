@@ -14,7 +14,9 @@ use crate::compiler_frontend::declaration_syntax::signature_members::{
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::paths::path_syntax::{PathSyntax, PathSyntaxId, PathSyntaxTable};
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
-use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::symbols::string_interning::{
+    FrozenStringTable, StringId, StringTable,
+};
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenPayloadOrigin, TokenRange, TokenRangeError,
     TokenRef, TokenSequenceId, TokenTag, TokenViewError,
@@ -35,7 +37,7 @@ pub(crate) struct AstCursor<'a> {
     ///
     /// The cursor keeps provenance in the donor `SourceTokens` and translates only payloads that a
     /// requester explicitly reads through the `*_in` accessors.
-    payload_origin: Option<TokenPayloadOrigin<'a>>,
+    payload_strings: Option<&'a Arc<FrozenStringTable>>,
     /// Synthetic parser EOF observed at the end of a bounded canonical range.
     ///
     /// WHAT: reports the declaration EOF span without materialising a trailing token.
@@ -51,7 +53,7 @@ impl<'a> AstCursor<'a> {
         Self {
             cursor,
             canonical_owner,
-            payload_origin: None,
+            payload_strings: None,
             synthetic_eof: None,
             callable_closer: None,
             head_roles: RefCell::default(),
@@ -116,9 +118,13 @@ impl<'a> AstCursor<'a> {
         ))
     }
 
-    pub(crate) fn with_payload_origin(mut self, origin: TokenPayloadOrigin<'a>) -> Self {
-        self.payload_origin = Some(origin);
+    pub(crate) fn with_payload_strings(mut self, strings: &'a Arc<FrozenStringTable>) -> Self {
+        self.payload_strings = Some(strings);
         self
+    }
+
+    pub(crate) fn payload_strings(&self) -> Option<&'a Arc<FrozenStringTable>> {
+        self.payload_strings
     }
     pub(crate) fn with_synthetic_eof_span(mut self, span: SourceSpan) -> Self {
         self.synthetic_eof = Some(span);
@@ -275,10 +281,10 @@ impl<'a> AstCursor<'a> {
         let Some(id) = token.string_id() else {
             return Ok(None);
         };
-        let Some(origin) = self.payload_origin else {
+        let Some(strings) = self.payload_strings else {
             return Ok(Some(id));
         };
-        let spelling = origin.strings.try_resolve(id).ok_or_else(|| {
+        let spelling = strings.try_resolve(id).ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!("donor string handle {id:?} is outside its issuing frozen table"),
@@ -350,7 +356,7 @@ impl<'a> AstCursor<'a> {
             .map(|token| {
                 DiagnosticToken::try_from_token_ref_in(
                     token,
-                    self.payload_origin.map(|origin| origin.strings),
+                    self.payload_strings.map(Arc::as_ref),
                     destination,
                 )
             })
@@ -365,9 +371,9 @@ impl<'a> AstCursor<'a> {
         let Some(token) = self.current() else {
             return Ok(None);
         };
-        match self.payload_origin {
-            Some(origin) => token
-                .numeric_literal_in(origin.strings, destination)
+        match self.payload_strings {
+            Some(strings) => token
+                .numeric_literal_in(strings.as_ref(), destination)
                 .map_err(|error| {
                     InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -437,7 +443,10 @@ impl<'a> AstCursor<'a> {
     }
 
     pub(crate) fn declaration_cursor(&self) -> DeclarationCursor<'_> {
-        DeclarationCursor::new(self.cursor).with_payload_origin(self.payload_origin)
+        DeclarationCursor::new(self.cursor).with_payload_origin(
+            self.payload_strings
+                .map(|strings| TokenPayloadOrigin { strings }),
+        )
     }
 
     pub(crate) fn set_position(&mut self, position: usize) -> Result<(), InfrastructureFailure> {
@@ -544,7 +553,7 @@ impl<'a> AstCursor<'a> {
 
         let nested = self.nested(range)?;
         let mut cursor = Self::new_with_owner(nested, self.canonical_owner.clone());
-        cursor.payload_origin = self.payload_origin;
+        cursor.payload_strings = self.payload_strings;
         cursor.callable_closer = self.callable_closer;
         Ok(cursor)
     }
@@ -597,7 +606,7 @@ impl<'a> AstCursor<'a> {
         }
 
         let mut child = Self::new_with_owner(self.cursor, self.canonical_owner.clone());
-        child.payload_origin = self.payload_origin;
+        child.payload_strings = self.payload_strings;
         child.synthetic_eof = self.synthetic_eof;
         child.callable_closer = self.callable_closer;
         child.set_position(start)?;

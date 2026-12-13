@@ -915,8 +915,10 @@ pub enum InvalidTemplateDirectiveReason {
     },
     /// `$slot` received an invalid target declaration.
     InvalidSlotTarget,
-    /// `$slot ... = ...` received a default that is not a compile-time `String`.
+    /// A text slot default did not receive a completed compile-time string.
     InvalidSlotDefault,
+    /// A collection slot default did not receive a completed value of its receiving type.
+    InvalidTypedSlotDefault,
     /// `$supplied` received an invalid target declaration.
     InvalidSuppliedTarget,
     /// `$supplied ... = ...` received a default assignment it does not accept.
@@ -1187,7 +1189,6 @@ pub enum RedundantTemplateBodyRepair {
 /// Restriction or evidence failure for a typed ordered construction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OrderedConstructionRestriction {
-    Slot,
     Insert,
     Supplied,
     Before,
@@ -1891,6 +1892,11 @@ pub enum InvalidTemplateSlotReason {
     PositionalSlotInChildDecorator,
     /// A `$before`/`$after` value contains an unnamed or positional `$supplied`.
     UnnamedSuppliedInChildDecorator,
+    ArgumentTypeMismatch,
+    TextCollectionArgumentMismatch,
+    ReceiverOutputMismatch,
+    ConflictingReceivingTypes,
+    NonPortableTypedWrapper,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

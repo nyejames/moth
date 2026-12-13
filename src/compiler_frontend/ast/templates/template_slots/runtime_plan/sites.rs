@@ -17,6 +17,7 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::refs::{
     TemplateTirChildReference, TemplateWrapperReference,
 };
@@ -25,7 +26,7 @@ use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrStore, TemplateIrSummary, TemplateSlotPlanId, TemplateSlotSitePlan,
     TemplateWrapperSetId, TirCopyState, TirSlotPlaceholder, TirSlotPlaceholderRef,
     apply_slot_wrapper_sets_to_deferred_fill, attach_conditional_wrapper_set,
-    collect_tir_slot_layout_from_root, collect_tir_slot_layout_with_context,
+    collect_tir_slot_layout_with_context, collect_tir_slot_placeholders,
     conditional_wrapper_set_for_contribution, copy_tir_subtree_with_active_slot_plan,
     fill_direct_child_wrapper_names_into, fill_named_slots_in_wrapper_root,
     fill_named_slots_in_wrapper_template, push_runtime_slot_contribution_source,
@@ -107,9 +108,10 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
     pub(super) fn build_slot_sites(
         mut self,
         wrapper_tir_root: TemplateIrNodeId,
+        output: ConstructionOutput,
     ) -> Result<Vec<TemplateSlotSitePlan>, TemplateError> {
         let mut drafts = Vec::new();
-        self.collect_site_drafts(wrapper_tir_root, &mut drafts)?;
+        self.collect_site_drafts(wrapper_tir_root, output, &mut drafts)?;
 
         let mut slot_sites = Vec::with_capacity(drafts.len());
         for draft in drafts {
@@ -117,7 +119,8 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
                 self.build_site_render_root(&draft.placeholder, draft.placeholder.span)?;
             slot_sites.push(TemplateSlotSitePlan {
                 site: draft.site,
-                key: draft.placeholder.key.clone(),
+                key: draft.placeholder.key,
+                output: draft.placeholder.output,
                 render_root,
                 span: draft.placeholder.span,
             });
@@ -129,6 +132,7 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
     fn collect_site_drafts(
         &mut self,
         wrapper_tir_root: TemplateIrNodeId,
+        output: ConstructionOutput,
         drafts: &mut Vec<RuntimeSlotSiteDraft>,
     ) -> Result<(), TemplateError> {
         // Walk the TIR tree in document order to discover every unresolved slot
@@ -137,9 +141,7 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
         // discovery.
         // Site IDs are assigned in traversal order, matching the cursor-based
         // assignment the final materialization pass will use.
-        let layout = collect_tir_slot_layout_from_root(self.store, wrapper_tir_root)?;
-
-        for placeholder in layout.placeholders {
+        for placeholder in collect_tir_slot_placeholders(self.store, wrapper_tir_root, output)? {
             let site = RuntimeSlotSiteId(drafts.len());
             drafts.push(RuntimeSlotSiteDraft { site, placeholder });
         }
@@ -207,7 +209,7 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
             && let Some(default) = placeholder.default
         {
             let mut default_placeholder = TirSlotPlaceholder::with_wrapper_sets(
-                placeholder.key.clone(),
+                placeholder.key,
                 self.store.next_slot_occurrence_id(),
                 Some(default),
                 None,
@@ -650,21 +652,23 @@ struct RuntimeSlotInjectionResult {
 #[derive(Default)]
 struct RuntimeFillSummaryDelta {
     removed_slots: u32,
+    removed_closed_slots: u32,
     added: TemplateIrSummary,
     max_depth: usize,
 }
 
 impl RuntimeFillSummaryDelta {
     /// Records one `Slot` replaced by a fill root at this pass's relative depth.
-    fn record_fill(&mut self, fill: &TemplateIrSummary) {
-        self.removed_slots += 1;
+    fn record_fill(&mut self, fill: &TemplateIrSummary, closed: bool) {
+        self.record_removed_slot(closed);
         self.added.add_fill_facts(fill);
         self.max_depth = self.max_depth.max(fill.max_depth);
     }
 
     /// Records one unmatched `Slot` resolved to empty output.
-    fn record_removed_slot(&mut self) {
+    fn record_removed_slot(&mut self, closed: bool) {
         self.removed_slots += 1;
+        self.removed_closed_slots += u32::from(closed);
     }
 
     /// Folds a rebuilt structural child into this template scope.
@@ -677,6 +681,7 @@ impl RuntimeFillSummaryDelta {
         child: RuntimeFillSummaryDelta,
     ) -> Result<(), InfrastructureFailure> {
         self.removed_slots += child.removed_slots;
+        self.removed_closed_slots += child.removed_closed_slots;
         self.added.add_fill_facts(&child.added);
         let child_depth = child.max_depth.checked_add(1).ok_or_else(|| {
             InfrastructureFailure::internal(
@@ -694,7 +699,12 @@ fn apply_fill_summary(
     mut source: TemplateIrSummary,
     delta: &RuntimeFillSummaryDelta,
 ) -> Result<TemplateIrSummary, TemplateError> {
-    source.apply_fill_replacements(delta.removed_slots, &delta.added, delta.max_depth)?;
+    source.apply_fill_replacements(
+        delta.removed_slots,
+        delta.removed_closed_slots,
+        &delta.added,
+        delta.max_depth,
+    )?;
     Ok(source)
 }
 
@@ -953,7 +963,7 @@ fn inject_runtime_slot_fill(
                 }
 
                 let mut summary_delta = RuntimeFillSummaryDelta::default();
-                summary_delta.record_removed_slot();
+                summary_delta.record_removed_slot(placeholder.closed);
                 return Ok(RuntimeSlotInjectionResult {
                     root: empty_render_root(store, span),
                     changed: true,
@@ -984,7 +994,7 @@ fn inject_runtime_slot_fill(
             // changes, so its established facts are all a version needs to know.
             let fill_summary = summarize_existing_root(store, root)?;
             let mut summary_delta = RuntimeFillSummaryDelta::default();
-            summary_delta.record_fill(&fill_summary);
+            summary_delta.record_fill(&fill_summary, placeholder.closed);
 
             Ok(RuntimeSlotInjectionResult {
                 root,

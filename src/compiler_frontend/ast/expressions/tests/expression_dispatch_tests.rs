@@ -164,6 +164,7 @@ fn hash_in_expression_position_rejected() {
     let mut state = ExpressionDispatchState {
         construction_receiver: None,
         ordered_literal_receiver: None,
+        slot_intake: None,
         expected_type: &mut expected_type,
         cast_target_context: &mut CastTargetContext::None,
         value_mode: &ValueMode::ImmutableOwned,
@@ -240,6 +241,7 @@ fn negative_token_before_identifier_pushes_unary_negation_operator() {
     let mut state = ExpressionDispatchState {
         construction_receiver: None,
         ordered_literal_receiver: None,
+        slot_intake: None,
         expected_type: &mut expected_type,
         cast_target_context: &mut CastTargetContext::None,
         value_mode: &ValueMode::ImmutableOwned,
@@ -716,7 +718,7 @@ fn wrapper_head_operand_note_is_rejected_in_source() {
 
 #[test]
 fn note_as_a_slot_default_operand_is_rejected() {
-    assert_note_rejected_at_directive("content = [:[$slot title = [$note: hi]]]\n");
+    assert_note_rejected_at_directive("content String = [:[$slot title = [$note: hi]]]\n");
 }
 
 // ----------------------------------

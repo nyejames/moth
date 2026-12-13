@@ -1,0 +1,12 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = '''7//7/7|8//8|L//L|12//12|(1)(78)/(1)|(78)(9)/(9)
+(1)(78)|(78)(9)
+0/0/0/0
+xy<>|<>xy|<>
+(019)|(029)
+|/<X>|/<X>||
+xy<>|xy<>
+BE|BE/B<X>E|B<>E/B<>E|B<>E/B<>E/B<>E
+(W)|(W)|(Y)|(Z)'''

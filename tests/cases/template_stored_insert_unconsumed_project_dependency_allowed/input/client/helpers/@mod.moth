@@ -1,6 +1,6 @@
 @project name
 
-guarded #= [:[$supplied extra:[name]]]
+guarded #String = [:[$supplied extra:[name]]]
 
 $export
 project_text #= [$in title:prefix[guarded:]]

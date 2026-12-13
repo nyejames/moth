@@ -42,7 +42,9 @@ use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget
 use crate::compiler_frontend::source::SourceSpan;
 
 use super::aggregate::RuntimeTemplateAggregateAppend;
-use super::append_context::{RuntimeSlotSourceLocals, RuntimeTemplateAppendContext};
+use super::append_context::{
+    RuntimeSlotSourceCapture, RuntimeSlotSourceLocals, RuntimeTemplateAppendContext,
+};
 
 /// Classifies append construction; runtime output flags still track actual selected-path output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,6 +193,8 @@ impl<'a> HirBuilder<'a> {
             return Ok(RuntimeTemplateEmission::Output);
         }
 
+        // An inline render keeps its structural emission state. Only the
+        // completed value path below selects output regardless of its length.
         if let Some(emission) =
             self.append_runtime_template_expression_to_accumulator(expression, append_context)?
         {
@@ -470,27 +474,16 @@ impl<'a> HirBuilder<'a> {
                 self.append_unresolved_slot_node_to_accumulator(append_context)
             }
 
-            OwnedRuntimeTemplateNode::FixedText { .. } => {
-                let mut value = self.lower_runtime_template_render_expression(
-                    node,
-                    append_context.anchor,
-                    span_ref,
-                )?;
-                self.flush_expression_prelude(&mut value.prelude)?;
-                self.append_template_chunk_to_accumulator(
-                    value.value,
-                    append_context.target_accumulator(),
-                    span_ref,
-                )?;
-                self.mark_owned_runtime_template_output_if_needed(
-                    RuntimeTemplateEmission::Output,
+            OwnedRuntimeTemplateNode::FixedText { body, .. } => self
+                .append_owned_runtime_template_node_to_accumulator(
+                    body,
                     append_context,
+                    aggregate_local,
                     span_ref,
-                )?;
-                Ok(RuntimeTemplateEmission::Output)
-            }
+                ),
             OwnedRuntimeTemplateNode::Ordered { .. }
             | OwnedRuntimeTemplateNode::OrderedExpression { .. }
+            | OwnedRuntimeTemplateNode::OrderedConstant { .. }
             | OwnedRuntimeTemplateNode::OrderedChild { .. } => {
                 Err(InfrastructureFailure::hir_transformation(
                     "An ordered construction reached the text-template append path.",
@@ -858,13 +851,15 @@ impl<'a> HirBuilder<'a> {
         append_context: RuntimeTemplateAppendContext<'_>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
-        let Some(source_accumulators) = append_context.source_accumulators else {
+        if append_context.source_accumulators.is_none() {
             return Err(InfrastructureFailure::hir_transformation(
                 "Runtime slot source appeared outside an active runtime slot application.",
             )
             .into());
-        };
-        let Some(source_locals) = source_accumulators.for_source(source_id) else {
+        }
+        let Some(RuntimeSlotSourceCapture::Accumulator(source_locals)) =
+            append_context.source_capture(source_id)
+        else {
             return Err(InfrastructureFailure::hir_transformation(
                 "Runtime slot site referenced a missing contribution source.",
             )

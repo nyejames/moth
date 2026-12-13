@@ -1,16 +1,15 @@
-//! Runtime slot application lowering.
-//!
-//! WHAT: consumes the finalized AST-owned handoff and lowers it with
-//! ordinary string accumulators.
-//! WHY: HIR should execute owned runtime slot-application metadata without
-//! holding raw TIR IDs or rediscovering source-level `$slot` / `$in name: ...`
-//! semantics.
+//! Lowers the finalised AST slot application into text or ordered accumulators.
+//! The handoff owns routing and source order, so HIR can stage each source once
+//! without retaining TIR IDs or interpreting `$slot` and `$in` again.
 
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, ExpressionView,
 };
-use crate::compiler_frontend::ast::templates::runtime_handoff::OwnedRuntimeLoopHeadReceiver;
+use crate::compiler_frontend::ast::templates::runtime_handoff::{
+    OrderedContributionRole, OwnedRuntimeLoopHeadReceiver,
+};
+use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotContributionSourceId;
 use crate::compiler_frontend::ast::templates::{
     OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeSlotContributionSource, OwnedRuntimeSlotSite,
     OwnedRuntimeTemplateBody, OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
@@ -28,8 +27,8 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 use super::append_context::{
-    RuntimeLoopSlotCapture, RuntimeSlotSourceAccumulatorContext, RuntimeSlotSourceLocals,
-    RuntimeTemplateAppendContext,
+    RuntimeLoopSlotCapture, RuntimeSlotSourceAccumulatorContext, RuntimeSlotSourceCapture,
+    RuntimeSlotSourceLocals, RuntimeTemplateAppendContext,
 };
 use super::render_append::RuntimeTemplateEmission;
 
@@ -45,6 +44,38 @@ impl<'a> HirBuilder<'a> {
         anchor: ExpressionView<'_>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
+        self.lower_runtime_slot_application_in_context(handoff, anchor, None, span_ref)
+    }
+
+    pub(super) fn lower_runtime_slot_application_in_context(
+        &mut self,
+        handoff: &OwnedRuntimeSlotApplicationHandoff,
+        anchor: ExpressionView<'_>,
+        parent: Option<RuntimeTemplateAppendContext<'_>>,
+        span_ref: &Option<SourceSpan>,
+    ) -> Result<LoweredExpression, HirConstructionFailure> {
+        if let OwnedRuntimeTemplateNode::Ordered {
+            collection_type,
+            capacity_bound,
+            ..
+        } = &handoff.wrapper
+        {
+            let collection_type = self.lower_type_id(*collection_type)?;
+            let bound = capacity_bound.or_else(|| {
+                self.type_environment
+                    .collection_fixed_capacity(collection_type)
+            });
+            let local = self.initialize_ordered_accumulator(collection_type, bound, span_ref)?;
+            let context = parent.map_or_else(
+                || RuntimeTemplateAppendContext::new(local, anchor),
+                |parent| parent.for_nested_value(local),
+            );
+            self.append_runtime_slot_application_with_context(handoff, context, None, span_ref)?;
+            return Ok(LoweredExpression {
+                prelude: Vec::new(),
+                value: self.finish_ordered_accumulator(local, collection_type, span_ref)?,
+            });
+        }
         let output_accumulator = self.initialize_runtime_template_accumulator(span_ref)?;
         let append_context = RuntimeTemplateAppendContext::new(output_accumulator, anchor);
         self.append_runtime_slot_application_with_context(handoff, append_context, None, span_ref)?;
@@ -74,19 +105,53 @@ impl<'a> HirBuilder<'a> {
         aggregate_local: Option<LocalId>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
-        let sources = self.initialize_runtime_slot_source_accumulators(
+        let mut sources = self.initialize_runtime_slot_source_accumulators(
             handoff,
             append_context.anchor,
             span_ref,
         )?;
-        self.append_runtime_slot_application_using_sources(
-            handoff,
-            append_context,
-            aggregate_local,
-            &sources,
-            0,
-            span_ref,
-        )
+        for source in &handoff.contribution_sources {
+            if matches!(
+                sources.for_source(source.source),
+                Some(RuntimeSlotSourceCapture::InlineOrderedSource)
+            ) {
+                continue;
+            }
+            if let Some(RuntimeSlotSourceCapture::OrderedOperand(None)) =
+                sources.for_source(source.source)
+            {
+                let OwnedRuntimeTemplateNode::Ordered { body, .. } = &source.render_root else {
+                    return Err(invalid_slot_source());
+                };
+                let operand = self.stage_ordered_slot_operand(
+                    body,
+                    append_context.with_runtime_slot_sites(
+                        &sources,
+                        handoff,
+                        Some(&append_context),
+                    ),
+                )?;
+                sources.insert(
+                    source.source,
+                    RuntimeSlotSourceCapture::OrderedOperand(Some(operand)),
+                );
+            } else {
+                let locals = require_slot_source_locals(&sources, source)?;
+                self.append_runtime_slot_contribution_content(
+                    source,
+                    locals,
+                    append_context
+                        .for_nested_value(locals.accumulator)
+                        .with_runtime_slot_sites(&sources, handoff, Some(&append_context)),
+                    aggregate_local,
+                    span_ref,
+                )?;
+            }
+            if self.block_has_explicit_terminator(self.current_block_id_or_error()?)? {
+                return Ok(RuntimeTemplateEmission::NoOutput);
+            }
+        }
+        self.append_runtime_slot_wrapper(handoff, append_context, &sources, span_ref)
     }
 
     pub(super) fn replay_runtime_loop_slot_application(
@@ -174,7 +239,8 @@ impl<'a> HirBuilder<'a> {
                 self.append_runtime_slot_contribution_content(
                     source,
                     source_locals,
-                    anchor,
+                    RuntimeTemplateAppendContext::new(source_locals.accumulator, anchor)
+                        .with_runtime_slot_sites(sources, &capture.receiver.application, None),
                     None,
                     span_ref,
                 )?;
@@ -194,7 +260,93 @@ impl<'a> HirBuilder<'a> {
     ) -> Result<RuntimeSlotSourceAccumulatorContext, HirConstructionFailure> {
         let mut context = RuntimeSlotSourceAccumulatorContext::new();
 
-        for source in &handoff.contribution_sources {
+        let can_delay_splice = matches!(&handoff.wrapper, OwnedRuntimeTemplateNode::Ordered { body, .. }
+            if ordered_source_has_no_effects(body, anchor));
+        let last_effectful_source = can_delay_splice
+            .then(|| {
+                handoff
+                    .contribution_sources
+                    .iter()
+                    .rposition(|source| !ordered_source_has_no_effects(&source.render_root, anchor))
+            })
+            .flatten();
+        for (position, source) in handoff.contribution_sources.iter().enumerate() {
+            if let OwnedRuntimeTemplateNode::Ordered {
+                element_type, body, ..
+            } = &source.render_root
+            {
+                let direct_operand = match body.as_ref() {
+                    OwnedRuntimeTemplateNode::Sequence { children, .. } => children.is_empty(),
+                    OwnedRuntimeTemplateNode::OrderedConstant { .. } => true,
+                    OwnedRuntimeTemplateNode::OrderedExpression {
+                        expression, role, ..
+                    } => {
+                        *role == OrderedContributionRole::StoreOne
+                            || anchor.bind(*expression).is_ok_and(|expression| {
+                                matches!(
+                                    expression.operation(),
+                                    ExpressionOperationView::Collection(_)
+                                        | ExpressionOperationView::Constant(_)
+                                )
+                            })
+                    }
+                    OwnedRuntimeTemplateNode::OrderedChild { role, .. } => {
+                        *role == OrderedContributionRole::StoreOne
+                    }
+                    _ => false,
+                };
+                let can_replay_splice = matches!(
+                    body.as_ref(),
+                    OwnedRuntimeTemplateNode::OrderedExpression { .. }
+                        | OwnedRuntimeTemplateNode::OrderedChild { .. }
+                ) && can_delay_splice
+                    && last_effectful_source.is_none_or(|last| last <= position);
+                if direct_operand || can_replay_splice {
+                    context.insert(
+                        source.source,
+                        RuntimeSlotSourceCapture::OrderedOperand(None),
+                    );
+                    continue;
+                }
+                // Trailing pure stages do not block direct emission. A later
+                // source that consumes this source still needs the staged value.
+                if (position + 1 == handoff.contribution_sources.len()
+                    || last_effectful_source == Some(position))
+                    && can_delay_splice
+                    && handoff.contribution_sources[position + 1..]
+                        .iter()
+                        .all(|later| {
+                            unconditional_source_occurrences(
+                                &later.render_root,
+                                source.source,
+                                &handoff.slot_sites,
+                                anchor,
+                            ) == Some(0)
+                        })
+                    && unconditional_source_occurrences(
+                        &handoff.wrapper,
+                        source.source,
+                        &handoff.slot_sites,
+                        anchor,
+                    ) == Some(1)
+                {
+                    context.insert(source.source, RuntimeSlotSourceCapture::InlineOrderedSource);
+                    continue;
+                }
+                // A capture is temporary, independent of the wrapper's fixed output proof.
+                let element_type = self.lower_type_id(*element_type)?;
+                let scratch_type = self.type_environment.intern_collection(element_type, None);
+                let accumulator =
+                    self.initialize_ordered_accumulator(scratch_type, None, span_ref)?;
+                context.insert(
+                    source.source,
+                    RuntimeSlotSourceCapture::Accumulator(RuntimeSlotSourceLocals {
+                        accumulator,
+                        emitted_output: None,
+                    }),
+                );
+                continue;
+            }
             let guarantees_output = owned_runtime_template_node_guarantees_output(
                 &source.render_root,
                 anchor,
@@ -210,10 +362,10 @@ impl<'a> HirBuilder<'a> {
             };
             context.insert(
                 source.source,
-                RuntimeSlotSourceLocals {
+                RuntimeSlotSourceCapture::Accumulator(RuntimeSlotSourceLocals {
                     accumulator,
                     emitted_output,
-                },
+                }),
             );
         }
 
@@ -234,7 +386,8 @@ impl<'a> HirBuilder<'a> {
             self.append_runtime_slot_contribution_content(
                 source,
                 source_locals,
-                anchor,
+                RuntimeTemplateAppendContext::new(source_locals.accumulator, anchor)
+                    .with_runtime_slot_sites(source_accumulators, handoff, None),
                 aggregate_local,
                 span_ref,
             )?;
@@ -250,16 +403,19 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         source: &OwnedRuntimeSlotContributionSource,
         source_locals: RuntimeSlotSourceLocals,
-        anchor: ExpressionView<'_>,
+        append_context: RuntimeTemplateAppendContext<'_>,
         aggregate_local: Option<LocalId>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
+        if let OwnedRuntimeTemplateNode::Ordered {
+            element_type, body, ..
+        } = &source.render_root
+        {
+            return self.append_ordered_slot_body(body, *element_type, append_context);
+        }
         let append_context = match source_locals.emitted_output {
-            Some(emitted_output) => {
-                RuntimeTemplateAppendContext::new(source_locals.accumulator, anchor)
-                    .with_emitted_output(emitted_output)
-            }
-            None => RuntimeTemplateAppendContext::new(source_locals.accumulator, anchor),
+            Some(emitted_output) => append_context.with_emitted_output(emitted_output),
+            None => append_context,
         };
 
         self.append_owned_runtime_template_node_to_accumulator(
@@ -280,8 +436,15 @@ impl<'a> HirBuilder<'a> {
         span_ref: &Option<SourceSpan>,
     ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
         let wrapper_context = append_context
-            .with_runtime_slot_sites(source_accumulators, &handoff.slot_sites)
+            .with_runtime_slot_sites(source_accumulators, handoff, Some(&append_context))
             .rejecting_unresolved_slots();
+        if let OwnedRuntimeTemplateNode::Ordered {
+            element_type, body, ..
+        } = &handoff.wrapper
+        {
+            self.append_ordered_slot_body(body, *element_type, wrapper_context)?;
+            return Ok(RuntimeTemplateEmission::Output);
+        }
         let emission = self.append_owned_runtime_template_node_to_accumulator(
             &handoff.wrapper,
             wrapper_context,
@@ -302,12 +465,87 @@ fn require_slot_source_locals(
     accumulators: &RuntimeSlotSourceAccumulatorContext,
     source: &OwnedRuntimeSlotContributionSource,
 ) -> Result<RuntimeSlotSourceLocals, HirConstructionFailure> {
-    accumulators.for_source(source.source).ok_or_else(|| {
-        InfrastructureFailure::hir_transformation(
-            "Runtime slot contribution referenced a source with no allocated accumulator.",
-        )
-        .into()
-    })
+    accumulators
+        .accumulator_for_source(source.source)
+        .ok_or_else(invalid_slot_source)
+}
+
+fn invalid_slot_source() -> HirConstructionFailure {
+    InfrastructureFailure::hir_transformation(
+        "Runtime slot contribution referenced a source with no allocated capture.",
+    )
+    .into()
+}
+
+// Membership can be spliced during replay only if no later authored code can
+// change it. Otherwise capture the membership eagerly, not the whole referent.
+fn ordered_source_has_no_effects(
+    node: &OwnedRuntimeTemplateNode,
+    anchor: ExpressionView<'_>,
+) -> bool {
+    match node {
+        OwnedRuntimeTemplateNode::Sequence { children, .. } => children
+            .iter()
+            .all(|child| ordered_source_has_no_effects(child, anchor)),
+        OwnedRuntimeTemplateNode::Ordered { body, .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
+            ordered_source_has_no_effects(body, anchor)
+        }
+        OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
+            matches!(&template.body, OwnedRuntimeTemplateBody::Render(node) if ordered_source_has_no_effects(node, anchor))
+        }
+        OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => anchor
+            .bind(*expression)
+            .is_ok_and(ordered_operand_has_no_effects),
+        OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
+        | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }
+        | OwnedRuntimeTemplateNode::OrderedConstant { .. }
+        | OwnedRuntimeTemplateNode::Slot { .. }
+        | OwnedRuntimeTemplateNode::Provenance(_) => true,
+        _ => false,
+    }
+}
+
+fn ordered_operand_has_no_effects(expression: ExpressionView<'_>) -> bool {
+    match expression.operation() {
+        ExpressionOperationView::Constant(_) | ExpressionOperationView::Reference(_) => true,
+        ExpressionOperationView::Collection(items) => {
+            items.iter().all(ordered_operand_has_no_effects)
+        }
+        _ => false,
+    }
+}
+
+fn unconditional_source_occurrences(
+    node: &OwnedRuntimeTemplateNode,
+    sought: RuntimeSlotContributionSourceId,
+    sites: &[OwnedRuntimeSlotSite],
+    anchor: ExpressionView<'_>,
+) -> Option<usize> {
+    match node {
+        OwnedRuntimeTemplateNode::Sequence { children, .. } => {
+            children.iter().try_fold(0, |total, child| {
+                Some(total + unconditional_source_occurrences(child, sought, sites, anchor)?)
+            })
+        }
+        OwnedRuntimeTemplateNode::Ordered { body, .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
+            unconditional_source_occurrences(body, sought, sites, anchor)
+        }
+        OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
+            let OwnedRuntimeTemplateBody::Render(node) = &template.body else {
+                return None;
+            };
+            unconditional_source_occurrences(node, sought, sites, anchor)
+        }
+        OwnedRuntimeTemplateNode::RuntimeSlotSite { site, .. } => {
+            unconditional_source_occurrences(&sites.get(site.0)?.render_root, sought, sites, anchor)
+        }
+        OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { source, .. } => {
+            Some(usize::from(*source == sought))
+        }
+        leaf => ordered_source_has_no_effects(leaf, anchor).then_some(0),
+    }
 }
 
 fn owned_runtime_template_node_guarantees_output(
@@ -370,6 +608,7 @@ fn owned_runtime_template_node_guarantees_output(
         | OwnedRuntimeTemplateNode::Ordered { .. }
         | OwnedRuntimeTemplateNode::FixedText { .. }
         | OwnedRuntimeTemplateNode::OrderedExpression { .. }
+        | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::OrderedChild { .. }
         | OwnedRuntimeTemplateNode::ConditionalWrapper { .. } => false,
 

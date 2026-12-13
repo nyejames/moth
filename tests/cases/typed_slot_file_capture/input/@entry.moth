@@ -1,0 +1,1 @@
+make type T {unused T -> String: return [(@part.mtf):ok]}

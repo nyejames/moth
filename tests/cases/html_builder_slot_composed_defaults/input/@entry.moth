@@ -1,4 +1,4 @@
-label #= [:[$slot text = "Untitled"]]
+label #String = [:[$slot text = "Untitled"]]
 meta #= [:<meta name="summary" content="[$slot]">]
 preload #= [:<link rel="preload" href="[$slot url = @assets/icon.svg]">]
 [$in title:[label:]]

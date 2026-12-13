@@ -8,8 +8,8 @@
 //! compiler-owned, so this module composes no frontend stage itself.
 mod validation;
 
-use validation::ConfigApplyError;
 pub(crate) use validation::validate_directory_output_settings;
+use validation::{ConfigApplyError, RejectedOutputRoots};
 
 use crate::build_system::create_project_modules::extract_source_code;
 use crate::build_system::create_project_modules::source_loading::{
@@ -17,7 +17,6 @@ use crate::build_system::create_project_modules::source_loading::{
 };
 use crate::build_system::output::{OutputRootSettings, ValidatedDirectoryOutputSettings};
 use crate::build_system::path_validation::exact_entry_exists;
-use crate::builder_surface::config_schema::ProjectFieldConfigPolicy;
 use crate::builder_surface::{BuilderSurface, SourceFileKind};
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
@@ -191,7 +190,7 @@ pub(crate) fn load_project_config(
                     &mut diagnostic_strings,
                 )
             };
-            if let Err(ConfigApplyError::Diagnostics(errors)) = defaults_result {
+            if let Err(ConfigApplyError::Diagnostics { errors, .. }) = defaults_result {
                 return Err(ProjectConfigFailure::Prepared(capture_root_diagnostics(
                     errors,
                     string_table,
@@ -492,18 +491,9 @@ fn compile_config_file(
             ))
         })?;
     let empty_inputs = BuildConfigInputSet::new();
-    let mut project_field_config_policies = services
-        .frontend_surface
-        .config_schemas
-        .project()
-        .project_field_config_policies();
     let build_config_inputs = match mode {
         ProjectConfigMode::Project => services.build_config_inputs,
-        ProjectConfigMode::SelectedPackage { .. } => {
-            project_field_config_policies
-                .insert("version".into(), ProjectFieldConfigPolicy::FixedOnly);
-            &empty_inputs
-        }
+        ProjectConfigMode::SelectedPackage { .. } => &empty_inputs,
     };
     let ConfigCompilationOutcome {
         result,
@@ -518,7 +508,7 @@ fn compile_config_file(
             binding_packages: &services.frontend_surface.binding_packages,
             build_config_inputs,
             builder_config_globals: services.frontend_surface.config_globals(),
-            project_field_config_policies,
+            project_sections: services.frontend_surface.config_schemas.project_sections(),
         },
         string_table,
     );
@@ -642,14 +632,21 @@ fn validate_and_apply_compiled_config(
             config,
             compiled_config,
             &services.frontend_surface.config_schemas,
+            matches!(mode, ProjectConfigMode::SelectedPackage { .. }),
             &mut diagnostic_strings,
         )
     };
-    let authored_libraries = match validation_result {
-        Ok(libraries) => libraries,
-        Err(ConfigApplyError::Diagnostics(mut validation_errors)) => {
-            errors.append(&mut validation_errors);
-            None
+    let (authored_libraries, rejected_output_roots) = match validation_result {
+        Ok(libraries) => (libraries, RejectedOutputRoots::default()),
+        Err(ConfigApplyError::Diagnostics {
+            errors: validation_errors,
+            rejected_output_roots,
+        }) => {
+            errors = validation_errors;
+            (None, rejected_output_roots)
+        }
+        Err(ConfigApplyError::FixedOnlyInput(diagnostic)) => {
+            return Err(capture_root_diagnostics(vec![diagnostic], string_table));
         }
         Err(ConfigApplyError::Compiler(error)) => {
             return Err(PreparedFailure::from(error));
@@ -673,17 +670,13 @@ fn validate_and_apply_compiled_config(
 
     // Only the consuming project owns directory outputs. Keep selected package config private.
     let outputs = if matches!(mode, ProjectConfigMode::Project) && config.entry_dir.is_dir() {
-        let output_settings = {
-            let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
-            validate_directory_output_settings(config, &mut diagnostic_strings)
-        };
-        match output_settings {
-            Ok(settings) => Some(settings),
-            Err(mut output_errors) => {
-                errors.append(&mut output_errors);
-                None
-            }
-        }
+        let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
+        validation::validate_available_directory_output_settings(
+            config,
+            rejected_output_roots,
+            &mut diagnostic_strings,
+            &mut errors,
+        )
     } else {
         None
     };

@@ -535,6 +535,9 @@ pub(crate) fn invalid_template_directive_message(
         InvalidTemplateDirectiveReason::InvalidSlotDefault => {
             "A `$slot` default must be a compile-time `String` value.\n                 Use `$slot title = \"Untitled\"`.".to_owned()
         }
+        InvalidTemplateDirectiveReason::InvalidTypedSlotDefault => {
+            "A `$slot` default must be a completed compile-time value of the slot's receiving type.".to_owned()
+        }
         InvalidTemplateDirectiveReason::InvalidSuppliedTarget => {
             "`$supplied` accepts no target, a name, or a positive whole-number position.\n                 Use `$supplied: ...`, `$supplied title: ...`, or `$supplied 1: ...`.".to_owned()
         }

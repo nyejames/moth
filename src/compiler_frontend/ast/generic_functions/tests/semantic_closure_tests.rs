@@ -14,6 +14,7 @@ use super::preparation_freeze::ModuleMaterialisationPreparationBuilder;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
+use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
@@ -150,9 +151,10 @@ fn unprojectable_retained_alias_target_fails_at_the_alias_declaration() {
         &ModuleResourceTable::new(),
         &prepared.path_fork,
     );
-    let Err(error) = detach_result else {
-        panic!("an unprojectable alias target must not detach");
+    let Err(PreparedFailure::Infrastructure(errors)) = detach_result else {
+        panic!("an unprojectable alias target must fail with infrastructure");
     };
+    let error = errors.primary;
 
     assert_eq!(error.kind, InfrastructureFailureKind::Internal);
     // The message renders the alias path through PathId's debug form (the fixture has no

@@ -2348,6 +2348,7 @@ fn runtime_slot_handoff_preserves_root_conditional_wrapper() {
     let slot_plan = store.push_slot_plan(TemplateSlotPlan {
         contribution_sources: Vec::new(),
         slot_sites: vec![TemplateSlotSitePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             site: RuntimeSlotSiteId(0),
             key: SlotKey::Default,
             render_root: slot_render_root,
@@ -2439,6 +2440,7 @@ fn handoff_rejects_runtime_slot_site_from_a_different_plan() {
     let owner_plan = store.push_slot_plan(TemplateSlotPlan {
         contribution_sources: Vec::new(),
         slot_sites: vec![TemplateSlotSitePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             site: RuntimeSlotSiteId(0),
             key: SlotKey::Default,
             render_root,
@@ -2448,6 +2450,7 @@ fn handoff_rejects_runtime_slot_site_from_a_different_plan() {
     let other_plan = store.push_slot_plan(TemplateSlotPlan {
         contribution_sources: Vec::new(),
         slot_sites: vec![TemplateSlotSitePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             site: RuntimeSlotSiteId(0),
             key: SlotKey::Default,
             render_root,
@@ -2497,6 +2500,7 @@ fn handoff_rejects_mismatched_runtime_slot_site_identity() {
     let plan = store.push_slot_plan(TemplateSlotPlan {
         contribution_sources: Vec::new(),
         slot_sites: vec![TemplateSlotSitePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             site: RuntimeSlotSiteId(0),
             key: SlotKey::Default,
             render_root,
@@ -2506,6 +2510,7 @@ fn handoff_rejects_mismatched_runtime_slot_site_identity() {
     MalformedTirStore::new(&mut store).replace_slot_sites(
         plan,
         vec![TemplateSlotSitePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             site: RuntimeSlotSiteId(7),
             key: SlotKey::Default,
             render_root,

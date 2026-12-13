@@ -18,7 +18,7 @@ use crate::compiler_frontend::single_source_compilation::{
 
 use crate::builder_surface::config_schema::{
     ConfigFieldShape, ConfigSchema, ConfigSchemaField, ConfigSchemaFieldId, ConfigSchemaNodeId,
-    ConfigSchemas, NamedConfigSectionSchema, UnknownFieldPolicy,
+    ConfigSchemas, NamedConfigSectionSchema, ProjectFieldConfigPolicy, UnknownFieldPolicy,
 };
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
@@ -59,8 +59,30 @@ use std::path::Path;
 
 #[derive(Debug)]
 pub(super) enum ConfigApplyError {
-    Diagnostics(Vec<DiagnosticDraft>),
+    Diagnostics {
+        errors: Vec<DiagnosticDraft>,
+        rejected_output_roots: RejectedOutputRoots,
+    },
+    /// Portable config fails its input contract before any settings are applied.
+    FixedOnlyInput(DiagnosticDraft),
     Compiler(InfrastructureFailure),
+}
+
+/// Rejected authored paths are unavailable, not eligible for output defaults.
+#[derive(Debug, Default)]
+pub(super) struct RejectedOutputRoots {
+    dev: bool,
+    release: bool,
+}
+
+impl RejectedOutputRoots {
+    fn reject(&mut self, field: &str) {
+        match field {
+            DEV_OUTPUT_FIELD => self.dev = true,
+            RELEASE_OUTPUT_FIELD => self.release = true,
+            _ => {}
+        }
+    }
 }
 
 /// Validate folded config declarations and apply accepted values to the runtime config.
@@ -72,6 +94,7 @@ pub(super) fn validate_and_apply_config_declarations(
     config: &mut Config,
     compiled_config: &CompiledConfigSource,
     config_schemas: &ConfigSchemas,
+    package_version_fixed: bool,
     diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
 ) -> Result<Option<Vec<String>>, ConfigApplyError> {
     debug_assert!(
@@ -85,8 +108,34 @@ pub(super) fn validate_and_apply_config_declarations(
         "compiled config declarations must have unique names"
     );
 
+    let project = config_schemas.project();
+    let project_field_indexes = SchemaFieldIndexes::build(project);
+    // Preserve the bootstrap failure for wholly portable settings. Mixed
+    // settings instead report provenance in place with their unavailable values.
+    if !compiled_config.has_nonportable_settings
+        && let Some(dependency) =
+            compiled_config
+                .project_field_dependencies
+                .iter()
+                .find(|dependency| {
+                    let name = diagnostic_strings.strings().resolve(dependency.field_name);
+                    project_field_indexes
+                        .lookup(project.root(), name)
+                        .is_some_and(|id| {
+                            project_field_is_fixed(project.field(id), package_version_fixed)
+                        })
+                })
+    {
+        return Err(ConfigApplyError::FixedOnlyInput(invalid_config_reason(
+            Some(dependency.field_name),
+            InvalidConfigReason::ConfigQualifierFixedField,
+            dependency.span,
+        )));
+    }
+
     let mut errors = Vec::new();
     let mut authored_libraries = None;
+    let mut rejected_output_roots = RejectedOutputRoots::default();
     // WHY: the output roots have one value and one authored span for the whole project, so two
     // sections that own them would replace each other instead of failing.
     ensure_single_output_root_owner(config_schemas.project_sections())
@@ -102,7 +151,6 @@ pub(super) fn validate_and_apply_config_declarations(
         })
         .collect();
 
-    let project_field_indexes = SchemaFieldIndexes::build(config_schemas.project());
     let mut section_indexes = Vec::with_capacity(config_schemas.project_sections().len());
     for section in config_schemas.project_sections() {
         section_indexes.push(SchemaFieldIndexes::build(&section.schema));
@@ -137,66 +185,91 @@ pub(super) fn validate_and_apply_config_declarations(
     }
 
     for declaration in &compiled_config.declarations {
-        if diagnostic_strings.strings().resolve(declaration.name) == "project" {
-            if matches!(declaration.value, PublicFoldedValue::Record(_)) {
-                authored_libraries = validate_and_apply_project_record(
-                    config,
-                    declaration,
-                    config_schemas.project(),
-                    &project_field_indexes,
-                    diagnostic_strings,
-                    &mut errors,
-                );
-            } else {
-                errors.push(invalid_config_reason(
-                    Some(declaration.name),
-                    InvalidConfigReason::InvalidConfigValueShape {
-                        expected: diagnostic_strings.intern("a record value"),
-                    },
-                    declaration.span.or(declaration.name_span),
-                ));
-            }
-            continue;
-        }
-
-        if let Some((section_index, section)) = config_schemas
-            .project_sections()
-            .iter()
-            .enumerate()
-            .find(|(_, section)| {
-                section.name.as_ref() == diagnostic_strings.strings().resolve(declaration.name)
-            })
-        {
-            if matches!(declaration.value, PublicFoldedValue::Record(_)) {
-                if let Err(error) = validate_and_apply_named_section(
-                    config,
-                    declaration,
-                    section,
-                    &section_indexes[section_index],
-                    diagnostic_strings,
-                    &mut errors,
-                ) {
-                    return Err(ConfigApplyError::Compiler(error));
+        let name = diagnostic_strings.strings().resolve(declaration.name);
+        let section = if name == "project" {
+            None
+        } else {
+            let Some((index, section)) = config_schemas
+                .project_sections()
+                .iter()
+                .enumerate()
+                .find(|(_, section)| section.name == name)
+            else {
+                // Unregistered constants are private folding helpers.
+                continue;
+            };
+            Some((index, section))
+        };
+        let (schema, field_indexes) = section
+            .map_or((project, &project_field_indexes), |(index, section)| {
+                (&section.schema, &section_indexes[index])
+            });
+        let mixed_project = compiled_config.has_nonportable_settings && section.is_none();
+        let mut fields = Vec::with_capacity(if mixed_project {
+            0
+        } else {
+            declaration.fields.as_ref().map_or(0, Vec::len)
+        });
+        let mut project_application = ProjectRecordApplication::default();
+        let previous_errors = errors.len();
+        let mut diagnostics = ValueDiagnosticContext {
+            span: declaration.span,
+            string_table: diagnostic_strings,
+            errors: &mut errors,
+        };
+        let record_valid = validate_declaration_record(
+            &ConfigSchemaView {
+                schema,
+                field_indexes,
+            },
+            &mut diagnostics,
+            declaration,
+            section.is_none() && package_version_fixed,
+            |field, diagnostics| {
+                if mixed_project {
+                    // Check a valid sibling at its authored position even if another
+                    // field cannot supply a value. A diagnosed config is never published.
+                    project_application.apply_field(
+                        config,
+                        field,
+                        diagnostics.string_table,
+                        diagnostics.errors,
+                    );
+                } else {
+                    fields.push(field);
                 }
-            } else {
-                errors.push(invalid_config_reason(
-                    Some(declaration.name),
-                    InvalidConfigReason::InvalidConfigValueShape {
-                        expected: diagnostic_strings.intern("a record value"),
-                    },
-                    declaration.span.or(declaration.name_span),
-                ));
-            }
+            },
+            |field| {
+                if compiled_config.has_nonportable_settings && section.is_some() {
+                    rejected_output_roots.reject(field);
+                }
+            },
+        );
+        if !record_valid && !compiled_config.has_nonportable_settings {
             continue;
         }
-
-        // Unregistered top-level constants are private folding helpers of any value shape.
+        if let Some((_, section)) = section {
+            apply_builder_section_fields(config, section.name.as_ref(), fields)
+                .map_err(ConfigApplyError::Compiler)?;
+        } else {
+            // Portable configs retain the original schema-before-application precedence.
+            for field in fields {
+                project_application.apply_field(config, field, diagnostic_strings, &mut errors);
+            }
+            if previous_errors == errors.len() {
+                authored_libraries = project_application.finish(config);
+            }
+        }
     }
 
+    // Valid sections still apply, including output paths checked by the caller.
     if errors.is_empty() {
         Ok(authored_libraries)
     } else {
-        Err(ConfigApplyError::Diagnostics(errors))
+        Err(ConfigApplyError::Diagnostics {
+            errors,
+            rejected_output_roots,
+        })
     }
 }
 
@@ -309,58 +382,34 @@ impl<'a> SchemaFieldIndexes<'a> {
 //  Grouped Project Record Validation
 // -------------------------
 
-/// Validate a grouped `project #= (...)` record against the project schema root and apply it.
-fn validate_and_apply_project_record(
-    config: &mut Config,
-    declaration: &FoldedConfigDeclaration,
-    project_schema: &ConfigSchema,
-    field_indexes: &SchemaFieldIndexes<'_>,
-    diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
-    errors: &mut Vec<DiagnosticDraft>,
-) -> Option<Vec<String>> {
-    let span = declaration.span;
-    let view = ConfigSchemaView {
-        schema: project_schema,
-        field_indexes,
-    };
-    let mut diagnostics = ValueDiagnosticContext {
-        span,
-        string_table: diagnostic_strings,
-        errors,
-    };
-
-    if let ValueCheck::Valid(ValidatedConfigValue::Record(fields)) = validate_record_fields(
-        &view,
-        &mut diagnostics,
-        project_schema.root(),
-        &declaration.value,
-        Some(&declaration.direct_field_spans),
-    ) {
-        match apply_project_record_fields(config, fields, diagnostic_strings) {
-            Ok(authored_libraries) => return authored_libraries,
-            Err(apply_errors) => errors.extend(apply_errors),
-        }
-    }
-    None
+struct ProjectRecordApplication {
+    authored_libraries: Option<Vec<String>>,
+    module_error_limit: Option<NonZeroU32>,
+    project_error_limit: Option<NonZeroU32>,
+    const_work_limit: usize,
+    const_memory_limit_bytes: usize,
 }
 
-fn apply_project_record_fields(
-    config: &mut Config,
-    fields: Vec<ValidatedRecordField>,
-    diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
-) -> Result<Option<Vec<String>>, Vec<DiagnosticDraft>> {
-    let mut errors = Vec::new();
-    let mut authored_libraries = None;
+impl Default for ProjectRecordApplication {
+    fn default() -> Self {
+        Self {
+            authored_libraries: None,
+            module_error_limit: Some(DEFAULT_MAX_ERRORS_PER_MODULE),
+            project_error_limit: Some(DEFAULT_MAX_ERRORS_PER_PROJECT),
+            const_work_limit: DEFAULT_CONST_EXECUTION_WORK_LIMIT,
+            const_memory_limit_bytes: DEFAULT_CONST_EXECUTION_MEMORY_LIMIT_BYTES,
+        }
+    }
+}
 
-    // Diagnostic limits start from their defaults for every record, so an omitted setting cannot
-    // inherit a value from an earlier load. They are installed only after the whole record applies:
-    // a rejected record must not leave one limit changed while the other fails.
-    let mut module_error_limit = Some(DEFAULT_MAX_ERRORS_PER_MODULE);
-    let mut project_error_limit = Some(DEFAULT_MAX_ERRORS_PER_PROJECT);
-    let mut const_work_limit = DEFAULT_CONST_EXECUTION_WORK_LIMIT;
-    let mut const_memory_limit_bytes = DEFAULT_CONST_EXECUTION_MEMORY_LIMIT_BYTES;
-
-    for field in fields {
+impl ProjectRecordApplication {
+    fn apply_field(
+        &mut self,
+        config: &mut Config,
+        field: ValidatedRecordField,
+        diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
+        errors: &mut Vec<DiagnosticDraft>,
+    ) {
         if matches!(
             field.name.as_str(),
             "name"
@@ -402,7 +451,7 @@ fn apply_project_record_fields(
                         ),
                     })
                     .collect();
-                authored_libraries = Some(roots);
+                self.authored_libraries = Some(roots);
             }
 
             ("author", ValidatedConfigValue::String(value)) => config.author = Some(value),
@@ -432,7 +481,7 @@ fn apply_project_record_fields(
                     field.span,
                     diagnostic_strings,
                 ) {
-                    Ok(limit) => const_work_limit = limit as usize,
+                    Ok(limit) => self.const_work_limit = limit as usize,
                     Err(diagnostic) => errors.push(diagnostic),
                 }
             }
@@ -445,7 +494,7 @@ fn apply_project_record_fields(
                     field.span,
                     diagnostic_strings,
                 ) {
-                    Ok(limit) => const_memory_limit_bytes = (limit as usize) * 1024 * 1024,
+                    Ok(limit) => self.const_memory_limit_bytes = (limit as usize) * 1024 * 1024,
                     Err(diagnostic) => errors.push(diagnostic),
                 }
             }
@@ -457,13 +506,13 @@ fn apply_project_record_fields(
                     field.span,
                     diagnostic_strings,
                 ) {
-                    Ok(limit) => module_error_limit = Some(limit),
+                    Ok(limit) => self.module_error_limit = Some(limit),
                     Err(diagnostic) => errors.push(diagnostic),
                 }
             }
 
             ("max_errors_per_module", ValidatedConfigValue::OptionNone) => {
-                module_error_limit = None;
+                self.module_error_limit = None;
             }
 
             ("max_errors_per_project", ValidatedConfigValue::FixedScalar(value)) => {
@@ -473,27 +522,28 @@ fn apply_project_record_fields(
                     field.span,
                     diagnostic_strings,
                 ) {
-                    Ok(limit) => project_error_limit = Some(limit),
+                    Ok(limit) => self.project_error_limit = Some(limit),
                     Err(diagnostic) => errors.push(diagnostic),
                 }
             }
 
             ("max_errors_per_project", ValidatedConfigValue::OptionNone) => {
-                project_error_limit = None;
+                self.project_error_limit = None;
             }
 
             _ => {}
         }
     }
 
-    if errors.is_empty() {
-        config.max_errors_per_module = module_error_limit;
-        config.max_errors_per_project = project_error_limit;
-        config.const_execution_limits =
-            ConstExecutionLimits::from_configured(const_work_limit, const_memory_limit_bytes);
-        Ok(authored_libraries)
-    } else {
-        Err(errors)
+    fn finish(self, config: &mut Config) -> Option<Vec<String>> {
+        // The coupled limits are installed only when the whole record succeeds.
+        config.max_errors_per_module = self.module_error_limit;
+        config.max_errors_per_project = self.project_error_limit;
+        config.const_execution_limits = ConstExecutionLimits::from_configured(
+            self.const_work_limit,
+            self.const_memory_limit_bytes,
+        );
+        self.authored_libraries
     }
 }
 
@@ -521,38 +571,6 @@ fn assign_project_name(
 // -------------------------
 //  Named Builder Section Validation
 // -------------------------
-
-fn validate_and_apply_named_section(
-    config: &mut Config,
-    declaration: &FoldedConfigDeclaration,
-    section: &NamedConfigSectionSchema,
-    field_indexes: &SchemaFieldIndexes<'_>,
-    diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
-    errors: &mut Vec<DiagnosticDraft>,
-) -> Result<(), InfrastructureFailure> {
-    let span = declaration.span;
-    let view = ConfigSchemaView {
-        schema: &section.schema,
-        field_indexes,
-    };
-    let mut diagnostics = ValueDiagnosticContext {
-        span,
-        string_table: diagnostic_strings,
-        errors,
-    };
-
-    if let ValueCheck::Valid(ValidatedConfigValue::Record(fields)) = validate_record_fields(
-        &view,
-        &mut diagnostics,
-        section.schema.root(),
-        &declaration.value,
-        Some(&declaration.direct_field_spans),
-    ) {
-        apply_builder_section_fields(config, section.name.as_ref(), fields)?;
-    }
-
-    Ok(())
-}
 
 /// Apply the schema defaults of one optional builder section that the project did not author.
 ///
@@ -808,7 +826,7 @@ fn validate_value(
         },
 
         ConfigFieldShape::Record(node_id) => {
-            validate_record_fields(view, diagnostics, *node_id, value, None)
+            validate_nested_record(view, diagnostics, *node_id, value)
         }
 
         ConfigFieldShape::Collection(element) => {
@@ -916,52 +934,128 @@ fn validate_collection(
     ValueCheck::Valid(ValidatedConfigValue::Collection(values))
 }
 
-/// Validate one record value against one schema node, field by field.
-fn validate_record_fields(
+struct ConfigRecordMember<'a> {
+    name: &'a str,
+    span: Option<SourceSpan>,
+    value: Option<(&'a PublicFoldedValue, &'a CanonicalTypeIdentity)>,
+    uses_config_input: bool,
+}
+
+fn validate_declaration_record(
+    view: &ConfigSchemaView<'_, '_>,
+    diagnostics: &mut ValueDiagnosticContext<'_, '_>,
+    declaration: &FoldedConfigDeclaration,
+    package_version_fixed: bool,
+    accept_field: impl FnMut(ValidatedRecordField, &mut ValueDiagnosticContext<'_, '_>),
+    reject_field: impl FnMut(&str),
+) -> bool {
+    let Some(fields) = &declaration.fields else {
+        diagnostics.errors.push(invalid_config_reason(
+            Some(declaration.name),
+            InvalidConfigReason::InvalidConfigValueShape {
+                expected: diagnostics.string_table.intern("a record value"),
+            },
+            declaration.span.or(declaration.name_span),
+        ));
+        return false;
+    };
+    validate_record_members(
+        view,
+        diagnostics,
+        view.schema.root(),
+        fields.iter().map(|field| ConfigRecordMember {
+            name: &field.name,
+            span: field.span,
+            value: field
+                .value
+                .as_ref()
+                .map(|(value, type_identity)| (value, type_identity)),
+            uses_config_input: field.uses_config_input,
+        }),
+        package_version_fixed,
+        accept_field,
+        reject_field,
+    )
+}
+
+fn validate_nested_record(
     view: &ConfigSchemaView<'_, '_>,
     diagnostics: &mut ValueDiagnosticContext<'_, '_>,
     node_id: ConfigSchemaNodeId,
     value: &PublicFoldedValue,
-    field_spans: Option<&[Option<SourceSpan>]>,
 ) -> ValueCheck {
-    let PublicFoldedValue::Record(authored_fields) = value else {
+    let PublicFoldedValue::Record(fields) = value else {
         return ValueCheck::Mismatch;
     };
-    let field_spans = field_spans.filter(|spans| !spans.is_empty());
-    debug_assert!(
-        field_spans
-            .map(|spans| spans.len() == authored_fields.len())
-            .unwrap_or(true),
-        "direct field spans must align with folded record fields"
+    let mut validated_fields = Vec::with_capacity(fields.len());
+    let valid = validate_record_members(
+        view,
+        diagnostics,
+        node_id,
+        fields.iter().map(|field| ConfigRecordMember {
+            name: &field.name,
+            span: None,
+            value: Some((&field.value, &field.type_identity)),
+            uses_config_input: false,
+        }),
+        false,
+        |field, _| validated_fields.push(field),
+        |_| {},
     );
+    if valid {
+        ValueCheck::Valid(ValidatedConfigValue::Record(validated_fields))
+    } else {
+        ValueCheck::Reported
+    }
+}
 
+fn project_field_is_fixed(field: &ConfigSchemaField, package_version_fixed: bool) -> bool {
+    field.config_policy == ProjectFieldConfigPolicy::FixedOnly
+        || package_version_fixed && field.name == "version"
+}
+
+fn validate_record_members<'a>(
+    view: &ConfigSchemaView<'_, '_>,
+    diagnostics: &mut ValueDiagnosticContext<'_, '_>,
+    node_id: ConfigSchemaNodeId,
+    authored_fields: impl ExactSizeIterator<Item = ConfigRecordMember<'a>> + Clone,
+    package_version_fixed: bool,
+    mut accept_field: impl FnMut(ValidatedRecordField, &mut ValueDiagnosticContext<'_, '_>),
+    mut reject_field: impl FnMut(&str),
+) -> bool {
     let node = view.schema.node(node_id);
     let record_name = diagnostics.string_table.intern(node.name.as_ref());
-    let mut validated_fields = Vec::with_capacity(authored_fields.len());
     let mut failed = false;
 
-    for (index, authored_field) in authored_fields.iter().enumerate() {
-        let field_span = field_spans
-            .and_then(|spans| spans.get(index))
-            .copied()
-            .flatten();
-        match view.field_indexes.lookup(node_id, &authored_field.name) {
+    for authored_field in authored_fields.clone() {
+        let field_span = authored_field.span;
+        match view.field_indexes.lookup(node_id, authored_field.name) {
             Some(field_id) => {
                 let field = view.schema.field(field_id);
-                let field_key = diagnostics.string_table.intern(&authored_field.name);
+                let field_key = diagnostics.string_table.intern(authored_field.name);
+                if authored_field.uses_config_input
+                    && project_field_is_fixed(field, package_version_fixed)
+                {
+                    failed = true;
+                    diagnostics.errors.push(invalid_config_reason(
+                        Some(field_key),
+                        InvalidConfigReason::ConfigQualifierFixedField,
+                        field_span.or(diagnostics.span),
+                    ));
+                    reject_field(authored_field.name);
+                    continue;
+                }
 
-                let check = if authored_empty_value_matches_field_type(
-                    &field.shape,
-                    &authored_field.value,
-                    &authored_field.type_identity,
-                ) {
+                let check = if let Some((value, type_identity)) = authored_field.value
+                    && authored_empty_value_matches_field_type(&field.shape, value, type_identity)
+                {
                     validate_value(
                         view,
                         diagnostics,
                         Some(field_key),
                         &field.shape,
                         field,
-                        &authored_field.value,
+                        value,
                         field_span,
                     )
                 } else {
@@ -970,11 +1064,14 @@ fn validate_record_fields(
 
                 match check {
                     ValueCheck::Valid(validated) => {
-                        validated_fields.push(ValidatedRecordField {
-                            name: authored_field.name.clone(),
-                            value: validated,
-                            span: field_span,
-                        });
+                        accept_field(
+                            ValidatedRecordField {
+                                name: authored_field.name.to_owned(),
+                                value: validated,
+                                span: field_span,
+                            },
+                            diagnostics,
+                        );
                     }
 
                     ValueCheck::Mismatch => {
@@ -986,9 +1083,13 @@ fn validate_record_fields(
                             field,
                             field_span,
                         );
+                        reject_field(authored_field.name);
                     }
 
-                    ValueCheck::Reported => failed = true,
+                    ValueCheck::Reported => {
+                        failed = true;
+                        reject_field(authored_field.name);
+                    }
                 }
             }
 
@@ -996,7 +1097,10 @@ fn validate_record_fields(
                 UnknownFieldPolicy::Preserve => {
                     // Undeclared fields stay in the authored record. Only declared fields
                     // have a schema-backed destination for application.
-                    if !is_supported_open_field(&authored_field.value) {
+                    if !authored_field
+                        .value
+                        .is_some_and(|(value, _)| is_supported_open_field(value))
+                    {
                         failed = true;
                         diagnostics.errors.push(invalid_config_reason(
                             None,
@@ -1016,7 +1120,7 @@ fn validate_record_fields(
                         None,
                         InvalidConfigReason::UnknownRecordField {
                             record: record_name,
-                            field: diagnostics.string_table.intern(&authored_field.name),
+                            field: diagnostics.string_table.intern(authored_field.name),
                         },
                         field_span.or(diagnostics.span),
                     ));
@@ -1029,7 +1133,7 @@ fn validate_record_fields(
         let field = view.schema.field(*field_id);
 
         if authored_fields
-            .iter()
+            .clone()
             .any(|authored| authored.name == field.name)
         {
             continue;
@@ -1050,17 +1154,13 @@ fn validate_record_fields(
 
         if let Some(default) = &field.default {
             match validate_field_default(view, diagnostics, field, default) {
-                Some(validated_default) => validated_fields.push(validated_default),
+                Some(validated_default) => accept_field(validated_default, diagnostics),
                 None => failed = true,
             }
         }
     }
 
-    if failed {
-        return ValueCheck::Reported;
-    }
-
-    ValueCheck::Valid(ValidatedConfigValue::Record(validated_fields))
+    !failed
 }
 
 /// Validate one schema default for a field that an authored record or section omitted.
@@ -1367,7 +1467,10 @@ pub(super) fn apply_defaults_without_config(
     if errors.is_empty() {
         Ok(())
     } else {
-        Err(ConfigApplyError::Diagnostics(errors))
+        Err(ConfigApplyError::Diagnostics {
+            errors,
+            rejected_output_roots: RejectedOutputRoots::default(),
+        })
     }
 }
 
@@ -1388,27 +1491,51 @@ pub(crate) fn validate_directory_output_settings(
     diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
 ) -> Result<ValidatedDirectoryOutputSettings, Vec<DiagnosticDraft>> {
     let mut errors = Vec::new();
+    validate_available_directory_output_settings(
+        config,
+        RejectedOutputRoots::default(),
+        diagnostic_strings,
+        &mut errors,
+    )
+    .ok_or(errors)
+}
+
+pub(super) fn validate_available_directory_output_settings(
+    config: &Config,
+    rejected: RejectedOutputRoots,
+    diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
+    errors: &mut Vec<DiagnosticDraft>,
+) -> Option<ValidatedDirectoryOutputSettings> {
+    let previous_errors = errors.len();
 
     let project_root = &config.entry_dir;
 
     let (dev_setting, release_setting) = effective_output_settings(config);
 
-    let dev = validate_one_output_folder(
-        &dev_setting,
-        project_root,
-        config,
-        diagnostic_strings,
-        &mut errors,
-    );
-    let release = validate_one_output_folder(
-        &release_setting,
-        project_root,
-        config,
-        diagnostic_strings,
-        &mut errors,
-    );
+    let dev = if rejected.dev {
+        None
+    } else {
+        validate_one_output_folder(
+            &dev_setting,
+            project_root,
+            config,
+            diagnostic_strings,
+            errors,
+        )
+    };
+    let release = if rejected.release {
+        None
+    } else {
+        validate_one_output_folder(
+            &release_setting,
+            project_root,
+            config,
+            diagnostic_strings,
+            errors,
+        )
+    };
 
-    // Only check distinctness when both folders individually passed validation.
+    // Compare only if both roots are available and classify as paths.
     if let (Some(dev), Some(release)) = (&dev, &release) {
         validate_output_folders_distinct(
             dev,
@@ -1417,18 +1544,17 @@ pub(crate) fn validate_directory_output_settings(
             &release_setting,
             config,
             diagnostic_strings,
-            &mut errors,
+            errors,
         );
     }
 
-    if errors.is_empty() {
-        match (dev, release) {
-            (Some(dev), Some(release)) => Ok(ValidatedDirectoryOutputSettings { dev, release }),
-            _ => Err(errors),
-        }
-    } else {
-        Err(errors)
+    if errors.len() != previous_errors {
+        return None;
     }
+    Some(ValidatedDirectoryOutputSettings {
+        dev: dev?,
+        release: release?,
+    })
 }
 
 /// One effective output root with the diagnostic key and authored spelling that own it.

@@ -26,6 +26,30 @@ use crate::compiler_frontend::tests::parse_support::{
 };
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
+#[cfg(feature = "benchmark_counters")]
+#[test]
+fn typed_wrapper_schema_is_shared_by_binding_and_receiver_intake() {
+    use crate::compiler_frontend::instrumentation::{
+        AstCounter, lock_counter_test, reset_ast_counters, test_read_ast_counter,
+    };
+    let _guard = lock_counter_test();
+    reset_ast_counters();
+    parse_single_file_ast(concat!(
+        "wrap #[I32] = [:[0][$slot 1]]\n",
+        "first #= [wrap, 1:]\n",
+        "second #= [wrap, 2:]\n",
+    ));
+    assert_eq!(test_read_ast_counter(AstCounter::TirSlotSchemaWalks), 1);
+
+    reset_ast_counters();
+    parse_single_file_ast(concat!(
+        "wrap #String = [:[$slot = \"a\"]]\n",
+        "result #[8 Char] = [wrap:]\n",
+        "value = result\n",
+    ));
+    assert_eq!(test_read_ast_counter(AstCounter::TirSlotSchemaWalks), 1);
+}
+
 fn i32_value(value: i64) -> FixedScalarValue {
     FixedScalarValue::signed(FixedScalar::I32, value).expect("test literal fits I32")
 }
@@ -78,6 +102,39 @@ fn typed_ordered_construction_folds_i32_children() {
     let (ast, _, _) = parse_single_file_ast(source);
     let items = folded_collection(&ast, source);
     assert_i32_items(&ast.const_values, items, &[0, 1, 2]);
+}
+
+#[test]
+fn typed_ordered_slots_splice_members_in_wrapper_order() {
+    let source = concat!(
+        "surround #[I32] = [:[0][$slot 1][99]]\n",
+        "numbers #[I32] = [1, 2, 3]\n",
+        "result = [surround, numbers:]\n",
+    );
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, source),
+        &[0, 1, 2, 3, 99],
+    );
+}
+
+#[test]
+fn fixed_character_slot_replays_into_the_receiving_construction() {
+    for (application, expected) in [("[frame:]", "<b>"), ("[frame, \"ok\":]", "<ok>")] {
+        let source =
+            format!("frame #[8 Char] = [:<[$slot 1 = \"b\"]>]\nresult [8 Char] = {application}\n",);
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let members = folded_collection(&ast, &source);
+        let characters: String = members
+            .iter()
+            .map(|id| match ast.const_values.payload(*id) {
+                Some(ConstValuePayload::Char(character)) => *character,
+                _ => panic!("expected folded characters"),
+            })
+            .collect();
+        assert_eq!(characters, expected);
+    }
 }
 
 #[test]
@@ -761,7 +818,7 @@ fn ordered_restrictions_label_the_authored_directive() {
     let ordered = "invalid_template_structure.ordered_construction";
     for (source, directive, reason) in [
         ("items #[I32] = [$code \"moth\":[1]]\n", "$code", ordered),
-        ("items #[I32] = [:[$slot]]\n", "$slot", ordered),
+        ("items #[I32] = [$fresh:[0]]\n", "$fresh", ordered),
         (
             "items #[I32] = [$slot]\n",
             "$slot",
@@ -793,7 +850,7 @@ fn ordered_construction_rejects_raw_text_and_text_only_head_items() {
         ("words #[String] = [$raw:[\"hello\"]]\n", RawFormatter),
         ("items #[I32] = [$in title:[0]]\n", Insert),
         (
-            "card #= [:[$slot = \"ok\"]]\nitems #[I32] = [card:[1]]\n",
+            "card #String = [:[$slot = \"ok\"]]\nitems #[I32] = [card:[1]]\n",
             Wrapper,
         ),
     ] {
@@ -1802,6 +1859,26 @@ fn fixed_spread_rejects_runtime_growable_source_at_that_contribution() {
 }
 
 #[test]
+fn fixed_wrapper_counts_each_routed_body_position_before_capacity_check() {
+    let definition = "wrap #[3 I32] = [:[5][$slot 1][$slot 2][$slot 2]]\n";
+    for application in [
+        "result #= [wrap:[3][4]]\n",
+        "make {a I32, b I32 -> [3 I32]: return [wrap:[a][b]]}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&format!("{definition}{application}"));
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidCollectionTypeView>()
+            .unwrap();
+        assert_eq!((facts.capacity, facts.length), (Some(3), Some(4)));
+    }
+}
+
+#[test]
 fn fixed_char_constructions_count_decoded_unicode_scalars() {
     for (construction, expected) in [
         ("\"🙂\\n\"", &['🙂', '\n'][..]),
@@ -1930,13 +2007,13 @@ fn fixed_wrappers_distinguish_absent_output_from_selected_empty_text() {
             2,
         ),
         (
-            "wrap #= [:[$slot = \"abc\"]]\nbuffer [1 Char] = [wrap:]\n",
+            "wrap #String = [:[$slot = \"abc\"]]\nbuffer [1 Char] = [wrap:]\n",
             "[wrap:",
             1,
             3,
         ),
         (
-            "repeat #= [:[$slot][$slot]]\nrender {c Char -> [1 Char]:\n    return [repeat:[c]]\n}\n",
+            "repeat #String = [:[$slot][$slot]]\nrender {c Char -> [1 Char]:\n    return [repeat:[c]]\n}\n",
             "[repeat:",
             1,
             2,
@@ -2066,6 +2143,55 @@ fn empty_spread_body_repairs_preserve_the_intended_contribution() {
                 parse_single_file_ast(fixed);
             }
         }
+    }
+}
+
+#[test]
+fn routed_forwarding_preserves_control_row_bound() {
+    let declarations = concat!(
+        "wrap #[2 [I32]] = [:[ :[$slot 1]][$slot 2]]\n",
+        "row #[I32] = [3,4]\n",
+        "relay #= [wrap:[$slot][loop 0 to 2 |i|:[row]]]\n",
+    );
+    for application in [
+        "result #= [relay, 1:]\n",
+        "call {a I32 -> [2 [I32]]: return [relay, a:]}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&format!("{declarations}{application}"));
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidCollectionTypeView>()
+            .unwrap();
+        assert_eq!(facts.capacity, Some(2));
+    }
+}
+
+#[test]
+fn fixed_character_receiver_is_rejected_at_control_head_receiver() {
+    for control in ["if true", "loop 0 to 1"] {
+        for application in [
+            format!("result #[8 Char] = [frame, {control}:ok]\n"),
+            format!("make {{-> [8 Char]: return [frame, {control}:ok]}}\n"),
+        ] {
+            let source = format!("frame #[8 Char] = [:<[$slot]>]\n{application}");
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-SYNTAX-0022",
+                Some("invalid_template_structure.ordered_construction"),
+            );
+            assert_spread_span(ast_error_primary_span(diagnostic), &source, "frame,", 5);
+        }
+        assert_spread_text_result(
+            &format!(
+                "frame #String = [:<[$slot]>]\nresult #= [frame, {control}:ok]\nvalue = result\n"
+            ),
+            "<ok>",
+        );
     }
 }
 

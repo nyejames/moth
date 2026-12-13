@@ -19,6 +19,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
 };
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotContributionSourceId;
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::refs::{
     TemplateTirChildReference, TemplateWrapperReference,
 };
@@ -163,7 +164,7 @@ fn slot_site_without_routed_source_carries_occurrence_default() {
         string_table: &string_table,
         resolved_wrappers: FxHashMap::default(),
     }
-    .build_slot_sites(wrapper_root)
+    .build_slot_sites(wrapper_root, ConstructionOutput::Text)
     .expect("default-only wrapper should plan its site");
 
     assert_eq!(sites.len(), 1);
@@ -217,6 +218,7 @@ fn routed_source_suppresses_slot_site_default() {
     let source_root = contribution_fill(&mut store, plan);
     let sources = vec![RuntimeSlotContributionSourceDraft {
         source: TemplateSlotContributionSourcePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             source: RuntimeSlotContributionSourceId(0),
             target: SlotKey::Default,
             render_root: source_root,
@@ -236,7 +238,7 @@ fn routed_source_suppresses_slot_site_default() {
         string_table: &string_table,
         resolved_wrappers: FxHashMap::default(),
     }
-    .build_slot_sites(wrapper_root)
+    .build_slot_sites(wrapper_root, ConstructionOutput::Text)
     .expect("routed wrapper should plan its site");
 
     assert_eq!(sites.len(), 1);
@@ -973,6 +975,7 @@ fn decorator_composite_reuses_prepared_named_edges_for_each_fill() {
     );
     let sources = [RuntimeSlotContributionSourceDraft {
         source: TemplateSlotContributionSourcePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             source: RuntimeSlotContributionSourceId(1),
             target: SlotKey::Named(row_style),
             render_root: name_marker,
@@ -1176,8 +1179,9 @@ fn prepared_wrapper_injects_target_through_nested_child_path() {
         }
         other => panic!("expected the wrapper root to stay a child reference, got {other:?}"),
     };
-    let layout = collect_tir_slot_layout_from_root(&store, nested_derived_root)
-        .expect("the prepared wrapper layout should resolve");
+    let layout =
+        collect_tir_slot_layout_from_root(&store, nested_derived_root, ConstructionOutput::Text)
+            .expect("the prepared wrapper layout should resolve");
     assert!(
         !layout.schema.named_slots.contains(&unfilled),
         "an unfilled named occurrence must not remain addressable"
@@ -1219,7 +1223,7 @@ fn site_render_root_reuses_named_filled_conditional_wrapper_set() {
         )
     };
 
-    let layout = collect_tir_slot_layout_from_root(&store, wrapper_root)
+    let layout = collect_tir_slot_layout_from_root(&store, wrapper_root, ConstructionOutput::Text)
         .expect("the wrapper layout should collect");
     let placeholder = layout
         .placeholders
@@ -1235,6 +1239,7 @@ fn site_render_root_reuses_named_filled_conditional_wrapper_set() {
     let sources = vec![
         RuntimeSlotContributionSourceDraft {
             source: TemplateSlotContributionSourcePlan {
+                output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
                 source: RuntimeSlotContributionSourceId(0),
                 target: SlotKey::Named(name),
                 render_root,
@@ -1245,6 +1250,7 @@ fn site_render_root_reuses_named_filled_conditional_wrapper_set() {
         },
         RuntimeSlotContributionSourceDraft {
             source: TemplateSlotContributionSourcePlan {
+                output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
                 source: RuntimeSlotContributionSourceId(1),
                 target: SlotKey::Named(name),
                 render_root,

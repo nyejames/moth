@@ -1124,6 +1124,7 @@ fn empty_source_plan(
     render_root: TemplateIrNodeId,
 ) -> TemplateSlotContributionSourcePlan {
     TemplateSlotContributionSourcePlan {
+        output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
         source,
         target: SlotKey::Default,
         render_root,
@@ -1133,6 +1134,7 @@ fn empty_source_plan(
 
 fn site_plan(site: RuntimeSlotSiteId, render_root: TemplateIrNodeId) -> TemplateSlotSitePlan {
     TemplateSlotSitePlan {
+        output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
         site,
         key: SlotKey::Default,
         render_root,

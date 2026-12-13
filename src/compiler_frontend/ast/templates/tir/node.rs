@@ -153,6 +153,10 @@ pub(crate) struct TemplateIrNode {
     pub(crate) authored_spread: bool,
     /// The composed child is the explicit receiver, not an ordinary prefix contribution.
     pub(crate) is_head_receiver_application: bool,
+    /// A control or guard body owns its scratch, but its slots receive into the parent's output.
+    pub(crate) inherits_slot_contract: bool,
+    /// One authored ordered payload, independent of the node versions that replay it.
+    pub(crate) ordered_slot_capture: Option<(TemplateIrNodeId, ConstructionOutput)>,
 }
 
 impl TemplateIrNode {
@@ -164,6 +168,8 @@ impl TemplateIrNode {
             ordered_role: None,
             authored_spread: false,
             is_head_receiver_application: false,
+            inherits_slot_contract: false,
+            ordered_slot_capture: None,
         }
     }
 }
@@ -408,6 +414,7 @@ pub(crate) enum RetainedNumericIntakeRole {
         expression_site: ExpressionSiteId,
         origin: TemplateSegmentOrigin,
         output: Option<ConstructionOutput>,
+        routed_argument: Option<super::RoutedSlotArgument>,
         receiver_witness: Option<SourceSpan>,
         text_body_interpolation: bool,
     },
@@ -527,12 +534,11 @@ pub(crate) struct TirSlotPlaceholder {
     /// Stable occurrence ID for this slot placeholder.
     pub(crate) occurrence_id: SlotOccurrenceId,
 
-    /// Compile-time `String` fallback authored on this exact occurrence.
+    /// Compile-time fallback authored on this exact occurrence and checked against its receiver.
     ///
-    /// WHAT: keeps the module-local constant ID while the module's constant store is
-    /// alive. Composition and folding fall back to this value only when no routed
-    /// contribution reaches the occurrence; public projection lowers it to an owned
-    /// stable folded string before the store is released.
+    /// Composition and folding use this constant only if no routed contribution
+    /// reaches the occurrence. Portable text projection owns its folded string
+    /// before the module's constant store is released.
     /// WHY: defaults belong to occurrences, not slot keys. Repeated occurrences of one
     /// key may carry different fallbacks, so the value cannot live on `TirSlotSchema`.
     pub(crate) default: Option<ConstValueId>,

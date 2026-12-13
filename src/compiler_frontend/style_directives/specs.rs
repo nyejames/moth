@@ -322,6 +322,12 @@ pub enum StyleDirectiveKind {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TemplateOutputRequirement {
+    Any,
+    Character,
+}
+
 /// Frontend-owned contract for one style directive.
 ///
 /// `body_mode` selects template-body tokenization when this directive owns that choice.
@@ -332,6 +338,7 @@ pub struct StyleDirectiveSpec {
     pub name: String,
     pub body_mode: Option<TemplateBodyMode>,
     pub head_compatibility: TemplateHeadCompatibility,
+    pub output_requirement: TemplateOutputRequirement,
     pub kind: StyleDirectiveKind,
 }
 
@@ -347,6 +354,7 @@ impl StyleDirectiveSpec {
             name: name.into(),
             body_mode,
             head_compatibility,
+            output_requirement: TemplateOutputRequirement::Character,
             kind: StyleDirectiveKind::Handler(handler),
         }
     }
@@ -357,11 +365,13 @@ impl StyleDirectiveSpec {
         body_mode: Option<TemplateBodyMode>,
         head_compatibility: TemplateHeadCompatibility,
         kind: CoreStyleDirectiveKind,
+        output_requirement: TemplateOutputRequirement,
     ) -> Self {
         Self {
             name: name.to_string(),
             body_mode,
             head_compatibility,
+            output_requirement,
             kind: StyleDirectiveKind::Core(kind),
         }
     }
@@ -376,6 +386,7 @@ impl StyleDirectiveSpec {
             name: name.to_string(),
             body_mode: None,
             head_compatibility: TemplateHeadCompatibility::default(),
+            output_requirement: TemplateOutputRequirement::Any,
             kind: StyleDirectiveKind::SourceModifier { kind, operand },
         }
     }

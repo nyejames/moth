@@ -41,6 +41,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
+use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::unexpected_token_from_tag;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
@@ -238,11 +239,12 @@ fn capture_test_body(
     }
     let facts =
         Stage0ResolutionFacts::ordinary(resolved_references, SourceDatabase::empty().into());
-    let no_content_value = |_path: &PathId| -> Result<PublicFoldedValue, InfrastructureFailure> {
+    let no_content_value = |_path: &PathId| -> Result<PublicFoldedValue, PreparedFailure> {
         Err(InfrastructureFailure::internal(
             CompilerStage::GenericMaterialisation,
             "test body has no content value resolver",
-        ))
+        )
+        .into())
     };
     let body = body_view(original, *declaration_path);
     let donor_identity = SharedDonorIdentity::freeze(source_table);
@@ -478,12 +480,17 @@ fn missing_content_fold_fails_loudly_during_capture() {
             Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
                 "synthetic content constant was not folded before capture",
-            ))
+            )
+            .into())
         },
     ) {
         Ok(_) => panic!("capture must reject content without a folded value"),
         Err(error) => error,
     };
+    let PreparedFailure::Infrastructure(errors) = error else {
+        panic!("expected infrastructure failure, got {error:?}");
+    };
+    let error = errors.primary;
     assert!(
         error
             .message
@@ -516,6 +523,10 @@ fn non_content_fold_fails_loudly_during_capture() {
         Ok(_) => panic!("capture must reject a scalar content value"),
         Err(error) => error,
     };
+    let PreparedFailure::Infrastructure(errors) = error else {
+        panic!("expected infrastructure failure, got {error:?}");
+    };
+    let error = errors.primary;
     assert!(
         error.message.contains(
             "synthetic content constant did not retain a portable String or open template"
@@ -740,10 +751,11 @@ fn frozen_body_preserves_multiple_referenced_canonical_path_expressions() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
         },
         &|_| {
-            Err::<PublicFoldedValue, InfrastructureFailure>(InfrastructureFailure::internal(
+            Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
                 "remapping fixture has no content values",
-            ))
+            )
+            .into())
         },
     )
     .expect("remapping fixture body should freeze");
@@ -890,7 +902,7 @@ fn source_body_captures_share_donor_strings_after_construction_owners_drop() {
         direct_content_body_fixture();
     let body = body_view(&body_file, source_file);
     let donor_identity = SharedDonorIdentity::freeze(&source_table);
-    let content_value = |_path: &PathId| -> Result<PublicFoldedValue, InfrastructureFailure> {
+    let content_value = |_path: &PathId| -> Result<PublicFoldedValue, PreparedFailure> {
         Ok(PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
             OwnedFoldedStringPiece::Text("retained".to_owned()),
         ])))
@@ -1066,7 +1078,8 @@ fn canonical_string_only_donors_borrow_identity_without_retaining_file_tokens() 
             Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
                 "no content rows",
-            ))
+            )
+            .into())
         },
     )
     .expect("a string-only canonical donor should capture");
@@ -1238,7 +1251,8 @@ fn donor_numeric_literal_text_renders_through_borrowed_origin() {
             Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
                 "no content rows",
-            ))
+            )
+            .into())
         },
     )
     .expect("a numeric donor body should capture");
@@ -1460,8 +1474,7 @@ fn a_segmented_donor_body_borrows_its_source_sequence() {
 
     let _donor_strings = parse_owner
         .payload_origin
-        .expect("materialised bodies retain donor string identity")
-        .strings;
+        .expect("materialised bodies retain donor string identity");
     let alpha = cursor
         .current_string_id_in(&mut requester_strings)
         .expect("the first donor symbol should translate")
@@ -1544,8 +1557,7 @@ fn donor_path_handles_render_through_borrowed_origin() {
         .expect("the current token should carry a path row");
     let donor_strings = parse_owner
         .payload_origin
-        .expect("path-bearing bodies retain donor identity")
-        .strings;
+        .expect("path-bearing bodies retain donor identity");
     let mut scratch = Vec::new();
     assert_eq!(
         donor_path_table.render_portable_frozen(donor_row.root, donor_strings, &mut scratch),
@@ -2733,10 +2745,11 @@ fn materialised_generic_bodies_keep_colliding_path_facts_separate() {
                 frozen_identity_handle: FrozenIdentityHandle::new(),
             },
             &|_| {
-                Err::<PublicFoldedValue, InfrastructureFailure>(InfrastructureFailure::internal(
+                Err(InfrastructureFailure::internal(
                     CompilerStage::GenericMaterialisation,
                     "collision fixture has no content values",
-                ))
+                )
+                .into())
             },
         )
         .expect("collision fixture body should freeze");

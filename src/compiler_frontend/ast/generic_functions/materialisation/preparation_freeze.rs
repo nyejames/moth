@@ -41,7 +41,8 @@ use crate::compiler_frontend::canonical_type_identity::{
     ModulePrivateTraitIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticBag, PreparedFailure};
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -245,7 +246,7 @@ impl ModuleMaterialisationPreparationBuilder {
         const_values: &ConstValueStore,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> Result<ModuleMaterialisationPreparation, InfrastructureFailure> {
+    ) -> Result<ModuleMaterialisationPreparation, PreparedFailure> {
         Ok(self
             .detach(const_values, &[], &[], resources, path_fork)?
             .context)
@@ -264,7 +265,7 @@ impl ModuleMaterialisationPreparationBuilder {
         evidence: &[PublicEvidenceRecord],
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> Result<ModuleMaterialisationPreparedBuilder, InfrastructureFailure> {
+    ) -> Result<ModuleMaterialisationPreparedBuilder, PreparedFailure> {
         self.context
             .detach(const_values, declarations, evidence, resources, path_fork)
     }
@@ -567,7 +568,7 @@ impl ModuleMaterialisationCapture {
         public_evidence: &[PublicEvidenceRecord],
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> Result<ModuleMaterialisationPreparedBuilder, InfrastructureFailure> {
+    ) -> Result<ModuleMaterialisationPreparedBuilder, PreparedFailure> {
         self.rebuild_generic_template_identity_index()?;
         let inherited_declarations = self
             .inherited_stable_context
@@ -597,6 +598,7 @@ impl ModuleMaterialisationCapture {
             .iter()
             .flat_map(|selection| selection.local_declarations.iter().copied())
             .collect();
+        self.validate_capture_portability(const_values, &retained_local_paths)?;
 
         let mut declaration_closure = self
             .inherited_stable_context
@@ -738,7 +740,7 @@ impl ModuleMaterialisationCapture {
                     path_fork,
                 )
             })
-            .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
+            .collect::<Result<Vec<_>, PreparedFailure>>()?;
         if let Some(context) = &self.inherited_stable_context {
             artefacts.extend(context.artefacts.iter().cloned());
         }
@@ -828,7 +830,7 @@ impl ModuleMaterialisationCapture {
         semantic_closure: &StableSemanticClosure,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> Result<Box<[ConstFunctionArtefact]>, InfrastructureFailure> {
+    ) -> Result<Box<[ConstFunctionArtefact]>, PreparedFailure> {
         let mut bodies = self
             .const_function_bodies_by_path
             .keys()
@@ -858,7 +860,7 @@ impl ModuleMaterialisationCapture {
         semantic_closure: &StableSemanticClosure,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> Result<Option<ConstFunctionArtefact>, InfrastructureFailure> {
+    ) -> Result<Option<ConstFunctionArtefact>, PreparedFailure> {
         let Some(resolved) = self
             .resolved_function_signatures_by_path
             .get(&function_path)
@@ -866,7 +868,8 @@ impl ModuleMaterialisationCapture {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
                 "Retained const function body has no resolved signature",
-            ));
+            )
+            .into());
         };
         if resolved.evaluation != CallableEvaluation::Const {
             return Ok(None);
@@ -875,11 +878,15 @@ impl ModuleMaterialisationCapture {
         let source_file = path_fork.parent(function_path).unwrap_or(PathId::ROOT);
         let capture_string_table =
             body.capture_string_table(self.donor_identity().strings().as_ref());
-        let referenced_names = stable_body_symbol_names(body, capture_string_table)?.symbols;
+        let StableBodyNames {
+            symbols: referenced_names,
+            member_calls,
+        } = stable_body_symbol_names(body, capture_string_table)?;
         let mut selected_paths =
-            self.selected_visible_paths(&source_file, &referenced_names, path_fork)?;
+            self.selected_visible_paths(&source_file, &referenced_names, &member_calls, path_fork)?;
         let qualified_references =
             self.stable_qualified_references_for_body(body, &mut selected_paths)?;
+        self.validate_capture_portability(const_values, &selected_paths)?;
         let signature = self.stable_function_signature(
             const_values,
             &resolved.signature,
@@ -891,6 +898,7 @@ impl ModuleMaterialisationCapture {
             const_values,
             &source_file,
             &referenced_names,
+            &member_calls,
             resources,
             path_fork,
         )?;
@@ -927,9 +935,7 @@ impl ModuleMaterialisationCapture {
         );
         let nominals = self.stable_nominal_bindings(&nominal_blueprints);
         let content_value_at_path = |logical_path: &PathId| {
-            let content_path =
-                self.content_constant_path_for_capture(const_values, logical_path, path_fork)?;
-            self.stable_folded_value_at_path(const_values, &content_path, resources, path_fork)
+            self.stable_content_value_for_capture(const_values, logical_path, resources, path_fork)
         };
         let stage0_resolution_facts = body
             .resolution_facts()
@@ -964,6 +970,56 @@ impl ModuleMaterialisationCapture {
             nominals,
             nominal_blueprints,
         }))
+    }
+
+    fn validate_capture_portability(
+        &self,
+        const_values: &ConstValueStore,
+        selected_paths: &FxHashSet<PathId>,
+    ) -> Result<(), PreparedFailure> {
+        let invalid = selected_paths
+            .iter()
+            .filter_map(|path| const_values.value_for_path(path).map(|value| (path, value)))
+            .filter(|(_, value)| const_values.contains_nonportable_template(*value))
+            .min_by_key(|(path, _)| *path);
+        match invalid {
+            Some((_, value)) => Err(self.nonportable_capture(const_values, value)),
+            None => Ok(()),
+        }
+    }
+
+    fn nonportable_capture(
+        &self,
+        const_values: &ConstValueStore,
+        value: ConstValueId,
+    ) -> PreparedFailure {
+        let span = const_values
+            .metadata(value)
+            .and_then(|metadata| metadata.span);
+        let diagnostic = templates::nonportable_typed_wrapper(span);
+        PreparedFailure::capture_diagnosed(
+            DiagnosticBag::from(diagnostic),
+            self.string_table.clone(),
+            Some(&self.type_environment),
+            None,
+        )
+    }
+
+    fn stable_content_value_for_capture(
+        &self,
+        const_values: &ConstValueStore,
+        logical_path: &PathId,
+        resources: &ModuleResourceTable,
+        path_fork: &PathInternerFork,
+    ) -> Result<PublicFoldedValue, PreparedFailure> {
+        let content_path =
+            self.content_constant_path_for_capture(const_values, logical_path, path_fork)?;
+        if let Some(value) = const_values.value_for_path(&content_path)
+            && const_values.contains_nonportable_template(value)
+        {
+            return Err(self.nonportable_capture(const_values, value));
+        }
+        Ok(self.stable_folded_value_at_path(const_values, &content_path, resources, path_fork)?)
     }
 
     /// Retain the selected module constants a const body can name.
@@ -1029,7 +1085,7 @@ impl ModuleMaterialisationCapture {
         semantic_closure: &StableSemanticClosure,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> Result<GenericTemplateArtefact, InfrastructureFailure> {
+    ) -> Result<GenericTemplateArtefact, PreparedFailure> {
         let TemplateDeclarationSelection {
             template,
             generic_parameters,
@@ -1073,6 +1129,7 @@ impl ModuleMaterialisationCapture {
             const_values,
             &template.source_file,
             &referenced_names,
+            &member_calls,
             resources,
             path_fork,
         )?;
@@ -1131,9 +1188,7 @@ impl ModuleMaterialisationCapture {
         // names. Imported canonical paths must survive nested sidecars and global publication.
         let nominals = self.stable_nominal_bindings(&nominal_blueprints);
         let content_value_at_path = |logical_path: &PathId| {
-            let content_path =
-                self.content_constant_path_for_capture(const_values, logical_path, path_fork)?;
-            self.stable_folded_value_at_path(const_values, &content_path, resources, path_fork)
+            self.stable_content_value_for_capture(const_values, logical_path, resources, path_fork)
         };
         let stage0_resolution_facts = body
             .resolution_facts()
@@ -1250,8 +1305,12 @@ impl ModuleMaterialisationCapture {
             &generic_parameters,
             &mut referenced_names,
         )?;
-        let selection_before_bounds =
-            self.selected_visible_paths(&template.source_file, &referenced_names, path_fork)?;
+        let selection_before_bounds = self.selected_visible_paths(
+            &template.source_file,
+            &referenced_names,
+            &member_calls,
+            path_fork,
+        )?;
         let names_before_bounds = referenced_names.len();
         self.retain_selected_bound_trait_names(
             &template.source_file,
@@ -1263,7 +1322,12 @@ impl ModuleMaterialisationCapture {
         let mut selected_paths = if referenced_names.len() == names_before_bounds {
             selection_before_bounds
         } else {
-            self.selected_visible_paths(&template.source_file, &referenced_names, path_fork)?
+            self.selected_visible_paths(
+                &template.source_file,
+                &referenced_names,
+                &member_calls,
+                path_fork,
+            )?
         };
         // Qualified references install no local name, so name-based visibility selection missed
         // their declarations. Retain the targets and add their paths before local declarations
@@ -1678,6 +1742,7 @@ impl ModuleMaterialisationCapture {
         const_values: &ConstValueStore,
         source_file: &PathId,
         referenced_names: &FxHashSet<String>,
+        member_calls: &FxHashSet<String>,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
     ) -> Result<StableFileVisibility, InfrastructureFailure> {
@@ -1725,7 +1790,8 @@ impl ModuleMaterialisationCapture {
         }
         let mut receiver_methods = Vec::new();
         for (name, methods) in &visibility.visible_receiver_methods {
-            if !referenced_names.contains(self.string_table.resolve(*name)) {
+            let name = self.string_table.resolve(*name);
+            if !referenced_names.contains(name) && !member_calls.contains(name) {
                 continue;
             }
             for method in methods {
@@ -1733,7 +1799,7 @@ impl ModuleMaterialisationCapture {
                     continue;
                 };
                 receiver_methods.push(StableReceiverMethod {
-                    visible_name: Some(self.string_table.resolve(*name).to_owned()),
+                    visible_name: Some(name.to_owned()),
                     span: method.span,
                     ..self.stable_receiver_method(
                         method.target.local_path(),
@@ -1748,7 +1814,7 @@ impl ModuleMaterialisationCapture {
         // WHY: a value-carried method reaches a body through its receiver value, so a body that
         // names it captures it without the name entering the body's file visibility. Paths already
         // captured through a visible name keep that entry, which also carries the span.
-        for local_path in self.value_carried_paths_for_names(referenced_names) {
+        for local_path in self.value_carried_paths_for_names(referenced_names, member_calls) {
             if receiver_methods
                 .iter()
                 .any(|method| method.local_path == local_path)

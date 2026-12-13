@@ -1,0 +1,25 @@
+small #[3 Char] = [:<[$slot]>]
+wide #[8 Char] = [:<[$slot]>]
+alias #= wide
+pair #[8 Char] = [:<[$slot 1]>[$slot 2]]
+partial #[8 Char] = [pair:X[$slot]]
+~[:[[small:a]]|[[alias:Hi]]|[[partial:Y]]]
+
+frame #[4 Char] = [:[$slot]]
+text_outer #String = [$before "<", $after ">":B[$slot]E]
+fixed_outer #[8 Char] = [$before "<", $after ">":B[$slot]E]
+empty_text {-> String: return [:[text_outer:[[frame:]]]]}
+empty_fixed {-> String: return [:[fixed_outer:[[frame:]]]]}
+count #I32 = 1
+constant_loop #String = [text_outer:[[frame:[loop 0 to count |i|:X]]]]
+parenthesized_fold #String = [text_outer:[([frame:[if false:X]])]]
+parenthesized_run {flag Bool -> String: return [text_outer:[([frame:[if flag:X]])]]}
+~[:[empty_text()]|[empty_fixed()]|[constant_loop]|[parenthesized_fold]|[parenthesized_run(false)]/[parenthesized_run(true)]]
+
+words #[String] = [:[$slot]]
+ints #[I32] = [:[$slot]]
+const_words #[4 String] = [:[[words:["W"]]]]
+const_ints #[4 I32] = [:[[ints:[7]]]]
+fixed_words {word String -> [4 String]: return [:[[words:[word]]]]}
+fixed_ints {number I32 -> [4 I32]: return [:[[ints:[number]]]]}
+~[:[loop const_words |s|:([s])]|[loop fixed_words("Y") |s|:([s])]|[loop const_ints |n|:([n])]|[loop fixed_ints(9) |n|:([n])]]

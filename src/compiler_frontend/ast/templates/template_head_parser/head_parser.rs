@@ -715,7 +715,7 @@ pub(crate) enum PrescannedHeadRole {
 pub(crate) enum PrescannedReceiver {
     Authored(
         Template,
-        crate::compiler_frontend::ast::templates::tir::TirSlotSchema,
+        std::rc::Rc<crate::compiler_frontend::ast::templates::tir::TirSlotSchema>,
     ),
     Public(ConstValueId),
 }
@@ -731,25 +731,31 @@ pub(crate) struct TemplateHeadLookup<'a> {
 }
 
 impl TemplateHeadLookup<'_> {
-    pub(crate) fn head_reference_is_structural(
+    pub(crate) fn head_reference_blocks_body_text(
         self,
         cursor: &AstCursor<'_>,
         authored: std::ops::RangeInclusive<usize>,
         reference: std::ops::RangeInclusive<usize>,
         strings: &mut StringTable,
+        receiver_only: bool,
     ) -> Result<bool, InfrastructureFailure> {
         let start = *authored.start();
+        let blocks = |role: &PrescannedHeadRole| match role {
+            PrescannedHeadRole::Ordinary => false,
+            PrescannedHeadRole::Structural => !receiver_only,
+            PrescannedHeadRole::Receiver { .. } | PrescannedHeadRole::FrozenFileReceiver => true,
+        };
         if let Some(fact) = cursor.head_roles().borrow().get(&start) {
-            return Ok(!matches!(fact, PrescannedHeadRole::Ordinary));
+            return Ok(blocks(fact));
         }
         let mut role =
             self.reference_role(cursor, *reference.start(), *reference.end(), strings)?;
         if let PrescannedHeadRole::Receiver { end, .. } = &mut role {
             *end = *authored.end();
         }
-        let structural = !matches!(role, PrescannedHeadRole::Ordinary);
+        let blocks_text = blocks(&role);
         cursor.head_roles().borrow_mut().insert(start, role);
-        Ok(structural)
+        Ok(blocks_text)
     }
 
     fn reference_role(
@@ -959,9 +965,13 @@ impl TemplateHeadLookup<'_> {
         use crate::compiler_frontend::folded_value::PublicConstTemplateKind;
         match self.const_values.payload(value) {
             Some(ConstValuePayload::Template { template, .. })
-                if public_template_needs_application(template) =>
+                if template
+                    .portable()
+                    .is_none_or(public_template_needs_application) =>
             {
-                if matches!(template.kind, PublicConstTemplateKind::SlotInsert(_)) {
+                if template.portable().is_some_and(|template| {
+                    matches!(template.kind, PublicConstTemplateKind::SlotInsert(_))
+                }) {
                     PrescannedHeadRole::Structural
                 } else {
                     PrescannedHeadRole::Receiver {
@@ -1106,6 +1116,7 @@ pub fn parse_template_head(
     } else {
         StoredTemplateUse::ORDINARY
     };
+    let opening_position = token_stream.position();
     token_stream.advance();
 
     let mut last_known_span = Some(token_stream.current_span());
@@ -1371,6 +1382,7 @@ pub fn parse_template_head(
                     TemplateHeadItemName::ControlFlow,
                     token_stream.current_span(),
                 )?;
+                reject_ordered_control_receiver(construction_context)?;
 
                 let body_mode = parse_if_suffix(
                     token_stream,
@@ -1405,6 +1417,7 @@ pub fn parse_template_head(
                     TemplateHeadItemName::ControlFlow,
                     token_stream.current_span(),
                 )?;
+                reject_ordered_control_receiver(construction_context)?;
 
                 let body_mode = parse_loop_suffix(
                     token_stream,
@@ -1728,7 +1741,17 @@ pub fn parse_template_head(
                         continue;
                     }
                 }
+                let routed = construction_context
+                    .slot_argument(super::super::tir::SlotContributionPart::Separate);
+                let ordered_receiver = routed.and_then(|slot| slot.literal_receiver());
                 let (mut expected, mut cast_target) = match construction_context.output_hint() {
+                    _ if construction_context.head_receiver.is_some() => (
+                        routed.map_or(ExpectedType::Infer, |slot| {
+                            slot.output()
+                                .interpolation_expected_type(type_interner.environment())
+                        }),
+                        CastTargetContext::None,
+                    ),
                     Some(ConstructionOutput::Ordered { element_type, .. })
                         if grouped_receiver.is_none() && !frozen_file_receiver =>
                     {
@@ -1768,6 +1791,8 @@ pub fn parse_template_head(
                     head_use,
                     false,
                     !construction_context.output_is_committed(),
+                    ordered_receiver,
+                    construction_context.slot_intake(),
                 );
                 // The ordinary parser consumes all grouping syntax. The retained value
                 // is only structural evidence for a complete operand, never for a prefix.
@@ -2051,6 +2076,7 @@ pub fn parse_template_head(
                     directive_span,
                 )?;
 
+                let closing_position = token_stream.bracket_closer_position(opening_position);
                 let handled_structural_helper = maybe_parse_structural_helper_directive(
                     &spec.kind,
                     token_stream,
@@ -2061,6 +2087,12 @@ pub fn parse_template_head(
                     build_state,
                     string_table,
                     path_fork,
+                    (
+                        construction_context
+                            .enclosing_output
+                            .or(construction_context.output()),
+                        closing_position,
+                    ),
                 )?;
 
                 if handled_structural_helper {
@@ -2360,7 +2392,27 @@ fn parse_head_expression(
         head_use,
         false,
         false,
+        None,
+        None,
     )
+}
+
+fn reject_ordered_control_receiver(
+    construction: &TemplateConstructionContext,
+) -> Result<(), TemplateError> {
+    if let Some(receiver) = &construction.head_receiver
+        && receiver.has_typed_contract()
+    {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: OrderedConstructionRestriction::Wrapper,
+            },
+            receiver.span.anchor,
+        )
+        .with_local_primary_span_end(receiver.span.end)
+        .into());
+    }
+    Ok(())
 }
 
 /// Parses the single optional operand that follows a directive name.
@@ -2383,6 +2435,7 @@ pub(super) fn parse_directive_operand_expression(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
     stored_template_use: StoredTemplateUse,
+    mut expected: ExpectedType,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     parse_structural_directive_operand(
         ExpressionParseResources {
@@ -2391,7 +2444,7 @@ pub(super) fn parse_directive_operand_expression(
             type_interner,
             expression_builder,
             const_values,
-            expected_type: &mut ExpectedType::Infer,
+            expected_type: &mut expected,
             cast_target_context: &mut CastTargetContext::None,
             value_mode,
             string_table,
@@ -2410,14 +2463,20 @@ pub(super) fn parse_directive_operand_expression_with_resources(
 
 /// Parses the single operand of a structural directive from prepared resources.
 ///
-/// WHY: a `$slot` default keeps its explicit receiving `String` and immutable value mode, so the
-///      caller's own resources reach the shared head expression parser unchanged while the
-///      directive's one-operand boundary still applies.
+/// The caller supplies the receiving type and value mode. This parser owns only
+/// the directive's single-operand boundary.
 fn parse_structural_directive_operand(
     resources: ExpressionParseResources<'_, '_, '_>,
     stored_template_use: StoredTemplateUse,
 ) -> Result<OwnedExpr, ExpressionParseError> {
-    parse_head_expression_with_resources_and_boundary(resources, stored_template_use, true, false)
+    parse_head_expression_with_resources_and_boundary(
+        resources,
+        stored_template_use,
+        true,
+        false,
+        None,
+        None,
+    )
 }
 
 // Only this boundary owns enough syntax to retain a complete head operand for numeric replay.
@@ -2427,6 +2486,8 @@ fn parse_head_expression_with_resources_and_boundary(
     stored_template_use: StoredTemplateUse,
     stop_at_adjacent_operand: bool,
     retain_numeric_literals: bool,
+    ordered_receiver: Option<OrderedLiteralReceiver>,
+    slot_intake: Option<&crate::compiler_frontend::ast::templates::tir::SlotIntakeCursor>,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let ExpressionParseResources {
         token_stream,
@@ -2461,6 +2522,8 @@ fn parse_head_expression_with_resources_and_boundary(
     }
     input.stop_at_adjacent_operand = stop_at_adjacent_operand;
     input.stored_template_use = stored_template_use;
+    input.ordered_literal_receiver = ordered_receiver;
+    input.slot_intake = slot_intake;
 
     let expression = create_expression_with_trailing_newline_policy(input)?;
     let expression = if !stop_at_adjacent_operand {

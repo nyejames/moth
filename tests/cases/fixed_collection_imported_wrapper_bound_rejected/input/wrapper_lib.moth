@@ -1,1 +1,1 @@
-wrap #= [$before "x", $after "y":[$slot]]
+wrap #String = [$before "x", $after "y":[$slot]]

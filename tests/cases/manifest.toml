@@ -2834,6 +2834,13 @@ contract = "language.collections.ordered_structural_construction"
 role = "boundary"
 
 [[case]]
+id = "receiverless_slot_does_not_establish_text"
+path = "receiverless_slot_does_not_establish_text"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
 id = "receiverless_inline_literal_spread_wrapper_control_is_independent"
 path = "receiverless_inline_literal_spread_wrapper_control_is_independent"
 tags = ["integration", "collections", "templates", "diagnostics"]
@@ -3398,6 +3405,90 @@ id = "config_output_error_aggregates_with_unrelated_error"
 path = "config_output_error_aggregates_with_unrelated_error"
 tags = ["integration", "config", "diagnostics"]
 contract = "language.config.multiple_errors_reported"
+role = "boundary"
+
+[[case]]
+id = "config_portable_fixed_input_precedes_schema"
+path = "config_portable_fixed_input_precedes_schema"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.multiple_errors_reported"
+role = "boundary"
+
+[[case]]
+id = "config_portable_fixed_input_precedes_field_shape"
+path = "config_portable_fixed_input_precedes_field_shape"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.multiple_errors_reported"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_aggregates_errors"
+path = "config_typed_helper_aggregates_errors"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.multiple_errors_reported"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_preserves_diagnostic_order"
+path = "config_typed_helper_preserves_diagnostic_order"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.multiple_errors_reported"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_checks_siblings"
+path = "config_typed_helper_checks_siblings"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.multiple_errors_reported"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_outputs_follow_config_errors"
+path = "config_typed_helper_outputs_follow_config_errors"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.multiple_errors_reported"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_rejected_dev_no_collision"
+path = "config_typed_helper_rejected_dev_no_collision"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.output_roots_must_be_distinct"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_rejected_release_no_collision"
+path = "config_typed_helper_rejected_release_no_collision"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.output_roots_must_be_distinct"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_rejected_dev_checks_release"
+path = "config_typed_helper_rejected_dev_checks_release"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.output_parent_segment_rejected"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_rejected_release_checks_dev"
+path = "config_typed_helper_rejected_release_checks_dev"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.output_parent_segment_rejected"
+role = "boundary"
+
+[[case]]
+id = "config_string_slot_default_message"
+path = "config_string_slot_default_message"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.templates.slot_default_type"
+role = "primary"
+
+[[case]]
+id = "typed_slot_default_message"
+path = "typed_slot_default_message"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.slot_default_type"
 role = "boundary"
 
 [[case]]
@@ -8065,6 +8156,83 @@ contract = "language.templates.head_receiver_routing"
 role = "primary"
 
 [[case]]
+id = "typed_slot_argument_mismatch"
+path = "typed_slot_argument_mismatch"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.head_receiver_routing"
+role = "boundary"
+
+[[case]]
+id = "text_slot_argument_mismatch"
+path = "text_slot_argument_mismatch"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.head_receiver_routing"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_control_relays"
+path = "typed_slot_control_relays"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.head_receiver_routing"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_grouped_applications"
+path = "typed_slot_grouped_applications"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.head_receiver_routing"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_decorator_export"
+path = "typed_slot_decorator_export"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_nested_publication"
+path = "typed_slot_nested_publication"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_forwarded_publication"
+path = "typed_slot_forwarded_publication"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_insert_publication"
+path = "typed_slot_insert_publication"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_generic_capture"
+path = "typed_slot_generic_capture"
+tags = ["integration", "templates", "slots", "generics", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_const_capture"
+path = "typed_slot_const_capture"
+tags = ["integration", "templates", "slots", "const", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_file_capture"
+path = "typed_slot_file_capture"
+tags = ["integration", "templates", "slots", "generics", "files", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
 id = "template_loop_head_source_capture"
 path = "template_loop_head_source_capture"
 tags = ["integration", "templates", "slots", "runtime", "control-flow"]
@@ -8139,6 +8307,13 @@ id = "template_open_wrapper_reexport_rejected"
 path = "template_open_wrapper_reexport_rejected"
 tags = ["integration", "templates", "slots", "imports", "diagnostics"]
 contract = "language.templates.open_wrapper_escape_after_import"
+role = "boundary"
+
+[[case]]
+id = "typed_open_wrapper_export_rejected"
+path = "typed_open_wrapper_export_rejected"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.head_receiver_routing"
 role = "boundary"
 
 [[case]]

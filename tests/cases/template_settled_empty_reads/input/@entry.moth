@@ -1,9 +1,9 @@
 @facade/provider as imported
 @facade as forwarded
 
-open #= [:[$supplied who:Yes]]
+open #String = [:[$supplied who:Yes]]
 closed #= [open:]
-box #= [$before "<b>", $after "</b>":[$slot]]
+box #String = [$before "<b>", $after "</b>":[$slot]]
 
 named #= [:[box:[closed]]/[box:[imported.closed]]/[box:[forwarded.closed]]]
 direct #= [:[box:[open:]]/[box:[imported.open:]]/[box:[forwarded.open:]]]

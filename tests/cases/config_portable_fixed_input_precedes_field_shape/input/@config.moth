@@ -1,0 +1,3 @@
+$config
+chosen #Bool = true
+project #= (name = chosen)

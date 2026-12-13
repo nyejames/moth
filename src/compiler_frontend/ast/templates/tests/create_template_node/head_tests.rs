@@ -746,7 +746,7 @@ fn find_slot_occurrence_id_in_subtree(
     let node = store.get_node(node_id)?;
     match &node.kind {
         TemplateIrNodeKind::Slot { placeholder } => {
-            Some((placeholder.occurrence_id, placeholder.key.clone()))
+            Some((placeholder.occurrence_id, placeholder.key))
         }
         TemplateIrNodeKind::Sequence { children } => children
             .iter()

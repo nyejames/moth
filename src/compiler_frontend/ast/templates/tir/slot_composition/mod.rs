@@ -23,6 +23,7 @@ pub(crate) mod schema;
 pub(in crate::compiler_frontend::ast::templates) use head_receiver::{
     HeadReceiver, apply_head_receiver, open_receiver_schema, reject_direct_slot_spread,
 };
+pub(crate) use head_receiver::{SlotContributionPart, SlotIntakeCursor};
 pub(in crate::compiler_frontend::ast::templates) use helpers::WrapperApplicationInputs;
 
 pub(crate) use contributions::TirSlotContributions;

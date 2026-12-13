@@ -17,6 +17,7 @@ use crate::compiler_frontend::ast::templates::tir::{
     classify_tir_contribution_node, copy_tir_subtree_with_active_slot_plan,
     tir_node_is_const_evaluable_value, tir_node_is_control_flow_root,
 };
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -57,6 +58,17 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
     copy_state: &mut TirCopyState,
 ) -> Result<Vec<RuntimeSlotContributionSourceDraft>, TemplateError> {
     let mut sources = Vec::new();
+    let receiving_output = |target| {
+        schema
+            .receiving_type(&target)
+            .map(|receiving| receiving.output)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "TIR runtime slot planning: routed target has no receiving type.",
+                )
+            })
+    };
 
     for (target, node_id) in contributions.authored_nodes() {
         let id = RuntimeSlotContributionSourceId(sources.len());
@@ -64,7 +76,7 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
             .get_node(node_id)
             .map(|node| node.span)
             .ok_or_else(|| {
-                crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     "TIR runtime slot planning: contribution node was not present in the store.",
                 )
@@ -78,7 +90,8 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
         sources.push(RuntimeSlotContributionSourceDraft {
             source: TemplateSlotContributionSourcePlan {
                 source: id,
-                target: target.clone(),
+                target: *target,
+                output: receiving_output(*target)?,
                 render_root,
                 span: source_span,
             },
@@ -98,6 +111,7 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
             let id = RuntimeSlotContributionSourceId(sources.len());
             sources.push(RuntimeSlotContributionSourceDraft {
                 source: TemplateSlotContributionSourcePlan {
+                    output: receiving_output(target)?,
                     source: id,
                     target,
                     render_root,

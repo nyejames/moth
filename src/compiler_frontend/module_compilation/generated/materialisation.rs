@@ -407,13 +407,11 @@ fn materialise_generated_request<'build>(
                 &mut generated_ast,
             )
             .map_err(PreparedFailure::from)?;
-            let generated_context = builder
-                .finish_preparation(
-                    &generated_ast.const_values,
-                    &module_resources.borrow(),
-                    &compiler.path_fork,
-                )
-                .map_err(PreparedFailure::from)?;
+            let generated_context = builder.finish_preparation(
+                &generated_ast.const_values,
+                &module_resources.borrow(),
+                &compiler.path_fork,
+            )?;
             let nested_request_ids =
                 transaction.register_requests(nested_requests.iter().map(|request| {
                     GeneratedRequestFacts {

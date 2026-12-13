@@ -131,6 +131,7 @@ pub(crate) fn parse_optional_directive_operand(
         string_table,
         path_fork,
         StoredTemplateUse::ORDINARY,
+        crate::compiler_frontend::type_coercion::parse_context::ExpectedType::Infer,
     )?;
 
     // A directive owns at most one operand. The operand parser stops before a second operand so

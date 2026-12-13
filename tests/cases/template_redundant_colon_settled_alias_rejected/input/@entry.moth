@@ -1,4 +1,4 @@
-card #= [:[$slot = "Draft"]]
+card #String = [:[$slot = "Draft"]]
 closed #= [card:]
 a = closed
 b = a

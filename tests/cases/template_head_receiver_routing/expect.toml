@@ -1,4 +1,13 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = '<img src="cdn/logo.png" alt="Alt">|prefix:<img src="cdn/logo.png" alt="Alt">|<img src="cdn/logo.png" alt="Alt">|<img src="" alt="Alt">||b|<td>a</td><td>b</td>|<td>ab</td>|<img src="fallback" alt=""><p>New</p>|<p>Fresh</p>|<img src="runtime.png" alt="Alt">|<p>3</p>|3 items|<i>local</i>|<i>ns</i>|<i>alias</i>|<i>qualified</i>|<p>local alias</p>|3aword|3bword|<p>2</p>|<td>a</td><td>b</td>/<td>ab</td>|<td></td><td>b</td>/<td>b</td>|<td></td><td></td>/<td></td>|3qword/3|3zword/3/L|R|<p>RXX</p>/|body|pos|named|pos;pos/named/body/|<p>word</p>/<p>word</p>/Q<p>falseBody</p>|//Q<p>falseBody</p>'
+rendered_output_exact = '''(1)(23)/(1)(23)|(12)(3)(45)/(12)(3)(45)/(3)(45)(12)|ab/ab|2|07/067/07|34/34|534/534|0124/4|18|
+<img src="cdn/logo.png" alt="Alt">|prefix:<img src="cdn/logo.png" alt="Alt">|<img src="cdn/logo.png" alt="Alt">|<img src="" alt="Alt">||b|<td>a</td><td>b</td>|<td>ab</td>|<img src="fallback" alt=""><p>New</p>|<p>Fresh</p>|<img src="runtime.png" alt="Alt">|<p>3</p>|3 items|<i>local</i>|<i>ns</i>|<i>alias</i>|<i>qualified</i>|<p>local alias</p>|3aword|3bword|<p>2</p>|<td>a</td><td>b</td>/<td>ab</td>|<td></td><td>b</td>/<td>b</td>|<td></td><td></td>/<td></td>|3qword/3|3zword/3/L|R|<p>RXX</p>/|body|pos|named|pos;pos/named/body/|<p>word</p>/<p>word</p>/Q<p>falseBody</p>|//Q<p>falseBody</p>|012399|123|458|8|<ok>
+|(3)(45)/(3)(45)|348/(3)|66/77|RD/RD
+|(<raw>)(a)(b)/(<raw>)(A)(B)/(<raw>)(A)(B)/(<xAxB>)(A)(B)|()(23)/()(23)|77
+1/1/0|2/0|1/0|aa/q/okok|()/()/(y)/(z)|118|(1)(2)
+2/112|16/116|X/<>|<>/<>|ab/ab
+<Xq>/Y|<>/<>/<>/<v>|1/1/0
+2/3/2/3
+(01)(01)(02)(02)(3)| /<>
+3/2|3/2|3/2'''

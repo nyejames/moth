@@ -1,5 +1,8 @@
 //! Lowers ordered construction with ordinary HIR operations and proven fixed append.
 
+use super::append_context::{
+    OrderedSlotOperand, RuntimeSlotSourceCapture, RuntimeTemplateAppendContext,
+};
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionView;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::{
@@ -28,37 +31,106 @@ struct OrderedAccumulator {
 }
 
 impl HirBuilder<'_> {
-    pub(super) fn lower_ordered_template_expression(
+    pub(super) fn stage_ordered_slot_operand(
         &mut self,
-        collection_type: TypeId,
-        element_type: TypeId,
-        capacity_bound: Option<usize>,
         body: &OwnedRuntimeTemplateNode,
-        anchor: ExpressionView<'_>,
-        span: &Option<SourceSpan>,
-    ) -> Result<LoweredExpression, HirConstructionFailure> {
-        let collection_type = self.lower_type_id(collection_type)?;
-        let element_type = self.lower_type_id(element_type)?;
-        if let Some(bound) = capacity_bound
-            && let Some(exact) =
-                self.lower_exact_fixed_construction(body, anchor, collection_type, bound, span)?
+        context: RuntimeTemplateAppendContext<'_>,
+    ) -> Result<OrderedSlotOperand, HirConstructionFailure> {
+        let anchor = context.anchor;
+        let (mut value, role) = match body {
+            OwnedRuntimeTemplateNode::OrderedExpression {
+                expression, role, ..
+            } => (
+                self.lower_expression_value_to_current_block(anchor.bind(*expression)?)?,
+                *role,
+            ),
+            OwnedRuntimeTemplateNode::OrderedConstant { value, span } => {
+                let mut lowered = self.lower_const_store_expression(*value, span)?;
+                self.flush_expression_prelude(&mut lowered.prelude)?;
+                (lowered.value, OrderedContributionRole::SpliceElements)
+            }
+            OwnedRuntimeTemplateNode::Sequence { children, .. } if children.is_empty() => {
+                return Ok(OrderedSlotOperand::Members(HirValueRange::empty()));
+            }
+            OwnedRuntimeTemplateNode::OrderedChild { child, role, span } => {
+                let mut lowered = self.lower_ordered_child(child, anchor, Some(context), span)?;
+                self.flush_expression_prelude(&mut lowered.prelude)?;
+                (lowered.value, *role)
+            }
+            _ => return Err(invalid_ordered_node()),
+        };
+        if role == OrderedContributionRole::SpliceElements
+            && let HirExpressionKind::Collection(members) =
+                self.module.expressions.expression(value).kind
         {
-            return Ok(exact);
+            // Fresh membership is already known. Capture its members in authored
+            // order so replay neither allocates another collection nor reads them again.
+            let members = if self
+                .module
+                .expressions
+                .values(members)
+                .iter()
+                .any(|&member| self.ordered_slot_operand_needs_capture(member))
+            {
+                let span = self.module.expressions.expression(value).span;
+                let mut members = self.module.expressions.values(members).to_vec();
+                let mut prelude = Vec::new();
+                for member in &mut members {
+                    self.capture_ordered_slot_operand(&mut prelude, member)?;
+                }
+                self.flush_expression_prelude(&mut prelude)?;
+                self.module.expressions.append_values(&members, span)?
+            } else {
+                members
+            };
+            return Ok(OrderedSlotOperand::Members(members));
         }
-        let local = self.initialize_ordered_accumulator(collection_type, capacity_bound, span)?;
+        let mut prelude = Vec::new();
+        self.capture_ordered_slot_operand(&mut prelude, &mut value)?;
+        self.flush_expression_prelude(&mut prelude)?;
+        Ok(OrderedSlotOperand::Value(value, role))
+    }
+
+    fn ordered_slot_operand_needs_capture(&self, value: HirValueId) -> bool {
+        self.is_folded_aggregate_constructor(value)
+            || self.aggregate_operand_capture(value).is_some()
+    }
+
+    fn is_folded_aggregate_constructor(&self, value: HirValueId) -> bool {
+        let expression = self.module.expressions.expression(value);
+        expression.value_kind == ValueKind::Const && expression.kind.is_aggregate_construction()
+    }
+
+    fn capture_ordered_slot_operand(
+        &mut self,
+        prelude: &mut Vec<HirStatement>,
+        value: &mut HirValueId,
+    ) -> Result<(), HirConstructionFailure> {
+        if self.is_folded_aggregate_constructor(*value) {
+            // A folded shape still allocates when HIR consumes its constructor.
+            // Every occurrence of a routed member must refer to that same allocation.
+            let span = self.module.expressions.expression(*value).span;
+            let (_, captured) = self.stage_operand_value(prelude, *value, span)?;
+            *value = captured;
+            Ok(())
+        } else {
+            self.capture_aggregate_operands(prelude, std::iter::once(value))
+        }
+    }
+
+    pub(super) fn append_ordered_slot_body(
+        &mut self,
+        body: &OwnedRuntimeTemplateNode,
+        element_type: TypeId,
+        context: RuntimeTemplateAppendContext<'_>,
+    ) -> Result<(), HirConstructionFailure> {
+        let local = context.target_accumulator;
         let accumulator = OrderedAccumulator {
             local,
-            collection_type,
-            element_type,
+            collection_type: self.local_type_id_or_error(local)?,
+            element_type: self.lower_type_id(element_type)?,
         };
-        self.append_ordered_template_node(body, accumulator, anchor)?;
-
-        // Publish only on success. Copying here would duplicate stored referents.
-        let value = self.finish_ordered_accumulator(local, collection_type, span)?;
-        Ok(LoweredExpression {
-            prelude: Vec::new(),
-            value,
-        })
+        self.append_ordered_template_node(body, accumulator, context)
     }
 
     pub(super) fn initialize_ordered_accumulator(
@@ -130,6 +202,7 @@ impl HirBuilder<'_> {
         anchor: ExpressionView<'_>,
         collection_type: TypeId,
         count: usize,
+        parent: Option<RuntimeTemplateAppendContext<'_>>,
         span: &Option<SourceSpan>,
     ) -> Result<Option<LoweredExpression>, HirConstructionFailure> {
         if !is_direct_member_sequence(body, anchor)? {
@@ -137,7 +210,7 @@ impl HirBuilder<'_> {
         }
         let mut items = Vec::with_capacity(count);
         let mut prelude = Vec::new();
-        self.lower_direct_member_sequence(body, anchor, &mut items, &mut prelude, span)?;
+        self.lower_direct_member_sequence(body, anchor, &mut items, &mut prelude, parent, span)?;
         let items = self.module.expressions.append_values(&items, *span)?;
         let region = self.current_region_or_error()?;
         let value = self.make_expression(
@@ -156,18 +229,19 @@ impl HirBuilder<'_> {
         anchor: ExpressionView<'_>,
         items: &mut Vec<HirValueId>,
         prelude: &mut Vec<HirStatement>,
+        parent: Option<RuntimeTemplateAppendContext<'_>>,
         span: &Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
         match node {
             OwnedRuntimeTemplateNode::Sequence { children, .. } => {
                 for child in children {
-                    self.lower_direct_member_sequence(child, anchor, items, prelude, span)?;
+                    self.lower_direct_member_sequence(child, anchor, items, prelude, parent, span)?;
                 }
             }
             OwnedRuntimeTemplateNode::ChildTemplate { template, .. }
                 if let OwnedRuntimeTemplateBody::Render(child) = &template.body =>
             {
-                self.lower_direct_member_sequence(child, anchor, items, prelude, span)?;
+                self.lower_direct_member_sequence(child, anchor, items, prelude, parent, span)?;
             }
             OwnedRuntimeTemplateNode::Provenance(provenance) => {
                 self.accumulate_block_provenance(provenance);
@@ -188,7 +262,7 @@ impl HirBuilder<'_> {
                 // A row is one member even when its own construction needs a loop.
                 // Flush earlier members before lowering the child, which can emit CFG.
                 self.flush_expression_prelude(prelude)?;
-                let mut lowered = self.lower_ordered_child(child, anchor, span)?;
+                let mut lowered = self.lower_ordered_child(child, anchor, parent, span)?;
                 prelude.append(&mut lowered.prelude);
                 let (_, staged) = self.stage_operand_value(prelude, lowered.value, *span)?;
                 items.push(staged);
@@ -219,12 +293,13 @@ impl HirBuilder<'_> {
         &mut self,
         node: &OwnedRuntimeTemplateNode,
         accumulator: OrderedAccumulator,
-        anchor: ExpressionView<'_>,
+        context: RuntimeTemplateAppendContext<'_>,
     ) -> Result<(), HirConstructionFailure> {
+        let anchor = context.anchor;
         match node {
             OwnedRuntimeTemplateNode::Sequence { children, .. } => {
                 for child in children {
-                    self.append_ordered_template_node(child, accumulator, anchor)?;
+                    self.append_ordered_template_node(child, accumulator, context)?;
                     let current = self.current_block_id_or_error()?;
                     if self.block_has_explicit_terminator(current)? {
                         break;
@@ -245,28 +320,98 @@ impl HirBuilder<'_> {
                     self.lower_expression_value_to_current_block(anchor.bind(*expression)?)?;
                 self.append_ordered_contribution(value, *role, accumulator, span)
             }
+            OwnedRuntimeTemplateNode::OrderedConstant { value, span } => {
+                let mut lowered = self.lower_const_store_expression(*value, span)?;
+                self.flush_expression_prelude(&mut lowered.prelude)?;
+                self.append_ordered_contribution(
+                    lowered.value,
+                    OrderedContributionRole::SpliceElements,
+                    accumulator,
+                    span,
+                )
+            }
+            OwnedRuntimeTemplateNode::RuntimeSlotSite { site, .. } => {
+                let site = context
+                    .slot_sites
+                    .and_then(|sites| sites.get(site.0))
+                    .ok_or_else(invalid_ordered_node)?;
+                self.append_ordered_template_node(&site.render_root, accumulator, context)
+            }
+            OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { source, span, .. } => {
+                let capture = context
+                    .source_capture(*source)
+                    .ok_or_else(invalid_ordered_node)?;
+                let (value, role) = match capture {
+                    RuntimeSlotSourceCapture::OrderedOperand(Some(OrderedSlotOperand::Value(
+                        value,
+                        role,
+                    ))) => (value, role),
+                    RuntimeSlotSourceCapture::OrderedOperand(Some(
+                        OrderedSlotOperand::Members(members),
+                    )) => {
+                        return self.append_ordered_members(members, accumulator, span);
+                    }
+                    RuntimeSlotSourceCapture::InlineOrderedSource => {
+                        let source = context
+                            .slot_source(*source)
+                            .ok_or_else(invalid_ordered_node)?;
+                        let OwnedRuntimeTemplateNode::Ordered { body, .. } = &source.render_root
+                        else {
+                            return Err(invalid_ordered_node());
+                        };
+                        return self.append_ordered_template_node(body, accumulator, context);
+                    }
+                    RuntimeSlotSourceCapture::OrderedOperand(None) => {
+                        return Err(invalid_ordered_node());
+                    }
+                    RuntimeSlotSourceCapture::Accumulator(source) => {
+                        let source_type = self.local_type_id_or_error(source.accumulator)?;
+                        let region = self.current_region_or_error()?;
+                        let value = self.make_local_load_expression(
+                            source.accumulator,
+                            source_type,
+                            span,
+                            region,
+                        )?;
+                        (value, OrderedContributionRole::SpliceElements)
+                    }
+                };
+                self.append_ordered_contribution(value, role, accumulator, span)
+            }
+            OwnedRuntimeTemplateNode::Slot { .. } => Ok(()),
             OwnedRuntimeTemplateNode::OrderedChild { child, role, span } => {
-                let mut lowered = self.lower_ordered_child(child, anchor, span)?;
+                let mut lowered = self.lower_ordered_child(child, anchor, Some(context), span)?;
                 self.flush_expression_prelude(&mut lowered.prelude)?;
                 self.append_ordered_contribution(lowered.value, *role, accumulator, span)
             }
-            OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
-                // Only structural controls are roleless; independent children are values.
-                let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Ordered {
+            OwnedRuntimeTemplateNode::ChildTemplate { template, span } => {
+                if let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Ordered {
                     body,
                     ..
                 }) = &template.body
-                else {
-                    return Err(invalid_ordered_node());
-                };
-                self.append_ordered_template_node(body, accumulator, anchor)
+                {
+                    return self.append_ordered_template_node(body, accumulator, context);
+                }
+                if let OwnedRuntimeTemplateBody::RuntimeSlotApplication(application) =
+                    &template.body
+                {
+                    return self
+                        .append_runtime_slot_application_with_context(
+                            application,
+                            context,
+                            None,
+                            span,
+                        )
+                        .map(|_| ());
+                }
+                Err(invalid_ordered_node())
             }
             OwnedRuntimeTemplateNode::Conditional {
                 selector,
                 body,
                 span,
             } => self.lower_template_conditional(selector, anchor, span, |builder| {
-                builder.append_ordered_template_node(body, accumulator, anchor)
+                builder.append_ordered_template_node(body, accumulator, context)
             }),
             OwnedRuntimeTemplateNode::Loop {
                 header,
@@ -278,7 +423,7 @@ impl HirBuilder<'_> {
                 anchor,
                 span,
                 LoopBodyEmitter::repeating(|builder: &mut HirBuilder<'_>| {
-                    builder.append_ordered_template_node(body, accumulator, anchor)
+                    builder.append_ordered_template_node(body, accumulator, context)
                 }),
             ),
             _ => Err(invalid_ordered_node()),
@@ -289,13 +434,18 @@ impl HirBuilder<'_> {
         &mut self,
         child: &OwnedRuntimeTemplateNode,
         anchor: ExpressionView<'_>,
+        parent: Option<RuntimeTemplateAppendContext<'_>>,
         span: &Option<SourceSpan>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
         match child {
-            OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
-                self.lower_runtime_template_expression_from_owned_handoff(template, anchor, span)
-            }
-            node => self.lower_runtime_template_render_expression(node, anchor, span),
+            OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => match &template.body {
+                OwnedRuntimeTemplateBody::Render(node) => {
+                    self.lower_runtime_template_render_expression(node, anchor, parent, span)
+                }
+                OwnedRuntimeTemplateBody::RuntimeSlotApplication(application) => self
+                    .lower_runtime_slot_application_in_context(application, anchor, parent, span),
+            },
+            node => self.lower_runtime_template_render_expression(node, anchor, parent, span),
         }
     }
 
@@ -311,6 +461,11 @@ impl HirBuilder<'_> {
                 self.emit_collection_append(accumulator.local, value, span)
             }
             OrderedContributionRole::SpliceElements => {
+                if let HirExpressionKind::Collection(members) =
+                    self.module.expressions.expression(value).kind
+                {
+                    return self.append_ordered_members(members, accumulator, span);
+                }
                 let source_type = self.module.expressions.expression(value).ty;
                 if source_type == crate::compiler_frontend::datatypes::builtin_type_ids::STRING
                     && accumulator.collection_type == source_type
@@ -332,6 +487,19 @@ impl HirBuilder<'_> {
                 )
             }
         }
+    }
+
+    fn append_ordered_members(
+        &mut self,
+        members: HirValueRange,
+        accumulator: OrderedAccumulator,
+        span: &Option<SourceSpan>,
+    ) -> Result<(), HirConstructionFailure> {
+        for index in 0..members.len() {
+            let value = self.module.expressions.values(members)[index];
+            self.emit_collection_append(accumulator.local, value, span)?;
+        }
+        Ok(())
     }
 
     pub(super) fn emit_collection_append(

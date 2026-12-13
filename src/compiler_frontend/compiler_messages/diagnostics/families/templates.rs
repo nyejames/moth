@@ -62,6 +62,11 @@ unit_code! {
         DefaultSlotInChildDecorator = 9,
         PositionalSlotInChildDecorator = 10,
         UnnamedSuppliedInChildDecorator = 11,
+        ArgumentTypeMismatch = 12,
+        ConflictingReceivingTypes = 13,
+        NonPortableTypedWrapper = 14,
+        ReceiverOutputMismatch = 15,
+        TextCollectionArgumentMismatch = 16,
     }
 }
 
@@ -94,6 +99,7 @@ unit_code! {
         MissingFormatterBody = 26,
         MissingDecoratorBodyContent = 27,
         MissingEntryFormatterBody = 28,
+        InvalidTypedSlotDefault = 29,
     }
 }
 
@@ -132,6 +138,9 @@ impl InvalidTemplateDirectiveCode {
             },
             InvalidTemplateDirectiveReason::InvalidSlotTarget => (Self::InvalidSlotTarget, None),
             InvalidTemplateDirectiveReason::InvalidSlotDefault => (Self::InvalidSlotDefault, None),
+            InvalidTemplateDirectiveReason::InvalidTypedSlotDefault => {
+                (Self::InvalidTypedSlotDefault, None)
+            }
             InvalidTemplateDirectiveReason::InvalidSuppliedTarget => {
                 (Self::InvalidSuppliedTarget, None)
             }
@@ -204,6 +213,9 @@ impl InvalidTemplateDirectiveCode {
             }
             Self::InvalidSlotTarget => InvalidTemplateDirectiveReason::InvalidSlotTarget,
             Self::InvalidSlotDefault => InvalidTemplateDirectiveReason::InvalidSlotDefault,
+            Self::InvalidTypedSlotDefault => {
+                InvalidTemplateDirectiveReason::InvalidTypedSlotDefault
+            }
             Self::InvalidSuppliedTarget => InvalidTemplateDirectiveReason::InvalidSuppliedTarget,
             Self::InvalidSuppliedDefault => InvalidTemplateDirectiveReason::InvalidSuppliedDefault,
             Self::MissingSuppliedBody => InvalidTemplateDirectiveReason::MissingSuppliedBody,
@@ -823,7 +835,6 @@ impl InvalidTemplateStructureCode {
 
 fn ordered_construction_restriction_code(restriction: OrderedConstructionRestriction) -> usize {
     match restriction {
-        OrderedConstructionRestriction::Slot => 0,
         OrderedConstructionRestriction::Insert => 1,
         OrderedConstructionRestriction::Supplied => 2,
         OrderedConstructionRestriction::Before => 3,
@@ -844,7 +855,6 @@ fn ordered_construction_restriction_from_code(
     code: usize,
 ) -> Option<OrderedConstructionRestriction> {
     Some(match code {
-        0 => OrderedConstructionRestriction::Slot,
         1 => OrderedConstructionRestriction::Insert,
         2 => OrderedConstructionRestriction::Supplied,
         3 => OrderedConstructionRestriction::Before,
@@ -995,14 +1005,53 @@ diagnostic_family! {
         facts: [
             reason: UnitFact<InvalidTemplateSlotReason>,
             slot_name: OptStringFact,
-            insert_name: OptStringFact,
+            expected_type: OptTypeFact,
+            actual_type: OptTypeFact,
         ],
-        labels: [],
-        extra: None,
-        ctor: generated invalid_template_slot,
+        labels: [LabelMessageCode::PREVIOUS_DECLARATION],
+        extra: StringIds,
+        ctor: manual,
         reason_key: reason,
         view: InvalidTemplateSlotView,
         render: render_invalid_template_slot,
+    }
+}
+
+pub(crate) fn invalid_template_slot(
+    reason: InvalidTemplateSlotReason,
+    slot_name: Option<StringId>,
+    insert_name: Option<StringId>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    invalid_template_slot_with_types(reason, slot_name, insert_name, None, None, span)
+}
+
+pub(crate) fn nonportable_typed_wrapper(span: Option<SourceSpan>) -> DiagnosticDraft {
+    invalid_template_slot(
+        InvalidTemplateSlotReason::NonPortableTypedWrapper,
+        None,
+        None,
+        span,
+    )
+}
+
+pub(crate) fn invalid_template_slot_with_types(
+    reason: InvalidTemplateSlotReason,
+    slot_name: Option<StringId>,
+    insert_name: Option<StringId>,
+    expected_type: Option<TypeId>,
+    actual_type: Option<TypeId>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    let draft = DiagnosticDraft::with_facts(&INVALID_TEMPLATE_SLOT, span, |cursor| {
+        cursor.push::<UnitFact<InvalidTemplateSlotReason>>(&reason)?;
+        cursor.push::<OptStringFact>(&slot_name)?;
+        cursor.push::<OptTypeFact>(&expected_type)?;
+        cursor.push::<OptTypeFact>(&actual_type)
+    });
+    match insert_name {
+        Some(name) => draft.with_string_ids(vec![name]),
+        None => draft,
     }
 }
 

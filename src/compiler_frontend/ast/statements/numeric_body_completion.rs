@@ -337,6 +337,7 @@ pub(crate) fn install_completed_template_expression(
     let RetainedNumericIntakeRole::Expression {
         output,
         origin,
+        routed_argument,
         receiver_witness,
         text_body_interpolation,
         ..
@@ -346,28 +347,39 @@ pub(crate) fn install_completed_template_expression(
             "retained expression intake had a non-expression role",
         ));
     };
-    let output = output.ok_or_else(|| {
-        invalid_template_intake("numeric completion received an unresolved template contribution")
-    })?;
-    let position = if authored_spread {
-        ContributionPosition::Spread
-    } else if origin == TemplateSegmentOrigin::Head {
-        ContributionPosition::Head
-    } else {
-        ContributionPosition::Body
-    };
     let type_id = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
-    install_template_contribution_role(
-        context,
-        environment,
-        node_id,
-        type_id,
-        output,
-        position,
-        span,
-        receiver_witness,
-        text_body_interpolation,
-    )?;
+    if let Some(argument) = routed_argument {
+        if let Some(role) = argument.contribution_role(type_id, environment, context, span)? {
+            context
+                .template_ir_store
+                .borrow_mut()
+                .set_ordered_role(node_id, role)?;
+        }
+    } else {
+        let output = output.ok_or_else(|| {
+            invalid_template_intake(
+                "numeric completion received an unresolved template contribution",
+            )
+        })?;
+        let position = if authored_spread {
+            ContributionPosition::Spread
+        } else if origin == TemplateSegmentOrigin::Head {
+            ContributionPosition::Head
+        } else {
+            ContributionPosition::Body
+        };
+        install_template_contribution_role(
+            context,
+            environment,
+            node_id,
+            type_id,
+            output,
+            position,
+            span,
+            receiver_witness,
+            text_body_interpolation,
+        )?;
+    }
     context
         .template_ir_store
         .borrow_mut()

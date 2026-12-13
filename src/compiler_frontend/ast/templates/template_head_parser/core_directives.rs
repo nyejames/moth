@@ -21,12 +21,14 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_input::ExpressionParseResources;
+use crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::styles::raw::configure_raw_style;
 use crate::compiler_frontend::ast::templates::template::{
     BodyWhitespacePolicy, SlotDeclaration, SlotKey, Style, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -35,16 +37,19 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::style_directives::{
     AFTER_DIRECTIVE_NAME, BEFORE_DIRECTIVE_NAME, CoreStyleDirectiveKind, INSERT_DIRECTIVE_NAME,
-    SLOT_DIRECTIVE_NAME, SUPPLIED_DIRECTIVE_NAME, StyleDirectiveKind,
+    SLOT_DIRECTIVE_NAME, SUPPLIED_DIRECTIVE_NAME, SourceConstraintSet, StyleDirectiveKind,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
-use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+use crate::compiler_frontend::symbols::string_interning::{
+    FrozenStringTable, StringId, StringTable,
+};
+use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenIndex, TokenRange, TokenTag};
 use crate::compiler_frontend::type_coercion::parse_context::{
-    cast_target_context_for_type_id, parse_expectation_for_type_id,
+    CastTargetContext, ExpectedType, cast_target_context_for_type_id, parse_expectation_for_type_id,
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::grammar::{NumericLiteralKind, NumericLiteralSign};
+use std::sync::Arc;
 
 /// Typed result for the connected core-directive family.
 type CoreDirectiveResult<T> = Result<T, TemplateError>;
@@ -67,6 +72,7 @@ pub(super) fn maybe_parse_structural_helper_directive(
     build_state: &mut TemplateBuildState,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
+    receiving: (Option<ConstructionOutput>, Option<usize>),
 ) -> CoreDirectiveResult<bool> {
     if matches!(
         directive_kind,
@@ -74,7 +80,7 @@ pub(super) fn maybe_parse_structural_helper_directive(
     ) {
         build_state.body_only_directive_span = Some(token_stream.current_span());
         let slot_name = string_table.intern(SLOT_DIRECTIVE_NAME);
-        let declaration = parse_slot_declaration(
+        let (declaration, retained_default) = parse_slot_declaration(
             slot_name,
             token_stream,
             context,
@@ -83,8 +89,10 @@ pub(super) fn maybe_parse_structural_helper_directive(
             const_values,
             string_table,
             path_fork,
+            receiving,
         )?;
         build_state.kind = TemplateType::SlotDefinition(declaration);
+        build_state.retained_slot_default = retained_default.map(Box::new);
         return Ok(true);
     }
 
@@ -136,7 +144,7 @@ pub(super) fn maybe_parse_structural_helper_directive(
     Ok(true)
 }
 
-/// Parses `$slot`, `$slot name`, `$slot 1` and an optional `= <compile-time String>`.
+/// Parses a slot key and its optional compile-time default.
 ///
 /// The caller leaves the cursor on the directive token. A successful return
 /// leaves it after the declaration so the head parser continues with the
@@ -154,7 +162,8 @@ pub(crate) fn parse_slot_declaration(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> CoreDirectiveResult<SlotDeclaration> {
+    receiving: (Option<ConstructionOutput>, Option<usize>),
+) -> CoreDirectiveResult<(SlotDeclaration, Option<RetainedSlotDefault>)> {
     reject_parenthesized_slot_syntax(directive_name, token_stream)?;
 
     let key = parse_slot_target_key(
@@ -164,34 +173,32 @@ pub(crate) fn parse_slot_declaration(
         InvalidTemplateDirectiveReason::InvalidSlotTarget,
     )?;
 
+    let mut retained = None;
     token_stream.skip_newlines();
     let default = if token_stream.current_tag() == TokenTag::ASSIGN {
         token_stream.advance();
         token_stream.skip_newlines();
-        let string_type = type_interner.environment().builtins().string;
-        let mut expected_type =
-            parse_expectation_for_type_id(string_type, type_interner.environment());
-        let mut cast_target_context = cast_target_context_for_type_id(
-            string_type,
-            type_interner.environment(),
-            string_table,
-            path_fork,
-        );
-        Some(parse_slot_default(
-            directive_name,
-            ExpressionParseResources {
+        if let (None, Some(close)) = receiving
+            && token_stream.position() < close
+        {
+            retained = Some(RetainedSlotDefault::capture(token_stream, close, context)?);
+            token_stream.set_position(close)?;
+            None
+        } else {
+            parse_slot_default(
+                directive_name,
+                receiving.0,
                 token_stream,
-                scope_context: context,
-                type_interner,
-                expression_builder,
-                const_values,
-                expected_type: &mut expected_type,
-                cast_target_context: &mut cast_target_context,
-                value_mode: &ValueMode::ImmutableOwned,
-                string_table,
-                path_fork,
-            },
-        )?)
+                DeferredExpressionServices {
+                    context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    path_fork,
+                },
+            )?
+        }
     } else {
         None
     };
@@ -199,7 +206,7 @@ pub(crate) fn parse_slot_declaration(
     token_stream.skip_newlines();
     reject_slot_body(token_stream)?;
 
-    Ok(SlotDeclaration::new(key, default))
+    Ok((SlotDeclaration::new(key, default), retained))
 }
 
 /// Parses `$supplied`'s optional slot target.
@@ -367,23 +374,129 @@ fn reject_parenthesized_slot_syntax(
     Ok(())
 }
 
-/// Parses one optional compile-time `String` slot default.
+/// A fallback does not select its enclosing output. Keep its canonical syntax
+/// and lexical scope until the receiving construction has settled.
+pub(crate) struct RetainedSlotDefault {
+    owner: Arc<SourceTokens>,
+    donor_strings: Option<Arc<FrozenStringTable>>,
+    range: TokenRange,
+    scope: ScopeContext,
+    constraints: SourceConstraintSet,
+}
+
+impl std::fmt::Debug for RetainedSlotDefault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RetainedSlotDefault")
+            .field("range", &self.range)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RetainedSlotDefault {
+    fn capture(
+        cursor: &AstCursor<'_>,
+        close: usize,
+        scope: &ScopeContext,
+    ) -> CoreDirectiveResult<Self> {
+        let missing_bounds = || {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "An inferred slot default lost its authored token bounds.",
+            )
+        };
+        let start = cursor
+            .token_ref_at(cursor.position())
+            .ok_or_else(missing_bounds)?
+            .index();
+        let close = cursor
+            .token_ref_at(close)
+            .ok_or_else(missing_bounds)?
+            .index();
+        let end = TokenIndex::try_from_index(close.index() + 1).ok_or_else(missing_bounds)?;
+        let owner = cursor.canonical_owner().ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "An inferred slot default has no canonical token owner.",
+            )
+        })?;
+        let range = owner.range(start, end).map_err(|error| {
+            InfrastructureFailure::malformed_token_projection("inferred slot default", error)
+        })?;
+        Ok(Self {
+            owner: Arc::clone(owner),
+            donor_strings: cursor.payload_strings().map(Arc::clone),
+            range,
+            scope: scope.clone(),
+            constraints: scope.source_constraints(),
+        })
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn complete(
+        self,
+        output: Option<ConstructionOutput>,
+        services: &mut DeferredExpressionServices<'_, '_>,
+    ) -> CoreDirectiveResult<Option<ConstValueId>> {
+        let mut cursor = AstCursor::from_source_tokens(&self.owner, self.range)?;
+        if let Some(strings) = &self.donor_strings {
+            cursor = cursor.with_payload_strings(strings);
+        }
+        let _constraints = self.scope.enter_source_constraints(self.constraints);
+        let directive = services.string_table.intern(SLOT_DIRECTIVE_NAME);
+        let value = parse_slot_default(
+            directive,
+            output,
+            &mut cursor,
+            DeferredExpressionServices {
+                context: &self.scope,
+                type_interner: services.type_interner,
+                expression_builder: services.expression_builder,
+                const_values: services.const_values,
+                string_table: services.string_table,
+                path_fork: services.path_fork,
+            },
+        )?;
+        cursor.skip_newlines();
+        reject_slot_body(&cursor)?;
+        Ok(value)
+    }
+}
+
+/// Parses one completed compile-time value of the receiving construction's type.
 fn parse_slot_default(
     directive_name: StringId,
-    resources: ExpressionParseResources<'_, '_, '_>,
-) -> CoreDirectiveResult<ConstValueId> {
-    let ExpressionParseResources {
-        token_stream,
-        scope_context,
+    slot_output: Option<ConstructionOutput>,
+    token_stream: &mut AstCursor<'_>,
+    services: DeferredExpressionServices<'_, '_>,
+) -> CoreDirectiveResult<Option<ConstValueId>> {
+    let DeferredExpressionServices {
+        context: scope_context,
         type_interner,
         expression_builder,
         const_values,
-        expected_type,
-        cast_target_context,
-        value_mode,
         string_table,
         path_fork,
-    } = resources;
+    } = services;
+    let (mut expected_type, mut cast_target_context) =
+        slot_output.map_or((ExpectedType::Infer, CastTargetContext::None), |output| {
+            let slot_type = output.result_type();
+            (
+                parse_expectation_for_type_id(slot_type, type_interner.environment()),
+                cast_target_context_for_type_id(
+                    slot_type,
+                    type_interner.environment(),
+                    string_table,
+                    path_fork,
+                ),
+            )
+        });
+    let invalid_default_reason =
+        if slot_output.is_some_and(ConstructionOutput::constructs_collection) {
+            InvalidTemplateDirectiveReason::InvalidTypedSlotDefault
+        } else {
+            InvalidTemplateDirectiveReason::InvalidSlotDefault
+        };
+    let value_mode = &ValueMode::ImmutableOwned;
     if slot_declaration_ends_at(token_stream.current_tag()) {
         return Err(templates::invalid_template_directive(
             Some(directive_name),
@@ -403,8 +516,8 @@ fn parse_slot_default(
             type_interner,
             expression_builder: &mut *expression_builder,
             const_values: &mut *const_values,
-            expected_type,
-            cast_target_context,
+            expected_type: &mut expected_type,
+            cast_target_context: &mut cast_target_context,
             value_mode,
             string_table,
             path_fork,
@@ -415,7 +528,7 @@ fn parse_slot_default(
             Err(ExpressionParseError::NumericDeferral(deferral)) => {
                 return Err(templates::invalid_template_directive(
                     Some(directive_name),
-                    InvalidTemplateDirectiveReason::InvalidSlotDefault,
+                    invalid_default_reason,
                     Some(deferral.span.unwrap_or(fallback_span)),
                 )
                 .into());
@@ -424,21 +537,42 @@ fn parse_slot_default(
         };
     reject_extra_directive_operand(directive_name, token_stream)?;
 
+    let Some(slot_output) = slot_output else {
+        return Ok(None);
+    };
     let expression = expression_builder.view_owned(expression)?;
     let span = expression.span().or(Some(fallback_span));
+    let invalid_default = || {
+        templates::invalid_template_directive(Some(directive_name), invalid_default_reason, span)
+    };
+    if expression.value_type_id()? != slot_output.result_type() {
+        return Err(invalid_default().into());
+    }
+    if slot_output.constructs_collection() {
+        let value =
+            crate::compiler_frontend::ast::const_values::binding::resolve_const_expression_content(
+                expression.id(),
+                expression_builder,
+                const_values,
+                type_interner.environment(),
+                scope_context,
+                string_table,
+            )?;
+        if const_values.structural_template_kind(value).is_some() {
+            return Err(invalid_default().into());
+        }
+        return Ok(Some(value));
+    }
     let Some(value) = constant_string_value_id(expression, const_values) else {
-        return Err(templates::invalid_template_directive(
-            Some(directive_name),
-            InvalidTemplateDirectiveReason::InvalidSlotDefault,
-            span,
-        )
-        .into());
+        return Err(invalid_default().into());
     };
     // A folded default expression (for example `[configured_label]`) carries synthetic-interface
     // provenance on its occurrence, not on the constant it resolved to. Stage this use through
     // the shared provenance-aware constant path so folding and public projection keep the
     // project dependency instead of reporting a portable fallback.
-    Ok(const_values.with_occurrence_provenance(expression, value)?)
+    Ok(Some(
+        const_values.with_occurrence_provenance(expression, value)?,
+    ))
 }
 
 /// Reads the constant `String` id behind a compile-time expression.

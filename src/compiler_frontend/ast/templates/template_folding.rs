@@ -284,7 +284,18 @@ pub(crate) enum TemplateEmission {
         items: OrderedTemplateItems,
         collection_type: crate::compiler_frontend::datatypes::ids::TypeId,
         element_type: crate::compiler_frontend::datatypes::ids::TypeId,
+        emitted_output: bool,
     },
+}
+
+impl TemplateEmission {
+    pub(crate) fn emitted_output(&self) -> bool {
+        match self {
+            Self::NoOutput => false,
+            Self::Output(_) => true,
+            Self::Collection { emitted_output, .. } => *emitted_output,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

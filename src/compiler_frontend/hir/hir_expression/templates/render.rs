@@ -24,6 +24,7 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         node: &OwnedRuntimeTemplateNode,
         anchor: ExpressionView<'_>,
+        parent: Option<RuntimeTemplateAppendContext<'_>>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
         if let OwnedRuntimeTemplateNode::Ordered {
@@ -33,20 +34,40 @@ impl<'a> HirBuilder<'a> {
             body,
         } = node
         {
-            return self.lower_ordered_template_expression(
-                *collection_type,
-                *element_type,
-                *capacity_bound,
-                body,
-                anchor,
-                span_ref,
+            let collection_type = self.lower_type_id(*collection_type)?;
+            if let Some(bound) = capacity_bound
+                && let Some(exact) = self.lower_exact_fixed_construction(
+                    body,
+                    anchor,
+                    collection_type,
+                    *bound,
+                    parent,
+                    span_ref,
+                )?
+            {
+                return Ok(exact);
+            }
+            let bound = capacity_bound.or_else(|| {
+                self.type_environment
+                    .collection_fixed_capacity(collection_type)
+            });
+            let local = self.initialize_ordered_accumulator(collection_type, bound, span_ref)?;
+            let context = parent.map_or_else(
+                || RuntimeTemplateAppendContext::new(local, anchor),
+                |context| context.for_nested_value(local),
             );
+            self.append_ordered_slot_body(body, *element_type, context)?;
+            return Ok(LoweredExpression {
+                prelude: Vec::new(),
+                value: self.finish_ordered_accumulator(local, collection_type, span_ref)?,
+            });
         }
 
         if let OwnedRuntimeTemplateNode::FixedText {
             collection_type,
             capacity_bound,
             body,
+            ..
         } = node
         {
             let collection_type = self.lower_type_id(*collection_type)?;
@@ -54,19 +75,27 @@ impl<'a> HirBuilder<'a> {
                 body,
                 anchor,
                 collection_type,
-                *capacity_bound,
+                capacity_bound.unwrap_or_default(),
+                parent,
                 span_ref,
             )? {
                 return Ok(exact);
             }
-            let accumulator = self.initialize_ordered_accumulator(
-                collection_type,
-                Some(*capacity_bound),
-                span_ref,
-            )?;
+            let upper_bound = capacity_bound
+                .or_else(|| self.type_environment.collection_fixed_capacity(collection_type))
+                .ok_or_else(|| {
+                    crate::compiler_frontend::compiler_errors::InfrastructureFailure::hir_transformation(
+                        "Fixed text handoff is missing its declared collection capacity.",
+                    )
+                })?;
+            let accumulator =
+                self.initialize_ordered_accumulator(collection_type, Some(upper_bound), span_ref)?;
             self.append_owned_runtime_template_node_to_accumulator(
                 body,
-                RuntimeTemplateAppendContext::new(accumulator, anchor),
+                parent.map_or_else(
+                    || RuntimeTemplateAppendContext::new(accumulator, anchor),
+                    |context| context.for_nested_value(accumulator),
+                ),
                 None,
                 span_ref,
             )?;
@@ -80,7 +109,10 @@ impl<'a> HirBuilder<'a> {
         let accumulator = self.initialize_runtime_template_accumulator(span_ref)?;
         self.append_owned_runtime_template_node_to_accumulator(
             node,
-            RuntimeTemplateAppendContext::new(accumulator, anchor),
+            parent.map_or_else(
+                || RuntimeTemplateAppendContext::new(accumulator, anchor),
+                |context| context.for_nested_value(accumulator),
+            ),
             None,
             span_ref,
         )?;

@@ -25,10 +25,10 @@ use crate::compiler_frontend::ast::templates::template_folding::{
     OrderedTemplateItems, TemplateEmission, TirCallExecution, TirFoldContext,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    FoldedConstTemplatePiece, SlotOccurrenceId, TemplatePreparation, TemplatePreparationMode,
-    TemplatePreparationOutcome, TemplateTirPhase, TirView, TirViewIdentity,
-    fold_prepared_const_template_pattern, fold_prepared_template, prepare_tir_view,
-    prepare_tir_view_with_source_scope,
+    ConstructionOutput, FoldedConstTemplatePiece, SlotOccurrenceId, TemplatePreparation,
+    TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase, TirSlotSchema, TirView,
+    TirViewIdentity, fold_prepared_const_template_pattern, fold_prepared_template,
+    prepare_tir_view, prepare_tir_view_with_source_scope,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -55,6 +55,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub(crate) struct ProjectedConstTemplateValue {
     pub(crate) kind: TemplateConstValueKind,
     pub(crate) public: Option<PublicConstTemplate>,
+    pub(crate) local: Option<(ConstructionOutput, std::rc::Rc<TirSlotSchema>)>,
     pub(crate) folded: Option<ConstStringValue>,
     pub(crate) provenance: SyntheticInterfaceProvenance,
 }
@@ -187,6 +188,17 @@ pub(crate) fn const_template_value_from_projection(
     projected: ProjectedConstTemplateValue,
     template: &Template,
 ) -> Result<ConstTemplateValue, ConstValueStoreError> {
+    if let Some((output, schema)) = projected.local {
+        return Ok(ConstTemplateValue::Local {
+            output,
+            schema,
+            kind: if projected.kind == TemplateConstValueKind::SlotInsertHelper {
+                ConstValueKind::SlotInsertTemplate
+            } else {
+                ConstValueKind::TemplateWrapper
+            },
+        });
+    }
     if projected.kind == TemplateConstValueKind::RenderableString
         && let Some(value) = projected.folded
     {
@@ -317,6 +329,14 @@ pub(crate) fn complete_initializer_template(
         scope,
     )?;
     let output = view.root_template()?.output;
+    if output.constructs_collection()
+        && preparation.facts.has_open_slots
+        && preparation.outcome == TemplatePreparationOutcome::Foldable
+    {
+        // The binder records the local composition contract. This initializer
+        // does not denote a completed collection until somebody applies it.
+        return Ok(expression);
+    }
     if output.constructs_collection() {
         let collection_type = output.result_type();
         let span = original.span();
@@ -426,11 +446,28 @@ fn project_prepared_const_template(
         return Ok(ProjectedConstTemplateValue {
             kind,
             public: None,
+            local: None,
             folded: None,
             provenance: SyntheticInterfaceProvenance::empty(),
         });
     }
     let root = view.root_template()?;
+    if matches!(
+        kind,
+        TemplateConstValueKind::WrapperTemplate | TemplateConstValueKind::SlotInsertHelper
+    ) && let Some(schema) = view
+        .store()
+        .completed_slot_schema(view.root_ref(), view.context())
+        && (root.output.constructs_collection() || !schema.is_portable_text())
+    {
+        return Ok(ProjectedConstTemplateValue {
+            kind,
+            public: None,
+            local: Some((root.output, std::rc::Rc::clone(schema))),
+            folded: None,
+            provenance: SyntheticInterfaceProvenance::empty(),
+        });
+    }
     if root.output.constructs_collection() {
         // Ordered constructions complete in the canonical membership lane, not the
         // portable string-pattern format. Typed structural publication is separate.
@@ -460,6 +497,7 @@ fn project_prepared_const_template(
         return Ok(ProjectedConstTemplateValue {
             kind,
             public: None,
+            local: None,
             folded: Some(folded),
             provenance: result.provenance,
         });
@@ -490,6 +528,7 @@ fn project_prepared_const_template(
     Ok(ProjectedConstTemplateValue {
         kind,
         public: Some(projected.template),
+        local: None,
         folded,
         provenance: projected.provenance,
     })

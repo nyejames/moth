@@ -6,15 +6,26 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Generic capture treats a body-local record label as a module reference
+
+- Confirmed with `ready #[I32] = [:[$slot]]` followed by `read type T {unused T -> String:`, `held #= (ready = "RD")`, `return held.ready` and `}`. The generic body captures the unrelated module wrapper and reports `MOTH-RULE-0052`.
+- The lexical capture closure over-selects bare record labels. Making typed wrappers publishable in 4E.8 removes this rejection, but does not correct which bindings the closure selects.
+
 ### A required const call can execute in an inactive template branch
 
 - Confirmed on `db667b80b` with an explicitly typed destination. In `@entry.moth`, put `fail #{value I32 -> I32: return 3 // value }` above `items #[I32] = [:[if false:[fail(0)]][7]]`. `moth check --terse` reports `MOTH-RULE-0053` at `3 // value`, but the conditional should emit nothing and `items` should contain only `7`.
 - Inspect required source-call completion during template expression intake. It should validate the authored call and defer executing it to the template's selected body.
 
+### Read-only iteration can reject rows from repeated splices
+
+- With `wrap #[[I32]] = [:[$slot 1][$slot 1][$slot 2 = [[6]]]]` and `get {flag Bool, row [I32] -> [[I32]]: return [wrap:[if flag:[row]]]}`, add `~[:[loop get(true, [1]) |r|:[loop r |x|:[x]]]]` to `@entry.moth`. The checker reports `MOTH-BORROW-0007` against a generated temporary. Neither loop requests mutable access.
+- The slot-free equivalent also fails on base `d67d73cfb`. Replace the wrapper and `get` with a `get` body that defines `captured [[I32]] = [:[if flag:[row]]]` and returns `[..captured, ..captured, [6]]`. Repeated replay legitimately retains the members once. Fix the shared splice and alias reasoning in the borrow validator rather than re-evaluating the control or copying its rows.
+
 ### Runtime borrow validation slows sharply with nested ordered constructions
 
 - Confirmed during the V4.3a r3 audit. At depth 12, borrow validation exceeded 1.5 s on base `db667b80b` when the construction had an explicit receiver. AST replay did not account for the slowdown.
 - The typed baseline repro in debug `moth check --terse` is `probe {n I64 -> I32:` followed by `items [I64] = [:[:[:[:[:[:[:[:[:[:[:[:[n]]]]]]]]]]]]]`, `return items.length()` and the closing `}`.
+- A slot-free probe on `d67d73cfb` shows the same scaling with repeated runtime loops. In `@entry.moth` declare `rows {r [I32], rs [[I32]] -> [[I32]]: return [r, ..rs]}`. In one `~[:...]` body repeat `[loop rows([1, 2], [[3], [4, 5]]) |row|:([loop row |cell|:[cell]])]` two, four or eight times. Isolated debug checks took 167 ms, 1.89 s and more than 6 s, respectively. A larger slot-free fragment used to compare S17 lowering spent 460 ms in borrow convergence and took 570 ms end-to-end on the base compiler. Inspect how returned collection aliases interact with successive loop joins.
 
 The same-source receiverless timings used the following declaration and 100 copies of `f0` with distinct names.
 

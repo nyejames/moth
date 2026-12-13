@@ -98,6 +98,9 @@ fn insert_default_template(
     let ConstValuePayload::Template { template, folded } = payload else {
         return Ok(());
     };
+    let Some(template) = template.portable() else {
+        return Ok(());
+    };
     let folded = folded
         .as_ref()
         .map(|value| owned_folded_string_from_store_string(value, resources, string_table))

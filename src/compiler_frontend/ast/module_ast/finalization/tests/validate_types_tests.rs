@@ -279,6 +279,7 @@ fn owned_runtime_slot_handoff_validates_all_expression_payload_routes() {
     let mut constants = ConstValueStore::default();
     let slot_handoffs = vec![
         OwnedRuntimeSlotApplicationHandoff {
+            inherits_slot_plan: false,
             wrapper: OwnedRuntimeTemplateNode::DynamicExpression {
                 expression: orphan_bool_expression(&mut expressions),
                 span: None,
@@ -287,6 +288,7 @@ fn owned_runtime_slot_handoff_validates_all_expression_payload_routes() {
             slot_sites: Vec::new(),
         },
         OwnedRuntimeSlotApplicationHandoff {
+            inherits_slot_plan: false,
             wrapper: OwnedRuntimeTemplateNode::Sequence {
                 children: Vec::new(),
                 span: None,
@@ -307,6 +309,7 @@ fn owned_runtime_slot_handoff_validates_all_expression_payload_routes() {
             slot_sites: Vec::new(),
         },
         OwnedRuntimeSlotApplicationHandoff {
+            inherits_slot_plan: false,
             wrapper: OwnedRuntimeTemplateNode::Sequence {
                 children: Vec::new(),
                 span: None,
@@ -416,6 +419,7 @@ fn static_true_assertion_slot_handoff_is_validated_before_message_elision() {
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
     let slot_handoff = OwnedRuntimeSlotApplicationHandoff {
+        inherits_slot_plan: false,
         wrapper: OwnedRuntimeTemplateNode::DynamicExpression {
             expression: orphan_bool_expression(&mut expressions),
             span: None,

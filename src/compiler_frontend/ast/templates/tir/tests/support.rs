@@ -221,6 +221,7 @@ pub(crate) fn expand_tir_slot_placeholders(
         &routed_contributions.replay_buckets(),
         string_table,
     )
+    .map(|(root, _)| root)
 }
 
 pub(crate) fn wrap_tir_node_in_wrappers(

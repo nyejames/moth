@@ -28,7 +28,7 @@ use std::sync::Arc;
 // -------------------------
 
 /// Unique identifier for a template slot.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SlotKey {
     /// The default unnamed slot (`$slot`).
     Default,
@@ -148,11 +148,10 @@ impl StoredTemplateKind {
 #[derive(Clone, Debug)]
 pub struct SlotPlaceholder {
     pub key: SlotKey,
-    /// Compile-time `String` default authored on this slot occurrence.
+    /// Compile-time default in the receiving slot's type.
     ///
-    /// The id belongs to the module's `ConstValueStore`. TIR may resolve it
-    /// while that store is alive, but public projection must lower it to the
-    /// stable folded String representation.
+    /// The ID is module-local. Only portable text defaults can be projected
+    /// as folded strings across a module boundary.
     pub default: Option<ConstValueId>,
     pub applied_child_wrappers: Vec<TemplateWrapperReference>,
     pub child_wrappers: Vec<TemplateWrapperReference>,

@@ -2,7 +2,7 @@ measure #{values [String]  -> I32:
     return values.length()
 }
 
-card #= [:[$slot title]]
+card #String = [:[$slot title]]
 shared #= [[card:[$in title:Draft]], [card:[$in title:Final]]]
 settings #= (helpers = shared, label = "portable")
 shared_count #= measure(shared)

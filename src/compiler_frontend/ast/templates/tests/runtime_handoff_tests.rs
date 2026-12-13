@@ -34,6 +34,7 @@ fn retained_handoff_edges_include_nested_values_selectors_headers_and_slot_roots
         .expect("test bool is valid")
         .id();
     let slot_application = OwnedRuntimeSlotApplicationHandoff {
+        inherits_slot_plan: false,
         wrapper: dynamic(original),
         contribution_sources: vec![OwnedRuntimeSlotContributionSource {
             source: RuntimeSlotContributionSourceId(0),

@@ -1281,6 +1281,7 @@ fn collect_expression_fragment_into(
         let mut dispatch_state = ExpressionDispatchState {
             construction_receiver: input.construction_receiver,
             ordered_literal_receiver: input.ordered_literal_receiver,
+            slot_intake: input.slot_intake,
             expected_type: input.expected_type,
             cast_target_context: input.cast_target_context,
             value_mode: input.value_mode,

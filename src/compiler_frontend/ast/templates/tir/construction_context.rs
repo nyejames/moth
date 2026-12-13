@@ -96,7 +96,14 @@ pub(crate) struct TemplateConstructionContext {
     source_constraints: SourceConstraintSet,
     /// Unresolved output is local to construction, never a completed TIR contract.
     output: Option<ConstructionOutput>,
+    pub(in crate::compiler_frontend::ast::templates) enclosing_output: Option<ConstructionOutput>,
+    pub(in crate::compiler_frontend::ast::templates) inherited_slot_output: Option<ConstructionOutput>,
+    pub(in crate::compiler_frontend::ast::templates) inherited_slot_intake: Option<super::SlotIntakeCursor>,
     pub(in crate::compiler_frontend::ast::templates) contributions: Vec<ConstructionContribution>,
+    pub(in crate::compiler_frontend::ast::templates) pending_slot_defaults: Vec<(
+        TemplateIrNodeId,
+        Box<crate::compiler_frontend::ast::templates::template_head_parser::core_directives::RetainedSlotDefault>,
+    )>,
     pub(in crate::compiler_frontend::ast::templates) inferred_element:
         Option<(TypeId, Option<SourceSpan>)>,
     pub(in crate::compiler_frontend::ast::templates) weak_numeric_family:
@@ -143,8 +150,12 @@ impl TemplateConstructionContext {
             span,
             source_constraints: SourceConstraintSet::default(),
             output: None,
+            enclosing_output: None,
+            inherited_slot_output: None,
+            inherited_slot_intake: None,
             contributions: Vec::new(),
             inferred_element: None,
+            pending_slot_defaults: Vec::new(),
             weak_numeric_family: None,
             inferred_control_bodies: Vec::new(),
             inferred_controls: Vec::new(),
@@ -266,14 +277,33 @@ impl TemplateConstructionContext {
         self.output.is_some_and(ConstructionOutput::is_ordered)
     }
 
+    pub(in crate::compiler_frontend::ast::templates) fn slot_intake(
+        &self,
+    ) -> Option<&super::SlotIntakeCursor> {
+        self.head_receiver
+            .as_ref()
+            .map(|receiver| &receiver.intake)
+            .or(self.inherited_slot_intake.as_ref())
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn slot_argument(
+        &self,
+        part: super::SlotContributionPart,
+    ) -> Option<super::RoutedSlotArgument> {
+        self.slot_intake()?.argument(part)
+    }
+
     pub(crate) fn interpolation_expected_type(
         &self,
         environment: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
     ) -> crate::compiler_frontend::type_coercion::parse_context::ExpectedType {
-        self.output.map_or(
-            crate::compiler_frontend::type_coercion::parse_context::ExpectedType::Infer,
-            |output| output.interpolation_expected_type(environment),
-        )
+        self.slot_argument(super::SlotContributionPart::Separate)
+            .map(super::RoutedSlotArgument::output)
+            .or(self.output)
+            .map_or(
+                crate::compiler_frontend::type_coercion::parse_context::ExpectedType::Infer,
+                |output| output.interpolation_expected_type(environment),
+            )
     }
 
     pub(crate) fn output_is_committed(&self) -> bool {
@@ -560,6 +590,7 @@ impl TemplateConstructionContext {
         span: Option<SourceSpan>,
     ) {
         self.record_text_segment(text, byte_len, TemplateSegmentOrigin::Head, span);
+        self.record_loose_argument();
     }
 
     fn record_text_segment(
@@ -611,6 +642,7 @@ impl TemplateConstructionContext {
             ContributionEvidence::Empty,
         );
         self.note_head_origin(origin);
+        self.record_loose_argument();
     }
 
     pub(in crate::compiler_frontend::ast::templates) fn install_empty_child(
@@ -671,6 +703,7 @@ impl TemplateConstructionContext {
 
         self.children.push(node_id);
         self.note_head_origin(origin);
+        self.record_loose_argument();
 
         node_id
     }
@@ -689,7 +722,7 @@ impl TemplateConstructionContext {
         deferred: DeferredNumericExpression,
         origin: TemplateSegmentOrigin,
         spread_span: Option<SourceSpan>,
-        routed_to_text_slot: bool,
+        routed_argument: Option<super::RoutedSlotArgument>,
     ) -> Result<TemplateIrNodeId, InfrastructureFailure> {
         let DeferredNumericExpression {
             items,
@@ -706,10 +739,10 @@ impl TemplateConstructionContext {
                     expression_site,
                     origin,
                     output: self.output,
+                    routed_argument,
                     receiver_witness: self.first_spread_witness,
                     text_body_interpolation: self.text_body_interpolation
-                        || origin == TemplateSegmentOrigin::Body
-                        || routed_to_text_slot,
+                        || origin == TemplateSegmentOrigin::Body,
                 }),
                 spread_span.or(span),
             );
@@ -731,7 +764,45 @@ impl TemplateConstructionContext {
 
         self.children.push(node_id);
         self.note_head_origin(origin);
+        self.record_loose_argument();
         Ok(node_id)
+    }
+
+    /// Keep a routed fixed-text expression a child of the receiver so child
+    /// decorators apply without changing the expression's literal intake.
+    pub(crate) fn retain_interpolation_child(
+        &mut self,
+        expression: TemplateIrNodeId,
+        span: Option<SourceSpan>,
+    ) -> Result<TemplateIrNodeId, InfrastructureFailure> {
+        let mut store = self.store.borrow_mut();
+        let summary = summarize_existing_root(&store, expression)?;
+        let root = store.push_template(TemplateIr::new(
+            expression,
+            Style::default(),
+            TemplateType::String,
+            summary,
+            span,
+        ));
+        let occurrence_id = store.next_child_template_occurrence_id();
+        let child = store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::ChildTemplate {
+                reference: TemplateTirChildReference::new(
+                    root,
+                    TemplateTirPhase::Parsed,
+                    TemplateViewContext::default(),
+                ),
+                occurrence_id,
+            },
+            span,
+        ));
+        let last = self
+            .children
+            .last_mut()
+            .expect("interpolation just recorded");
+        debug_assert_eq!(*last, expression);
+        *last = child;
+        Ok(child)
     }
 
     // -------------------------
@@ -743,6 +814,7 @@ impl TemplateConstructionContext {
         child_reference: &TemplateTirReference,
         origin: TemplateSegmentOrigin,
         span: Option<SourceSpan>,
+        inherits_slot_contract: bool,
     ) -> Result<TemplateIrNodeId, TemplateError> {
         let node_id = {
             let mut store = self.store.borrow_mut();
@@ -752,17 +824,20 @@ impl TemplateConstructionContext {
                 child_reference.phase,
                 child_reference.context,
             );
-            store.push_node(TemplateIrNode::new(
+            let mut node = TemplateIrNode::new(
                 TemplateIrNodeKind::ChildTemplate {
                     reference,
                     occurrence_id,
                 },
                 span,
-            ))
+            );
+            node.inherits_slot_contract = inherits_slot_contract;
+            store.push_node(node)
         };
 
         self.children.push(node_id);
         self.note_head_origin(origin);
+        self.record_loose_argument();
         Ok(node_id)
     }
 
@@ -774,7 +849,11 @@ impl TemplateConstructionContext {
         self.store.borrow_mut().set_ordered_role(node, role)
     }
 
-    pub(crate) fn record_slot(&mut self, slot: SlotPlaceholder, span: Option<SourceSpan>) {
+    pub(crate) fn record_slot(
+        &mut self,
+        slot: SlotPlaceholder,
+        span: Option<SourceSpan>,
+    ) -> TemplateIrNodeId {
         let node_id = {
             let mut store = self.store.borrow_mut();
             let placeholder = store.tir_slot_placeholder_from_ast(&slot);
@@ -785,6 +864,24 @@ impl TemplateConstructionContext {
         };
 
         self.children.push(node_id);
+        self.record_loose_argument();
+        node_id
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn install_slot_default(
+        &mut self,
+        node: TemplateIrNodeId,
+        value: crate::compiler_frontend::ast::const_values::store::ConstValueId,
+    ) -> Result<(), InfrastructureFailure> {
+        let mut store = self.store.borrow_mut();
+        let TemplateIrNodeKind::Slot { placeholder } = &mut store.node_mut(node)?.kind else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Retained fallback did not belong to a slot.",
+            ));
+        };
+        placeholder.default = Some(value);
+        Ok(())
     }
 
     /// Records one `$supplied` guard authored as a direct child of this body.
@@ -805,7 +902,7 @@ impl TemplateConstructionContext {
             let mut store = self.store.borrow_mut();
             store.set_template_kind(child_reference.root, TemplateType::StringFunction)?;
             let occurrence_id = store.next_child_template_occurrence_id();
-            let body = store.push_node(TemplateIrNode::new(
+            let mut child = TemplateIrNode::new(
                 TemplateIrNodeKind::ChildTemplate {
                     reference: TemplateTirChildReference::new(
                         child_reference.root,
@@ -815,7 +912,9 @@ impl TemplateConstructionContext {
                     occurrence_id,
                 },
                 span,
-            ));
+            );
+            child.inherits_slot_contract = true;
+            let body = store.push_node(child);
             store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::SuppliedGuard { key, body },
                 span,
@@ -823,6 +922,9 @@ impl TemplateConstructionContext {
         };
 
         self.children.push(node_id);
+        if let Some(receiver) = &mut self.head_receiver {
+            receiver.record_argument(super::SlotContributionPart::Run);
+        }
         Ok(())
     }
 
@@ -1270,6 +1372,12 @@ impl TemplateConstructionContext {
 
         self.record_control_flow_node(node_id);
         Ok(node_id)
+    }
+
+    fn record_loose_argument(&mut self) {
+        if let Some(receiver) = &mut self.head_receiver {
+            receiver.record_argument(super::SlotContributionPart::Separate);
+        }
     }
 
     fn note_head_origin(&mut self, origin: TemplateSegmentOrigin) {

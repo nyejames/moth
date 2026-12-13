@@ -348,7 +348,7 @@ pub(in crate::compiler_frontend::ast) fn materialize_owned_const_template(
     Ok((
         kind,
         ConstValuePayload::Template {
-            template: template.clone(),
+            template: template.clone().into(),
             folded,
         },
     ))

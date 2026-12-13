@@ -873,7 +873,7 @@ fn decorator_wrapper_named_slot_stays_addressable() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let (template, context) = parse_decorator_template(
-        "[$before [:<tr style=\"[$slot row_style]\">], $after [:</tr>]: [$slot]]",
+        "[$raw, $before [:<tr style=\"[$slot row_style]\">], $after [:</tr>]: [$slot]]",
         &mut expression_builder,
         &mut const_values,
         &mut string_table,

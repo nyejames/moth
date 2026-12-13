@@ -1,15 +1,15 @@
 -- `$before` / `$after` and `$fresh` change which children a wrapper decorates;
 -- they never change routed presence. A selected guard body is an ordinary
 -- direct child, so it takes the wrapper and a false guard takes none.
-button #= [$before [:<li>], $after [:</li>]:[$supplied tick:[" tick"]][$slot]]
-list #= [$before [:<li>], $after [:</li>]:[$slot]]
+button #String = [$before [:<li>], $after [:</li>]:[$supplied tick:[" tick"]][$slot]]
+list #String = [$before [:<li>], $after [:</li>]:[$slot]]
 badge #= [:<span[$supplied mark:[" data-mark"]]>[$slot]</span>]
-nested #= [$before [:<li>], $after [:</li>]:[:[$supplied row:[" row"]][$slot]]]
+nested #String = [$before [:<li>], $after [:</li>]:[:[$supplied row:[" row"]][$slot]]]
 freshened #= [:<div>[$fresh:[$supplied tick:["tick"]]]</div>]
-decorated #= [$before [:<li[$supplied mark:[" data-mark"]]>], $after [:</li>]:[$slot]]
-hollow #= [:[$supplied x:[" x"]]]
+decorated #String = [$before [:<li[$supplied mark:[" data-mark"]]>], $after [:</li>]:[$slot]]
+hollow #String = [:[$supplied x:[" x"]]]
 -- A selected empty guard body is selected-empty output, so the wrapper still applies.
-blank #= [:[$supplied x:][$slot y]]
+blank #String = [:[$supplied x:][$slot y]]
 
 item_present = [button:[$in tick:t][:body]]
 item_absent = [button:[:body]]

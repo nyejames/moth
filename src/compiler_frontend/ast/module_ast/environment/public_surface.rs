@@ -14,7 +14,9 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::compiler_messages::InvalidTraitIncompatibilityReason;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    generics_traits_api, templates,
+};
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeConstructor, TypeId};
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
@@ -164,6 +166,15 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             continue;
                         };
 
+                        let constants = &self.context.const_values;
+                        if constants
+                            .value_for_path(&header.declaration_path)
+                            .is_some_and(|value| constants.contains_nonportable_template(value))
+                        {
+                            return Err(
+                                templates::nonportable_typed_wrapper(declaration.span).into()
+                            );
+                        }
                         self.validate_public_type_id(
                             exported_name,
                             resolved_declaration.type_id,

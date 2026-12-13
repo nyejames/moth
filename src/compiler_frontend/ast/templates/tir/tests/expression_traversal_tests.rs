@@ -778,12 +778,14 @@ fn runtime_slot_plan_store(
     let contribution_source = RuntimeSlotContributionSourceId(0);
     store.push_slot_plan(TemplateSlotPlan {
         contribution_sources: vec![TemplateSlotContributionSourcePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             source: contribution_source,
             target: SlotKey::Default,
             render_root: source_root,
             span: None,
         }],
         slot_sites: vec![TemplateSlotSitePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             site: RuntimeSlotSiteId(0),
             key: SlotKey::Default,
             render_root: site_render_root,

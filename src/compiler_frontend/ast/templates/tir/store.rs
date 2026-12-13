@@ -25,6 +25,7 @@ mod store_support;
 
 use crate::compiler_frontend::arena::capacity::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::const_values::ConstValueId;
+use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
     SlotPlaceholder, StoredTemplateKind, TemplateType,
@@ -56,7 +57,8 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::rc::Rc;
 
 pub(crate) use control_flow::ControlFlowBodyKind;
 #[cfg(test)]
@@ -108,6 +110,10 @@ pub(crate) struct TemplateIrStore {
     next_numeric_template_intake: u32,
 
     templates: Vec<TemplateIr>,
+    completed_slot_schemas: FxHashMap<
+        (TemplateIrId, super::overlays::TemplateViewContext),
+        Rc<super::slot_layout::TirSlotSchema>,
+    >,
     nodes: Vec<TemplateIrNode>,
     wrapper_sets: Vec<TemplateWrapperSet>,
     slot_plans: Vec<SlotPlanSlot>,
@@ -139,6 +145,9 @@ pub(crate) struct TemplateIrStore {
     rebuilt_const_template_roots: FxHashMap<ConstValueId, TemplateIrId>,
     /// Only structural values need an entry, keyed by their exact prepared view.
     stored_template_kinds: FxHashMap<TemplateTirReference, StoredTemplateKind>,
+    /// Authored inline folds that produced a value without selecting render output.
+    /// A use of a bound value has its own expression identity and never inherits this fact.
+    skipped_inline_folds: FxHashSet<ExprId>,
     /// Authored name of an `$in` contribution that came from a named constant.
     ///
     /// WHAT: maps one `InsertContribution` node to the source-visible name the author wrote.
@@ -165,6 +174,9 @@ pub(crate) struct TemplateIrStore {
     ///      version replaces its source's reference, so it must keep the obligation.
     presence_only_payloads: FxHashMap<TemplateIrId, PresenceOnlyPayloadRange>,
     presence_only_payload_nodes: Vec<TemplateIrNodeId>,
+    // Ordered contributions retain authored source order even when the composed
+    // tree repeats or reorders their occurrences.
+    ordered_slot_fold_sources: FxHashMap<TemplateIrId, Rc<[TemplateIrNodeId]>>,
 }
 
 impl TemplateIrStore {
@@ -175,6 +187,7 @@ impl TemplateIrStore {
             next_expression_site: 0,
             next_numeric_template_intake: 0,
             templates: Vec::new(),
+            completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::new(),
             wrapper_sets: Vec::new(),
             slot_plans: Vec::new(),
@@ -188,10 +201,12 @@ impl TemplateIrStore {
             retained_collection_headers: Vec::new(),
             rebuilt_const_template_roots: FxHashMap::default(),
             stored_template_kinds: FxHashMap::default(),
+            skipped_inline_folds: FxHashSet::default(),
             insert_contribution_names: FxHashMap::default(),
             slot_insert_directive_spans: FxHashMap::default(),
             presence_only_payloads: FxHashMap::default(),
             presence_only_payload_nodes: Vec::new(),
+            ordered_slot_fold_sources: FxHashMap::default(),
         }
     }
 
@@ -209,6 +224,7 @@ impl TemplateIrStore {
             next_expression_site: 0,
             next_numeric_template_intake: 0,
             templates: Vec::with_capacity(template_capacity),
+            completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::with_capacity(node_capacity),
             wrapper_sets: Vec::with_capacity(side_capacity),
             slot_plans: Vec::with_capacity(side_capacity),
@@ -222,11 +238,38 @@ impl TemplateIrStore {
             retained_collection_headers: Vec::new(),
             rebuilt_const_template_roots: FxHashMap::default(),
             stored_template_kinds: FxHashMap::default(),
+            skipped_inline_folds: FxHashSet::default(),
             insert_contribution_names: FxHashMap::default(),
             slot_insert_directive_spans: FxHashMap::default(),
             presence_only_payloads: FxHashMap::default(),
             presence_only_payload_nodes: Vec::new(),
+            ordered_slot_fold_sources: FxHashMap::default(),
         }
+    }
+
+    pub(crate) fn record_skipped_inline_fold(&mut self, expression: ExprId) {
+        self.skipped_inline_folds.insert(expression);
+    }
+
+    pub(crate) fn is_skipped_inline_fold(&self, expression: ExprId) -> bool {
+        self.skipped_inline_folds.contains(&expression)
+    }
+
+    pub(crate) fn completed_slot_schema(
+        &self,
+        root: TemplateIrId,
+        context: super::overlays::TemplateViewContext,
+    ) -> Option<&Rc<super::slot_layout::TirSlotSchema>> {
+        self.completed_slot_schemas.get(&(root, context))
+    }
+
+    pub(crate) fn remember_completed_slot_schema(
+        &mut self,
+        reference: TemplateTirReference,
+        schema: Rc<super::slot_layout::TirSlotSchema>,
+    ) {
+        self.completed_slot_schemas
+            .insert((reference.root, reference.context), schema);
     }
 
     /// Returns the TIR root already rebuilt for one imported const-template constant.
@@ -500,6 +543,10 @@ impl TemplateIrStore {
         if let Some(range) = self.presence_only_payloads.get(&source).copied() {
             self.presence_only_payloads.insert(template_id, range);
         }
+        if let Some(sources) = self.ordered_slot_fold_sources.get(&source) {
+            self.ordered_slot_fold_sources
+                .insert(template_id, Rc::clone(sources));
+        }
         if let Some(span) = self.slot_insert_directive_spans.get(&source).copied() {
             self.slot_insert_directive_spans.insert(template_id, span);
         }
@@ -645,6 +692,46 @@ impl TemplateIrStore {
             })
     }
 
+    pub(crate) fn record_ordered_slot_fold_sources(
+        &mut self,
+        template: TemplateIrId,
+        mut sources: Vec<TemplateIrNodeId>,
+    ) {
+        if !sources.is_empty() {
+            // An outer application evaluates its arguments before replaying any
+            // sources owned by the wrapper it applies.
+            if let Some(inherited) = self.ordered_slot_fold_sources.get(&template) {
+                sources.extend_from_slice(inherited);
+            }
+            self.ordered_slot_fold_sources
+                .insert(template, sources.into());
+        }
+    }
+
+    pub(crate) fn ordered_slot_fold_sources(&self, template: TemplateIrId) -> &[TemplateIrNodeId] {
+        self.ordered_slot_fold_sources
+            .get(&template)
+            .map_or(&[], |sources| sources.as_ref())
+    }
+
+    pub(crate) fn remap_ordered_slot_fold_sources(
+        &mut self,
+        template: TemplateIrId,
+        remapped: &FxHashMap<TemplateIrNodeId, TemplateIrNodeId>,
+    ) {
+        if let Some(sources) = self.ordered_slot_fold_sources.get_mut(&template)
+            && sources
+                .iter()
+                .any(|node| remapped.get(node).is_some_and(|copy| copy != node))
+        {
+            for node in Rc::make_mut(sources) {
+                if let Some(&copy) = remapped.get(node) {
+                    *node = copy;
+                }
+            }
+        }
+    }
+
     pub(crate) fn push_wrapper_set(
         &mut self,
         wrapper_set: TemplateWrapperSet,
@@ -693,7 +780,7 @@ impl TemplateIrStore {
             self.push_or_reuse_optional_wrapper_set(&placeholder.child_wrappers);
 
         TirSlotPlaceholder::with_wrapper_sets(
-            placeholder.key.to_owned(),
+            placeholder.key,
             occurrence_id,
             placeholder.default,
             applied_child_wrapper_set,

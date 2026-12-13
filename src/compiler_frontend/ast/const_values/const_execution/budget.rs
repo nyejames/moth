@@ -956,11 +956,14 @@ pub(super) fn occurrence_payload_allocation(payload: &ConstValuePayload) -> (usi
     match payload {
         ConstValuePayload::String(string) => folded_pieces(string),
         ConstValuePayload::Template { template, folded } => {
+            use crate::compiler_frontend::ast::const_values::store::StoredConstTemplate;
             let (bytes, slots) = folded.as_ref().map_or((0, 0), folded_pieces);
-            (
-                bytes.saturating_add(template.cloned_allocation_bytes()),
-                slots,
-            )
+            let template_bytes = match template {
+                StoredConstTemplate::Portable(template) => template.cloned_allocation_bytes(),
+                // The AST store owns the schema allocation before const execution.
+                StoredConstTemplate::Local { .. } => 0,
+            };
+            (bytes.saturating_add(template_bytes), slots)
         }
         ConstValuePayload::Collection(items) => {
             (std::mem::size_of_val(items.as_slice()), items.len())

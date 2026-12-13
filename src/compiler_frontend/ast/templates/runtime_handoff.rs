@@ -33,6 +33,8 @@ pub struct OwnedRuntimeSlotApplicationHandoff {
     pub(crate) wrapper: OwnedRuntimeTemplateNode,
     pub(crate) contribution_sources: Vec<OwnedRuntimeSlotContributionSource>,
     pub(crate) slot_sites: Vec<OwnedRuntimeSlotSite>,
+    /// A capture-only scope replays enclosing slots without owning another slot plan.
+    pub(crate) inherits_slot_plan: bool,
 }
 
 /// Runtime template value materialized for a child-template boundary.
@@ -123,13 +125,21 @@ pub(crate) enum OwnedRuntimeTemplateNode {
     /// Character rendering directly into the ordinary fixed collection layout.
     FixedText {
         collection_type: TypeId,
-        capacity_bound: usize,
+        // The root may carry an exact estimate. A nested view uses its proved
+        // declared limit, not the estimate on its unapplied definition.
+        capacity_bound: Option<usize>,
         body: Box<OwnedRuntimeTemplateNode>,
     },
 
     OrderedExpression {
         expression: ExprId,
         role: OrderedContributionRole,
+        span: Option<SourceSpan>,
+    },
+
+    /// A completed slot default spliced from the module's constant store.
+    OrderedConstant {
+        value: crate::compiler_frontend::ast::const_values::store::ConstValueId,
         span: Option<SourceSpan>,
     },
 
@@ -434,6 +444,7 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedExpression { .. }
+        | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::LoopHeadReceiver
@@ -546,6 +557,7 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedExpression { .. }
+        | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::LoopHeadReceiver

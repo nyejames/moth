@@ -168,9 +168,12 @@ pub(crate) use contribution_shape::{
 pub(crate) use node::TirSlotPlaceholder;
 #[cfg(test)]
 pub(crate) use slot_layout::collect_tir_slot_layout;
+#[cfg(test)]
+pub(crate) use slot_layout::collect_tir_slot_layout_from_root;
 pub(crate) use slot_layout::{
-    TirSlotPlaceholderRef, TirSlotSchema, WrapperSlotRouting, collect_tir_slot_layout_from_root,
-    collect_tir_slot_layout_with_context, collect_tir_slot_schema_with_context,
+    RoutedSlotArgument, TirSlotPlaceholderRef, TirSlotSchema, WrapperSlotRouting,
+    collect_tir_slot_layout_with_context, collect_tir_slot_placeholders,
+    collect_tir_slot_schema_with_context,
 };
 
 pub(super) use slot_composition::{
@@ -178,7 +181,8 @@ pub(super) use slot_composition::{
     reject_direct_slot_spread,
 };
 pub(crate) use slot_composition::{
-    TirSlotContributions, apply_slot_wrapper_sets_to_deferred_fill, attach_conditional_wrapper_set,
+    SlotContributionPart, SlotIntakeCursor, TirSlotContributions,
+    apply_slot_wrapper_sets_to_deferred_fill, attach_conditional_wrapper_set,
     fill_direct_child_wrapper_names_into, fill_named_slots_in_wrapper_root,
     fill_named_slots_in_wrapper_template, fill_wrapper_tree_named_contexts,
     resolve_supplied_guards_in_wrapper_tree, stored_insert_contribution_templates,
@@ -191,8 +195,8 @@ pub(crate) use construction_context::{
 mod capacity_proof;
 pub(crate) use construction_output::{
     ConstructionOutput, ContributionPosition, TemplateReceivingEvidence,
-    construction_establishes_text, control_shares_receiver, is_layout_text,
-    resolve_construction_output, spread_operand_error,
+    construction_establishes_text, control_shares_receiver, head_opens_own_receiver,
+    is_layout_text, resolve_construction_output, spread_operand_error,
 };
 
 pub(crate) use copy_state::{TirCopyState, record_tir_copy_counters};

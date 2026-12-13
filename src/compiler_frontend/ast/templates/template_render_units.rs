@@ -24,6 +24,7 @@ use crate::compiler_frontend::ast::templates::tir::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 /// Installs formatter output as the current module-local TIR reference.
@@ -79,7 +80,6 @@ pub(in crate::compiler_frontend::ast::templates) fn install_formatted_tir_refere
 
 struct TirBodyRootInput<'a> {
     construction: &'a TemplateConstructionContext,
-    style: &'a Style,
     body_root: TemplateIrNodeId,
     control_flow_node_id: TemplateIrNodeId,
 }
@@ -94,13 +94,17 @@ struct TirBodyRootInput<'a> {
 ///      authority without rebuilding a second template representation.
 fn compose_conditional_body_tir_root(
     construction: &TemplateConstructionContext,
-    style: &Style,
     body_root: TemplateIrNodeId,
-    context: &ScopeContext,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
+    request: ControlFlowRenderUnitRequest<'_>,
 ) -> Result<TemplateIrNodeId, TemplateError> {
+    let ControlFlowRenderUnitRequest {
+        style,
+        context,
+        expression_builder,
+        const_values,
+        string_table,
+        environment,
+    } = request;
     // Derive the head-prefix TIR nodes from the owning template's parser-emitted
     // root children. Reusing them avoids rebuilding TIR from formatted output.
     let head_prefix_nodes = {
@@ -137,33 +141,24 @@ fn compose_conditional_body_tir_root(
             allow_runtime_plans: true,
             external_package_registry: Some(context.external_package_registry.as_ref()),
         },
+        environment,
+        context,
     )
 }
 
 /// Installs the shared conditional render unit on a concrete control-flow node.
 fn prepare_conditional_body_tir_root(
     input: TirBodyRootInput<'_>,
-    context: &ScopeContext,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
+    request: ControlFlowRenderUnitRequest<'_>,
 ) -> Result<(), TemplateError> {
     let TirBodyRootInput {
         construction,
-        style,
         body_root,
         control_flow_node_id,
     } = input;
 
-    let composed_root = compose_conditional_body_tir_root(
-        construction,
-        style,
-        body_root,
-        context,
-        expression_builder,
-        const_values,
-        string_table,
-    )?;
+    let context = request.context;
+    let composed_root = compose_conditional_body_tir_root(construction, body_root, request)?;
 
     context
         .template_ir_store
@@ -189,12 +184,16 @@ struct PreparedLoopRenderUnit {
 fn prepare_loop_render_unit_roots(
     body: TemplateIrNodeId,
     construction_context: &TemplateConstructionContext,
-    style: &Style,
-    context: &ScopeContext,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
+    request: ControlFlowRenderUnitRequest<'_>,
 ) -> Result<PreparedLoopRenderUnit, TemplateError> {
+    let ControlFlowRenderUnitRequest {
+        style,
+        context,
+        expression_builder,
+        const_values,
+        string_table,
+        environment,
+    } = request;
     let body = format_tir_body_root(
         body,
         style,
@@ -215,6 +214,8 @@ fn prepare_loop_render_unit_roots(
             allow_runtime_plans: true,
             external_package_registry: Some(context.external_package_registry.as_ref()),
         },
+        environment,
+        context,
     )?;
     Ok(PreparedLoopRenderUnit {
         body,
@@ -230,6 +231,7 @@ pub(in crate::compiler_frontend::ast::templates) struct ControlFlowRenderUnitReq
         &'a mut AstExpressionBuilder,
     pub(in crate::compiler_frontend::ast::templates) const_values: &'a mut ConstValueStore,
     pub(in crate::compiler_frontend::ast::templates) string_table: &'a mut StringTable,
+    pub(in crate::compiler_frontend::ast::templates) environment: &'a TypeEnvironment,
 }
 
 enum ControlFlowRenderTarget {
@@ -331,14 +333,10 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_control_flow_render_
                 prepare_conditional_body_tir_root(
                     TirBodyRootInput {
                         construction: construction_context,
-                        style: request.style,
                         body_root,
                         control_flow_node_id,
                     },
-                    request.context,
-                    request.expression_builder,
-                    request.const_values,
-                    request.string_table,
+                    request,
                 )?;
             }
             ControlFlowBodyKind::LoopBody => {
@@ -354,29 +352,15 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_control_flow_render_
             body_kind,
             body_root,
         } => {
+            let context = request.context;
             let (body, render_unit) = match body_kind {
                 ControlFlowBodyKind::ConditionalBody => (
-                    compose_conditional_body_tir_root(
-                        construction_context,
-                        request.style,
-                        body_root,
-                        request.context,
-                        request.expression_builder,
-                        request.const_values,
-                        request.string_table,
-                    )?,
+                    compose_conditional_body_tir_root(construction_context, body_root, request)?,
                     RetainedControlFlowRenderUnit::Conditional,
                 ),
                 ControlFlowBodyKind::LoopBody => {
-                    let prepared = prepare_loop_render_unit_roots(
-                        body_root,
-                        construction_context,
-                        request.style,
-                        request.context,
-                        request.expression_builder,
-                        request.const_values,
-                        request.string_table,
-                    )?;
+                    let prepared =
+                        prepare_loop_render_unit_roots(body_root, construction_context, request)?;
                     (
                         prepared.body,
                         RetainedControlFlowRenderUnit::Loop {
@@ -386,8 +370,7 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_control_flow_render_
                 }
             };
 
-            request
-                .context
+            context
                 .template_ir_store
                 .borrow_mut()
                 .record_retained_control_flow_render_unit(control_flow_node_id, body, render_unit)
@@ -405,17 +388,10 @@ fn prepare_loop_render_units(
     construction_context: &TemplateConstructionContext,
     request: ControlFlowRenderUnitRequest<'_>,
 ) -> Result<(), TemplateError> {
-    let prepared = prepare_loop_render_unit_roots(
-        body,
-        construction_context,
-        request.style,
-        request.context,
-        request.expression_builder,
-        request.const_values,
-        request.string_table,
-    )?;
+    let context = request.context;
+    let prepared = prepare_loop_render_unit_roots(body, construction_context, request)?;
 
-    let mut store = request.context.template_ir_store.borrow_mut();
+    let mut store = context.template_ir_store.borrow_mut();
 
     store.replace_control_flow_body(
         control_flow_node_id,

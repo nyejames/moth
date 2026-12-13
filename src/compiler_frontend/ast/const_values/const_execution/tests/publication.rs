@@ -468,7 +468,8 @@ fn staged_annotation_charges_owned_template_text_but_not_interned_text() {
                     ))],
                     conditional_child_wrappers: Vec::new(),
                     folded_provenance: Default::default(),
-                },
+                }
+                .into(),
                 folded: None,
             },
             None,

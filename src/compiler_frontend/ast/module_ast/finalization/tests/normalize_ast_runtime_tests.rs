@@ -1272,7 +1272,8 @@ fn stored_title_insert(constants: &mut ConstValueStore) -> ConstValueId {
                     pieces: Vec::new(),
                     conditional_child_wrappers: Vec::new(),
                     folded_provenance: SyntheticInterfaceProvenance::empty(),
-                },
+                }
+                .into(),
                 folded: None,
             },
             None,

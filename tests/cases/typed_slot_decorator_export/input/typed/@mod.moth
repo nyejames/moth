@@ -1,0 +1,3 @@
+deco #[8 Char] = [:<[$slot tone = "q"]>]
+$export
+wrap #String = [$before deco:[$slot]]

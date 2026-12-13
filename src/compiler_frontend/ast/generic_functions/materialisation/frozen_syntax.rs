@@ -9,7 +9,7 @@ use super::frozen_file_references::StableResolvedFileReference;
 use crate::compiler_frontend::ast::generic_functions::construction_facts::GenericConstructionFacts;
 use crate::compiler_frontend::ast::module_ast::scope_context::Stage0ResolutionFacts;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
 use crate::compiler_frontend::headers::binding_environment::ResolvedQualifiedReference;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceId};
@@ -202,9 +202,9 @@ impl StableBodySyntax {
             &PathId,
         ) -> Result<
             crate::compiler_frontend::folded_value::PublicFoldedValue,
-            InfrastructureFailure,
+            PreparedFailure,
         >,
-    ) -> Result<Self, InfrastructureFailure> {
+    ) -> Result<Self, PreparedFailure> {
         let StableBodyCaptureFacts {
             qualified_references,
             stage0_resolution_facts,
@@ -214,7 +214,8 @@ impl StableBodySyntax {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
                 "frozen generic body declaration path is outside its owning source file",
-            ));
+            )
+            .into());
         }
         let donor_file_id = body.donor_source_id();
         let (canonical_owner, token_range, token_sequence) = body.canonical_view();

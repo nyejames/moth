@@ -50,7 +50,7 @@ pub(crate) fn fold_expression_to_string(
     }
 }
 
-fn fold_constant_to_string(
+pub(crate) fn fold_constant_to_string(
     value: ConstValueId,
     const_values: &ConstValueStore,
     string_table: &StringTable,

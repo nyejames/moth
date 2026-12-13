@@ -1,0 +1,128 @@
+ints #[I32] = [:[$slot 1]]
+ints_taken #[I32] = [ints:[if true:[$slot 1]]]
+ints_skipped #[I32] = [ints:[if false:[$slot 1]]]
+ints_loop #[I32] = [ints:[loop 0 to 1:[$slot 1]]]
+present_int #I32? = 1
+ints_option #[I32] = [ints:[if present_int is |present|:[$slot 1]]]
+show_ints {n I32 -> String:
+    return [:[loop [ints_taken:[n]] |v|:[v]]/[loop [ints_skipped:[n]] |v|:[v]]/[loop [ints_loop:[n]] |v|:[v]]/[loop [ints_option:[n]] |v|:[v]]]
+}
+
+fixed #[2 I32] = [:[$slot 1]]
+fixed_taken #[2 I32] = [fixed:[if true:[$slot 1]]]
+fixed_skipped #[2 I32] = [fixed:[if false:[$slot 1]]]
+fixed_loop #[2 I32] = [fixed:[loop 0 to 1:[$slot 1]]]
+show_fixed {n I32 -> String:
+    return [:[loop [fixed_taken:[n]] |v|:[v]]/[loop [fixed_skipped:[n]] |v|:[v]]/[loop [fixed_loop:[n]] |v|:[v]]]
+}
+
+words #[String] = [:[$slot 1]]
+words_taken #[String] = [words:[if true:[$slot 1]]]
+words_skipped #[String] = [words:[if false:[$slot 1]]]
+words_loop #[String] = [words:[loop 0 to 1:[$slot 1]]]
+show_words {text String -> String:
+    return [:[loop [words_taken:[text]] |v|:[v]]/[loop [words_skipped:[text]] |v|:[v]]/[loop [words_loop:[text]] |v|:[v]]]
+}
+
+rows #[[I32]] = [:[$slot 1]]
+rows_taken #[[I32]] = [rows:[if true:[$slot 1]]]
+rows_skipped #[[I32]] = [rows:[if false:[$slot 1]]]
+rows_loop #[[I32]] = [rows:[loop 0 to 1:[$slot 1]]]
+show_rows {row [I32] -> String:
+    return [:[loop [rows_taken:[row]] |r|:[loop r |v|:[v]]]/[loop [rows_skipped:[row]] |r|:[loop r |v|:[v]]]/[loop [rows_loop:[row]] |r|:[loop r |v|:[v]]]]
+}
+
+literal_before #[[I32]] = [: [[1]][$slot 1]]
+literal_after #[[I32]] = [:[$slot 1][[9]]]
+show_literal_before {n I32, flag Bool -> String:
+    row = [n, 8]
+    return [:[loop [literal_before:[if flag:[row]]] |r|:([loop r |v|:[v]])]]
+}
+show_literal_after {n I32, flag Bool -> String:
+    row = [n, 8]
+    return [:[loop [literal_after:[if flag:[row]]] |r|:([loop r |v|:[v]])]]
+}
+
+prefix_row #[I32] = [1]
+two_rows #[[I32]] = [:[$slot 1][$slot 2]]
+part_rows #[[I32]] = [two_rows, prefix_row:[$slot]]
+show_partial {n I32 -> String:
+    row = [n, 8]
+    return [:[loop [part_rows:[if true:[row]]] |r|:([loop r |v|:[v]])]]
+}
+show_tail {n I32, tail [I32] -> String:
+    row = [n, 8]
+    return [:[loop [two_rows:[if true:[row]][tail]] |r|:([loop r |v|:[v]])]]
+}
+
+~[:[show_ints(7)]|[show_fixed(8)]|[show_words("L")]|[show_rows([1, 2])]|[show_literal_before(7, true)]/[show_literal_before(7, false)]|[show_literal_after(7, true)]/[show_literal_after(7, false)]]
+~[:[show_partial(7)]|[show_tail(7, [9])]]
+
+no_output #[4 Char] = [:[$slot]]
+too_small_decorator #[2 Char] = [:<[$slot tone]>]
+before_child #String = [$before too_small_decorator:[$slot]]
+after_child #String = [$after too_small_decorator:[$slot]]
+no_output_before #= [before_child:[$in tone:X][no_output:]]
+no_output_after #= [after_child:[$in tone:X][no_output:]]
+render_no_output_before {t [1 Char] -> [2 Char]: return [before_child:[$in tone:[t]][no_output:]]}
+render_no_output_after {t [1 Char] -> [2 Char]: return [after_child:[$in tone:[t]][no_output:]]}
+~[:[no_output_before.length()]/[no_output_after.length()]/[render_no_output_before("X").length()]/[render_no_output_after("X").length()]]
+
+decorated_after #[5 Char] = [$after "<>":[$slot]]
+decorated_before #[5 Char] = [$before "<>":[$slot]]
+decorated_folded #String = [:[decorated_after:["xy"]]]
+decorate_runtime {t [2 Char] -> String: return [:[decorated_before:[t]]]}
+decorated_selected_empty #String = [:[decorated_after:[[]]]]
+~[:[decorated_folded]|[decorate_runtime("xy")]|[decorated_selected_empty]]
+
+fixed_row #[3 I32] = [:[0][$slot][9]]
+fixed_row_relay #[[3 I32]] = [:[fixed_row:[$slot]]]
+fixed_row_folded #= [fixed_row_relay:[[1]]]
+get_fixed_row {n I32 -> [[3 I32]]:
+    middle [1 I32] = [:[n]]
+    return [fixed_row_relay:[middle]]
+}
+~[:[loop fixed_row_folded |r|:([loop r |v|:[v]])]|[loop get_fixed_row(2) |r|:([loop r |v|:[v]])]]
+
+grouped_frame #[4 Char] = [:[$slot]]
+grouped_outer #[8 Char] = [$before "<", $after ">":[$slot]]
+grouped_empty #String = [:[grouped_outer:[[grouped_frame:[if false:X]]]]]
+grouped_if {flag Bool -> String: return [:[grouped_outer:[[grouped_frame:[if flag:X]]]]]}
+structural_if {flag Bool -> String: return [:[grouped_outer:[grouped_frame:[if flag:X]]]]}
+grouped_loop_items {flag Bool -> [1 I32]: return [:[if flag:[1]]]}
+grouped_loop {items [1 I32] -> String: return [:[grouped_outer:[[grouped_frame:[loop items |i|:X]]]]]}
+grouped_option {opt I32? -> String: return [:[grouped_outer:[[grouped_frame:[if opt is |i|:X]]]]]}
+~[:[grouped_empty]|[grouped_if(false)]/[grouped_if(true)]|[structural_if(false)]/[structural_if(true)]|[grouped_loop(grouped_loop_items(false))]|[grouped_option(none)]]
+
+overlay_frame #[5 Char] = [:[$slot]]
+overlay_const #[5 Char] = [overlay_frame, $after "<>":["xy"]]
+overlay_run {text [2 Char] -> [5 Char]: return [overlay_frame, $after "<>":[text]]}
+~[:[overlay_const]|[overlay_run("xy")]]
+
+grouped_text_frame #String = [:[$slot]]
+grouped_text_outer #String = [$before "<", $after ">":B[$slot]E]
+grouped_text_empty #String = [grouped_text_outer:[[grouped_text_frame:[if false:X]]]]
+bound_text_empty #String = [grouped_text_frame:[if false:X]]
+bound_fixed_empty #[4 Char] = [grouped_frame:[if false:X]]
+bound_text_folded #String = [grouped_text_outer:[bound_text_empty]]
+bound_fixed_folded #String = [grouped_text_outer:[bound_fixed_empty]]
+grouped_text_if {flag Bool -> String:
+    return [grouped_text_outer:[[grouped_text_frame:[if flag:X]]]]
+}
+bound_text_if {flag Bool -> String:
+    payload = [grouped_text_frame:[if flag:X]]
+    return [grouped_text_outer:[payload]]
+}
+bound_fixed_if {flag Bool -> String:
+    payload = [grouped_frame:[if flag:X]]
+    return [grouped_text_outer:[payload]]
+}
+call_fixed_if {flag Bool -> [4 Char]: return [grouped_frame:[if flag:X]]}
+selected_fixed_call {flag Bool -> String: return [grouped_text_outer:[call_fixed_if(flag)]]}
+~[:[grouped_text_empty]|[grouped_text_if(false)]/[grouped_text_if(true)]|[bound_text_folded]/[bound_text_if(false)]|[bound_fixed_folded]/[bound_fixed_if(false)]/[selected_fixed_call(false)]]
+
+grouped_words #[String] = [:[[words:["W"]]]]
+routed_grouped_words #[String] = [words:[[words:["W"]]]]
+run_grouped_words {word String -> [String]: return [:[[words:[word]]]]}
+run_routed_grouped_words {word String -> [String]: return [words:[[words:[word]]]]}
+~[:[loop grouped_words |s|:([s])]|[loop routed_grouped_words |s|:([s])]|[loop run_grouped_words("Y") |s|:([s])]|[loop run_routed_grouped_words("Z") |s|:([s])]]

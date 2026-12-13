@@ -6,7 +6,7 @@ identity {value String  -> String:
     return value
 }
 
-inner #= [$before [$html:<b style="[$slot tone]">], $after [$html:</b>]:[$slot]]
+inner #String = [$before [$html:<b style="[$slot tone]">], $after [$html:</b>]:[$slot]]
 
 rows #= [:$html:<div>[$slot child]</div>[$slot]]
 

@@ -117,7 +117,8 @@ fn rebuilt_owned_default_becomes_local_string_constant() {
         .insert_resolved(
             builtin_type_ids::STRING,
             ConstValuePayload::Template {
-                template: public_slot_default(Some(OwnedFoldedString::Text("fallback".to_owned()))),
+                template: public_slot_default(Some(OwnedFoldedString::Text("fallback".to_owned())))
+                    .into(),
                 folded: None,
             },
             None,
@@ -169,7 +170,8 @@ fn rebuilt_structural_default_preserves_piece_identity() {
                     OwnedFoldedStringPiece::Text("open".to_owned()),
                     OwnedFoldedStringPiece::Resource(origin.clone()),
                     OwnedFoldedStringPiece::SiteRoot,
-                ]))),
+                ])))
+                .into(),
                 folded: None,
             },
             None,
@@ -223,7 +225,8 @@ fn rebuilt_default_retains_synthetic_interface_provenance() {
                 template: public_slot_default_with_provenance(
                     Some(OwnedFoldedString::Text("fallback".to_owned())),
                     provenance,
-                ),
+                )
+                .into(),
                 folded: None,
             },
             None,
@@ -262,7 +265,7 @@ fn rebuilt_explicit_empty_default_stays_present() {
         .insert_resolved(
             builtin_type_ids::STRING,
             ConstValuePayload::Template {
-                template: public_slot_default(Some(OwnedFoldedString::Text(String::new()))),
+                template: public_slot_default(Some(OwnedFoldedString::Text(String::new()))).into(),
                 folded: None,
             },
             None,
@@ -316,7 +319,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
         .insert_resolved(
             builtin_type_ids::STRING,
             ConstValuePayload::Template {
-                template,
+                template: template.into(),
                 folded: None,
             },
             None,
@@ -346,7 +349,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
         panic!("rebuilt const template must keep the guard between its text runs");
     };
     let (key, body_id) = match &store.get_node(*guard_id).expect("guard exists").kind {
-        TemplateIrNodeKind::SuppliedGuard { key, body } => (key.clone(), *body),
+        TemplateIrNodeKind::SuppliedGuard { key, body } => (*key, *body),
         other => panic!("rebuilt guard node expected, found {other:?}"),
     };
     assert_eq!(key, SlotKey::Named(disabled));
@@ -382,7 +385,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
     };
     assert_eq!(string_table.resolve(*text), " disabled");
 
-    let absent = expand_tir_slot_placeholders_into(
+    let (absent, _) = expand_tir_slot_placeholders_into(
         &mut store,
         &expression_builder,
         &const_values,
@@ -403,7 +406,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
 
     let mut routed = TirSlotContributions::default();
     routed.extend_nodes(&SlotKey::Named(disabled), []);
-    let present = expand_tir_slot_placeholders_into(
+    let (present, _) = expand_tir_slot_placeholders_into(
         &mut store,
         &expression_builder,
         &const_values,
@@ -583,7 +586,7 @@ fn projected_no_output_child_guard_survives_projection_and_rebuild() {
             .insert_resolved(
                 builtin_type_ids::STRING,
                 ConstValuePayload::Template {
-                    template: public,
+                    template: public.into(),
                     folded: projected.folded,
                 },
                 None,
@@ -612,7 +615,7 @@ fn projected_no_output_child_guard_survives_projection_and_rebuild() {
             panic!("the rebuilt wrapper must keep the guard between its text runs");
         };
         let (key, body_id) = match &store.get_node(*guard_id).expect("guard exists").kind {
-            TemplateIrNodeKind::SuppliedGuard { key, body } => (key.clone(), *body),
+            TemplateIrNodeKind::SuppliedGuard { key, body } => (*key, *body),
             other => panic!("rebuilt guard node expected, found {other:?}"),
         };
         assert_eq!(key, SlotKey::Named(flag));
@@ -645,7 +648,7 @@ fn projected_no_output_child_guard_survives_projection_and_rebuild() {
                 .expect("inner guard exists")
                 .kind
             {
-                TemplateIrNodeKind::SuppliedGuard { key, body } => (key.clone(), *body),
+                TemplateIrNodeKind::SuppliedGuard { key, body } => (*key, *body),
                 other => panic!("rebuilt inner guard node expected, found {other:?}"),
             };
             assert_eq!(inner_key, SlotKey::Named(inner));
@@ -1179,7 +1182,7 @@ fn root_conditional_wrapper_guard_projection_keeps_published_wrappers() {
         .insert_resolved(
             builtin_type_ids::STRING,
             ConstValuePayload::Template {
-                template: public,
+                template: public.into(),
                 folded: projected.folded,
             },
             None,

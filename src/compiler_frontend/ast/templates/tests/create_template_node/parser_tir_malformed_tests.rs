@@ -49,12 +49,6 @@ fn head_router_rejects_arguments_in_the_authored_lane() {
             None,
         ),
         (
-            "[img, [base, file]:Alt]",
-            "unsupported_type_in_template_head",
-            LayoutSite::nth("[", 6),
-            None,
-        ),
-        (
             "[img, inner:Alt]",
             "second_head_receiver",
             LayoutSite::nth("inner", 1),
@@ -96,19 +90,205 @@ fn head_router_rejects_arguments_in_the_authored_lane() {
 }
 
 #[test]
-fn non_text_slot_reports_its_declaration() {
-    let source = "typed_slots #[I32] = [:[0][$slot 1]]\n";
+fn non_text_slot_diagnoses_incompatible_use_at_both_sites() {
+    let source = "typed_slots #[I32] = [:[0][$slot 1]]\nresult = [typed_slots, \"wrong\":]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
-        "MOTH-SYNTAX-0022",
-        Some("invalid_template_structure.ordered_construction"),
+        "MOTH-RULE-0052",
+        Some("invalid_template_slot.argument_type_mismatch"),
     );
     assert_eq!(
         ast_error_primary_span(diagnostic),
-        Some(LayoutSite::first("$slot").span_in(source))
+        Some(LayoutSite::first("\"wrong\"").span_in(source))
     );
-    assert!(ast_first_error_rendered_message(&failure).contains("Typed slots are not available"));
+    assert_eq!(
+        ast_error_label_spans(diagnostic),
+        vec![Some(LayoutSite::nth("[", 3).span_in(source))]
+    );
+}
+
+#[test]
+fn typed_receiver_compatibility_precedes_slot_composition() {
+    let definition = "wrap #[I32] = [:[$slot = [7]]]\n";
+    for application in [
+        "result #[Bool] = [wrap:]\n",
+        "make {v I32 -> [String]: return [wrap, v:]}\n",
+    ] {
+        let source = format!("{definition}{application}");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0052",
+            Some("invalid_template_slot.receiver_output_mismatch"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("wrap", 1).span_in(&source))
+        );
+        assert_eq!(
+            ast_error_label_spans(diagnostic),
+            vec![Some(LayoutSite::nth("[", 1).span_in(&source))]
+        );
+    }
+}
+
+#[test]
+fn routed_loop_mismatch_identifies_its_selected_slot() {
+    let definition = "wrap #[I32] = [:[$slot 1][$slot 2]]\n";
+    for application in [
+        "result #= [wrap, 1:[loop 0 to 2 |i|:[true]]]\n",
+        "make {n I32 -> [I32]: return [wrap, 1:[loop 0 to n |i|:[true]]]}\n",
+    ] {
+        let source = format!("{definition}{application}");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0052",
+            Some("invalid_template_slot.argument_type_mismatch"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("true").span_in(&source))
+        );
+        assert_eq!(
+            ast_error_label_spans(diagnostic),
+            vec![Some(LayoutSite::nth("[", 3).span_in(&source))]
+        );
+    }
+}
+
+#[test]
+fn routed_control_preserves_selector_type_errors() {
+    let definition = "wrap #[I32] = [:[$slot 1]]\n";
+    for application in [
+        "result #= [wrap:[if 42:[7]]]\n",
+        "make {-> [I32]: return [wrap:[if 42:[7]]]}\n",
+    ] {
+        let source = format!("{definition}{application}");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("42").span_in(&source)),
+        );
+        assert!(ast_error_label_spans(diagnostic).is_empty());
+    }
+}
+
+#[test]
+fn raw_routed_body_mismatch_identifies_the_selected_slot() {
+    let definition = "wrap #[I32] = [:[$slot 1][$slot 2]]\n";
+    for body in [
+        "raw",
+        "[if flag:raw]",
+        "[loop 0 to n:raw]",
+        "[if maybe is |present|:raw]",
+    ] {
+        let source = format!(
+            "{definition}make {{flag Bool, n I32, maybe I32? -> [I32]: return [wrap, 1:{body}]}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0052",
+            Some("invalid_template_slot.argument_type_mismatch"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("raw").span_in(&source)),
+            "{body}"
+        );
+        assert_eq!(
+            ast_error_label_spans(diagnostic),
+            vec![Some(LayoutSite::nth("[", 3).span_in(&source))],
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn text_receiver_forwarding_a_typed_slot_is_rejected_in_control_heads() {
+    let definition = "frame #[8 Char] = [:<[$slot]>]\nwrap #String = [frame:[$slot]]\n";
+    for application in [
+        "result #= [wrap, if true:ok]\n",
+        "make {n I32 -> String: return [wrap, loop 0 to n:ok]}\n",
+    ] {
+        let source = format!("{definition}{application}");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.ordered_construction"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("wrap", 1).span_in(&source)),
+        );
+    }
+}
+
+#[test]
+fn ordered_receivers_cannot_apply_in_control_heads() {
+    let definition = "wrap #[I32] = [:[$slot]]\n";
+    for application in [
+        "result #= [wrap, if true:[1]]\n",
+        "make {n I32 -> [I32]: return [wrap, loop 0 to n |i|:[i]]}\n",
+    ] {
+        let source = format!("{definition}{application}");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.ordered_construction"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("wrap", 1).span_in(&source))
+        );
+    }
+}
+
+#[test]
+fn slot_argument_collection_reports_the_slot_and_spread_repair() {
+    let source = concat!(
+        "img #= [:<img src=\"[$slot 1]\" alt=\"[$slot]\">]\n",
+        "base #= \"cdn/\"\n",
+        "file #= \"logo.png\"\n",
+        "result = [img, [base, file]:Alt]\n",
+    );
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0052",
+        Some("invalid_template_slot.text_collection_argument_mismatch"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("[", 4).span_in(source))
+    );
+    assert_eq!(
+        ast_error_label_spans(diagnostic),
+        vec![Some(LayoutSite::nth("[", 1).span_in(source))]
+    );
+    assert!(ast_first_error_rendered_message(&failure).contains("[..base, ..file]"));
+}
+
+#[test]
+fn slots_and_child_decorators_are_not_output_evidence() {
+    for source in [
+        "wrap #= [:[$slot]]\n",
+        "wrap #= [:[$slot = [7]]]\n",
+        "wrap #= [$before \"x\", $after \"y\":[$slot]]\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.ordered_construction"),
+        );
+        assert!(ast_first_error_rendered_message(&failure).contains("#String"));
+    }
 }
 
 /// Parses one template source that must fail and keeps the span builder that owns its
@@ -516,11 +696,11 @@ fn bodyless_directives_offer_an_empty_value_or_explicit_colon() {
     ] {
         let source = |child| {
             if template.starts_with("[$supplied") {
-                format!("card #= [:[$slot title]{child}]\ntext = [card:[$in title:]]\n")
+                format!("card #String = [:[$slot title]{child}]\ntext = [card:[$in title:]]\n")
             } else if template.starts_with("[$in") {
-                format!("card #= [:[$slot title]]\ntext = [card:{child}]\n")
+                format!("card #String = [:[$slot title]]\ntext = [card:{child}]\n")
             } else {
-                format!("x #= \"wrapper text\"\ntext = [:{child}]\n")
+                format!("x #= \"wrapper text\"\ntext String = [:{child}]\n")
             }
         };
         let failure = parse_single_file_ast_diagnostic(&source(template));
@@ -797,7 +977,7 @@ fn entry_helper_placement_precedes_bodyless_directive_repair() {
         assert!(ast_first_error_rendered_message(&failure).contains(advice));
     }
     parse_single_file_ast(concat!(
-        "card #= [:[$supplied title:Shown][$slot title]]\n",
+        "card #String = [:[$supplied title:Shown][$slot title]]\n",
         "[card:[$in title:Text]]\n",
         "~[card:[$in title:Text]]\n",
     ));
@@ -821,4 +1001,118 @@ fn entry_formatter_and_keyed_child_repairs_compile_in_their_receivers() {
         "item = items.get(\"a\") catch:\nthen 0\n;\n",
         "~[:[item]]\n",
     ));
+}
+
+#[test]
+fn applied_fixed_character_children_keep_their_own_capacity() {
+    let frame = "frame #[3 Char] = [:[$slot]]\n";
+    let forwarded = "mix #String = [:[$slot 1]/[frame:[$slot 2 = \"q\"]]/[$slot 3]]\n";
+    let decorator = "deco #[2 Char] = [:<[$slot tone]>]\n";
+    let four_character_decorator = "deco #[4 Char] = [:<[$slot tone]>]\n";
+    let before = "outer #String = [$before deco:[$slot]]\n";
+    let nested_after = "outer #String = [:[ $after deco:[$slot]]]\n";
+    for (source, capacity) in [
+        (format!("{frame}mix #String = [:[frame:1234]]\n"), 3),
+        (format!("{frame}out #[6 Char] = [:[frame:1234]]\n"), 3),
+        (
+            format!("{frame}run {{text [4 Char] -> String: return [:[frame:[text]]]}}\n"),
+            3,
+        ),
+        (
+            format!("{frame}{forwarded}out #String = [mix:[\"x\"][\"1234\"]]\n"),
+            3,
+        ),
+        (
+            format!(
+                "{frame}{forwarded}run {{text [4 Char] -> String: return [mix:[\"x\"][text]]}}\n"
+            ),
+            3,
+        ),
+        (
+            format!("{decorator}{before}val #String = [outer:[$in tone:p][:x]]\n"),
+            2,
+        ),
+        (
+            format!(
+                "{four_character_decorator}{nested_after}run {{text [3 Char] -> String: return [outer:[$in tone:[text]][:hi]]}}\n"
+            ),
+            4,
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        let message = ast_first_error_rendered_message(&failure);
+        assert!(
+            message.contains(&format!("exceeding fixed capacity {capacity}")),
+            "{source}: {message}"
+        );
+    }
+}
+
+#[test]
+fn fixed_ordered_relay_children_keep_their_own_capacity() {
+    let wrappers = concat!(
+        "frame #[3 I32] = [:[0][$slot][9]]\n",
+        "relay #[[3 I32]] = [:[frame:[$slot]]]\n",
+    );
+    let decorated = "outer #[3 Char] = [$after \"<>\":[$slot]]\n";
+    for source in [
+        format!("{wrappers}ans #= [relay:[[1, 2]]]\n"),
+        format!("{wrappers}make {{a I32, b I32 -> [[3 I32]]: return [relay:[[a, b]]]}}\n"),
+        format!("{decorated}ans #= [outer:[\"xy\"]]\n"),
+        format!("{decorated}make {{t [2 Char] -> [3 Char]: return [outer:[t]]}}\n"),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        let message = ast_first_error_rendered_message(&failure);
+        assert!(
+            message.contains("upper bound of 4 elements, exceeding fixed capacity 3"),
+            "{source}: {message}"
+        );
+    }
+}
+
+#[test]
+fn escaped_typed_insert_reports_the_insert_diagnostic() {
+    let helper = concat!(
+        "frame #[8 Char] = [:<[$slot]>]\n",
+        "fill #String = [$in named:[frame:[$slot tone = \"q\"]]]\n",
+    );
+    for suffix in [
+        "wrapped = [fill]\n",
+        "held #= (value = fill)\nwrapped = [held.value]\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&format!("{helper}{suffix}"));
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.helper_outside_wrapper_slot"),
+        );
+    }
+}
+
+#[test]
+fn guard_only_fixed_text_checks_the_operand_before_discarding_it() {
+    let declaration = "frame #[8 Char] = [:[$supplied:yes]]\n";
+    for source in [
+        format!("{declaration}xs #[I32] = [1, 2]\n~[:[frame:[xs]]]\n"),
+        format!("{declaration}xs #[I32] = [1, 2]\n~[:[frame, xs:]]\n"),
+        format!("{declaration}run {{xs [I32] -> [8 Char]: return [frame:[xs]]}}\n"),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0052",
+            Some("invalid_template_slot.argument_type_mismatch"),
+        );
+        assert!(ast_first_error_rendered_message(&failure).contains("[I32]"));
+    }
 }

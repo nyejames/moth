@@ -66,9 +66,15 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
     routed: &TirSlotContributions,
     string_table: &StringTable,
 ) -> Result<(TemplateIrId, TemplateViewContext), TemplateError> {
-    let (wrapper_root, retained_template_wrapper_set) = store
+    let (wrapper_root, output, retained_template_wrapper_set) = store
         .get_template(wrapper_template_id)
-        .map(|template| (template.root, template.conditional_child_wrapper_set))
+        .map(|template| {
+            (
+                template.root,
+                template.output,
+                template.conditional_child_wrapper_set,
+            )
+        })
         .ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
@@ -176,7 +182,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
         string_table,
         resolved_wrappers: FxHashMap::default(),
     }
-    .build_slot_sites(scratch_tir_root)?;
+    .build_slot_sites(scratch_tir_root, output)?;
 
     // The receiver's own occurrence overlay sits outside the copied root, so its
     // inherited wrapper sets need the same markers directly. A receiver schema with
@@ -218,6 +224,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
         slot_plan_id,
         crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(),
     )?;
+    store.remap_ordered_slot_fold_sources(template_id, &scratch_copy_state.ordered_capture_remaps);
     record_tir_copy_counters(store, templates_before, nodes_before, &copy_state);
     add_ast_counter(AstCounter::RuntimeSlotHandoffsMaterialized, 1);
 

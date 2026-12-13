@@ -190,7 +190,7 @@ fn build_two_slot_wrapper_template(
     let before_node =
         builder.push_text_node(before_id, "before".len(), TemplateSegmentOrigin::Body, None);
     let default_slot = builder.push_slot_node(SlotKey::Default, None);
-    let named_slot = builder.push_slot_node(named_key.clone(), None);
+    let named_slot = builder.push_slot_node(named_key, None);
     let after_node =
         builder.push_text_node(after_id, "after".len(), TemplateSegmentOrigin::Body, None);
     let root = builder.push_sequence_node(

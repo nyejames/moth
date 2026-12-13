@@ -857,8 +857,8 @@ fn anchored_template_runs_ignore_redundant_empty_text_in_public_identity() {
         ),
         (
             "src/child/@mod.moth",
-            "$export\nbare #= [:[$supplied icon:[@/][@anchor.svg]]]\n\
-             $export\npadded #= [:[$supplied icon:[\"\"][@/][@anchor.svg][\"\"]]]\n",
+            "$export\nbare #String = [:[$supplied icon:[@/][@anchor.svg]]]\n\
+             $export\npadded #String = [:[$supplied icon:[\"\"][@/][@anchor.svg][\"\"]]]\n",
         ),
         (
             "src/child/anchor.svg",

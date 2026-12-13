@@ -1,4 +1,4 @@
-card #= [:[$slot = "Draft"]]
+card #String = [:[$slot = "Draft"]]
 $export
 holder #= (open = card, done = "imported")
 $export

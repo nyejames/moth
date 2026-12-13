@@ -1,0 +1,5 @@
+frame #[8 Char] = [:[$slot]]
+html #= (
+    dev_output = "_release",
+    release_output = frame,
+)
