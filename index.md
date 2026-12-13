@@ -323,6 +323,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [Constrained closures](docs/docs/closures/@entry.moth) introduces callbacks. [closures.mtf](docs/docs/closures/closures.mtf) owns their signatures, captures, invocation and retention.
 - [Templates](docs/docs/templates/@entry.moth) covers bracket construction. [Template directives](docs/docs/template-directives/@entry.moth) covers directive heads, slots, child wrappers and formatters.
 - [general directives](docs/docs/directives/directives.mtf); [directive contributor routing](docs/docs/directives/overview.mtf)
+- [Constraint contracts and structured comments](docs/constraint-and-structured-comments-design.md): proposed post-syntax design and future proof research boundary.
 - [entry metadata and builder slots](docs/docs/project-structure/entry-config.mtf)
 - [memory management design](docs/developer-docs/memory-management/overview.mtf)
 - [codebase style guide](docs/developer-docs/style-guide/style-guide.mtf)
