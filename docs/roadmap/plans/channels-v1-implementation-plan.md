@@ -135,7 +135,7 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   body can still make its owner's implicit join suspend. Summarise cleanup and
   host waits. A selection with an immediate default has no communication wait
   of its own. Its winning body can still suspend.
-- [ ] Verify optional `$no_suspend` on functions and methods and the implicit
+- [ ] Extend the delivered `must NOT_SUSPEND` callable guarantee to channel operations, host waits and joins. Verify it on functions and methods, including trait and nested callback contracts, and preserve the implicit
   requirement on every selection guard and enabled operand. Reuse
   `hir/constraint_facts/analysis.rs` (`analyze_statement_region`) and
   `hir/constraint_verification.rs` for a bounded causal witness. Arm bodies
@@ -146,7 +146,7 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   demand. Change only the imported callee's failure summary to make the handler
   reachable and verify that both results change.
   Keep witnesses/local HIR IDs out of public identity. Preserve existing
-  `$infallible`, numeric constraints and profile-independent verdicts.
+  `NOT_FAIL`, `NOT_USE_FAST_MATH` and profile-independent verdicts.
   A closure invocation must still be proven non-suspending through its
   helpers and implicit joins. Test a provider becoming suspendable through
   Channels and reject it at the existing callback constraint boundary.
