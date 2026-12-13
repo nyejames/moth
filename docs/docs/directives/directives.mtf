@@ -3,6 +3,11 @@ template. Source directives annotate the following construct when their own
 target contract permits it. Targets include declarations, statements and direct
 entry fragments. The compiler owns all directives.
 
+The accepted post-syntax follow-ups separate proof requirements from directives
+and replace the documentation and TODO source directives with structured
+comments. The attachment rules below govern the existing surface until
+those migrations land. See @../progress/ (Progress Matrix).
+
 ### Template-head directives
 
 A template-head directive belongs to the template that contains it:

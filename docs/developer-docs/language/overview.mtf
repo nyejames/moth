@@ -18,6 +18,13 @@ observable semantics for their topics.
 - `docs/docs/progress/@entry.moth` owns current implementation and backend
   support.
 
+The accepted post-cutover changes in
+`docs/constraint-and-structured-comments-design.md` supersede the affected
+source forms when their respective migrations land. Until then, the focused
+references below govern the coordinated cutover. The later mathematical proof
+research in `docs/verified-constraints-proposal.md` is pending design and
+is not a source-language authority.
+
 ## Canonical focused references
 
 ### Language basics

@@ -13,7 +13,7 @@ Provide built-in Moth tests with `$test` on test functions and `moth test` as th
 
 Test code lives only in reserved `tests/` directories. It may depend on permitted production code and test-only support packages. Production source discovery, binding, interfaces, link facts and artefacts never depend on test code. Do not add an alternate language for tests, a second compiler pipeline, a macro framework or implicit global test helpers.
 
-This is a late sequenced roadmap item. It consumes the delivered module/export system rather than implementing transitional test export or support semantics ahead of it. This plan records accepted direction and explicit future gates, not current compiler support.
+This is a late sequenced roadmap item. It consumes the delivered module/export system rather than implementing transitional test export or support semantics ahead of it. This plan records accepted direction and explicit future gates, not current compiler support. The [verified constraints draft](../../verified-constraints-proposal.md) is a later research review after built-in testing. Deliver ordinary tests without implementing a proof language, solver, proof-specific source roots or production dependencies on test code. Its later experiments may reuse the runner and replay counterexamples.
 
 ## Prerequisites
 

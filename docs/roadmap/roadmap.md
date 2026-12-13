@@ -44,15 +44,19 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Remaining const-function work](./plans/const-functions-evaluation-foundation-and-semantics-plan.md) - **Paused until the required preparation checkpoint.** Preserve local and imported immutable receiver delivery, finish remaining Phase 5 obligations, decide stepped-loop support and finish package workloads and final integration. These phases do not block syntax. Selected fixed-capacity signature readiness belongs to post-syntax preparation.
 
-- [Constrained closures](./plans/constrained-closures.md) - Queued after the coordinated grammar, unified Custom Type construction/publication and pattern-place capabilities. Reuse ordinary callable bodies for contextual callbacks with complete result/error contracts, finite nested receiving signatures and ordinary input defaults. Deliver call-bounded callbacks and owner-retained handlers, including declared common/payload slots and borrowed slot captures. Exposing either form requires validated call effects, independent callable control/numeric ownership and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries. The shared grammar is already owned by the syntax cutover.
+- [Constraint contracts in callable heads and statements](./plans/constraint-contracts-migration-plan.md) - **Accepted design, queued** after the coordinated syntax, shared frontend preparation and remaining const integration. Adopt the [constraint contract design](../constraint-and-structured-comments-design.md): use `must NOT_FAIL`, `must NOT_USE_FAST_MATH` and `must NOT_SUSPEND` in callable heads and trait requirements, and the two numeric constraints on complete statements. Protect exact constraint names through semantic resolution, separate required guarantees from proven effects and retain nested callback contracts. Keep `$fast_math` as a preceding behaviour modifier. Closure execution and suspension proof retain their separate delivery gates.
+
+- [Structured documentation and TODO comments](./plans/structured-comments-migration-plan.md) - **Accepted design, queued.** Replace source `$doc` and `$todo` with `--[...]` documentation and discarded template `$todo` comments. Reuse ordinary compile-time template semantics, metadata ownership and the existing balanced discard mechanism. No runtime fragments or compatibility forms.
+
+- [Constrained closures](./plans/constrained-closures.md) - Queued after the coordinated grammar, unified Custom Type construction/publication, pattern-place capabilities and retained `must` contracts. Reuse ordinary callable bodies for contextual callbacks with complete result/error contracts, finite nested receiving signatures and ordinary input defaults. Deliver call-bounded callbacks and owner-retained handlers, including declared common/payload slots and borrowed slot captures. Exposing either form requires validated call effects, independent callable control/numeric ownership and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries. Consume the delivered shared grammar and nested guarantee contracts. Prove callback requirements on admission, forwarding and replacement and supply the shared non-suspension evidence before invocation is supported.
 
 - [Compile-time file selection and generated routes](./plans/compile-time-file-selection-and-generated-routes-plan.md) - Queued after the coordinated syntax, Custom Type and const preparation work. Generalise the attached `::` path selector without changing exact package builds. Give module-owned files explicit representations and one-directory collections. Let a directory entry contribute checked static pages and files through the HTML builder.
 
 - [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after explicit file selection, direct collections and static output planning. Add scoped, comment-only `@resources.moth` markers. Share raw files through the existing selectors while protecting semantic sources and retaining one resource identity per logical asset.
 
-- [Core Math fast counterparts](./plans/core-math-fast-counterparts-plan.md) - Queued after resource-only roots: Evaluate and implement a small, benchmark-justified set of explicit `fast_*` Core Math helpers, including the distinct `fast_hypot` algorithm. Reuse trusted package contracts and existing lowering machinery without changing ordinary Math.
+- [Core Math fast counterparts](./plans/core-math-fast-counterparts-plan.md) - Queued after resource-only roots: Evaluate and implement a small, benchmark-justified set of explicit `fast_*` Core Math helpers, including the distinct `fast_hypot` algorithm. Reuse trusted package contracts, the migrated constraint verifier and existing lowering machinery without changing ordinary Math.
 
-- [Official foreign-binding trust and constraint evidence](./plans/official-foreign-binding-trust-and-constraints-foundation-plan.md) - Queued: secure the compiler-controlled distinction between user foreign packages and approved vendored implementations. Extend the existing Core-only per-callable evidence through registration, linking and public summaries so `$safe_math` and `$infallible` remain accurate across foreign calls.
+- [Official foreign-binding trust and constraint evidence](./plans/official-foreign-binding-trust-and-constraints-foundation-plan.md) - Queued: secure the compiler-controlled distinction between user foreign packages and approved vendored implementations. Extend the existing Core-only per-callable evidence through registration, linking and public summaries so `must NOT_USE_FAST_MATH` and `must NOT_FAIL` remain accurate across foreign calls.
 
 - [Reusable generics, type-parametric Core bindings and file-backed JS/WAT](./plans/generics-core-bindings-and-file-backed-js-wat-plan.md) - Queued. Replace declaration-local `type` with file-private declarations such as `Item = ANY`, `Number = NUMERIC` and `Textual = DISPLAY_TEXT`. Use `=` and one limit. Only the builtin trait `ANY` admits all eligible types automatically. Release `type` in Moth and MON. Deliver closed numeric-family limits, bounded nested-call context, trusted scalar-parametric Core bindings and file-backed JS/WAT implementations. Deliver generic min, max, clamp and uniformly fallible abs. Consume exact numeric semantics and existing backend capabilities without waiting for the later mixed-Wasm implementation.
 
@@ -62,7 +66,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Memory safety foundations](./plans/final-memory-management-redesign-and-implementation-plan.md#pre-channels-design-and-safety-foundation-checkpoint) - Deliver production borrow/last-use, provenance, retention and mandatory local/link lifetime topology proof plus the conservative validated JS memory handoff. Review and validate before Channels activation. Boracle research informs this work; no alternate channel checker.
 
-- [Channels V1](./plans/channels-v1-implementation-plan.md) - Deliver structured function-owned tasks, inferred suspension, typed channels, bounded buffering, selection, cancellation, error propagation, host-integrated HTML-JS and a validated portable Wasm handoff. Consume delivered Custom Type message construction, repeated statement predicates, shared arm grammar and memory safety foundations. Consume the parsed `when` arms of a subjectless `if` statement for fair atomic offers with an optional nonblocking fallback. Ordered `case` predicates keep their required fallback. The Channels runtime owns stream-draining, suspension, exhaustion and invocation joins. Plain scopes add no task join. No full-control collector-free or full Wasm implementation prerequisite.
+- [Channels V1](./plans/channels-v1-implementation-plan.md) - Deliver structured function-owned tasks, inferred suspension, typed channels, bounded buffering, selection, cancellation, error propagation, host-integrated HTML-JS and a validated portable Wasm handoff. Consume delivered Custom Type message construction, repeated statement predicates, shared arm grammar and memory safety foundations. Consume the parsed `when` arms of a subjectless `if` statement for fair atomic offers with an optional nonblocking fallback. Ordered `case` predicates keep their required fallback. The Channels runtime owns stream-draining, suspension, exhaustion and invocation joins. Extend the shared `NOT_SUSPEND` proof to these delivered effects. Plain scopes add no task join. No full-control collector-free or full Wasm implementation prerequisite.
 
 - [Memory management implementation](../developer-docs/memory-management) - Review the delivered Channels runtime and its lifetime/cleanup facts, then complete physical memory planning, declared-region and REC lowering, precision and collector-free verification before full Wasm backend implementation. Reuse the completed memory safety foundations. Declared regions consume the syntax coordinator's `$region name` attachment and retained body structure. Memory phases 7-8 own placement, per-body lifetime metadata and exit requirements. Phases 9-10 validate physical plans and deliver runtime activation and cleanup, while plain scopes retain their ordinary lexical meaning.
 
@@ -78,6 +82,8 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [contextual constants - design draft](./plans/html-builder-contextual-constants-draft.md) - look at reopening this later.
 contextual constants are useful for things like components that want to use builder compile time info at the point of their actual use (e.g canonical page url).
+
+- [Verified constraints with Moth predicates](../verified-constraints-proposal.md) - **Pending design, reopen in late beta after built-in testing.** Explore user-authored ALL_CAPS constraint declarations with typed Bool predicate bodies, ordinary module/package selection and `must` application. Try the scalar proof and counterexample witnesses before settling the final design. Consider parameterised specifications and richer mathematical properties later. This is a design review point, not a scheduled implementation or prerequisite for the builtin constraint migration.
 
 ## Adding and maintaining plans
 
@@ -375,12 +381,14 @@ until their contracts are settled.
 
 ## Possible additional constraints
 
-The delivered constraints foundation implements `$fast_math`, `$safe_math`
-and `$infallible`. Its accepted scope need not grow into a general effects
-system. Future restrictions require their own design and cost justification,
+The [constraint contract design](../constraint-and-structured-comments-design.md) separates the queued builtin `must` migration from [named mathematical proof research](../verified-constraints-proposal.md). Reopen the latter at its late-beta review point above. User-authored constraints remain pending design. The migration authorises no new proof syntax, solver or extensible verifier.
+
+The delivered Alpha constraints foundation implements `$fast_math`, `$safe_math`
+and `$infallible`. The queued migration retains `$fast_math` as a mode and
+replaces the guarantee spellings with `must` contracts. Its accepted scope need not grow into a general effects system. Future restrictions require their own design and cost justification,
 not reserved syntax or speculative compiler machinery.
 
-Explore `$pure`, `$no_io` and possibly `$no_wrap` later. These remain future
+Explore purity, absence of IO and possibly absence of wrapping later. These remain future
 design only. A no-wrap restriction could allow fast trapping arithmetic while
 prohibiting possible modular overflow. Its exact proof rules are open. Purity
 needs a contract for observable mutation, ambient reads and nondeterminism.
@@ -393,9 +401,7 @@ ordinary canonical summaries.
 arithmetic or a general wrap-or-trap control. Its source contract lives in the
 [constraints reference](../docs/directives/constraints.mtf). The progress
 matrix should retain a labelled future-design reminder, separate from accepted
-implementation rows. `$pure`, `$no_io` and `$no_wrap` are not implemented,
-accepted directive syntax or permissions granted to source. Preserve the
-restriction-oriented name **constraints**.
+implementation rows. No new builtin constraint names or source permissions are accepted for these properties. Review the stability of the unqualified builtin vocabulary before beta. Preserve the restriction-oriented name **constraints**.
 
 ## Optional post-semantic ordinary-function folding (low priority)
 

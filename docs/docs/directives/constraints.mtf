@@ -2,6 +2,11 @@
 ask Moth to prove different guarantees about a function or complete statement.
 Arithmetic is checked by default.
 
+The accepted follow-up moves the proof requirements into named `must`
+contracts after the coordinated syntax migration. This page describes the
+existing directive spelling until that follow-up lands. See @../progress/
+(Progress Matrix). User-authored mathematical constraints remain pending design.
+
 ### Placement and reach
 
 The three names are parameterless source modifiers. Write `$fast_math`, never

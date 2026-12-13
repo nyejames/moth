@@ -14,7 +14,7 @@
 
 ### Assign the directory before interpreting its files
 
-An exact, case-sensitive regular file called `@resources.moth` marks its containing directory. Accept whitespace and ordinary `--` comments only. Validate the marker even when nobody uses the directory. Reject every other token. A marker cannot be executed, imported, selected directly or downloaded. The marker creates no semantic module, declarations, compiler job, entry, page, package assembly or provider registration.
+An exact, case-sensitive regular file called `@resources.moth` marks its containing directory. Accept whitespace and ordinary single-line `--` comments only. Structured documentation and TODO comments are not marker content, since the marker creates no semantic source unit. `-- [` remains ordinary comment text. Validate the marker even when nobody uses the directory. Reject every other token. A marker cannot be executed, imported, selected directly or downloaded. The marker creates no semantic module, declarations, compiler job, entry, page, package assembly or provider registration.
 
 The directory name supplies the scoped root. There is no special `@resources` import. A consumer can write `@examples/hello.moth` for `site/examples/hello.moth` when `site/examples/@resources.moth` exists. A marker at the selected build root affects ownership but publishes no name. Selecting a different build root establishes its own boundary. Neither `@/` nor a checked site link grants file access. Keep rejecting `@/examples/hello.moth`, absolute paths and parent traversal.
 
@@ -82,7 +82,7 @@ Record exact commands, selections, results and blockers in working notes. Requir
 
 ## Phase 1. Index the marker and partition ownership
 
-- [ ] In `src/build_system/tests/create_project_modules_source_tree_index_tests.rs` cover empty markers, CRLF comments, invalid UTF-8, braces, directives, templates, wrong case, unknown special names, non-regular files and escaping or aliased markers. Check typed reasons and locations. A marker alone adds zero jobs and entries.
+- [ ] In `src/build_system/tests/create_project_modules_source_tree_index_tests.rs` cover empty markers, CRLF comments, ordinary bracket-led comment text separated from `--` by whitespace, rejected structured comments, invalid UTF-8, braces, directives, templates, wrong case, unknown special names, non-regular files and escaping or aliased markers. Check typed reasons and locations. A marker alone adds zero jobs and entries.
 - [ ] In `source_tree_index.rs` recognise the marker before generic invalid-root rejection. Reuse sorted traversal, regular-file and root-alias checks, the source loader and lexer. Establish directory ownership from the current entries before `source_stem_from_file_name` can reserve a helper name. Avoid a second tree walk. Continue structural validation beneath raw roots.
 - [ ] Exclude raw candidates before provider and helper claims, owned sets and orphan detection. Trace `module_inventory.rs` and `source_discovery.rs` for downstream assumptions. Preserve paired semantic membership. Test a raw sample beside a same-stem directory, then add a semantic root and expect ordinary helper checks. Exercise each root role, multiple roles together, config protection, nested boundaries and the selected build root. Verify entryless check and HTML build policy.
 - [ ] Name focused tests with `resource_root`. Run `cargo test -p moth resource_root`, existing discovery controls, `cargo check -p moth` and `just fmt-check`.
