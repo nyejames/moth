@@ -54,7 +54,7 @@ in `docs/bug-reports.md`. Recording an incidental issue never records coverage.
 
 | Area | Covers | Audited |
 |---|---|---|
-| `tests.harness` | `src/compiler_tests/integration_test_runner/**`, `src/compiler_tests/{test_support,test_fs,test_diagnostics}.rs`, `src/compiler_frontend/tests/frontend_pipeline_tests.rs`. Excludes the fixture directories, which `tests.cases` owns. | — |
+| `tests.harness` | `src/compiler_tests/integration_test_runner/**`, `src/compiler_tests/{test_support,test_fs,test_diagnostics}.rs`, `src/compiler_frontend/tests/frontend_pipeline_tests.rs`. Excludes the fixture directories, which `tests.cases` owns. | Tests 2026-12 [AUD-0114](./audits/open_audits/AUD-0114-test-harness-selection-tests.md) `partial (@17eaa6626: exact case and contract matching, tag and backend filters, canonical ID uniqueness, manifest/backend order and list/run selection including no-match execution. CLI read as boundary context only)` |
 | `tests.support` | Test-only support and helper modules under `src/**/tests/` and `src/**/test_support.rs` | Redundancy 2026-08 AUD-0001 `partial` `stale` |
 | `tests.cases` | `tests/cases/manifest.toml` and every `tests/cases/*/` fixture | — |
 | `build.stage0` | `src/build_system/create_project_modules/**` - source discovery, preparation, module identity and graph, wave scheduling and publication | Performance 2026-08 AUD-0002 `partial` `stale` |

@@ -6,6 +6,18 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Unmatched integration filters have different list and run exit statuses
+
+On `17eaa6626`, `moth tests --list --case aud_0114_no_such_case` printed that no cases matched and exited 0. `moth tests --case aud_0114_no_such_case --terse` reported a selection error and exited 1 (`src/compiler_tests/integration_test_runner/runner.rs:85-96`). [Testing standards](./developer-docs/style-guide/testing.mtf) describe shared selection but not the exit distinction. Clarify the two outcomes for scripts that use listing to preflight focused runs. The reproduction does not establish that the statuses should agree.
+
+### Integration testing standards leave backend order unspecified
+
+On `17eaa6626`, an isolated fixture with `[backends.html_wasm]` before `[backends.html]` listed `html` first. The expectation loader iterates backend keys in sorted order (`src/compiler_tests/integration_test_runner/expectations.rs:40,187-195`). [Testing standards](./developer-docs/style-guide/testing.mtf) require filters to preserve backend order at line 331 but do not distinguish canonical backend order from authored table order. Clarify that contract before making either interpretation a regression requirement.
+
+### Integration manifests accept metadata the CLI cannot select
+
+On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and `contract = "--contracted"` loaded and listed all three values. `--case --probe`, `--tag --tagged` and `--contract --contracted` each exited 1 with a missing-value error. The CLI also accepted a padded ordinary tag argument but found no matches, whereas the unpadded tag selected the case. Compare manifest validation (`src/compiler_tests/integration_test_runner/manifest.rs:54-65,92-135`) with value parsing (`crates/moth-cli/src/cli.rs:770-813`). No registered metadata currently uses a `--` prefix. Decide which values are valid at both boundaries before changing either parser.
+
 ### Generic capture treats a body-local record label as a module reference
 
 - Confirmed with `ready #[I32] = [:[$slot]]` followed by `read type T {unused T -> String:`, `held #= (ready = "RD")`, `return held.ready` and `}`. The generic body captures the unrelated module wrapper and reports `MOTH-RULE-0052`.
