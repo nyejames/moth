@@ -1273,18 +1273,17 @@ impl From<TemplateError> for TemplateNormalizationError {
     fn from(error: TemplateError) -> Self {
         match error {
             TemplateError::Diagnostic(diagnostic)
-            | TemplateError::ReceiverlessCollection { diagnostic, .. }
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 TemplateNormalizationError::Diagnostic(diagnostic)
-            }
-            TemplateError::InferredGenericElement { .. } => {
-                TemplateError::unconsumed_inferred_generic_element()
             }
             TemplateError::Diagnostics(_) => {
                 TemplateError::unlowered_statement_diagnostics().into()
             }
             TemplateError::Budget(exhaustion) => {
                 TemplateNormalizationError::Diagnostic(exhaustion.into_diagnostic())
+            }
+            TemplateError::DeferredConstruction(_) => {
+                TemplateError::unlowered_construction().into()
             }
             TemplateError::Infrastructure(error) => {
                 TemplateNormalizationError::Infrastructure(error)

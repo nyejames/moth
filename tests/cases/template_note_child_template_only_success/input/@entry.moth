@@ -1,7 +1,7 @@
 @docs/intro content as intro_text
 
 inner = [:Alpha [$note: nested note text [missing_name] [$bogus: [1 + "a"]]] Omega]
-only_note = [:[$note: only-note text]]
+only_note String = [:[$note: only-note text]]
 
 ~[:[inner]]
 ~[:[only_note]]

@@ -666,6 +666,9 @@ fn ordered_construction_restriction_message(
         OrderedConstructionRestriction::RawFormatter => {
             "`$raw` requires character output and cannot apply to an ordered construction."
         }
+        OrderedConstructionRestriction::MissingEvidence => {
+            "These contributions do not establish an element type. Add a receiving type."
+        }
         OrderedConstructionRestriction::ConflictingEvidence => {
             "These contributions do not share one element type. Add a receiving type."
         }

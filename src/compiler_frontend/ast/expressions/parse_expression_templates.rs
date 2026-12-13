@@ -13,7 +13,9 @@ use crate::compiler_frontend::ast::const_values::store::{
 };
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::failure_classification::pending_authored_expression_failure_facts;
-use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
+use crate::compiler_frontend::ast::templates::create_template_node::{
+    TemplatePosition, is_moth_template_content_constant_path,
+};
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{TemplateConstValueKind, TemplateType};
 use crate::compiler_frontend::ast::templates::template_folding::{
@@ -58,6 +60,56 @@ pub(super) fn parse_template_expression(
     path_fork: &mut PathInternerFork,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let template_span = Some(token_stream.current_span());
+    // A single inline text token does not need structural composition or layout.
+    // Keep formatted content, non-character receivers and multi-piece bodies on
+    // their normal path, with the same retained-source payload owner.
+    let tag = |offset| {
+        token_stream
+            .token_ref_at_offset(offset)
+            .map(|token| token.tag())
+    };
+    if tag(1) == Some(TokenTag::START_TEMPLATE_BODY)
+        && matches!(
+            tag(2),
+            Some(TokenTag::RAW_STRING_LITERAL | TokenTag::STRING_SLICE_LITERAL)
+        )
+        && tag(3) == Some(TokenTag::TEMPLATE_CLOSE)
+        && !is_moth_template_content_constant_path(context.scope, string_table, path_fork)
+        && let Some(text) =
+            token_stream.token_string_id_at_in(token_stream.position() + 2, string_table)?
+        && !string_table.resolve(text).contains('\n')
+        && !string_table.resolve(text).contains('\r')
+        && !crate::compiler_frontend::ast::templates::tir::is_layout_text(
+            string_table.resolve(text),
+        )
+        && matches!(
+            crate::compiler_frontend::ast::templates::tir::resolve_construction_output(
+                TemplateReceivingEvidence {
+                    text_receiver: true,
+                    ..receiving
+                },
+                type_interner.environment(),
+                token_stream,
+                string_table,
+                crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context, expression_builder, const_values, path_fork },
+            ),
+            Ok(Some(ConstructionOutput::Text))
+        )
+    {
+        token_stream.set_position(token_stream.position() + 4)?;
+        maybe_consume_closing_parenthesis(token_stream, consume_closing_parenthesis);
+        let value = const_values.insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::String(ConstStringValue::Text(text)),
+            template_span,
+        )?;
+        return Ok(expression_builder.constant(
+            value,
+            builtin_type_ids::STRING,
+            template_span,
+            *value_mode,
+        )?);
+    }
     let template_context = context.new_template_parsing_context();
     let template = if context.kind.is_constant_context() {
         Template::new_const_required_with_type_interner(
@@ -92,7 +144,21 @@ pub(super) fn parse_template_expression(
             path_fork,
         )
     }
-    .map_err(ExpressionParseError::from)?;
+    .map_err(|error| match error {
+        crate::compiler_frontend::ast::templates::error::TemplateError::DeferredConstruction(template) => {
+            ExpressionParseError::NumericDeferral(Box::new(super::error::NumericDeferral {
+                items: vec![super::expression_rpn::ExpressionRpnItem::PendingNumericExpression {
+                    expression: Box::new(crate::compiler_frontend::ast::numeric_construction::DeferredExpression::Template(template)), span: template_span,
+                }],
+                expected: receiving.expected,
+                value_mode: *value_mode,
+                span: template_span,
+                suffix: crate::compiler_frontend::ast::numeric_construction::DeferredExpressionSuffix::None,
+                complete_fragment: true,
+            }))
+        }
+        error => ExpressionParseError::from(error),
+    })?;
 
     let (template_kind, output) = {
         let store = template_context.template_ir_store.borrow();
@@ -281,7 +347,7 @@ pub(super) fn parse_template_expression(
     }
 }
 
-fn retain_template_expression(
+pub(crate) fn retain_template_expression(
     builder: &mut AstExpressionBuilder,
     template: Template,
     type_id: TypeId,

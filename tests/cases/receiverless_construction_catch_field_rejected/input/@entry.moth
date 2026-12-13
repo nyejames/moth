@@ -1,0 +1,16 @@
+Failure = | detail I32 |
+load {v Bool -> I32, Failure!:
+    if v:
+        return! Failure(42)
+    ;
+    return 6
+}
+observe {selected Bool -> I32:
+    n = 3
+    values = [:[load(selected)][n]] catch |err|:
+        io.line(err.message)
+        then [77]
+    ;
+    return values.get(0) catch then 0
+}
+io.line([:[observe(true)] value])

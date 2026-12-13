@@ -2113,18 +2113,17 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
     ) -> PreparedFailure {
         match error {
             TemplateError::Diagnostic(diagnostic)
-            | TemplateError::ReceiverlessCollection { diagnostic, .. }
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 self.diagnostic_messages(diagnostic, string_table)
-            }
-            TemplateError::InferredGenericElement { .. } => {
-                TemplateError::unconsumed_inferred_generic_element()
             }
             TemplateError::Diagnostics(diagnostics) => {
                 self.diagnostic_bag_messages(diagnostics, string_table)
             }
             TemplateError::Budget(exhaustion) => {
                 self.diagnostic_messages(exhaustion.into_diagnostic(), string_table)
+            }
+            TemplateError::DeferredConstruction(_) => {
+                self.error_messages(TemplateError::unlowered_construction(), string_table)
             }
             TemplateError::Infrastructure(error) => self.error_messages(error, string_table),
         }

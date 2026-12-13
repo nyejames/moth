@@ -743,9 +743,9 @@ fn retain_multi_bind_value(error: ExpressionParseError) -> MultiBindResult<Parse
                 ))
             }
             DeferredExpression::ValueBlock(_) => Err(unsupported_multi_bind_rhs(rhs_span)),
-            DeferredExpression::Collection(_) | DeferredExpression::Map(_) => {
-                Err(unsupported_multi_bind_rhs(rhs_span))
-            }
+            DeferredExpression::Collection(_)
+            | DeferredExpression::Map(_)
+            | DeferredExpression::Template(_) => Err(unsupported_multi_bind_rhs(rhs_span)),
             DeferredExpression::OperandContinuation(_) => Err(unsupported_multi_bind_rhs(rhs_span)),
         },
         _ => Err(unsupported_multi_bind_rhs(rhs_span)),

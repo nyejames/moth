@@ -99,16 +99,7 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     /// WHY: a nested entry that swallowed enclosing structure must raise a non-owning deferral,
     ///      so no consumer can mistake a sub-fragment for a whole statement.
     pub(crate) numeric_deferral_owner: bool,
-    /// Whether this position retains eligible numeric fragments containing *any*
-    /// construction-only item.
-    ///
-    /// WHAT: an eligible origin boundary (an unannotated/annotated runtime declaration, or the
-    ///       right-hand side owned by a pending mutation target) must keep raw literal arithmetic
-    ///       unresolved until the body root has recorded every permitted use.
-    /// WHY: a literal-only fragment has no unresolvable reference, so without this opt-in the
-    ///      evaluator would materialise it at the language default before a later exact receiver
-    ///      is known — the early default the bounded inference contract forbids.
-    pub(crate) retain_pending_numeric_fragment: bool,
+    pub(crate) numeric_retention: NumericFragmentRetention,
     /// Only a whole template head expression can consume a stored insert.
     pub(crate) template_head_item: bool,
     /// The receiving boundary this expression position reports for its own result.
@@ -123,8 +114,16 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     pub(crate) path_fork: &'a mut PathInternerFork,
 }
 
+/// Which fragments to retain in addition to unfinished producers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NumericFragmentRetention {
+    UnresolvedOnly,
+    LiteralRecipe,
+    AllPending,
+}
+
 /// The possible types of a contribution, or of an entry while its collection is ambiguous.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct OrderedLiteralReceiver {
     pub(crate) store: TypeId,
     pub(crate) splice: TypeId,
@@ -174,7 +173,7 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
             stop_at_named_entry: false,
             stop_at_adjacent_operand: false,
             numeric_deferral_owner: false,
-            retain_pending_numeric_fragment: false,
+            numeric_retention: NumericFragmentRetention::UnresolvedOnly,
             template_head_item: false,
             mismatch_context: TypeMismatchContext::General,
             string_table: resources.string_table,
@@ -198,7 +197,7 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
     /// WHY: retypeable literal arithmetic must reach the body root unresolved when a later exact
     ///      receiver may select its single static type.
     pub(crate) fn with_retained_pending_numeric_fragment(mut self) -> Self {
-        self.retain_pending_numeric_fragment = true;
+        self.numeric_retention = NumericFragmentRetention::AllPending;
         self
     }
 

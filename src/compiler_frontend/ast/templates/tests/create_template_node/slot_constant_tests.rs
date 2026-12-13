@@ -425,7 +425,8 @@ fn constant_context_template_head_with_constant_references_folds_to_string_slice
     token_stream
         .set_position(file_tokens.opener_index)
         .expect("test token stream position must remain in canonical range");
-    let mut expected_type = ExpectedType::Infer;
+    let mut expected_type =
+        ExpectedType::Known(crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING);
 
     let expression = create_expression_for_test(
         &mut token_stream,
@@ -484,7 +485,8 @@ fn non_constant_context_template_head_keeps_runtime_template() {
     token_stream
         .set_position(file_tokens.opener_index)
         .expect("test token stream position must remain in canonical range");
-    let mut expected_type = ExpectedType::Infer;
+    let mut expected_type =
+        ExpectedType::Known(crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING);
 
     let expression = create_expression_for_test(
         &mut token_stream,

@@ -1,0 +1,22 @@
+card #= [:<i>[$slot]</i>]
+need_i32 {n I32:}
+
+ready_selected {n I32:
+    out = [:[:[n]][[.."s", card], if true:word]]
+}
+
+ready_skipped {n I32:
+    out = [:[:[n]][[.."s", card], if false:word]]
+}
+
+late_selected {:
+    n = 3
+    out = [:[:[n]][[.."s", card], if true:word]]
+    need_i32(n)
+}
+
+late_skipped {:
+    n = 3
+    out = [:[:[n]][[.."s", card], if false:word]]
+    need_i32(n)
+}

@@ -677,6 +677,7 @@ pub(crate) enum BodyChildViolation {
 #[derive(Default)]
 pub(crate) struct BracketHead {
     pub(crate) body_colon: Option<SourceSpan>,
+    pub(crate) body_start: Option<usize>,
     pub(crate) direct_assignment: Option<SourceSpan>,
     pub(crate) head_spread: Option<SourceSpan>,
     pub(crate) ordinary_dots: Option<SourceSpan>,
@@ -687,7 +688,14 @@ pub(crate) struct BracketHead {
     pub(crate) closing_position: Option<usize>,
     pub(crate) is_empty: bool,
     pub(crate) has_structural_control: bool,
+    pub(crate) control_body: Option<BracketControlBody>,
     structural_item: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BracketControlBody {
+    pub(crate) start: usize,
+    pub(crate) prefix_end: usize,
 }
 
 impl BracketHead {
@@ -720,6 +728,7 @@ fn scan_bracket_head<'a>(
     let mut previous = None;
     let mut first_non_newline = None;
     let mut has_multiple_tokens = false;
+    let mut first_control = None;
     while let Some(token) = token_at(index) {
         let tag = token.tag();
         index += 1;
@@ -748,6 +757,11 @@ fn scan_bracket_head<'a>(
                 TokenTag::TEMPLATE_CLOSE | TokenTag::CLOSE_CURLY => break,
                 TokenTag::START_TEMPLATE_BODY => {
                     head.body_colon = Some(token.source_span());
+                    head.body_start = Some(index);
+                    head.control_body = first_control.map(|prefix_end| BracketControlBody {
+                        start: index,
+                        prefix_end,
+                    });
                     break;
                 }
                 TokenTag::NEWLINE => continue,
@@ -779,7 +793,10 @@ fn scan_bracket_head<'a>(
                 });
             }
             if item_start {
-                head.has_structural_control |= matches!(tag, TokenTag::IF | TokenTag::LOOP);
+                if matches!(tag, TokenTag::IF | TokenTag::LOOP) {
+                    first_control.get_or_insert(index - 1);
+                    head.has_structural_control = true;
+                }
                 ordinary_item = !matches!(
                     tag,
                     TokenTag::STYLE_DIRECTIVE | TokenTag::IF | TokenTag::LOOP
@@ -839,9 +856,15 @@ fn scan_bracket_head<'a>(
 }
 
 pub(crate) fn classify_ast_bracket(token_stream: &AstCursor<'_>) -> BracketHead {
-    let position = token_stream.position();
+    classify_ast_bracket_at(token_stream, token_stream.position())
+}
+
+pub(crate) fn classify_ast_bracket_at(
+    token_stream: &AstCursor<'_>,
+    position: usize,
+) -> BracketHead {
     let source = token_stream.source_tokens();
-    let opening = token_stream.current();
+    let opening = token_stream.token_ref_at(position);
     let closing = opening.and_then(|token| source.bracket_closer(token.index()));
     let mut head = scan_bracket_head(source, closing, position + 1, |index| {
         token_stream.token_ref_at(index)

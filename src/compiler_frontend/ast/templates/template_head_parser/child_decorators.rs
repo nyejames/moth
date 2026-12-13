@@ -33,9 +33,9 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, Template, TemplateType};
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateConstructionContext, TemplateIrId, TemplateIrNodeId, TemplateIrNodeKind,
-    TemplateIrStore, TemplateTirPhase, TemplateWrapperReference, compose_child_decorator_wrapper,
-    wrapper_reference_for_template,
+    ConstructionOutput, TemplateConstructionContext, TemplateIrId, TemplateIrNodeId,
+    TemplateIrNodeKind, TemplateIrStore, TemplateTirPhase, TemplateWrapperReference,
+    compose_child_decorator_wrapper, wrapper_reference_for_template,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -466,6 +466,7 @@ fn string_decorator_wrapper(
     let mut construction_context =
         TemplateConstructionContext::new(context.template_ir_store.clone(), span)
             .with_source_constraints(context.source_constraints());
+    construction_context.set_output(ConstructionOutput::Text);
     match plain_text {
         Some(text) => {
             construction_context.record_text(text, string_table.resolve(text).len(), span);

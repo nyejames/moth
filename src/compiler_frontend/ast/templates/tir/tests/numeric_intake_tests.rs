@@ -101,8 +101,10 @@ impl IntakeBody {
     }
 
     fn construction(&self) -> TemplateConstructionContext {
-        TemplateConstructionContext::new(Rc::clone(&self.store), None)
-            .with_source_constraints(self.context.source_constraints())
+        let mut construction = TemplateConstructionContext::new(Rc::clone(&self.store), None)
+            .with_source_constraints(self.context.source_constraints());
+        construction.set_output(super::super::ConstructionOutput::Text);
+        construction
     }
 
     fn domain(&self) -> NumericConstructionDomainId {

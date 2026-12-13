@@ -76,7 +76,7 @@ fn const_required_template_head_folds_const_record_instance_field() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[html_defaults.color]",
+        r#"[$html, html_defaults.color:[""]]"#,
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -181,7 +181,7 @@ fn const_required_template_head_folds_const_record_instance_field() {
 #[test]
 fn runtime_template_if_rejects_insert_leaking_from_conditional_body() {
     let error = parse_control_flow_template_after_composition_error(
-        "[if true:
+        "[$html, if true:
             [$in style: color: red;]
         ]",
     );
@@ -195,7 +195,7 @@ fn runtime_template_if_rejects_insert_leaking_from_conditional_body() {
 #[test]
 fn runtime_template_loop_rejects_insert_leaking_from_body() {
     let error = parse_control_flow_template_after_composition_error(
-        "[loop 0 to 2 |i|:
+        "[$html, loop 0 to 2 |i|:
             [$in row: [i]]
         ]",
     );
@@ -226,7 +226,7 @@ fn runtime_template_if_allows_unresolved_slot_receiver() {
 #[test]
 fn runtime_template_if_rejects_unresolved_insert() {
     let diagnostic = parse_template_error(
-        "[if true:
+        "[$html, if true:
             [$in style: color: red;]
         ]",
     );
@@ -613,7 +613,7 @@ fn const_required_template_loop_allows_nested_if_to_use_iteration_binding() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, context, mut string_table) = parse_const_required_template(
-        "[loop 0 to 2 |i|:
+        "[$html, loop 0 to 2 |i|:
             [if true:
                 [i]
             ]
@@ -694,7 +694,7 @@ fn const_required_template_loop_body_if_can_use_source_const_condition() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[loop 0 to 2 |i|:
+        "[$html, loop 0 to 2 |i|:
         [if show_item:
             [i]
         ]

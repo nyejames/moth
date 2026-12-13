@@ -284,17 +284,16 @@ impl From<TemplateError> for ConstantFoldError {
     fn from(error: TemplateError) -> Self {
         match error {
             TemplateError::Diagnostic(diagnostic)
-            | TemplateError::ReceiverlessCollection { diagnostic, .. }
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::Diagnostic(diagnostic)
-            }
-            TemplateError::InferredGenericElement { .. } => {
-                TemplateError::unconsumed_inferred_generic_element()
             }
             TemplateError::Diagnostics(_) => {
                 Self::from(TemplateError::unlowered_statement_diagnostics())
             }
             TemplateError::Budget(exhaustion) => Self::Budget(exhaustion),
+            TemplateError::DeferredConstruction(_) => {
+                TemplateError::unlowered_construction().into()
+            }
             TemplateError::Infrastructure(error) => Self::Infrastructure(error),
         }
     }

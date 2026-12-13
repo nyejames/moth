@@ -5,17 +5,11 @@ use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Style, TemplateSegmentOrigin, TemplateType,
 };
-use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
-use crate::compiler_frontend::ast::templates::template_control_flow::TemplateControlFlowValidationMode;
-use crate::compiler_frontend::ast::templates::template_head_parser::{
-    TemplateHeadParseRequest, parse_template_head,
-};
 use crate::compiler_frontend::ast::templates::template_render_units::install_formatted_tir_reference_for_linear_template;
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrBuilder, TemplateIrId, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrSummary,
     TemplateTirPhase, TemplateTirReference, TemplateViewContext,
 };
-use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext, TopLevelDeclarationTable};
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -2185,129 +2179,6 @@ fn parser_tir_records_finalized_child_template_as_child_template_node() {
     assert_eq!(parent_template.summary.slot_count, 0);
     assert!(!parent_template.summary.has_control_flow);
     assert_eq!(parent_template.summary.max_depth, 1);
-}
-
-#[test]
-fn parser_records_template_valued_head_as_structural_child_before_body_parse() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut span_builder = ExtendedSpanBuilder::new();
-    let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let shared_store = Rc::new(RefCell::new(TemplateIrStore::new()));
-
-    let wrapper_scope = path_fork
-        .try_intern_portable_path("main.moth/#const_template0", &mut string_table)
-        .expect("test path fits");
-    let wrapper_name = string_table.intern("wrapper");
-    let wrapper_path = path_fork
-        .try_intern_child(wrapper_scope, wrapper_name)
-        .expect("test path fits");
-
-    let wrapper_file_tokens = template_tokens_from_source(
-        "[:head]",
-        &mut string_table,
-        &mut span_builder,
-        &mut path_fork,
-    );
-    let wrapper_source_path = wrapper_file_tokens.source_path;
-    let canonical_owner = wrapper_file_tokens.canonical_owner();
-    let canonical_range = canonical_owner
-        .full_range()
-        .expect("test token stream must expose canonical source range");
-    let mut wrapper_tokens = AstCursor::from_source_tokens(&canonical_owner, canonical_range)
-        .expect("test token stream must expose an AST cursor");
-    wrapper_tokens
-        .set_position(wrapper_file_tokens.opener_index)
-        .expect("test token stream position must remain in canonical range");
-    let wrapper_context = new_constant_context(wrapper_source_path, &path_fork)
-        .with_template_ir_store(Rc::clone(&shared_store));
-    let wrapper = Template::new(
-        &mut wrapper_tokens,
-        wrapper_source_path,
-        &wrapper_context,
-        &mut expression_builder,
-        &mut const_values,
-        vec![],
-        &mut string_table,
-        &mut path_fork,
-    )
-    .expect("wrapper template should parse");
-
-    let value = expression_builder
-        .template(wrapper.clone(), ValueMode::ImmutableOwned)
-        .expect("wrapper template should convert to an expression")
-        .id();
-    let declaration = make_test_variable(wrapper_path, value, &expression_builder);
-    let parent_file_tokens = template_tokens_from_source(
-        "[wrapper: body]",
-        &mut string_table,
-        &mut span_builder,
-        &mut path_fork,
-    );
-    let parent_source_path = parent_file_tokens.source_path;
-    let canonical_owner = parent_file_tokens.canonical_owner();
-    let canonical_range = canonical_owner
-        .full_range()
-        .expect("test token stream must expose canonical source range");
-    let mut parent_tokens = AstCursor::from_source_tokens(&canonical_owner, canonical_range)
-        .expect("test token stream must expose an AST cursor");
-    parent_tokens
-        .set_position(parent_file_tokens.opener_index)
-        .expect("test token stream position must remain in canonical range");
-    let parent_context = ScopeContext::new_for_tests(
-        ContextKind::Constant,
-        parent_source_path,
-        Rc::new(TopLevelDeclarationTable::new(vec![declaration], &path_fork)),
-        Arc::new(ExternalPackageRegistry::default()),
-        0,
-    )
-    .with_template_ir_store(Rc::clone(&shared_store));
-    let mut type_environment = TypeEnvironment::new();
-    let mut compatibility_cache = TypeCompatibilityCache::new();
-    let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
-    let mut build_state = TemplateBuildState::new();
-    let mut construction_context = TemplateConstructionContext::new(
-        Rc::clone(&shared_store),
-        Some(parent_tokens.current_span()),
-    );
-
-    let opening_span = Some(parent_tokens.current_span());
-    let _parsed_head = parse_template_head(
-        &mut parent_tokens,
-        TemplateHeadParseRequest {
-            context: &parent_context,
-            type_interner: &mut type_interner,
-            build_state: &mut build_state,
-            construction_context: &mut construction_context,
-            control_flow_validation: TemplateControlFlowValidationMode::RuntimeCapable,
-            string_table: &mut string_table,
-            path_fork: &mut path_fork,
-            expression_builder: &mut expression_builder,
-            const_values: &mut const_values,
-            opening_span,
-            single_expression_child: false,
-            position: TemplatePosition::Value,
-        },
-    )
-    .expect("template-valued head should parse");
-
-    let root_children = construction_context.root_children();
-    assert_eq!(root_children.len(), 1);
-    let store = shared_store.borrow();
-    let child_node = store
-        .get_node(root_children[0])
-        .expect("parser head child should exist");
-    match &child_node.kind {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => {
-            assert_eq!(reference.root, wrapper.tir_reference.root);
-            assert_eq!(reference.phase, wrapper.tir_reference.phase);
-            assert_eq!(reference.context, wrapper.tir_reference.context);
-        }
-        other => panic!(
-            "template-valued head must be structural before render-unit preparation, found {other:?}"
-        ),
-    }
 }
 
 #[test]

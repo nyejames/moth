@@ -362,7 +362,7 @@ fn bodyless_formatters_and_helpers_point_at_the_closing_bracket() {
 
 #[test]
 fn body_children_keep_their_type_until_text_validation() {
-    let failure = parse_single_file_ast_diagnostic("text = [:[[1]]]\n");
+    let failure = parse_single_file_ast_diagnostic("text String = [:[[1]]]\n");
     assert_ast_diagnostic(
         &failure,
         "MOTH-SYNTAX-0022",

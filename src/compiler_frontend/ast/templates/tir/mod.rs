@@ -1,9 +1,8 @@
 //! AST-local Template IR for one module-scoped template store.
 //!
-//! `TemplateIrStore` owns all TIR arenas, overlay payloads, and module-local
-//! occurrence counters. Typed IDs and thin durable references index that store.
-//! TIR is dropped before the completed AST leaves the frontend, so HIR and
-//! backends receive only folded strings or neutral owned runtime-handoff data.
+//! `TemplateIrStore` owns the TIR arenas, overlay payloads and occurrence
+//! counters. Typed IDs and durable references index that store. HIR receives
+//! only folded values or neutral owned runtime data, never TIR.
 //!
 //! ## View contract
 //!
@@ -17,6 +16,14 @@
 //! `wrapper_context` by value. `TirView` is the sole structural read surface
 //! and owns structural-child, wrapper, resolved-source, helper, and
 //! nested-value transitions.
+//!
+//! ## Construction
+//!
+//! `construction_context.rs` records authored positions. `construction_output.rs`
+//! establishes a receiver from declared types or early text evidence. When the
+//! receiver is unresolved, template completion joins contribution evidence.
+//! `numeric_intake.rs` holds recipes that need replay before their expressions
+//! and roles can be installed. Published output contracts are always resolved.
 //!
 //! ## Phase and final reducers
 //!
@@ -43,7 +50,8 @@
 //! | `store/overlays.rs` | Checked overlay allocation |
 //! | `node.rs` | TIR roots and structural node kinds |
 //! | `summary.rs` | Cheap shape and capacity metadata |
-//! | `construction_context.rs` | Parser-facing TIR emission into the shared store |
+//! | `construction_context.rs` | Parser-facing emission and authored contribution evidence |
+//! | `construction_output.rs` | Early receiver selection and completed contribution roles |
 //! | `render_unit.rs` | Construct branch and aggregate render-unit roots |
 //! | `formatter_view.rs` | Adapt formatter input/output to TIR views |
 //! | `slot_layout.rs` | One cycle-guarded slot-schema and placeholder-occurrence walk |
@@ -104,11 +112,13 @@ mod tests;
 // -------------------------
 
 pub(crate) use ids::{
-    ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId,
-    TemplateWrapperSetId,
+    ExpressionSiteId, NumericTemplateIntakeSiteId, SlotOccurrenceId, TemplateIrId,
+    TemplateIrNodeId, TemplateSlotPlanId, TemplateWrapperSetId,
 };
 
-pub(crate) use numeric_intake::{NumericTemplateIntakePosition, RangeOperandSlot};
+pub(crate) use numeric_intake::{
+    NumericTemplateIntakePosition, PendingNumericTemplateIntake, RangeOperandSlot,
+};
 
 pub(crate) use expression_overlays::{
     ReachableExpressionRoot, collect_effective_tir_expression_overlay_payloads,
@@ -172,11 +182,13 @@ pub(crate) use slot_composition::{
 };
 pub(super) use slot_composition::{is_tir_receiver, reject_direct_slot_spread};
 
-pub(crate) use construction_context::TemplateConstructionContext;
+pub(crate) use construction_context::{
+    ConstructionContribution, ContributionEvidence, TemplateConstructionContext,
+};
 pub(crate) use construction_output::{
     ConstructionOutput, ContributionPosition, OrderedReceiverRejection, TemplateReceivingEvidence,
-    construction_establishes_text, is_layout_text, resolve_construction_output,
-    spread_operand_error,
+    construction_establishes_text, control_shares_receiver, is_layout_text,
+    resolve_construction_output, spread_operand_error,
 };
 
 pub(crate) use copy_state::{TirCopyState, record_tir_copy_counters};

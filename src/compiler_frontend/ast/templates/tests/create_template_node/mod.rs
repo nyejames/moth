@@ -373,13 +373,19 @@ fn folded_template_output_with_style_directives(
     token_stream
         .set_position(fixture.opener_index)
         .expect("test token stream position must remain in canonical range");
-    let template = Template::new(
+    let mut type_environment = TypeEnvironment::new();
+    let mut compatibility_cache = TypeCompatibilityCache::new();
+    let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
+    let template = Template::new_with_type_interner(
         &mut token_stream,
         source_path,
         &context,
+        &mut type_interner,
         &mut expression_builder,
         &mut const_values,
         vec![],
+        TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::text(),
         &mut string_table,
         &mut path_fork,
     )
@@ -473,14 +479,13 @@ fn compact_template_diagnostic(diagnostic: DiagnosticDraft) -> CompactDiagnostic
 fn expect_template_diagnostic(error: TemplateError) -> CompactDiagnosticBagForTest {
     match error {
         TemplateError::Diagnostic(diagnostic)
-        | TemplateError::ReceiverlessCollection { diagnostic, .. }
         | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
             compact_template_diagnostic(diagnostic)
         }
-        TemplateError::InferredGenericElement { .. } => {
-            TemplateError::unconsumed_inferred_generic_element()
-        }
         TemplateError::Diagnostics(batch) => compact_bag_for_test(batch, None),
+        TemplateError::DeferredConstruction(_) => {
+            panic!("unexpected unresolved construction in prepared template test")
+        }
         TemplateError::Budget(exhaustion) => {
             compact_template_diagnostic(exhaustion.into_diagnostic())
         }

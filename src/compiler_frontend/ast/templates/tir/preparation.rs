@@ -25,9 +25,7 @@ use crate::compiler_frontend::ast::templates::tir::expression_constness::{
 use crate::compiler_frontend::ast::templates::tir::ids::{
     TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId, TemplateWrapperSetId,
 };
-use crate::compiler_frontend::ast::templates::tir::node::{
-    RetainedNumericIntakeRole, TemplateBranchSelectorKind, TemplateIrNodeKind, TirSlotPlaceholder,
-};
+use crate::compiler_frontend::ast::templates::tir::node::{TemplateIrNodeKind, TirSlotPlaceholder};
 use crate::compiler_frontend::ast::templates::tir::overlays::{
     TemplateViewContext, TirSlotResolutionKind,
 };
@@ -1009,30 +1007,9 @@ impl PreparationWalk<'_> {
                         RuntimeTemplateReason::RuntimeExpression,
                     );
                     if matches!(self.mode, TemplatePreparationMode::ConstRequired) {
-                        let reason = match intake_role {
-                            RetainedNumericIntakeRole::Expression { .. } => {
-                                InvalidTemplateStructureReason::RuntimeValueInConstTemplateHead
-                            }
-                            RetainedNumericIntakeRole::ConditionalLoopCondition { .. } => {
-                                InvalidTemplateStructureReason::TemplateLoopConditionNotConst
-                            }
-                            RetainedNumericIntakeRole::LoopRange { .. } => {
-                                InvalidTemplateStructureReason::TemplateLoopRangeBoundsNotConst
-                            }
-                            RetainedNumericIntakeRole::LoopCollection { .. } => {
-                                InvalidTemplateStructureReason::TemplateLoopSourceNotConst
-                            }
-                            RetainedNumericIntakeRole::ConditionalSelector {
-                                kind: TemplateBranchSelectorKind::Bool,
-                                ..
-                            } => InvalidTemplateStructureReason::TemplateIfConditionNotConst,
-                            RetainedNumericIntakeRole::ConditionalSelector {
-                                kind: TemplateBranchSelectorKind::OptionPresent,
-                                ..
-                            } => InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
-                        };
                         self.record_const_diagnostic(templates::invalid_template_structure(
-                            reason, node.span,
+                            intake_role.required_const_rejection(),
+                            node.span,
                         ));
                     }
                     Ok(facts)

@@ -34,7 +34,6 @@ use crate::compiler_frontend::ast::statements::value_production::expression_buil
     commit_constant_result_block, validate_result_slots,
 };
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
-use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompileTimeEvaluationErrorReason;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -1194,22 +1193,6 @@ impl ConstInterpreter<'_> {
         };
         charge_new_value_text(self.constants, self.string_table, value_count, self.budget)?;
         Ok(Some(value))
-    }
-}
-
-pub(super) fn template_error(error: TemplateError) -> ConstantFoldError {
-    match error {
-        TemplateError::Diagnostic(diagnostic)
-        | TemplateError::ReceiverlessCollection { diagnostic, .. }
-        | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
-            ConstantFoldError::Diagnostic(diagnostic)
-        }
-        TemplateError::InferredGenericElement { .. } => {
-            TemplateError::unconsumed_inferred_generic_element()
-        }
-        TemplateError::Diagnostics(_) => TemplateError::unlowered_statement_diagnostics().into(),
-        TemplateError::Budget(exhaustion) => ConstantFoldError::Budget(exhaustion),
-        TemplateError::Infrastructure(error) => ConstantFoldError::Infrastructure(error),
     }
 }
 

@@ -825,6 +825,7 @@ fn ordered_construction_restriction_code(restriction: OrderedConstructionRestric
         OrderedConstructionRestriction::ConflictingEvidence => 12,
         OrderedConstructionRestriction::EmptyBody => 13,
         OrderedConstructionRestriction::EmptyScalarChild => 14,
+        OrderedConstructionRestriction::MissingEvidence => 15,
     }
 }
 
@@ -846,6 +847,7 @@ fn ordered_construction_restriction_from_code(
         12 => OrderedConstructionRestriction::ConflictingEvidence,
         13 => OrderedConstructionRestriction::EmptyBody,
         14 => OrderedConstructionRestriction::EmptyScalarChild,
+        15 => OrderedConstructionRestriction::MissingEvidence,
         _ => return None,
     })
 }

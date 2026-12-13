@@ -6,6 +6,37 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### A required const call can execute in an inactive template branch
+
+- Confirmed on `db667b80b` with an explicitly typed destination. In `@entry.moth`, put `fail #{value I32 -> I32: return 3 // value }` above `items #[I32] = [:[if false:[fail(0)]][7]]`. `moth check --terse` reports `MOTH-RULE-0053` at `3 // value`, but the conditional should emit nothing and `items` should contain only `7`.
+- Inspect required source-call completion during template expression intake. It should validate the authored call and defer executing it to the template's selected body.
+
+### Runtime borrow validation slows sharply with nested ordered constructions
+
+- Confirmed during the V4.3a r3 audit. At depth 12, borrow validation exceeded 1.5 s on base `db667b80b` when the construction had an explicit receiver. AST replay did not account for the slowdown.
+- The typed baseline repro in debug `moth check --terse` is `probe {n I64 -> I32:` followed by `items [I64] = [:[:[:[:[:[:[:[:[:[:[:[:[n]]]]]]]]]]]]]`, `return items.length()` and the closing `}`.
+
+The same-source receiverless timings used the following declaration and 100 copies of `f0` with distinct names.
+
+```moth
+take {n I64:}
+f0 {:
+    n = 3
+    items = [:[:[:[:[:[:[:[:[:[:[:[:[n]]]]]]]]]]]]]
+    take(n)
+}
+```
+
+| Probe | Base wall time | V4.3a r2 wall time |
+| --- | ---: | ---: |
+| Const late-width nesting, 3 / 6 / 12 levels | 0.086 / 0.083 / 0.131 s | 0.069 / 0.084 / 0.121 s |
+| Const structural controls, 3 / 6 / 12 levels | 0.063 / 0.081 / 0.143 s | 0.055 / 0.059 / 0.076 s |
+| Declared ordered body, 2,000 children | 0.066 s | 0.066 s |
+| Receiverless body, 2,000 children | 0.076 s | 0.066 s |
+| Runtime late-width nesting, 3 / 6 / 12 levels | 0.030 / 0.031 / 0.032 s | 0.033 / 0.074 / >1 s |
+
+The base renders the receiverless probes as text. Those rows compare the same source, not the same result type. Check how nested collection materialisation grows the borrow validator's input on the explicitly typed probe.
+
 ### Type names receive generic diagnostics in signatures and optional patterns
 
 - Found in the syntax Phase 4 V4.2 audit. With `Label as [Char]` on the preceding line, `f {x I32 Label:}` reports `MOTH-SYNTAX-0001` (expected a comma). `f {x I32 String:}` reports the same diagnostic. Investigate whether signature parsing can point to the missing `->` or `:` instead.
@@ -341,6 +372,52 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
 - Where: the const fold in `tir/fold/reducer.rs` treats raw body whitespace as emission. The runtime handoff in `tir/handoff_materialization.rs` forwards the whitespace bytes. HIR in `hir/hir_expression/templates/render_append.rs` excludes whitespace-only text from output selection and skips the output-conditioned wrapper.
 - Nested variant: publish `nested #= [:[box:[if true: ]][$slot]]` from another module. With a runtime sibling `[if show:extra]` and `show = false`, rendering a local copy produces `""`, but rendering the import produces `"<b> </b>"`. Const publication flattens the nested decorator with its already-selected body. The nested runtime mismatch reproduces unchanged on base `d546a67e2`.
 - Next: agree on one rule for both lanes, then verify both direct and nested decorators across imports.
+
+### A projected wrapper loses its slot receiver at runtime
+
+- Confirmed on `db667b80b` and V4.3a. Define `lead #= [:<i>[$slot]</i>]` and `palette #= (lead = [:<i>[$slot]</i>])`. Build `show { -> String: return [palette.lead:word] }` with `~[:[show()]]` as the entry fragment. Generated JavaScript appends `<i></i>` and `word` instead of the single `<i>word</i>` constructed by `[lead:word]`.
+- Preserve the open receiver when a complete template head item selects a field from a compile-time record. Ordinary value reads should still require completed output.
+
+### A path-qualified control prefix can require an explicit `String` receiver
+
+- In `data.moth`, define `lead #Char = 'a'` and `palette #= (lead = 'b')`. In another file, with `n I32` and `flag Bool`, write `out = [:[:[n]][@data lead, if flag:word]]` or use `@data palette.lead` as the control prefix.
+- Both inferred forms report `MOTH-SYNTAX-0022`. `out String = ...` compiles in both cases. The raw-text pre-check cannot prove that a path-qualified head contributes an ordinary value, so the control keeps its own receiver.
+- Revisit this boundary in [V4.3b's source-order receiver router](roadmap/plans/moth-new-syntax-implementation-plan.md#4e-resolve-typed-brackets-and-remove-wrapper-chains).
+
+### An open wrapper in an ordered const body can reach an internal error
+
+- In `@entry.moth`, define `card #= [:<i>[$slot]</i>]`. Both `out #= [:[[card]]]` and `out #= [:[[[card:]]]]` report `MOTH-INFRA-0001`: "ordered membership crossed execution lanes".
+- Put either body child inside `[if false:...]` and the compiler instead reports "ordered collection fold cannot project as a const template string".
+- Both failures also reproduce on `db667b80b` with an explicit `out #[String]` receiver. V4.4's [storage rejection for open wrappers](roadmap/plans/moth-new-syntax-implementation-plan.md#known-bug-report-closure) should reject the unresolved value at its storage site, before folding.
+
+### A generic call with a deferred argument can abandon its request inside a wrapper
+
+- Confirmed on V4.2 baseline `db667b80b`. Define `card #= [:<p>[$slot]</p>]`, `ch {n I64 -> Char: return 'a' }`, `keep type T {x T -> T: return x }` and `take {n I64:}`. In a function, write `n = 3`, `out = [card:[:[keep(ch(n))]]]` and `take(n)`. AST construction reports `MOTH-INFRA-0001`: the generic request ticket was abandoned after publication.
+
+### A deferred catch can diagnose its producers in different orders
+
+- Confirmed on V4.2 baseline `db667b80b`. Define `Failure = | detail I32 |`, `Other = | other I32 |`, `load {n I32 -> I32, Failure!: return! Failure(n) }` and `other {n I32 -> I32, Other!: return! Other(n) }`. With a local `n = 3` and `wide #I32 = 7`, `load(n) + other(wide) catch |err| then err.other` reports `MOTH-RULE-0048`. Reversing the operands reports `MOTH-RULE-0051` for incompatible error producers.
+- Check the protected producers for incompatibility before using the first producer to type the deferred handler.
+
+### Deferred catch fallbacks can lose their receiving type
+
+- Confirmed on V4.2 baseline `db667b80b` without receiverless template syntax. Define `Failure = | detail I32 |`, `load {arg I32 -> I64, Failure!: return! Failure(arg) }` and `need {n I32:}`. With `n = 3` and a later `need(n)`, `out = [load(n)] catch then []` reports `MOTH-TYPE-0002`. Using `catch |err| then [cast err.detail]` instead reports `MOTH-RULE-0083`. Both pass with an `I32` parameter in place of the local.
+- Carry the protected result's collection type to the fallback when it becomes available, without relying on a later use of the recovered value.
+
+### Deferred ordinary collections hide typed catch producers
+
+- Confirmed on V4.2 baseline `db667b80b`. Define `Failure = | detail I32 |` and `load {n I32 -> I32, Failure!: return! Failure(n) }`. Inside a function, follow `n = 3` with `values = [load(n), n] catch |err| then [err.detail]`. `MOTH-RULE-0048` reports that built-in `Error` has no `detail` field.
+- Include deferred collection entries in the protected expression's typed-producer walk.
+
+### Mixed numeric literals in a nested collection can depend on order
+
+- Confirmed on V4.2 baseline `db667b80b`. In a function, `out = [:[[3, 2.5]]]` reports `MOTH-TYPE-0001` for the collection element. Reversing the elements to `out = [:[[2.5, 3]]]` clears the nested element mismatch, but the baseline then rejects the ordered value in the outer text template with `MOTH-SYNTAX-0022`. The V4.3a compiler accepts this reversed order.
+- Check literal-family joining before the nested collection chooses its element type.
+
+### Bare propagation after a template reports different codes when operands defer
+
+- Confirmed on V4.2 baseline `db667b80b`. Define `Failure = | detail I32 |` and `load {n I32 -> I32, Failure!: return! Failure(n) }`. With an `I32` parameter `n`, `out = [:[load(n)]]!` reports `MOTH-RULE-0051` at the inner unhandled call. With a local unannotated `n = 3` instead, the same suffix reports `MOTH-SYNTAX-0002` at `!`.
+- The bare suffix is rejected either way. Check whether a single authored operand-boundary diagnostic can retain the inner error when appropriate without depending on numeric completion.
 
 ### Deferred numeric template contributions do not reach an enclosing `catch`
 

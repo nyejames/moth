@@ -1,51 +1,36 @@
-//! Local template error boundary.
+//! Template diagnostics, evaluation limits and retained construction signals.
 //!
-//! WHAT: keeps formatter and template-owned source diagnostics typed while infrastructure failures
-//! remain on the compiler-error lane.
-//! WHY: template construction and folding sit between AST source diagnostics and project-aware
-//! formatting/folding infrastructure. This boundary keeps that distinction explicit locally.
+//! Only expression intake consumes a deferred construction. Folding, storage
+//! and handoff expect completed values and report an internal failure if intake
+//! leaks into their boundary.
 
 use crate::compiler_frontend::ast::const_eval::{ConstBudgetExhaustion, ConstantFoldError};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStoreError;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionConstructionFailure;
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 
 #[derive(Debug)]
 pub(crate) enum TemplateError {
     Diagnostic(DiagnosticDraft),
     Diagnostics(DiagnosticBag),
     NonConstantReferenceInConstant(DiagnosticDraft),
-    /// The enclosing body may replace the base rejection if a second witness conflicts.
-    ReceiverlessCollection {
-        type_id: TypeId,
-        diagnostic: DiagnosticDraft,
-    },
-    /// The parent owns the receiving type, but its ordinary child expression has been parsed.
-    InferredGenericElement {
-        expression: ExprId,
-        element_type: TypeId,
-        parameter: GenericParameterId,
-    },
     Budget(ConstBudgetExhaustion),
     Infrastructure(Box<InfrastructureErrors>),
+    DeferredConstruction(std::rc::Rc<crate::compiler_frontend::ast::templates::create_template_node::DeferredTemplateConstruction>),
 }
 
 impl TemplateError {
-    pub(crate) fn unconsumed_inferred_generic_element() -> ! {
-        crate::compiler_bug!(
+    pub(crate) fn unlowered_construction() -> InfrastructureFailure {
+        InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
-            "Only a receiverless body may request and consume generic interpolation evidence.",
-        );
+            "unresolved template reached a completed-value consumer",
+        )
     }
 
-    /// Folding and storage consume prepared template IR, never statement parsing results.
-    /// A raw source-statement diagnostic batch crossing that boundary is a broken handoff.
     pub(crate) fn unlowered_statement_diagnostics() -> InfrastructureFailure {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -65,16 +50,9 @@ impl TemplateError {
             Self::NonConstantReferenceInConstant(diagnostic) => {
                 Self::NonConstantReferenceInConstant(map(diagnostic))
             }
-            Self::ReceiverlessCollection {
-                type_id,
-                diagnostic,
-            } => Self::ReceiverlessCollection {
-                type_id,
-                diagnostic: map(diagnostic),
-            },
-            signal @ Self::InferredGenericElement { .. } => signal,
             Self::Budget(exhaustion) => Self::Budget(exhaustion),
             Self::Infrastructure(error) => Self::Infrastructure(error),
+            Self::DeferredConstruction(draft) => Self::DeferredConstruction(draft),
         }
     }
 }

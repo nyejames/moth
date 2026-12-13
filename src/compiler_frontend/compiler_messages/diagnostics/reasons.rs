@@ -1193,6 +1193,7 @@ pub enum OrderedConstructionRestriction {
     FixedDestination,
     RawFormatter,
     ConflictingEvidence,
+    MissingEvidence,
     EmptyBody,
     EmptyScalarChild,
 }

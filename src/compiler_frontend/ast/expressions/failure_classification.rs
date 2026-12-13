@@ -1666,6 +1666,7 @@ fn enter_expression<'a>(
             let mut visit = |payload: TemplatePayload<'_>| {
                 if effect.is_none() {
                     effect = match payload {
+                        TemplatePayload::Retained(_) => None,
                         TemplatePayload::Expression(nested_expression) => {
                             classify_expression(nested_expression, template_ir_store, state)?
                         }

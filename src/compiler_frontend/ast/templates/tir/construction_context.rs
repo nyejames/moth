@@ -1,10 +1,9 @@
 //! Parser-facing TIR construction owner.
 //!
-//! One `TemplateConstructionContext` holds the module store handle, recorded
-//! root children, control-flow node, and head-node count while a template is
-//! being parsed. Parser callers record through this type and call store
-//! allocation here. After `finish`, the durable value is a
-//! `TemplateTirReference`; this context is consumed.
+//! Intake keeps the authored children and their receiving evidence together.
+//! Completion assigns the output and installs retained operand roles.
+//! `finish` consumes this draft and publishes a `TemplateTirReference`.
+//! Unresolved receivers stay with intake and never become a TIR output.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -42,12 +41,44 @@ use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::summary::summarize_existing_root;
 use crate::compiler_frontend::ast::templates::tir::view::TemplateTirPhase;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::SourceConstraintSet;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ContributionEvidence {
+    Ready(TypeId),
+    Retained {
+        element_shape: crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId,
+        exact_type: Option<TypeId>,
+        weak: Option<crate::compiler_frontend::ast::numeric_construction::NumericFamily>,
+        needs_replay: bool,
+    },
+    Empty,
+}
+
+impl ContributionEvidence {
+    pub(crate) fn known_result_type(self) -> Option<TypeId> {
+        match self {
+            Self::Ready(type_id) => Some(type_id),
+            Self::Retained { exact_type, .. } => exact_type,
+            Self::Empty => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ConstructionContribution {
+    pub(crate) node: TemplateIrNodeId,
+    pub(crate) position: super::ContributionPosition,
+    pub(crate) span: Option<SourceSpan>,
+    pub(crate) evidence: ContributionEvidence,
+}
+
 /// Parser-local owner for in-progress TIR emission.
+#[derive(Debug)]
 pub(crate) struct TemplateConstructionContext {
     store: Rc<RefCell<TemplateIrStore>>,
     children: Vec<TemplateIrNodeId>,
@@ -61,19 +92,26 @@ pub(crate) struct TemplateConstructionContext {
     /// WHY: retained template intakes complete at the body root, after the statement parser
     ///      restored the enclosing set, so each intake must capture the mode it was authored under.
     source_constraints: SourceConstraintSet,
-    /// The parser can use the Text default without establishing a Text receiver
-    /// for nested children. Only the resolved output is kept in the finished TIR.
+    /// Unresolved output is local to construction, never a completed TIR contract.
     output: Option<ConstructionOutput>,
+    pub(in crate::compiler_frontend::ast::templates) contributions: Vec<ConstructionContribution>,
+    pub(in crate::compiler_frontend::ast::templates) inferred_element:
+        Option<(TypeId, Option<SourceSpan>)>,
+    pub(in crate::compiler_frontend::ast::templates) weak_numeric_family:
+        Option<crate::compiler_frontend::ast::numeric_construction::NumericFamily>,
+    pub(in crate::compiler_frontend::ast::templates) inferred_control_bodies: Vec<TemplateIrNodeId>,
+    pub(in crate::compiler_frontend::ast::templates) inferred_controls:
+        Vec<(TemplateIrNodeId, Self)>,
     pub(in crate::compiler_frontend::ast::templates) first_spread_witness: Option<SourceSpan>,
+    spread_hint: Option<ConstructionOutput>,
     pub(in crate::compiler_frontend::ast::templates) waiting_for_head_spread: bool,
     pub(in crate::compiler_frontend::ast::templates) classified_head_spread: Option<bool>,
     pub(in crate::compiler_frontend::ast::templates) ordered_spread_receiver:
         Option<OrderedLiteralReceiver>,
-    pub(in crate::compiler_frontend::ast::templates) receiverless_interpolation: bool,
     pub(in crate::compiler_frontend::ast::templates) text_body_interpolation: bool,
+    pub(in crate::compiler_frontend::ast::templates) raw_body_text: bool,
     pub(in crate::compiler_frontend::ast::templates) unrouted_head_scalar:
         Option<(TypeId, Option<SourceSpan>)>,
-    pub(in crate::compiler_frontend::ast::templates) infer_generic_element: bool,
 }
 
 /// True when this node is (or will complete into) a control-flow owner root.
@@ -101,14 +139,19 @@ impl TemplateConstructionContext {
             span,
             source_constraints: SourceConstraintSet::default(),
             output: None,
+            contributions: Vec::new(),
+            inferred_element: None,
+            weak_numeric_family: None,
+            inferred_control_bodies: Vec::new(),
+            inferred_controls: Vec::new(),
             first_spread_witness: None,
+            spread_hint: None,
             waiting_for_head_spread: false,
             classified_head_spread: None,
             ordered_spread_receiver: None,
-            receiverless_interpolation: false,
             text_body_interpolation: false,
+            raw_body_text: false,
             unrouted_head_scalar: None,
-            infer_generic_element: false,
         }
     }
 
@@ -124,11 +167,110 @@ impl TemplateConstructionContext {
     }
 
     pub(crate) fn set_output(&mut self, output: ConstructionOutput) {
+        if self.output.is_none() && output.is_ordered() && !self.children.is_empty() {
+            let store = self.store.borrow();
+            self.children.retain(|child| {
+                !matches!(
+                    store.get_node(*child).map(|node| &node.kind),
+                    Some(TemplateIrNodeKind::Text {
+                        origin: TemplateSegmentOrigin::Body,
+                        ..
+                    })
+                )
+            });
+        }
         self.output = Some(output);
     }
 
-    pub(crate) fn output(&self) -> ConstructionOutput {
-        self.output.unwrap_or_default()
+    /// A structural body is not a nested value. Keep its sequence in parser
+    /// intake until the common receiving contract has been resolved.
+    pub(in crate::compiler_frontend::ast::templates) fn take_control_body(
+        &mut self,
+    ) -> TemplateIrNodeId {
+        self.store.borrow_mut().push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Sequence {
+                children: std::mem::take(&mut self.children),
+            },
+            self.span,
+        ))
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn append_inferred_control(
+        &mut self,
+        child: Self,
+    ) {
+        let root = self.store.borrow_mut().push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Sequence {
+                children: Vec::new(),
+            },
+            child.span,
+        ));
+        self.children.push(root);
+        self.inferred_controls.push((root, child));
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn install_inferred_control(
+        mut self,
+        root: TemplateIrNodeId,
+        output: ConstructionOutput,
+    ) -> Result<(), InfrastructureFailure> {
+        let children = if output.is_ordered() {
+            std::mem::take(&mut self.children)
+        } else {
+            let control = self.control_flow_node_id.ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "inferred structural child has no control node",
+                )
+            })?;
+            vec![control]
+        };
+        self.store.borrow_mut().node_mut(root)?.kind = TemplateIrNodeKind::Sequence { children };
+        Ok(())
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn discard_control_body_layout(
+        &mut self,
+    ) -> Result<(), InfrastructureFailure> {
+        let mut store = self.store.borrow_mut();
+        for root in std::mem::take(&mut self.inferred_control_bodies) {
+            let TemplateIrNodeKind::Sequence { children } = &mut store.node_mut(root)?.kind else {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "inferred control body has no sequence",
+                ));
+            };
+            let mut children = std::mem::take(children);
+            children.retain(|child| {
+                !matches!(
+                    store.get_node(*child).map(|node| &node.kind),
+                    Some(TemplateIrNodeKind::Text {
+                        origin: TemplateSegmentOrigin::Body,
+                        ..
+                    })
+                )
+            });
+            store.node_mut(root)?.kind = TemplateIrNodeKind::Sequence { children };
+        }
+        Ok(())
+    }
+
+    pub(crate) fn output(&self) -> Option<ConstructionOutput> {
+        self.output
+    }
+
+    pub(crate) fn is_ordered(&self) -> bool {
+        self.output.is_some_and(ConstructionOutput::is_ordered)
+    }
+
+    pub(crate) fn interpolation_expected_type(
+        &self,
+        environment: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
+    ) -> crate::compiler_frontend::type_coercion::parse_context::ExpectedType {
+        self.output.map_or(
+            crate::compiler_frontend::type_coercion::parse_context::ExpectedType::Infer,
+            |output| output.interpolation_expected_type(environment),
+        )
     }
 
     pub(crate) fn output_is_committed(&self) -> bool {
@@ -138,65 +280,77 @@ impl TemplateConstructionContext {
         self.span
     }
 
-    /// V2b permits a declared generic element to establish a receiverless body before V4's
-    /// general inference. Earlier non-layout contributions deliberately keep the Text lane.
-    pub(in crate::compiler_frontend::ast::templates) fn can_infer_generic_element(&self) -> bool {
-        !self.output_is_committed() && self.head_node_count == 0 && {
-            let store = self.store.borrow();
-            self.children.iter().all(|child| {
-                matches!(
-                    store.get_node(*child).map(|node| &node.kind),
-                    Some(TemplateIrNodeKind::Text { .. })
-                )
-            })
-        }
-    }
-
-    pub(in crate::compiler_frontend::ast::templates) fn infer_ordered_output(
+    /// A separately typed contribution establishes the immediate element type, not a deeper shape.
+    pub(in crate::compiler_frontend::ast::templates) fn add_element_evidence(
         &mut self,
-        output: ConstructionOutput,
-    ) {
-        // Only leading layout preceded the first declared generic element.
-        self.children.clear();
-        self.preceding_text_receiver = false;
-        self.set_output(output);
-    }
-
-    /// The first spread fixes the receiver for already parsed head operands too.
-    pub(in crate::compiler_frontend::ast::templates) fn commit_head_spread_output(
-        &mut self,
-        output: ConstructionOutput,
-        witness: SourceSpan,
-        mut validate_head: impl FnMut(
-            ExprId,
-            Option<SourceSpan>,
-        ) -> Result<Option<OrderedContributionRole>, TemplateError>,
+        element: TypeId,
+        span: Option<SourceSpan>,
     ) -> Result<(), TemplateError> {
-        let mut store = self.store.borrow_mut();
-        for &id in &self.children {
-            let node = store.node_mut(id)?;
-            match &mut node.kind {
-                TemplateIrNodeKind::DynamicExpression { expression, .. } => {
-                    node.ordered_role = validate_head(*expression, node.span)?;
-                }
-                TemplateIrNodeKind::RetainedNumericIntake(
-                    RetainedNumericIntakeRole::Expression {
-                        output: retained_output,
-                        receiver_witness,
-                        ..
+        use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+        use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
+        use crate::compiler_frontend::compiler_messages::{
+            InvalidTemplateStructureReason, OrderedConstructionRestriction,
+        };
+        if let Some((prior, prior_span)) = self.inferred_element {
+            if prior != element {
+                return Err(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::OrderedConstruction {
+                        restriction: OrderedConstructionRestriction::ConflictingEvidence,
                     },
-                ) => {
-                    *retained_output = output;
-                    *receiver_witness = Some(witness);
-                }
-                _ => {}
+                    span,
+                )
+                .with_label(prior_span, Some(LabelDraftMessage::EarlierTemplateHeadItem))
+                .into());
             }
+        } else {
+            self.inferred_element = Some((element, span));
         }
-        drop(store);
-        self.set_output(output);
-        self.first_spread_witness = Some(witness);
-        self.waiting_for_head_spread = false;
         Ok(())
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn record_contribution(
+        &mut self,
+        node: TemplateIrNodeId,
+        position: super::ContributionPosition,
+        span: Option<SourceSpan>,
+        evidence: ContributionEvidence,
+    ) {
+        self.contributions.push(ConstructionContribution {
+            node,
+            position,
+            span,
+            evidence,
+        });
+    }
+
+    /// Spreads provide a literal parse hint, not the published construction receiver.
+    pub(in crate::compiler_frontend::ast::templates) fn note_spread(
+        &mut self,
+        span: SourceSpan,
+        type_id: Option<TypeId>,
+        environment: &mut crate::compiler_frontend::datatypes::environment::TypeEnvironment,
+    ) {
+        self.first_spread_witness.get_or_insert(span);
+        self.waiting_for_head_spread = false;
+        if self.spread_hint.is_none()
+            && let Some(element_type) =
+                type_id.and_then(|type_id| environment.collection_element_type(type_id))
+        {
+            self.spread_hint = Some(if element_type == environment.builtins().char {
+                ConstructionOutput::Text
+            } else {
+                ConstructionOutput::Ordered {
+                    collection_type: environment.intern_collection(element_type, None),
+                    element_type,
+                }
+            });
+        }
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn output_hint(
+        &self,
+    ) -> Option<ConstructionOutput> {
+        self.output.or(self.spread_hint)
     }
 
     pub(crate) fn store(&self) -> std::cell::Ref<'_, TemplateIrStore> {
@@ -205,6 +359,174 @@ impl TemplateConstructionContext {
 
     pub(crate) fn store_handle(&self) -> Rc<RefCell<TemplateIrStore>> {
         Rc::clone(&self.store)
+    }
+
+    /// Read a draft in authored order without consuming any body-root intake.
+    pub(in crate::compiler_frontend::ast::templates) fn visit_authored_operand_fragments(
+        &self,
+        scope: &crate::compiler_frontend::ast::ScopeContext,
+        expressions: &crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder,
+        retained_positions: &mut Vec<TemplateIrNodeId>,
+        visit: &mut dyn FnMut(
+            &[crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem],
+        ) -> Result<(), InfrastructureFailure>,
+    ) -> Result<(), InfrastructureFailure> {
+        use super::expression_overlays::visit_loop_header_expression_sites;
+        use super::expression_sites::{TemplatePayload, walk_tir_view_failure_payloads};
+        use super::view::TirView;
+        use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
+        use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+        use crate::compiler_frontend::ast::numeric_construction::NumericConstructionState;
+        use rustc_hash::FxHashMap;
+
+        struct Walk<'a> {
+            store: &'a TemplateIrStore,
+            expressions: &'a AstExpressionBuilder,
+            numeric: &'a NumericConstructionState,
+            controls: FxHashMap<TemplateIrNodeId, &'a [TemplateIrNodeId]>,
+            contributions: std::iter::Peekable<std::slice::Iter<'a, ConstructionContribution>>,
+            retained_positions: &'a mut Vec<TemplateIrNodeId>,
+            visit: &'a mut dyn FnMut(&[ExpressionRpnItem]) -> Result<(), InfrastructureFailure>,
+        }
+        impl Walk<'_> {
+            fn expression(&mut self, expression: ExprId) -> Result<(), InfrastructureFailure> {
+                use crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView;
+                if let ExpressionOperationView::Template(template) =
+                    self.expressions.view(expression)?.operation()
+                {
+                    let reference = template.tir_reference;
+                    let view = TirView::new(
+                        self.store,
+                        reference.root,
+                        reference.phase,
+                        reference.context,
+                    )?;
+                    self.template_view(&view)
+                } else {
+                    (self.visit)(&[ExpressionRpnItem::Operand(expression)])
+                }
+            }
+            fn template_view(&mut self, view: &TirView<'_>) -> Result<(), InfrastructureFailure> {
+                walk_tir_view_failure_payloads(view, self.expressions, &mut |payload| match payload
+                {
+                    TemplatePayload::Expression(expression) => self.expression(expression.id()),
+                    TemplatePayload::Retained(node) => {
+                        self.retained_positions.push(node);
+                        self.store
+                            .visit_retained_operand_fragments(node, self.numeric, self.visit)
+                    }
+                    TemplatePayload::LoopFailure(_) => Ok(()),
+                })
+            }
+            fn nodes(&mut self, ids: &[TemplateIrNodeId]) -> Result<(), InfrastructureFailure> {
+                for &id in ids {
+                    self.node(id)?;
+                }
+                Ok(())
+            }
+
+            fn node(&mut self, id: TemplateIrNodeId) -> Result<(), InfrastructureFailure> {
+                if let Some(entry) = self.contributions.next_if(|entry| entry.node == id) {
+                    if matches!(entry.evidence, ContributionEvidence::Empty) {
+                        return Ok(());
+                    }
+                    return self.payload(entry.node);
+                }
+                self.payload(id)
+            }
+
+            fn payload(&mut self, id: TemplateIrNodeId) -> Result<(), InfrastructureFailure> {
+                if let Some(children) = self.controls.get(&id).copied() {
+                    return self.nodes(children);
+                }
+                match &self
+                    .store
+                    .get_node(id)
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "typed catch references an absent template operand",
+                        )
+                    })?
+                    .kind
+                {
+                    TemplateIrNodeKind::Sequence { children } => self.nodes(children),
+                    TemplateIrNodeKind::DynamicExpression { expression, .. } => {
+                        self.expression(*expression)
+                    }
+                    TemplateIrNodeKind::Conditional { selector, body, .. } => {
+                        (self.visit)(&[ExpressionRpnItem::Operand(
+                            selector.condition_expression(),
+                        )])?;
+                        self.node(*body)
+                    }
+                    TemplateIrNodeKind::Loop {
+                        header,
+                        header_sites,
+                        body,
+                        aggregate_wrapper,
+                    } => {
+                        visit_loop_header_expression_sites(
+                            header,
+                            header_sites,
+                            |_, expression| (self.visit)(&[ExpressionRpnItem::Operand(expression)]),
+                        )?;
+                        self.node(*body)?;
+                        self.nodes(aggregate_wrapper.as_slice())
+                    }
+                    TemplateIrNodeKind::RetainedNumericIntake(role) => {
+                        self.retained_positions.push(id);
+                        self.store.visit_retained_operand_fragments(
+                            id,
+                            self.numeric,
+                            self.visit,
+                        )?;
+                        match role {
+                            RetainedNumericIntakeRole::Expression { .. } => Ok(()),
+                            RetainedNumericIntakeRole::ConditionalLoopCondition {
+                                body, ..
+                            }
+                            | RetainedNumericIntakeRole::LoopRange { body, .. }
+                            | RetainedNumericIntakeRole::LoopCollection { body, .. }
+                            | RetainedNumericIntakeRole::ConditionalSelector { body, .. } => {
+                                self.node(*body)
+                            }
+                        }
+                    }
+                    TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+                        let view = TirView::new(
+                            self.store,
+                            reference.root,
+                            reference.phase,
+                            reference.context,
+                        )?;
+                        self.template_view(&view)
+                    }
+                    _ => Ok(()),
+                }
+            }
+        }
+        let mut walk = Walk {
+            store: &self.store(),
+            expressions,
+            numeric: &scope.numeric_state(),
+            controls: self
+                .inferred_controls
+                .iter()
+                .map(|(id, child)| (*id, child.root_children()))
+                .collect(),
+            contributions: self.contributions.iter().peekable(),
+            retained_positions,
+            visit,
+        };
+        walk.nodes(self.root_children())?;
+        if walk.contributions.peek().is_some() {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "typed catch did not reach every authored template contribution",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn root_children(&self) -> &[TemplateIrNodeId] {
@@ -265,6 +587,47 @@ impl TemplateConstructionContext {
     //  Recording — expressions
     // -------------------------
 
+    pub(in crate::compiler_frontend::ast::templates) fn record_unresolved_empty_child(
+        &mut self,
+        origin: TemplateSegmentOrigin,
+        span: Option<SourceSpan>,
+    ) {
+        let node = self.store.borrow_mut().push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Sequence {
+                children: Vec::new(),
+            },
+            span,
+        ));
+        self.children.push(node);
+        self.record_contribution(
+            node,
+            match origin {
+                TemplateSegmentOrigin::Head => super::ContributionPosition::Head,
+                TemplateSegmentOrigin::Body => super::ContributionPosition::Body,
+            },
+            span,
+            ContributionEvidence::Empty,
+        );
+        self.note_head_origin(origin);
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn install_empty_child(
+        &mut self,
+        node: TemplateIrNodeId,
+        origin: TemplateSegmentOrigin,
+        expression: ExprId,
+    ) -> Result<(), InfrastructureFailure> {
+        let mut store = self.store.borrow_mut();
+        let site_id = store.next_expression_site_id();
+        let row = store.node_mut(node)?;
+        row.kind = TemplateIrNodeKind::DynamicExpression {
+            expression,
+            origin,
+            site_id,
+        };
+        Ok(())
+    }
+
     pub(crate) fn record_head_dynamic_expression(
         &mut self,
         expression: ExprId,
@@ -273,8 +636,7 @@ impl TemplateConstructionContext {
         self.record_dynamic_expression(
             expression,
             TemplateSegmentOrigin::Head,
-            self.output()
-                .is_ordered()
+            self.is_ordered()
                 .then_some(OrderedContributionRole::StoreOne),
             span,
             false,
@@ -326,7 +688,7 @@ impl TemplateConstructionContext {
         origin: TemplateSegmentOrigin,
         spread_span: Option<SourceSpan>,
         routed_to_text_slot: bool,
-    ) -> Result<(), InfrastructureFailure> {
+    ) -> Result<TemplateIrNodeId, InfrastructureFailure> {
         let DeferredNumericExpression {
             items,
             expected,
@@ -341,7 +703,7 @@ impl TemplateConstructionContext {
                 TemplateIrNodeKind::RetainedNumericIntake(RetainedNumericIntakeRole::Expression {
                     expression_site,
                     origin,
-                    output: self.output(),
+                    output: self.output,
                     receiver_witness: self.first_spread_witness,
                     text_body_interpolation: self.text_body_interpolation
                         || origin == TemplateSegmentOrigin::Body
@@ -367,7 +729,7 @@ impl TemplateConstructionContext {
 
         self.children.push(node_id);
         self.note_head_origin(origin);
-        Ok(())
+        Ok(node_id)
     }
 
     // -------------------------
@@ -403,6 +765,12 @@ impl TemplateConstructionContext {
                 Some(receiver) => receiver,
                 None => is_tir_receiver(&self.store.borrow(), node_id)?.is_some(),
             };
+        }
+        if origin == TemplateSegmentOrigin::Head
+            && self.preceding_text_receiver
+            && self.output.is_none()
+        {
+            self.set_output(ConstructionOutput::Text);
         }
         self.children.push(node_id);
         self.note_head_origin(origin);
@@ -942,7 +1310,12 @@ impl TemplateConstructionContext {
             output,
             ..
         } = self;
-        let output = output.unwrap_or_default();
+        let output = output.ok_or_else(|| {
+            InfrastructureFailure::internal(
+                crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                "template construction emitted a root before resolving its output",
+            )
+        })?;
 
         let mut store = store.borrow_mut();
 

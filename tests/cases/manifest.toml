@@ -2778,6 +2778,83 @@ contract = "language.collections.ordered_structural_construction"
 role = "primary"
 
 [[case]]
+id = "receiverless_construction_audit_parity"
+path = "receiverless_construction_audit_parity"
+tags = ["integration", "collections", "templates", "js-backend"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_construction_ordered_replay_parity"
+path = "receiverless_construction_ordered_replay_parity"
+tags = ["integration", "collections", "templates", "js-backend"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_named_wrapper_control_is_independent"
+path = "receiverless_named_wrapper_control_is_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_dotted_wrapper_controls_are_independent"
+path = "receiverless_dotted_wrapper_controls_are_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_namespace_wrapper_control_is_independent"
+path = "receiverless_namespace_wrapper_control_is_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_nested_inline_wrapper_control_is_independent"
+path = "receiverless_nested_inline_wrapper_control_is_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_grouped_wrapper_control_is_independent"
+path = "receiverless_grouped_wrapper_control_is_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_fresh_does_not_establish_text"
+path = "receiverless_fresh_does_not_establish_text"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_inline_literal_spread_wrapper_control_is_independent"
+path = "receiverless_inline_literal_spread_wrapper_control_is_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_inline_named_spread_wrapper_control_is_independent"
+path = "receiverless_inline_named_spread_wrapper_control_is_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_construction_catch_field_rejected"
+path = "receiverless_construction_catch_field_rejected"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
 id = "ordered_construction_retained_row_conflict"
 path = "ordered_construction_retained_row_conflict"
 tags = ["integration", "collections", "borrows", "diagnostics"]

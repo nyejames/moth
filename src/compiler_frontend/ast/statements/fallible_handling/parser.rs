@@ -302,6 +302,7 @@ pub(crate) fn retain_catch_handler(
                     handled: StatementExpression::Built(handled.id()),
                     ready_site: Some(site),
                     protected_shape: None,
+                    catch_span: span,
                     handler,
                 },
             ))),
@@ -332,6 +333,7 @@ pub(crate) fn retain_pending_catch_handler(
     handled: DeferredNumericExpression,
     protected_shape: Option<KnownShapeId>,
     suffix: ParsedFallibleSuffix,
+    catch_span: Option<SourceSpan>,
 ) -> Option<DeferredCatchHandler> {
     let handler = match suffix {
         ParsedFallibleSuffix::Ready(FallibleHandling::Propagate) => return None,
@@ -348,6 +350,7 @@ pub(crate) fn retain_pending_catch_handler(
         handled: StatementExpression::Retained(handled),
         ready_site: None,
         protected_shape,
+        catch_span,
         handler,
     })
 }

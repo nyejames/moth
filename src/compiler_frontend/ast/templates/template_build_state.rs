@@ -1,15 +1,8 @@
-//! Parser-local mutable build state for template construction.
+//! Parser-local template metadata retained through completion.
 //!
-//! WHAT: `TemplateBuildState` is the mutable parser accumulator for template
-//! head/body metadata — `kind`, `style`, and direct-child wrapper refs — while
-//! a template is being parsed.
-//!
-//! WHY: `Template` is the durable AST value. The mutable parser accumulator is
-//! shorter-lived: it exists only while syntax is being parsed, render units are
-//! shaped, and parser-emitted TIR is finalized. Keeping mutable parse-time
-//! fields on a dedicated build state means the durable `Template` is constructed
-//! once, after authoritative TIR identity exists, instead of being mutated
-//! throughout parsing.
+//! The head and body share kind, style and wrapper metadata. Retained
+//! constructions keep these facts until they can prepare render units and
+//! publish a durable `Template` handle.
 
 use crate::compiler_frontend::ast::templates::template::{Style, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::{
@@ -24,6 +17,7 @@ use crate::compiler_frontend::source::SourceSpan;
 /// WHY: the durable `Template` is constructed once after authoritative TIR
 ///      identity exists; this build state is the single mutable owner during
 ///      parsing and render-unit preparation.
+#[derive(Debug)]
 pub(crate) struct TemplateBuildState {
     pub(crate) kind: TemplateType,
     pub(crate) style: Style,

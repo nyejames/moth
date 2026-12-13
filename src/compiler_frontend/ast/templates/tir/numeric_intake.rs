@@ -1,21 +1,15 @@
 //! Retained numeric intakes owned by one template TIR store.
 //!
-//! WHAT: a template expression position whose value needs a body-root-selected numeric type
-//!       registers one retained intake with the store and records a payload-free
-//!       `RetainedNumericIntake` node at the authored position. Body-root completion moves every
-//!       retained intake out, completes its fragment through the ordinary typed expression
-//!       intake, and installs the completed value at that position.
-//! WHY: a statement-position template head is a formatting consumer, so it must not default or
-//!      fold a pending numeric binding (plan N23). Retaining the parsed fragment once and
-//!      resuming the ordinary intake at the body root keeps pending origins and recipes out of
-//!      TIR expressions, canonical values and published expressions.
+//! A contribution or control operand can need a receiver or numeric width
+//! that is not known during intake. The store records its recipe alongside
+//! a payload-free `RetainedNumericIntake` node at the authored position.
+//! Completion claims the recipe, runs ordinary typed expression intake and
+//! installs the result at that position. A literal recipe can finish as soon
+//! as its receiver is known. Body-root-dependent recipes stay with their
+//! numeric domain or transfer to the suspended construction that owns them.
 //!
-//! Invariants:
-//! - every issued `NumericTemplateIntakeSiteId` indexes one record in the store's intake table
-//! - a record keeps its authored position until `install_completed_numeric_intake` succeeds
-//! - `take_pending_numeric_intakes` is idempotent and never removes a position
-//! - a position node carries no expression until completion installs the completed value
-//! - body-root completion drains by owning numeric domain, so no probe walks a template subtree
+//! Claiming a recipe leaves its position intact. Pending origins and recipes
+//! never become expressions or published values.
 
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use std::collections::HashMap;
@@ -28,6 +22,7 @@ use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnIte
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, DeferredExpressionSuffix, NumericBindingId, NumericConstructionDomainId,
+    NumericConstructionState, NumericRecipe,
 };
 use crate::compiler_frontend::ast::statements::loop_headers::{
     CompletedRangeOperands, range_loop_spec_from_completed_operands, validate_collection_step,
@@ -38,6 +33,7 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
 };
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     NumericTemplateIntakeSiteId, TemplateIrNodeId,
 };
@@ -244,12 +240,14 @@ struct NumericNodeIndex {
     collection_group: Option<usize>,
     collection: Option<usize>,
     selector: Option<usize>,
+    replay_owns_completion: bool,
 }
 
 /// Ordered handles for one counter. Installation advances the head without revisiting rows.
 #[derive(Debug, Default)]
 struct PendingCounterHeaders {
     headers: Vec<RetainedRangeHeaderId>,
+    deferred_value_owns_errors: bool,
     next: usize,
 }
 
@@ -475,16 +473,11 @@ impl TemplateIrStore {
             suffix,
             source_constraints,
         } = registration;
-        // A literal-only range step is the one position whose literal context can only be
-        // selected after the bounds resolve, so its literals stay pending until body completion
-        // instead of being treated as an already-broken invariant.
-        let literal_only_step =
-            matches!(position.range_operand_slot(), Some(RangeOperandSlot::Step))
-                && items
-                    .iter()
-                    .any(|item| matches!(item, ExpressionRpnItem::PendingNumericLiteral { .. }));
         debug_assert!(
-            literal_only_step || items.iter().any(is_pending_numeric_intake_item),
+            items.iter().any(is_pending_numeric_intake_item)
+                || items
+                    .iter()
+                    .any(|item| matches!(item, ExpressionRpnItem::PendingNumericLiteral { .. })),
             "numeric template intake registration requires at least one pending numeric item"
         );
 
@@ -838,6 +831,61 @@ impl TemplateIrStore {
         Some(pattern)
     }
 
+    /// Visit each still-authored control operand in its original slot, before the body.
+    pub(super) fn visit_retained_operand_fragments(
+        &self,
+        node: TemplateIrNodeId,
+        numeric: &NumericConstructionState,
+        visit: &mut dyn FnMut(&[ExpressionRpnItem]) -> Result<(), InfrastructureFailure>,
+    ) -> Result<(), InfrastructureFailure> {
+        use crate::compiler_frontend::ast::numeric_construction::StatementExpression;
+        let index = &self.numeric_intake_index.nodes[node.index()];
+        let mut built = [None; 3];
+        if let Some(header) = index.header {
+            match self.retained_range_headers[header.0].completion.as_ref() {
+                Some(RetainedRangeCompletion::OperandSlots { built_operands, .. }) => {
+                    built = **built_operands
+                }
+                Some(RetainedRangeCompletion::RetainedCounter { counter, .. }) => {
+                    let Some(NumericRecipe::RangeCounter { range }) =
+                        &numeric.bindings()[counter.as_usize()].recipe
+                    else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "retained template counter lost its authored range",
+                        ));
+                    };
+                    for operand in range
+                        .start
+                        .iter()
+                        .chain(std::iter::once(&range.end))
+                        .chain(range.step.iter())
+                    {
+                        match operand {
+                            StatementExpression::Built(value) => {
+                                visit(&[ExpressionRpnItem::Operand(*value)])?
+                            }
+                            StatementExpression::Retained(value) => visit(&value.items)?,
+                        }
+                    }
+                    return Ok(());
+                }
+                None => {}
+            }
+        } else if let Some(collection) = index.collection {
+            let header = &self.retained_collection_headers[collection];
+            built = [header.built_iterable, header.built_step, None];
+        }
+        for (built, site) in built.into_iter().zip(index.sites) {
+            if let Some(built) = built {
+                visit(&[ExpressionRpnItem::Operand(built)])?;
+            } else if let Some(site) = site {
+                visit(&self.numeric_template_intakes[site.index()].items)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The operands one retained range header already built at parse time.
     ///
     /// WHY: body-root completion gives a retained step the literal context selected by the bounds.
@@ -894,6 +942,79 @@ impl TemplateIrStore {
             .domains
             .remove(&domain)
             .unwrap_or_default();
+        let mut sites = sites;
+        sites.retain(|site| {
+            let node = self.numeric_template_intakes[site.index()]
+                .position
+                .node_id();
+            !self.numeric_intake_index.nodes[node.index()].replay_owns_completion
+        });
+        self.take_numeric_intake_sites(sites)
+    }
+
+    /// Suspended values prepare their render units before completing any owned sites.
+    pub(crate) fn transfer_template_intakes_to_replay(
+        &mut self,
+        domain: NumericConstructionDomainId,
+        nodes: &[TemplateIrNodeId],
+    ) -> Result<(), InfrastructureFailure> {
+        for &node in nodes {
+            self.numeric_intake_index
+                .node_mut(node)
+                .replay_owns_completion = true;
+            if let Some(counter) = self.pending_range_counter(node) {
+                self.numeric_intake_index
+                    .counters
+                    .get_mut(&domain)
+                    .and_then(|rows| rows.get_mut(counter.as_usize()))
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "retained template counter has no owning body queue",
+                        )
+                    })?
+                    .deferred_value_owns_errors = true;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn deferred_template_owns_counter_errors(
+        &self,
+        domain: NumericConstructionDomainId,
+        counter: NumericBindingId,
+    ) -> bool {
+        self.numeric_intake_index
+            .counters
+            .get(&domain)
+            .and_then(|counters| counters.get(counter.as_usize()))
+            .is_some_and(|counter| counter.deferred_value_owns_errors)
+    }
+
+    pub(crate) fn pending_range_counter(&self, node: TemplateIrNodeId) -> Option<NumericBindingId> {
+        let header = self.numeric_intake_index.nodes.get(node.index())?.header?;
+        match self.retained_range_headers[header.0].completion.as_ref()? {
+            RetainedRangeCompletion::RetainedCounter { counter, .. } => Some(*counter),
+            RetainedRangeCompletion::OperandSlots { .. } => None,
+        }
+    }
+
+    pub(crate) fn take_pending_template_node_intakes(
+        &mut self,
+        nodes: &[TemplateIrNodeId],
+    ) -> Vec<PendingNumericTemplateIntake> {
+        let sites = nodes
+            .iter()
+            .flat_map(|node| self.numeric_intake_index.nodes[node.index()].sites)
+            .flatten()
+            .collect();
+        self.take_numeric_intake_sites(sites)
+    }
+
+    fn take_numeric_intake_sites(
+        &mut self,
+        sites: Vec<NumericTemplateIntakeSiteId>,
+    ) -> Vec<PendingNumericTemplateIntake> {
         let mut taken = Vec::with_capacity(sites.len());
         let mut next_range_group = 0;
         let mut next_collection_group = 0;
@@ -942,6 +1063,108 @@ impl TemplateIrStore {
         }
 
         taken
+    }
+
+    /// Resolve an expression site's receiving context. Literal-only recipes can
+    /// complete here, including in constant declarations with no enclosing body.
+    pub(crate) fn claim_expression_intake(
+        &mut self,
+        node: TemplateIrNodeId,
+    ) -> Result<PendingNumericTemplateIntake, InfrastructureFailure> {
+        let position = NumericTemplateIntakePosition::Expression(node);
+        let site = self
+            .numeric_intake_index
+            .nodes
+            .get(node.index())
+            .and_then(|row| row.sites[position.intake_slot()])
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "template contribution has no registered expression intake",
+                )
+            })?;
+        if self.numeric_template_intakes[site.index()].state != NumericTemplateIntakeState::Retained
+        {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "template contribution intake was already claimed",
+            ));
+        }
+        Ok(self.take_expression_intake(site, position))
+    }
+
+    fn take_expression_intake(
+        &mut self,
+        site: NumericTemplateIntakeSiteId,
+        position: NumericTemplateIntakePosition,
+    ) -> PendingNumericTemplateIntake {
+        let record = &mut self.numeric_template_intakes[site.index()];
+        debug_assert_eq!(record.state, NumericTemplateIntakeState::Retained);
+        record.state = NumericTemplateIntakeState::Taken;
+        PendingNumericTemplateIntake {
+            site,
+            range_header: None,
+            collection_header: None,
+            position,
+            items: std::mem::take(&mut record.items),
+            expected: record.expected,
+            value_mode: record.value_mode,
+            suffix: std::mem::replace(&mut record.suffix, DeferredExpressionSuffix::None),
+            source_constraints: record.source_constraints,
+        }
+    }
+
+    pub(crate) fn resolve_expression_intake_receiver(
+        &mut self,
+        node: TemplateIrNodeId,
+        expected: ExpectedType,
+        output: ConstructionOutput,
+        witness: Option<SourceSpan>,
+        allow_text_interpolation: bool,
+    ) -> Result<Option<PendingNumericTemplateIntake>, InfrastructureFailure> {
+        let intake = self.node_mut(node)?;
+        let TemplateIrNodeKind::RetainedNumericIntake(RetainedNumericIntakeRole::Expression {
+            output: receiver,
+            receiver_witness,
+            text_body_interpolation,
+            ..
+        }) = &mut intake.kind
+        else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "unresolved contribution does not own an expression position",
+            ));
+        };
+        *receiver = Some(output);
+        *receiver_witness = witness;
+        *text_body_interpolation |= allow_text_interpolation;
+        let position = NumericTemplateIntakePosition::Expression(node);
+        let record = self
+            .numeric_intake_index
+            .nodes
+            .get(node.index())
+            .and_then(|row| row.sites[position.intake_slot()])
+            .and_then(|site| {
+                self.numeric_template_intakes
+                    .get_mut(site.index())
+                    .map(|record| (site, record))
+            });
+        let (site, record) = record.ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "expression contribution has no registered intake site",
+            )
+        })?;
+        if matches!(record.expected, ExpectedType::Infer) {
+            record.expected = expected;
+        }
+        if record.state != NumericTemplateIntakeState::Retained
+            || !matches!(record.suffix, DeferredExpressionSuffix::None)
+            || record.items.iter().any(is_pending_numeric_intake_item)
+        {
+            return Ok(None);
+        }
+        Ok(Some(self.take_expression_intake(site, position)))
     }
 
     /// Puts the completed value back in its authored intake position.

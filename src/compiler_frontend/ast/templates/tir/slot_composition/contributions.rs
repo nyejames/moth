@@ -13,7 +13,9 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, TemplateSegmentOrigin, TemplateType,
 };
-use crate::compiler_frontend::ast::templates::tir::node::{TemplateIrNode, TemplateIrNodeKind};
+use crate::compiler_frontend::ast::templates::tir::node::{
+    RetainedNumericIntakeRole, TemplateIrNode, TemplateIrNodeKind,
+};
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrId, TemplateIrNodeId, TemplateIrStore,
 };
@@ -433,8 +435,8 @@ fn loose_node_or_error(
 /// Groups loose TIR node IDs into logical contribution chunks.
 ///
 /// WHAT: walks loose nodes in authored order and splits them into chunks.
-///       A `ChildTemplate` node or a `Head`-origin `Text` / `DynamicExpression`
-///       node starts a new logical contribution. Whitespace-only body text
+///       A child template or head-origin contribution starts a new chunk,
+///       including a head whose operand has not completed. Whitespace-only body text
 ///       before a new contribution is carried with that contribution; meaningful
 ///       body text stays as its own chunk.
 /// WHY: whitespace handling stays local to TIR while preserving the existing
@@ -462,6 +464,12 @@ fn collect_loose_tir_contributions(
                     origin: TemplateSegmentOrigin::Head,
                     ..
                 }
+                | TemplateIrNodeKind::RetainedNumericIntake(
+                    RetainedNumericIntakeRole::Expression {
+                        origin: TemplateSegmentOrigin::Head,
+                        ..
+                    }
+                )
         );
 
         if starts_new_chunk {

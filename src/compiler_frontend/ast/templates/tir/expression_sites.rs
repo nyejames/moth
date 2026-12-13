@@ -36,6 +36,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) enum TemplatePayload<'expressions> {
     Expression(ExpressionView<'expressions>),
     LoopFailure(LoopFailureSite),
+    Retained(TemplateIrNodeId),
 }
 
 /// The generated-failure inputs of one structurally reachable loop header.
@@ -70,7 +71,7 @@ pub(crate) fn walk_tir_view_expression_payloads<'expressions>(
 ) -> Result<(), InfrastructureFailure> {
     let mut payload_visitor = |payload| match payload {
         TemplatePayload::Expression(expression) => visitor(expression),
-        TemplatePayload::LoopFailure(_) => Ok(()),
+        TemplatePayload::LoopFailure(_) | TemplatePayload::Retained(_) => Ok(()),
     };
     let mut state = PayloadWalkState::new(expressions, &mut payload_visitor, true);
     walk_view(&mut state, view, None, None)
@@ -108,7 +109,7 @@ pub(crate) fn walk_expression_payloads_with_nested_tir_views<'expressions>(
         TemplatePayload::Expression(expression) => {
             inspect_expression(expression, visitor, &mut pending.borrow_mut())
         }
-        TemplatePayload::LoopFailure(_) => Ok(()),
+        TemplatePayload::LoopFailure(_) | TemplatePayload::Retained(_) => Ok(()),
     };
     let mut state = PayloadWalkState::new(expressions, &mut inspect, true);
     loop {
@@ -409,11 +410,23 @@ where
         TemplateIrNodeKind::Slot { placeholder } => {
             walk_slot(state, view, placeholder, active_slot_plan, injection)?;
         }
+        TemplateIrNodeKind::RetainedNumericIntake(role) => {
+            (state.visitor)(TemplatePayload::Retained(node))?;
+            use super::node::RetainedNumericIntakeRole;
+            match role {
+                RetainedNumericIntakeRole::Expression { .. } => {}
+                RetainedNumericIntakeRole::ConditionalLoopCondition { body, .. }
+                | RetainedNumericIntakeRole::LoopRange { body, .. }
+                | RetainedNumericIntakeRole::LoopCollection { body, .. }
+                | RetainedNumericIntakeRole::ConditionalSelector { body, .. } => {
+                    walk_node(state, view, *body, active_slot_plan, injection)?
+                }
+            }
+        }
         TemplateIrNodeKind::Text { .. }
         | TemplateIrNodeKind::AggregateOutput
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. }
-        | TemplateIrNodeKind::RetainedNumericIntake(_)
         | TemplateIrNodeKind::Provenance(_) => {}
     }
     Ok(())

@@ -110,6 +110,12 @@ pub(crate) enum ConstTemplateValue {
     },
 }
 
+/// The eager reducer may already have published a nested ordered value.
+pub(crate) enum StagedTemplateValue {
+    Template(ConstTemplateValue),
+    Existing(ConstValueId),
+}
+
 /// User-facing or infrastructure failure while constructing the module store.
 #[derive(Debug)]
 pub(crate) enum ConstValueStoreError {
@@ -133,17 +139,16 @@ impl From<TemplateError> for ConstValueStoreError {
     fn from(error: TemplateError) -> Self {
         match error {
             TemplateError::Diagnostic(diagnostic)
-            | TemplateError::ReceiverlessCollection { diagnostic, .. }
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::Diagnostic(diagnostic)
-            }
-            TemplateError::InferredGenericElement { .. } => {
-                TemplateError::unconsumed_inferred_generic_element()
             }
             TemplateError::Diagnostics(_) => {
                 TemplateError::unlowered_statement_diagnostics().into()
             }
             TemplateError::Budget(exhaustion) => Self::Diagnostic(exhaustion.into_diagnostic()),
+            TemplateError::DeferredConstruction(_) => {
+                TemplateError::unlowered_construction().into()
+            }
             TemplateError::Infrastructure(error) => Self::Infrastructure(error),
         }
     }
@@ -1747,7 +1752,7 @@ impl ConstValueStore {
             expression,
             type_environment,
             strings,
-            template_builder,
+            &mut |template| template_builder(template).map(StagedTemplateValue::Template),
             false,
         )? {
             IngestedOrderedOperand::Value(value) => Ok(value),
@@ -1766,7 +1771,9 @@ impl ConstValueStore {
         expression: ExpressionView<'_>,
         types: &TypeEnvironment,
         strings: &mut StringTable,
-        template_builder: &mut impl FnMut(&Template) -> Result<ConstTemplateValue, ConstValueStoreError>,
+        template_builder: &mut impl FnMut(
+            &Template,
+        ) -> Result<StagedTemplateValue, ConstValueStoreError>,
         budget: &mut impl StagedValueBudget<TemplateError>,
         splice: bool,
         before_publish: impl FnOnce(usize) -> Result<(), TemplateError>,
@@ -1828,7 +1835,9 @@ impl IngestDestination<'_, '_> {
         expression: ExpressionView<'_>,
         type_environment: &TypeEnvironment,
         strings: &mut StringTable,
-        template_builder: &mut impl FnMut(&Template) -> Result<ConstTemplateValue, ConstValueStoreError>,
+        template_builder: &mut impl FnMut(
+            &Template,
+        ) -> Result<StagedTemplateValue, ConstValueStoreError>,
         splice: bool,
     ) -> Result<IngestedOrderedOperand, TemplateError> {
         let mut work = Vec::new();
@@ -1909,7 +1918,9 @@ impl IngestDestination<'_, '_> {
         &mut self,
         expression: ExpressionView<'a>,
         type_environment: &TypeEnvironment,
-        template_builder: &mut impl FnMut(&Template) -> Result<ConstTemplateValue, ConstValueStoreError>,
+        template_builder: &mut impl FnMut(
+            &Template,
+        ) -> Result<StagedTemplateValue, ConstValueStoreError>,
         work: &mut Vec<IngestFrame<'a>>,
     ) -> Result<Option<ConstValueId>, TemplateError> {
         self.step()?;
@@ -2001,7 +2012,12 @@ impl IngestDestination<'_, '_> {
                 Ok(None)
             }
             ExpressionOperationView::Template(template) => {
-                let result = template_builder(template)?;
+                let result = match template_builder(template)? {
+                    StagedTemplateValue::Template(template) => template,
+                    StagedTemplateValue::Existing(id) => {
+                        return self.occurrence(expression, id).map(Some);
+                    }
+                };
                 let bytes = expression
                     .occurrence_facts()
                     .map_or(0, |facts| facts.provenance.owned_allocation_bytes());

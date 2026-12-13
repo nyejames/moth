@@ -27,7 +27,7 @@ use super::{
     values::{
         attach_live_provenance, expression_with_value, hard_limit_error,
         publish_live_ordered_string, scalar_result_ast_bytes, stage_result_provenance,
-        template_error, unsupported_error,
+        unsupported_error,
     },
 };
 use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, MultiBindTargetKind, RangeLoopSpec};
@@ -720,9 +720,9 @@ impl ConstInterpreter<'_> {
             .transpose()?
             .and_then(|step| step.span())
             .or(span);
-        let operand = |expression, value| {
+        let operand = |expression, value| -> Result<_, ConstantFoldError> {
             let span = self.builder.view(expression)?.span();
-            const_range_operand_value(value, self.constants, span).map_err(template_error)
+            Ok(const_range_operand_value(value, self.constants, span)?)
         };
         let operands = ConstRangeOperands {
             start: operand(range.start, start)?,
@@ -732,8 +732,7 @@ impl ConstInterpreter<'_> {
                 .transpose()?,
         };
         let cursor =
-            ConstRangeCursor::for_execution(range, operands, MAX_LOOP_ITERATIONS, span, step_span)
-                .map_err(template_error)?;
+            ConstRangeCursor::for_execution(range, operands, MAX_LOOP_ITERATIONS, span, step_span)?;
         frames.push(
             ExecFrame::Range {
                 cursor,
@@ -934,7 +933,7 @@ impl ConstInterpreter<'_> {
         frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
-        let Some(counter) = cursor.next_counter().map_err(template_error)? else {
+        let Some(counter) = cursor.next_counter()? else {
             return Ok(());
         };
         let zero_based_index = cursor.iteration_count() - 1;
@@ -1054,8 +1053,7 @@ impl ConstInterpreter<'_> {
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         if let Some(index) = &loop_bindings.index {
-            let value =
-                const_iteration_index(index, position, self.constants).map_err(template_error)?;
+            let value = const_iteration_index(index, position, self.constants)?;
             self.bind_slot(
                 bindings,
                 index.id,

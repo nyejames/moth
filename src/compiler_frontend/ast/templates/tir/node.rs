@@ -400,7 +400,7 @@ pub(crate) enum RetainedNumericIntakeRole {
     Expression {
         expression_site: ExpressionSiteId,
         origin: TemplateSegmentOrigin,
-        output: ConstructionOutput,
+        output: Option<ConstructionOutput>,
         receiver_witness: Option<SourceSpan>,
         text_body_interpolation: bool,
     },
@@ -457,6 +457,34 @@ pub(crate) enum TemplateBranchSelectorKind {
 }
 
 impl RetainedNumericIntakeRole {
+    pub(crate) fn required_const_rejection(
+        &self,
+    ) -> crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason {
+        use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
+        match self {
+            Self::Expression { .. } => {
+                InvalidTemplateStructureReason::RuntimeValueInConstTemplateHead
+            }
+            Self::ConditionalLoopCondition { .. } => {
+                InvalidTemplateStructureReason::TemplateLoopConditionNotConst
+            }
+            Self::LoopRange { .. } => {
+                InvalidTemplateStructureReason::TemplateLoopRangeBoundsNotConst
+            }
+            Self::LoopCollection { .. } => {
+                InvalidTemplateStructureReason::TemplateLoopSourceNotConst
+            }
+            Self::ConditionalSelector {
+                kind: TemplateBranchSelectorKind::Bool,
+                ..
+            } => InvalidTemplateStructureReason::TemplateIfConditionNotConst,
+            Self::ConditionalSelector {
+                kind: TemplateBranchSelectorKind::OptionPresent,
+                ..
+            } => InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
+        }
+    }
+
     /// Whether this position completes into a control-flow owner node.
     ///
     /// WHY: placement readers (template root selection, head-prefix extraction, contribution shape)

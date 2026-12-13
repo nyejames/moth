@@ -105,11 +105,14 @@ impl StoredInsertUse {
     /// Ordinary expression completion consumes trailing newlines at the same boundary. Looking
     /// through them here still requires a head separator, so a continued operator or postfix
     /// cannot turn its left operand into an insert contribution.
-    pub(crate) fn head_item_terminator(token_stream: &AstCursor<'_>) -> Option<TokenTag> {
-        let mut offset = 1;
-        while let Some(token) = token_stream.token_ref_at_offset(offset) {
+    pub(crate) fn head_item_terminator(
+        token_stream: &AstCursor<'_>,
+        position: usize,
+    ) -> Option<TokenTag> {
+        let mut position = position + 1;
+        while let Some(token) = token_stream.token_ref_at(position) {
             match token.tag() {
-                TokenTag::NEWLINE => offset += 1,
+                TokenTag::NEWLINE => position += 1,
                 tag @ (TokenTag::TEMPLATE_CLOSE
                 | TokenTag::START_TEMPLATE_BODY
                 | TokenTag::COMMA) => {
@@ -122,7 +125,9 @@ impl StoredInsertUse {
     }
 
     pub(crate) fn at_reference(token_stream: &AstCursor<'_>, template_head_item: bool) -> Self {
-        if template_head_item && Self::head_item_terminator(token_stream).is_some() {
+        if template_head_item
+            && Self::head_item_terminator(token_stream, token_stream.position()).is_some()
+        {
             Self::TemplateHead
         } else {
             Self::Ordinary

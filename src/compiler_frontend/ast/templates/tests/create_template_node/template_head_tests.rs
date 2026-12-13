@@ -48,13 +48,6 @@ fn unrouted_scalar_head_is_rejected_at_the_scalar() {
         assert_eq!(range.end() as usize, start + scalar.len());
     };
     const UNSUPPORTED: &str = "invalid_template_structure.unsupported_type_in_template_head";
-    // `[3]` is a collection outside template-head parsing. Invoke the head parser directly,
-    // just as the paired single-item Char template fixture does.
-    let failure = parse_template_error("[3]");
-    let diagnostic = failure.first().expect("numeric head should be rejected");
-    assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0022");
-    assert_eq!(diagnostic.reason_key(), Some(UNSUPPORTED));
-    assert_scalar_span(diagnostic.primary_site(), "[3]", "3");
 
     for (template, scalar) in [
         ("[42: body]", "42"),
@@ -347,7 +340,7 @@ fn template_head_content_path_uses_stage0_resolution_without_project_resolver() 
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[@docs/intro.mtf]",
+        r#"[$html, @docs/intro.mtf:[""]]"#,
         &mut string_table,
         &mut span_builder,
         &mut path_fork,

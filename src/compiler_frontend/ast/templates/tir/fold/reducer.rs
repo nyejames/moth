@@ -18,7 +18,7 @@ use crate::compiler_frontend::ast::const_values::const_execution::{
 };
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstValueMetadata, StagedRoots,
-    StagedValueBudget,
+    StagedTemplateValue, StagedValueBudget,
 };
 use crate::compiler_frontend::ast::const_values::{
     ConstValueId, ConstValuePayload, ConstValueStore,
@@ -1853,9 +1853,9 @@ fn ingest_ordered_aggregate(
         .ok_or_else(ordered_lane_mismatch)?;
     let mut budget = EagerOrderedPublication::new(work, span);
     let type_id = context.expression_builder.view(root)?.value_type_id()?;
-    let templates = if type_may_hold_text_template(types, type_id) {
+    let templates = if type_may_hold_template(types, type_id) {
         let Some(templates) =
-            fold_ordered_text_leaves(root, output, context, span, fold_input, &mut budget)?
+            fold_ordered_template_leaves(root, output, context, span, fold_input, &mut budget)?
         else {
             return Ok(());
         };
@@ -1863,7 +1863,7 @@ fn ingest_ordered_aggregate(
     } else {
         Vec::new()
     };
-    let template_bytes = templates.capacity() * std::mem::size_of::<ConstTemplateValue>();
+    let template_bytes = templates.capacity() * std::mem::size_of::<StagedTemplateValue>();
     let mut templates = templates.into_iter();
     let result = context.const_values.ingest_staged_view(
         context.expression_builder.view(root)?,
@@ -1873,7 +1873,7 @@ fn ingest_ordered_aggregate(
             templates.next().ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::ConstantEvaluation,
-                    "Missing selected Text contribution.",
+                    "Missing selected template contribution.",
                 )
                 .into()
             })
@@ -1898,18 +1898,14 @@ fn ingest_ordered_aggregate(
     Ok(())
 }
 
-/// Scalar-only collections and option envelopes cannot retain Text TIR.
+/// Scalar builtins other than String cannot hold a template value.
 /// Nominal and other opaque types take the general template-aware path.
-fn type_may_hold_text_template(types: &TypeEnvironment, mut type_id: TypeId) -> bool {
+fn type_may_hold_template(types: &TypeEnvironment, mut type_id: TypeId) -> bool {
     loop {
-        if type_id == builtin_type_ids::STRING {
+        if type_id == builtin_type_ids::STRING || types.collection_shape(type_id).is_some() {
             return true;
         }
-        if let Some(element) = types
-            .collection_shape(type_id)
-            .map(|shape| shape.element_type)
-            .or_else(|| types.option_inner_type(type_id))
-        {
+        if let Some(element) = types.option_inner_type(type_id) {
             type_id = element;
         } else {
             return !matches!(types.get(type_id), Some(TypeDefinition::Builtin(_)));
@@ -1917,14 +1913,14 @@ fn type_may_hold_text_template(types: &TypeEnvironment, mut type_id: TypeId) -> 
     }
 }
 
-fn fold_ordered_text_leaves(
+fn fold_ordered_template_leaves(
     root: ExprId,
     output: &mut FoldOutputState,
     context: &mut TirFoldContext<'_>,
     span: Option<SourceSpan>,
     fold_input: &FoldTraversalInput<'_, '_>,
     budget: &mut EagerOrderedPublication,
-) -> FoldStep<Option<Vec<ConstTemplateValue>>> {
+) -> FoldStep<Option<Vec<StagedTemplateValue>>> {
     let mut pending = Vec::new();
     let mut templates = Vec::new();
     budget.push(&mut pending, root)?;
@@ -1948,24 +1944,48 @@ fn fold_ordered_text_leaves(
                     output.refusal = Some(refusal);
                     return Ok(None);
                 }
-                let value = match result.emission {
-                    TemplateEmission::Output(value) => value,
-                    TemplateEmission::NoOutput => {
-                        ConstStringValue::Text(context.string_table.intern(""))
+                output.record_selected_provenance(&result.provenance)?;
+                let staged = match result.emission {
+                    TemplateEmission::Collection {
+                        items: OrderedTemplateItems::Folded(items),
+                        collection_type,
+                        ..
+                    } => {
+                        let mut metadata = ConstValueMetadata::resolved(
+                            collection_type,
+                            span,
+                            ValueMode::ImmutableOwned,
+                        );
+                        metadata.synthetic_interface_provenance = result.provenance;
+                        StagedTemplateValue::Existing(publish_eager_ordered(
+                            context.const_values,
+                            context.string_table,
+                            metadata,
+                            items,
+                        )?)
                     }
                     TemplateEmission::Collection { .. } => {
-                        return Err(non_foldable_ordered_operand(span).into());
+                        return Err(ordered_lane_mismatch().into());
+                    }
+                    TemplateEmission::Output(value) => {
+                        budget.retain_text_value(
+                            &value,
+                            context.string_table,
+                            &result.provenance,
+                        )?;
+                        StagedTemplateValue::Template(ConstTemplateValue::Folded {
+                            value,
+                            provenance: result.provenance,
+                        })
+                    }
+                    TemplateEmission::NoOutput => {
+                        StagedTemplateValue::Template(ConstTemplateValue::Folded {
+                            value: ConstStringValue::Text(context.string_table.intern("")),
+                            provenance: result.provenance,
+                        })
                     }
                 };
-                budget.retain_text_value(&value, context.string_table, &result.provenance)?;
-                output.record_selected_provenance(&result.provenance)?;
-                budget.push(
-                    &mut templates,
-                    ConstTemplateValue::Folded {
-                        value,
-                        provenance: result.provenance,
-                    },
-                )?;
+                budget.push(&mut templates, staged)?;
             }
             ExpressionOperationView::Collection(_)
             | ExpressionOperationView::Struct { .. }

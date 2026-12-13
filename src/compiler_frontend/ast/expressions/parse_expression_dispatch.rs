@@ -1010,13 +1010,14 @@ fn dispatch_non_group_expression_token(
             };
             let receiving = TemplateReceivingEvidence {
                 classified_head_spread: Some(spread),
+                retain_inferred_output: true,
                 ordered_spread_receiver,
                 complete_spread_source_wrapper: state.complete_spread_source_wrapper,
                 ..receiving_hints
             };
             // An active group owns `)` and closes before the enclosing suffix is dispatched.
             let ordinary_operand = spread || !state.group_frames.is_empty();
-            let template_expression = parse_template_expression(
+            let parsed_template = parse_template_expression(
                 token_stream,
                 context,
                 type_interner,
@@ -1027,38 +1028,48 @@ fn dispatch_non_group_expression_token(
                 receiving,
                 string_table,
                 path_fork,
-            )?;
-
+            );
+            let parsed_template = match parsed_template {
+                result @ (Ok(_) | Err(ExpressionParseError::NumericDeferral(_))) => result,
+                Err(error) => return Err(error),
+            };
             reject_adjacent_operand(state.expression, opening)?;
-            if ordinary_operand || token_stream.current_tag() == TokenTag::CATCH {
-                push_expression_operand_with_span(
+            let continues = ordinary_operand || token_stream.current_tag() == TokenTag::CATCH;
+            if !continues {
+                reject_operand_after_value_template(
                     token_stream,
                     context,
                     type_interner,
-                    expression_builder,
-                    const_values,
+                    state,
                     string_table,
-                    state.expression,
-                    state.allow_boundary_catch,
-                    ExpressionOperandInput {
-                        operand: template_expression,
-                        wrapper_span: opening,
-                        template_head_item: state.template_head_item,
-                    },
                     path_fork,
                 )?;
-                return Ok(ExpressionTokenStep::Continue);
+                return Ok(ExpressionTokenStep::Return(parsed_template?));
             }
-            reject_operand_after_value_template(
+            let template_expression = match parsed_template {
+                Err(ExpressionParseError::NumericDeferral(deferred)) => {
+                    state.expression.extend(deferred.items);
+                    return Ok(ExpressionTokenStep::Continue);
+                }
+                result => result?,
+            };
+            push_expression_operand_with_span(
                 token_stream,
                 context,
                 type_interner,
-                state,
+                expression_builder,
+                const_values,
                 string_table,
+                state.expression,
+                state.allow_boundary_catch,
+                ExpressionOperandInput {
+                    operand: template_expression,
+                    wrapper_span: opening,
+                    template_head_item: state.template_head_item,
+                },
                 path_fork,
             )?;
-
-            Ok(ExpressionTokenStep::Return(template_expression))
+            Ok(ExpressionTokenStep::Continue)
         }
 
         TokenTag::COPY => {

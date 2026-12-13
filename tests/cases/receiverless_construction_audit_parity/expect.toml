@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "folded=text/3 divided=2 empty=0 prefix=2 const-length=2/2/1 heads=text/text/2/2 length=2/2/2/2/1 sum=3 row=0 prefix=2 recover=2/99 nested=1/1 empty-head=0 widths=16/6 spread=2 custom=42 wrap=prefix<p>5</p>/prefix<p>5</p> ready=43/42/44/45/46 structural-wrap=prefix<p>5</p>/prefix<p>5</p>/empty mixed=xprefix<p>5</p>/prefixx<p>5</p> joined=12 spread-prefix=6"

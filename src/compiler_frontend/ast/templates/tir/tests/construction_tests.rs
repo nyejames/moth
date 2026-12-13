@@ -19,6 +19,7 @@ fn finish_consumes_the_construction_context_and_records_real_depth() {
     let mut const_values = ConstValueStore::default();
     let mut construction = TemplateConstructionContext::new(Rc::clone(&store), None);
 
+    construction.set_output(super::super::ConstructionOutput::Text);
     let body_text = string_table.intern("leaf");
     construction.record_text(body_text, 4, None);
     let body_id = *construction

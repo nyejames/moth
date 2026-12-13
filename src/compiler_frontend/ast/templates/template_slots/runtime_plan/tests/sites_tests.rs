@@ -57,6 +57,9 @@ fn assert_authority_error(
     let error =
         result.expect_err(format!("{context} must surface as a broken-authority error").as_str());
     match error {
+        TemplateError::DeferredConstruction(_) => {
+            panic!("unexpected unresolved construction in prepared template test")
+        }
         TemplateError::Budget(exhaustion) => {
             panic!("expected broken authority, got budget refusal: {exhaustion:?}")
         }
@@ -70,8 +73,6 @@ fn assert_authority_error(
         }
         TemplateError::Diagnostic(_)
         | TemplateError::NonConstantReferenceInConstant(_)
-        | TemplateError::ReceiverlessCollection { .. }
-        | TemplateError::InferredGenericElement { .. }
         | TemplateError::Diagnostics(_) => {
             panic!("{context} must be an infrastructure error, not a user diagnostic",);
         }
@@ -412,13 +413,14 @@ fn missing_structural_authority_propagates_through_runtime_slot_site_planner() {
         TemplateError::Infrastructure(error) => {
             assert_eq!(error.primary.kind, InfrastructureFailureKind::Internal);
         }
+        TemplateError::DeferredConstruction(_) => {
+            panic!("unexpected unresolved construction in prepared template test")
+        }
         TemplateError::Budget(_) => {
             panic!("missing structural authority must not exhaust a compile-time budget");
         }
         TemplateError::Diagnostic(_)
         | TemplateError::NonConstantReferenceInConstant(_)
-        | TemplateError::ReceiverlessCollection { .. }
-        | TemplateError::InferredGenericElement { .. }
         | TemplateError::Diagnostics(_) => {
             panic!("missing structural authority must not become a user diagnostic");
         }

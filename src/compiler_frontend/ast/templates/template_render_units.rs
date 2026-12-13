@@ -304,7 +304,7 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_control_flow_render_
             }
         }
     };
-    if construction_context.output().is_ordered() {
+    if construction_context.is_ordered() {
         if let ControlFlowRenderTarget::Retained { body_root, .. } = target {
             request
                 .context

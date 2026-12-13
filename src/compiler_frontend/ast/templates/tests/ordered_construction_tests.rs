@@ -80,16 +80,37 @@ fn typed_ordered_construction_folds_i32_children() {
 }
 
 #[test]
-fn colon_templates_fold_to_text_with_and_without_a_string_receiver() {
-    for source in [
-        "label #= [:[3]]\nresult = label\n",
-        "label #String = [:[3]]\nresult = label\n",
+fn colon_templates_choose_their_receiver_before_materialising() {
+    for (body, expected) in [
+        ("[3]", &[3][..]),
+        ("[count]", &[3][..]),
+        ("[1][2]", &[1, 2][..]),
+        ("[:[1][2]]", &[1, 2][..]),
+    ] {
+        let source = format!("count #I32 = 3\nitems #= [:{body}]\nresult = items\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_i32_items(
+            &ast.const_values,
+            folded_collection(&ast, &source),
+            expected,
+        );
+    }
+    for (source, expected) in [
+        ("label #String = [:[3]]\nresult = label\n", "3"),
+        (
+            "count #I32 = 3\nlabel #= [:[count] items]\nresult = label\n",
+            "3 items",
+        ),
+        (
+            "count #I32 = 3\np #= [:<p>[$slot]</p>]\nlabel #= [p:[count]]\nresult = label\n",
+            "<p>3</p>",
+        ),
     ] {
         let (ast, _, strings) = parse_single_file_ast(source);
         let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast) else {
             panic!("expected a folded string in {source}");
         };
-        assert_eq!(strings.resolve(*text), "3", "{source}");
+        assert_eq!(strings.resolve(*text), expected, "{source}");
     }
 }
 
@@ -686,14 +707,11 @@ fn ordered_string_child_completes_default_only_wrapper() {
 }
 
 #[test]
-fn capacity_does_not_conflict_with_receiverless_collection_element_evidence() {
-    let source = "row [I32] = [1]\nfixed [3 I32] = [2]\nlabel = [:[row][fixed]]\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    assert_ast_diagnostic(
-        &failure,
-        "MOTH-SYNTAX-0022",
-        Some("invalid_template_structure.unsupported_type_in_template_head"),
-    );
+fn capacity_does_not_change_receiverless_collection_element_evidence() {
+    let source =
+        "row #[I32] = [1]\nfixed #[3 I32] = [2]\nitems #= [:[row][fixed]]\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1, 2]);
 }
 
 #[test]
@@ -939,12 +957,244 @@ fn ordered_brackets_do_not_constrain_postfix_literal_receivers() {
 }
 
 #[test]
-fn receiverless_text_keeps_the_first_non_renderable_contribution() {
-    let source = "row [I32] = [1]\nlabel = [:[row][missing]]\n";
-    assert_ast_diagnostic(
-        &parse_single_file_ast_diagnostic(source),
+fn receiverless_constructions_validate_inactive_authored_evidence() {
+    let source =
+        "row #[I32] = [1]\nmatrix #[[I32]] = [[2]]\nresult #= [:[row][if false:[matrix]]]\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
         "MOTH-SYNTAX-0022",
-        Some("invalid_template_structure.unsupported_type_in_template_head"),
+        Some("invalid_template_structure.ordered_construction"),
+    );
+    assert_eq!(ast_error_label_spans(diagnostic).len(), 1);
+    assert!(ast_first_error_rendered_message(&failure).contains("do not share one element type"));
+
+    let source = "fail #{value I32 -> I32: return 3 // value }\nmake #{ -> [I32]:\n    local_items = [:[if false:[fail(0)]][7]]\n    return local_items\n}\nitems #= make()\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[7]);
+}
+
+#[test]
+fn receiverless_ordinary_head_and_body_share_evidence() {
+    let source = "wide #U64 = 8\nitems #= [1:[wide]]\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let [first, last] = folded_collection(&ast, source) else {
+        panic!("expected a head and body contribution");
+    };
+    for (&item, expected) in [(first, 1), (last, 8)] {
+        let expected = FixedScalarValue::unsigned(FixedScalar::U64, expected).unwrap();
+        assert!(
+            matches!(ast.const_values.payload(item), Some(ConstValuePayload::FixedScalar(actual)) if *actual == expected)
+        );
+    }
+}
+
+#[test]
+fn receiverless_nested_control_uses_sibling_numeric_evidence() {
+    let source = "wide #[U64] = [8]\nitems #= [:[if true:[1]][wide]]\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let [first, second] = folded_collection(&ast, source) else {
+        panic!("expected both authored contributions");
+    };
+    for (&item, expected) in [(first, 1), (second, 8)] {
+        let expected = FixedScalarValue::unsigned(FixedScalar::U64, expected).unwrap();
+        assert!(
+            matches!(ast.const_values.payload(item), Some(ConstValuePayload::FixedScalar(actual)) if *actual == expected)
+        );
+    }
+}
+
+#[test]
+fn shared_control_spread_conflicts_with_authored_siblings_even_when_inactive() {
+    for source in [
+        "row #[4 I64] = [5, 6]\nitems #= [:[..row, if true:[1]][false]]\n",
+        "row #[4 I64] = [5, 6]\nitems #= [:[..row, if false:[1]][false]]\n",
+        "row #[4 I64] = [5, 6]\nmake {selected Bool -> [Bool]:\n    items = [:[..row, if selected:[1]][false]]\n    return items\n}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.ordered_construction"),
+        );
+        assert!(
+            ast_first_error_rendered_message(&failure).contains("do not share one element type")
+        );
+    }
+}
+
+#[test]
+fn an_inactive_wrapped_control_still_checks_the_text_prefix() {
+    for source in [
+        "card #= [:<p>[$slot]</p>]\nout #= [:[false, card, if false:[7]]]\n",
+        "card #= [:<p>[$slot]</p>]\ncheck {n I32 -> Bool: return false }\nf {:\n    n = 3\n    out = [:[check(n), card, if false:[7]]]\n}\n",
+    ] {
+        let error = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &error,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.unsupported_type_in_template_head"),
+        );
+    }
+}
+
+#[test]
+fn mixed_prefixes_without_a_wrapper_remain_conflicting() {
+    for source in [
+        "out #= ['x', \"prefix\":[5]]\n",
+        "out #= [\"prefix\", 'x':[5]]\n",
+    ] {
+        let error = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &error,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.ordered_construction"),
+        );
+    }
+}
+
+#[test]
+fn ready_and_deferred_contributions_report_the_later_authored_conflict() {
+    for (expression, earlier, earlier_length, later, length) in [
+        ("[:[if false:[n]][false]]", "n]][false", 1, "false]]", 5),
+        ("[:[[n]][matrix]]", "[n]][matrix", 1, "matrix]]", 6),
+        ("[wide, ..[n]:[true]]", "wide, ..", 4, "true]]", 4),
+    ] {
+        for (parameter, declaration) in [("n I64", ""), ("", "n = 3\n    ")] {
+            let source = format!(
+                "wide #I64 = 7\nmatrix #[[I64]] = [[7]]\nf {{{parameter}:\n    {declaration}out = {expression}\n    take(n)\n}}\ntake {{n I64:}}\n"
+            );
+            let error = parse_single_file_ast_diagnostic(&source);
+            let (code, reason) = if expression.contains("..") {
+                ("MOTH-TYPE-0001", None)
+            } else {
+                (
+                    "MOTH-SYNTAX-0022",
+                    Some("invalid_template_structure.ordered_construction"),
+                )
+            };
+            let diagnostic = assert_ast_diagnostic(&error, code, reason);
+            assert_spread_span(ast_error_primary_span(diagnostic), &source, later, length);
+            let labels = ast_error_label_spans(diagnostic);
+            assert_eq!(labels.len(), 1);
+            assert_spread_span(labels[0], &source, earlier, earlier_length);
+        }
+    }
+}
+
+#[test]
+fn inferred_conflicts_precede_later_operand_failures_and_respect_local_constraints() {
+    for (expression, earlier, earlier_len, later, later_len) in [
+        ("[:[true][wide][load(n)]]", "true][wide", 4, "wide][load", 4),
+        ("[:[wide][n][true]]", "wide][n", 4, "n][true", 1),
+    ] {
+        for (parameter, declaration) in [("n I32", ""), ("", "n = 3\n    ")] {
+            let source = format!(
+                "Fault = | detail I32 |\nload {{n I32 -> I64, Fault!: return! Fault(n) }}\nwide #I64 = 7\nneed {{n I32:}}\nf {{{parameter}:\n    {declaration}out = {expression}\n    need(n)\n}}\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-SYNTAX-0022",
+                Some("invalid_template_structure.ordered_construction"),
+            );
+            assert_spread_span(
+                ast_error_primary_span(diagnostic),
+                &source,
+                later,
+                later_len,
+            );
+            let labels = ast_error_label_spans(diagnostic);
+            assert_eq!(labels.len(), 1);
+            assert_spread_span(labels[0], &source, earlier, earlier_len);
+        }
+    }
+}
+
+#[test]
+fn open_sibling_origins_keep_distinct_explicit_receivers() {
+    for (parameters, declarations) in [("n I32, m I64", ""), ("", "n = 3\n    m = 4\n    ")] {
+        let source = format!(
+            "take32 {{n I32:}}\ntake64 {{n I64:}}\nf {{{parameters}:\n    {declarations}out = [:[n][m]]\n    take32(n)\n    take64(m)\n}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.ordered_construction"),
+        );
+        assert_spread_span(ast_error_primary_span(diagnostic), &source, "m]]", 1);
+        assert_spread_span(ast_error_label_spans(diagnostic)[0], &source, "n][m", 1);
+    }
+}
+
+#[test]
+fn both_operand_states_reject_ordered_values_in_text() {
+    for (parameter, declaration) in [("n I64", ""), ("", "n = 3\n    ")] {
+        for expression in ["[:value [[..[:[n]]]]]", "[card:[[..[:[n]]]]]"] {
+            let source = format!(
+                "card #= [:<p>[$slot]</p>]\nf {{{parameter}:\n    {declaration}out = {expression}\n    take(n)\n}}\ntake {{n I64:}}\n"
+            );
+            let error = parse_single_file_ast_diagnostic(&source);
+            assert_ast_diagnostic(
+                &error,
+                "MOTH-SYNTAX-0022",
+                Some("invalid_template_structure.unsupported_type_in_template_head"),
+            );
+            assert!(ast_first_error_rendered_message(&error).contains("[I64]"));
+        }
+    }
+}
+
+#[test]
+fn inferred_receivers_do_not_retype_named_arithmetic() {
+    for expression in [
+        "[wide:[n + 1]]",
+        "[:[wide][(n + 1)]]",
+        "[:[n + 1][wide]]",
+        "[n + 1:[wide]]",
+        "[:[wide][if false:[n * 2]]]",
+    ] {
+        for (parameter, declaration) in [("n I32", ""), ("", "n = 3\n    ")] {
+            let source = format!(
+                "wide #I64 = 7\nneed {{n I32:}}\nf {{{parameter}:\n    {declaration}out = {expression}\n    need(n)\n}}\n"
+            );
+            let error = parse_single_file_ast_diagnostic(&source);
+            assert_ast_diagnostic(
+                &error,
+                "MOTH-SYNTAX-0022",
+                Some("invalid_template_structure.ordered_construction"),
+            );
+            assert!(
+                ast_first_error_rendered_message(&error).contains("do not share one element type")
+            );
+        }
+    }
+}
+
+#[test]
+fn bare_postfix_has_the_same_boundary_for_ready_and_deferred_templates() {
+    for (parameter, binding, operand) in
+        [("", "", "3"), ("n I32", "", "n"), ("", "n = 3\n    ", "n")]
+    {
+        let source = format!(
+            "f {{{parameter} -> I32:\n    {binding}len = [:[{operand}]].length()\n    return len\n}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+        assert!(ast_first_error_rendered_message(&failure).contains("Unexpected token `.`"));
+    }
+    parse_single_file_ast("f { -> I32:\n    n = 3\n    return ([:[n]]).length()\n}\n");
+}
+
+#[test]
+fn a_typed_call_catch_checks_the_whole_newly_inferred_construction_argument() {
+    let source = "Failure = | message String |\npick {value I32 -> I32, Failure!: return value }\nobserve {step I32 -> I32:\n    limit = 3\n    return pick(([7:[step + limit]]).length()) catch then 99\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0051",
+        Some("invalid_fallible_handling.custom_error_mixed_with_implicit_failure"),
     );
 }
 
@@ -1135,7 +1385,7 @@ fn assert_folded_record_values(source: &str, expected: &[i64]) {
 
 #[test]
 fn eager_aggregate_folds_nested_text_with_the_selected_loop_binding() {
-    let source = "rows #[[String]] = [loop 0 to 2 |i|:[[[:[i]], [:x]]]]\nresult = rows\n";
+    let source = "rows #[[String]] = [loop 0 to 2 |i|:[[[$html:[i]], [:x]]]]\nresult = rows\n";
     let (ast, _, strings) = parse_single_file_ast(source);
     let [first, second] = folded_collection(&ast, source) else {
         panic!("expected two rows");
@@ -1298,31 +1548,23 @@ build {-> [Bool]:
 }
 
 #[test]
-fn spread_numeric_prefix_uses_an_explicit_receiver_but_keeps_default_inference() {
-    let source = "wide #[U64] = [9]\nitems #[U64] = [1, ..wide]\nresult = items\n";
-    let (ast, _, _) = parse_single_file_ast(source);
-    let [one, nine] = folded_collection(&ast, source) else {
-        panic!("expected both members of the spread construction");
-    };
-    for (&item, expected) in [(one, 1), (nine, 9)] {
-        let expected = FixedScalarValue::unsigned(FixedScalar::U64, expected).unwrap();
-        assert!(
-            matches!(ast.const_values.payload(item), Some(ConstValuePayload::FixedScalar(actual)) if *actual == expected)
-        );
+fn spread_supplies_numeric_element_evidence_in_either_order() {
+    for (items, order) in [("[1, ..wide]", [1, 9]), ("[..wide, 1]", [9, 1])] {
+        for annotation in ["#", "#[U64] "] {
+            let source =
+                format!("wide #[U64] = [9]\nitems {annotation}= {items}\nresult = items\n");
+            let (ast, _, _) = parse_single_file_ast(&source);
+            let [first, second] = folded_collection(&ast, &source) else {
+                panic!("expected both spread members");
+            };
+            for (&item, expected) in [(first, order[0]), (second, order[1])] {
+                let expected = FixedScalarValue::unsigned(FixedScalar::U64, expected).unwrap();
+                assert!(
+                    matches!(ast.const_values.payload(item), Some(ConstValuePayload::FixedScalar(actual)) if *actual == expected)
+                );
+            }
+        }
     }
-
-    let source = "wide #[U64] = [9]\nitems #= [1, ..wide]\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
-    assert_spread_span(ast_error_primary_span(diagnostic), source, "1, ..wide", 1);
-    let labels = ast_error_label_spans(diagnostic);
-    assert_eq!(labels.len(), 1, "{source}");
-    assert_spread_span(labels[0], source, "..wide", 2);
-    let message = ast_first_error_rendered_message(&failure);
-    assert!(
-        message.contains("I32") && message.contains("U64"),
-        "{message}"
-    );
 }
 
 #[test]

@@ -120,18 +120,15 @@ impl From<ExpressionTypingError> for ExpressionParseError {
 impl From<TemplateError> for ExpressionParseError {
     fn from(error: TemplateError) -> Self {
         match error {
-            TemplateError::Diagnostic(diagnostic)
-            | TemplateError::ReceiverlessCollection { diagnostic, .. } => {
-                Self::Diagnostic(diagnostic)
-            }
-            TemplateError::InferredGenericElement { .. } => {
-                TemplateError::unconsumed_inferred_generic_element()
-            }
+            TemplateError::Diagnostic(diagnostic) => Self::Diagnostic(diagnostic),
             TemplateError::Diagnostics(diagnostics) => Self::Diagnostics(diagnostics),
             TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::NonConstantReferenceInConstant(diagnostic)
             }
             TemplateError::Budget(exhaustion) => Self::Diagnostic(exhaustion.into_diagnostic()),
+            TemplateError::DeferredConstruction(_) => {
+                TemplateError::unlowered_construction().into()
+            }
             TemplateError::Infrastructure(error) => Self::Infrastructure(error),
         }
     }

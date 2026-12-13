@@ -16,6 +16,7 @@ use super::parse_expression_dispatch::{
 };
 use super::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources, ExpressionTrailingPolicy,
+    NumericFragmentRetention,
 };
 use crate::ast_log;
 use crate::compiler_frontend::ast::ScopeContext;
@@ -179,7 +180,7 @@ fn pending_typed_error_input<'a, 'env, 'tokens>(
     deferred_input.stop_at_adjacent_operand = input.stop_at_adjacent_operand;
     deferred_input.template_head_item = input.template_head_item;
     deferred_input.numeric_deferral_owner = input.numeric_deferral_owner;
-    deferred_input.retain_pending_numeric_fragment = input.retain_pending_numeric_fragment;
+    deferred_input.numeric_retention = input.numeric_retention;
     deferred_input.mismatch_context = input.mismatch_context;
     deferred_input
 }
@@ -193,12 +194,16 @@ fn finish_collected_fragment(
     // evaluated. The position's own receiving context travels with it so completion evaluates the
     // exact authored syntax at the resolved destination. An eligible origin boundary additionally
     // retains literal-only recipes, which a later exact receiver may still type.
-    let retained = if input.retain_pending_numeric_fragment {
-        crate::compiler_frontend::ast::numeric_construction::items_contain_pending(&nodes)
-    } else {
-        crate::compiler_frontend::ast::numeric_construction::items_contain_unresolvable_numeric(
-            &nodes,
-        )
+    use crate::compiler_frontend::ast::numeric_construction::{
+        item_is_literal_recipe_shape, items_contain_pending, items_contain_unresolvable_numeric,
+    };
+    let retained = match input.numeric_retention {
+        NumericFragmentRetention::UnresolvedOnly => items_contain_unresolvable_numeric(&nodes),
+        NumericFragmentRetention::LiteralRecipe => {
+            items_contain_unresolvable_numeric(&nodes)
+                || nodes.iter().all(item_is_literal_recipe_shape) && items_contain_pending(&nodes)
+        }
+        NumericFragmentRetention::AllPending => items_contain_pending(&nodes),
     };
     if retained {
         // A direct use of one pending origin at an exact receiving boundary is that origin's
@@ -439,7 +444,7 @@ fn create_expression_until_with_seeded_items_inner(
         },
     );
     inner_input.numeric_deferral_owner = input.numeric_deferral_owner;
-    inner_input.retain_pending_numeric_fragment = input.retain_pending_numeric_fragment;
+    inner_input.numeric_retention = input.numeric_retention;
     inner_input.stop_at_named_entry = input.stop_at_named_entry;
     inner_input.ordered_literal_receiver = input.ordered_literal_receiver;
     inner_input.complete_spread_source_wrapper = input.complete_spread_source_wrapper;
@@ -649,7 +654,8 @@ fn retain_pending_fragment_catch(
         fragment_span,
         DeferredExpressionSuffix::None,
     );
-    let Some(payload) = retain_pending_catch_handler(handled, protected_shape, suffix) else {
+    let Some(payload) = retain_pending_catch_handler(handled, protected_shape, suffix, catch_span)
+    else {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             "a parsed `catch` suffix was classified as postfix propagation",
@@ -811,6 +817,15 @@ pub(crate) fn fragment_typed_error_summary(
     expression_builder: &AstExpressionBuilder,
     items: &[ExpressionRpnItem],
 ) -> Result<(Option<TypedErrorFact>, Option<TypedErrorFact>), InfrastructureFailure> {
+    typed_error_summary_from_operands(expression_builder, |visit| visit(items))
+}
+
+pub(crate) fn typed_error_summary_from_operands(
+    expression_builder: &AstExpressionBuilder,
+    walk: impl FnOnce(
+        &mut dyn FnMut(&[ExpressionRpnItem]) -> Result<(), InfrastructureFailure>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(Option<TypedErrorFact>, Option<TypedErrorFact>), InfrastructureFailure> {
     /// Two producers share one error only when both are concrete and equal, or both retain the
     /// same shape. Any other pair stays a disagreement: a pending producer's type is not known
     /// until its shape completes, and the completion owner decides whether it really conflicts.
@@ -899,17 +914,24 @@ pub(crate) fn fragment_typed_error_summary(
                 }
                 // A retained operand continuation keeps its operand and postfix steps, so a
                 // pending method or builtin producer reaches the handler contract as the completed
-                // chain exposes it. Other deferred expression kinds are not walked here.
+                // chain exposes it. A deferred template likewise owns the authored operand fragments.
                 ExpressionRpnItem::PendingNumericExpression { expression, .. } => {
-                    if let DeferredExpression::OperandContinuation(continuation) =
-                        expression.as_ref()
-                    {
-                        collect_operand_continuation(
-                            expression_builder,
-                            continuation,
-                            first,
-                            conflicting,
-                        )?;
+                    match expression.as_ref() {
+                        DeferredExpression::OperandContinuation(continuation) => {
+                            collect_operand_continuation(
+                                expression_builder,
+                                continuation,
+                                first,
+                                conflicting,
+                            )?
+                        }
+                        DeferredExpression::Template(template) => {
+                            let (primary, secondary) = template.typed_errors;
+                            for fact in [primary, secondary].into_iter().flatten() {
+                                record(fact, first, conflicting);
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 _ => {}
@@ -1084,7 +1106,7 @@ pub(crate) fn fragment_typed_error_summary(
 
     let mut first = None;
     let mut conflicting = None;
-    collect(expression_builder, items, &mut first, &mut conflicting)?;
+    walk(&mut |items| collect(expression_builder, items, &mut first, &mut conflicting))?;
     Ok((first, conflicting))
 }
 
@@ -1266,7 +1288,8 @@ fn collect_expression_fragment_into(
                 || in_group,
             expression,
             next_number_negative: &mut next_number_negative,
-            retain_pending_numeric_fragment: input.retain_pending_numeric_fragment,
+            retain_pending_numeric_fragment: input.numeric_retention
+                == NumericFragmentRetention::AllPending,
             template_head_item,
             mismatch_context: input.mismatch_context,
             stop_at_adjacent_operand: input.stop_at_adjacent_operand && !in_group,
@@ -1504,7 +1527,7 @@ fn create_expression_until_with_policy(
     // this, a deferral raised inside a bounded parse would look like a swallowed sub-fragment and
     // its consumer could never retain the complete position.
     inner_input.numeric_deferral_owner = input.numeric_deferral_owner;
-    inner_input.retain_pending_numeric_fragment = input.retain_pending_numeric_fragment;
+    inner_input.numeric_retention = input.numeric_retention;
     inner_input.ordered_literal_receiver = input.ordered_literal_receiver;
     inner_input.complete_spread_source_wrapper = input.complete_spread_source_wrapper;
 

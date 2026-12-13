@@ -1015,6 +1015,7 @@ pub(crate) enum DeferredExpression {
     Collection(Box<DeferredCollectionLiteral>),
     /// A retained map literal whose key and value values may still hold numeric fragments.
     Map(Box<DeferredMapLiteral>),
+    Template(std::rc::Rc<crate::compiler_frontend::ast::templates::create_template_node::DeferredTemplateConstruction>),
 }
 
 /// One element, key or value of a retained collection or map literal.
@@ -1165,6 +1166,19 @@ pub(crate) trait DeferredExpressionCompletion<'env> {
         id: NumericContinuationId,
         expectations: &[TypeId],
     ) -> Result<Vec<AstNode>, ExpressionParseError>;
+
+    /// A template contribution completes under the constraint set it was authored with.
+    fn resolve_template_operand(
+        &mut self,
+        expression: DeferredNumericExpression,
+        constraints: crate::compiler_frontend::style_directives::SourceConstraintSet,
+    ) -> Result<OwnedExpr, ExpressionParseError>;
+
+    /// Install the remaining numeric intake positions before a deferred template becomes a value.
+    fn resolve_template_intake_positions(
+        &mut self,
+        nodes: &[crate::compiler_frontend::ast::templates::tir::TemplateIrNodeId],
+    ) -> Result<(), ExpressionParseError>;
 
     /// Complete one retained statement expression (condition, scrutinee, guard, produced value).
     fn resolve_statement_expression(
@@ -1811,6 +1825,12 @@ impl DetachedContinuations {
     }
 }
 
+#[derive(Debug)]
+enum TemplateLiteralConstraint {
+    Hint(KnownShapeId, TypeId, Option<SourceSpan>),
+    Peers(KnownShapeId, KnownShapeId),
+}
+
 /// One independent body-owned numeric construction domain.
 #[derive(Debug)]
 pub(crate) struct NumericConstructionState {
@@ -1836,6 +1856,7 @@ pub(crate) struct NumericConstructionState {
     forward_producers: Vec<ForwardProducer>,
     /// Edges of declared-substitution nodes, addressed by the ranges those nodes hold.
     declared_bindings: Vec<KnownShapeBinding>,
+    template_literal_constraints: Vec<TemplateLiteralConstraint>,
     /// True once the owning body has completed and released its construction tables.
     released: bool,
 }
@@ -1861,8 +1882,62 @@ impl NumericConstructionState {
             continuations: Vec::new(),
             forward_producers: Vec::new(),
             declared_bindings: Vec::new(),
+            template_literal_constraints: Vec::new(),
             released: false,
         }
+    }
+
+    pub(crate) fn defer_template_literal_hint(
+        &mut self,
+        shape: KnownShapeId,
+        type_id: TypeId,
+        span: Option<SourceSpan>,
+    ) {
+        self.template_literal_constraints
+            .push(TemplateLiteralConstraint::Hint(shape, type_id, span));
+    }
+
+    pub(crate) fn defer_template_literal_peers(&mut self, left: KnownShapeId, right: KnownShapeId) {
+        self.template_literal_constraints
+            .push(TemplateLiteralConstraint::Peers(left, right));
+    }
+
+    pub(crate) fn apply_template_literal_constraints(
+        &mut self,
+        environment: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
+    ) {
+        use crate::compiler_frontend::ast::numeric_known_shape::{
+            join_open_template_literal_peers, register_open_literal_shape_hint,
+        };
+        for constraint in std::mem::take(&mut self.template_literal_constraints) {
+            match constraint {
+                TemplateLiteralConstraint::Hint(shape, type_id, span) => {
+                    register_open_literal_shape_hint(self, environment, shape, type_id, span)
+                }
+                TemplateLiteralConstraint::Peers(left, right) => {
+                    join_open_template_literal_peers(self, environment, left, right)
+                }
+            }
+        }
+    }
+
+    pub(crate) fn class_accepts_template_literal_hint(&mut self, class: NumericClassId) -> bool {
+        let root = self.find_root(class).as_usize();
+        let row = &self.classes[root];
+        !row.forward && row.family.is_some() && row.first_receiver.is_none()
+    }
+
+    pub(crate) fn template_literal_peer_type(
+        &mut self,
+        class: NumericClassId,
+    ) -> Option<(TypeId, Option<SourceSpan>)> {
+        let root = self.find_root(class).as_usize();
+        let row = &self.classes[root];
+        if row.differing_receiver.is_some() {
+            return None;
+        }
+        row.first_receiver
+            .map(|witness| (witness.type_id, witness.span))
     }
 
     /// Intern one known-shape node and return its dense ID.
@@ -2672,6 +2747,7 @@ impl NumericConstructionState {
         self.continuations = Vec::new();
         self.forward_producers = Vec::new();
         self.declared_bindings = Vec::new();
+        self.template_literal_constraints = Vec::new();
         self.released = true;
     }
 
@@ -3428,6 +3504,7 @@ pub(crate) fn retained_known_shape(items: &[ExpressionRpnItem]) -> Option<KnownS
             match expression.as_ref() {
                 DeferredExpression::Collection(literal) => Some(literal.shape),
                 DeferredExpression::Map(literal) => Some(literal.shape),
+                DeferredExpression::Template(template) => Some(template.shape),
                 DeferredExpression::CatchHandler(payload) => payload.protected_shape,
                 DeferredExpression::ValueBlock(_) | DeferredExpression::OperandContinuation(_) => {
                     None

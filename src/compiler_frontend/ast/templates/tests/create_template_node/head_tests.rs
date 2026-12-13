@@ -414,6 +414,8 @@ fn parse_runtime_template_without_validation(
         Some(token_stream.current_span()),
     );
 
+    construction_context
+        .set_output(crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text);
     let opening_span = Some(token_stream.current_span());
     let parsed_head = parse_template_head(
         &mut token_stream,

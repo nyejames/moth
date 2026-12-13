@@ -812,7 +812,7 @@ impl ReachableExpressionSiteWalk<'_> {
 /// WHY: reachability only needs the site IDs, while payload collection needs the
 ///      structural expressions as override fallbacks. Sharing this traversal
 ///      keeps loop-header shape validation identical on both paths.
-fn visit_loop_header_expression_sites(
+pub(super) fn visit_loop_header_expression_sites(
     header: &TemplateLoopHeader,
     header_sites: &TemplateLoopHeaderExpressionSites,
     mut visit: impl FnMut(ExpressionSiteId, ExprId) -> Result<(), InfrastructureFailure>,
