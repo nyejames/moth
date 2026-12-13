@@ -139,7 +139,7 @@ The grammar and retained constraints can be delivered before closure execution. 
 
 ## 5. Exact semantic reservation and evidence ownership
 
-Protect the exact Moth source names `NOT_FAIL`, `NOT_USE_FAST_MATH` and `NOT_SUSPEND` in semantic name resolution, analogous to `ANY`. Do not place them in the shared lexical keyword/reserved-word inventory. A user cannot redefine, shadow, import or alias a declaration to one of these exact names. Do not create a case-insensitive or leading-underscore reservation. `not_fail`, `NotFail`, `_NOT_FAIL` and all three spellings in MON remain available subject to ordinary category and lexical rules. Do not reserve future candidate names.
+Protect the exact Moth source names `NOT_FAIL`, `NOT_USE_FAST_MATH` and `NOT_SUSPEND` in semantic name resolution, analogous to `ANY`. Do not place them in the shared lexical keyword/reserved-word inventory. A user cannot redefine, shadow, import or alias a declaration to one of these exact names. Do not create a case-insensitive or leading-underscore reservation. `not_fail`, `NotFail` and `_NOT_FAIL` remain available in Moth subject to ordinary category and lexical rules. All exact and variant spellings remain available as MON names. Do not reserve future candidate names.
 
 Use one compiler-owned exact-name classifier/identity for the three constraints. In a head or prefix obligation position, `must` selects this vocabulary. At a type/trait conformance site, use the existing trait resolver and reject a builtin constraint as the wrong contract kind. Resolve context structurally before naming. Unknown names in constraint position receive a constraint-specific error, never an implicit trait lookup or value lookup.
 
