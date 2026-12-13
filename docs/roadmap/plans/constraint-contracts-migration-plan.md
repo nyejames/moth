@@ -6,7 +6,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Queued for design approval | Activation pending | Delivered coordinated syntax, unified Custom Types, shared frontend preparation and remaining const-function integration | Verify current owners and migrate the existing constraint verifier's inputs |
+| Queued | Activation pending | Delivered coordinated syntax, unified Custom Types, shared frontend preparation and remaining const-function integration | Verify current owners and migrate the existing constraint verifier's inputs |
 
 ## Prerequisites and scope
 
@@ -62,7 +62,7 @@ Use the existing constraint fixtures and subsystem tests as primary owners. Migr
 
 | Contract | Required coverage |
 | --- | --- |
-| Exact names | Reject exact-name redeclaration, import/alias collision, wrong contract kind and unknown constraint. Accept lower/Pascal/leading-underscore alternatives and equivalent MON labels/schema names. No new lexical reservations. |
+| Exact names | Reject exact-name redeclaration, import/alias collision, wrong contract kind and unknown constraint. Reject user-authored constraint declarations and application syntax outside the builtin set until their separate design is delivered. Accept lower/Pascal/leading-underscore alternatives and equivalent MON labels/schema names. No new lexical reservations. |
 | Callable heads | Functions/methods/generics, constraint-only heads, optional trailing comma, nested callback heads and closure literals, malformed comma/arrow/colon, duplicate and wrong placement. Retired prefix callable and dollar constraint forms reject. |
 | Prefix statements | Single assignment, complete return, loop and branch headers/bodies, plain scope, entry statements, multiple constraints, independent stacked fast mode/region; blank-line/dangling/unsuitable targets reject. Preserve true existing runtime fragment eligibility. |
 | Numeric semantics | Checked overflow and recovery, trap-free wrapping add, possible fast trap, Dec unaffected, range guard, compound write-back, selected folded fast witness and static branch/handler evidence. Both profiles agree. |
@@ -76,7 +76,7 @@ Use the existing constraint fixtures and subsystem tests as primary owners. Migr
 
 At activation replace obsolete grammar and examples in the canonical constraints, directives, callable, traits, closures, Channels and comments/naming references and their Basic companions. Move `$fast_math` terminology from constraint to behaviour modifier without changing arithmetic policy. Update the cheatsheet, compiler design (retained heads, AST/HIR evidence, canonical interface and summary convergence), developer language routing, numeric backend and error/cast references, public API references, external binding/trust docs and progress matrix. Use `NOT_FAIL` and `NOT_USE_FAST_MATH` in executable listings only when the migration is supported. Preserve status honesty for callbacks and suspension.
 
-Inspect the later plans and living package programmes for stale source syntax and duplicate parser/proof responsibilities. The closure work consumes declared nested constraints and delivers actual invocation checking and non-suspension evidence. Channels consumes the established proof, extending it to real waits and joins. Fast Core Math and official foreign-binding trust consume the same underlying hazard facts, not an alternate constraint system. Reusable generics, later memory work and tooling consume the completed contracts. Keep current proof-budget and whole-proof research inactive. If PR #62 is integrated, reconcile its exploratory `$ensures` spelling with the future path-based `must` direction without accepting or implementing that grammar.
+Inspect the later plans and living package programmes for stale source syntax and duplicate parser/proof responsibilities. The closure work consumes declared nested constraints and delivers actual invocation checking and non-suspension evidence. Channels consumes the established proof, extending it to real waits and joins. Fast Core Math and official foreign-binding trust consume the same underlying hazard facts, not an alternate constraint system. Reusable generics, later memory work and tooling consume the completed contracts. Keep current proof-budget and whole-proof research inactive. The [verified constraints research](../../verified-constraints-proposal.md) owns the later named, importable specification direction. Consume no future proof grammar or machinery in this migration.
 
 Do not edit historical evidence into new syntax and do not rewrite the in-flight coordinated cutover. Use the live post-cutover corpus ledger to remove old syntax and obsolete parser/metadata paths. Update the permanent authorities before retiring this plan.
 
