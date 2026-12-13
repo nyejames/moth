@@ -44,9 +44,9 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Remaining const-function work](./plans/const-functions-evaluation-foundation-and-semantics-plan.md) - **Paused until the required preparation checkpoint.** Preserve local and imported immutable receiver delivery, finish remaining Phase 5 obligations, decide stepped-loop support and finish package workloads and final integration. These phases do not block syntax. Selected fixed-capacity signature readiness belongs to post-syntax preparation.
 
-- [Constraint contracts in callable heads and statements](./plans/constraint-contracts-migration-plan.md) - Queued for design approval after the coordinated syntax, shared frontend preparation and remaining const integration. Adopt the [constraint contract design](../constraint-and-structured-comments-design.md): use `must NOT_FAIL`, `must NOT_USE_FAST_MATH` and `must NOT_SUSPEND` in callable heads and trait requirements, and the two numeric constraints on complete statements. Protect exact constraint names through semantic resolution, separate required guarantees from proven effects and retain nested callback contracts. Keep `$fast_math` as a preceding behaviour modifier. Closure execution and suspension proof retain their separate delivery gates.
+- [Constraint contracts in callable heads and statements](./plans/constraint-contracts-migration-plan.md) - **Accepted design, queued** after the coordinated syntax, shared frontend preparation and remaining const integration. Adopt the [constraint contract design](../constraint-and-structured-comments-design.md): use `must NOT_FAIL`, `must NOT_USE_FAST_MATH` and `must NOT_SUSPEND` in callable heads and trait requirements, and the two numeric constraints on complete statements. Protect exact constraint names through semantic resolution, separate required guarantees from proven effects and retain nested callback contracts. Keep `$fast_math` as a preceding behaviour modifier. Closure execution and suspension proof retain their separate delivery gates.
 
-- [Structured documentation and TODO comments](./plans/structured-comments-migration-plan.md) - Queued for design approval. Replace source `$doc` and `$todo` with `--[...]` documentation and discarded template `$todo` comments. Reuse ordinary compile-time template semantics, metadata ownership and the existing balanced discard mechanism. No runtime fragments or compatibility forms.
+- [Structured documentation and TODO comments](./plans/structured-comments-migration-plan.md) - **Accepted design, queued.** Replace source `$doc` and `$todo` with `--[...]` documentation and discarded template `$todo` comments. Reuse ordinary compile-time template semantics, metadata ownership and the existing balanced discard mechanism. No runtime fragments or compatibility forms.
 
 - [Constrained closures](./plans/constrained-closures.md) - Queued after the coordinated grammar, unified Custom Type construction/publication, pattern-place capabilities and retained `must` contracts. Reuse ordinary callable bodies for contextual callbacks with complete result/error contracts, finite nested receiving signatures and ordinary input defaults. Deliver call-bounded callbacks and owner-retained handlers, including declared common/payload slots and borrowed slot captures. Exposing either form requires validated call effects, independent callable control/numeric ownership and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries. Consume the delivered shared grammar and nested guarantee contracts. Prove callback requirements on admission, forwarding and replacement and supply the shared non-suspension evidence before invocation is supported.
 
@@ -82,6 +82,8 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [contextual constants - design draft](./plans/html-builder-contextual-constants-draft.md) - look at reopening this later.
 contextual constants are useful for things like components that want to use builder compile time info at the point of their actual use (e.g canonical page url).
+
+- [Verified constraints with Moth predicates](../verified-constraints-proposal.md) - **Pending design, reopen in late beta after built-in testing.** Explore user-authored ALL_CAPS constraint declarations with typed Bool predicate bodies, ordinary module/package selection and `must` application. Try the scalar proof and counterexample witnesses before settling the final design. Consider parameterised specifications and richer mathematical properties later. This is a design review point, not a scheduled implementation or prerequisite for the builtin constraint migration.
 
 ## Adding and maintaining plans
 
@@ -379,15 +381,14 @@ until their contracts are settled.
 
 ## Possible additional constraints
 
-The [constraint contract and structured comment design](../constraint-and-structured-comments-design.md) separates the queued `must` migration from future proof research. Revisit whole-function predicates in late beta after built-in testing, exploring an explicit proof path such as `must @proofs/capped_sum` instead of introducing another directive or globally reserving each property. Package-defined specifications and proof evidence remain research. No proof paths, solver or extensible verifier are authorised by the migration.
+The [constraint contract design](../constraint-and-structured-comments-design.md) separates the queued builtin `must` migration from [named mathematical proof research](../verified-constraints-proposal.md). Reopen the latter at its late-beta review point above. User-authored constraints remain pending design. The migration authorises no new proof syntax, solver or extensible verifier.
 
 The delivered Alpha constraints foundation implements `$fast_math`, `$safe_math`
 and `$infallible`. The queued migration retains `$fast_math` as a mode and
-replaces the guarantee spellings with `must` contracts. Its accepted scope need not grow into a general effects
-system. Future restrictions require their own design and cost justification,
+replaces the guarantee spellings with `must` contracts. Its accepted scope need not grow into a general effects system. Future restrictions require their own design and cost justification,
 not reserved syntax or speculative compiler machinery.
 
-Explore `$pure`, `$no_io` and possibly `$no_wrap` later. These remain future
+Explore purity, absence of IO and possibly absence of wrapping later. These remain future
 design only. A no-wrap restriction could allow fast trapping arithmetic while
 prohibiting possible modular overflow. Its exact proof rules are open. Purity
 needs a contract for observable mutation, ambient reads and nondeterminism.
@@ -400,9 +401,7 @@ ordinary canonical summaries.
 arithmetic or a general wrap-or-trap control. Its source contract lives in the
 [constraints reference](../docs/directives/constraints.mtf). The progress
 matrix should retain a labelled future-design reminder, separate from accepted
-implementation rows. `$pure`, `$no_io` and `$no_wrap` are not implemented,
-accepted directive syntax or permissions granted to source. Preserve the
-restriction-oriented name **constraints**.
+implementation rows. No new builtin constraint names or source permissions are accepted for these properties. Review the stability of the unqualified builtin vocabulary before beta. Preserve the restriction-oriented name **constraints**.
 
 ## Optional post-semantic ordinary-function folding (low priority)
 
