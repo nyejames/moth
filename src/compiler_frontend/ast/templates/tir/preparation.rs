@@ -71,6 +71,7 @@ pub(crate) enum TemplatePreparationMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TemplatePreparationFacts {
     pub(crate) is_const_evaluable_shape: bool,
+    pub(crate) has_retained_numeric_intakes: bool,
     pub(crate) has_unfilled_slot_occurrences: bool,
     pub(crate) has_open_slots: bool,
     /// True when nested `$in` contributions remain unconsumed in this exact view.
@@ -144,6 +145,7 @@ struct PreparationWalk<'scope> {
     visiting_nodes: FxHashSet<PreparationNodeKey>,
     visiting_slot_plans: FxHashSet<PreparationSlotPlanKey>,
     runtime_reason: Option<RuntimeTemplateReason>,
+    has_retained_numeric_intakes: bool,
     mode: TemplatePreparationMode,
     const_diagnostic: Option<DiagnosticDraft>,
     source_scope: Option<&'scope ScopeContext>,
@@ -257,6 +259,7 @@ impl<'scope> PreparationWalk<'scope> {
             visiting_nodes: FxHashSet::default(),
             visiting_slot_plans: FxHashSet::default(),
             runtime_reason: None,
+            has_retained_numeric_intakes: false,
             mode,
             const_diagnostic: None,
             source_scope,
@@ -518,6 +521,7 @@ fn prepare_tir_view_in_scope(
         identity: view.identity(),
         facts: TemplatePreparationFacts {
             is_const_evaluable_shape: facts.const_evaluable,
+            has_retained_numeric_intakes: walk.has_retained_numeric_intakes,
             has_unfilled_slot_occurrences: facts.has_unfilled_slots,
             has_open_slots: facts.has_unresolved_slots,
             // Standalone root helpers are represented by the final kind and outcome above.
@@ -1013,6 +1017,7 @@ impl PreparationWalk<'_> {
                 // position's ready form would report.
                 TemplateIrNodeKind::Provenance(_) => Ok(PreparationFacts::const_value()),
                 TemplateIrNodeKind::RetainedNumericIntake(intake_role) => {
+                    self.has_retained_numeric_intakes = true;
                     let mut facts = PreparationFacts::default();
                     self.record_role_runtime(
                         &mut facts,

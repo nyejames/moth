@@ -1044,11 +1044,11 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
             calls_data::invalid_collection_type(
                 InvalidCollectionTypeReason::InitializerExceedsFixedCapacity {
                     capacity: 2,
-                    length: 3,
+                    length: Some(3),
                 },
                 None,
             ),
-            "Collection literal has more items than the fixed collection capacity allows.",
+            "Collection construction has an upper bound of 3 elements, exceeding fixed capacity 2.",
             "InitializerExceedsFixedCapacity",
         ),
         (

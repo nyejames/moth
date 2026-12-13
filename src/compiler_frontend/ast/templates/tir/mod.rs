@@ -184,11 +184,13 @@ pub(crate) use slot_composition::{
     resolve_supplied_guards_in_wrapper_tree, stored_insert_contribution_templates,
 };
 
+pub(in crate::compiler_frontend::ast) use capacity_proof::prove_fixed_template_capacity;
 pub(crate) use construction_context::{
     ConstructionContribution, ContributionEvidence, TemplateConstructionContext,
 };
+mod capacity_proof;
 pub(crate) use construction_output::{
-    ConstructionOutput, ContributionPosition, OrderedReceiverRejection, TemplateReceivingEvidence,
+    ConstructionOutput, ContributionPosition, TemplateReceivingEvidence,
     construction_establishes_text, control_shares_receiver, is_layout_text,
     resolve_construction_output, spread_operand_error,
 };

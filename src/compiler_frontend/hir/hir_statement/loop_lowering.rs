@@ -22,7 +22,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::numeric_operators::{NumericOperator, NumericSemantics};
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
-use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
+use crate::compiler_frontend::external_packages::ExternalFunctionId;
 use crate::compiler_frontend::hir::blocks::HirLocal;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
@@ -225,6 +225,12 @@ struct CollectionLoopRuntime<'source> {
     locals: CollectionLoopLocals,
     mode: CollectionLoopMode<'source>,
     types: CollectionLoopTypes,
+}
+
+#[derive(Clone, Copy)]
+enum CollectionIterationOrigin {
+    Statement(Option<SourceSpan>),
+    Construction,
 }
 
 pub(crate) type LoopFirstEntry<'a> =
@@ -1495,7 +1501,7 @@ impl<'a> HirBuilder<'a> {
             iterable,
             step,
             span_ref,
-            span,
+            CollectionIterationOrigin::Statement(span),
             LoopBodyEmitter::repeating(|builder: &mut HirBuilder<'_>| {
                 builder.lower_statement_sequence(expressions, body)
             }),
@@ -1516,7 +1522,12 @@ impl<'a> HirBuilder<'a> {
         // Template loops are generated scaffolding: headers stay spanless. Statement
         // loops use the span-aware entry below with the authored `for` span.
         self.lower_collection_loop_with_body_emitter_and_span(
-            bindings, iterable, step, span_ref, None, emitter,
+            bindings,
+            iterable,
+            step,
+            span_ref,
+            CollectionIterationOrigin::Construction,
+            emitter,
         )
     }
 
@@ -1535,7 +1546,7 @@ impl<'a> HirBuilder<'a> {
         iterable: ExpressionView<'_>,
         step: Option<ExprId>,
         span_ref: &Option<SourceSpan>,
-        span: Option<SourceSpan>,
+        origin: CollectionIterationOrigin,
         emitter: LoopBodyEmitter<
             '_,
             impl FnMut(&mut HirBuilder<'_>) -> Result<(), HirConstructionFailure>,
@@ -1547,6 +1558,10 @@ impl<'a> HirBuilder<'a> {
         let types = self.collection_iteration_types(iterable)?;
         let step = step.map(|step| iterable.bind(step)).transpose()?;
         let runtime = self.create_collection_loop_runtime(types, step, span_ref)?;
+        let span = match origin {
+            CollectionIterationOrigin::Statement(span) => span,
+            CollectionIterationOrigin::Construction => None,
+        };
         let source = self.lower_expression_value_to_current_block(iterable)?;
         let LoopBodyEmitter {
             first_entry,
@@ -1844,13 +1859,11 @@ impl<'a> HirBuilder<'a> {
             .module
             .expressions
             .append_values(&[iterable_for_length], *span_ref)?;
-        self.emit_statement_kind_with_span(
-            HirStatementKind::Call {
-                target: CallTarget::External(ExternalFunctionId::CollectionLength),
-                args: length_args,
-                results: vec![HirLocalDestination::Define(runtime.locals.length)],
-            },
-            span_ref,
+        self.emit_generated_collection_call(
+            ExternalFunctionId::CollectionLength,
+            length_args,
+            vec![HirLocalDestination::Define(runtime.locals.length)],
+            *span_ref,
             length_span,
         )
     }

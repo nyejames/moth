@@ -834,6 +834,7 @@ fn dispatch_non_group_expression_token(
             };
             let mut literal_state = LiteralParseState {
                 expected_type,
+                construction_receiver: state.construction_receiver,
                 value_mode: state.value_mode,
                 expression: state.expression,
                 next_number_negative: state.next_number_negative,

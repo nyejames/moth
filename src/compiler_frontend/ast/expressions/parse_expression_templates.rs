@@ -13,6 +13,7 @@ use crate::compiler_frontend::ast::const_values::store::{
 };
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::failure_classification::pending_authored_expression_failure_facts;
+use crate::compiler_frontend::ast::fixed_capacity::{construct_fixed_chars, fixed_char_receiver};
 use crate::compiler_frontend::ast::templates::create_template_node::{
     TemplatePosition, is_moth_template_content_constant_path,
 };
@@ -22,9 +23,8 @@ use crate::compiler_frontend::ast::templates::template_folding::{
     OrderedTemplateItems, TemplateEmission,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, TemplatePreparationMode, TemplatePreparationOutcome,
-    TemplateReceivingEvidence, TemplateTirPhase, TirView, fold_prepared_template,
-    prepare_tir_view_with_source_scope,
+    TemplatePreparationMode, TemplatePreparationOutcome, TemplateReceivingEvidence,
+    TemplateTirPhase, TirView, fold_prepared_template, prepare_tir_view_with_source_scope,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -82,7 +82,7 @@ pub(super) fn parse_template_expression(
         && !crate::compiler_frontend::ast::templates::tir::is_layout_text(
             string_table.resolve(text),
         )
-        && matches!(
+        && let Ok(Some(output)) =
             crate::compiler_frontend::ast::templates::tir::resolve_construction_output(
                 TemplateReceivingEvidence {
                     text_receiver: true,
@@ -92,12 +92,22 @@ pub(super) fn parse_template_expression(
                 token_stream,
                 string_table,
                 crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context, expression_builder, const_values, path_fork, environment: type_interner.environment() },
-            ),
-            Ok(Some(ConstructionOutput::Text))
-        )
+            )
+        && output.is_text()
     {
         token_stream.set_position(token_stream.position() + 4)?;
         maybe_consume_closing_parenthesis(token_stream, consume_closing_parenthesis);
+        if let Some(receiver) = fixed_char_receiver(output.result_type(), type_interner.environment()) {
+            return construct_fixed_chars(
+                string_table.resolve(text),
+                receiver,
+                template_span,
+                *value_mode,
+                type_interner.environment_mut_for_derived_types(),
+                expression_builder,
+                const_values,
+            );
+        }
         let value = const_values.insert_resolved(
             builtin_type_ids::STRING,
             ConstValuePayload::String(ConstStringValue::Text(text)),
@@ -172,15 +182,13 @@ pub(super) fn parse_template_expression(
                 )
             })?
     };
-    let result_type = match output {
-        ConstructionOutput::Text => builtin_type_ids::STRING,
-        ConstructionOutput::Ordered {
-            collection_type, ..
-        } => collection_type,
-    };
+    let result_type = output.result_type();
     // Only ordinary const-body values execute the construction against live operands.
     // A # initializer uses the same folded publication as a literal or a module constant.
-    if context.is_const_body() && !context.kind.is_constant_context() && output.is_ordered() {
+    if context.is_const_body()
+        && !context.kind.is_constant_context()
+        && output.constructs_collection()
+    {
         maybe_consume_closing_parenthesis(token_stream, consume_closing_parenthesis);
         return retain_template_expression(
             expression_builder,

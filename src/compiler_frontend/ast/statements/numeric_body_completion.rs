@@ -89,7 +89,8 @@ use crate::compiler_frontend::ast::templates::template_head_parser::{
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionOutput, ContributionPosition, NumericTemplateIntakePosition,
     NumericTemplateIntakeSiteId, PendingNumericTemplateIntake, RangeOperandSlot,
-    RetainedNumericIntakeRole, TemplateIrNodeId, TemplateIrNodeKind,
+    RetainedNumericIntakeRole, TemplateIrNodeId, TemplateIrNodeKind, TemplateTirPhase, TirView,
+    prove_fixed_template_capacity,
 };
 
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -386,7 +387,35 @@ impl Completion<'_, '_> {
             .apply_template_literal_constraints(self.type_interner.environment());
         self.resolve_bindings()?;
         self.complete_template_intakes()?;
-        self.resolve_draft(draft)
+        let nodes = self.resolve_draft(draft)?;
+        // Keep operand diagnostics from replay ahead of any whole-construction bound error.
+        let pending = std::mem::take(&mut self.state.borrow_mut().pending_capacity_proofs);
+        for reference in pending {
+            let bound = {
+                let store = self.context.template_ir_store.borrow();
+                let view = TirView::with_minimum_phase(
+                    &store,
+                    reference.root,
+                    reference.phase,
+                    TemplateTirPhase::Composed,
+                    reference.context,
+                )?;
+                prove_fixed_template_capacity(
+                    &view,
+                    self.type_interner.environment(),
+                    self.expression_builder,
+                    self.const_values,
+                    self.string_table,
+                )?
+            };
+            if let Some(bound) = bound {
+                self.context
+                    .template_ir_store
+                    .borrow_mut()
+                    .set_capacity_bound(reference.root, bound)?;
+            }
+        }
+        Ok(nodes)
     }
 
     /// Splice the root body's draft in authored order, pulling each retained position on demand.

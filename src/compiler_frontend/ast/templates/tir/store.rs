@@ -480,6 +480,7 @@ impl TemplateIrStore {
             conditional_child_wrapper_set: source_template.conditional_child_wrapper_set,
             runtime_slot_plan: source_template.runtime_slot_plan,
             output: source_template.output,
+            capacity_bound: source_template.capacity_bound,
         })
     }
 
@@ -512,6 +513,15 @@ impl TemplateIrStore {
     ) -> Result<(), InfrastructureFailure> {
         let template = self.template_mut(id)?;
         template.kind = kind;
+        Ok(())
+    }
+
+    pub(in crate::compiler_frontend::ast) fn set_capacity_bound(
+        &mut self,
+        id: TemplateIrId,
+        bound: usize,
+    ) -> Result<(), InfrastructureFailure> {
+        self.template_mut(id)?.capacity_bound = Some(bound);
         Ok(())
     }
 

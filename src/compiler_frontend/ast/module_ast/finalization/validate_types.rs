@@ -699,6 +699,9 @@ fn expand_owned_runtime_template_node<'a>(
             validate_type_id(*collection_type, context)?;
             validate_type_id(*element_type, context)
         }
+        OwnedRuntimeTemplateNode::FixedText {
+            collection_type, ..
+        } => validate_type_id(*collection_type, context),
 
         OwnedRuntimeTemplateNode::Conditional { selector, .. } => {
             expand_template_branch_selector(selector, context, out)

@@ -41,6 +41,7 @@ pub(crate) mod const_eval;
 pub(crate) mod const_values;
 pub(crate) mod cursor;
 pub(crate) mod file_value_resolution;
+mod fixed_capacity;
 pub(crate) mod generic_bounds;
 pub(crate) mod generic_functions;
 mod module_ast;

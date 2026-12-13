@@ -80,6 +80,25 @@ pub fn validate_hir_backend_feature_support(
 
     match input.target {
         BackendTarget::Wasm => {
+            // Only compact String has native length and push. Vector creation for empty String
+            // collections does not support length or mutation, including vectors of fixed rows.
+            if let Some(call) = reachability
+                .reachable_external_calls
+                .iter()
+                .filter(|call| {
+                    call.generated_collection_call
+                        && support::classify_text_call(call.function_id, call.first_operand_type)
+                            .is_none()
+                })
+                .min_by_key(|call| call.span.is_none())
+            {
+                return Err(types_borrows_targets::unsupported_backend_feature(
+                    string_table.intern(input.target.as_str()),
+                    UnsupportedBackendFeatureReason::NonEmptyCollections,
+                    call.span,
+                ));
+            }
+
             // Keep the fixed-value type-shape check ahead of the remaining Wasm operation gates.
             validate_fixed_width_scalar_values(
                 input.hir,

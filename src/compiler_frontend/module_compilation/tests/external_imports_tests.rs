@@ -277,11 +277,13 @@ fn finalized_external_calls_check_registry_and_allow_core_helpers_without_assets
         ReachableExternalCall {
             function_id: helper_id,
             first_operand_type: None,
+            generated_collection_call: false,
             span: Some(authored_span(10)),
         },
         ReachableExternalCall {
             function_id: helper_id,
             first_operand_type: None,
+            generated_collection_call: false,
             span: Some(authored_span(40)),
         },
     ];
@@ -299,6 +301,7 @@ fn finalized_external_calls_check_registry_and_allow_core_helpers_without_assets
     let missing = ReachableExternalCall {
         function_id: ExternalFunctionId::Synthetic(u32::MAX),
         first_operand_type: None,
+        generated_collection_call: false,
         span: Some(authored_span(70)),
     };
     assert_compiler_bug(

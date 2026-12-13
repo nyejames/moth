@@ -395,6 +395,7 @@ define_stable_reason_keys! {
         &InvalidCollectionTypeCode::CapacityNotConstant => "invalid_collection_type.capacity_not_constant",
         &InvalidCollectionTypeCode::CapacityOverflow => "invalid_collection_type.capacity_overflow",
         &InvalidCollectionTypeCode::InitializerExceedsFixedCapacity => "invalid_collection_type.initializer_exceeds_fixed_capacity",
+        &InvalidCollectionTypeCode::UnprovenFixedCapacity => "invalid_collection_type.unproven_fixed_capacity",
         &InvalidCollectionTypeCode::EmptyImmutableFixedCollection => "invalid_collection_type.empty_immutable_fixed_collection",
     },
 

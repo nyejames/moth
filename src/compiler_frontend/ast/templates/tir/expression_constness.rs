@@ -486,11 +486,5 @@ pub(crate) fn const_conditional_loop_condition_value(
     while let ExpressionOperationView::Coerce { value, .. } = condition.operation() {
         condition = value;
     }
-    match condition.operation() {
-        ExpressionOperationView::Constant(id) => match const_values.payload(id)? {
-            ConstValuePayload::Bool(value) => Some(*value),
-            _ => None,
-        },
-        _ => None,
-    }
+    const_values.folded_bool_value(condition)
 }

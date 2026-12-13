@@ -824,10 +824,14 @@ pub enum InvalidCollectionTypeReason {
     CapacityNotConstant,
     /// Folded capacity value does not fit in `usize`.
     CapacityOverflow,
-    /// Collection literal has more items than the fixed collection capacity allows.
+    /// Construction has a conservative element bound larger than the capacity.
     InitializerExceedsFixedCapacity {
         capacity: usize,
-        length: usize,
+        length: Option<usize>,
+    },
+    /// No deterministic finite construction bound is available.
+    UnprovenFixedCapacity {
+        capacity: usize,
     },
     /// Immutable binding initialized with an empty fixed collection literal.
     EmptyImmutableFixedCollection,
@@ -1192,7 +1196,6 @@ pub enum OrderedConstructionRestriction {
     Formatter,
     Wrapper,
     RawText,
-    FixedDestination,
     RawFormatter,
     ConflictingEvidence,
     MissingEvidence,

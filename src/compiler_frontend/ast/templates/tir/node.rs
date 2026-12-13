@@ -100,6 +100,9 @@ pub(crate) struct TemplateIr {
     /// Default `Text`. Copied by every derived template. Decided once at
     /// construction before interpolation types are committed.
     pub(crate) output: ConstructionOutput,
+
+    /// Bound established for this completed fixed construction.
+    pub(crate) capacity_bound: Option<usize>,
 }
 
 impl TemplateIr {
@@ -124,6 +127,7 @@ impl TemplateIr {
             conditional_child_wrapper_set: None,
             runtime_slot_plan: None,
             output: ConstructionOutput::Text,
+            capacity_bound: None,
         }
     }
 }

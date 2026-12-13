@@ -8,5 +8,8 @@ rendered_output_exact = "generic_constructed_numeric_partial_envelope_runtime le
 [backends.html_wasm]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-RULE-0058"]
-message_contains = ["__moth_collection_length"]
+diagnostic_codes = ["MOTH-RULE-0064"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0064"
+reason = "unsupported_backend_feature.non_empty_collections"

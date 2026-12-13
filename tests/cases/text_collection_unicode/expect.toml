@@ -1,9 +1,9 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "A🙂é!λ\nA🙂|A🙂éλ🙂"
+rendered_output_exact = "A🙂é!λ\nA🙂|A🙂éλ🙂\nx🙂|x"
 
 [backends.html_wasm]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "A🙂é!λ\nA🙂|A🙂éλ🙂"
+rendered_output_exact = "A🙂é!λ\nA🙂|A🙂éλ🙂\nx🙂|x"

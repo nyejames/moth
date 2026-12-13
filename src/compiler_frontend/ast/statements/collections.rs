@@ -21,6 +21,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression::{
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources, OrderedLiteralReceiver,
 };
+use crate::compiler_frontend::ast::fixed_capacity::check_exact_capacity;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredCollectionLiteral, DeferredExpression, DeferredExpressionCompletion,
     DeferredExpressionSuffix, DeferredLiteralValue, DeferredMapEntry, DeferredMapLiteral,
@@ -43,9 +44,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    CompilerStage, DiagnosticToken, InvalidCollectionTypeReason, InvalidExpressionReason,
-    InvalidMapLiteralReason, InvalidTemplateStructureReason, TypeMismatchContext,
-    ValueReceiverContext,
+    CompilerStage, DiagnosticToken, InvalidExpressionReason, InvalidMapLiteralReason,
+    InvalidTemplateStructureReason, TypeMismatchContext, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -307,7 +307,7 @@ pub(crate) fn complete_deferred_collection<'env>(
         )
     });
     if let (Some(candidate), Some(span)) = (selected_candidate, span) {
-        check_literal_capacity(candidate.fixed_capacity, elements.len(), span)?;
+        check_exact_capacity(candidate.fixed_capacity, elements.len(), span)?;
     }
     let element_type_id = match selected_candidate {
         Some(candidate) => candidate.element_type_id,
@@ -1409,7 +1409,7 @@ fn complete_incomplete_numeric_entry<'env>(
             let shape = environment
                 .collection_shape(receiver)
                 .ok_or_else(missing_type)?;
-            check_literal_capacity(shape.fixed_capacity, elements.len(), literal.span)?;
+            check_exact_capacity(shape.fixed_capacity, elements.len(), literal.span)?;
             let element_shape = intern_concrete_shape(services.context, shape.element_type, span)?;
             let shape_id =
                 services
@@ -1504,7 +1504,7 @@ fn complete_non_numeric_entry(
                 .environment()
                 .collection_shape(receiver)
                 .ok_or_else(missing_type)?;
-            check_literal_capacity(shape.fixed_capacity, elements.len(), literal.span)?;
+            check_exact_capacity(shape.fixed_capacity, elements.len(), literal.span)?;
             let child_context = literal_entry_mismatch_context(
                 mismatch_context,
                 ValueReceiverContext::CollectionElement,
@@ -1596,23 +1596,6 @@ fn complete_non_numeric_entry(
         expression_builder,
     )?
     .id())
-}
-
-fn check_literal_capacity(
-    capacity: Option<usize>,
-    length: usize,
-    span: SourceSpan,
-) -> CollectionParseResult<()> {
-    if let Some(capacity) = capacity
-        && length > capacity
-    {
-        return Err(calls_data::invalid_collection_type(
-            InvalidCollectionTypeReason::InitializerExceedsFixedCapacity { capacity, length },
-            Some(span),
-        )
-        .into());
-    }
-    Ok(())
 }
 
 /// Resolves one retained numeric fragment against `expected`, then applies its handling suffix.
@@ -1792,7 +1775,7 @@ fn finish_collection_literal(
 ) -> CollectionParseResult<BracketLiteral> {
     let fixed_capacity = collection_context.and_then(|expected| expected.fixed_capacity);
 
-    check_literal_capacity(fixed_capacity, build.entries.len(), site.opening_span)?;
+    check_exact_capacity(fixed_capacity, build.entries.len(), site.opening_span)?;
     if let Some(element_shape) = build.element.shape {
         let shape = context
             .numeric_state_mut()

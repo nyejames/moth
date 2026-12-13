@@ -702,6 +702,55 @@ fn parser_tir_records_string_spread_before_body_with_head_origin() {
     );
 }
 
+#[test]
+fn parser_tir_bounds_head_spread_and_body_for_fixed_char_receiver() {
+    use crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence;
+
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let mut spans = ExtendedSpanBuilder::new();
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let mut constants = ConstValueStore::default();
+    let tokens = template_tokens_from_source("[..\"🙂\":xy]", &mut strings, &mut spans, &mut paths);
+    let context = new_constant_context(tokens.source_path, &paths);
+    let owner = tokens.canonical_owner();
+    let mut cursor = AstCursor::from_source_tokens(&owner, owner.full_range().unwrap()).unwrap();
+    cursor.set_position(tokens.opener_index).unwrap();
+    let mut types = TypeEnvironment::new();
+    let collection = types.intern_collection(types.builtins().char, Some(3));
+    let mut compatibility = TypeCompatibilityCache::new();
+    let mut interner = AstTypeInterner::new(&mut types, &mut compatibility);
+    let template = Template::new_with_type_interner(
+        &mut cursor,
+        tokens.source_path,
+        &context,
+        &mut interner,
+        &mut expressions,
+        &mut constants,
+        vec![],
+        TemplatePosition::Value,
+        TemplateReceivingEvidence::known(collection),
+        &mut strings,
+        &mut paths,
+    )
+    .unwrap();
+    let store = context.template_ir_store.borrow();
+    let children = tir_root_child_ids(&template, &store);
+    let [head, body] = children.as_slice() else {
+        panic!("expected one spread and body")
+    };
+    assert_eq!(
+        head_spread_text(*head, &store, &expressions, &constants, &strings),
+        "🙂"
+    );
+    assert_eq!(parser_tir_text(*body, &store, &strings), "xy");
+    let root = store.get_template(template.tir_reference.root).unwrap();
+    assert_eq!(
+        (root.output.result_type(), root.capacity_bound),
+        (collection, Some(3))
+    );
+}
+
 fn head_spread_text<'a>(
     node_id: TemplateIrNodeId,
     store: &TemplateIrStore,

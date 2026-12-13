@@ -431,7 +431,9 @@ pub(super) fn account_permissions(
                     .diagnostics
                     .local_origin_kind(input.view.local_ids[actor]),
                 Some(
-                    HirLocalOriginKind::CompilerTemp | HirLocalOriginKind::CompilerFreshMutableArg
+                    HirLocalOriginKind::CompilerTemp
+                        | HirLocalOriginKind::CompilerFreshMutableArg
+                        | HirLocalOriginKind::CompilerFixedConstruction { .. }
                 )
             )
         });

@@ -363,7 +363,10 @@ pub(super) fn push_template_head_expression(
     } else {
         None
     };
-    if spread_span.is_none() && output == Some(ConstructionOutput::Text) && !unresolved_constant {
+    if spread_span.is_none()
+        && output.is_some_and(ConstructionOutput::is_text)
+        && !unresolved_constant
+    {
         let type_id = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
         if text_body_value {
             validate_text_body_value(type_id, span, target.type_environment)?;
@@ -402,7 +405,7 @@ pub(super) fn push_template_head_expression(
         ExpressionOperationView::Constant(value)
             if spread_span.is_none()
                 && text_body_value
-                && output == Some(ConstructionOutput::Text)
+                && output.is_some_and(ConstructionOutput::is_text)
                 && expression
                     .occurrence_facts()
                     .is_none_or(|facts| facts.provenance.is_empty()) =>
@@ -517,13 +520,13 @@ pub(crate) fn validate_head_spread(
             )
             .map(Some)
             .map_err(|error| with_spread_witness(error, witness)),
-        ConstructionOutput::Text
+        ConstructionOutput::Text | ConstructionOutput::FixedText(_)
             if environment.collection_element_type(type_id)
                 == Some(environment.builtins().char) =>
         {
             Ok(None)
         }
-        ConstructionOutput::Text => {
+        ConstructionOutput::Text | ConstructionOutput::FixedText(_) => {
             if environment.collection_element_type(type_id).is_some() && witness.is_some() {
                 return Err(spread_witness_mismatch(
                     environment.builtins().string,

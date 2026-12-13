@@ -239,7 +239,7 @@ pub(crate) fn render_invalid_generic_application(
     }
 }
 
-pub(crate) fn invalid_collection_type_message(reason: InvalidCollectionTypeReason) -> &'static str {
+fn invalid_collection_type_message(reason: InvalidCollectionTypeReason) -> String {
     match reason {
         InvalidCollectionTypeReason::NegativeCapacity => {
             "Fixed collection capacity must be greater than zero."
@@ -255,13 +255,25 @@ pub(crate) fn invalid_collection_type_message(reason: InvalidCollectionTypeReaso
             "Collection capacity must be a positive integer literal or the bare name of a visible compile-time integer constant."
         }
         InvalidCollectionTypeReason::CapacityOverflow => "Collection capacity is too large.",
-        InvalidCollectionTypeReason::InitializerExceedsFixedCapacity { .. } => {
-            "Collection literal has more items than the fixed collection capacity allows."
-        }
         InvalidCollectionTypeReason::EmptyImmutableFixedCollection => {
             "Immutable binding initialized with an empty fixed collection literal is not allowed."
         }
-    }
+        InvalidCollectionTypeReason::InitializerExceedsFixedCapacity {
+            capacity,
+            length: Some(length),
+        } => return format!(
+            "Collection construction has an upper bound of {length} elements, exceeding fixed capacity {capacity}."
+        ),
+        InvalidCollectionTypeReason::InitializerExceedsFixedCapacity {
+            capacity,
+            length: None,
+        } => return format!(
+            "Collection construction bound overflows and exceeds fixed capacity {capacity}."
+        ),
+        InvalidCollectionTypeReason::UnprovenFixedCapacity { capacity } => return format!(
+            "Collection construction has no proven bound for fixed capacity {capacity}."
+        ),
+    }.to_owned()
 }
 
 /// WHAT: renders collection-type diagnostics from a typed reason code and its details.
@@ -274,7 +286,7 @@ pub(crate) fn render_invalid_collection_type(
 ) -> RenderedPayload {
     let reason = view.reason.to_reason(view.capacity, view.length);
     RenderedPayload {
-        message: invalid_collection_type_message(reason).to_owned(),
+        message: invalid_collection_type_message(reason),
         guidance: Vec::new(),
     }
 }

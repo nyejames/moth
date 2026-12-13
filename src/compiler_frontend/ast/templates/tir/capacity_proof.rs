@@ -1,0 +1,491 @@
+//! Computes mandatory fixed-capacity evidence over one composed construction view.
+//!
+//! Proof reads resolved occurrences and known operand shapes. It never evaluates a
+//! contribution, executes a body, or asks backend layout to establish source validity.
+
+use super::expression_constness::{
+    const_conditional_loop_condition_value, effective_branch_selector_for_view,
+    effective_loop_header_for_view,
+};
+use super::ids::{TemplateIrNodeId, TemplateWrapperSetId};
+use super::node::TemplateIrNodeKind;
+use super::overlays::TirSlotResolutionKind;
+use super::slot_layout::collect_tir_slot_schema_with_context;
+use super::view::TirView;
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstStringPiece, ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
+};
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
+};
+use crate::compiler_frontend::ast::fixed_capacity::CapacityBound;
+use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
+use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::template_control_flow::{
+    TemplateBranchSelector, TemplateLoopHeader, constant_integer_range_count,
+};
+use crate::compiler_frontend::ast::templates::template_renderability::maximum_scalar_format_width;
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::string_interning::StringTable;
+
+pub(in crate::compiler_frontend::ast) fn prove_fixed_template_capacity(
+    view: &TirView<'_>,
+    types: &TypeEnvironment,
+    expressions: &AstExpressionBuilder,
+    constants: &ConstValueStore,
+    strings: &StringTable,
+) -> Result<Option<usize>, TemplateError> {
+    let template = view.root_template()?;
+    let Some(capacity) = types.collection_fixed_capacity(template.output.result_type()) else {
+        return Ok(None);
+    };
+    let proof = Proof {
+        types,
+        expressions,
+        constants,
+        strings,
+    };
+    let bound = proof.template(view, Input::default())?;
+    Ok(Some(
+        bound
+            .maximum
+            .prove(capacity, bound.span.or(template.span))?,
+    ))
+}
+
+struct Proof<'a> {
+    types: &'a TypeEnvironment,
+    expressions: &'a AstExpressionBuilder,
+    constants: &'a ConstValueStore,
+    strings: &'a StringTable,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Input<'a> {
+    slot: Option<(&'a SlotKey, Bound)>,
+    aggregate: Option<Bound>,
+}
+
+#[derive(Clone, Copy)]
+struct Bound {
+    maximum: CapacityBound,
+    span: Option<SourceSpan>,
+    // Selected empty text still activates child wrappers; absent output does not.
+    can_emit: bool,
+}
+
+impl Bound {
+    fn known(length: usize, span: Option<SourceSpan>) -> Self {
+        Self {
+            maximum: CapacityBound::Known(length),
+            span,
+            can_emit: length != 0,
+        }
+    }
+
+    fn unknown(span: Option<SourceSpan>) -> Self {
+        Self {
+            maximum: CapacityBound::Unknown,
+            span,
+            can_emit: true,
+        }
+    }
+
+    fn at(self, span: Option<SourceSpan>) -> Self {
+        Self {
+            span: span.or(self.span),
+            ..self
+        }
+    }
+
+    fn add(self, other: Self, span: Option<SourceSpan>) -> Self {
+        use CapacityBound::{Known, Overflow, Unknown};
+        let combined = match (self.maximum, other.maximum) {
+            (Known(0), _) => other,
+            (_, Known(0)) => self,
+            (Overflow, _) | (Unknown, _) => self,
+            (_, Overflow | Unknown) => other,
+            (Known(left), Known(right)) => Self {
+                maximum: left.checked_add(right).map_or(Overflow, Known),
+                span,
+                can_emit: false,
+            },
+        };
+        Self {
+            can_emit: self.can_emit || other.can_emit,
+            ..combined
+        }
+    }
+
+    fn repeat(self, count: u128, span: Option<SourceSpan>) -> Self {
+        use CapacityBound::{Known, Overflow};
+        match self.maximum {
+            Known(length) => Self {
+                maximum: (length as u128)
+                    .checked_mul(count)
+                    .and_then(|total| usize::try_from(total).ok())
+                    .map_or(Overflow, Known),
+                span,
+                can_emit: self.can_emit && count != 0,
+            },
+            _ => self,
+        }
+    }
+}
+
+impl Proof<'_> {
+    fn template(&self, view: &TirView<'_>, input: Input<'_>) -> Result<Bound, TemplateError> {
+        let template = view.root_template()?;
+        let output = self.node(view, template.root, input)?;
+        match template.conditional_child_wrapper_set {
+            Some(set) if output.can_emit => self.wrappers(view, set, output, template.span),
+            _ => Ok(output),
+        }
+    }
+
+    fn node(
+        &self,
+        view: &TirView<'_>,
+        id: TemplateIrNodeId,
+        input: Input<'_>,
+    ) -> Result<Bound, TemplateError> {
+        let node = view.effective_node(id)?;
+        let span = node.span;
+        let bound = match &node.kind {
+            TemplateIrNodeKind::Sequence { children } => {
+                let span = view.root_template()?.span.or(span);
+                let mut total = Bound::known(0, span);
+                for &child in children {
+                    total = total.add(self.node(view, child, input)?, span);
+                }
+                total
+            }
+            TemplateIrNodeKind::Text { text, .. } => {
+                let text = self.strings.resolve(*text);
+                Bound {
+                    // The const reducer counts every retained text node as selected output.
+                    can_emit: true,
+                    ..Bound::known(text.chars().count(), span)
+                }
+            }
+            TemplateIrNodeKind::Provenance(_) => Bound::known(0, span),
+            TemplateIrNodeKind::DynamicExpression {
+                expression,
+                site_id,
+                ..
+            } => {
+                if node.ordered_role == Some(OrderedContributionRole::StoreOne) {
+                    return Ok(Bound::known(1, span));
+                }
+                let value = view
+                    .effective_expression_for_site(self.expressions, *site_id)?
+                    .unwrap_or(self.expressions.view(*expression)?);
+                if node.ordered_role == Some(OrderedContributionRole::SpliceElements) {
+                    Bound {
+                        span: span.or(value.span()),
+                        ..self.sequence(value)?
+                    }
+                } else {
+                    Bound {
+                        can_emit: true,
+                        ..self.formatted_expression(view, value, input)?
+                    }
+                }
+            }
+            TemplateIrNodeKind::ChildTemplate {
+                reference,
+                occurrence_id,
+            } => {
+                if node.ordered_role == Some(OrderedContributionRole::StoreOne) {
+                    return Ok(Bound::known(1, span));
+                }
+                let child = view.structural_child(*reference)?;
+                let mut bound = self.template(&child, input)?;
+                if node.is_head_receiver_application {
+                    bound = bound.at(view.root_template()?.span.or(span));
+                }
+                match view.effective_wrapper_context(*occurrence_id)? {
+                    Some(context) if bound.can_emit && !context.skip_parent_child_wrappers => {
+                        match context.inherited_wrapper_set {
+                            Some(set) => self.wrappers(
+                                view,
+                                set,
+                                bound,
+                                view.root_template()?.span.or(span),
+                            )?,
+                            None => bound,
+                        }
+                    }
+                    _ => bound,
+                }
+            }
+            TemplateIrNodeKind::Conditional {
+                selector,
+                selector_site_id,
+                body,
+            } => {
+                let effective = effective_branch_selector_for_view(
+                    view,
+                    self.expressions,
+                    selector,
+                    *selector_site_id,
+                )?;
+                let selector = effective.as_ref().unwrap_or(selector);
+                // A template if has one emitting arm and an empty other arm.
+                if let TemplateBranchSelector::Bool(condition) = selector
+                    && self.constant_bool(*condition)? == Some(false)
+                {
+                    Bound::known(0, span)
+                } else {
+                    self.node(view, *body, input)?
+                }
+            }
+            TemplateIrNodeKind::Loop {
+                header,
+                header_sites,
+                body,
+                aggregate_wrapper,
+            } => {
+                let effective =
+                    effective_loop_header_for_view(view, self.expressions, header, *header_sites)?;
+                let Some(count) = self.loop_count(effective.as_ref().unwrap_or(header))? else {
+                    return Ok(Bound::unknown(span));
+                };
+                if count == 0 {
+                    return Ok(Bound::known(0, span));
+                }
+                let aggregate = self.node(view, *body, input)?.repeat(count, span);
+                match aggregate_wrapper {
+                    Some(wrapper) if aggregate.can_emit => self.node(
+                        view,
+                        *wrapper,
+                        Input {
+                            aggregate: Some(aggregate),
+                            ..input
+                        },
+                    )?,
+                    _ => aggregate,
+                }
+            }
+            TemplateIrNodeKind::AggregateOutput => input.aggregate.unwrap_or(Bound::unknown(span)),
+            TemplateIrNodeKind::Slot { placeholder } => {
+                if !placeholder.closed {
+                    if let Some((key, bound)) = input.slot
+                        && *key == placeholder.key
+                    {
+                        let mut bound = bound;
+                        if let Some(set) = placeholder.child_wrapper_set {
+                            bound = self.wrappers(view, set, bound, span)?;
+                        }
+                        if !placeholder.skip_parent_child_wrappers
+                            && let Some(set) = placeholder.applied_child_wrapper_set
+                        {
+                            bound = self.wrappers(view, set, bound, span)?;
+                        }
+                        return Ok(bound);
+                    }
+                    if let Some(resolution) =
+                        view.effective_slot_resolution(placeholder.occurrence_id)?
+                    {
+                        let mut bound = Bound::known(0, span);
+                        if let TirSlotResolutionKind::Resolved { sources } = &resolution.kind {
+                            for &source in sources {
+                                bound = bound.add(
+                                    self.template(&view.resolved_slot_source(source)?, input)?,
+                                    span,
+                                );
+                            }
+                        }
+                        return Ok(bound);
+                    }
+                }
+                placeholder.default.map_or_else(
+                    || Bound::known(0, span),
+                    |value| Bound {
+                        can_emit: true,
+                        ..self
+                            .constant_length(value, span)
+                            .unwrap_or(Bound::unknown(span))
+                    },
+                )
+            }
+            TemplateIrNodeKind::SuppliedGuard { key, body } => {
+                if input.slot.is_some_and(|(supplied, _)| supplied == key) {
+                    self.node(view, *body, input)?
+                } else {
+                    Bound::known(0, span)
+                }
+            }
+            TemplateIrNodeKind::RuntimeSlotSite { plan, site } => {
+                let plan = view
+                    .store()
+                    .get_slot_plan(*plan)
+                    .ok_or_else(missing_proof_input)?;
+                let site = plan
+                    .slot_sites
+                    .get(site.0)
+                    .ok_or_else(missing_proof_input)?;
+                self.node(view, site.render_root, input)?.at(span)
+            }
+            TemplateIrNodeKind::RuntimeSlotContributionSource { plan, source, .. } => {
+                let plan = view
+                    .store()
+                    .get_slot_plan(*plan)
+                    .ok_or_else(missing_proof_input)?;
+                let source = plan
+                    .contribution_sources
+                    .get(source.0)
+                    .ok_or_else(missing_proof_input)?;
+                self.node(view, source.render_root, input)?
+            }
+            TemplateIrNodeKind::InsertContribution { template } => {
+                self.template(&view.structural_helper(*template)?, input)?
+            }
+            TemplateIrNodeKind::RetainedNumericIntake(_) => {
+                return Err(missing_proof_input().into());
+            }
+        };
+        Ok(bound)
+    }
+
+    fn wrappers(
+        &self,
+        view: &TirView<'_>,
+        set: TemplateWrapperSetId,
+        mut child: Bound,
+        applying_span: Option<SourceSpan>,
+    ) -> Result<Bound, TemplateError> {
+        let wrappers = view
+            .store()
+            .get_wrapper_set(set)
+            .ok_or_else(missing_proof_input)?;
+        for &wrapper in &wrappers.wrappers {
+            let wrapped = view.wrapper(wrapper)?;
+            let route =
+                collect_tir_slot_schema_with_context(view.store(), wrapper.root, wrapper.context)?
+                    .wrapper_slot_routing();
+            let output = self.template(
+                &wrapped,
+                Input {
+                    slot: route.loose_fill_target_key.as_ref().map(|key| (key, child)),
+                    aggregate: None,
+                },
+            )?;
+            child = if route.has_any_slots {
+                output.at(applying_span)
+            } else {
+                child.add(output, applying_span).at(applying_span)
+            };
+        }
+        Ok(child)
+    }
+
+    fn constant_bool(&self, condition: ExprId) -> Result<Option<bool>, TemplateError> {
+        Ok(const_conditional_loop_condition_value(
+            self.expressions.view(condition)?,
+            self.constants,
+        ))
+    }
+
+    fn loop_count(&self, header: &TemplateLoopHeader) -> Result<Option<u128>, TemplateError> {
+        match header {
+            TemplateLoopHeader::Conditional { condition } => {
+                Ok((self.constant_bool(*condition)? == Some(false)).then_some(0))
+            }
+            TemplateLoopHeader::Range { range, .. } => {
+                constant_integer_range_count(range, self.expressions, self.constants)
+            }
+            TemplateLoopHeader::Collection { iterable, .. } => {
+                let bound = self.sequence(self.expressions.view(*iterable)?)?;
+                Ok(match bound.maximum {
+                    CapacityBound::Known(length) => Some(length as u128),
+                    _ => None,
+                })
+            }
+        }
+    }
+
+    fn formatted_expression(
+        &self,
+        view: &TirView<'_>,
+        value: ExpressionView<'_>,
+        input: Input<'_>,
+    ) -> Result<Bound, TemplateError> {
+        let type_id = value.value_type_id()?;
+        if self.types.collection_element_type(type_id) == Some(self.types.builtins().char) {
+            if let ExpressionOperationView::Template(template) = value.operation() {
+                return self.template(&view.nested_template_value(template.tir_reference)?, input);
+            }
+            return self.sequence(value);
+        }
+        Ok(
+            maximum_scalar_format_width(type_id, self.types).map_or_else(
+                || Bound::unknown(value.span()),
+                |width| Bound::known(width, value.span()),
+            ),
+        )
+    }
+
+    fn sequence(&self, value: ExpressionView<'_>) -> Result<Bound, TemplateError> {
+        let type_id = value.value_type_id()?;
+        let span = value.span();
+        let concrete = match value.operation() {
+            ExpressionOperationView::Collection(items) => Some(Bound::known(items.len(), span)),
+            ExpressionOperationView::Constant(id) => self.constant_length(id, span),
+            ExpressionOperationView::Reference(path) => self
+                .constants
+                .value_for_path(&path)
+                .and_then(|id| self.constant_length(id, span)),
+            ExpressionOperationView::Coerce { value, .. } => {
+                return self.sequence(value);
+            }
+            _ => None,
+        };
+        Ok(concrete.unwrap_or_else(|| {
+            self.types
+                .collection_fixed_capacity(type_id)
+                .map_or_else(|| Bound::unknown(span), |length| Bound::known(length, span))
+        }))
+    }
+
+    fn constant_length(&self, id: ConstValueId, span: Option<SourceSpan>) -> Option<Bound> {
+        match self.constants.payload(id)? {
+            ConstValuePayload::Collection(items) => Some(Bound::known(items.len(), span)),
+            ConstValuePayload::Coerced(id) => self.constant_length(*id, span),
+            ConstValuePayload::String(value)
+            | ConstValuePayload::Template {
+                folded: Some(value),
+                ..
+            } => Some(match value {
+                ConstStringValue::Text(text) => {
+                    Bound::known(self.strings.resolve(*text).chars().count(), span)
+                }
+                ConstStringValue::Pieces(pieces) => {
+                    let mut bound = Bound::known(0, span);
+                    for piece in pieces {
+                        let ConstStringPiece::Text(text) = piece else {
+                            return Some(Bound::unknown(span));
+                        };
+                        bound = bound.add(
+                            Bound::known(self.strings.resolve(*text).chars().count(), span),
+                            span,
+                        );
+                    }
+                    bound
+                }
+            }),
+            _ => None,
+        }
+    }
+}
+
+fn missing_proof_input() -> InfrastructureFailure {
+    InfrastructureFailure::internal(
+        CompilerStage::AstConstruction,
+        "Fixed capacity proof lost a composed TIR input.",
+    )
+}

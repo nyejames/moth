@@ -6,7 +6,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::template
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
-use moth_lexical::numeric::fixed_scalar::FixedScalarClass;
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass};
 
 /// Returns `true` if `type_id` is a scalar or textual type that can be
 /// rendered directly into template output.
@@ -54,4 +54,29 @@ pub(crate) fn validate_text_body_value(
         span,
     )
     .into())
+}
+
+/// Maximum scalar width of the builtin formatter, independent of a value's runtime payload.
+pub(super) fn maximum_scalar_format_width(
+    type_id: TypeId,
+    environment: &TypeEnvironment,
+) -> Option<usize> {
+    let builtins = environment.builtins();
+    if type_id == builtins.char {
+        return Some(1);
+    }
+    if type_id == builtins.bool {
+        return Some(5);
+    }
+    Some(match environment.fixed_scalar(type_id)? {
+        FixedScalar::I8 => 4,
+        FixedScalar::I16 => 6,
+        FixedScalar::I32 => 11,
+        FixedScalar::I64 => 20,
+        FixedScalar::U8 => 3,
+        FixedScalar::U16 => 5,
+        FixedScalar::U32 => 10,
+        FixedScalar::U64 => 20,
+        FixedScalar::F16 | FixedScalar::F32 | FixedScalar::F64 | FixedScalar::Byte => return None,
+    })
 }

@@ -102,9 +102,11 @@ impl CallStorage {
             return Self::User;
         };
         match CollectionBuiltinOp::from_external_function_id(*id) {
-            Some(CollectionBuiltinOp::PushGrowable | CollectionBuiltinOp::PushFixed) => {
-                Self::Store(&[(1, FieldKey::Elem)])
-            }
+            Some(
+                CollectionBuiltinOp::PushGrowable
+                | CollectionBuiltinOp::PushFixed
+                | CollectionBuiltinOp::AppendProven,
+            ) => Self::Store(&[(1, FieldKey::Elem)]),
             Some(CollectionBuiltinOp::Set) => Self::Store(&[(2, FieldKey::Elem)]),
             Some(CollectionBuiltinOp::Remove) => Self::Remove { map: false },
             Some(CollectionBuiltinOp::Get) => Self::Get { map: false },

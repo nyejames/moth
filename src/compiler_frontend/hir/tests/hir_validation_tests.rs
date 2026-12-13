@@ -805,6 +805,114 @@ fn validator_accepts_rvalue_load_and_checks_load_copy_place_types() {
     }
 }
 
+#[test]
+fn validator_requires_proven_append_bound_type_and_private_receiver() {
+    use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
+    use crate::compiler_frontend::hir::expression_store::HirValueRange;
+    use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
+
+    for (bound, element_type, observe, expected) in [
+        (1, builtin_type_ids::CHAR, false, None),
+        (
+            2,
+            builtin_type_ids::CHAR,
+            false,
+            Some("does not match its proven accumulator capacity"),
+        ),
+        (
+            1,
+            builtin_type_ids::BOOL,
+            false,
+            Some("argument type does not match semantic signature"),
+        ),
+        (
+            1,
+            builtin_type_ids::CHAR,
+            true,
+            Some("Fixed accumulator may only be accessed by proven append or publication"),
+        ),
+    ] {
+        let (strings, mut module, mut types) = minimal_lowered_hir_module();
+        let entry = module.functions[module.start_function.unwrap().0 as usize].entry;
+        let region = module.blocks[entry.0 as usize].region;
+        let collection = types.intern_collection(builtin_type_ids::CHAR, Some(1));
+        let local = LocalId(9000);
+        module.blocks[entry.0 as usize].locals.push(HirLocal {
+            id: local,
+            ty: collection,
+            mutable: true,
+            region,
+            span: None,
+        });
+        module.side_table.bind_local_origin(
+            local,
+            HirLocalOriginKind::CompilerFixedConstruction { upper_bound: bound },
+            None,
+            None,
+        );
+        let empty = append_hir_expression(
+            &mut module,
+            HirExpressionKind::Collection(HirValueRange::empty()),
+            collection,
+            region,
+            ValueKind::RValue,
+        );
+        let place = append_hir_expression(
+            &mut module,
+            HirExpressionKind::Load(HirPlace::local(local)),
+            collection,
+            region,
+            ValueKind::Place,
+        );
+        let element = append_hir_expression(
+            &mut module,
+            if element_type == builtin_type_ids::CHAR {
+                HirExpressionKind::Char('x')
+            } else {
+                HirExpressionKind::Bool(true)
+            },
+            element_type,
+            region,
+            ValueKind::Const,
+        );
+        let args = module
+            .expressions
+            .append_values(&[place, element], None)
+            .unwrap();
+        let mut statements = vec![
+            HirStatementKind::Write {
+                target: HirWriteTarget::DefineLocal(local),
+                value: empty,
+            },
+            HirStatementKind::Call {
+                target: CallTarget::External(ExternalFunctionId::CollectionAppendProven),
+                args,
+                results: Vec::new(),
+            },
+        ];
+        if observe {
+            statements.push(HirStatementKind::Expr(place));
+        }
+        for (index, kind) in statements.into_iter().enumerate() {
+            module.blocks[entry.0 as usize]
+                .statements
+                .push(HirStatement {
+                    id: HirNodeId(9000 + index as u32),
+                    kind,
+                    span: None,
+                });
+        }
+        let result =
+            validate_module_for_tests(&module, &strings, &types, &ExternalPackageRegistry::new());
+        if let Some(expected) = expected {
+            let error = result.expect_err(expected);
+            assert!(error.message.contains(expected), "{}", error.message);
+        } else {
+            result.expect("private, correctly typed and bounded append is valid");
+        }
+    }
+}
+
 fn validate_numeric_op_for_test(
     op: HirNumericOp,
     operand_types: &[TypeId],

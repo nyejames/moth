@@ -1648,6 +1648,12 @@ pub(crate) struct TirLiveItem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TirOrderedValue(LiveValue);
 
+impl TirOrderedValue {
+    pub(crate) fn folded_scalar(id: ConstValueId) -> Self {
+        Self(LiveValue::leaf(id, Permission::Writable))
+    }
+}
+
 /// Executes required const calls at the selected TIR expression site with its active bindings.
 struct ExecutorSiteRewriter<'a> {
     executables: &'a FxHashMap<PathId, ConstFunctionExecutable>,

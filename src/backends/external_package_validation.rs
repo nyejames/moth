@@ -43,9 +43,14 @@ pub fn validate_hir_external_package_support(
     string_table: &mut DiagnosticStringBuilder,
 ) -> Result<(), DiagnosticDraft> {
     for call in &reachability.reachable_external_calls {
+        // Compiler-generated collection calls are checked against Wasm's receiver layouts.
         if target == BackendTarget::Wasm
-            && super::wasm::support::classify_text_call(call.function_id, call.first_operand_type)
-                .is_some()
+            && (call.generated_collection_call
+                || super::wasm::support::classify_text_call(
+                    call.function_id,
+                    call.first_operand_type,
+                )
+                .is_some())
         {
             continue;
         }

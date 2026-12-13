@@ -2695,6 +2695,7 @@ fn classify_owned_runtime_node(
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::ChildTemplate { .. }
         | OwnedRuntimeTemplateNode::Ordered { .. }
+        | OwnedRuntimeTemplateNode::FixedText { .. }
         | OwnedRuntimeTemplateNode::OrderedChild { .. }
         | OwnedRuntimeTemplateNode::ConditionalWrapper { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)

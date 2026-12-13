@@ -25830,3 +25830,38 @@ path = "string_alias_source_config_user_alias_rejected"
 tags = ["integration", "string_alias", "config", "diagnostics"]
 contract = "language.aliases.predefined_text_alias"
 role = "boundary"
+
+[[case]]
+id = "fixed_collection_bound_overflow_rejected"
+path = "fixed_collection_bound_overflow_rejected"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.fixed_capacity"
+role = "boundary"
+
+[[case]]
+id = "fixed_collection_runtime_wasm_capability"
+path = "fixed_collection_runtime_wasm_capability"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.fixed_capacity"
+role = "boundary"
+
+[[case]]
+id = "fixed_collection_compact_iteration_wasm_success"
+path = "fixed_collection_compact_iteration_wasm_success"
+tags = ["integration", "collections", "templates", "text"]
+contract = "language.collections.fixed_capacity"
+role = "boundary"
+
+[[case]]
+id = "fixed_collection_imported_wrapper_bound_rejected"
+path = "fixed_collection_imported_wrapper_bound_rejected"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.fixed_capacity"
+role = "boundary"
+
+[[case]]
+id = "fixed_collection_authored_length_wasm_rejected"
+path = "fixed_collection_authored_length_wasm_rejected"
+tags = ["integration", "collections", "diagnostics"]
+contract = "language.collections.fixed_capacity"
+role = "boundary"

@@ -29,16 +29,52 @@ impl<'a> HirBuilder<'a> {
         if let OwnedRuntimeTemplateNode::Ordered {
             collection_type,
             element_type,
+            capacity_bound,
             body,
         } = node
         {
             return self.lower_ordered_template_expression(
                 *collection_type,
                 *element_type,
+                *capacity_bound,
                 body,
                 anchor,
                 span_ref,
             );
+        }
+
+        if let OwnedRuntimeTemplateNode::FixedText {
+            collection_type,
+            capacity_bound,
+            body,
+        } = node
+        {
+            let collection_type = self.lower_type_id(*collection_type)?;
+            if let Some(exact) = self.lower_exact_fixed_construction(
+                body,
+                anchor,
+                collection_type,
+                *capacity_bound,
+                span_ref,
+            )? {
+                return Ok(exact);
+            }
+            let accumulator = self.initialize_ordered_accumulator(
+                collection_type,
+                Some(*capacity_bound),
+                span_ref,
+            )?;
+            self.append_owned_runtime_template_node_to_accumulator(
+                body,
+                RuntimeTemplateAppendContext::new(accumulator, anchor),
+                None,
+                span_ref,
+            )?;
+            let value = self.finish_ordered_accumulator(accumulator, collection_type, span_ref)?;
+            return Ok(LoweredExpression {
+                prelude: Vec::new(),
+                value,
+            });
         }
 
         let accumulator = self.initialize_runtime_template_accumulator(span_ref)?;

@@ -359,6 +359,43 @@ fn authored_fn_declaration_and_call_lower_normally() {
 }
 
 #[test]
+fn linear_fixed_templates_lower_to_fixed_collections() {
+    for (parameter, receiver, body, count) in [
+        ("Char", "[2 Char]", "[:x[c]]", 2),
+        ("Char", "[2 Char]", "[:[c][c]]", 2),
+        ("I32", "[1 [I32]]", "[:[:[c]]]", 1),
+    ] {
+        let source = format!("build {{c {parameter} -> {receiver}:\n    return {body}\n}}\n");
+        let (ast, mut paths, mut strings) = parse_single_file_ast(&source);
+        let (module, types) = lower_ast(
+            ast,
+            &mut strings,
+            &mut paths,
+            &ExternalPackageRegistry::new(),
+        )
+        .unwrap();
+        let build = module
+            .functions
+            .iter()
+            .find(|function| function.params.len() == 1)
+            .unwrap();
+        let entry = module.block(build.entry).unwrap();
+        let HirTerminator::Return(result) = entry.terminator else {
+            panic!("linear construction must return from its entry block");
+        };
+        let &[value] = module.expressions.values(result) else {
+            panic!("expected a single fixed collection result");
+        };
+        let value = module.expressions.expression(value);
+        assert_eq!(types.collection_fixed_capacity(value.ty), Some(count));
+        let HirExpressionKind::Collection(items) = value.kind else {
+            panic!("linear fixed membership must be an ordinary collection");
+        };
+        assert_eq!(module.expressions.values(items).len(), count);
+    }
+}
+
+#[test]
 fn ordered_construction_uses_push_and_collection_loop_before_loading_result() {
     let (ast, mut paths, mut strings) = parse_single_file_ast(
         "build {first Bool, rest [Bool] -> [Bool]:\n    return [first:[rest]]\n}\n",

@@ -25,10 +25,10 @@ use crate::compiler_frontend::ast::templates::template_folding::{
     OrderedTemplateItems, TemplateEmission, TirCallExecution, TirFoldContext,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, FoldedConstTemplatePiece, SlotOccurrenceId, TemplatePreparation,
-    TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase, TirView,
-    TirViewIdentity, fold_prepared_const_template_pattern, fold_prepared_template,
-    prepare_tir_view, prepare_tir_view_with_source_scope,
+    FoldedConstTemplatePiece, SlotOccurrenceId, TemplatePreparation, TemplatePreparationMode,
+    TemplatePreparationOutcome, TemplateTirPhase, TirView, TirViewIdentity,
+    fold_prepared_const_template_pattern, fold_prepared_template, prepare_tir_view,
+    prepare_tir_view_with_source_scope,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -316,10 +316,9 @@ pub(crate) fn complete_initializer_template(
         TemplatePreparationMode::ConstRequired,
         scope,
     )?;
-    if let ConstructionOutput::Ordered {
-        collection_type, ..
-    } = view.root_template()?.output
-    {
+    let output = view.root_template()?.output;
+    if output.constructs_collection() {
+        let collection_type = output.result_type();
         let span = original.span();
         let mode = original.value_mode();
         let mut fold_context = scope.new_tir_fold_context(strings, builder, constants);
@@ -432,7 +431,7 @@ fn project_prepared_const_template(
         });
     }
     let root = view.root_template()?;
-    if root.output.is_ordered() {
+    if root.output.constructs_collection() {
         // Ordered constructions complete in the canonical membership lane, not the
         // portable string-pattern format. Typed structural publication is separate.
         return Err(templates::invalid_template_structure(

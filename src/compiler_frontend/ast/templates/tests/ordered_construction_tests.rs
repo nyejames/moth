@@ -12,6 +12,7 @@ use crate::compiler_frontend::ast::const_values::{
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView, ExpressionView,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::InvalidCollectionTypeView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::InvalidTemplateStructureView;
 use crate::compiler_frontend::compiler_messages::{
     InvalidTemplateStructureReason, OrderedConstructionRestriction, RedundantTemplateBodyRepair,
@@ -1750,11 +1751,6 @@ fn spread_rejections_name_the_operand_destination_or_slot() {
             "spread_requires_string",
         ),
         (
-            "items [I32] = [1]\nbad [2 I32] = [..items]\n",
-            "[..",
-            "ordered_construction",
-        ),
-        (
             "img #= [$html:<img src=\"[$slot 1]\" alt=\"[$slot]\">]\nlogo #String = \"logo.svg\"\n[img, ..logo:Alt]\n",
             "..",
             "spread_in_slot_argument",
@@ -1772,17 +1768,11 @@ fn spread_rejections_name_the_operand_destination_or_slot() {
             "MOTH-SYNTAX-0022",
             Some(&format!("invalid_template_structure.{reason}")),
         );
-        let facts = diagnostic
-            .family_view::<InvalidTemplateStructureView>()
-            .unwrap();
-        if reason == "ordered_construction" {
-            assert_eq!(
-                facts.reason.to_reason(None, facts.limit),
-                Some(InvalidTemplateStructureReason::OrderedConstruction {
-                    restriction: OrderedConstructionRestriction::FixedDestination
-                }),
-            );
-        }
+        assert!(
+            diagnostic
+                .family_view::<InvalidTemplateStructureView>()
+                .is_some()
+        );
         assert_spread_span(
             ast_error_primary_span(diagnostic),
             source,
@@ -1792,6 +1782,223 @@ fn spread_rejections_name_the_operand_destination_or_slot() {
     }
     let source = "img #= [$html:<img src=\"[$slot 1]\" alt=\"[$slot]\">]\nlogo #String = \"logo.svg\"\nprefix #String = \"Start\"\n[img, logo:Alt]\n[..prefix, img, logo:Alt]\n[img, [..logo]:Alt]\n";
     parse_single_file_ast(source);
+}
+
+#[test]
+fn fixed_spread_rejects_runtime_growable_source_at_that_contribution() {
+    let source = "make {items [I32] -> [4 I32]:\n    return [..items, 9]\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_eq!(ast_error_count(&failure), 1);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0016",
+        Some("invalid_collection_type.unproven_fixed_capacity"),
+    );
+    let facts = diagnostic
+        .family_view::<InvalidCollectionTypeView>()
+        .unwrap();
+    assert_eq!(facts.capacity, Some(4));
+    assert_spread_span(ast_error_primary_span(diagnostic), source, "..", 2);
+}
+
+#[test]
+fn fixed_char_constructions_count_decoded_unicode_scalars() {
+    for (construction, expected) in [
+        ("\"🙂\\n\"", &['🙂', '\n'][..]),
+        ("[:🙂x]", &['🙂', 'x'][..]),
+        ("[:[\"🙂\\n\"]]", &['🙂', '\n'][..]),
+    ] {
+        for capacity in [2, 3] {
+            let source = format!("buffer #[{capacity} Char] = {construction}\nresult = buffer\n");
+            let (ast, _, _) = parse_single_file_ast(&source);
+            let items = folded_collection(&ast, &source);
+            assert_eq!(items.len(), expected.len(), "{source}");
+            for (&item, &scalar) in items.iter().zip(expected) {
+                assert!(
+                    matches!(ast.const_values.payload(item), Some(ConstValuePayload::Char(value)) if *value == scalar),
+                    "{source}"
+                );
+            }
+        }
+        let source = format!("buffer [1 Char] = {construction}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidCollectionTypeView>()
+            .unwrap();
+        assert_eq!((facts.capacity, facts.length), (Some(1), Some(2)));
+    }
+}
+
+#[test]
+fn fixed_ordered_construction_folds_bounded_ranges_and_const_spreads() {
+    let source = "prefix #[I32] = [4, 5]\nitems #[5 I32] = [..prefix, loop 4 to & 0 by -2 |i|:[i]]\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, source),
+        &[4, 5, 4, 2, 0],
+    );
+
+    let source = "items #[2 I32] = [loop 4 to 4 |i|:[i]]\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[]);
+
+    let source = "prefix #[I32] = [4, 5]\nitems #[2 I32] = [loop prefix |i|:[i]]\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[4, 5]);
+}
+
+#[test]
+fn fixed_char_construction_counts_each_routed_slot_emission() {
+    let wrapper = "repeat #= [:[$slot]•[$slot]]\n";
+    let source = format!("{wrapper}buffer #[3 Char] = [repeat:🙂]\nresult = buffer\n");
+    let (ast, _, _) = parse_single_file_ast(&source);
+    let items = folded_collection(&ast, &source);
+    assert_eq!(
+        items
+            .iter()
+            .map(|&id| match ast.const_values.payload(id) {
+                Some(ConstValuePayload::Char(value)) => *value,
+                _ => panic!("expected one Unicode scalar per member"),
+            })
+            .collect::<String>(),
+        "🙂•🙂",
+    );
+
+    let source = format!("{wrapper}buffer [2 Char] = [repeat:🙂]\n");
+    let failure = parse_single_file_ast_diagnostic(&source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0016",
+        Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+    );
+    let facts = diagnostic
+        .family_view::<InvalidCollectionTypeView>()
+        .unwrap();
+    assert_eq!((facts.capacity, facts.length), (Some(2), Some(3)));
+    assert_spread_span(ast_error_primary_span(diagnostic), &source, "[repeat:", 1);
+}
+
+#[test]
+fn fixed_text_bound_rejects_unbounded_formatting_and_accepts_integer_width() {
+    parse_single_file_ast("render {n I32 -> [11 Char]:\n    return [:[n]]\n}\n");
+    parse_single_file_ast("render {flag Bool -> [5 Char]:\n    return [:[flag]]\n}\n");
+    for (source, reason) in [
+        (
+            "render {n I32 -> [10 Char]:\n    return [:[n]]\n}\n",
+            "initializer_exceeds_fixed_capacity",
+        ),
+        (
+            "render {n F64 -> [24 Char]:\n    return [:[n]]\n}\n",
+            "unproven_fixed_capacity",
+        ),
+        ("buffer [24 Char] = [:[@/]]\n", "unproven_fixed_capacity"),
+        (
+            "buffer [24 Char] = [loop 0.0 to 2.0 by 1.0 |i|:['x']]\n",
+            "unproven_fixed_capacity",
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some(&format!("invalid_collection_type.{reason}")),
+        );
+        assert!(ast_error_primary_span(diagnostic).is_some(), "{source}");
+        if source.contains("@/") {
+            assert_spread_span(ast_error_primary_span(diagnostic), source, "@/", 2);
+        }
+    }
+}
+
+#[test]
+fn fixed_wrappers_distinguish_absent_output_from_selected_empty_text() {
+    let no_output = "buffer #[1 Char] = [$before [:XX]:[loop 0 to 0:X]]\nresult = buffer\n";
+    let (ast, _, _) = parse_single_file_ast(no_output);
+    assert!(folded_collection(&ast, no_output).is_empty());
+
+    for (source, application, capacity, width) in [
+        (
+            "buffer [1 Char] = [$before [:XX]:[\"\"]]\n",
+            "[$before",
+            1,
+            2,
+        ),
+        (
+            "wrap #= [:[$slot = \"abc\"]]\nbuffer [1 Char] = [wrap:]\n",
+            "[wrap:",
+            1,
+            3,
+        ),
+        (
+            "repeat #= [:[$slot][$slot]]\nrender {c Char -> [1 Char]:\n    return [repeat:[c]]\n}\n",
+            "[repeat:",
+            1,
+            2,
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidCollectionTypeView>()
+            .unwrap();
+        assert_eq!(
+            (facts.capacity, facts.length),
+            (Some(capacity), Some(width))
+        );
+        assert_spread_span(ast_error_primary_span(diagnostic), source, application, 1);
+    }
+}
+
+#[test]
+fn fixed_capacity_checks_sums_and_independent_structural_rows() {
+    let term = "[loop 0 to 2147483647:[loop 0 to 2147483647:[1]]]";
+    let sum = format!("values [4 I32] = [:{}]\n", term.repeat(5));
+    let nested = "render {prefix [3 I32] -> [1 [3 I32]]:\n    return [:[..prefix:[9]]]\n}\n";
+    for (source, capacity, length) in [(&*sum, 4, None), (nested, 3, Some(4))] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidCollectionTypeView>()
+            .unwrap();
+        assert_eq!((facts.capacity, facts.length), (Some(capacity), length));
+    }
+}
+
+#[test]
+fn cumulative_bound_from_control_head_prefix_uses_construction_span() {
+    for (body, upper_bound) in [
+        ("['p', if flag:[c][c]]", 3),
+        ("['p', rep, loop 0 to 2:[c]]", 6),
+    ] {
+        let source = format!(
+            "rep #= [:[$slot]|[$slot]]\nmake {{c Char, flag Bool -> [2 Char]: return {body}}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidCollectionTypeView>()
+            .unwrap();
+        assert_eq!((facts.capacity, facts.length), (Some(2), Some(upper_bound)));
+        assert_spread_span(ast_error_primary_span(diagnostic), &source, body, 1);
+    }
 }
 
 #[test]

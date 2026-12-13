@@ -441,7 +441,8 @@ impl TextStoragePlan {
         if let CallTarget::External(id) = target {
             let index = match id {
                 ExternalFunctionId::CollectionPushGrowable
-                | ExternalFunctionId::CollectionPushFixed => 1,
+                | ExternalFunctionId::CollectionPushFixed
+                | ExternalFunctionId::CollectionAppendProven => 1,
                 ExternalFunctionId::CollectionSet => 2,
                 _ => return,
             };

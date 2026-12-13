@@ -471,6 +471,7 @@ pub(crate) struct ReachableExternalCall {
     pub(crate) function_id: ExternalFunctionId,
     /// The first operand type of an ordinary statement call, when present.
     pub(crate) first_operand_type: Option<TypeId>,
+    pub(crate) generated_collection_call: bool,
     pub(crate) span: Option<SourceSpan>,
 }
 
@@ -852,7 +853,17 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
                     }
                     _ => None,
                 };
-                self.collect_call_target(target, statement.span, first_operand_type);
+                let generated_collection_call = self
+                    .index
+                    .hir
+                    .side_table
+                    .is_generated_collection_call(statement.id);
+                self.collect_call_target(
+                    target,
+                    statement.span,
+                    first_operand_type,
+                    generated_collection_call,
+                );
             }
         }
     }
@@ -862,6 +873,7 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
         target: &CallTarget,
         span: Option<SourceSpan>,
         first_operand_type: Option<TypeId>,
+        generated_collection_call: bool,
     ) {
         match target {
             CallTarget::Local(function_id) => {
@@ -907,6 +919,7 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
                     .push(ReachableExternalCall {
                         function_id: *function_id,
                         first_operand_type,
+                        generated_collection_call,
                         span,
                     });
             }
@@ -1120,7 +1133,7 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
                 HirTerminator::Invoke { span, .. } => span.or(fallback_span),
                 _ => fallback_span,
             };
-            self.collect_call_target(target, span, None);
+            self.collect_call_target(target, span, None, false);
         }
         let expression_collector =
             RuntimeFeatureUseCollector::new(self.index.hir, self.owner_function);

@@ -17,8 +17,8 @@ use crate::compiler_frontend::ast::const_values::const_execution::{
     reserve_ordered_members, standalone_template_budget,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstValueMetadata, StagedRoots,
-    StagedTemplateValue, StagedValueBudget,
+    ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstTextCursor, ConstValueMetadata,
+    StagedRoots, StagedTemplateValue, StagedValueBudget,
 };
 use crate::compiler_frontend::ast::const_values::{
     ConstValueId, ConstValuePayload, ConstValueStore,
@@ -857,7 +857,7 @@ pub(crate) fn fold_prepared_template(
 ) -> Result<TemplateFoldResult, TemplateError> {
     if fold_context.template_output_limits.is_none()
         && let Some(root) = view.store().get_template(view.root_ref())
-        && root.output.is_ordered()
+        && root.output.constructs_collection()
     {
         let span = root.span;
         let (limits, work) = standalone_template_budget(fold_context.const_values, span);
@@ -1161,7 +1161,7 @@ fn fold_tir_template_with_view(
         fold_input.projection_allowed_slot_insert_root == Some(template_id),
     )?;
 
-    let result = fold_conditional_child_wrappers_around_emission(
+    let mut result = fold_conditional_child_wrappers_around_emission(
         wrapper_references,
         emission,
         provenance,
@@ -1171,7 +1171,54 @@ fn fold_tir_template_with_view(
         fold_input,
     )?;
 
+    if let ConstructionOutput::FixedText(collection_type) = ordered_output
+        && result.refusal.is_none()
+    {
+        result.emission = fold_fixed_char_membership(
+            result.emission,
+            collection_type,
+            template.span,
+            fold_context,
+            fold_input,
+        )?;
+    }
+
     Ok(result)
+}
+
+fn fold_fixed_char_membership(
+    emission: TemplateEmission,
+    collection_type: TypeId,
+    span: Option<SourceSpan>,
+    fold_context: &mut TirFoldContext<'_>,
+    fold_input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<TemplateEmission> {
+    let element_type = builtin_type_ids::CHAR;
+    let live = fold_context.ordered_site().is_some();
+    let mut output = FoldOutputState::bounded(0, fold_context, fold_input);
+    output.enable_ordered_lane(collection_type, element_type, live);
+
+    if let TemplateEmission::Output(text) = emission {
+        let mut cursor = ConstTextCursor::default();
+        while let Some(scalar) = cursor.next(&text, fold_context.string_table).map_err(|_| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Unresolved text reached a proven fixed character construction.",
+            )
+        })? {
+            let value = fold_context.const_values.insert_resolved(
+                element_type,
+                ConstValuePayload::Char(scalar.character),
+                span,
+            )?;
+            if live {
+                output.append_ordered_value(TirOrderedValue::folded_scalar(value))?;
+            } else {
+                output.append_ordered_items(&[value])?;
+            }
+        }
+    }
+    Ok(build_emission_from_buffer(output, 0, fold_context).emission)
 }
 
 // -------------------------

@@ -368,6 +368,7 @@ fn owned_runtime_template_node_guarantees_output(
         | OwnedRuntimeTemplateNode::LoopHead(_)
         | OwnedRuntimeTemplateNode::LoopHeadReceiver
         | OwnedRuntimeTemplateNode::Ordered { .. }
+        | OwnedRuntimeTemplateNode::FixedText { .. }
         | OwnedRuntimeTemplateNode::OrderedExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedChild { .. }
         | OwnedRuntimeTemplateNode::ConditionalWrapper { .. } => false,

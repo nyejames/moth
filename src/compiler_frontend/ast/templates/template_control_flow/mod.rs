@@ -17,7 +17,7 @@ pub(crate) use const_folding::{
     ConstCollectionCursor, ConstRangeCursor, ConstRangeOperands, TemplateBindingValue,
     TemplateFoldBinding, build_collection_iteration_bindings, build_range_iteration_bindings,
     const_collection_items, const_collection_step, const_iteration_index,
-    const_range_operand_value,
+    const_range_operand_value, constant_integer_range_count,
 };
 pub(crate) use types::{
     TemplateBodyParseMode, TemplateBranchSelector, TemplateBranchSelectorDraft,

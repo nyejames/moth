@@ -194,6 +194,13 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
             .to_owned(),
         },
         CollectionJsHelper {
+            name: "__moth_collection_append_proven",
+            source: r#"function __moth_collection_append_proven(collection, value) {
+    collection.items.push(value);
+}"#
+            .to_owned(),
+        },
+        CollectionJsHelper {
             name: "__moth_collection_push_fixed",
             source: format!(
                 r#"function __moth_collection_push_fixed(collection, value) {{

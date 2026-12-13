@@ -666,9 +666,6 @@ fn ordered_construction_restriction_message(
         OrderedConstructionRestriction::RawText => {
             "Raw text cannot supply elements of an ordered construction. Discard layout, or interpolate typed children."
         }
-        OrderedConstructionRestriction::FixedDestination => {
-            "A fixed collection destination cannot use a structural construction yet."
-        }
         OrderedConstructionRestriction::RawFormatter => {
             "`$raw` requires character output and cannot apply to an ordered construction."
         }

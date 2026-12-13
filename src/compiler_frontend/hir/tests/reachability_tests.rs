@@ -2014,6 +2014,7 @@ fn external_id_sort_key(id: &ExternalFunctionId) -> String {
         ExternalFunctionId::CollectionSet => "builtin:collection_set".to_owned(),
         ExternalFunctionId::CollectionPushGrowable => "builtin:collection_push_growable".to_owned(),
         ExternalFunctionId::CollectionPushFixed => "builtin:collection_push_fixed".to_owned(),
+        ExternalFunctionId::CollectionAppendProven => "builtin:collection_append_proven".to_owned(),
         ExternalFunctionId::CollectionRemove => "builtin:collection_remove".to_owned(),
         ExternalFunctionId::CollectionLength => "builtin:collection_length".to_owned(),
         ExternalFunctionId::Synthetic(id) => format!("synthetic:{id}"),

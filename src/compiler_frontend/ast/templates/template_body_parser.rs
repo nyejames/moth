@@ -572,7 +572,9 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         let single_expression_child = !head.is_structural();
         if single_expression_child {
             if head.is_empty
-                && (construction_context.output() == Some(ConstructionOutput::Text)
+                && (construction_context
+                    .output()
+                    .is_some_and(ConstructionOutput::is_text)
                     || construction_context.output().is_none() && head.direct_assignment.is_some())
             {
                 return Err(types_borrows_targets::empty_collection_type_ambiguity(Some(
@@ -605,7 +607,10 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 };
                 return Err(templates::invalid_template_structure(reason, Some(span)).into());
             }
-            if construction_context.output() != Some(ConstructionOutput::Text) {
+            if !construction_context
+                .output()
+                .is_some_and(ConstructionOutput::is_text)
+            {
                 return self.parse_body_interpolation(input, construction_context, head.is_empty);
             }
         }
@@ -649,15 +654,16 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             },
             receiving: TemplateReceivingEvidence {
                 classified_head: Some(classified_head),
-                retain_inferred_output: construction_context.output()
-                    != Some(ConstructionOutput::Text)
+                retain_inferred_output: !construction_context
+                    .output()
+                    .is_some_and(ConstructionOutput::is_text)
                     && !structural_control,
                 ..nested_child_receiving(
                     construction_context.output(),
                     structural_control,
                     child_establishes_text,
                     retained_role,
-                    self.type_interner.environment(),
+                    self.type_interner.environment_mut_for_derived_types(),
                 )
             },
         };
@@ -777,12 +783,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                         child_template.span,
                     )?;
                     let environment = self.type_interner.environment();
-                    let child_type = match child_output {
-                        ConstructionOutput::Text => environment.builtins().string,
-                        ConstructionOutput::Ordered {
-                            collection_type, ..
-                        } => collection_type,
-                    };
+                    let child_type = child_output.result_type();
                     let parent_output = construction_context.output();
                     if parent_output.is_none() {
                         construction_context.record_contribution(node, ContributionPosition::Body, child_template.span, crate::compiler_frontend::ast::templates::tir::ContributionEvidence::Ready(child_type));
@@ -1730,20 +1731,26 @@ fn nested_child_receiving(
     structural_control: bool,
     child_establishes_text: bool,
     retained_role: Option<OrderedContributionRole>,
-    environment: &TypeEnvironment,
+    environment: &mut TypeEnvironment,
 ) -> TemplateReceivingEvidence {
-    let (collection_type, element_type) = match parent_output {
+    let element_type = match parent_output {
         None => return TemplateReceivingEvidence::infer(),
-        Some(ConstructionOutput::Text) => return TemplateReceivingEvidence::text(),
-        Some(ConstructionOutput::Ordered {
-            collection_type,
-            element_type,
-        }) => (collection_type, element_type),
+        Some(ConstructionOutput::Text | ConstructionOutput::FixedText(_)) => {
+            return TemplateReceivingEvidence::text();
+        }
+        Some(ConstructionOutput::Ordered { element_type, .. }) => element_type,
     };
     // A structural body shares its parent's receiver. A declared splice also needs that
     // receiver, even when specialisation makes the element itself a collection or text.
     if structural_control || retained_role == Some(OrderedContributionRole::SpliceElements) {
-        return TemplateReceivingEvidence::known(collection_type);
+        return TemplateReceivingEvidence::known(environment.intern_collection(element_type, None));
+    }
+    if environment
+        .collection_fixed_capacity(element_type)
+        .is_some()
+        && environment.collection_element_type(element_type) == Some(environment.builtins().char)
+    {
+        return TemplateReceivingEvidence::known(element_type);
     }
     if child_establishes_text || element_type == environment.builtins().string {
         return TemplateReceivingEvidence::text();
@@ -1751,6 +1758,6 @@ fn nested_child_receiving(
     if environment.collection_shape(element_type).is_some() {
         TemplateReceivingEvidence::known(element_type)
     } else {
-        TemplateReceivingEvidence::known(collection_type)
+        TemplateReceivingEvidence::known(environment.intern_collection(element_type, None))
     }
 }

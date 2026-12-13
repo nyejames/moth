@@ -112,10 +112,18 @@ pub(crate) enum OwnedRuntimeTemplateNode {
         span: Option<SourceSpan>,
     },
 
-    /// Root of a growable value construction, not a text render tree.
+    /// Root of an ordered value construction, not a text render tree.
     Ordered {
         collection_type: TypeId,
         element_type: TypeId,
+        capacity_bound: Option<usize>,
+        body: Box<OwnedRuntimeTemplateNode>,
+    },
+
+    /// Character rendering directly into the ordinary fixed collection layout.
+    FixedText {
+        collection_type: TypeId,
+        capacity_bound: usize,
         body: Box<OwnedRuntimeTemplateNode>,
     },
 
@@ -396,6 +404,7 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
 
         OwnedRuntimeTemplateNode::Conditional { body, .. }
         | OwnedRuntimeTemplateNode::Ordered { body, .. }
+        | OwnedRuntimeTemplateNode::FixedText { body, .. }
         | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
             walk_owned_runtime_template_node(body, callback)?;
         }
@@ -504,6 +513,7 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
 
         OwnedRuntimeTemplateNode::Conditional { body, .. }
         | OwnedRuntimeTemplateNode::Ordered { body, .. }
+        | OwnedRuntimeTemplateNode::FixedText { body, .. }
         | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
             walk_owned_runtime_template_node_mut(body, callback)?;
         }

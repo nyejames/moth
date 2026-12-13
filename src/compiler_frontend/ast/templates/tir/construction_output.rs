@@ -38,8 +38,9 @@ use crate::compiler_frontend::utilities::token_scan::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConstructionOutput {
     /// Character construction.
+    FixedText(TypeId),
     Text,
-    /// Growable ordered construction of `element_type`.
+    /// Ordered construction of `element_type`.
     Ordered {
         collection_type: TypeId,
         element_type: TypeId,
@@ -54,6 +55,24 @@ pub(crate) enum ContributionPosition {
 }
 
 impl ConstructionOutput {
+    pub(crate) fn is_text(self) -> bool {
+        matches!(self, Self::Text | Self::FixedText(_))
+    }
+
+    pub(crate) fn result_type(self) -> TypeId {
+        match self {
+            Self::Text => crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING,
+            Self::FixedText(collection_type)
+            | Self::Ordered {
+                collection_type, ..
+            } => collection_type,
+        }
+    }
+
+    pub(crate) fn constructs_collection(self) -> bool {
+        !matches!(self, Self::Text)
+    }
+
     pub(crate) fn is_ordered(self) -> bool {
         matches!(self, Self::Ordered { .. })
     }
@@ -222,13 +241,6 @@ impl TemplateReceivingEvidence {
     }
 }
 
-/// A fixed destination is unsupported. Token payload failures retain their original cause.
-#[derive(Debug)]
-pub(crate) enum OrderedReceiverRejection {
-    FixedDestination,
-    RetainedPayload(InfrastructureFailure),
-}
-
 /// Decide the contract from receiving evidence, formatters and own-depth raw text.
 ///
 /// An established `[T]` wins even over raw text. Otherwise a receiverless
@@ -239,43 +251,38 @@ pub(crate) fn resolve_construction_output(
     token_stream: &AstCursor<'_>,
     string_table: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
-) -> Result<Option<ConstructionOutput>, OrderedReceiverRejection> {
-    if let Some(output) = ordered_receiver_output(evidence.expected, environment)? {
+) -> Result<Option<ConstructionOutput>, InfrastructureFailure> {
+    if let Some(output) = collection_receiver_output(evidence.expected, environment) {
         return Ok(Some(output));
     }
     if evidence.text_receiver
         || evidence.expected.known_type_id().is_some_and(|type_id| {
             unwrap_option_layers(type_id, environment) == environment.builtins().string
         })
-        || construction_establishes_text(token_stream, string_table, lookup)
-            .map_err(OrderedReceiverRejection::RetainedPayload)?
+        || construction_establishes_text(token_stream, string_table, lookup)?
     {
         return Ok(Some(ConstructionOutput::Text));
     }
     Ok(None)
 }
 
-fn ordered_receiver_output(
+fn collection_receiver_output(
     expected: ExpectedType,
     environment: &TypeEnvironment,
-) -> Result<Option<ConstructionOutput>, OrderedReceiverRejection> {
-    let Some(type_id) = expected.known_type_id() else {
-        return Ok(None);
-    };
-    let type_id = unwrap_option_layers(type_id, environment);
-    if type_id == environment.builtins().string {
-        return Ok(None);
+) -> Option<ConstructionOutput> {
+    let type_id = unwrap_option_layers(expected.known_type_id()?, environment);
+    let shape = environment.collection_shape(type_id)?;
+    if shape.element_type == environment.builtins().char {
+        return Some(if shape.fixed_capacity.is_some() {
+            ConstructionOutput::FixedText(type_id)
+        } else {
+            ConstructionOutput::Text
+        });
     }
-    let Some(shape) = environment.collection_shape(type_id) else {
-        return Ok(None);
-    };
-    if shape.fixed_capacity.is_some() {
-        return Err(OrderedReceiverRejection::FixedDestination);
-    }
-    Ok(Some(ConstructionOutput::Ordered {
+    Some(ConstructionOutput::Ordered {
         collection_type: type_id,
         element_type: shape.element_type,
-    }))
+    })
 }
 
 /// Check the entire receiving body for raw text before parsing its interpolations.

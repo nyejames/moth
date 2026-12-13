@@ -506,6 +506,40 @@ fn fixed_integer_range_contains(
     }
 }
 
+/// Counts the integer cursor's visits without constructing counters or executing its body.
+pub(crate) fn constant_integer_range_count(
+    range: &RangeLoopSpec,
+    expressions: &AstExpressionBuilder,
+    constants: &ConstValueStore,
+) -> Result<Option<u128>, TemplateError> {
+    let read_integer = |expression| {
+        Ok::<_, TemplateError>(
+            const_numeric_expression_value(expressions.view(expression)?, constants)?
+                .and_then(fixed_integer_value),
+        )
+    };
+    let (Some(start), Some(end)) = (read_integer(range.start)?, read_integer(range.end)?) else {
+        return Ok(None);
+    };
+    let step = match range.step {
+        Some(step) => match read_integer(step)? {
+            Some(step) if step != 0 => step,
+            _ => return Ok(None),
+        },
+        None => 1,
+    };
+    if !fixed_integer_range_contains(start, end, range.end_kind, step > 0) {
+        return Ok(Some(0));
+    }
+    // The complete distance of any two fixed-width integer bounds fits in i128.
+    let distance = start.abs_diff(end);
+    let stride = step.unsigned_abs();
+    Ok(Some(match range.end_kind {
+        RangeEndKind::Exclusive => distance.div_ceil(stride),
+        RangeEndKind::Inclusive => distance / stride + 1,
+    }))
+}
+
 /// The exact fixed value of one const range operand.
 ///
 /// WHAT: accepts a materialised fixed scalar through transparent coercion wrappers.
@@ -530,6 +564,9 @@ fn const_numeric_expression_value(
 ) -> Result<Option<FixedScalarValue>, TemplateError> {
     match expression.operation() {
         ExpressionOperationView::Constant(id) => Ok(const_numeric_payload(id, constants)),
+        ExpressionOperationView::Reference(path) => Ok(constants
+            .value_for_path(&path)
+            .and_then(|id| const_numeric_payload(id, constants))),
         ExpressionOperationView::Coerce { value, .. } => {
             const_numeric_expression_value(value, constants)
         }
@@ -704,6 +741,9 @@ pub(crate) fn const_collection_items(
             return const_collection_items(value, expressions, constants);
         }
         ExpressionOperationView::Constant(id) => const_collection_payload(id, constants),
+        ExpressionOperationView::Reference(path) => constants
+            .value_for_path(&path)
+            .and_then(|id| const_collection_payload(id, constants)),
         _ => None,
     };
     let Some(values) = values else {
@@ -731,9 +771,9 @@ pub(crate) fn const_collection_items(
 }
 
 fn const_collection_payload(
-    id: crate::compiler_frontend::ast::const_values::store::ConstValueId,
+    id: ConstValueId,
     constants: &ConstValueStore,
-) -> Option<&[crate::compiler_frontend::ast::const_values::store::ConstValueId]> {
+) -> Option<&[ConstValueId]> {
     match constants.payload(id)? {
         ConstValuePayload::Collection(items) => Some(items),
         ConstValuePayload::Coerced(value) => const_collection_payload(*value, constants),

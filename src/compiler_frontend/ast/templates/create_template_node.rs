@@ -33,12 +33,12 @@ use crate::compiler_frontend::ast::templates::template_render_units::{
     prepare_control_flow_render_units,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, DerivedTemplateMetadata, OrderedReceiverRejection, RuntimeTemplateReason,
+    ConstructionOutput, DerivedTemplateMetadata, RuntimeTemplateReason,
     TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore,
     TemplatePreparation, TemplatePreparationMode, TemplatePreparationOutcome,
     TemplateReceivingEvidence, TemplateTirPhase, TemplateWrapperReference, TirView,
     WrapperApplicationInputs, apply_head_receiver, attach_wrapper_context_overlay,
-    prepare_tir_view_with_source_scope, resolve_construction_output,
+    prepare_tir_view_with_source_scope, prove_fixed_template_capacity, resolve_construction_output,
 };
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -493,25 +493,14 @@ impl Template {
                 element_type,
             });
         } else {
-            match resolve_construction_output(
+            if let Some(output) = resolve_construction_output(
                 receiving,
                 type_interner.environment(),
                 token_stream,
                 string_table,
                 crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context, expression_builder, const_values, path_fork, environment: type_interner.environment() },
-            ) {
-                Ok(Some(output)) => construction_context.set_output(output),
-                Ok(None) => {}
-                Err(OrderedReceiverRejection::FixedDestination) => {
-                    return Err(templates::invalid_template_structure(
-                        InvalidTemplateStructureReason::OrderedConstruction {
-                            restriction: OrderedConstructionRestriction::FixedDestination,
-                        },
-                        construction_span,
-                    )
-                    .into());
-                }
-                Err(OrderedReceiverRejection::RetainedPayload(error)) => return Err(error.into()),
+            )? {
+                construction_context.set_output(output);
             }
         }
 
@@ -907,14 +896,7 @@ pub(crate) fn complete_deferred_template<'env>(
         )?;
     }
     finish_inferred_controls(construction, output, session.session_services())?;
-    let type_id = match output {
-        ConstructionOutput::Ordered {
-            collection_type, ..
-        } => collection_type,
-        ConstructionOutput::Text => {
-            crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING
-        }
-    };
+    let type_id = output.result_type();
     {
         let services = session.session_services();
         let mut state = services.context.numeric_state_mut();
@@ -1114,7 +1096,7 @@ fn finish_prepared_template(
     // inserts consumed, or a formatted linear root. Preparation reads
     // that authoritative view — preserving exact root, phase and view context
     // identity — without a separate TIR allocation.
-    let template_preparation = {
+    let (template_preparation, capacity_bound) = {
         let store = context.template_ir_store.borrow();
         let view = TirView::with_minimum_phase(
             &store,
@@ -1124,13 +1106,35 @@ fn finish_prepared_template(
             tir_reference.context,
         )
         .map_err(TemplateError::from)?;
-        prepare_tir_view_with_source_scope(
+        let preparation = prepare_tir_view_with_source_scope(
             &view,
             expression_builder,
             const_values,
             preparation_mode,
             context,
-        )?
+        )?;
+        let capacity_bound = if preparation.facts.has_retained_numeric_intakes {
+            if type_interner
+                .environment()
+                .collection_fixed_capacity(view.root_template()?.output.result_type())
+                .is_some()
+            {
+                context
+                    .numeric_state_mut()
+                    .pending_capacity_proofs
+                    .push(tir_reference);
+            }
+            None
+        } else {
+            prove_fixed_template_capacity(
+                &view,
+                type_interner.environment(),
+                expression_builder,
+                const_values,
+                string_table,
+            )?
+        };
+        (preparation, capacity_bound)
     };
 
     build_state.refresh_kind_from_preparation(&template_preparation.facts);
@@ -1173,6 +1177,9 @@ fn finish_prepared_template(
     let template_id = tir_reference.root;
     let mut template_ir_store = context.template_ir_store.borrow_mut();
     template_ir_store.set_template_kind(template_id, build_state.kind)?;
+    if let Some(bound) = capacity_bound {
+        template_ir_store.set_capacity_bound(template_id, bound)?;
+    }
     if let Some(kind) = template_preparation.stored_template_kind() {
         template_ir_store.remember_stored_template_kind(tir_reference, kind);
     }

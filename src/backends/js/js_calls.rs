@@ -191,6 +191,7 @@ impl<'hir> JsEmitter<'hir> {
                                 CallTarget::External(
                                     ExternalFunctionId::CollectionPushGrowable
                                         | ExternalFunctionId::CollectionPushFixed
+                                        | ExternalFunctionId::CollectionAppendProven
                                 ),
                                 1
                             )

@@ -148,9 +148,10 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         id: TemplateIrId,
     ) -> Result<Option<OwnedRuntimeSlotApplicationHandoff>, InfrastructureFailure> {
         let template = self.get_template(view, id)?;
-        if template.conditional_child_wrapper_set.is_some() {
-            // The direct slot result cannot carry a template-level conditional
-            // wrapper. Let the general handoff materialize and consume it once.
+        if template.conditional_child_wrapper_set.is_some()
+            || matches!(template.output, ConstructionOutput::FixedText(_))
+        {
+            // The general handoff owns the destination layout and any enclosing wrapper.
             return Ok(None);
         }
         let root = template.root;
@@ -202,8 +203,10 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         let runtime_slot_plan = template.runtime_slot_plan;
         let conditional_child_wrapper_set = template.conditional_child_wrapper_set;
         let root = template.root;
-        match template.output {
-            ConstructionOutput::Text => {}
+        let capacity_bound = template.capacity_bound;
+        let output = template.output;
+        match output {
+            ConstructionOutput::Text | ConstructionOutput::FixedText(_) => {}
             ConstructionOutput::Ordered {
                 collection_type,
                 element_type,
@@ -214,6 +217,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     body: OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Ordered {
                         collection_type,
                         element_type,
+                        capacity_bound,
                         body: Box::new(body),
                     }),
                 });
@@ -260,6 +264,31 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             body
         };
 
+        if let ConstructionOutput::FixedText(collection_type) = output {
+            let capacity_bound = capacity_bound.ok_or_else(|| {
+                InfrastructureFailure::hir_transformation(
+                    "Fixed text handoff is missing its capacity proof.",
+                )
+            })?;
+            let node = match body {
+                OwnedRuntimeTemplateBody::Render(node) => node,
+                OwnedRuntimeTemplateBody::RuntimeSlotApplication(application) => {
+                    OwnedRuntimeTemplateNode::ChildTemplate {
+                        template: Box::new(OwnedRuntimeTemplateHandoff {
+                            body: OwnedRuntimeTemplateBody::RuntimeSlotApplication(application),
+                        }),
+                        span,
+                    }
+                }
+            };
+            return Ok(OwnedRuntimeTemplateHandoff {
+                body: OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::FixedText {
+                    collection_type,
+                    capacity_bound,
+                    body: Box::new(node),
+                }),
+            });
+        }
         Ok(OwnedRuntimeTemplateHandoff { body })
     }
 

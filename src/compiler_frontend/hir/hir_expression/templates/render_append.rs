@@ -102,6 +102,20 @@ impl<'a> HirBuilder<'a> {
         accumulator: LocalId,
         span_ref: &Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
+        if self.local_type_id_or_error(accumulator)? != builtin_type_ids::STRING {
+            let region = self.current_region_or_error()?;
+            for scalar in text.chars() {
+                let element = self.make_expression(
+                    span_ref,
+                    HirExpressionKind::Char(scalar),
+                    builtin_type_ids::CHAR,
+                    ValueKind::Const,
+                    region,
+                )?;
+                self.emit_collection_append(accumulator, element, span_ref)?;
+            }
+            return Ok(());
+        }
         let region = self.current_region_or_error()?;
         let chunk = self.make_expression(
             span_ref,
@@ -456,6 +470,25 @@ impl<'a> HirBuilder<'a> {
                 self.append_unresolved_slot_node_to_accumulator(append_context)
             }
 
+            OwnedRuntimeTemplateNode::FixedText { .. } => {
+                let mut value = self.lower_runtime_template_render_expression(
+                    node,
+                    append_context.anchor,
+                    span_ref,
+                )?;
+                self.flush_expression_prelude(&mut value.prelude)?;
+                self.append_template_chunk_to_accumulator(
+                    value.value,
+                    append_context.target_accumulator(),
+                    span_ref,
+                )?;
+                self.mark_owned_runtime_template_output_if_needed(
+                    RuntimeTemplateEmission::Output,
+                    append_context,
+                    span_ref,
+                )?;
+                Ok(RuntimeTemplateEmission::Output)
+            }
             OwnedRuntimeTemplateNode::Ordered { .. }
             | OwnedRuntimeTemplateNode::OrderedExpression { .. }
             | OwnedRuntimeTemplateNode::OrderedChild { .. } => {
@@ -942,6 +975,29 @@ impl<'a> HirBuilder<'a> {
     ) -> Result<(), HirConstructionFailure> {
         let string_ty = builtin_type_ids::STRING;
         let chunk_type = self.module.expressions.expression(chunk).ty;
+        if self.local_type_id_or_error(accumulator)? != string_ty {
+            if chunk_type == builtin_type_ids::CHAR {
+                return self.emit_collection_append(accumulator, chunk, span_ref);
+            }
+            let (chunk, chunk_type) = if self.type_environment.collection_element_type(chunk_type)
+                == Some(builtin_type_ids::CHAR)
+            {
+                (chunk, chunk_type)
+            } else {
+                let region = self.current_region_or_error()?;
+                (
+                    self.coerce_expression_to_string(chunk, span_ref, string_ty, region)?,
+                    string_ty,
+                )
+            };
+            return self.lower_collection_splice_with_element_emitter(
+                chunk,
+                chunk_type,
+                builtin_type_ids::CHAR,
+                span_ref,
+                |builder, element| builder.emit_collection_append(accumulator, element, span_ref),
+            );
+        }
         if chunk_type != string_ty
             && self.type_environment.collection_element_type(chunk_type)
                 == Some(builtin_type_ids::CHAR)

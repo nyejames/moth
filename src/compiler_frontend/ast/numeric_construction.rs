@@ -50,6 +50,7 @@ use crate::compiler_frontend::ast::numeric_known_shape::{
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchPattern, RelationalPatternOp,
 };
+use crate::compiler_frontend::ast::templates::tir::TemplateTirReference;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -1857,6 +1858,8 @@ pub(crate) struct NumericConstructionState {
     /// Edges of declared-substitution nodes, addressed by the ranges those nodes hold.
     declared_bindings: Vec<KnownShapeBinding>,
     template_literal_constraints: Vec<TemplateLiteralConstraint>,
+    /// Fixed constructions whose bounds depend on this body's retained numeric operands.
+    pub(crate) pending_capacity_proofs: Vec<TemplateTirReference>,
     /// True once the owning body has completed and released its construction tables.
     released: bool,
 }
@@ -1883,6 +1886,7 @@ impl NumericConstructionState {
             forward_producers: Vec::new(),
             declared_bindings: Vec::new(),
             template_literal_constraints: Vec::new(),
+            pending_capacity_proofs: Vec::new(),
             released: false,
         }
     }
@@ -2748,6 +2752,7 @@ impl NumericConstructionState {
         self.forward_producers = Vec::new();
         self.declared_bindings = Vec::new();
         self.template_literal_constraints = Vec::new();
+        self.pending_capacity_proofs = Vec::new();
         self.released = true;
     }
 
