@@ -1431,7 +1431,7 @@ Beyond the named rows, preserve these properties wherever the new paths touch th
 - Both branches of ordinary static control flow and unreachable catch handlers receive the required source/type validation before executable work is pruned.
 - Inactive generic calls produce no durable executable request, target capability or helper after the correct summary-convergence boundary.
 - Published HIR, borrow/proof tables and link facts remain paired to the same final immutable executable after any rewrite.
-- Generic limits never become constraints directives, runtime Bool tests or source-visible physical target predicates.
+- Generic limits remain separate from builtin `must` execution constraints, future mathematical specifications, runtime Bool tests and source-visible physical target predicates.
 - Map keys, anonymous custom values, callback slots and fixed capacities retain their independent eligibility rules. Preserve the declared input types, access, result and retention destination when specialising a callback slot. A numeric family does not automatically admit generic map keys or previously forbidden anonymous shapes.
 - Native result-slot arity, Never/terminality, optional handling and same-file trait conformance retain their permanent contracts.
 - Matching source semantics on debug/release and supported targets produces the same accepted types and specified values. Optional optimisation cannot remove a declared error-handling requirement.
@@ -1504,7 +1504,7 @@ Coordinate these existing owners by capability, not by creating links between te
 | Later Custom Type layout and collector-free memory work | Concrete binding access/provenance and memory adapter requirements, without inventing a private Core allocator |
 | Package dependency/manager work | Canonical callable identities, file-private reusable declarations and implementation dependency fingerprints, without making those declarations importable |
 | Moth-native MON integration | Concrete nominal parameter/application changes and unchanged requirement that schemas describe concrete types, not reusable generic metadata |
-| Later constraints and fast-math consumers | Explicit limits are separate from directives and inferred effect summaries, with no change to checked ordinary operations or the uniform public abs error slot |
+| Later constraints and fast-math consumers | Explicit limits are separate from directives, named execution constraints and inferred effect summaries, with no change to checked ordinary operations or the uniform public abs error slot |
 | Existing nominal, loop, callback and source-kind work | Updated examples and producers consuming the same `of`, signature and known-shape rules, without expanding their independent scope |
 | LSP and editor follow-ups | Resolved limits shown in hover/documentation, optional advisories remain tooling work and never default compiler warnings |
 

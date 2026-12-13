@@ -51,7 +51,9 @@ hashing, ordering, formatting, iteration or serialisation families.
 
 Type-set constraints, union constraints, underlying-type constraints and
 user-defined numeric or operator constraints turn generic limits into a
-constraint sublanguage. A generic declaration names one trait or one closed numeric
+constraint sublanguage. This restriction concerns generic type limits. The
+separate research into user-authored mathematical proof constraints does not
+change it. A generic declaration names one trait or one closed numeric
 family. See @../generics/#generic-limits (Generic limits). Moth has no
 `where` clauses.
 

@@ -665,11 +665,11 @@ See @../directives (Directives).]
         ]
 
         [data:
-            [: Alternative root purposes]
+            [: Built-in testing]
             [: Deferred]
             [: None]
-            [: Frontend / build system]
-            [: [$html:<code>$test</code>] is a later non-page purpose after currently queued work. No runner, command or lifecycle is defined. Entry eligibility is owned by the [$html:<code>@entry.moth</code>] root role.]
+            [: Frontend / build system / test runner]
+            [: Test-only modules under reserved tests/ directories and [$html:<code>$test</code>] functions are accepted for later implementation. The runner and remaining execution contracts are not delivered. Test modules do not create ordinary entry roots. User-authored proof constraints remain a separate later design.]
         ]
 
         [data:
@@ -681,11 +681,35 @@ See @../directives (Directives).]
         ]
 
         [data:
-            [: Future constraint names]
+            [: Constraint contract migration]
+            [: Deferred]
+            [: None for the new syntax]
+            [: Frontend]
+            [$md: Accepted follow-up after the coordinated syntax migration and frontend/const work. Callable heads and eligible statements use named `must` constraints instead of the old proof directives. `$fast_math` remains a preceding behaviour modifier. Trait and nested callback contracts retain their separate proof and execution gates.]
+        ]
+
+        [data:
+            [: Structured documentation and TODO comments]
+            [: Deferred]
+            [: None for the new syntax]
+            [: Frontend / documentation / tooling]
+            [$md: Accepted post-syntax follow-up. Structured [$html:<code>--&#91;...&#93;</code>] documentation and discarded template `$todo` replace the current source annotation forms. Existing support above still describes Alpha.]
+        ]
+
+        [data:
+            [: Future builtin constraint properties]
             [: Deferred]
             [: None]
             [: Frontend]
-            [: Future design only: [$html:<code>$pure</code>], [$html:<code>$no_io</code>] and a possible [$html:<code>$no_wrap</code>] are not accepted directive syntax or source permissions and are not registered.]
+            [: Purity, absence of IO and possible absence of wrapping remain pending design. No additional builtin constraint name or source permission is accepted.]
+        ]
+
+        [data:
+            [: User-authored verified constraints]
+            [: Deferred]
+            [: Research only]
+            [: No target support]
+            [: Pending design for late beta after built-in testing. Explore named, importable mathematical specifications applied through must, with parameterised constraints considered later. The roadmap links the proof research draft. No accepted grammar, proof engine or implementation yet.]
         ]
     ]
 ]
