@@ -27,12 +27,11 @@ use crate::compiler_frontend::ast::templates::tir::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
-use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 use rustc_hash::FxHashMap;
 
 use self::types::RuntimeSlotContributionSourceDraft;
-use super::RuntimeSlotPlanningServices;
 pub(in crate::compiler_frontend::ast::templates) use sources::tir_contributions_need_runtime;
 pub(crate) use types::{RuntimeSlotContributionSourceId, RuntimeSlotSiteId};
 
@@ -65,7 +64,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
     wrapper_view_context: TemplateViewContext,
     schema: &TirSlotSchema,
     routed: &TirSlotContributions,
-    services: &RuntimeSlotPlanningServices<'_>,
+    string_table: &StringTable,
 ) -> Result<(TemplateIrId, TemplateViewContext), TemplateError> {
     let (wrapper_root, retained_template_wrapper_set) = store
         .get_template(wrapper_template_id)
@@ -94,7 +93,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
             const_values,
             wrapper_root,
             routed,
-            services.string_table,
+            string_table,
         )?
     } else {
         wrapper_root
@@ -125,10 +124,8 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
     let sources = sources::build_tir_native_contribution_sources(
         schema,
         routed,
-        services,
+        string_table,
         store,
-        expressions,
-        const_values,
         &mut copy_state,
     )?;
 
@@ -164,7 +161,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
             const_values,
             scratch_tir_root,
             &named_markers,
-            services.string_table,
+            string_table,
         )?
         .unwrap_or(scratch_tir_root)
     };
@@ -176,7 +173,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
         copy_state: &mut copy_state,
         expressions,
         const_values,
-        string_table: services.string_table,
+        string_table,
         resolved_wrappers: FxHashMap::default(),
     }
     .build_slot_sites(scratch_tir_root)?;
@@ -194,7 +191,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
             const_values,
             scratch_view_context,
             &named_markers,
-            services,
+            string_table,
         )?
     };
 
@@ -282,7 +279,7 @@ fn fill_receiver_direct_child_names_with_markers(
     const_values: &ConstValueStore,
     context: TemplateViewContext,
     named_markers: &FxHashMap<StringId, Vec<TemplateIrNodeId>>,
-    services: &RuntimeSlotPlanningServices<'_>,
+    string_table: &StringTable,
 ) -> Result<TemplateViewContext, TemplateError> {
     if context.wrapper_context.is_none() {
         return Ok(context);
@@ -297,7 +294,7 @@ fn fill_receiver_direct_child_names_with_markers(
         const_values,
         context,
         named_markers,
-        services.string_table,
+        string_table,
     )
 }
 

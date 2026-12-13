@@ -50,15 +50,16 @@ use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterface
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
 
-/// The live allocations for one folded graph evaluation, never shared across evaluations.
+/// Allocation identities within one graph; a folded local can also retain an earlier local's graph.
 #[derive(Default)]
-struct Materialisation {
+struct Materialisation<'a> {
     allocations: FxHashMap<ConstValueId, Materialised>,
     scratch_bytes: usize,
+    retained_locals: Option<(&'a FrameBindings, usize)>,
 }
 
 #[derive(Clone, Copy)]
-struct Materialised {
+pub(super) struct Materialised {
     value: LiveValue,
     /// Number of compound nodes along the longest path, including this node.
     compound_height: usize,
@@ -420,7 +421,6 @@ fn freeze_staged(
     budget.reserve_table_scratch(&mut memo.allocations, &mut memo.scratch_bytes)?;
     candidate.reserve_staged_row(publication)?;
     let definition = candidate.insert_value(metadata, payload)?;
-    candidate.mark_shared_allocation(definition)?;
     let frozen = Subtree {
         root: definition,
         height,
@@ -659,6 +659,34 @@ impl ConstInterpreter<'_> {
         result.map(|materialised| materialised.value)
     }
 
+    pub(super) fn materialize_folded_local(
+        &mut self,
+        shape: ConstValueId,
+        permission: Permission,
+        first_local_definition: usize,
+        bindings: &mut FrameBindings,
+    ) -> Result<LiveValue, ConstantFoldError> {
+        let mut graph = Materialisation {
+            retained_locals: Some((bindings, first_local_definition)),
+            ..Materialisation::default()
+        };
+        let result = self.materialize_at(shape, permission, 0, &mut graph);
+        let Materialisation {
+            allocations,
+            scratch_bytes,
+            ..
+        } = graph;
+        let result = result.and_then(|value| {
+            for (definition, allocation) in allocations {
+                bindings.retain_folded_allocation(definition, allocation, self.budget)?;
+            }
+            Ok(value.value)
+        });
+        self.budget.release_memory_bytes(scratch_bytes);
+        result
+    }
+
+    /// Materialize a result graph that may share allocations between slots.
     pub(super) fn materialize_result_slots(
         &mut self,
         shapes: impl ExactSizeIterator<Item = ConstValueId>,
@@ -686,20 +714,11 @@ impl ConstInterpreter<'_> {
         shape: ConstValueId,
         permission: Permission,
         depth: usize,
-        graph: &mut Materialisation,
+        graph: &mut Materialisation<'_>,
     ) -> Result<Materialised, ConstantFoldError> {
         let payload = self.constants.payload(shape).ok_or_else(value_invariant)?;
         let count = child_count(payload);
-        let compound = matches!(
-            payload,
-            ConstValuePayload::String(_)
-                | ConstValuePayload::Collection(_)
-                | ConstValuePayload::Record(_)
-                | ConstValuePayload::Choice { .. }
-                | ConstValuePayload::Coerced(_)
-                | ConstValuePayload::OptionSome(_)
-        );
-        if !compound {
+        if !payload.has_live_allocation() {
             return Ok(Materialised {
                 value: LiveValue::leaf(shape, permission),
                 compound_height: 0,
@@ -709,7 +728,15 @@ impl ConstInterpreter<'_> {
         check_depth(depth, self.budget.span)?;
         let definition = self.constants.shared_allocation(shape);
         if let Some(definition) = definition
-            && let Some(&cached) = graph.allocations.get(&definition)
+            && let Some(cached) = graph.allocations.get(&definition).copied().or_else(|| {
+                let (bindings, first_local_definition) = graph.retained_locals?;
+                // Re-entry refreshes fresh allocations, not edges retained from earlier bindings.
+                if definition.index() < first_local_definition {
+                    bindings.folded_allocation(definition)
+                } else {
+                    None
+                }
+            })
         {
             // Sharing removes duplicate allocation work, not the semantic depth limit at
             // each occurrence. A shallow first encounter can have a deeper consumer.

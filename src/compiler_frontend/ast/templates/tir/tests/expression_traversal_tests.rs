@@ -781,7 +781,6 @@ fn runtime_slot_plan_store(
             source: contribution_source,
             target: SlotKey::Default,
             render_root: source_root,
-            renders_wrapper_unconditionally: true,
             span: None,
         }],
         slot_sites: vec![TemplateSlotSitePlan {

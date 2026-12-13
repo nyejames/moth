@@ -538,7 +538,7 @@ impl FoldOutputState {
 
         if let Some(FoldedConstTemplatePiece::Text(previous)) = pieces.last_mut() {
             previous.push_str(text);
-        } else if !text.is_empty() {
+        } else {
             pieces.push(FoldedConstTemplatePiece::Text(text.to_owned()));
         }
         Ok(())
@@ -729,7 +729,7 @@ impl FoldOutputState {
 
         if let Some(FoldedConstTemplatePiece::Text(previous)) = pieces.last_mut() {
             previous.push_str(text);
-        } else if !text.is_empty() {
+        } else {
             pieces.push(FoldedConstTemplatePiece::Text(text.to_owned()));
         }
     }

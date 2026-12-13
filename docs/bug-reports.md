@@ -248,6 +248,77 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
 - Observed: with `one #|| -> I32: return 1 ;` declared first, `calculate #|| -> I32:` containing `n #I32 = one()` and `return n`, reached from `result #I32 = calculate()`, fails with `MOTH-INFRA-0001` "Unfolded operation reached constant ingestion" (stage: constant evaluation). The same local in an ordinary function builds.
 - Investigate: trace how a body-local `#` initializer with a required const call reaches constant ingestion in `src/compiler_frontend/ast/const_values/store.rs`. It must fold or report a source diagnostic, not an infrastructure failure.
 
+### A body-local map constant fails during constant ingestion
+
+- Found: V4.4 audit r7. The current compiler and the saved `tmp/s14-base-moth` baseline both reproduce it.
+- Observed: `moth check` reports `MOTH-INFRA-0001` during constant evaluation: “Unfolded operation reached constant ingestion.”
+
+```moth
+read {-> [String = I32]:
+    value #[String = I32] = ["a" = 4, "b" = 5]
+    return value
+}
+
+result [String = I32] = read()
+```
+
+- Investigate: publish supported folded map values from body-local initialisers through the constant store. Report unsupported source at the initialiser rather than as an infrastructure failure.
+
+### A body-local constant initialised by a const call fails during constant ingestion
+
+- Found: V4.4 audit r13. The current compiler and the saved `tmp/s14-base-moth` baseline both reproduce it.
+- Observed: `MOTH-INFRA-0001` during constant evaluation: “Unfolded operation reached constant ingestion.” Writing `a [I32]` instead of `a #[I32]` renders `BEGIN1END`.
+
+```moth
+make #{-> [I32]: return [4]}
+probe #{-> I32:
+    a #[I32] = make()
+    return a.length()
+}
+~[:BEGIN[probe()]END]
+```
+
+- Investigate: fold the const call at the body-local constant boundary and publish its result through the constant store, as for a literal initialiser.
+
+### One exported constant loses allocation identity through two public routes
+
+- Found: V4.4 audit r13. The current compiler and the saved `tmp/s14-base-moth` baseline both reproduce it.
+- Observed: `BEGIN1END`. Expected `BEGIN2END`, because both routes name the same constant. Importing `@facade as two` for the second route gives `BEGIN2END`.
+
+```moth
+# facade/provider/@mod.moth
+$export
+word #String = "a"
+
+# facade/@mod.moth
+$export
+@provider word
+$export @origin
+@provider word
+
+# @entry.moth
+@facade as one
+@facade/origin as two
+Duo = |left String, right String|
+probe #{value Duo -> I32:
+    owned ~= copy value
+    writer ~= owned.left
+    ~writer.push('x')
+    return owned.right.length()
+}
+pair #= Duo(one.word, two.word)
+result #= probe(pair)
+~[:BEGIN[result]END]
+```
+
+- Investigate: key imported folded allocations by the stable constant identity rather than by the public route that projected them.
+
+### Repeated reads of a wide runtime template take longer during AST emission
+
+- Found: V4.4 audit r10. In an ordinary function `render {seed String -> String: ...}`, bind `line` to a text template containing 220 repetitions of `x[seed]`, then return a text template containing 220 `[line]` reads. Render the result of `render("z")` at entry.
+- Observed: six alternating warm `moth check --terse` runs per locked debug build with `detailed_timers`, comparing V4.3b (`90439221b`) with V4.4, increased the median from 185.390 ms to 195.020 ms. AST emission rose from 122.104 ms to 130.373 ms; HIR and borrow convergence were essentially unchanged. The one-wide-read and repeated-narrow-read controls rose by 0.420 ms and 0.270 ms respectively in AST emission.
+- Investigate: profile repeated wide-template intake and emission to isolate the extra AST work. A separate A/B build bypassing the runtime binding's storage verdict lookup did not recover the cost.
+
 ### Borrow diagnostic names an internal HIR temporary
 
 - Found: runtime template helper escape fix final integration audit, 2026-11. Confirmed by a source probe.
@@ -276,15 +347,6 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
 - Where: `mutable_alias_write_targets_from_expression` in `src/compiler_frontend/analysis/borrow_checker/transfer/access.rs`. A projected mutable alias targets the union of the holder's designated cells (the pre-correction identity) and the containing allocation roots observed at binding time. A freshly built allocation has no older root: its identity is encoded as the holder cell or as empty provenance, and that identity cannot be transported precisely through joins, whole-binding alias chains, calls or scope exits.
 - Observed: `holder ~= Pair({1}, {0}); writer ~= holder.first; ~holder = Pair({2}, {3}); read = holder.first.length(); return read + writer.length()` is rejected with MOTH-BORROW-0003 even though `writer` observes the old allocation and the read observes the replacement. The value-backed form `holder ~= same_pair(original)` is rejected the same way when the rebound holder is read before the final writer read (`mutable_projected_alias_rebound_holder_while_writer_live_rejected`). Allocation-root-only targets accepted unsafe programs wherever the fresh alternative was lost: a join (`mutable_projected_alias_join_fresh_alternative_rejected`), a whole-binding alias transport (`mutable_projected_alias_join_alias_chain_rejected`), a loop back edge (`mutable_projected_alias_loop_back_edge_rejected`) and a scope exit (`mutable_projected_alias_scope_exit_conflict_rejected`). Those rejection cases are now pinned in debug and release. A projection that is only read after the rebind, with no live mutable alias, still passes (`projected_alias_survives_source_rebinding_accepted`).
 - Investigate: represent a freshly built allocation as an explicit transported root, for example a generation carried with the projected referent, so targets can stay allocation-rooted through joins, alias chains, calls and scope exits. Then drop the holder-cell union and restore the accepted F1 shape.
-
-### Unused generic function bodies accept standalone `$in` helpers
-
-- Resolution: deferred to the [syntax migration bug closure gate](./roadmap/plans/moth-new-syntax-implementation-plan.md#known-bug-report-closure). Validate authored structural escapes even in unused generic bodies. Keep open until verified on the migrated compiler.
-- Found: runtime template helper escape fix review, 2026-11. Confirmed by probes on this branch and pre-dates the fix.
-- Where: generic function body validation. A generic function's body is finalized only when an instance is materialised, so an unused generic body never reaches the final-value helper rejection in `normalize_expression_template_node`.
-- Observed: `render type T |value T| -> String: return [$in style: [: red]];` with no call is accepted, while `result = render("x"); ~[:[result]]` reports MOTH-SYNTAX-0022 at the helper. The same split occurs for a runtime-dependent helper: `render type T |value T, x String| -> String: return [$in style: [x]];` is accepted while unused and rejected once instantiated.
-- Recheck: a nested call receiving a bare helper also passes in an unused body and fails when rendered after instantiation. The same nested call under an absent `$supplied` guard succeeds after instantiation. A helper inside a template condition can report either `MOTH-RULE-0052` at the template or `MOTH-SYNTAX-0022` at the helper, depending on which enclosing payload first requires runtime preparation.
-- Investigate: expose the existing prepared, placed template payloads to authored generic validation before HIR handoff. Preserve absent guards, stored helpers and immediate-child composition, and retain the same diagnostic order after nested templates are normalised. This avoids materialising unused instances or guessing placement from raw TIR.
 
 ### Imported const template helper defaults lack a donor `$in` label
 
@@ -373,11 +435,10 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
 - Nested variant: publish `nested #= [:[box:[if true: ]][$slot]]` from another module. With a runtime sibling `[if show:extra]` and `show = false`, rendering a local copy produces `""`, but rendering the import produces `"<b> </b>"`. Const publication flattens the nested decorator with its already-selected body. The nested runtime mismatch reproduces unchanged on base `d546a67e2`.
 - Next: agree on one rule for both lanes, then verify both direct and nested decorators across imports.
 
-### An open wrapper in an ordered const body can reach an internal error
+### A Markdown inline code span splits across an empty printed slot
 
-- In `@entry.moth`, define `card #= [:<i>[$slot]</i>]`. Both `out #= [:[[card]]]` and `out #[String] = [:[[card]]]` report `MOTH-INFRA-0001`: "ordered membership crossed execution lanes".
-- `out #[String] = [:[if false:[[card]]]]` accepts the same open value in inactive content. The settled control `out #[String] = [:[[[card:]]]]` checks without errors.
-- V4.4's [storage rejection for open wrappers](roadmap/plans/moth-new-syntax-implementation-plan.md#known-bug-report-closure) should reject the unresolved value at its storage site, before folding.
+- Reproduction in `@entry.moth`: define ``card #= [$md:Use `a[$slot label]b` here.]`` and `fill #= [$in label:]`, then render `~[:out=[card:[fill]]]`.
+- Observed before and during V4.4: the formatter splits and escapes parts of the surrounding Markdown where a selected empty insert occurs. The expected inline span is `<code>ab</code>` inside one paragraph. The Markdown formatter should preserve the enclosing run across the empty splice without changing slot selection or ownership.
 
 ### A generic call with a deferred argument can abandon its request inside a wrapper
 

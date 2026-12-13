@@ -26,7 +26,7 @@ use crate::compiler_frontend::ast::templates::tir::wrapper_sets::merge_wrapper_s
 use crate::compiler_frontend::ast::templates::tir::{
     DerivedCount, DerivedTemplateMetadata, TemplateIr, TemplateIrId, TemplateIrNode,
     TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore, TemplateWrapperSetId,
-    conditional_wrapper_set_for_control_flow, tir_node_is_control_flow_root,
+    conditional_wrapper_set_for_contribution, tir_node_is_control_flow_root,
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
@@ -461,9 +461,11 @@ fn expand_tir_slot_placeholders_from_node(
             // publish an equivalent derived set on every replay.
             let mut wrapped_nodes = Vec::with_capacity(contribution_nodes.len());
             for node_id in contribution_nodes {
-                let current_node_id = if tir_node_is_control_flow_root(store, *node_id)? {
-                    let shape = classify_tir_contribution_node(store, *node_id)?;
-                    if let Some(wrapper_set_id) = conditional_wrapper_set_for_control_flow(
+                let shape = classify_tir_contribution_node(store, *node_id)?;
+                let current_node_id = if shape.is_child_template_contribution()
+                    || tir_node_is_control_flow_root(store, *node_id)?
+                {
+                    if let Some(wrapper_set_id) = conditional_wrapper_set_for_contribution(
                         store,
                         placeholder.child_wrapper_set,
                         placeholder.applied_child_wrapper_set,
@@ -482,13 +484,7 @@ fn expand_tir_slot_placeholders_from_node(
                         *node_id
                     }
                 } else {
-                    apply_tir_wrapper_sets_to_contribution(
-                        store,
-                        services,
-                        *node_id,
-                        placeholder,
-                        named_fill,
-                    )?
+                    *node_id
                 };
 
                 wrapped_nodes.push(current_node_id);
@@ -1401,56 +1397,6 @@ fn fill_direct_child_wrapper_names_inner(
         slot_resolution: None,
         wrapper_context: Some(filled_overlay_id),
     }))
-}
-
-/// Applies both inherited and applied child-wrapper sets to a single
-/// non-control-flow contribution node.
-///
-/// WHAT: classifies the contribution, applies `child_wrapper_set` when the
-///       contribution is a child template and does not opt out via `$fresh`,
-///       then applies `applied_child_wrapper_set` when the post-wrap shape is
-///       still a child template and the placeholder does not skip parent
-///       wrappers.
-/// WHY: preserves the two-step wrapper application encoded by the slot
-///      placeholder while operating on TIR node IDs.
-fn apply_tir_wrapper_sets_to_contribution(
-    store: &mut TemplateIrStore,
-    services: SlotFillServices<'_>,
-    node_id: TemplateIrNodeId,
-    placeholder: &TirSlotPlaceholder,
-    named_fill: &FxHashMap<StringId, Vec<TemplateIrNodeId>>,
-) -> SlotSchemaResult<TemplateIrNodeId> {
-    let mut current_node_id = node_id;
-
-    let shape = classify_tir_contribution_node(store, current_node_id)?;
-    if let Some(wrapper_set_id) = placeholder.child_wrapper_set
-        && shape.is_child_template_contribution()
-        && !shape.skips_parent_child_wrappers()
-    {
-        current_node_id = apply_tir_wrapper_set_to_node(
-            store,
-            services,
-            current_node_id,
-            wrapper_set_id,
-            named_fill,
-        )?;
-    }
-
-    let post_shape = classify_tir_contribution_node(store, current_node_id)?;
-    if let Some(wrapper_set_id) = placeholder.applied_child_wrapper_set
-        && !placeholder.skip_parent_child_wrappers
-        && post_shape.is_child_template_contribution()
-    {
-        current_node_id = apply_tir_wrapper_set_to_node(
-            store,
-            services,
-            current_node_id,
-            wrapper_set_id,
-            named_fill,
-        )?;
-    }
-
-    Ok(current_node_id)
 }
 
 /// Applies a slot occurrence's own child-wrapper sets around a deferred fill.

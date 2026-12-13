@@ -206,6 +206,33 @@ impl<'a> AstCursor<'a> {
         self.visible_at(index, token)
     }
 
+    /// Looks through parsed groups that contain just the current operand.
+    /// A partial result exposes a postfix inside an outer group without treating
+    /// that outer expression as transparent.
+    pub(crate) fn after_transparent_groups(
+        &self,
+        mut position: usize,
+        count: usize,
+    ) -> (usize, bool) {
+        for _ in 0..count {
+            let closer = self.after_newlines(position);
+            if self.token_ref_at(closer).map(|token| token.tag())
+                != Some(TokenTag::CLOSE_PARENTHESIS)
+            {
+                return (closer, false);
+            }
+            position = closer + 1;
+        }
+        (position, true)
+    }
+
+    pub(crate) fn after_newlines(&self, mut position: usize) -> usize {
+        while self.token_ref_at(position).map(|token| token.tag()) == Some(TokenTag::NEWLINE) {
+            position += 1;
+        }
+        position
+    }
+
     pub(crate) fn bracket_closer_position(&self, opening_position: usize) -> Option<usize> {
         let opening = self.token_ref_at(opening_position)?.index();
         let closing = self.source_tokens().bracket_closer(opening)?;

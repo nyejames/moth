@@ -1,0 +1,88 @@
+@facade/provider as imported
+@facade as forwarded
+@facade held as held_record
+@facade/provider grouped_record as imported_grouped_record
+@facade grouped_record as forwarded_grouped_record
+
+local #= [:<p>[$slot = "Draft"]</p>]
+local_text #= [local:]
+box #= [$before "<b>", $after "</b>":[$slot]]
+local_presence #= [:[$supplied a:][$supplied b:B][$slot]]
+local_printing #= [:[$slot a][$supplied b:B]]
+local_closed_guard #= [:[local_presence:][$slot dummy]]
+local_closed_empty #= [:[local_printing:[$in a:[""]]][$slot dummy]]
+local_guard_only #= [:[$supplied a:][$supplied b:B]]
+local_bare_alias #= local
+local_grouped #= ((local))
+local_grouped_record #= (wrapped = (local), ready = "ok")
+fill #= [$in a:chosen]
+local_grouped_fill #= (fill)
+local_file_card #= @article.mtf
+local_grouped_file_card #= ((@article.mtf))
+local_selected_loop #= [:[$supplied flag:[loop 0 to 1 |i|:[i][" "]]][$slot]]
+local_skipped_guard #= [:[$supplied flag:[if false:never]]]
+local_mixed_skip #= [:[loop 0 to 0 |i|:never][loop false:never][if false:never][$slot]]
+local_prefix #= [:[$slot pre]]
+local_suffix #= [:[$slot post]]
+bare_decorators #= [$before local_prefix, $after local_suffix:[$slot]]
+grouped_decorators #= [$before (local_prefix), $after ((local_suffix)):[$slot]]
+imported_decorators #= [$before (imported.prefix), $after ((imported.suffix)):[$slot]]
+forwarded_decorators #= [$before (forwarded.prefix), $after ((forwarded.suffix)):[$slot]]
+bare_file_decorator #= [$before @prefix.mtf:[$slot]]
+grouped_file_decorator #= [$before (@prefix.mtf):[$slot]]
+
+count #{numbers [I32], rows [String] -> I32:
+    return numbers.length() * 10 + rows.length()
+}
+counts #= count(imported.numbers, forwarded.rows)
+
+defaults #= [:[local_text]|[imported.settled]|[held_record.complete]|[counts]]
+empty_fill #= [:|[local:[""]]|[imported.card:[""]]|[held_record.open:[""]]]
+guard_fill #= [:|[box:[local_presence:[$in a:]]]/[box:[imported.presence:[$in a:]]]/[box:[forwarded.presence:[$in a:]]]]
+printed_fill #= [:|[box:[local_printing:[$in a:]]]/[box:[imported.printing:[$in a:]]]/[box:[forwarded.printing:[$in a:]]]]
+absent_closed #= [:|[box:[local_closed_guard:]]/[box:[imported.closed_guard:]]/[box:[forwarded.closed_guard:]]]
+empty_closed #= [:|[box:[local_closed_empty:]]/[box:[imported.closed_empty:]]/[box:[forwarded.closed_empty:]]]
+guard_only #= [:|[box:[local_guard_only:[$in a:]]]/[box:[imported.guard_only:[$in a:]]]/[box:[forwarded.guard_only:[$in a:]]]]
+grouped #= [:|[local_grouped:]/[imported.grouped:]/[forwarded.grouped:]/[local_grouped_record.wrapped:]/[imported_grouped_record.wrapped:]/[forwarded_grouped_record.wrapped:]]
+grouped_fill #= [:|[local_printing, local_grouped_fill:]/[imported.printing, imported.grouped_fill:]/[forwarded.printing, forwarded.grouped_fill:]]
+file_values #= [:|[local_file_card:]/[local_grouped_file_card:]/[imported.file_card:]/[imported.grouped_file_card:]/[forwarded.file_card:]/[forwarded.grouped_file_card:]]
+selected_loop #= [:|[box:[local_selected_loop:[$in flag:]]]/[box:[imported.selected_loop:[$in flag:]]]/[box:[forwarded.selected_loop:[$in flag:]]]]
+no_output #= [:|[box:[local_skipped_guard:[$in flag:]]]/[box:[imported.skipped_guard:[$in flag:]]]/[box:[forwarded.skipped_guard:[$in flag:]]]/[box:[local_mixed_skip:]]]
+
+bare_head #= [:[local:Head]/[imported.card:Head]/[forwarded.card:Head]]
+grouped_head #= [:|[((local)):Head]/[((imported.card)):Head]/[((forwarded.card)):Head]]
+local_bare_field #= local_grouped_record.ready
+local_grouped_field #= ((local_grouped_record)).ready
+imported_bare_field #= imported_grouped_record.ready
+imported_grouped_field #= ((imported_grouped_record)).ready
+forwarded_bare_field #= forwarded_grouped_record.ready
+forwarded_grouped_field #= ((forwarded_grouped_record)).ready
+bare_field #= [:[local_bare_field]/[imported_bare_field]/[forwarded_bare_field]]
+grouped_field #= [:|[local_grouped_field]/[imported_grouped_field]/[forwarded_grouped_field]]
+decorators #= [:|[bare_decorators:[$in pre:L][$in post:R][:X]]/[grouped_decorators:[$in pre:L][$in post:R][:X]]/[imported_decorators:[$in pre:L][$in post:R][:X]]/[forwarded_decorators:[$in pre:L][$in post:R][:X]]]
+file_decorators #= [:|[bare_file_decorator:[$in pre:L][:X]]/[grouped_file_decorator:[$in pre:L][:X]]]
+file_heads #= [:|[@article.mtf:]/[(@article.mtf):]]
+bare_alias #= [:|[local_bare_alias:]]
+
+render {show Bool -> String:
+    return [:[box:[local_presence:[$in a:][if show:extra]]]/[box:[imported.presence:[$in a:][if show:extra]]]/[box:[forwarded.presence:[$in a:][if show:extra]]]]
+}
+
+render_explicit {show Bool -> String:
+    return [:|[box:[local_guard_only:[$in a:]][if show:extra]]/[box:[imported.guard_only:[$in a:]][if show:extra]]/[box:[forwarded.guard_only:[$in a:]][if show:extra]]]
+}
+
+render_selection {show Bool -> String:
+    return [:|[box:[local_selected_loop:[$in flag:][if show:extra]]]/[box:[imported.selected_loop:[$in flag:][if show:extra]]]/[box:[forwarded.selected_loop:[$in flag:][if show:extra]]]]
+}
+
+render_no_output {show Bool -> String:
+    return [:|[box:[local_skipped_guard:[$in flag:]][if show:extra]]/[box:[imported.skipped_guard:[$in flag:]][if show:extra]]/[box:[forwarded.skipped_guard:[$in flag:]][if show:extra]]/[box:[local_mixed_skip:[if show:extra]]]]
+}
+
+read_alias { -> String:
+    a = local_text
+    b = a
+    return [:[b]]
+}
+~[:[defaults]["\n"][empty_fill]["\n"][guard_fill]["\n"][printed_fill]["\n"][absent_closed]["\n"][empty_closed]["\n"]|[render(false)]["\n"][guard_only][grouped][grouped_fill][file_values]["\n"][selected_loop][no_output]["\n"][render_explicit(false)][render_selection(false)][render_no_output(false)]|[read_alias()]["\n"][bare_head][grouped_head]["\n"][bare_field][grouped_field][decorators][file_decorators][file_heads][bare_alias]]

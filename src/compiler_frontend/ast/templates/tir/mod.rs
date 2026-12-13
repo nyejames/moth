@@ -146,7 +146,7 @@ pub(crate) use refs::{TemplateTirReference, TemplateWrapperReference};
 pub(crate) use view::{TirView, TirViewIdentity};
 pub(crate) use wrapper_sets::{
     attach_wrapper_context_overlay, compose_child_decorator_wrapper,
-    conditional_wrapper_set_for_control_flow, wrapper_reference_for_template,
+    conditional_wrapper_set_for_contribution, wrapper_reference_for_template,
 };
 
 pub(crate) use overlays::TemplateViewContext;

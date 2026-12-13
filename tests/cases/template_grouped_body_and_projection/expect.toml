@@ -1,0 +1,9 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "X/X/X/Y/Y|<p>Draft</p>/<p>Draft</p>|local/local/imported/imported/imported"
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "X/X/X/Y/Y|<p>Draft</p>/<p>Draft</p>|local/local/imported/imported/imported"

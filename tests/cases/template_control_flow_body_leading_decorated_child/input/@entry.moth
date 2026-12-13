@@ -1,5 +1,5 @@
--- [rows] is a structural child of the conditional body. It does not receive
+-- [rows:] is a structural child of the conditional body. It does not receive
 -- the following X as fill, even though its wrapper exposes a named slot.
 rows #= [$before [$html:<tr style="[$slot row_style = "background: red;"]">], $after [$html:</tr>]:[:a][:b]]
 
-~[if true:[rows]X]
+~[if true:[rows:]X]

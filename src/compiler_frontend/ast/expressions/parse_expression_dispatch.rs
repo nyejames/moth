@@ -38,10 +38,10 @@ use crate::ast_log;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_types::CastHandling;
 use crate::compiler_frontend::ast::field_access::{
-    ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput, grouped_evaluation_expected,
-    parse_postfix_chain_expression, project_explicit_const_record_field,
-    retain_operand_call_propagation, retain_operand_handling_suffix,
-    retain_pending_operand_member_access,
+    ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput, StoredTemplateUse,
+    grouped_evaluation_expected, parse_postfix_chain_expression,
+    project_explicit_const_record_field, retain_operand_call_propagation,
+    retain_operand_handling_suffix, retain_pending_operand_member_access,
 };
 use crate::compiler_frontend::ast::file_value_resolution::resolve_file_value;
 use crate::compiler_frontend::ast::numeric_construction::{
@@ -105,6 +105,7 @@ pub(super) struct GroupFrame {
     pub(super) parent_expected_type: ExpectedType,
     pub(super) parent_cast_target_context: CastTargetContext,
     pub(super) parent_next_number_negative: bool,
+    pub(super) parent_stored_template_use: StoredTemplateUse,
     /// Set when a closed child group in this frame holds a construction-only numeric item. Each
     /// child close records it here, so this group's own close never rescans nested interiors.
     pub(super) child_unresolvable: bool,
@@ -132,7 +133,7 @@ pub(super) struct ExpressionDispatchState<'a> {
     pub(super) group_frames: &'a mut Vec<GroupFrame>,
     pub(super) expression_builder: &'a mut AstExpressionBuilder,
     pub(super) const_values: &'a mut ConstValueStore,
-    pub(super) template_head_item: bool,
+    pub(super) stored_template_use: StoredTemplateUse,
     /// Semantic context for a final-result type mismatch at this expression boundary.
     pub(super) mismatch_context: TypeMismatchContext,
     /// Whether this parse stops before a second operand instead of reporting a missing operator.
@@ -177,7 +178,7 @@ pub(super) fn stream_is_boundary_leading(expression: &[ExpressionRpnItem]) -> bo
 pub(super) struct ExpressionOperandInput {
     pub(super) operand: OwnedExpr,
     pub(super) wrapper_span: Option<SourceSpan>,
-    pub(super) template_head_item: bool,
+    pub(super) stored_template_use: StoredTemplateUse,
 }
 
 /// Reports adjacent operands at the second expression without guessing the missing operator.
@@ -245,23 +246,8 @@ fn bracket_has_typed_suffix(
     bracket_close: usize,
     group_depth: usize,
 ) -> bool {
-    let mut offset = bracket_close + 1 - token_stream.position();
-    for _ in 0..group_depth {
-        while token_stream
-            .token_ref_at_offset(offset)
-            .is_some_and(|token| token.tag() == TokenTag::NEWLINE)
-        {
-            offset += 1;
-        }
-        if !token_stream
-            .token_ref_at_offset(offset)
-            .is_some_and(|token| token.tag() == TokenTag::CLOSE_PARENTHESIS)
-        {
-            break;
-        }
-        offset += 1;
-    }
-    typed_suffix_follows(token_stream, offset)
+    let (after, _) = token_stream.after_transparent_groups(bracket_close + 1, group_depth);
+    typed_suffix_follows(token_stream, after - token_stream.position())
 }
 
 /// Rejects an operand that follows a completed value template.
@@ -303,7 +289,7 @@ fn reject_operand_after_value_template(
             state.consume_closing_parenthesis,
             state.value_mode,
             TemplateReceivingEvidence {
-                classified_head_spread: Some(head.head_spread.is_some()),
+                classified_head: Some((&head).into()),
                 ..TemplateReceivingEvidence::from_parse_hints(
                     state
                         .construction_receiver
@@ -341,9 +327,12 @@ fn push_expression_after_suffixes(
     string_table: &mut StringTable,
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
+    stored_template_use: StoredTemplateUse,
     expression_after_postfix: OwnedExpr,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
+    let projects_through_group = !context.kind.is_constant_context()
+        && stored_template_use.projects_through_groups(token_stream);
     // ----------------------------
     //  Common mistake: `!=`
     // ----------------------------
@@ -404,22 +393,19 @@ fn push_expression_after_suffixes(
         expression_after_fallible
     };
 
-    // ----------------------------
-    //  Const record validation
-    // ----------------------------
-    // Const records are field-access-only. After postfix parsing and fallible
-    // handling, reject any expression that resolves to a const-record value in a
-    // runtime context. Identifier-level parsing already catches bare names; this
-    // catches field chains whose final step is itself a const record.
-    validate_const_record_runtime_value(
-        expression_after_option_propagation,
-        expression_after_option_propagation,
-        context,
-        expression_builder,
-        string_table,
-        path_fork,
-        false,
-    )?;
+    // An operand still inside transparent groups is not consumed if the next
+    // enclosing use projects a field. Validate that field when its suffix runs.
+    if !projects_through_group {
+        validate_const_record_runtime_value(
+            expression_after_option_propagation,
+            expression_after_option_propagation,
+            context,
+            expression_builder,
+            string_table,
+            path_fork,
+            false,
+        )?;
+    }
 
     expression.push(ExpressionRpnItem::Operand(
         expression_after_option_propagation.id(),
@@ -486,7 +472,7 @@ pub(super) fn push_expression_operand(
         ExpressionOperandInput {
             operand,
             wrapper_span,
-            template_head_item: false,
+            stored_template_use: StoredTemplateUse::ORDINARY,
         },
         path_fork,
     )
@@ -523,7 +509,7 @@ pub(super) fn push_expression_operand_with_span(
             operand_input.wrapper_span,
             PostfixChainAccess::shared(),
             allow_boundary_catch,
-            operand_input.template_head_item,
+            operand_input.stored_template_use,
             context,
             type_interner,
             expression_builder,
@@ -561,6 +547,7 @@ pub(super) fn push_expression_operand_with_span(
         string_table,
         expression,
         allow_boundary_catch,
+        operand_input.stored_template_use,
         expression_after_postfix,
         path_fork,
     )
@@ -807,7 +794,7 @@ fn dispatch_non_group_expression_token(
                 state.expression,
                 state.allow_boundary_catch,
                 state.allow_expected_result_evidence,
-                state.template_head_item,
+                state.stored_template_use,
                 string_table,
                 path_fork,
             )?;
@@ -894,7 +881,7 @@ fn dispatch_non_group_expression_token(
                 state.expression,
                 state.allow_boundary_catch,
                 state.allow_expected_result_evidence,
-                state.template_head_item,
+                state.stored_template_use,
                 string_table,
                 path_fork,
             )? {
@@ -907,6 +894,7 @@ fn dispatch_non_group_expression_token(
                 expression_builder,
                 const_values,
                 state.value_mode,
+                state.stored_template_use,
                 string_table,
                 path_fork,
             )?;
@@ -921,7 +909,7 @@ fn dispatch_non_group_expression_token(
                 state.expression,
                 state.allow_boundary_catch,
                 ExpressionOperandInput {
-                    template_head_item: false,
+                    stored_template_use: state.stored_template_use,
                     operand,
                     wrapper_span: path_span,
                 },
@@ -971,7 +959,7 @@ fn dispatch_non_group_expression_token(
                         ExpressionOperandInput {
                             operand: value,
                             wrapper_span: opening,
-                            template_head_item: state.template_head_item,
+                            stored_template_use: state.stored_template_use,
                         },
                         path_fork,
                     )?,
@@ -1008,7 +996,7 @@ fn dispatch_non_group_expression_token(
                 )
             };
             let receiving = TemplateReceivingEvidence {
-                classified_head_spread: Some(spread),
+                classified_head: Some((&head).into()),
                 retain_inferred_output: true,
                 ordered_spread_receiver,
                 ..receiving_hints
@@ -1027,6 +1015,18 @@ fn dispatch_non_group_expression_token(
                 string_table,
                 path_fork,
             );
+            if let Ok(expression) = &parsed_template {
+                state
+                    .stored_template_use
+                    .at_completed_operand(token_stream)
+                    .validate_expression(
+                        expression.id(),
+                        context,
+                        expression_builder,
+                        const_values,
+                        opening,
+                    )?;
+            }
             let parsed_template = match parsed_template {
                 result @ (Ok(_) | Err(ExpressionParseError::NumericDeferral(_))) => result,
                 Err(error) => return Err(error),
@@ -1063,7 +1063,7 @@ fn dispatch_non_group_expression_token(
                 ExpressionOperandInput {
                     operand: template_expression,
                     wrapper_span: opening,
-                    template_head_item: state.template_head_item,
+                    stored_template_use: state.stored_template_use,
                 },
                 path_fork,
             )?;
@@ -1401,6 +1401,7 @@ fn dispatch_parenthesized_expression(
             CastTargetContext::None,
         ),
         parent_next_number_negative: std::mem::replace(state.next_number_negative, false),
+        parent_stored_template_use: state.stored_template_use,
         child_unresolvable: false,
     });
     state
@@ -1448,6 +1449,14 @@ fn dispatch_parenthesized_record(
         string_table,
         path_fork,
     )?;
+    let stored_template_use = state.stored_template_use.at_completed_operand(token_stream);
+    stored_template_use.validate_expression(
+        record.id(),
+        context,
+        expression_builder,
+        const_values,
+        group_span,
+    )?;
     push_expression_operand_with_span(
         token_stream,
         context,
@@ -1458,7 +1467,7 @@ fn dispatch_parenthesized_record(
         state.expression,
         state.allow_boundary_catch,
         ExpressionOperandInput {
-            template_head_item: false,
+            stored_template_use: state.stored_template_use,
             operand: record,
             wrapper_span: group_span,
         },
@@ -1521,7 +1530,7 @@ pub(super) fn close_innermost_group(
             state.expression,
             parent_allow_boundary_catch,
             ExpressionOperandInput {
-                template_head_item: false,
+                stored_template_use: frame.parent_stored_template_use,
                 operand: value,
                 wrapper_span: Some(frame.opening_span),
             },
@@ -1567,6 +1576,15 @@ pub(super) fn close_innermost_group(
         return Ok(());
     }
 
+    if frame
+        .parent_stored_template_use
+        .at_completed_operand(token_stream)
+        == StoredTemplateUse::PROJECTION_BASE
+    {
+        // The surrounding result type belongs to the selected field, not its base.
+        group_expected_type = ExpectedType::Infer;
+    }
+
     let content = state.expression.split_off(item_start);
     state.expression.truncate(frame.open_index);
     let value = evaluate_expression(
@@ -1591,7 +1609,7 @@ pub(super) fn close_innermost_group(
         state.expression,
         parent_allow_boundary_catch,
         ExpressionOperandInput {
-            template_head_item: false,
+            stored_template_use: frame.parent_stored_template_use,
             operand: value,
             wrapper_span: Some(frame.opening_span),
         },
@@ -1764,13 +1782,7 @@ fn newline_continues_expression(
 
     // Look past the newline run without moving the caller's cursor: a match-arm header owns
     // the next line, while a leading operator or call continues the expression.
-    let mut next_index = token_stream.position();
-    while token_stream
-        .token_ref_at(next_index)
-        .is_some_and(|token| token.tag() == TokenTag::NEWLINE)
-    {
-        next_index = next_index.saturating_add(1);
-    }
+    let next_index = token_stream.after_newlines(token_stream.position());
 
     // A token that cannot continue the expression needs no arm scan. For a leading
     // operator or call that could continue it, a new match arm still takes precedence.

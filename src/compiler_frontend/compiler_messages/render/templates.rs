@@ -502,7 +502,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             "A template head can apply only one receiving wrapper. Nest the second application in the body, as in `[outer:[inner:Body]]`.".to_owned()
         }
         InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody => {
-            "An open wrapper cannot be stored in a head. Apply it with a colon, as in `[card:]`.".to_owned()
+            "An open wrapper cannot be stored or rendered as a value. Apply it with a colon, as in `[card:]`, or nest an explicit application.".to_owned()
         }
         InvalidTemplateStructureReason::MissingClosingBracket => {
             "This template is not closed before the end of the file. Add `]`.".to_string()
@@ -554,7 +554,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             )
         }
         InvalidTemplateStructureReason::HelperOutsideWrapperSlot => {
-            "`$in name: ...` and other structural template directives resolve during compilation and cannot escape as a standalone runtime value.".to_string()
+            "`$in name: ...` and other structural template directives resolve during compilation and cannot be stored or rendered as values.".to_string()
         }
         InvalidTemplateStructureReason::RuntimeControlFlowUnresolvedInsert => {
             "Runtime template control-flow bodies cannot leave unresolved `$in name: ...` helpers.".to_string()

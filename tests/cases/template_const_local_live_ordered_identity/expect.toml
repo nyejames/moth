@@ -1,0 +1,9 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "2121/2121/2121/2121/2121|21/21/21|2|21/2121|2121/1111/2121/22/2121"
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "2121/2121/2121/2121/2121|21/21/21|2|21/2121|2121/1111/2121/22/2121"

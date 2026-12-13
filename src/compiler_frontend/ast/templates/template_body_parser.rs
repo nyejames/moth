@@ -568,6 +568,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         add_ast_counter(AstCounter::TemplateNestedTemplateParses, 1);
 
         let head = classify_ast_bracket(self.token_stream);
+        let classified_head = (&head).into();
         let single_expression_child = !head.is_structural();
         if single_expression_child {
             if head.is_empty
@@ -647,7 +648,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 text_body_interpolation: single_expression_child && head.closing_position.is_some(),
             },
             receiving: TemplateReceivingEvidence {
-                classified_head_spread: Some(head.head_spread.is_some()),
+                classified_head: Some(classified_head),
                 retain_inferred_output: construction_context.output()
                     != Some(ConstructionOutput::Text)
                     && !structural_control,

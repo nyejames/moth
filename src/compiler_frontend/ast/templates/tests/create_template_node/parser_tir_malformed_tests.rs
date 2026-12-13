@@ -592,7 +592,7 @@ fn empty_entry_body_repair_preserves_the_fragment_receiver() {
 fn empty_body_uses_immutable_binding_initializer_evidence() {
     let wrapper = "card #= [:<p>[$slot = \"default\"]</p>]\n";
     parse_single_file_ast(&format!(
-        "{wrapper}show {{ -> String:\n    alias = card\n    return [alias:]\n}}\n"
+        "{wrapper}show {{ -> String:\n    alias #= card\n    return [alias:]\n}}\n"
     ));
     let failure = parse_single_file_ast_diagnostic(
         "show { -> String:\n    alias = \"completed text\"\n    return [..alias:]\n}\n",
@@ -605,13 +605,13 @@ fn empty_body_uses_immutable_binding_initializer_evidence() {
 }
 
 #[test]
-fn open_and_unproven_receiver_heads_keep_their_base_defaults() {
+fn settled_receiver_heads_keep_their_base_defaults() {
     use crate::compiler_frontend::ast::const_values::store::ConstStringValue;
 
     let (ast, _, strings) = parse_single_file_ast(concat!(
         "card #= [:<p>[$slot = \"default\"]</p>]\n",
         "pattern #= (card = card)\n",
-        "text #= [:[card]]\n",
+        "text #= [:[card:]]\n",
         "conditional #= [card, if true:]\n",
         "[:local=[text]|conditional=[conditional]|projected=[pattern.card:]]\n",
     ));
@@ -623,6 +623,105 @@ fn open_and_unproven_receiver_heads_keep_their_base_defaults() {
         strings.resolve(value),
         "local=<p>default</p>|conditional=<p>default</p>|projected=<p>default</p>"
     );
+}
+
+#[test]
+fn structural_templates_cannot_escape_at_storage_positions() {
+    let declarations = concat!(
+        "card #= [:<p>[$slot = \"default\"]</p>]\n",
+        "insert #= [$in title:Draft]\n",
+        "holder #= (wrapper = card, helper = insert)\n",
+        "take {value String:}\n",
+    );
+    for (body, name, insert) in [
+        ("wrong #= [card]", "card", false),
+        ("wrong #[String] = [: [[card]]]", "card", false),
+        ("wrong #[String] = [:[if false:[[card]]]]", "card", false),
+        ("wrong #= [:[[card]]]", "card", false),
+        ("wrong = [card = 1]", "card", false),
+        ("wrong #= [1 = card]", "card", false),
+        ("wrong = card\nreturn [..wrong]", "card", false),
+        ("wrong = copy card", "card", false),
+        ("take(card)", "card", false),
+        ("text String = [:[card]]", "card", false),
+        ("text String = [$fresh, card]", "card", false),
+        ("return card", "card", false),
+        ("return holder.wrapper", "wrapper", false),
+        ("return copy holder.wrapper", "wrapper", false),
+        ("wrong = card.length()", "card", false),
+        ("wrong = holder.helper.length()", "helper", true),
+        ("wrong #= [insert]", "insert", true),
+        ("wrong #= [1 = holder.helper]", "helper", true),
+        ("queue ~[String] = []\n~queue.push(card)", "card", false),
+    ] {
+        let source = format!("{declarations}run {{ -> String:\n{body}\nreturn \"\"\n}}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let reason = if insert {
+            "invalid_template_structure.helper_outside_wrapper_slot"
+        } else {
+            "invalid_template_structure.open_head_wrapper_requires_body"
+        };
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0022", Some(reason));
+        let index = declarations.matches(name).count();
+        let message = ast_first_error_rendered_message(&failure);
+        let repair = if insert { "`$in name:" } else { "`[card:]`" };
+        assert!(message.contains(repair), "{body}: {message}");
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth(name, index).span_in(&source)),
+            "{body}",
+        );
+    }
+}
+
+#[test]
+fn open_template_rejection_precedes_default_and_const_return_type_checks() {
+    for (source, token) in [
+        ("card #= [:<p>[$slot]</p>]\nf {value I32 = card:}\n", "card"),
+        (
+            "card #= [:<p>[$slot]</p>]\nf #{ -> I32: return card }\n",
+            "card",
+        ),
+        (
+            "p #= [:<p>[$slot]</p>]\nf {name String -> String:\n    open = [p:[name][$slot next]]\n    return [open:[$in next:Tail]]\n}\n",
+            "[",
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.open_head_wrapper_requires_body"),
+        );
+        let primary = if token == "card" {
+            LayoutSite::nth("card", 1)
+        } else {
+            LayoutSite::nth("[", 2)
+        };
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(primary.span_in(source))
+        );
+    }
+}
+
+#[test]
+fn standalone_insert_is_rejected_in_dormant_and_instantiated_generics() {
+    for call in ["", "result = render(1, \"text\")\n"] {
+        let source = format!(
+            "render type T {{value T, text String -> String:\n    return [$in style:[text]]\n}}\n{call}"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.helper_outside_wrapper_slot"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("$in").span_in(&source))
+        );
+    }
 }
 
 #[test]

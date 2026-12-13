@@ -165,17 +165,11 @@ pub(super) fn try_handle_template_value_in_template_head(
         return Ok(false);
     };
     if construction_context.single_expression_child {
-        // `[value]` in a body contributes that structural child as a unit.
-        // This is not an application of the child in its own head.
-        construction_context.record_child_template(
-            &value.tir_reference,
-            TemplateSegmentOrigin::Head,
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody,
             span,
-        )?;
-        if !construction_context.output_is_committed() {
-            construction_context.set_output(output);
-        }
-        return Ok(true);
+        )
+        .into());
     }
     if let Some(first) = construction_context.head_receiver.as_ref() {
         return Err(first.second_receiver_error(site));
@@ -665,6 +659,7 @@ pub(super) fn push_template_head_path_expression(
         expression_builder,
         const_values,
         &value_mode,
+        crate::compiler_frontend::ast::field_access::StoredTemplateUse::TEMPLATE_HEAD,
         string_table,
         path_fork,
     )

@@ -1,0 +1,3 @@
+card #= [:[$slot = "Draft"]]
+$export
+closed #= [card:]

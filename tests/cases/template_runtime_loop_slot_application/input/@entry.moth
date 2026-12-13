@@ -1,12 +1,12 @@
-list = [:
+list #= [:
     <ol>
         [$slot]
     </ol>
     <footer>[$slot summary]</footer>
 ]
 
-row = [:<li data-copy="[$slot 1]">[$slot]</li>]
-slot_probe = [$raw:<span>[$slot 1]|[$slot]|</span>]
+row #= [:<li data-copy="[$slot 1]">[$slot]</li>]
+slot_probe #= [$raw:<span>[$slot 1]|[$slot]|</span>]
 
 items = ["one", "two"]
 

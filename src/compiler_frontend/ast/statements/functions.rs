@@ -9,7 +9,6 @@ use crate::compiler_frontend::ast::const_eval::{
     ConstantFoldError, ConstantFoldOutcome, FoldServices, fold_constant_content,
 };
 use crate::compiler_frontend::ast::const_values::binding::resolve_const_expression_content;
-use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstValueId, ConstValueStore, ConstValueStoreError,
 };
@@ -23,7 +22,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression::create_express
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources, ExpressionTrailingPolicy,
 };
-use crate::compiler_frontend::ast::templates::template::TemplateConstValueKind;
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedTypeAnnotation, TypeResolutionContext, TypeResolutionContextInputs,
@@ -33,11 +32,10 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    choices_control_flow, names_declarations, templates,
+    choices_control_flow, names_declarations,
 };
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, DeferredFeatureReason, InvalidTemplateStructureReason,
-    TypeMismatchContext,
+    CompileTimeEvaluationErrorReason, DeferredFeatureReason, TypeMismatchContext,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
@@ -492,6 +490,13 @@ pub(crate) fn fold_signature_default(
         expressions: &AstExpressionBuilder,
         constants: &ConstValueStore,
     ) -> SignatureResult<()> {
+        StoredTemplateUse::ORDINARY.validate_expression(
+            expression.id(),
+            scope,
+            expressions,
+            constants,
+            expression.span(),
+        )?;
         if let ExpressionOperationView::Reference(path) = expression.operation() {
             if constants.value_for_path(&path).is_none() {
                 return Err(choices_control_flow::compile_time_evaluation_error(
@@ -503,30 +508,8 @@ pub(crate) fn fold_signature_default(
             }
         } else {
             match expression.operation() {
-                ExpressionOperationView::Template(template) => {
-                    // WHY: a slot-insert helper is valid only inside the wrapper slot it fills.
-                    // Defaults fold before normalization runs, so the helper rejection that
-                    // normalization applies to an unfolded default must happen here.
-                    let kind = classify_template_from_effective_tir(
-                        template,
-                        &scope.template_ir_store,
-                        expressions,
-                        constants,
-                        Some(scope.external_package_registry.as_ref()),
-                    )?;
-                    if matches!(kind, TemplateConstValueKind::SlotInsertHelper) {
-                        let helper_span = {
-                            let store = scope.template_ir_store.borrow();
-                            template.slot_insert_diagnostic_span(&store)
-                        };
-                        return Err(templates::invalid_template_structure(
-                            InvalidTemplateStructureReason::HelperOutsideWrapperSlot,
-                            helper_span,
-                        )
-                        .into());
-                    }
-                }
-                ExpressionOperationView::Constant(_)
+                ExpressionOperationView::Template(_)
+                | ExpressionOperationView::Constant(_)
                 | ExpressionOperationView::Collection(_)
                 | ExpressionOperationView::Struct { .. }
                 | ExpressionOperationView::Choice { .. }

@@ -20,8 +20,8 @@ use crate::compiler_frontend::builtins::casts::targets::is_folded_collection_cap
 use crate::compiler_frontend::datatypes::definitions::FieldDefinition;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::folded_value::{
-    OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplateKind, PublicFoldedField,
-    PublicFoldedValue,
+    OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate, PublicConstTemplateKind,
+    PublicFoldedField, PublicFoldedValue,
 };
 use crate::compiler_frontend::paths::module_resources::ResourceId;
 use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
@@ -329,6 +329,31 @@ pub(in crate::compiler_frontend::ast) fn materialize_owned_folded_string(
     }
 }
 
+/// Project the string carried by a portable template without discarding its open slot schema.
+pub(in crate::compiler_frontend::ast) fn materialize_owned_const_template(
+    template: &PublicConstTemplate,
+    folded: Option<&OwnedFoldedString>,
+    strings: &mut StringTable,
+    intern_resource_origin: impl FnMut(
+        &StableResourceOriginId,
+    ) -> Result<ResourceId, InfrastructureFailure>,
+) -> Result<(ConstValueKind, ConstValuePayload), InfrastructureFailure> {
+    let kind = match template.kind {
+        PublicConstTemplateKind::Wrapper => ConstValueKind::TemplateWrapper,
+        PublicConstTemplateKind::SlotInsert(_) => ConstValueKind::SlotInsertTemplate,
+    };
+    let folded = folded
+        .map(|value| materialize_owned_folded_string(value, strings, intern_resource_origin))
+        .transpose()?;
+    Ok((
+        kind,
+        ConstValuePayload::Template {
+            template: template.clone(),
+            folded,
+        },
+    ))
+}
+
 /// Rebuild one stable folded value as interned nodes in the consumer's constant store.
 ///
 /// WHAT: walks the public value against consumer-local canonical types and inserts each node once.
@@ -551,7 +576,7 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
                 root,
                 allocations,
             )?;
-            const_values.mark_owned_allocation(id)?;
+            const_values.require_owned_allocation(id)?;
             allocations.definitions[*index] = Some(id);
             Ok(id)
         }
@@ -642,26 +667,13 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
             )
         }
         PublicFoldedValue::ConstTemplate { template, folded } => {
-            let value_kind = match template.kind {
-                PublicConstTemplateKind::Wrapper => ConstValueKind::TemplateWrapper,
-                PublicConstTemplateKind::SlotInsert(_) => ConstValueKind::SlotInsertTemplate,
-            };
-            let folded = folded
-                .as_ref()
-                .map(|value| {
-                    materialize_owned_folded_string(value, string_table, |origin| {
-                        materialiser.intern_resource_origin(origin, span)
-                    })
-                })
-                .transpose()?;
-            let metadata = node(value_kind);
-            const_values.insert_value(
-                metadata,
-                ConstValuePayload::Template {
-                    template: template.clone(),
-                    folded,
-                },
-            )
+            let (kind, payload) = materialize_owned_const_template(
+                template,
+                folded.as_ref(),
+                string_table,
+                |origin| materialiser.intern_resource_origin(origin, span),
+            )?;
+            const_values.insert_value(node(kind), payload)
         }
         PublicFoldedValue::Collection(values) => {
             let element_type_id = materialiser

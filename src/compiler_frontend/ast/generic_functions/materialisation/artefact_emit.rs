@@ -23,7 +23,6 @@ use crate::compiler_frontend::ast::AstBuildContext;
 use crate::compiler_frontend::ast::AstImportedFunctionContract;
 use crate::compiler_frontend::ast::AstImportedStructDefinition;
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationShell, DeclarationValue};
-use crate::compiler_frontend::ast::expressions::expression_store::ExpressionConstructionFailure;
 use crate::compiler_frontend::ast::module_ast::build_context::AstPhaseContext;
 use crate::compiler_frontend::ast::module_ast::environment::{
     AstEnvironmentInput, AstModuleEnvironment, AstModuleEnvironmentBuilder, AstModuleLookups,
@@ -524,28 +523,6 @@ pub(super) fn check_materialisation_row_identity(
     Ok(())
 }
 
-/// Converts an expression-store failure raised while materialising a generated constant.
-///
-/// WHY: a rejected generated constant node is an invariant break in the materialised body, not a
-/// user-facing diagnostic. This mirrors the constant-store conversion in `stable_types`.
-fn expression_construction_failure_into_prepared_failure(
-    failure: ExpressionConstructionFailure,
-    string_table: &StringTable,
-    type_environment: &TypeEnvironment,
-) -> PreparedFailure {
-    match failure {
-        ExpressionConstructionFailure::Diagnostic(diagnostic) => {
-            PreparedFailure::capture_diagnosed(
-                DiagnosticBag::from(diagnostic),
-                string_table.clone(),
-                Some(type_environment),
-                None,
-            )
-        }
-        ExpressionConstructionFailure::Invariant(error) => PreparedFailure::Infrastructure(error),
-    }
-}
-
 impl GenericTemplateArtefact {
     fn materialise_ast<'a>(
         &self,
@@ -660,7 +637,6 @@ impl GenericTemplateArtefact {
             external_registry: external_package_registry,
             template_ir_store: &phase_context.template_ir_store,
             module_resources: Rc::clone(&module_resources),
-            expression_builder: &mut phase_context.expression_builder,
             const_values: &mut phase_context.const_values,
         };
         self.install_closed_environment(
@@ -960,22 +936,12 @@ impl GenericTemplateArtefact {
                             Some(&environment.type_environment),
                         )
                     })?;
-                let value = services
-                    .expression_builder
-                    .constant(value_id, type_id, span, ValueMode::ImmutableReference)
-                    .map_err(|failure| {
-                        expression_construction_failure_into_prepared_failure(
-                            failure,
-                            string_table,
-                            &environment.type_environment,
-                        )
-                    })?;
                 let declaration = Declaration {
                     id: local_path,
                     type_id,
                     type_syntax: None,
                     value_mode: ValueMode::ImmutableReference,
-                    value: DeclarationValue::Initializer(value.id()),
+                    value: DeclarationValue::Default(value_id),
                     binding_span: span,
                     config_contract: None,
                 };

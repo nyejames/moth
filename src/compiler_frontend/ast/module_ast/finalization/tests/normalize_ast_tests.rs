@@ -15,7 +15,6 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
-use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::{
     FoldedValueMaterialiser, materialize_owned_folded_string, materialize_public_folded_value,
 };
@@ -126,7 +125,7 @@ use std::rc::Rc;
 
 fn finalized_folded(value: FinalizedTemplateValue) -> StringId {
     // This helper owns text-only assertions; provenance is covered by the focused fold tests.
-    let FinalizedTemplateValue::Folded(ConstStringValue::Text(value), _) = value else {
+    let FinalizedTemplateValue::Folded(Some(ConstStringValue::Text(value)), _) = value else {
         panic!("test expected a folded text finalization value");
     };
     value

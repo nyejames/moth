@@ -1,0 +1,5 @@
+card #= [:[$slot]]
+held #= (wrapped = card)
+
+bare {-> String: return [:A[held.wrapped]]}
+grouped {-> String: return [:A[((held.wrapped))]]}

@@ -4,7 +4,6 @@
 //! WHY: extra plan markers are dead retained nodes and indicate an unnecessary
 //!      wrapper-context walk.
 
-use super::super::RuntimeSlotPlanningServices;
 use super::materialize_tir_native_runtime_slot_plan;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
@@ -56,10 +55,6 @@ fn undecorated_named_application_keeps_only_site_markers() {
 
     let expressions = AstExpressionBuilder::new().expect("expression builder");
     let const_values = ConstValueStore::default();
-    let services = RuntimeSlotPlanningServices {
-        string_table: &string_table,
-        external_package_registry: None,
-    };
 
     materialize_tir_native_runtime_slot_plan(
         &mut store,
@@ -69,7 +64,7 @@ fn undecorated_named_application_keeps_only_site_markers() {
         TemplateViewContext::default(),
         &layout.schema,
         &contributions,
-        &services,
+        &string_table,
     )
     .expect("an undecorated runtime named-slot application should materialize");
 

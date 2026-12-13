@@ -23,8 +23,8 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::field_access::{
     DeferredCallReceiver, GenericSuccessSlots, RetainedOperandContinuation, RetainedPostfixStep,
-    RetainedTerminalCall, retained_operand_numeric_origin_shape, retained_operand_result_shape,
-    retained_terminal_call,
+    RetainedTerminalCall, StoredTemplateUse, retained_operand_numeric_origin_shape,
+    retained_operand_result_shape, retained_terminal_call,
 };
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::GenericErrorReturn;
 use crate::compiler_frontend::ast::numeric_construction::{
@@ -177,7 +177,7 @@ fn pending_typed_error_input<'a, 'env, 'tokens>(
     deferred_input.ordered_literal_receiver = input.ordered_literal_receiver;
     deferred_input.stop_at_named_entry = input.stop_at_named_entry;
     deferred_input.stop_at_adjacent_operand = input.stop_at_adjacent_operand;
-    deferred_input.template_head_item = input.template_head_item;
+    deferred_input.stored_template_use = input.stored_template_use;
     deferred_input.numeric_deferral_owner = input.numeric_deferral_owner;
     deferred_input.numeric_retention = input.numeric_retention;
     deferred_input.mismatch_context = input.mismatch_context;
@@ -1271,7 +1271,13 @@ fn collect_expression_fragment_into(
         // Inside a group the `)` is always consumed, so a missing `)` reports as a delimiter error.
         // A group is never a receiving boundary and takes expected-result evidence from its own
         // parse, so only the root keeps the grammar's boundary and consumption policy.
-        let template_head_item = input.template_head_item && !in_group && expression.is_empty();
+        let stored_template_use = match group_frames.last() {
+            Some(frame) if expression.len() == frame.item_start() => {
+                frame.parent_stored_template_use.inside_group()
+            }
+            None if expression.is_empty() => input.stored_template_use,
+            _ => StoredTemplateUse::ORDINARY,
+        };
         let mut dispatch_state = ExpressionDispatchState {
             construction_receiver: input.construction_receiver,
             ordered_literal_receiver: input.ordered_literal_receiver,
@@ -1287,7 +1293,7 @@ fn collect_expression_fragment_into(
             next_number_negative: &mut next_number_negative,
             retain_pending_numeric_fragment: input.numeric_retention
                 == NumericFragmentRetention::AllPending,
-            template_head_item,
+            stored_template_use,
             mismatch_context: input.mismatch_context,
             stop_at_adjacent_operand: input.stop_at_adjacent_operand && !in_group,
             group_frames: &mut group_frames,

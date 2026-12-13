@@ -303,7 +303,6 @@ fn owned_runtime_slot_handoff_validates_all_expression_payload_routes() {
                     }),
                     span: None,
                 },
-                renders_wrapper_unconditionally: false,
             }],
             slot_sites: Vec::new(),
         },

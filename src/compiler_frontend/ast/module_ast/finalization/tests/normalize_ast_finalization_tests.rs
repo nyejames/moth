@@ -1680,10 +1680,8 @@ fn finalization_fold_composed_root_with_unfilled_slot_emits_no_slot_output() {
     let text_id = string_table.intern("text before unfilled slot");
 
     let template_ir_store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let context = TemplateViewContext::default();
 
-    // An unfilled slot contributes no output. Finalization folds that rule
-    // directly from the composed TIR root.
+    // A settled slot without a contribution emits no output in the composed view.
     let reference = {
         let location = None;
         let mut store = template_ir_store.borrow_mut();
@@ -1703,11 +1701,24 @@ fn finalization_fold_composed_root_with_unfilled_slot_emits_no_slot_output() {
             TemplateIrSummary::default(),
             location,
         );
+        let TemplateIrNodeKind::Slot { placeholder } = &store.get_node(slot_node).unwrap().kind
+        else {
+            panic!("expected slot node");
+        };
+        let occurrence = placeholder.occurrence_id;
+        let slot_resolution = store
+            .allocate_slot_resolution_overlay(TirSlotResolutionOverlay {
+                resolutions: vec![(occurrence, TirSlotResolution::missing(SlotKey::Default))],
+            })
+            .expect("test overlay allocation");
 
         TemplateTirReference {
             root: template_id,
             phase: TemplateTirPhase::Composed,
-            context,
+            context: TemplateViewContext {
+                slot_resolution: Some(slot_resolution),
+                ..TemplateViewContext::default()
+            },
         }
     };
 
@@ -1747,7 +1758,6 @@ fn finalization_fold_formatted_root_with_unfilled_slot_emits_no_slot_output() {
     let text_id = string_table.intern("formatted text before unfilled slot");
 
     let template_ir_store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let context = TemplateViewContext::default();
 
     let reference = {
         let location = None;
@@ -1768,11 +1778,24 @@ fn finalization_fold_formatted_root_with_unfilled_slot_emits_no_slot_output() {
             TemplateIrSummary::default(),
             location,
         );
+        let TemplateIrNodeKind::Slot { placeholder } = &store.get_node(slot_node).unwrap().kind
+        else {
+            panic!("expected slot node");
+        };
+        let occurrence = placeholder.occurrence_id;
+        let slot_resolution = store
+            .allocate_slot_resolution_overlay(TirSlotResolutionOverlay {
+                resolutions: vec![(occurrence, TirSlotResolution::missing(SlotKey::Default))],
+            })
+            .expect("test overlay allocation");
 
         TemplateTirReference {
             root: template_id,
             phase: TemplateTirPhase::Formatted,
-            context,
+            context: TemplateViewContext {
+                slot_resolution: Some(slot_resolution),
+                ..TemplateViewContext::default()
+            },
         }
     };
 

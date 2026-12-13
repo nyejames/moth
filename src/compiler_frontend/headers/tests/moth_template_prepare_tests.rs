@@ -1677,7 +1677,7 @@ fn module_root_export_syntax_can_target_moth_template_content() {
 
 #[test]
 fn moth_template_body_sees_flat_html_prelude_constants() {
-    let fixture = MothTemplateScopeFixture::new(&[("src/intro.mtf", "[p]")]);
+    let fixture = MothTemplateScopeFixture::new(&[("src/intro.mtf", "[p:]")]);
     let (ast, string_table, path_fork) = fixture.compile_moth_template_ast_ok(
         "src/intro.mtf",
         &["@core/html/@package.moth", "src/intro.mtf"],
@@ -1847,7 +1847,7 @@ fn html_prelude_constant_does_not_collide_with_an_explicit_qualified_selection()
     // spelled like an `@core/html` prelude constant must not be treated as a collision.
     let fixture = MothTemplateScopeFixture::new(&[
         ("src/docs/home_constants.moth", "p #= \"local p\"\n"),
-        ("src/docs/intro.mtf", "[p][@home_constants p]"),
+        ("src/docs/intro.mtf", "[p:][@home_constants p]"),
     ]);
     let (ast, string_table, path_fork) = fixture.compile_moth_template_ast_ok(
         "src/docs/intro.mtf",

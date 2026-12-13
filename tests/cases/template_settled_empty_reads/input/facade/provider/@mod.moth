@@ -1,0 +1,4 @@
+$export
+open #= [:[$supplied who:Yes]]
+$export
+closed #= [open:]

@@ -898,7 +898,7 @@ fn constant_capacity_resolves_to_fixed_collection() {
         .try_intern_components(&[capacity_name])
         .expect("test path fits");
     owned_constants
-        .bind_body_local(capacity_path, value_id)
+        .bind_body_local(capacity_path, value_id, value_id.index())
         .expect("fixture constant binds");
     let constant_declaration = Declaration {
         id: capacity_path,

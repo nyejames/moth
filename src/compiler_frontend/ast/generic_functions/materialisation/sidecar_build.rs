@@ -266,7 +266,6 @@ where
                 })?
                 .module_resources,
         ),
-        expression_builder: &mut phase_context.expression_builder,
         const_values: &mut phase_context.const_values,
     };
     install_generated_request_evidence(

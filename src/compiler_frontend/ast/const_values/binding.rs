@@ -10,8 +10,8 @@ use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::const_eval::{ConstantFoldError, FoldServices};
 use crate::compiler_frontend::ast::const_values::const_execution::publish_eager_ordered;
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstValueId, ConstValueStore,
-    ConstValueStoreError,
+    ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstValueId, ConstValuePayload,
+    ConstValueStore, ConstValueStoreError,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionConstructionFailure, ExpressionOperationView,
@@ -79,19 +79,18 @@ fn collect_expression_templates(
     Ok(())
 }
 
-fn template_projection_identity(
+fn const_template_view<'a>(
     template: &Template,
-    store: &crate::compiler_frontend::ast::templates::tir::TemplateIrStore,
-) -> Result<TirViewIdentity, InfrastructureFailure> {
+    store: &'a crate::compiler_frontend::ast::templates::tir::TemplateIrStore,
+) -> Result<TirView<'a>, InfrastructureFailure> {
     let reference = template.tir_reference;
-    Ok(TirView::with_minimum_phase(
+    TirView::with_minimum_phase(
         store,
         reference.root,
         reference.phase,
         TemplateTirPhase::Composed,
         reference.context,
-    )?
-    .identity())
+    )
 }
 
 /// Capture template projections before ingestion mutably borrows the constant owner.
@@ -112,7 +111,7 @@ pub(crate) fn resolve_const_expression_content(
         .map(|services| services.module_resources.borrow());
     let mut projections = FxHashMap::default();
     for template in templates {
-        let identity = template_projection_identity(&template, &store)?;
+        let identity = const_template_view(&template, &store)?.identity();
         if projections.contains_key(&identity) {
             continue;
         }
@@ -136,42 +135,40 @@ pub(crate) fn resolve_const_expression_content(
         type_environment,
         strings,
         &mut |template| {
-            let identity = template_projection_identity(template, &store)?;
-            let projected = projections
-                .get(&identity)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::ConstantEvaluation,
-                        "Constant ingestion has no exact-view template projection.",
-                    )
-                })?
-                .clone();
-            const_template_value_from_projection(projected, template)
+            let identity = const_template_view(template, &store)?.identity();
+            let projected = projections.get(&identity).ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::ConstantEvaluation,
+                    "Constant ingestion has no exact-view template projection.",
+                )
+            })?;
+            const_template_value_from_projection(projected.clone(), template)
         },
     )
 }
 
-/// Choose the initializer finalization reads for a compile-time declaration once its content is bound.
-///
-/// WHAT: an authored template initializer is kept so finalization normalises it. Any other
-/// initializer is replaced by the folded constant that carries the bound content.
-/// WHY: finalization inlines same-module templates and composes their slots from the authored
-/// expression. A folded constant there turns a later reference such as `[inner]` into a runtime
-/// reference. Module and body-local constants share this rule so they cannot diverge.
+/// Named completed values read the folded binding. Structural templates retain authored TIR
+/// for composition, including its independent emission and slot state.
 pub(crate) fn bound_constant_initializer(
     declaration: &Declaration,
     authored: ExprId,
-    authored_is_template: bool,
+    constants: &ConstValueStore,
     content: ConstValueId,
     builder: &mut AstExpressionBuilder,
 ) -> Result<ExprId, ExpressionConstructionFailure> {
-    if authored_is_template {
+    let view = builder.view(authored)?;
+    if matches!(view.operation(), ExpressionOperationView::Template(_))
+        && matches!(
+            constants.payload(content),
+            Some(ConstValuePayload::Template { .. })
+        )
+    {
         return Ok(authored);
     }
     let constant = builder.constant(
         content,
         declaration.type_id,
-        builder.view(authored)?.span(),
+        view.span(),
         declaration.value_mode,
     )?;
     Ok(builder
@@ -190,6 +187,15 @@ pub(crate) fn const_template_value_from_projection(
     projected: ProjectedConstTemplateValue,
     template: &Template,
 ) -> Result<ConstTemplateValue, ConstValueStoreError> {
+    if projected.kind == TemplateConstValueKind::RenderableString
+        && let Some(value) = projected.folded
+    {
+        return Ok(ConstTemplateValue::Folded {
+            value,
+            provenance: projected.provenance,
+        });
+    }
+
     // A template only projects when preparation classified it foldable or as a slot-insert
     // helper. Anything else is runtime-dependent: still a valid executable template value, but
     // never a compile-time constant one. `final_value_kind` alone cannot answer this, because a
@@ -203,18 +209,10 @@ pub(crate) fn const_template_value_from_projection(
     };
 
     match projected.kind {
-        TemplateConstValueKind::RenderableString => {
-            let string = projected.folded.unwrap_or_else(|| {
-                crate::compiler_bug!(
-                    CompilerStage::ConstantEvaluation,
-                    "Renderable module constant template did not produce a folded string.",
-                )
-            });
-            Ok(ConstTemplateValue::Folded {
-                value: string,
-                provenance: projected.provenance,
-            })
-        }
+        TemplateConstValueKind::RenderableString => crate::compiler_bug!(
+            CompilerStage::ConstantEvaluation,
+            "Completed text reached structural template publication.",
+        ),
 
         // A wrapper keeps its folded string while its structured pieces remain available to the
         // public interface.
@@ -270,14 +268,7 @@ pub(crate) fn project_const_template_value(
         registry,
         ..
     } = fold_services;
-    let reference = template.tir_reference;
-    let view = TirView::with_minimum_phase(
-        store,
-        reference.root,
-        reference.phase,
-        TemplateTirPhase::Composed,
-        reference.context,
-    )?;
+    let view = const_template_view(template, store)?;
     let prepared = prepare_tir_view(
         &view,
         &*expression_builder,
@@ -329,44 +320,16 @@ pub(crate) fn complete_initializer_template(
         collection_type, ..
     } = view.root_template()?.output
     {
-        if preparation.outcome != TemplatePreparationOutcome::Foldable {
-            return Err(ConstantFoldError::Diagnostic(
-                templates::invalid_template_structure(
-                    InvalidTemplateStructureReason::NonFoldableConstTemplate,
-                    original.span(),
-                ),
-            ));
-        }
+        let span = original.span();
+        let mode = original.value_mode();
         let mut fold_context = scope.new_tir_fold_context(strings, builder, constants);
         fold_context.eager_ordered_types = Some(types);
         fold_context.required_call_rewriter = Some(TirCallExecution::Initializer { types, paths });
-        let mut result = fold_prepared_template(&preparation, view, &mut fold_context)?;
-        if let Some(diagnostic) = result.take_required_diagnostic() {
-            return Err(ConstantFoldError::Diagnostic(diagnostic));
-        }
-        let TemplateEmission::Collection {
-            items: OrderedTemplateItems::Folded(items),
-            ..
-        } = result.emission
-        else {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::ConstantEvaluation,
-                "Staged ordered construction lost its folded membership.",
-            )
-            .into());
-        };
-        let original = builder.view(expression)?;
-        let mut metadata =
-            ConstValueStore::metadata_from_view(original, ConstValueKind::Composite)?;
-        metadata.synthetic_interface_provenance = metadata
-            .synthetic_interface_provenance
-            .union(&result.provenance);
-        let span = original.span();
-        let mode = original.value_mode();
-        let value = publish_eager_ordered(constants, strings, metadata, items)?;
+        let (value, provenance) =
+            publish_ordered_initializer(expression, view, &preparation, &mut fold_context)?;
         let replacement = builder.constant(value, collection_type, span, mode)?;
         return Ok(builder
-            .with_synthetic_interface_provenance(replacement, result.provenance)?
+            .with_synthetic_interface_provenance(replacement, provenance)?
             .id());
     }
     let resources = scope
@@ -403,6 +366,49 @@ pub(crate) fn complete_initializer_template(
         .id())
 }
 
+/// Publish a completed ordered initializer in the same constant store used by both lanes.
+fn publish_ordered_initializer(
+    expression: ExprId,
+    view: TirView<'_>,
+    prepared: &TemplatePreparation,
+    fold_context: &mut TirFoldContext<'_>,
+) -> Result<(ConstValueId, SyntheticInterfaceProvenance), ConstValueStoreError> {
+    if prepared.outcome != TemplatePreparationOutcome::Foldable {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::NonFoldableConstTemplate,
+            fold_context.expression_builder.view(expression)?.span(),
+        )
+        .into());
+    }
+    let mut result = fold_prepared_template(prepared, view, fold_context)?;
+    if let Some(diagnostic) = result.take_required_diagnostic() {
+        return Err(diagnostic.into());
+    }
+    let TemplateEmission::Collection {
+        items: OrderedTemplateItems::Folded(items),
+        ..
+    } = result.emission
+    else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::ConstantEvaluation,
+            "Ordered initializer lost its folded membership.",
+        )
+        .into());
+    };
+    let original = fold_context.expression_builder.view(expression)?;
+    let mut metadata = ConstValueStore::metadata_from_view(original, ConstValueKind::Composite)?;
+    metadata.synthetic_interface_provenance = metadata
+        .synthetic_interface_provenance
+        .union(&result.provenance);
+    let value = publish_eager_ordered(
+        fold_context.const_values,
+        fold_context.string_table,
+        metadata,
+        items,
+    )?;
+    Ok((value, result.provenance))
+}
+
 /// Project the exact prepared view with the caller's fold services. A scheduled header may
 /// supply its executing TIR site rewriter so wrapper slots and structural strings survive.
 fn project_prepared_const_template(
@@ -425,6 +431,41 @@ fn project_prepared_const_template(
             provenance: SyntheticInterfaceProvenance::empty(),
         });
     }
+    let root = view.root_template()?;
+    if root.output.is_ordered() {
+        // Ordered constructions complete in the canonical membership lane, not the
+        // portable string-pattern format. Typed structural publication is separate.
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: crate::compiler_frontend::compiler_messages::OrderedConstructionRestriction::Wrapper,
+            },
+            root.span,
+        )
+        .into());
+    }
+    // The ordered output guard above leaves only text emissions in this projection.
+    if kind == TemplateConstValueKind::RenderableString {
+        let mut result = fold_prepared_template(&prepared, view, fold_context)?;
+        if let Some(diagnostic) = result.take_required_diagnostic() {
+            return Err(diagnostic.into());
+        }
+        let folded = match result.emission {
+            TemplateEmission::NoOutput => {
+                ConstStringValue::Text(fold_context.string_table.intern(""))
+            }
+            TemplateEmission::Output(value) => value,
+            TemplateEmission::Collection { .. } => {
+                unreachable!("text view cannot emit ordered membership")
+            }
+        };
+        return Ok(ProjectedConstTemplateValue {
+            kind,
+            public: None,
+            folded: Some(folded),
+            provenance: result.provenance,
+        });
+    }
+
     let projected = project_const_template_view(
         view,
         prepared,
@@ -434,22 +475,17 @@ fn project_prepared_const_template(
         kind == TemplateConstValueKind::WrapperTemplate,
     )?;
     let folded = match kind {
-        TemplateConstValueKind::RenderableString | TemplateConstValueKind::WrapperTemplate => {
-            Some(match projected.emission {
-                TemplateEmission::NoOutput => {
-                    ConstStringValue::Text(fold_context.string_table.intern(""))
-                }
-                TemplateEmission::Output(value) => value,
-                TemplateEmission::Collection { .. } => {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::ConstantEvaluation,
-                        "ordered collection fold cannot project as a const template string",
-                    )
-                    .into());
-                }
-            })
-        }
-        TemplateConstValueKind::SlotInsertHelper | TemplateConstValueKind::NonConst => None,
+        TemplateConstValueKind::WrapperTemplate => Some(match projected.emission {
+            TemplateEmission::NoOutput => {
+                ConstStringValue::Text(fold_context.string_table.intern(""))
+            }
+            TemplateEmission::Output(value) => value,
+            TemplateEmission::Collection { .. } => {
+                unreachable!("text pattern cannot emit ordered membership")
+            }
+        }),
+        TemplateConstValueKind::SlotInsertHelper => None,
+        _ => unreachable!("only structural text reaches template publication"),
     };
 
     Ok(ProjectedConstTemplateValue {
@@ -664,6 +700,11 @@ fn project_owned_string_run(
     }
 
     if has_structural {
+        // The anchors already establish presence for this run. A zero-byte text
+        // event matters only in an otherwise empty run, never beside an anchor.
+        string_run.retain(|piece| {
+            !matches!(piece, ConstStringPiece::Text(text) if string_table.resolve(*text).is_empty())
+        });
         let resources = module_resources.ok_or_else(|| {
             InfrastructureFailure::internal(CompilerStage::ConstantEvaluation,
                 "Const-template projection reached a structural string without the issuing module resource table.",

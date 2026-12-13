@@ -121,6 +121,25 @@ pub enum TemplateConstValueKind {
     NonConst,
 }
 
+/// A template that is still a composition operand, not a storable value.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum StoredTemplateKind {
+    OpenWrapper,
+    Insert,
+}
+
+impl StoredTemplateKind {
+    pub(crate) fn escape_reason(
+        self,
+    ) -> crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason {
+        use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason::*;
+        match self {
+            Self::OpenWrapper => OpenHeadWrapperRequiresBody,
+            Self::Insert => HelperOutsideWrapperSlot,
+        }
+    }
+}
+
 // -------------------------
 //  Slot Placeholder
 // -------------------------

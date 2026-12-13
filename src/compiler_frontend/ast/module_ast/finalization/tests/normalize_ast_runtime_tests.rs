@@ -1311,7 +1311,9 @@ fn nested_value_block_discard_visits_each_owned_edge_once() {
         .try_intern_portable_path("insert", &mut strings)
         .unwrap();
     let artifact = stored_title_insert(&mut constants);
-    constants.bind_body_local(insert_path, artifact).unwrap();
+    constants
+        .bind_body_local(insert_path, artifact, artifact.index())
+        .unwrap();
     let index = expressions
         .fixed_scalar(
             &mut constants,

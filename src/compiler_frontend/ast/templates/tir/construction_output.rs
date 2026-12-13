@@ -30,7 +30,9 @@ use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::{
     CastTargetContext, ExpectedType, is_numeric_literal_destination_type_id,
 };
-use crate::compiler_frontend::utilities::token_scan::{NestingDepth, classify_ast_bracket_at};
+use crate::compiler_frontend::utilities::token_scan::{
+    BracketHead, NestingDepth, classify_ast_bracket_at,
+};
 
 /// TIR-local result of one structural construction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,12 +157,27 @@ pub(crate) fn spread_operand_error(
     .into()
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TemplateHeadForm {
+    pub(crate) has_body: bool,
+    pub(crate) has_spread: bool,
+}
+
+impl From<&BracketHead> for TemplateHeadForm {
+    fn from(head: &BracketHead) -> Self {
+        Self {
+            has_body: head.body_colon.is_some(),
+            has_spread: head.head_spread.is_some(),
+        }
+    }
+}
+
 /// Receiving evidence carried through `parse_template_expression` and `Template::new_*`.
 #[derive(Clone, Copy)]
 pub(crate) struct TemplateReceivingEvidence {
     pub(crate) expected: ExpectedType,
     pub(crate) text_receiver: bool,
-    pub(crate) classified_head_spread: Option<bool>,
+    pub(crate) classified_head: Option<TemplateHeadForm>,
     pub(crate) ordered_spread_receiver: Option<OrderedLiteralReceiver>,
     pub(crate) retain_inferred_output: bool,
 }
@@ -170,7 +187,7 @@ impl TemplateReceivingEvidence {
         Self {
             expected: ExpectedType::Infer,
             text_receiver: false,
-            classified_head_spread: None,
+            classified_head: None,
             ordered_spread_receiver: None,
             retain_inferred_output: false,
         }

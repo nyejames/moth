@@ -844,6 +844,71 @@ flag #Bool = read(labels)
     );
 }
 
+#[test]
+fn anchored_template_runs_ignore_redundant_empty_text_in_public_identity() {
+    use crate::compiler_frontend::folded_value::{
+        OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplatePiece,
+    };
+
+    let compiled = compile_template_fixture(&[
+        (
+            "src/@entry.moth",
+            "@child bare, padded\n[:[bare:][padded:]]\n",
+        ),
+        (
+            "src/child/@mod.moth",
+            "$export\nbare #= [:[$supplied icon:[@/][@anchor.svg]]]\n\
+             $export\npadded #= [:[$supplied icon:[\"\"][@/][@anchor.svg][\"\"]]]\n",
+        ),
+        (
+            "src/child/anchor.svg",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        ),
+    ]);
+    let interface = normal_interface_for(&compiled, "child");
+    let [bare, padded] = ["bare", "padded"].map(|name| {
+        interface
+            .declarations
+            .iter()
+            .find_map(
+                |declaration| match (&declaration.origin, &declaration.semantics) {
+                    (
+                        OriginDeclarationId::Constant(origin),
+                        PublicDeclarationSemantics::Constant(constant),
+                    ) if origin.defining_name() == name => {
+                        let PublicFoldedValue::ConstTemplate { template, .. } =
+                            &constant.folded_value
+                        else {
+                            panic!("{name} must publish an open wrapper");
+                        };
+                        Some(template)
+                    }
+                    _ => None,
+                },
+            )
+            .expect("the provider must publish both wrappers")
+    });
+
+    assert_eq!(
+        bare, padded,
+        "redundant empty pieces must not change the public contract"
+    );
+    let [PublicConstTemplatePiece::SuppliedGuard { body, .. }] = bare.pieces.as_slice() else {
+        panic!("the wrapper must keep its unresolved guard");
+    };
+    let [PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(pieces))] = body.as_slice()
+    else {
+        panic!("the guard must retain a single structural run");
+    };
+    assert!(matches!(
+        pieces.as_slice(),
+        [
+            OwnedFoldedStringPiece::SiteRoot,
+            OwnedFoldedStringPiece::Resource(_)
+        ]
+    ));
+}
+
 /// WHAT: editing only a private const helper body reachable from an exported const function
 ///       changes the consumer's folded result while the exported body and private constant stay
 ///       fixed.

@@ -42,7 +42,10 @@ use crate::compiler_frontend::ast::expressions::parse_expression_qualified_refer
     QualifiedPathStatus, qualified_path_status,
 };
 use crate::compiler_frontend::ast::field_access::{
-    StoredInsertUse, materialize_constant_template_expression,
+    StoredTemplateUse, materialize_constant_template_expression,
+};
+use crate::compiler_frontend::ast::file_value_resolution::{
+    FileContentSource, file_content_source,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
 use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
@@ -547,12 +550,21 @@ fn resolve_head_template_source<'a>(
     declaration: &Declaration,
     context: &ScopeContext,
     expressions: &'a AstExpressionBuilder,
+    const_values: &ConstValueStore,
     path_fork: &PathInternerFork,
 ) -> Result<Option<HeadTemplateSource<'a>>, InfrastructureFailure> {
-    if declaration.value_mode.is_mutable() {
+    if declaration.value_mode.is_mutable() || context.rejects_const_initializer_operand(declaration)
+    {
         return Ok(None);
     }
-    if let DeclarationValue::Default(constant) = declaration.value {
+    // Named completed text is already an ordinary value. Its initializer can
+    // retain an authored template solely to preserve the direct emission elsewhere.
+    let bound_value = |declaration: &Declaration| {
+        const_values
+            .bound_string_for_path(&declaration.id)
+            .or_else(|| declaration.value.default())
+    };
+    if let Some(constant) = bound_value(declaration) {
         return Ok(Some(HeadTemplateSource::Constant(constant)));
     }
     let mut initializer = declaration.value.initializer();
@@ -588,7 +600,7 @@ fn resolve_head_template_source<'a>(
         if target.value_mode.is_mutable() {
             break;
         }
-        if let DeclarationValue::Default(constant) = target.value {
+        if let Some(constant) = bound_value(target) {
             return Ok(Some(HeadTemplateSource::Constant(constant)));
         }
         last = alias;
@@ -608,9 +620,13 @@ fn operand_span(cursor: &AstCursor<'_>, start: usize, end: usize) -> SourceSpanC
 fn parsed_head_item_span(
     cursor: &AstCursor<'_>,
     start: usize,
+    selected_body_member: Option<SourceSpan>,
     expression: &Result<OwnedExpr, ExpressionParseError>,
     expressions: &AstExpressionBuilder,
 ) -> TemplateHeadResult<SourceSpanCover> {
+    if let Some(selected) = selected_body_member {
+        return Ok(Some(selected).into());
+    }
     if let Ok(expression) = expression
         && matches!(
             expressions.view(expression.id())?.operation(),
@@ -637,46 +653,50 @@ pub(crate) fn complete_head_operand(
     mut start: usize,
 ) -> Option<(std::ops::RangeInclusive<usize>, usize)> {
     let tag_at = |index| cursor.token_ref_at(index).map(|token| token.tag());
-    let skip_newlines = |mut index| {
-        while tag_at(index) == Some(TokenTag::NEWLINE) {
-            index += 1;
-        }
-        index
-    };
     let mut groups = 0;
     while tag_at(start) == Some(TokenTag::OPEN_PARENTHESIS) {
         groups += 1;
-        start = skip_newlines(start + 1);
+        start = cursor.after_newlines(start + 1);
     }
     let tag = tag_at(start)?;
-    let end = match tag {
-        TokenTag::SYMBOL | TokenTag::PATH => {
-            let mut end = start;
-            if tag == TokenTag::PATH {
-                end += 1;
-                if tag_at(end) != Some(TokenTag::SYMBOL) {
-                    return None;
-                }
-            }
-            while tag_at(end + 1) == Some(TokenTag::DOT)
-                && tag_at(end + 2) == Some(TokenTag::SYMBOL)
-            {
-                end += 2;
-            }
-            end
-        }
+    let mut end = match tag {
+        TokenTag::PATH if tag_at(start + 1) == Some(TokenTag::SYMBOL) => start + 1,
+        TokenTag::SYMBOL | TokenTag::PATH => start,
         TokenTag::TEMPLATE_HEAD => cursor.bracket_closer_position(start)?,
         _ => return None,
     };
-    let mut boundary = end;
-    for _ in 0..groups {
-        boundary = skip_newlines(boundary + 1);
-        if tag_at(boundary) != Some(TokenTag::CLOSE_PARENTHESIS) {
-            return None;
+    let reference = tag != TokenTag::TEMPLATE_HEAD;
+    let mut after = end + 1;
+    loop {
+        if reference
+            && tag_at(after) == Some(TokenTag::DOT)
+            && tag_at(after + 1) == Some(TokenTag::SYMBOL)
+        {
+            end = after + 1;
+            after += 2;
+        } else if groups > 0 {
+            let (next, complete) = cursor.after_transparent_groups(after, 1);
+            if !complete {
+                return None;
+            }
+            groups -= 1;
+            after = next;
+        } else {
+            break;
         }
     }
-    StoredInsertUse::head_item_terminator(cursor, boundary)?;
-    Some((start..=end, boundary))
+    StoredTemplateUse::head_item_terminator(cursor, after - 1)?;
+    Some((start..=end, after - 1))
+}
+
+fn head_selection_members<'a>(
+    cursor: &'a AstCursor<'_>,
+    position: usize,
+    last: usize,
+) -> impl Iterator<Item = usize> + 'a {
+    (position + 1..last).filter_map(move |index| {
+        (cursor.token_ref_at(index)?.tag() == TokenTag::DOT).then_some(index + 1)
+    })
 }
 
 /// Semantic result retained only on the cursor that will consume this item.
@@ -684,6 +704,7 @@ pub(crate) fn complete_head_operand(
 pub(crate) enum PrescannedHeadRole {
     Ordinary,
     Structural,
+    FrozenFileReceiver,
     Receiver {
         source: PrescannedReceiver,
         end: usize,
@@ -747,9 +768,31 @@ impl TemplateHeadLookup<'_> {
             .token_ref_at(position)
             .and_then(|token| token.path_syntax_id())
         {
-            let QualifiedPathStatus::Resolved(resolved) = qualified_path_status(self.context, path)
-            else {
-                return Ok(Ordinary);
+            let resolved = match qualified_path_status(self.context, path) {
+                QualifiedPathStatus::FileValue if position == last => {
+                    use crate::compiler_frontend::folded_value::PublicFoldedValue;
+                    return Ok(
+                        match file_content_source(self.context, path, self.path_fork, strings)? {
+                            Some(FileContentSource::Declaration(declaration)) => self
+                                .declaration_selection_role(
+                                    declaration,
+                                    cursor,
+                                    position,
+                                    last,
+                                    strings,
+                                )?,
+                            Some(FileContentSource::Frozen(PublicFoldedValue::ConstTemplate {
+                                template,
+                                ..
+                            })) if public_template_needs_application(template) => {
+                                PrescannedHeadRole::FrozenFileReceiver
+                            }
+                            _ => Ordinary,
+                        },
+                    );
+                }
+                QualifiedPathStatus::Resolved(resolved) => resolved,
+                _ => return Ok(Ordinary),
             };
             let declaration_path = match &resolved.target {
                 ResolvedQualifiedTarget::Source { declaration_path }
@@ -791,7 +834,7 @@ impl TemplateHeadLookup<'_> {
                 .as_ref()
                 .and_then(|visibility| visibility.visible_namespace_records.get(&name))
         {
-            for member in (position + 2..=last).step_by(2) {
+            for member in head_selection_members(cursor, position, last) {
                 let Some(name) = cursor.token_string_id_at_in(member, strings)? else {
                     return Ok(Ordinary);
                 };
@@ -843,6 +886,7 @@ impl TemplateHeadLookup<'_> {
                 declaration,
                 self.context,
                 self.expression_builder,
+                self.const_values,
                 self.path_fork,
             )? {
                 Some(HeadTemplateSource::Authored(template)) => {
@@ -887,7 +931,7 @@ impl TemplateHeadLookup<'_> {
             .then(|| self.const_values.value_for_path(&declaration.id))
             .flatten();
         let mut field_type = Some(declaration.type_id);
-        for field in (position + 2..=last).step_by(2) {
+        for field in head_selection_members(cursor, position, last) {
             let Some(name) = cursor.token_string_id_at_in(field, strings)? else {
                 return Ok(Structural);
             };
@@ -939,6 +983,18 @@ enum TemplateHeadSeparatorState {
 
 /// Completed scalar expressions cannot carry receivers, whatever token starts them.
 /// Keep the conservative exemption for text projections and unresolved references.
+fn head_binding_may_receive(declaration: &Declaration, context: &ScopeContext) -> bool {
+    match declaration.type_id {
+        builtin_type_ids::STRING => {
+            declaration.value_mode.is_mutable()
+                || matches!(declaration.value, DeclarationValue::Absent)
+                || context.is_unresolved_constant_placeholder(declaration)
+        }
+        builtin_type_ids::NONE => context.is_unresolved_constant_placeholder(declaration),
+        _ => false,
+    }
+}
+
 fn parsed_head_value_may_receive(
     expression: &Result<OwnedExpr, ExpressionParseError>,
     expressions: &AstExpressionBuilder,
@@ -1037,10 +1093,19 @@ pub fn parse_template_head(
     let mut head_state = TemplateHeadState::default();
     let meaningful_item_compatibility = TemplateHeadCompatibility::fully_compatible_meaningful();
     let control_flow_compatibility = TemplateHeadCompatibility::control_flow_suffix();
-    let has_head_spread = !single_expression_child
-        && construction_context
-            .classified_head_spread
-            .unwrap_or_else(|| classify_ast_bracket(token_stream).head_spread.is_some());
+    let form = (!single_expression_child).then(|| {
+        construction_context
+            .classified_head
+            .unwrap_or_else(|| (&classify_ast_bracket(token_stream)).into())
+    });
+    let has_head_spread = form.is_some_and(|head| head.has_spread);
+    // A plain interpolation in a template body can forward a direct named insert.
+    // A standalone bodyless head is not a composition site.
+    let head_use = if single_expression_child || form.is_some_and(|head| head.has_body) {
+        StoredTemplateUse::TEMPLATE_HEAD
+    } else {
+        StoredTemplateUse::ORDINARY
+    };
     token_stream.advance();
 
     let mut last_known_span = Some(token_stream.current_span());
@@ -1171,8 +1236,25 @@ pub fn parse_template_head(
         let item_start = token_stream.position();
         let prescanned = token_stream.head_roles().borrow_mut().remove(&item_start);
         let grouped = token == TokenTag::OPEN_PARENTHESIS;
-        let prescanned = if grouped && prescanned.is_none() {
-            if let Some((reference, end)) = complete_head_operand(token_stream, item_start)
+        let complete_operand = (grouped
+            || token == TokenTag::PATH
+            || single_expression_child && token == TokenTag::SYMBOL)
+            .then(|| complete_head_operand(token_stream, item_start))
+            .flatten();
+        let selected_body_member = if single_expression_child {
+            complete_operand.as_ref().and_then(|(reference, _)| {
+                let end = *reference.end();
+                let token = token_stream.token_ref_at(end)?;
+                matches!(token.tag(), TokenTag::SYMBOL | TokenTag::PATH)
+                    .then(|| token.source_span())
+            })
+        } else {
+            None
+        };
+        let prescanned = if single_expression_child || head_use == StoredTemplateUse::ORDINARY {
+            None
+        } else if prescanned.is_none() {
+            if let Some((reference, end)) = &complete_operand
                 && token_stream
                     .token_ref_at(*reference.start())
                     .is_some_and(|operand| operand.tag() != TokenTag::TEMPLATE_HEAD)
@@ -1194,7 +1276,7 @@ pub fn parse_template_head(
                     end: authored_end, ..
                 } = &mut role
                 {
-                    *authored_end = end;
+                    *authored_end = *end;
                 }
                 Some(role)
             } else {
@@ -1204,6 +1286,8 @@ pub fn parse_template_head(
             prescanned
         };
         let ordinary_prescanned = matches!(&prescanned, Some(PrescannedHeadRole::Ordinary));
+        let frozen_file_receiver =
+            matches!(&prescanned, Some(PrescannedHeadRole::FrozenFileReceiver));
         let mut grouped_receiver = None;
         if let Some(PrescannedHeadRole::Receiver { source, end }) = prescanned {
             let item_span = token_stream.current_span();
@@ -1393,30 +1477,24 @@ pub fn parse_template_head(
                 let binding_role_is_unproven = value_reference
                     .as_ref()
                     .and_then(ScopeDeclarationRef::ready_declaration)
-                    .is_some_and(|declaration| match declaration.type_id {
-                        builtin_type_ids::STRING => {
-                            declaration.value_mode.is_mutable()
-                                || matches!(declaration.value, DeclarationValue::Absent)
-                                || context.is_unresolved_constant_placeholder(declaration)
-                        }
-                        builtin_type_ids::NONE => {
-                            context.is_unresolved_constant_placeholder(declaration)
-                        }
-                        _ => false,
-                    });
+                    .is_some_and(|declaration| head_binding_may_receive(declaration, context));
 
-                let template_source = if (!ordinary_prescanned
-                    || context.kind.is_constant_context())
+                let template_source = if head_use == StoredTemplateUse::TEMPLATE_HEAD
+                    && !ordinary_prescanned
                     && let Some(declaration) = value_reference
                         .as_ref()
                         .and_then(ScopeDeclarationRef::ready_declaration)
-                    && StoredInsertUse::head_item_terminator(token_stream, token_stream.position())
-                        .is_some()
+                    && StoredTemplateUse::head_item_terminator(
+                        token_stream,
+                        token_stream.position(),
+                    )
+                    .is_some()
                 {
                     resolve_head_template_source(
                         declaration,
                         context,
                         expression_builder,
+                        const_values,
                         path_fork,
                     )?
                 } else {
@@ -1426,7 +1504,12 @@ pub fn parse_template_head(
                 let rebuilt_template;
                 let template = match template_source {
                     Some(HeadTemplateSource::Authored(template)) => Some(template),
-                    Some(HeadTemplateSource::Constant(value)) => {
+                    Some(HeadTemplateSource::Constant(value))
+                        if matches!(
+                            const_values.payload(value),
+                            Some(ConstValuePayload::Template { .. })
+                        ) =>
+                    {
                         rebuilt_template = rebuild_const_template_reference(
                             value,
                             &mut context.template_ir_store.borrow_mut(),
@@ -1441,7 +1524,7 @@ pub fn parse_template_head(
                         )?;
                         rebuilt_template.as_ref()
                     }
-                    None => None,
+                    Some(HeadTemplateSource::Constant(_)) | None => None,
                 };
 
                 if let Some(template) = template
@@ -1468,22 +1551,6 @@ pub fn parse_template_head(
                         // structured unknown-name diagnostic for the authored token.
                         None => ValueMode::ImmutableOwned,
                     };
-                    let mut direct_reference_unproven = binding_role_is_unproven;
-                    if !direct_reference_unproven
-                        && let Some(declaration) = value_reference
-                            .as_ref()
-                            .and_then(ScopeDeclarationRef::ready_declaration)
-                        && declaration.type_id == builtin_type_ids::STRING
-                        && let Some(initializer) = declaration.value.initializer()
-                    {
-                        // An immutable binding may still hold an open wrapper. Only
-                        // reject the colon if its initializer proves a completed value.
-                        direct_reference_unproven = head_value_may_receive(
-                            expression_builder.view(initializer)?,
-                            const_values,
-                        );
-                    }
-
                     let expression = parse_head_expression(
                         token_stream,
                         context,
@@ -1491,6 +1558,7 @@ pub fn parse_template_head(
                         expression_builder,
                         const_values,
                         &value_mode,
+                        head_use,
                         construction_context
                             .interpolation_expected_type(type_interner.environment()),
                         string_table,
@@ -1500,12 +1568,15 @@ pub fn parse_template_head(
                         &expression,
                         expression_builder,
                         const_values,
-                        Some(direct_reference_unproven),
+                        // A resolved immutable runtime binding can only retain a
+                        // completed value, even if its initializer is another name.
+                        Some(binding_role_is_unproven),
                     )?;
 
                     let value_span = parsed_head_item_span(
                         token_stream,
                         item_start,
+                        selected_body_member,
                         &expression,
                         expression_builder,
                     )?;
@@ -1569,6 +1640,7 @@ pub fn parse_template_head(
                         expression_builder,
                         const_values,
                         &value_mode,
+                        head_use,
                         construction_context
                             .interpolation_expected_type(type_interner.environment()),
                         string_table,
@@ -1658,7 +1730,7 @@ pub fn parse_template_head(
                 }
                 let (mut expected, mut cast_target) = match construction_context.output_hint() {
                     Some(ConstructionOutput::Ordered { element_type, .. })
-                        if grouped_receiver.is_none() =>
+                        if grouped_receiver.is_none() && !frozen_file_receiver =>
                     {
                         let environment = type_interner.environment();
                         let cast_target = if has_head_spread
@@ -1693,10 +1765,7 @@ pub fn parse_template_head(
                         string_table,
                         path_fork,
                     },
-                    token == TokenTag::OPEN_PARENTHESIS
-                        && grouped_receiver.is_none()
-                        && !single_expression_child
-                        && !has_head_spread,
+                    head_use,
                     false,
                     !construction_context.output_is_committed(),
                 );
@@ -1735,16 +1804,33 @@ pub fn parse_template_head(
                 } else {
                     expression
                 };
+                let direct_binding_unproven = if let Some((reference, _)) = &complete_operand
+                    && reference.start() == reference.end()
+                    && token_stream
+                        .token_ref_at(*reference.start())
+                        .is_some_and(|token| token.tag() == TokenTag::SYMBOL)
+                    && let Some(name) =
+                        token_stream.token_string_id_at_in(*reference.start(), string_table)?
+                {
+                    context.get_reference(&name).and_then(|reference| {
+                        reference
+                            .ready_declaration()
+                            .map(|declaration| head_binding_may_receive(declaration, context))
+                    })
+                } else {
+                    None
+                };
                 head_state.has_unproven_receiver |= parsed_head_value_may_receive(
                     &expression,
                     expression_builder,
                     const_values,
-                    None,
+                    direct_binding_unproven,
                 )?;
 
                 let value_span = parsed_head_item_span(
                     token_stream,
                     item_start,
+                    selected_body_member,
                     &expression,
                     expression_builder,
                 )?;
@@ -1802,7 +1888,10 @@ pub fn parse_template_head(
                 )?;
                 match qualified_path_status(context, path_id) {
                     // Ordinary file values keep the existing Stage 0 value-position lane.
-                    QualifiedPathStatus::FileValue if !single_expression_child => {
+                    QualifiedPathStatus::FileValue
+                        if !single_expression_child
+                            && head_use == StoredTemplateUse::TEMPLATE_HEAD =>
+                    {
                         push_template_head_path_expression(
                             path_id,
                             token_stream,
@@ -1826,6 +1915,7 @@ pub fn parse_template_head(
                             expression_builder,
                             const_values,
                             &ValueMode::ImmutableOwned,
+                            head_use,
                             construction_context
                                 .interpolation_expected_type(type_interner.environment()),
                             string_table,
@@ -1840,6 +1930,7 @@ pub fn parse_template_head(
                         let value_span = parsed_head_item_span(
                             token_stream,
                             item_start,
+                            selected_body_member,
                             &expression,
                             expression_builder,
                         )?;
@@ -2190,6 +2281,7 @@ fn parse_spread_head_item(
         false,
     )
     .with_numeric_deferral_owner();
+    input.stored_template_use = StoredTemplateUse::SPREAD;
     if let Some(ConstructionOutput::Ordered {
         collection_type, ..
     }) = construction.output_hint()
@@ -2235,7 +2327,7 @@ fn parse_spread_head_item(
     )
 }
 
-/// Parses an ungrouped head operand with no explicit cast target.
+/// Parses a head operand with no explicit cast target.
 #[allow(
     clippy::too_many_arguments,
     reason = "the head dispatcher supplies the operand's type and value mode beside the parser borrows"
@@ -2247,6 +2339,7 @@ fn parse_head_expression(
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     value_mode: &ValueMode,
+    head_use: StoredTemplateUse,
     mut expected_type: ExpectedType,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
@@ -2264,7 +2357,7 @@ fn parse_head_expression(
             string_table,
             path_fork,
         },
-        false,
+        head_use,
         false,
         false,
     )
@@ -2289,19 +2382,30 @@ pub(super) fn parse_directive_operand_expression(
     value_mode: &ValueMode,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
+    stored_template_use: StoredTemplateUse,
 ) -> Result<OwnedExpr, ExpressionParseError> {
-    parse_directive_operand_expression_with_resources(ExpressionParseResources {
-        token_stream,
-        scope_context: context,
-        type_interner,
-        expression_builder,
-        const_values,
-        expected_type: &mut ExpectedType::Infer,
-        cast_target_context: &mut CastTargetContext::None,
-        value_mode,
-        string_table,
-        path_fork,
-    })
+    parse_structural_directive_operand(
+        ExpressionParseResources {
+            token_stream,
+            scope_context: context,
+            type_interner,
+            expression_builder,
+            const_values,
+            expected_type: &mut ExpectedType::Infer,
+            cast_target_context: &mut CastTargetContext::None,
+            value_mode,
+            string_table,
+            path_fork,
+        },
+        stored_template_use,
+    )
+}
+
+/// Parses one operand that must be a completed value.
+pub(super) fn parse_directive_operand_expression_with_resources(
+    resources: ExpressionParseResources<'_, '_, '_>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    parse_structural_directive_operand(resources, StoredTemplateUse::ORDINARY)
 }
 
 /// Parses the single operand of a structural directive from prepared resources.
@@ -2309,17 +2413,18 @@ pub(super) fn parse_directive_operand_expression(
 /// WHY: a `$slot` default keeps its explicit receiving `String` and immutable value mode, so the
 ///      caller's own resources reach the shared head expression parser unchanged while the
 ///      directive's one-operand boundary still applies.
-pub(super) fn parse_directive_operand_expression_with_resources(
+fn parse_structural_directive_operand(
     resources: ExpressionParseResources<'_, '_, '_>,
+    stored_template_use: StoredTemplateUse,
 ) -> Result<OwnedExpr, ExpressionParseError> {
-    parse_head_expression_with_resources_and_boundary(resources, false, true, false)
+    parse_head_expression_with_resources_and_boundary(resources, stored_template_use, true, false)
 }
 
 // Only this boundary owns enough syntax to retain a complete head operand for numeric replay.
 // Nested parses may defer, but cannot register an incomplete fragment for body-root completion.
 fn parse_head_expression_with_resources_and_boundary(
     resources: ExpressionParseResources<'_, '_, '_>,
-    consume_closing_parenthesis: bool,
+    stored_template_use: StoredTemplateUse,
     stop_at_adjacent_operand: bool,
     retain_numeric_literals: bool,
 ) -> Result<OwnedExpr, ExpressionParseError> {
@@ -2348,17 +2453,17 @@ fn parse_head_expression_with_resources_and_boundary(
             string_table,
             path_fork: &mut *path_fork,
         },
-        consume_closing_parenthesis,
+        false,
     )
     .with_numeric_deferral_owner();
     if retain_numeric_literals {
         input.numeric_retention = NumericFragmentRetention::LiteralRecipe;
     }
     input.stop_at_adjacent_operand = stop_at_adjacent_operand;
-    input.template_head_item = !stop_at_adjacent_operand && !consume_closing_parenthesis;
+    input.stored_template_use = stored_template_use;
 
     let expression = create_expression_with_trailing_newline_policy(input)?;
-    let expression = if !stop_at_adjacent_operand && !consume_closing_parenthesis {
+    let expression = if !stop_at_adjacent_operand {
         let span = expression_builder.view_owned(expression)?.span();
         materialize_constant_template_expression(
             expression,
@@ -2393,7 +2498,7 @@ pub(crate) fn resolve_eager_ordered_constant_reference(
     constants: &mut ConstValueStore,
     paths: &PathInternerFork,
 ) -> Result<OwnedExpr, ExpressionParseError> {
-    if context.is_const_body() {
+    if context.is_const_body() && !context.is_local_const_initializer() {
         return Ok(expression);
     }
     Ok(explicit_constant_operand(

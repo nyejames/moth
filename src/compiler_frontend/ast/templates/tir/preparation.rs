@@ -72,6 +72,7 @@ pub(crate) enum TemplatePreparationMode {
 pub(crate) struct TemplatePreparationFacts {
     pub(crate) is_const_evaluable_shape: bool,
     pub(crate) has_unfilled_slot_occurrences: bool,
+    pub(crate) has_open_slots: bool,
     /// True when nested `$in` contributions remain unconsumed in this exact view.
     ///
     /// A standalone root helper is represented by `final_value_kind` and `outcome` instead. This
@@ -92,6 +93,21 @@ pub(crate) struct TemplatePreparation {
     pub(crate) identity: TirViewIdentity,
     pub(crate) facts: TemplatePreparationFacts,
     pub(crate) outcome: TemplatePreparationOutcome,
+}
+
+impl TemplatePreparation {
+    pub(crate) fn stored_template_kind(
+        &self,
+    ) -> Option<crate::compiler_frontend::ast::templates::template::StoredTemplateKind> {
+        use crate::compiler_frontend::ast::templates::template::StoredTemplateKind;
+        if self.outcome == TemplatePreparationOutcome::SlotInsertHelper {
+            Some(StoredTemplateKind::Insert)
+        } else if self.facts.has_open_slots {
+            Some(StoredTemplateKind::OpenWrapper)
+        } else {
+            None
+        }
+    }
 }
 
 /// Refreshes a parser-owned generic template kind from complete preparation facts.
@@ -153,7 +169,6 @@ struct PreparationFacts {
     ///      keeps ordinary inherited wrappers foldable while protecting authored named
     ///      content from being dropped.
     has_unresolved_named_slots: bool,
-    has_resolved_slot_sources: bool,
     has_slot_insertions: bool,
     wrapper_foldable: bool,
 }
@@ -180,7 +195,6 @@ impl Default for PreparationFacts {
             has_unfilled_slots: false,
             has_unfilled_named_slots: false,
             has_unresolved_named_slots: false,
-            has_resolved_slot_sources: false,
             has_slot_insertions: false,
             wrapper_foldable: true,
         }
@@ -224,7 +238,6 @@ impl PreparationFacts {
         self.has_unfilled_slots |= other.has_unfilled_slots;
         self.has_unfilled_named_slots |= other.has_unfilled_named_slots;
         self.has_unresolved_named_slots |= other.has_unresolved_named_slots;
-        self.has_resolved_slot_sources |= other.has_resolved_slot_sources;
         self.has_slot_insertions |= other.has_slot_insertions;
         self.wrapper_foldable &= other.wrapper_foldable;
     }
@@ -468,7 +481,7 @@ fn prepare_tir_view_in_scope(
         TemplateConstValueKind::SlotInsertHelper
     } else if not_a_const_value {
         TemplateConstValueKind::NonConst
-    } else if facts.has_unresolved_slots || facts.has_resolved_slot_sources {
+    } else if facts.has_unresolved_slots {
         TemplateConstValueKind::WrapperTemplate
     } else if facts.has_slot_insertions {
         TemplateConstValueKind::NonConst
@@ -506,6 +519,7 @@ fn prepare_tir_view_in_scope(
         facts: TemplatePreparationFacts {
             is_const_evaluable_shape: facts.const_evaluable,
             has_unfilled_slot_occurrences: facts.has_unfilled_slots,
+            has_open_slots: facts.has_unresolved_slots,
             // Standalone root helpers are represented by the final kind and outcome above.
             // This fact reports only unconsumed nested contributions.
             has_escaped_insert_helpers: facts.has_slot_insertions,
@@ -766,10 +780,10 @@ impl PreparationWalk<'_> {
 
                 TemplateIrNodeKind::Slot { placeholder } => {
                     let mut facts = PreparationFacts::const_value();
-                    // A closed occurrence keeps its authored fallback, not its routing slot.
-                    facts.has_unresolved_slots = !placeholder.closed;
                     let slot_resolution =
                         view.effective_slot_resolution(placeholder.occurrence_id)?;
+                    // Closed occurrences and explicit resolutions no longer accept contributions.
+                    facts.has_unresolved_slots = !placeholder.closed && slot_resolution.is_none();
                     if slot_resolution.is_none() && placeholder.default.is_none() {
                         facts.has_unfilled_slots = true;
                         facts.has_unfilled_named_slots =
@@ -804,7 +818,6 @@ impl PreparationWalk<'_> {
                     if let Some(resolution) = &slot_resolution
                         && let TirSlotResolutionKind::Resolved { sources } = &resolution.kind
                     {
-                        facts.has_resolved_slot_sources = true;
                         for source in sources {
                             let source_view = view.resolved_slot_source(*source)?;
                             facts.merge(self.walk_template(

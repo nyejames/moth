@@ -178,8 +178,9 @@ pub(super) fn parse_template_expression(
             collection_type, ..
         } => collection_type,
     };
-    // The const interpreter must build live membership rather than snapshotting operands here.
-    if context.is_const_body() && output.is_ordered() {
+    // Only ordinary const-body values execute the construction against live operands.
+    // A # initializer uses the same folded publication as a literal or a module constant.
+    if context.is_const_body() && !context.kind.is_constant_context() && output.is_ordered() {
         maybe_consume_closing_parenthesis(token_stream, consume_closing_parenthesis);
         return retain_template_expression(
             expression_builder,
@@ -279,14 +280,17 @@ pub(super) fn parse_template_expression(
                     )?,
                     builtin_type_ids::STRING,
                 ),
-                TemplateEmission::NoOutput => (
-                    const_values.insert_resolved(
-                        builtin_type_ids::STRING,
-                        ConstValuePayload::String(ConstStringValue::Text(string_table.intern(""))),
-                        template_span,
-                    )?,
-                    builtin_type_ids::STRING,
-                ),
+                TemplateEmission::NoOutput => {
+                    // A nested template with no selected output is not an authored empty
+                    // string. Keep its emission until composition or an ordinary value sink.
+                    return retain_template_expression(
+                        expression_builder,
+                        template,
+                        result_type,
+                        *value_mode,
+                        context,
+                    );
+                }
                 TemplateEmission::Collection {
                     items: OrderedTemplateItems::Folded(items),
                     collection_type,

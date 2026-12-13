@@ -686,8 +686,8 @@ fn routed_empty_source_suppresses_occurrence_default() -> Result<(), TemplateErr
 
     assert_eq!(
         pattern.pieces,
-        Vec::<FoldedConstTemplatePiece>::new(),
-        "routed sources replace the occurrence rather than retaining it"
+        vec![FoldedConstTemplatePiece::Text(String::new())],
+        "the routed source retains selected empty output, not a slot marker"
     );
     assert_eq!(
         emission_to_string(pattern.emission, &string_table),

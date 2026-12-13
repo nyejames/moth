@@ -60,6 +60,14 @@ pub(crate) fn content_constant_path(
         })
 }
 
+pub(crate) fn existing_content_constant_path(
+    content_source: PathId,
+    paths: &PathInternerFork,
+    strings: &mut StringTable,
+) -> Option<PathId> {
+    paths.existing_child(content_source, strings.intern(SYNTHETIC_CONTENT_NAME))
+}
+
 /// Build a private `content #String` constant header from a compact adapter payload.
 ///
 /// The declaration shell intentionally retains no initializer tokens. Tokenized adapters retain

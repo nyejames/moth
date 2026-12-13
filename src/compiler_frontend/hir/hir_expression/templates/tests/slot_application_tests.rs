@@ -83,7 +83,6 @@ fn slot_application_with_false_conditional_source(
                 body: Box::new(plain_text_node("contribution")),
                 span: None,
             },
-            renders_wrapper_unconditionally: false,
         }],
         slot_sites: Vec::new(),
     }

@@ -9,7 +9,7 @@ render {body String  -> String:
 blank #= [:<aside>[$supplied hidden:[name]]</aside>]
 $export
 render_without_guard {  -> String:
-    return blank
+    return [blank:]
 }
 
 selected_card #= [:[$slot presence]]

@@ -838,6 +838,7 @@ fn resolve_file_value_fixture(
         &mut expression_builder,
         &mut const_values,
         &ValueMode::ImmutableOwned,
+        crate::compiler_frontend::ast::field_access::StoredTemplateUse::ORDINARY,
         &mut string_table,
         &mut path_fork,
     )?;

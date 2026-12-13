@@ -1127,7 +1127,6 @@ fn empty_source_plan(
         source,
         target: SlotKey::Default,
         render_root,
-        renders_wrapper_unconditionally: true,
         span: None,
     }
 }

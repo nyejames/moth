@@ -7,7 +7,6 @@
 //! exactly once. Wrapper-local child-wrapper and `$fresh` behavior belongs to
 //! site planning so repeated placeholders can replay the same source safely.
 
-use super::super::RuntimeSlotPlanningServices;
 use super::types::{RuntimeSlotContributionSourceDraft, RuntimeSlotContributionSourceId};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
@@ -53,10 +52,8 @@ pub(in crate::compiler_frontend::ast::templates) fn tir_contributions_need_runti
 pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contribution_sources(
     schema: &TirSlotSchema,
     contributions: &TirSlotContributions,
-    services: &RuntimeSlotPlanningServices<'_>,
+    string_table: &StringTable,
     store: &mut TemplateIrStore,
-    expressions: &AstExpressionBuilder,
-    const_values: &ConstValueStore,
     copy_state: &mut TirCopyState,
 ) -> Result<Vec<RuntimeSlotContributionSourceDraft>, TemplateError> {
     let mut sources = Vec::new();
@@ -75,14 +72,6 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
 
         // A contribution's own new slots must survive independently of the receiver's plan.
         let render_root = copy_tir_subtree_with_active_slot_plan(node_id, None, store, copy_state)?;
-        let renders_wrapper_unconditionally = tir_node_is_const_evaluable_value(
-            store,
-            expressions,
-            const_values,
-            render_root,
-            services.string_table,
-            services.external_package_registry,
-        )?;
         let shape = classify_tir_contribution_node(store, node_id)?;
         let control_flow = tir_node_is_control_flow_root(store, render_root)?;
 
@@ -91,7 +80,6 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
                 source: id,
                 target: target.clone(),
                 render_root,
-                renders_wrapper_unconditionally,
                 span: source_span,
             },
             shape,
@@ -99,7 +87,7 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
         });
     }
 
-    for target in schema.ordered_slot_keys(services.string_table) {
+    for target in schema.ordered_slot_keys(string_table) {
         if contributions.slot_is_routed_empty(&target) {
             let render_root = store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::Sequence {
@@ -113,7 +101,6 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
                     source: id,
                     target,
                     render_root,
-                    renders_wrapper_unconditionally: true,
                     span: None,
                 },
                 shape: ContributionShape::Other,

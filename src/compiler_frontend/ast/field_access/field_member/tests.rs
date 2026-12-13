@@ -12,7 +12,7 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap;
 
 use super::{
-    FieldMemberResolution, StoredInsertUse, receiver_value_expression, resolve_field_member,
+    FieldMemberResolution, StoredTemplateUse, receiver_value_expression, resolve_field_member,
 };
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
@@ -135,7 +135,7 @@ fn receiver_authored_field_uses_foreign_effective_tir() {
         expression_builder: &mut expression_builder,
         const_values: &const_values,
         member_span: None,
-        insert_use: StoredInsertUse::Ordinary,
+        stored_template_use: StoredTemplateUse::ORDINARY,
     })
     .expect("effective TIR classification should succeed")
     .expect("receiver-authored const field should resolve")
@@ -275,7 +275,7 @@ fn resolved_default_field_uses_foreign_effective_tir() {
         expression_builder: &mut expression_builder,
         const_values: &const_values,
         member_span: None,
-        insert_use: StoredInsertUse::Ordinary,
+        stored_template_use: StoredTemplateUse::ORDINARY,
     })
     .expect("effective TIR classification should succeed")
     .expect("resolved const default should resolve")
@@ -363,7 +363,7 @@ fn resolved_field_default_uses_constant_content_without_reexpansion() {
         expression_builder: &mut expression_builder,
         const_values: &const_values,
         member_span: None,
-        insert_use: StoredInsertUse::Ordinary,
+        stored_template_use: StoredTemplateUse::ORDINARY,
     })
     .expect("field resolution succeeds")
     .expect("field exists");

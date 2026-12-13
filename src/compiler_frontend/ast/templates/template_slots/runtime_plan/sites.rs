@@ -5,14 +5,11 @@
 //!
 //! WHY: runtime applications must evaluate each source once while repeated slot
 //! placeholders can still carry different child-wrapper and `$fresh`
-//! metadata. Ordinary contributions compose wrappers around the source marker;
-//! control-flow contributions attach them conditionally to the marker's fresh
-//! template root so a skipped source emits no wrapper. Named markers carry their
-//! source's shape and control-flow class so wrapper-local named slots make the
-//! same wrapper decisions as structural expansion. Each exact wrapper reference
-//! is prepared once per receiving application: its shared prefix/suffix edges and
-//! named content stay resolved, and every child rebuilds only the implicit
-//! loose-fill path instead of descending the whole decorator composite again.
+//! metadata. A site decorates the replayed child only when it emitted output;
+//! a direct nonblank text child already proves emission. Named markers carry the
+//! source's shape and control-flow class so nested slots make the same decisions
+//! as structural expansion. Replaying a shared wrapper reference prepares its
+//! named content and fixed prefix/suffix once per receiving application.
 
 use super::push_named_source_markers;
 use super::types::{RuntimeSlotContributionSourceDraft, RuntimeSlotSiteId};
@@ -29,7 +26,7 @@ use crate::compiler_frontend::ast::templates::tir::{
     TemplateWrapperSetId, TirCopyState, TirSlotPlaceholder, TirSlotPlaceholderRef,
     apply_slot_wrapper_sets_to_deferred_fill, attach_conditional_wrapper_set,
     collect_tir_slot_layout_from_root, collect_tir_slot_layout_with_context,
-    conditional_wrapper_set_for_control_flow, copy_tir_subtree_with_active_slot_plan,
+    conditional_wrapper_set_for_contribution, copy_tir_subtree_with_active_slot_plan,
     fill_direct_child_wrapper_names_into, fill_named_slots_in_wrapper_root,
     fill_named_slots_in_wrapper_template, push_runtime_slot_contribution_source,
     summarize_existing_root,
@@ -168,7 +165,11 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
             }
 
             let source = self.sources[source_index].clone();
-            let source_has_control_flow = source.control_flow;
+            // A plain direct text child already proves output. All other child
+            // sources select their decorators at replay, not when the slot routes them.
+            let conditionally_wrapped = source.control_flow
+                || source.shape.is_child_template_contribution()
+                    && !self.source_is_visible_text(source.source.render_root);
             let source_root = push_runtime_slot_contribution_source(
                 self.store,
                 self.slot_plan_id,
@@ -177,8 +178,8 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
                 source.control_flow,
                 source.source.span,
             );
-            let wrapped_root = if source_has_control_flow {
-                if let Some(wrapper_set_id) = conditional_wrapper_set_for_control_flow(
+            let wrapped_root = if conditionally_wrapped {
+                if let Some(wrapper_set_id) = conditional_wrapper_set_for_contribution(
                     self.store,
                     placeholder.child_wrapper_set,
                     placeholder.applied_child_wrapper_set,
@@ -225,6 +226,22 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
         }
 
         Ok(collapse_render_roots(fill_roots, span, self.store))
+    }
+
+    fn source_is_visible_text(&self, root: TemplateIrNodeId) -> bool {
+        let Some(TemplateIrNodeKind::ChildTemplate { reference, .. }) =
+            self.store.get_node(root).map(|node| &node.kind)
+        else {
+            return false;
+        };
+        let Some(template) = self.store.get_template(reference.root) else {
+            return false;
+        };
+        matches!(
+            self.store.get_node(template.root).map(|node| &node.kind),
+            Some(TemplateIrNodeKind::Text { text, .. })
+                if !self.string_table.resolve(*text).trim().is_empty()
+        )
     }
 
     fn apply_site_wrappers(

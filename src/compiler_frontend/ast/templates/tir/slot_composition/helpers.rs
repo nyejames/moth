@@ -8,8 +8,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionB
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::template_slots::{
-    RuntimeSlotPlanningServices, materialize_tir_native_runtime_slot_plan,
-    tir_contributions_need_runtime,
+    materialize_tir_native_runtime_slot_plan, tir_contributions_need_runtime,
 };
 use crate::compiler_frontend::ast::templates::tir::node::TemplateIrNodeKind;
 use crate::compiler_frontend::ast::templates::tir::refs::{
@@ -281,10 +280,6 @@ pub(super) fn compose_wrapper_application(
             inputs.external_package_registry,
         )?;
     let (composed_template_id, composed_context) = if needs_runtime {
-        let services = RuntimeSlotPlanningServices {
-            string_table: inputs.string_table,
-            external_package_registry: inputs.external_package_registry,
-        };
         let (runtime_template_id, rebased_context) = materialize_tir_native_runtime_slot_plan(
             store,
             inputs.expressions,
@@ -293,7 +288,7 @@ pub(super) fn compose_wrapper_application(
             wrapper_reference.context,
             schema,
             &routed,
-            &services,
+            inputs.string_table,
         )?;
 
         // The runtime plan replaced the receiver root with a scratch copy whose fixed direct

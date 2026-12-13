@@ -23,6 +23,7 @@ use crate::compiler_frontend::ast::expressions::function_calls::const_argument_k
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
 };
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::module_ast::environment::config_resolution::expression_for_resolved_build_config_value;
 use crate::compiler_frontend::ast::module_ast::scope_context::AuthoredBindingFacts;
 use crate::compiler_frontend::ast::numeric_construction::{
@@ -327,6 +328,7 @@ pub(crate) fn new_declaration(
         context.emit_warning(warning);
     }
     let is_compile_time_binding = declaration_syntax.binding_mode.is_compile_time();
+    let first_local_definition = const_values.value_count();
     let mut declaration = match resolve_declaration_syntax(
         declaration_syntax,
         qualified_name,
@@ -351,10 +353,6 @@ pub(crate) fn new_declaration(
     // body-local path; restore the exact anchor here.
     declaration.binding_span = binding_span;
     if is_compile_time_binding && let Some(authored) = declaration.value.initializer() {
-        let authored_is_template = matches!(
-            expression_builder.view(authored)?.operation(),
-            ExpressionOperationView::Template(_)
-        );
         let content = resolve_const_expression_content(
             authored,
             expression_builder,
@@ -363,11 +361,11 @@ pub(crate) fn new_declaration(
             &*context,
             string_table,
         )?;
-        const_values.bind_body_local(declaration.id, content)?;
+        const_values.bind_body_local(declaration.id, content, first_local_definition)?;
         let bound = bound_constant_initializer(
             &declaration,
             authored,
-            authored_is_template,
+            const_values,
             content,
             expression_builder,
         )?;
@@ -735,6 +733,7 @@ pub fn resolve_declaration_syntax(
                 && !context.kind.is_constant_context()
             {
                 expression_context.kind = ContextKind::Constant;
+                expression_context.mark_local_const_initializer(context);
             } else {
                 expression_context.kind = context.kind.clone();
             }
@@ -814,6 +813,9 @@ pub fn resolve_declaration_syntax(
                     false,
                 )
                 .with_mismatch_context(TypeMismatchContext::Declaration);
+                if declaration_syntax.binding_mode.is_compile_time() && config_contract.is_none() {
+                    input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
+                }
                 if retain_pending_origin {
                     // The initializer is the position's whole authored syntax and it owns its
                     // deferred fragment, so completion may splice it verbatim at the body root.
@@ -887,7 +889,7 @@ pub fn resolve_declaration_syntax(
         .view(parsed_initializer)?
         .require_single(ValueReceiverContext::Declaration)?;
 
-    // Body-local compile-time constants must fully fold after parsing and coercion.
+    // Body-local compile-time constants use the same folded binding regardless of syntax.
     if declaration_syntax.binding_mode.is_compile_time()
         && !has_deferred_required_call(parsed_initializer, expression_builder, context)?
         && !initializer_is_compile_time_constant(

@@ -843,7 +843,6 @@ fn const_materialisation_shares_slots_but_checks_every_occurrence_depth() {
                 };
                 let inner = aggregate(Vec::new())?;
                 let definition = aggregate(vec![inner])?;
-                candidate.mark_shared_allocation(definition)?;
                 let mut deep = definition;
                 for _ in 0..parent_count {
                     deep = candidate.insert_value(

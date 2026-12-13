@@ -96,6 +96,17 @@ impl EagerOrderedPublication {
         Ok(())
     }
 
+    pub(in crate::compiler_frontend::ast::const_values) fn reserve_map<K: Eq + Hash, V>(
+        &mut self,
+        table: &mut FxHashMap<K, V>,
+        held: &mut usize,
+    ) -> Result<(), TemplateError> {
+        let previous = *held;
+        self.execution.reserve_table_scratch(table, held)?;
+        self.scratch += *held - previous;
+        Ok(())
+    }
+
     pub(crate) fn retain_text_value(
         &mut self,
         value: &ConstStringValue,

@@ -1,4 +1,4 @@
-list = [:
+list #= [:
     <ul>
         [$before [:<li>], $after [:</li>]:
             [$slot]

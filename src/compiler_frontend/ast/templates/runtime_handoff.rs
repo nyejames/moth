@@ -202,7 +202,6 @@ pub(crate) enum OwnedRuntimeTemplateNode {
 pub(crate) struct OwnedRuntimeSlotContributionSource {
     pub(crate) source: RuntimeSlotContributionSourceId,
     pub(crate) render_root: OwnedRuntimeTemplateNode,
-    pub(crate) renders_wrapper_unconditionally: bool,
 }
 
 /// Owned runtime slot-site plan for one wrapper placeholder occurrence.

@@ -13,7 +13,6 @@ use super::visibility::StableFileVisibility;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstValueId, ConstValueStore, ConstValueStoreError,
 };
-use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::{
     FoldedValueMaterialiser, materialize_folded_value,
 };
@@ -485,7 +484,6 @@ pub(super) struct GeneratedValueMaterialisationServices<'a> {
     pub(super) template_ir_store:
         &'a Rc<RefCell<crate::compiler_frontend::ast::templates::tir::TemplateIrStore>>,
     pub(super) module_resources: Rc<RefCell<ModuleResourceTable>>,
-    pub(super) expression_builder: &'a mut AstExpressionBuilder,
     pub(super) const_values: &'a mut ConstValueStore,
 }
 

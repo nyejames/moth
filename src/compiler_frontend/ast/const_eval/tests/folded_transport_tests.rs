@@ -406,12 +406,10 @@ fn folded_graph_round_trips_shared_coercions_and_shared_inner_allocations() {
                 metadata(inner_type, SyntheticInterfaceProvenance::empty()),
                 ConstValuePayload::Collection(Vec::new()),
             )?;
-            candidate.mark_shared_allocation(inner)?;
             let wrapper = candidate.insert_value(
                 metadata(outer_type, first.clone()),
                 ConstValuePayload::Coerced(inner),
             )?;
-            candidate.mark_shared_allocation(wrapper)?;
             let occurrence = candidate
                 .insert_shared_occurrence(metadata(outer_type, repeat.clone()), wrapper)?;
             let distinct = candidate.insert_value(
@@ -474,7 +472,8 @@ fn folded_graph_round_trips_shared_coercions_and_shared_inner_allocations() {
         panic!("expected two allocations, the first referenced twice");
     };
     assert_eq!(imported.shared_allocation(again), Some(left));
-    assert_eq!(imported.shared_allocation(right), None);
+    assert_ne!(left, right);
+    assert_eq!(imported.shared_allocation(right), Some(right));
     let inner = |row, provenance| {
         let metadata = imported
             .metadata(row)
@@ -600,6 +599,8 @@ fn folded_graph_round_trips_shared_coercions_and_shared_inner_allocations() {
     };
     let wrapper = load_local(first, expected_outer);
     assert_eq!(load_local(repeated, expected_outer), wrapper);
+    let distinct_wrapper = load_local(other, expected_outer);
+    assert_ne!(distinct_wrapper, wrapper);
     let cast_input = |value| {
         let cast = module.expressions.expression(value);
         assert_eq!(
@@ -617,7 +618,7 @@ fn folded_graph_round_trips_shared_coercions_and_shared_inner_allocations() {
     };
     assert_eq!(
         cast_input(defining_value(&module, wrapper)),
-        cast_input(other)
+        cast_input(defining_value(&module, distinct_wrapper))
     );
 
     let error = run_borrow_checker_with_types(&module, &types, &registry, &paths, &strings)

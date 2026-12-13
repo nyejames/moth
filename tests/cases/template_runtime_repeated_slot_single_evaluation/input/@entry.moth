@@ -1,4 +1,4 @@
-repeater = [:
+repeater #= [:
     <section>
         <p class="first">[$slot item]</p>
         <p class="second">[$slot item]</p>

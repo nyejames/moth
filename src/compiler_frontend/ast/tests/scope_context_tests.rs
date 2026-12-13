@@ -1132,7 +1132,7 @@ fn explicit_constant_lookup_uses_content_owner_and_authored_binding_role() {
 
     for (path, is_constant) in [(constant_path, true), (runtime_path, false)] {
         constants
-            .bind_body_local(path, content)
+            .bind_body_local(path, content, content.index())
             .expect("fixture binding fits");
         let declaration = Declaration {
             id: path,

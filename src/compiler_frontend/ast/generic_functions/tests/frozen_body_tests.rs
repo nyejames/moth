@@ -49,7 +49,7 @@ use crate::compiler_frontend::datatypes::ids::GenericParameterListId;
 use crate::compiler_frontend::datatypes::{builtin_type_ids, environment::TypeEnvironment};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::{
-    OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplatePiece, PublicFoldedValue,
+    OwnedFoldedString, OwnedFoldedStringPiece, PublicFoldedValue,
 };
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::headers::parse_file_headers::{
@@ -393,8 +393,9 @@ fn frozen_content_value_captures_and_reinterns_resource_pieces() {
         },
     )
     .expect("ordinary content value should be captured before freezing");
-    let StableResolvedFileReferenceOutcome::Content { value } =
-        &frozen.resolved_file_references[0].outcome
+    let StableResolvedFileReferenceOutcome::Content {
+        value: PublicFoldedValue::String(value),
+    } = &frozen.resolved_file_references[0].outcome
     else {
         panic!("content fixture should retain a folded content value");
     };
@@ -418,7 +419,7 @@ fn frozen_content_value_captures_and_reinterns_resource_pieces() {
         .expect("frozen content body should materialise");
     let Stage0ResolvedFileReferenceOutcome::Content {
         logical_path: None,
-        value: Some(value),
+        value: Some(PublicFoldedValue::String(value)),
     } = materialised
         .resolution_facts
         .lookup(frozen.canonical_donor_file_id(), path_id)
@@ -492,7 +493,7 @@ fn missing_content_fold_fails_loudly_during_capture() {
 }
 
 #[test]
-fn non_string_content_fold_fails_loudly_during_capture() {
+fn non_content_fold_fails_loudly_during_capture() {
     let (body, source_file, path_fork, source_table, facts, _, _) = direct_content_body_fixture();
     let body = body_view(&body, source_file);
     let donor_identity = SharedDonorIdentity::freeze(&source_table);
@@ -512,13 +513,13 @@ fn non_string_content_fold_fails_loudly_during_capture() {
             ))
         },
     ) {
-        Ok(_) => panic!("capture must reject a non-string content value"),
+        Ok(_) => panic!("capture must reject a scalar content value"),
         Err(error) => error,
     };
     assert!(
-        error
-            .message
-            .contains("synthetic content constant did not fold to a String value"),
+        error.message.contains(
+            "synthetic content constant did not retain a portable String or open template"
+        ),
         "unexpected content capture error: {error:?}"
     );
 }
@@ -1663,7 +1664,7 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
     let source = concat!(
         "suffix #String = \"retained\"\n",
         "$fast_math\n",
-        "draw type T {name T, fallback String = [:donor-default[$slot]]  -> String:\n",
+        "draw type T {name T, fallback String = [[:donor-default[$slot]]:]  -> String:\n",
         "    return suffix\n",
         "}\n",
     );
@@ -1726,20 +1727,12 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
         "the provider declaration's arithmetic mode must cross the frozen boundary with its body"
     );
     assert_eq!(artefact.signature.parameters.len(), 2);
-    let Some(PublicFoldedValue::ConstTemplate { template, folded }) =
-        artefact.signature.parameters[1].folded_default.as_ref()
-    else {
-        panic!("the source default must retain its canonical template value");
-    };
-    assert!(matches!(
-        template.pieces.first(),
-        Some(PublicConstTemplatePiece::Text(OwnedFoldedString::Text(text))) if text == "donor-default"
-    ));
     assert_eq!(
-        folded,
-        &Some(OwnedFoldedString::Text("donor-default".to_owned()))
+        artefact.signature.parameters[1].folded_default.as_ref(),
+        Some(&PublicFoldedValue::String(OwnedFoldedString::Text(
+            "donor-default".to_owned()
+        )))
     );
-    let expected_template = template.clone();
     assert!(!artefact.body.token_range.is_empty());
     let donor_function = artefact.function_path;
 
@@ -1854,10 +1847,8 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
             materialised.build_result.ast.const_values.payload(
                 signature.parameters[1].default.expect("fallback retains its default"),
             ),
-            Some(ConstValuePayload::Template {
-                template,
-                folded: Some(ConstStringValue::Text(text)),
-            }) if template == &expected_template && sibling_strings.resolve(*text) == "donor-default"
+            Some(ConstValuePayload::String(ConstStringValue::Text(text)))
+                if sibling_strings.resolve(*text) == "donor-default"
         ));
         let lowered = lower_module(
             materialised.build_result.ast,
@@ -2007,7 +1998,7 @@ fn resource_default_materialisation_fixture(
     const_template_default: bool,
 ) -> ResourceDefaultMaterialisationFixture {
     let source = if const_template_default {
-        "draw type T {name T, suffix String = [:donor-prefix[$slot]]  -> String:\n    return suffix\n}\n"
+        "draw type T {name T, suffix String = [[:donor-prefix[$slot]]:]  -> String:\n    return suffix\n}\n"
     } else {
         "draw type T {name T, suffix String = \"fallback\"  -> String:\n    return \"ok\"\n}\n"
     };
@@ -2076,32 +2067,17 @@ fn resource_default_materialisation_fixture(
     let resource_default = if const_template_default {
         let original = parameter
             .default
-            .expect("the authored wrapper has a default");
-        let Some(ConstValuePayload::Template { template, .. }) =
-            build_result.ast.const_values.payload(original)
-        else {
-            panic!("the source must supply an actual const-template default");
-        };
-        let mut template = template.clone();
-        template.pieces.insert(
-            1,
-            PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(vec![
-                OwnedFoldedStringPiece::Resource(resource_origin.clone()),
-            ])),
-        );
+            .expect("the settled template supplies the source default");
         let metadata = build_result
             .ast
             .const_values
             .metadata(original)
             .expect("the source default retains its metadata")
             .clone();
-        build_result.ast.const_values.insert_value(
-            metadata,
-            ConstValuePayload::Template {
-                template,
-                folded: Some(folded),
-            },
-        )
+        build_result
+            .ast
+            .const_values
+            .insert_value(metadata, ConstValuePayload::String(folded))
     } else {
         build_result.ast.const_values.insert_resolved(
             builtin_type_ids::STRING,
@@ -2584,12 +2560,10 @@ fn const_template_parameter_default_survives_detach_freeze_and_sidecar_local_reb
         resource_origin,
     } = resource_default_materialisation_fixture(true);
     let donor_parameter = &context.artefacts[0].signature.parameters[1];
-    let Some(PublicFoldedValue::ConstTemplate {
-        template: expected_template,
-        folded: Some(OwnedFoldedString::Pieces(expected_pieces)),
-    }) = donor_parameter.folded_default.as_ref()
+    let Some(PublicFoldedValue::String(OwnedFoldedString::Pieces(expected_pieces))) =
+        donor_parameter.folded_default.as_ref()
     else {
-        panic!("detachment must preserve the source template and its structural folded default");
+        panic!("detachment must preserve the settled template's structural String");
     };
     assert_eq!(
         expected_pieces,
@@ -2598,7 +2572,6 @@ fn const_template_parameter_default_survives_detach_freeze_and_sidecar_local_reb
             OwnedFoldedStringPiece::Resource(resource_origin.clone()),
         ],
     );
-    let expected_template = expected_template.clone();
     let expected_span = donor_parameter.span;
     let donor_text = preparation
         .string_table
@@ -2666,16 +2639,11 @@ fn const_template_parameter_default_survives_detach_freeze_and_sidecar_local_reb
         .default
         .expect("the sidecar signature retains the actual default");
     let constants = &materialised.build_result.ast.const_values;
-    let Some(ConstValuePayload::Template {
-        template,
-        folded: Some(ConstStringValue::Pieces(pieces)),
-    }) = constants.payload(default)
+    let Some(ConstValuePayload::String(ConstStringValue::Pieces(pieces))) =
+        constants.payload(default)
     else {
-        panic!(
-            "the generated default must retain template structure and structural string content"
-        );
+        panic!("the generated default must retain ordinary structural String content");
     };
-    assert_eq!(template, &expected_template);
     assert_eq!(
         constants
             .metadata(default)
@@ -4020,13 +3988,8 @@ fn assert_nested_closure_materialises(
         inner.build_result.ast.const_values.payload(
             signature.parameters[1].default.expect("the nested helper keeps its omitted default"),
         ),
-        Some(ConstValuePayload::Template {
-            template,
-            folded: Some(ConstStringValue::Text(text)),
-        }) if strings.resolve(*text) == "inner-only" && template.pieces.iter().any(|piece| matches!(
-            piece,
-            PublicConstTemplatePiece::Text(OwnedFoldedString::Text(text)) if text == "inner-only"
-        ))
+        Some(ConstValuePayload::String(ConstStringValue::Text(text)))
+            if strings.resolve(*text) == "inner-only"
     ));
     let lowered = lower_module(
         inner.build_result.ast,
@@ -4196,7 +4159,7 @@ fn no_generic_preparation_retains_no_local_folded_payload() {
 fn nested_template_retains_helper_only_constant_after_declaring_capture_release() {
     let (build_result, paths, strings) = parse_single_file_ast_build_result(concat!(
         "hidden #String = \"inner-only\"\n",
-        "inner type T {value T, suffix String = [:[hidden][$slot]]  -> String:\n    return hidden\n}\n",
+        "inner type T {value T, suffix String = [[:[hidden][$slot]]:]  -> String:\n    return hidden\n}\n",
         "outer type T {value T  -> String:\n    return inner(value)\n}\n",
     ))
     .expect("nested generic source should build");
@@ -4332,7 +4295,7 @@ fn nested_template_retains_distinct_source_dependency_visibility() {
         ),
         (
             "inner.moth",
-            "@secret hidden\ninner type T {value T, suffix String = [:[hidden][$slot]]  -> String:\n    return hidden\n}\n",
+            "@secret hidden\ninner type T {value T, suffix String = [[:[hidden][$slot]]:]  -> String:\n    return hidden\n}\n",
         ),
         ("secret.moth", "hidden #String = \"inner-only\"\n"),
     ]);

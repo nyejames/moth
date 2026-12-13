@@ -2039,9 +2039,8 @@ fn expansion_missing_wrapper_set_produces_internal_error() {
     )
     .expect_err("missing wrapper sets must fail slot expansion");
 
-    // Layout collection validates the placeholder's attached wrapper set before
-    // expansion reaches its own lookup, so the dangling ID surfaces from there.
-    assert_internal_authority_error(&error, "missing wrapper set");
+    // Effective child selection reads the receiver's attached wrapper set.
+    assert_internal_authority_error(&error, "conditional child wrapper set ID was not present");
 }
 
 #[test]
@@ -4129,7 +4128,7 @@ fn named_marker_fill_applies_receiving_slot_wrappers_for_child_shape() {
         skips_parent_child_wrappers: false,
     };
 
-    let (filled_template, marker, _) = fill_named_marker_through_slot_wrappers(
+    let (filled_template, marker, wrapper_set_id) = fill_named_marker_through_slot_wrappers(
         &mut store,
         &mut string_table,
         &expressions,
@@ -4156,12 +4155,13 @@ fn named_marker_fill_applies_receiving_slot_wrappers_for_child_shape() {
         .get_template(wrapper_reference.root)
         .expect("the receiving slot wrapper template should exist");
     assert_eq!(
-        wrapper_template.conditional_child_wrapper_set, None,
-        "an ordinary child marker must use the unconditional wrapper path"
+        wrapper_template.conditional_child_wrapper_set,
+        Some(wrapper_set_id),
+        "even a non-control-flow child may settle to no output"
     );
     assert!(
         node_contains(&store, wrapper_template.root, marker),
-        "the named marker must be injected inside the receiving slot's wrapper"
+        "the named marker must remain the render root evaluated for wrapper selection"
     );
 }
 

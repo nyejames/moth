@@ -1278,7 +1278,6 @@ fn copied_context_preserves_overrides_of_retained_runtime_slot_plan_roots() {
             source: RuntimeSlotContributionSourceId(0),
             target: SlotKey::Default,
             render_root: source_root_node,
-            renders_wrapper_unconditionally: false,
             span: None,
         }],
         slot_sites: vec![TemplateSlotSitePlan {

@@ -12,9 +12,12 @@
 use super::budget::{ExecutionBudget, ScratchVec};
 use super::instructions::ConstInstruction;
 use super::storage::{LiveBinding, LiveStorage, LiveValue};
+use super::values::Materialised;
 use super::{ConstFunctionExecutable, ExprId, FxHashMap, PathId, Rc};
 use crate::compiler_frontend::ast::const_eval::ConstantFoldError;
-use crate::compiler_frontend::ast::const_values::store::{ConstMemoryCharge, ConstValueStore};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstMemoryCharge, ConstValueId, ConstValueStore,
+};
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -31,9 +34,40 @@ pub(super) struct FrameBindings {
     names: FxHashMap<PathId, Option<LiveBinding>>,
     active: usize,
     charge: Option<ConstMemoryCharge>,
+    // Folded local graphs share retained edges in this invocation, not across calls.
+    folded_allocations: FxHashMap<ConstValueId, Materialised>,
+    folded_allocation_charge: Option<ConstMemoryCharge>,
 }
 
 impl FrameBindings {
+    pub(super) fn folded_allocation(&self, definition: ConstValueId) -> Option<Materialised> {
+        self.folded_allocations.get(&definition).copied()
+    }
+
+    pub(super) fn retain_folded_allocation(
+        &mut self,
+        definition: ConstValueId,
+        allocation: Materialised,
+        budget: &mut ExecutionBudget,
+    ) -> Result<(), ConstantFoldError> {
+        if let Some(entry) = self.folded_allocations.get_mut(&definition) {
+            *entry = allocation;
+            return Ok(());
+        }
+        let mut held = self
+            .folded_allocation_charge
+            .as_ref()
+            .map_or(0, ConstMemoryCharge::bytes);
+        budget.reserve_table_scratch(&mut self.folded_allocations, &mut held)?;
+        if let Some(charge) = &mut self.folded_allocation_charge {
+            charge.set_bytes(held);
+        } else {
+            self.folded_allocation_charge = Some(budget.memory_charge(held));
+        }
+        self.folded_allocations.insert(definition, allocation);
+        Ok(())
+    }
+
     pub(super) fn get(&self, path: &PathId) -> Option<&LiveBinding> {
         self.names.get(path)?.as_ref()
     }

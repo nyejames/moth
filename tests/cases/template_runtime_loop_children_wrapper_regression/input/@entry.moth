@@ -2,7 +2,7 @@
 -- Verifies the wrapper wraps the loop's emitted aggregate output once
 -- and is skipped when the loop emits nothing.
 
-list = [:
+list #= [:
     <ul>
         [$before [:<li>], $after [:</li>]:
             [$slot]

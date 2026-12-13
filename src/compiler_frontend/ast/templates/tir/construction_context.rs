@@ -106,7 +106,8 @@ pub(crate) struct TemplateConstructionContext {
         Vec<(TemplateIrNodeId, Self)>,
     pub(in crate::compiler_frontend::ast::templates) first_spread_witness: Option<SourceSpan>,
     spread_hint: Option<ConstructionOutput>,
-    pub(in crate::compiler_frontend::ast::templates) classified_head_spread: Option<bool>,
+    pub(in crate::compiler_frontend::ast::templates) classified_head:
+        Option<super::construction_output::TemplateHeadForm>,
     pub(in crate::compiler_frontend::ast::templates) ordered_spread_receiver:
         Option<OrderedLiteralReceiver>,
     pub(in crate::compiler_frontend::ast::templates) text_body_interpolation: bool,
@@ -149,7 +150,7 @@ impl TemplateConstructionContext {
             inferred_controls: Vec::new(),
             first_spread_witness: None,
             spread_hint: None,
-            classified_head_spread: None,
+            classified_head: None,
             ordered_spread_receiver: None,
             text_body_interpolation: false,
             raw_body_text: false,

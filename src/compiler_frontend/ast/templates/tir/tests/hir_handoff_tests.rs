@@ -77,6 +77,7 @@ fn prepared_runtime(view: &TirView<'_>) -> TemplatePreparation {
         facts: TemplatePreparationFacts {
             is_const_evaluable_shape: false,
             has_unfilled_slot_occurrences: false,
+            has_open_slots: false,
             has_escaped_insert_helpers: false,
             final_value_kind: TemplateConstValueKind::NonConst,
         },
@@ -1346,63 +1347,15 @@ fn prepared_handoff_preserves_structural_and_nested_value_contexts_after_tir_rel
         assert_eq!(error.kind, InfrastructureFailureKind::Internal);
         assert!(error.message.contains("identity does not match"));
 
-        let mut handoff = owned_runtime_template_handoff_for_prepared_view(
+        let handoff = owned_runtime_template_handoff_for_prepared_view(
             &prepared,
-            view.clone(),
+            view,
             &expressions,
             &const_values,
             &strings,
             None,
         )
         .expect("handoff consumes the same accepted view without rebuilding its overlay");
-        let ExpressionOperationView::Template(nested_template) = expressions
-            .view(nested_expression)
-            .expect("nested value exists")
-            .operation()
-        else {
-            panic!("nested value must still have its own TIR context before projection");
-        };
-        let nested_view = view
-            .nested_template_value(nested_template.tir_reference)
-            .expect("nested value enters its complete context");
-        let nested_prepared = prepare_tir_view(
-            &nested_view,
-            &expressions,
-            &const_values,
-            TemplatePreparationMode::Value,
-            None,
-        )
-        .expect("nested exact view prepares");
-        assert!(matches!(
-            nested_prepared.outcome,
-            TemplatePreparationOutcome::Runtime(_)
-        ));
-        let nested_handoff = owned_runtime_template_handoff_for_prepared_view(
-            &nested_prepared,
-            nested_view,
-            &expressions,
-            &const_values,
-            &strings,
-            None,
-        )
-        .expect("nested accepted view materialises its own context");
-
-        // Model the completed-expression projection used after accepted-view materialisation,
-        // not a second template interpretation or a private module-finaliser entry point.
-        let nested_input = replacement_input(
-            expressions
-                .view(nested_expression)
-                .expect("nested occurrence exists"),
-            CompletedOperation::RuntimeTemplate(nested_handoff),
-        );
-        let completed_nested = promote_replacement(&mut expressions, nested_input)
-            .expect("nested neutral payload commits")
-            .id();
-        handoff.visit_expression_ids_mut(&mut |expression| {
-            if *expression == nested_expression {
-                *expression = completed_nested;
-            }
-        });
         let root_input = replacement_input(
             expressions
                 .view(root_expression)
@@ -1491,15 +1444,11 @@ fn prepared_handoff_preserves_structural_and_nested_value_contexts_after_tir_rel
     assert_owned_text_node(&wrapper[1], "child");
     assert_owned_text_node(&wrapper[2], "</parent>");
 
-    let OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } = &children[1] else {
-        panic!("second position remains an independently owned nested expression");
-    };
-    let ExpressionOperationView::RuntimeTemplate(nested) = frozen
-        .view(*expression)
-        .expect("nested ID is paired with frozen owner")
-        .operation()
+    let OwnedRuntimeTemplateNode::ChildTemplate {
+        template: nested, ..
+    } = &children[1]
     else {
-        panic!("nested value must not retain a build-only Template after TIR release");
+        panic!("a direct interpolation must own its independent render body after TIR release");
     };
     let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Sequence {
         children: nested,

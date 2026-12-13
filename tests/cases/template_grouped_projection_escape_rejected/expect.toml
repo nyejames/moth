@@ -1,0 +1,89 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 1
+reason = "invalid_template_structure.open_head_wrapper_requires_body"
+path = "input/@entry.moth"
+line = 7
+column = 39
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 2
+reason = "invalid_template_structure.open_head_wrapper_requires_body"
+path = "input/@entry.moth"
+line = 8
+column = 46
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 3
+reason = "invalid_template_structure.open_head_wrapper_requires_body"
+path = "input/@entry.moth"
+line = 9
+column = 51
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 4
+reason = "invalid_template_structure.open_head_wrapper_requires_body"
+path = "input/@entry.moth"
+line = 10
+column = 58
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 5
+reason = "invalid_template_structure.open_head_wrapper_requires_body"
+path = "input/@entry.moth"
+line = 11
+column = 59
+
+[backends.html_wasm]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 1
+reason = "invalid_template_structure.open_head_wrapper_requires_body"
+path = "input/@entry.moth"
+line = 7
+column = 39
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 2
+reason = "invalid_template_structure.open_head_wrapper_requires_body"
+path = "input/@entry.moth"
+line = 8
+column = 46
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 3
+reason = "invalid_template_structure.open_head_wrapper_requires_body"
+path = "input/@entry.moth"
+line = 9
+column = 51
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 4
+reason = "invalid_template_structure.open_head_wrapper_requires_body"
+path = "input/@entry.moth"
+line = 10
+column = 58
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 5
+reason = "invalid_template_structure.open_head_wrapper_requires_body"
+path = "input/@entry.moth"
+line = 11
+column = 59

@@ -326,7 +326,10 @@ fn overlay_records_direct_child_inside_conditional_body() {
     let (_, context) = &overlay.contexts[0];
     assert!(!context.skip_parent_child_wrappers);
     assert!(context.inherited_wrapper_set.is_some());
-    assert_eq!(context.application_mode, TirWrapperApplicationMode::Always);
+    assert_eq!(
+        context.application_mode,
+        TirWrapperApplicationMode::IfChildEmits
+    );
 }
 
 #[test]
@@ -366,7 +369,10 @@ fn overlay_records_direct_child_inside_loop_body() {
     let (_, context) = &overlay.contexts[0];
     assert!(!context.skip_parent_child_wrappers);
     assert!(context.inherited_wrapper_set.is_some());
-    assert_eq!(context.application_mode, TirWrapperApplicationMode::Always);
+    assert_eq!(
+        context.application_mode,
+        TirWrapperApplicationMode::IfChildEmits
+    );
 }
 
 #[test]

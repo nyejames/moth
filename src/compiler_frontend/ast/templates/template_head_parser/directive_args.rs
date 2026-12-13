@@ -22,6 +22,7 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateDirectiveReason;
@@ -129,6 +130,7 @@ pub(crate) fn parse_optional_directive_operand(
         &ValueMode::ImmutableOwned,
         string_table,
         path_fork,
+        StoredTemplateUse::ORDINARY,
     )?;
 
     // A directive owns at most one operand. The operand parser stops before a second operand so

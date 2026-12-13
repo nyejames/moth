@@ -26,7 +26,9 @@ mod store_support;
 use crate::compiler_frontend::arena::capacity::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::const_values::ConstValueId;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
-use crate::compiler_frontend::ast::templates::template::{SlotPlaceholder, TemplateType};
+use crate::compiler_frontend::ast::templates::template::{
+    SlotPlaceholder, StoredTemplateKind, TemplateType,
+};
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ChildTemplateOccurrenceId, ExpressionSiteId, NumericTemplateIntakeSiteId, SlotOccurrenceId,
@@ -43,6 +45,7 @@ use crate::compiler_frontend::ast::templates::tir::numeric_intake::{
 use crate::compiler_frontend::ast::templates::tir::overlays::{
     TirExpressionOverlay, TirSlotResolutionOverlay, TirWrapperContextOverlay,
 };
+use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirReference;
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
 use crate::compiler_frontend::ast::templates::tir::summary::{
     TemplateIrSummary, summarize_existing_root, summarize_runtime_slot_representation,
@@ -134,6 +137,8 @@ pub(crate) struct TemplateIrStore {
     /// WHY: every reference to one constant must share one TIR root, so the rebuild runs once per
     ///      `ConstValueId` per module build instead of once per reference.
     rebuilt_const_template_roots: FxHashMap<ConstValueId, TemplateIrId>,
+    /// Only structural values need an entry, keyed by their exact prepared view.
+    stored_template_kinds: FxHashMap<TemplateTirReference, StoredTemplateKind>,
     /// Authored name of an `$in` contribution that came from a named constant.
     ///
     /// WHAT: maps one `InsertContribution` node to the source-visible name the author wrote.
@@ -182,6 +187,7 @@ impl TemplateIrStore {
             retained_selector_patterns: Vec::new(),
             retained_collection_headers: Vec::new(),
             rebuilt_const_template_roots: FxHashMap::default(),
+            stored_template_kinds: FxHashMap::default(),
             insert_contribution_names: FxHashMap::default(),
             slot_insert_directive_spans: FxHashMap::default(),
             presence_only_payloads: FxHashMap::default(),
@@ -215,6 +221,7 @@ impl TemplateIrStore {
             retained_selector_patterns: Vec::new(),
             retained_collection_headers: Vec::new(),
             rebuilt_const_template_roots: FxHashMap::default(),
+            stored_template_kinds: FxHashMap::default(),
             insert_contribution_names: FxHashMap::default(),
             slot_insert_directive_spans: FxHashMap::default(),
             presence_only_payloads: FxHashMap::default(),
@@ -225,6 +232,22 @@ impl TemplateIrStore {
     /// Returns the TIR root already rebuilt for one imported const-template constant.
     pub(crate) fn rebuilt_const_template_root(&self, value: ConstValueId) -> Option<TemplateIrId> {
         self.rebuilt_const_template_roots.get(&value).copied()
+    }
+
+    /// Records the structural verdict for the exact prepared value view.
+    pub(crate) fn remember_stored_template_kind(
+        &mut self,
+        reference: TemplateTirReference,
+        kind: StoredTemplateKind,
+    ) {
+        self.stored_template_kinds.insert(reference, kind);
+    }
+
+    pub(crate) fn stored_template_kind(
+        &self,
+        reference: TemplateTirReference,
+    ) -> Option<StoredTemplateKind> {
+        self.stored_template_kinds.get(&reference).copied()
     }
 
     /// Records the TIR root rebuilt for one imported const-template constant.

@@ -21,6 +21,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_dispatch::{
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
 };
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::{
@@ -175,7 +176,7 @@ fn hash_in_expression_position_rejected() {
         expression_builder: &mut expression_builder,
         const_values: &mut const_values,
         group_frames: &mut group_frames,
-        template_head_item: false,
+        stored_template_use: StoredTemplateUse::ORDINARY,
         mismatch_context: crate::compiler_frontend::compiler_messages::TypeMismatchContext::General,
         stop_at_adjacent_operand: false,
     };
@@ -251,7 +252,7 @@ fn negative_token_before_identifier_pushes_unary_negation_operator() {
         expression_builder: &mut expression_builder,
         const_values: &mut const_values,
         group_frames: &mut group_frames,
-        template_head_item: false,
+        stored_template_use: StoredTemplateUse::ORDINARY,
         mismatch_context: crate::compiler_frontend::compiler_messages::TypeMismatchContext::General,
         stop_at_adjacent_operand: false,
     };
@@ -461,7 +462,7 @@ fn constant_identifier_uses_module_store_tir() {
     let mut expected_type = ExpectedType::Infer;
 
     let mut cast_target_context = CastTargetContext::None;
-    let parsed = create_expression_with_trailing_newline_policy(ExpressionParseInput::ordinary(
+    let mut input = ExpressionParseInput::ordinary(
         ExpressionParseResources {
             token_stream: &mut token_stream,
             scope_context: &context,
@@ -475,8 +476,11 @@ fn constant_identifier_uses_module_store_tir() {
             path_fork: &mut path_fork,
         },
         false,
-    ))
-    .expect("module-store constant reference should inline through effective TIR");
+    );
+    input.stored_template_use =
+        crate::compiler_frontend::ast::field_access::StoredTemplateUse::CONSTANT_COMPOSITION;
+    let parsed = create_expression_with_trailing_newline_policy(input)
+        .expect("module-store constant reference should inline through effective TIR");
 
     let ExpressionOperationView::Template(parsed_template) = expression_builder
         .view_owned(parsed)

@@ -406,7 +406,18 @@ impl ConstInterpreter<'_> {
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         let permission = Permission::from(value_mode);
-        let span = self.builder.view(expression)?.span();
+        let view = self.builder.view(expression)?;
+        let span = view.span();
+        if let ExpressionOperationView::Constant(shape) = view.operation()
+            && let Some(first_local_definition) = self.constants.first_local_definition(path, shape)
+            && self.constants.shared_allocation(shape).is_some()
+        {
+            self.budget.span = span;
+            self.budget.step()?;
+            let value =
+                self.materialize_folded_local(shape, permission, first_local_definition, bindings)?;
+            return self.bind_slot(bindings, path, value, permission);
+        }
         if permission.is_writable()
             && let Some((root, place)) = self.resolve_live_place(expression, bindings)?
         {

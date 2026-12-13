@@ -25,6 +25,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::field_access::{
     constant_reference_expression_from_declaration, materialize_constant_template_expression,
     project_explicit_const_record_field,
@@ -119,6 +120,7 @@ pub(super) fn parse_child_decorator_directive(
         &ValueMode::ImmutableOwned,
         string_table,
         path_fork,
+        StoredTemplateUse::TEMPLATE_HEAD,
     ) {
         Ok(expression) => expression.id(),
         // A decorator value must be known at this boundary, so a retained

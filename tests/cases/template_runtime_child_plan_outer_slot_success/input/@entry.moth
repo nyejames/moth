@@ -11,6 +11,6 @@ identity {value String  -> String:
 
 inner #= [$before [$html:<b style="[$slot tone]">], $after [$html:</b>]:[$slot]]
 
-rows = [:$html:<div data-label="[$slot label]">[inner:[$in tone:inner-red][:[identity("body")]]]</div>[$slot]]
+rows #= [:$html:<div data-label="[$slot label]">[$slot child]</div>[$slot]]
 
-~[rows:[$in label:[identity("outer-label")]][:outer-body]]
+~[rows:[$in child:[inner:[$in tone:inner-red][:[identity("body")]]]][$in label:[identity("outer-label")]][:outer-body]]

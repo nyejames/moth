@@ -82,12 +82,16 @@ pub(crate) fn rebuild_const_template_reference(
         }
     };
 
+    let tir_reference = TemplateTirReference {
+        root,
+        phase: TemplateTirPhase::Finalized,
+        context: TemplateViewContext::default(),
+    };
+    if let Some(kind) = const_values.structural_template_kind(value) {
+        store.remember_stored_template_kind(tir_reference, kind);
+    }
     Ok(Some(Template {
-        tir_reference: TemplateTirReference {
-            root,
-            phase: TemplateTirPhase::Finalized,
-            context: TemplateViewContext::default(),
-        },
+        tir_reference,
         span,
         body_only_directive_span: None,
     }))

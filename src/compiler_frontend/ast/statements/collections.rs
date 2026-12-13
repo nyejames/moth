@@ -133,7 +133,7 @@ pub(crate) fn check_entry_bracket(
     let head = classify_value_bracket(token_stream)?;
     if head.uses_template_construction() {
         return Ok(TemplateReceivingEvidence {
-            classified_head_spread: Some(head.head_spread.is_some()),
+            classified_head: Some((&head).into()),
             ..TemplateReceivingEvidence::text()
         });
     }

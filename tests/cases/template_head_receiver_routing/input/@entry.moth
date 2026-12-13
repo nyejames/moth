@@ -21,12 +21,12 @@ renamed_output #= [renamed:[$in left:L][$in right:R]]
 emit {runtime_logo String, count I32, flag Bool -> String:
     local #= [:<i>[$slot]</i>]
     palette #= (lead = local)
-    alias = p
+    alias #= p
     return [:[img, runtime_logo:Alt]|[p:[count]]|[:[count] items]|[palette.lead:local]|[ws.receiver:ns]|[ws.alias:alias]|[@data receiver:qualified]|[alias:local alias]|[:[:[count]][ws.lead, if flag:word]]|[:[:[count]][@data palette.lead, if flag:word]]]
 }
 
 emit_generic type T {values [T] -> String:
-    alias = p
+    alias #= p
     return [alias:[values.length()]]
 }
 
@@ -70,7 +70,7 @@ runtime_order {-> String:
 grouped {flag Bool -> String:
     inferred = [:[(p), if flag:word]]
     explicit String = [:[(p), if flag:word]]
-    larger = [.."Q", p, (p) is "":Body]
+    larger = [.."Q", p, ([p:]) is "":Body]
     return [:[inferred]/[explicit]/[larger]]
 }
 

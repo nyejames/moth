@@ -34,7 +34,7 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExpressionOperationView, OccurrenceFacts,
+    AstExpressionBuilder, OccurrenceFacts,
 };
 use crate::compiler_frontend::ast::module_ast::environment::{
     ResolvedConstantSet, TopLevelDeclarationTable,
@@ -341,10 +341,6 @@ impl ConstantResolutionSession {
             .into());
         }
         let authored = initializer.id();
-        let authored_is_template = matches!(
-            expression_builder.view(authored)?.operation(),
-            ExpressionOperationView::Template(_)
-        );
         let content = resolve_const_expression_content(
             authored,
             expression_builder,
@@ -357,7 +353,7 @@ impl ConstantResolutionSession {
         let bound = bound_constant_initializer(
             &declaration,
             authored,
-            authored_is_template,
+            const_values,
             content,
             expression_builder,
         )?;

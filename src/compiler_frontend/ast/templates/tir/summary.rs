@@ -81,6 +81,7 @@ impl TemplateIrSummary {
         self.slot_count > 0
     }
 
+    #[cfg(test)]
     pub(crate) fn has_control_flow(&self) -> bool {
         self.has_control_flow
     }

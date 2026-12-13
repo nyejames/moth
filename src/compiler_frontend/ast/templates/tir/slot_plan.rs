@@ -52,7 +52,6 @@ pub(crate) struct TemplateSlotContributionSourcePlan {
     pub(crate) source: RuntimeSlotContributionSourceId,
     pub(crate) target: SlotKey,
     pub(crate) render_root: TemplateIrNodeId,
-    pub(crate) renders_wrapper_unconditionally: bool,
     pub(crate) span: Option<SourceSpan>,
 }
 

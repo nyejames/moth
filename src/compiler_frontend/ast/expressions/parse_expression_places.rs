@@ -17,7 +17,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::field_access::{
-    ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput, StoredInsertUse,
+    ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput, StoredTemplateUse,
     parse_field_access_expression_with_receiver_access, parse_postfix_chain_expression,
     reference_expression_from_declaration, retain_pending_operand_member_access,
 };
@@ -27,12 +27,14 @@ use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
     reserved_trait_keyword_error, reserved_trait_keyword_or_dispatch_mismatch_for_tag,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticToken, InvalidCopyTargetReason, InvalidReceiverCallReason, ValueReceiverContext,
+    CompileTimeEvaluationErrorReason, DiagnosticToken, InvalidCopyTargetReason,
+    InvalidReceiverCallReason, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -154,6 +156,16 @@ pub(super) fn parse_mutable_receiver_expression(
         )
         .into());
     };
+
+    if context.rejects_const_initializer_operand(receiver) {
+        return Err(ExpressionParseError::NonConstantReferenceInConstant(
+            choices_control_flow::compile_time_evaluation_error(
+                CompileTimeEvaluationErrorReason::NonConstantReferenceInConstant,
+                token_stream.current_string_id_in(string_table)?,
+                Some(token_stream.current_span()),
+            ),
+        ));
+    }
 
     token_stream.advance();
     let receiver_expression = parse_field_access_expression_with_receiver_access(
@@ -295,6 +307,16 @@ pub(super) fn parse_copy_place_expression(
                 .into());
             };
 
+            if context.rejects_const_initializer_operand(place_declaration) {
+                return Err(ExpressionParseError::NonConstantReferenceInConstant(
+                    choices_control_flow::compile_time_evaluation_error(
+                        CompileTimeEvaluationErrorReason::NonConstantReferenceInConstant,
+                        token_stream.current_string_id_in(string_table)?,
+                        Some(token_stream.current_span()),
+                    ),
+                ));
+            }
+
             if context
                 .source_callable_contract(place_declaration)
                 .is_some()
@@ -317,7 +339,7 @@ pub(super) fn parse_copy_place_expression(
                     const_values,
                     string_table,
                     reference_span,
-                    StoredInsertUse::Ordinary,
+                    StoredTemplateUse::at_reference(token_stream, StoredTemplateUse::ORDINARY),
                 )?;
                 token_stream.advance();
 
@@ -332,7 +354,7 @@ pub(super) fn parse_copy_place_expression(
                         // A `copy` operand is a place: an authored boundary catch never attaches to
                         // a retained receiver call here.
                         false,
-                        false,
+                        StoredTemplateUse::ORDINARY,
                         context,
                         type_interner,
                         expression_builder,

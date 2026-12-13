@@ -13,7 +13,7 @@ double_guard #= [:<b[$supplied x:[" G1"]][$supplied x:[" G2"]]>[$slot x]</b>]
 looped #= [:<ul>[loop 0 to 2 |i|:[$supplied x:["*"]]]</ul>]
 -- Constant-held and rendered in its own fragment: a busy runtime fragment re-expands open
 -- loop templates, which the Wasm backend cannot lower yet for any slot, not just guards.
-loops #= [:loop0=[looped]|loop=[looped:[$in x:]]]
+loops #= [:loop0=[looped:]|loop=[looped:[$in x:]]]
 
 open #= [:<p[$supplied x:[" x"]]>[$slot]</p>]
 -- A constant-held application must compose its guards exactly like the direct one.

@@ -74,7 +74,7 @@ use crate::compiler_frontend::external_packages::{
     ExternalConstantDef, ExternalConstantId, ExternalFunctionDef, ExternalFunctionId,
     ExternalPackageRegistry, ExternalSymbolId, ExternalTypeDef, ExternalTypeId,
 };
-use crate::compiler_frontend::folded_value::OwnedFoldedString;
+use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
 use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
 use crate::compiler_frontend::instrumentation::{
@@ -170,7 +170,7 @@ pub(crate) struct FrozenResolvedFileReference {
 pub(crate) enum FrozenResolvedFileReferenceOutcome {
     NoPhysicalTarget,
     Content {
-        value: OwnedFoldedString,
+        value: PublicFoldedValue,
     },
     Resource {
         owner_relative_path: PortableResourcePath,
@@ -192,7 +192,7 @@ pub(crate) enum Stage0ResolvedFileReferenceOutcome<'a> {
     NoPhysicalTarget,
     Content {
         logical_path: Option<PathId>,
-        value: Option<&'a OwnedFoldedString>,
+        value: Option<&'a PublicFoldedValue>,
     },
     Resource {
         source: Option<&'a ResourceSourceId>,
@@ -694,6 +694,8 @@ pub struct ScopeContext {
     /// WHY: numeric resolution reads the active mode from the scope it is building; a fresh
     ///      function body starts empty, so a callee never inherits its caller's constraints.
     pub(crate) source_constraints: Cell<SourceConstraintSet>,
+    /// Lexical scope outside a body-local constant's declaration-owned initializer.
+    const_initializer_scope: Option<ScopeFrameId>,
 
     // Control flow state.
     pub loop_depth: usize,
@@ -753,6 +755,7 @@ impl Clone for ScopeContext {
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
         }
     }
@@ -1043,9 +1046,30 @@ impl ScopeContext {
     /// WHY: a const body may read its own locals and parameters, which hold compile-time values
     ///      produced by the executor, but it may not read module runtime declarations.
     pub(crate) fn is_body_local_declaration(&self, declaration: &Declaration) -> bool {
+        self.is_body_local_path(declaration.id)
+    }
+
+    pub(crate) fn is_body_local_path(&self, path: PathId) -> bool {
         self.arena
             .borrow()
-            .contains_body_local(self.current_frame_id, declaration.id)
+            .contains_body_local(self.current_frame_id, path)
+    }
+
+    pub(crate) fn mark_local_const_initializer(&mut self, enclosing: &Self) {
+        self.const_initializer_scope = Some(enclosing.current_frame_id);
+    }
+
+    pub(crate) fn is_local_const_initializer(&self) -> bool {
+        self.const_initializer_scope.is_some()
+    }
+
+    pub(crate) fn rejects_const_initializer_operand(&self, declaration: &Declaration) -> bool {
+        self.const_initializer_scope.is_some_and(|scope| {
+            self.arena
+                .borrow()
+                .contains_body_local(scope, declaration.id)
+                && !self.is_explicit_compile_time_constant(declaration)
+        })
     }
 
     /// Build a context before the completed AST environment is available.
@@ -1147,6 +1171,7 @@ impl ScopeContext {
             // A newly constructed context is an independent body boundary; only its own
             // attachment may set constraints here.
             source_constraints: Cell::new(SourceConstraintSet::default()),
+            const_initializer_scope: None,
             loop_depth: 0,
         }
     }
@@ -1229,6 +1254,7 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            const_initializer_scope: self.const_initializer_scope,
             loop_depth,
         })
     }
@@ -1267,6 +1293,7 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
         }
     }
@@ -1334,6 +1361,7 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
         }
     }
@@ -1381,6 +1409,7 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&parent.numeric_construction),
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(parent.source_constraints.get()),
+            const_initializer_scope: parent.const_initializer_scope,
             loop_depth: parent.loop_depth,
         }
     }

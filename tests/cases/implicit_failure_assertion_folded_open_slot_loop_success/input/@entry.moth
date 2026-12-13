@@ -1,5 +1,6 @@
 check {  -> String:
-    assert(true, [loop 0 to 2 by 1 |i|:[$slot x]])
+    message #= [loop 0 to 2 by 1 |i|:[$slot x]]
+    assert(true, [message:])
     return "ok"
 }
 

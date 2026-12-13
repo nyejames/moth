@@ -20,9 +20,9 @@ use crate::compiler_frontend::ast::expressions::call_arguments::{
     CallArgumentSyntax, ParsedCallArguments, parse_call_arguments_typed_with_numeric_retention,
 };
 use crate::compiler_frontend::ast::expressions::call_validation::{
-    CallArgumentResolutionContext, CallDiagnosticContext, CallDiagnosticName, ParameterExpectation,
-    expectations_from_constructor_fields, expectations_from_constructor_fields_with_substitution,
-    resolve_call_arguments,
+    CallArgumentResolutionContext, CallDiagnosticContext, CallDiagnosticName, ParameterDefault,
+    ParameterExpectation, expectations_from_constructor_fields,
+    expectations_from_constructor_fields_with_substitution, resolve_call_arguments,
 };
 use crate::compiler_frontend::ast::expressions::constructor_views::{
     ConstructorField, ParsedConstructorExpression,
@@ -415,6 +415,15 @@ fn finish_struct_instance(
                     context,
                     string_table,
                 )?;
+                // The early constructor shell still carries authored defaults. Once this
+                // omission has folded, instantiate its graph just like a published default.
+                let folded_value = if arg.authored_ordinal.is_none()
+                    && matches!(field.default_value, Some(ParameterDefault::Authored(_)))
+                {
+                    const_values.instantiate_default(folded_value, constructor_span)?
+                } else {
+                    folded_value
+                };
                 value = expression_builder.constant(
                     folded_value,
                     folded_type_id,

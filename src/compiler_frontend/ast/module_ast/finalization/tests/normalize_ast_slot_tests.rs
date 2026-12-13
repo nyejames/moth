@@ -71,7 +71,7 @@ fn build_resolved_slot_template_store() -> (Template, Rc<RefCell<TemplateIrStore
 }
 
 #[test]
-fn slot_bearing_module_constant_classifies_through_effective_tir_view() {
+fn resolved_slot_module_constant_publishes_as_ordinary_text() {
     let mut string_table = StringTable::new();
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
@@ -90,23 +90,20 @@ fn slot_bearing_module_constant_classifies_through_effective_tir_view() {
 
     assert_eq!(
         projected.kind,
-        TemplateConstValueKind::WrapperTemplate,
+        TemplateConstValueKind::RenderableString,
         "resolved-slot module constants must classify through the effective TIR view"
     );
 
     let value = const_template_value_from_projection(projected, &template)
-        .expect("an effective wrapper is a supported module-constant store value");
-    assert!(
-        matches!(
-            value,
-            ConstTemplateValue::Public {
-                kind: ConstValueKind::TemplateWrapper,
-                folded: Some(_),
-                ..
-            }
-        ),
-        "a wrapper module constant keeps its public projection and its folded string"
-    );
+        .expect("the resolved template should publish as a value");
+    let ConstTemplateValue::Folded {
+        value: ConstStringValue::Text(text),
+        ..
+    } = value
+    else {
+        panic!("the settled slot should publish as ordinary text, not a portable wrapper");
+    };
+    assert_eq!(string_table.resolve(text), "");
 }
 
 #[test]
@@ -364,7 +361,8 @@ fn const_template_projection_round_trips_structural_resource_and_site_root() {
             TemplateSegmentOrigin::Body,
             location,
         );
-        let root = builder.push_sequence_node(vec![dynamic_node], location);
+        let slot = builder.push_slot_node(SlotKey::Default, location);
+        let root = builder.push_sequence_node(vec![dynamic_node, slot], location);
         builder.finish_template(
             root,
             Style::default(),
@@ -397,14 +395,24 @@ fn const_template_projection_round_trips_structural_resource_and_site_root() {
         .expect("foldable structural template should have a public projection");
     assert_eq!(
         public.pieces,
-        vec![PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(
-            vec![
+        vec![
+            PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(vec![
                 OwnedFoldedStringPiece::Text("before".to_owned()),
                 OwnedFoldedStringPiece::Resource(resource_origin.clone()),
                 OwnedFoldedStringPiece::SiteRoot,
                 OwnedFoldedStringPiece::Text("after".to_owned()),
-            ]
-        ),)],
+            ])),
+            PublicConstTemplatePiece::Slot(
+                crate::compiler_frontend::folded_value::PublicConstTemplateSlot {
+                    key: crate::compiler_frontend::folded_value::PublicTemplateSlotKey::Default,
+                    default: None,
+                    default_provenance: SyntheticInterfaceProvenance::empty(),
+                    applied_child_wrappers: vec![],
+                    child_wrappers: vec![],
+                    skip_parent_child_wrappers: false,
+                }
+            ),
+        ],
         "projection must keep structural anchors inside one owned text run",
     );
 
@@ -435,7 +443,11 @@ fn const_template_projection_round_trips_structural_resource_and_site_root() {
         "consumer materialization must keep the structural template intact",
     );
 
-    let [PublicConstTemplatePiece::Text(structural_run)] = public.pieces.as_slice() else {
+    let [
+        PublicConstTemplatePiece::Text(structural_run),
+        PublicConstTemplatePiece::Slot(_),
+    ] = public.pieces.as_slice()
+    else {
         panic!("projection should keep the structural content as one owned text run");
     };
     let ConstStringValue::Pieces(pieces) =

@@ -87,7 +87,7 @@ impl TestExpressions {
             .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(value), None)
             .expect("fixture named Bool constant");
         self.constants
-            .bind_body_local(PathId::ROOT, value_id)
+            .bind_body_local(PathId::ROOT, value_id, value_id.index())
             .expect("fixture named Bool binding");
         self.builder
             .reference_with_type_id(

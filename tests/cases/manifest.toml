@@ -8128,6 +8128,202 @@ contract = "language.templates.slot_defaults_imported_wrapper"
 role = "primary"
 
 [[case]]
+id = "template_settlement_publication"
+path = "template_settlement_publication"
+tags = ["integration", "templates", "slots", "const-folding", "imports"]
+contract = "language.templates.settlement_publishes_completed_values"
+role = "boundary"
+
+[[case]]
+id = "template_open_wrapper_reexport_rejected"
+path = "template_open_wrapper_reexport_rejected"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.open_wrapper_escape_after_import"
+role = "boundary"
+
+[[case]]
+id = "template_redundant_colon_settled_alias_rejected"
+path = "template_redundant_colon_settled_alias_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.settled_alias_rejects_redundant_colon"
+role = "boundary"
+
+[[case]]
+id = "template_grouped_argument_escape_rejected"
+path = "template_grouped_argument_escape_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.grouped_argument_rejects_open_wrapper"
+role = "boundary"
+
+[[case]]
+id = "template_settled_empty_reads"
+path = "template_settled_empty_reads"
+tags = ["integration", "templates", "slots"]
+contract = "language.templates.completed_empty_binding_contributes_text"
+role = "primary"
+
+[[case]]
+id = "template_grouped_receiver_evidence"
+path = "template_grouped_receiver_evidence"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.receiver_body_does_not_supply_outer_evidence"
+role = "boundary"
+
+[[case]]
+id = "template_bodyless_grouped_helper_escape"
+path = "template_bodyless_grouped_helper_escape"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.bodyless_head_rejects_grouped_helpers"
+role = "boundary"
+
+[[case]]
+id = "template_grouped_settled_alias_colon_rejected"
+path = "template_grouped_settled_alias_colon_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.grouped_settled_alias_rejects_redundant_colon"
+role = "boundary"
+
+[[case]]
+id = "template_grouped_body_and_projection"
+path = "template_grouped_body_and_projection"
+tags = ["integration", "templates", "slots"]
+contract = "language.templates.transparent_groups_preserve_body_and_field_reads"
+role = "primary"
+
+[[case]]
+id = "template_const_local_live_ordered_identity"
+path = "template_const_local_live_ordered_identity"
+tags = ["integration", "templates", "slots", "imports"]
+contract = "language.templates.const_local_literal_and_ordered_collections_share_retained_edges"
+role = "primary"
+
+[[case]]
+id = "template_generic_folded_collection_parity"
+path = "template_generic_folded_collection_parity"
+tags = ["integration", "templates", "generics"]
+contract = "language.templates.specialized_generic_constants_preserve_folded_collection_sharing"
+role = "primary"
+
+[[case]]
+id = "template_const_local_mutable_operand_rejected"
+path = "template_const_local_mutable_operand_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.templates.const_local_ordered_construction_rejects_mutable_dependencies"
+role = "boundary"
+
+[[case]]
+id = "template_const_local_mutable_copy_rejected"
+path = "template_const_local_mutable_copy_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.templates.const_local_ordered_copy_rejects_mutable_dependencies"
+role = "boundary"
+
+[[case]]
+id = "template_const_local_literal_mutable_operand_rejected"
+path = "template_const_local_literal_mutable_operand_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.constants.local_collection_literals_reject_mutable_dependencies"
+role = "boundary"
+
+[[case]]
+id = "template_const_local_literal_immutable_operand_rejected"
+path = "template_const_local_literal_immutable_operand_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.constants.local_literals_cannot_capture_ordinary_immutable_locals"
+role = "boundary"
+
+[[case]]
+id = "template_const_local_ordered_immutable_operand_rejected"
+path = "template_const_local_ordered_immutable_operand_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.constants.local_ordered_collections_cannot_capture_ordinary_immutable_locals"
+role = "boundary"
+
+[[case]]
+id = "template_const_local_ordered_parameter_rejected"
+path = "template_const_local_ordered_parameter_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.constants.local_ordered_collections_cannot_capture_function_parameters"
+role = "boundary"
+
+[[case]]
+id = "template_folded_module_identity_isolation"
+path = "template_folded_module_identity_isolation"
+tags = ["integration", "templates", "const", "imports"]
+contract = "language.constants.published_collection_identity_does_not_depend_on_local_declarations"
+role = "primary"
+
+[[case]]
+id = "template_folded_local_loop_identity"
+path = "template_folded_local_loop_identity"
+tags = ["integration", "templates", "const"]
+contract = "language.constants.loop_local_bindings_refresh_only_their_own_allocations"
+role = "primary"
+
+[[case]]
+id = "template_folded_default_allocation_scope"
+path = "template_folded_default_allocation_scope"
+tags = ["integration", "templates", "const", "imports"]
+contract = "language.constants.completed_default_applications_have_independent_allocation_scopes"
+role = "primary"
+
+[[case]]
+id = "template_folded_default_allocation_runtime"
+path = "template_folded_default_allocation_runtime"
+tags = ["integration", "templates", "const"]
+contract = "language.constants.completed_default_applications_have_independent_allocation_scopes"
+role = "boundary"
+
+[[case]]
+id = "template_const_local_live_ordered_stale_control"
+path = "template_const_local_live_ordered_stale_control"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.templates.const_body_ordered_read_retains_mutation_validation"
+role = "boundary"
+
+[[case]]
+id = "template_ordered_const_local_identity"
+path = "template_ordered_const_local_identity"
+tags = ["integration", "templates", "slots", "imports"]
+contract = "language.templates.const_function_ordered_locals_preserve_retained_allocation_identity"
+role = "primary"
+
+[[case]]
+id = "template_ordered_const_local_publication"
+path = "template_ordered_const_local_publication"
+tags = ["integration", "templates", "slots"]
+contract = "language.templates.const_function_locals_publish_ordered_membership"
+role = "primary"
+
+[[case]]
+id = "template_frozen_structural_consumers"
+path = "template_frozen_structural_consumers"
+tags = ["integration", "templates", "slots", "resources"]
+contract = "language.templates.frozen_consumers_preserve_open_receivers_and_const_record_reads"
+role = "primary"
+
+[[case]]
+id = "template_grouped_collection_field_return"
+path = "template_grouped_collection_field_return"
+tags = ["integration", "templates", "slots"]
+contract = "language.templates.grouped_const_record_bases_preserve_collection_field_return_types"
+role = "primary"
+
+[[case]]
+id = "template_open_field_body_escape_rejected"
+path = "template_open_field_body_escape_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.transparent_body_projections_diagnose_selected_helper"
+role = "boundary"
+
+[[case]]
+id = "template_grouped_projection_escape_rejected"
+path = "template_grouped_projection_escape_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.transparent_record_projections_diagnose_selected_helper"
+role = "boundary"
+
+[[case]]
 id = "template_body_file_value_comparison"
 path = "template_body_file_value_comparison"
 tags = ["integration", "templates", "resources", "runtime"]

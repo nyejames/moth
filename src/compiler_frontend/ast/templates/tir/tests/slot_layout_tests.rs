@@ -14,11 +14,13 @@ use super::super::slot_layout::{
     collect_tir_slot_layout, collect_tir_slot_layout_from_root,
     collect_tir_slot_layout_with_context,
 };
+use super::super::slot_plan::{TemplateSlotPlan, TemplateSlotSitePlan};
 use super::super::store::{MalformedTirStore, TemplateIrStore};
 use super::super::summary::TemplateIrSummary;
 use super::super::view::TemplateTirPhase;
 use super::builder::TemplateIrBuilder;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, TemplateType};
+use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotSiteId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 fn finish_string_template(
@@ -236,6 +238,47 @@ fn layout_allows_shared_child_templates_as_a_dag() {
         2,
         "each child reference is a replay occurrence"
     );
+}
+
+#[test]
+fn layout_does_not_route_through_a_fixed_runtime_plan_child() {
+    let mut store = TemplateIrStore::new();
+    let tone = StringTable::new().intern("tone");
+    let key = SlotKey::Named(tone);
+    let (child, parent, render_root) = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let child_root = builder.push_slot_node(key.clone(), None);
+        let child = finish_string_template(&mut builder, child_root);
+        let child_edge = builder.push_child_template_node(child, None);
+        let outer_slot = builder.push_slot_node(SlotKey::Default, None);
+        let parent_root = builder.push_sequence_node(vec![child_edge, outer_slot], None);
+        let parent = finish_string_template(&mut builder, parent_root);
+        (child, parent, builder.push_sequence_node(Vec::new(), None))
+    };
+    let open = collect_tir_slot_layout(&store, parent).expect("unplanned child layout");
+    assert!(open.schema.named_slots.contains(&tone));
+    assert_eq!(open.placeholders.len(), 2);
+
+    let plan = store.push_slot_plan(TemplateSlotPlan {
+        contribution_sources: Vec::new(),
+        slot_sites: vec![TemplateSlotSitePlan {
+            site: RuntimeSlotSiteId(0),
+            key,
+            render_root,
+            span: None,
+        }],
+    });
+    store
+        .attach_runtime_slot_plan(child, plan)
+        .expect("committed child plan");
+
+    let fixed = collect_tir_slot_layout(&store, parent).expect("fixed child layout");
+    assert!(!fixed.schema.named_slots.contains(&tone));
+    assert_eq!(fixed.schema.loose_fill_target_key(), Some(SlotKey::Default));
+    let [remaining] = fixed.placeholders.as_slice() else {
+        panic!("the parent must have only its own default slot");
+    };
+    assert_eq!(remaining.key, SlotKey::Default);
 }
 
 #[test]

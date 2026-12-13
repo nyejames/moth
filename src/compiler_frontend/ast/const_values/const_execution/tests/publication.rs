@@ -56,7 +56,6 @@ fn expanded_occurrences_counts_shared_edges_and_roots() -> Result<(), ConstantFo
         let leaf = candidate.insert_value(metadata(), ConstValuePayload::Bool(true))?;
         let child =
             candidate.insert_value(metadata(), ConstValuePayload::Collection(vec![leaf]))?;
-        candidate.mark_shared_allocation(child)?;
         let first = candidate.insert_shared_occurrence(metadata(), child)?;
         let second = candidate.insert_shared_occurrence(metadata(), child)?;
         let left = candidate.insert_value(

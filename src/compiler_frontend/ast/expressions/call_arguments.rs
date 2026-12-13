@@ -36,6 +36,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression::{
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
 };
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::set_forward_destinations;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredCallArgument, DeferredCallArgumentShape, deferred_numeric_expression,
@@ -743,6 +744,7 @@ fn parse_call_arguments_inner(
         }
 
         if named_record {
+            input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
             input.stop_at_named_entry = true;
         }
 

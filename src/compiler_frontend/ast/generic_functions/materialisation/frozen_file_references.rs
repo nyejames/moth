@@ -10,7 +10,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicFoldedValue};
+use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::paths::file_references::PreparedFileReferenceClass;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::paths::resource_identity::PortableResourcePath;
@@ -26,7 +26,7 @@ pub(super) struct StableResolvedFileReference {
 #[derive(Clone)]
 pub(super) enum StableResolvedFileReferenceOutcome {
     NoPhysicalTarget,
-    Content { value: OwnedFoldedString },
+    Content { value: PublicFoldedValue },
     Resource { owner_relative_path: String },
     IdentifiedSourceKind,
 }
@@ -114,12 +114,15 @@ impl StableResolvedFileReference {
 
 fn capture_public_content_value(
     value: PublicFoldedValue,
-) -> Result<OwnedFoldedString, InfrastructureFailure> {
-    let PublicFoldedValue::String(value) = value else {
+) -> Result<PublicFoldedValue, InfrastructureFailure> {
+    if !matches!(
+        value,
+        PublicFoldedValue::String(_) | PublicFoldedValue::ConstTemplate { .. }
+    ) {
         return Err(InfrastructureFailure::internal(
             CompilerStage::GenericMaterialisation,
-            "synthetic content constant did not fold to a String value",
+            "synthetic content constant did not retain a portable String or open template",
         ));
-    };
+    }
     Ok(value)
 }

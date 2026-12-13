@@ -62,12 +62,12 @@ pub(crate) fn wrapper_sets_are_equivalent(
     left.len() == right.len() && left.iter().zip(right.iter()).all(|(l, r)| l == r)
 }
 
-/// Combines the placeholder wrapper sets that apply to a control-flow contribution.
+/// Combines the placeholder wrapper sets that apply if a contribution emits output.
 ///
 /// The child wrapper set respects `$fresh` on the contribution. The applied
 /// wrapper set respects the placeholder's parent-skip flag. The existing set
 /// order is preserved so runtime and folded paths build the same nesting.
-pub(crate) fn conditional_wrapper_set_for_control_flow(
+pub(crate) fn conditional_wrapper_set_for_contribution(
     store: &mut TemplateIrStore,
     child_wrapper_set: Option<TemplateWrapperSetId>,
     applied_child_wrapper_set: Option<TemplateWrapperSetId>,
@@ -462,23 +462,19 @@ fn collect_wrapper_contexts(
             reference,
             occurrence_id,
         } => {
-            let metadata = resolve_child_wrapper_metadata(store, reference)?;
-            if metadata.skip_parent_child_wrappers {
+            if child_skips_parent_wrappers(store, reference)? {
                 contexts.push(PendingWrapperContext {
                     occurrence_id: *occurrence_id,
                     skip_parent_child_wrappers: true,
                     application_mode: TirWrapperApplicationMode::Always,
                 });
             } else if !inherited_wrapper_refs.is_empty() {
-                let application_mode = if metadata.has_control_flow {
-                    TirWrapperApplicationMode::IfChildEmits
-                } else {
-                    TirWrapperApplicationMode::Always
-                };
                 contexts.push(PendingWrapperContext {
                     occurrence_id: *occurrence_id,
                     skip_parent_child_wrappers: false,
-                    application_mode,
+                    // A settled application may emit nothing even if its guard has already
+                    // disappeared from the tree. An authored empty string still emits.
+                    application_mode: TirWrapperApplicationMode::IfChildEmits,
                 });
             }
         }
@@ -582,26 +578,11 @@ fn collect_wrapper_contexts(
     Ok(())
 }
 
-/// Wrapper-relevant metadata for a child-template occurrence, resolved from the
-/// child's TIR entry.
-struct ChildWrapperMetadata {
-    has_control_flow: bool,
-    skip_parent_child_wrappers: bool,
-}
-
-/// Resolves child-template metadata for wrapper-context decisions.
-///
-/// WHAT: reads `has_control_flow` and `skip_parent_child_wrappers` from the
-///       child's TIR entry. References use the already-held store directly
-///       to avoid `RefCell` re-entry.
-///
-/// WHY: wrapper context belongs to the occurrence in the owning structural
-///      tree, not to the child's own root. Only the child's metadata is needed
-///      to decide `$fresh` suppression and application mode.
-fn resolve_child_wrapper_metadata(
+/// `$fresh` affects this occurrence in the parent, not the child's own root.
+fn child_skips_parent_wrappers(
     current_store: &TemplateIrStore,
     reference: &TemplateTirChildReference,
-) -> Result<ChildWrapperMetadata, InfrastructureFailure> {
+) -> Result<bool, InfrastructureFailure> {
     validate_context(
         current_store,
         reference.context,
@@ -616,8 +597,5 @@ fn resolve_child_wrapper_metadata(
             ),
         )
     })?;
-    Ok(ChildWrapperMetadata {
-        has_control_flow: child.summary.has_control_flow(),
-        skip_parent_child_wrappers: child.style.skip_parent_child_wrappers,
-    })
+    Ok(child.style.skip_parent_child_wrappers)
 }

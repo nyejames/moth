@@ -1,5 +1,3 @@
 show = true
 
-~[if show:
-    [$slot]
-]
+~[[:[if show:[$slot]]]:]

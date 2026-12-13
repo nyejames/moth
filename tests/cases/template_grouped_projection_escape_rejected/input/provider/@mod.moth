@@ -1,0 +1,3 @@
+card #= [:[$slot]]
+$export
+holder #= (open = card, done = "imported")

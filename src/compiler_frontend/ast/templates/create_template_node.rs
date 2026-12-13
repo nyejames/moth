@@ -59,6 +59,7 @@ use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_front
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 #[cfg(test)]
 use crate::compiler_frontend::{
     datatypes::environment::TypeEnvironment, type_coercion::compatibility::TypeCompatibilityCache,
@@ -471,7 +472,7 @@ impl Template {
             },
         );
 
-        construction_context.classified_head_spread = receiving.classified_head_spread;
+        construction_context.classified_head = receiving.classified_head;
         construction_context.ordered_spread_receiver = receiving.ordered_spread_receiver;
 
         let specialised_inferred_element = match (&context.generic_construction, opening_span) {
@@ -566,6 +567,21 @@ impl Template {
         // Both decorator edges become one direct-child wrapper before the body
         // parser hands wrappers to nested templates and slot declarations.
         finish_child_decorators(&mut build_state, &context.template_ir_store)?;
+
+        if token_stream.current_tag() == TokenTag::TEMPLATE_CLOSE
+            && matches!(
+                build_state.kind,
+                TemplateType::SlotInsert(_) | TemplateType::Supplied(_)
+            )
+        {
+            // An explicitly empty insert or selected guard emits empty text. A body
+            // that exists but produces no output remains structurally unselected.
+            construction_context.record_text(
+                string_table.intern(""),
+                0,
+                Some(token_stream.current_span()),
+            );
+        }
 
         // Stage 2: Parse the template body (strings, nested templates, slots)
         parse_template_body(
@@ -1157,6 +1173,9 @@ fn finish_prepared_template(
     let template_id = tir_reference.root;
     let mut template_ir_store = context.template_ir_store.borrow_mut();
     template_ir_store.set_template_kind(template_id, build_state.kind)?;
+    if let Some(kind) = template_preparation.stored_template_kind() {
+        template_ir_store.remember_stored_template_kind(tir_reference, kind);
+    }
     if let Some(directive_span) = build_state.slot_insert_directive_span {
         template_ir_store.set_slot_insert_directive_span(template_id, directive_span)?;
     }

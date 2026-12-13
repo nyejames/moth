@@ -6,9 +6,7 @@
 //! holding raw TIR IDs or rediscovering source-level `$slot` / `$in name: ...`
 //! semantics.
 
-use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstValuePayload, ConstValueStore,
-};
+use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, ExpressionView,
 };
@@ -25,10 +23,7 @@ use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
 use crate::compiler_frontend::hir::hir_expression::LoweredExpression;
 use crate::compiler_frontend::hir::ids::LocalId;
-use crate::compiler_frontend::hir::operators::HirBinOp;
 use crate::compiler_frontend::hir::places::HirPlace;
-use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
-use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
@@ -128,7 +123,7 @@ impl<'a> HirBuilder<'a> {
         head_source_count: usize,
         span_ref: &Option<SourceSpan>,
     ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
-        let emitted_any_contribution = self.append_runtime_slot_contributions(
+        self.append_runtime_slot_contributions(
             handoff,
             source_accumulators,
             append_context.anchor,
@@ -137,16 +132,11 @@ impl<'a> HirBuilder<'a> {
             span_ref,
         )?;
 
-        if let Some(emitted_any_contribution) = emitted_any_contribution {
-            return self.append_runtime_slot_wrapper_if_contributed(
-                handoff,
-                append_context,
-                source_accumulators,
-                emitted_any_contribution,
-                span_ref,
-            );
+        // An applied wrapper owns its own body. Only its child decorators are
+        // conditioned on source emission; a selected guard need not print a source.
+        if self.block_has_explicit_terminator(self.current_block_id_or_error()?)? {
+            return Ok(RuntimeTemplateEmission::NoOutput);
         }
-
         self.append_runtime_slot_wrapper(handoff, append_context, source_accumulators, span_ref)
     }
 
@@ -230,7 +220,6 @@ impl<'a> HirBuilder<'a> {
         Ok(context)
     }
 
-    /// Returns a contribution flag only when existing proofs leave wrapper selection conditional.
     fn append_runtime_slot_contributions(
         &mut self,
         handoff: &OwnedRuntimeSlotApplicationHandoff,
@@ -239,68 +228,22 @@ impl<'a> HirBuilder<'a> {
         aggregate_local: Option<LocalId>,
         head_source_count: usize,
         span_ref: &Option<SourceSpan>,
-    ) -> Result<Option<LocalId>, HirConstructionFailure> {
-        // Wrapper-owned output, such as a list shell or an unresolved slot
-        // occurrence's constant fallback, survives when conditional children
-        // contribute nothing; conditional sources keep their emission tracking.
-        let mut renders_wrapper_unconditionally = handoff.contribution_sources.is_empty()
-            || owned_runtime_template_node_guarantees_output(
-                &handoff.wrapper,
+    ) -> Result<(), HirConstructionFailure> {
+        for source in &handoff.contribution_sources[head_source_count..] {
+            let source_locals = require_slot_source_locals(source_accumulators, source)?;
+            self.append_runtime_slot_contribution_content(
+                source,
+                source_locals,
                 anchor,
-                &self.module_const_values,
-                self.string_table,
-                Some(handoff.slot_sites.as_slice()),
-            );
-
-        // Reuse the per-source proof gathered during local initialization. Only
-        // allocate a shared contribution flag when it still controls wrapper selection.
-        for source in &handoff.contribution_sources {
-            if renders_wrapper_unconditionally {
+                aggregate_local,
+                span_ref,
+            )?;
+            if self.block_has_explicit_terminator(self.current_block_id_or_error()?)? {
                 break;
             }
-
-            let source_locals = require_slot_source_locals(source_accumulators, source)?;
-
-            if source.renders_wrapper_unconditionally && source_locals.emitted_output.is_none() {
-                renders_wrapper_unconditionally = true;
-            }
         }
 
-        let emitted_any_contribution = if renders_wrapper_unconditionally {
-            None
-        } else {
-            Some(self.initialize_runtime_template_emitted_flag(span_ref)?)
-        };
-
-        for (index, source) in handoff.contribution_sources.iter().enumerate() {
-            let source_locals = require_slot_source_locals(source_accumulators, source)?;
-            if index >= head_source_count {
-                self.append_runtime_slot_contribution_content(
-                    source,
-                    source_locals,
-                    anchor,
-                    aggregate_local,
-                    span_ref,
-                )?;
-                if self.block_has_explicit_terminator(self.current_block_id_or_error()?)? {
-                    break;
-                }
-            }
-
-            if let Some(emitted_any_contribution) = emitted_any_contribution {
-                if let Some(source_emitted_output) = source_locals.emitted_output {
-                    self.accumulate_runtime_slot_source_emission(
-                        source_emitted_output,
-                        emitted_any_contribution,
-                        span_ref,
-                    )?;
-                } else {
-                    self.mark_runtime_template_output_emitted(emitted_any_contribution, span_ref)?;
-                }
-            }
-        }
-
-        Ok(emitted_any_contribution)
+        Ok(())
     }
 
     fn append_runtime_slot_contribution_content(
@@ -329,46 +272,6 @@ impl<'a> HirBuilder<'a> {
         Ok(())
     }
 
-    fn accumulate_runtime_slot_source_emission(
-        &mut self,
-        source_emitted_output: LocalId,
-        any_source_emitted_output: LocalId,
-        span_ref: &Option<SourceSpan>,
-    ) -> Result<(), HirConstructionFailure> {
-        let region = self.current_region_or_error()?;
-        let any_source_value = self.make_local_load_expression(
-            any_source_emitted_output,
-            builtin_type_ids::BOOL,
-            span_ref,
-            region,
-        )?;
-        let source_value = self.make_local_load_expression(
-            source_emitted_output,
-            builtin_type_ids::BOOL,
-            span_ref,
-            region,
-        )?;
-        let emitted_output = self.make_expression(
-            span_ref,
-            HirExpressionKind::BinOp {
-                left: any_source_value,
-                op: HirBinOp::Or,
-                right: source_value,
-            },
-            builtin_type_ids::BOOL,
-            ValueKind::RValue,
-            region,
-        )?;
-
-        self.emit_statement_kind(
-            HirStatementKind::Write {
-                target: HirWriteTarget::AssignPlace(HirPlace::local(any_source_emitted_output)),
-                value: emitted_output,
-            },
-            span_ref,
-        )
-    }
-
     fn append_runtime_slot_wrapper(
         &mut self,
         handoff: &OwnedRuntimeSlotApplicationHandoff,
@@ -391,77 +294,6 @@ impl<'a> HirBuilder<'a> {
             return Ok(RuntimeTemplateEmission::NoOutput);
         }
 
-        Ok(emission)
-    }
-
-    fn append_runtime_slot_wrapper_if_contributed(
-        &mut self,
-        handoff: &OwnedRuntimeSlotApplicationHandoff,
-        append_context: RuntimeTemplateAppendContext<'_>,
-        source_accumulators: &RuntimeSlotSourceAccumulatorContext,
-        emitted_any_contribution: LocalId,
-        span_ref: &Option<SourceSpan>,
-    ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
-        let condition_block = self.current_block_id_or_error()?;
-        let parent_region = self.current_region_or_error()?;
-        let rendered_region = self.create_child_region(parent_region);
-        let skipped_region = self.create_child_region(parent_region);
-        let rendered_block = self.create_block(rendered_region, span_ref, "runtime-slot-rendered");
-        let skipped_block = self.create_block(skipped_region, span_ref, "runtime-slot-skipped");
-        let condition = self.make_local_load_expression(
-            emitted_any_contribution,
-            builtin_type_ids::BOOL,
-            span_ref,
-            parent_region,
-        )?;
-
-        self.emit_terminator(
-            condition_block,
-            HirTerminator::If {
-                condition,
-                then_block: rendered_block,
-                else_block: skipped_block,
-            },
-            span_ref,
-        )?;
-
-        // Runtime-only contribution plans render their wrapper only when a
-        // contribution produced structural output. This preserves the documented
-        // no-output behavior for false branches and no-output loops.
-        self.set_current_block(rendered_block)?;
-        self.append_runtime_slot_wrapper(handoff, append_context, source_accumulators, span_ref)?;
-        let rendered_tail = self.current_block_id_or_error()?;
-        let rendered_terminated = self.block_has_explicit_terminator(rendered_tail)?;
-
-        self.set_current_block(skipped_block)?;
-        let skipped_tail = self.current_block_id_or_error()?;
-
-        let emission = if append_context.emitted_output().is_some() {
-            RuntimeTemplateEmission::NoOutput
-        } else {
-            RuntimeTemplateEmission::Output
-        };
-
-        if rendered_terminated {
-            self.set_current_block(skipped_tail)?;
-            return Ok(emission);
-        }
-
-        let merge_block = self.create_block(parent_region, span_ref, "runtime-slot-merge");
-        self.emit_jump_to(
-            rendered_tail,
-            merge_block,
-            span_ref,
-            "runtime-slot.rendered.merge",
-        )?;
-        self.emit_jump_to(
-            skipped_tail,
-            merge_block,
-            span_ref,
-            "runtime-slot.skipped.merge",
-        )?;
-
-        self.set_current_block(merge_block)?;
         Ok(emission)
     }
 }
@@ -570,12 +402,6 @@ fn dynamic_expression_guarantees_output(
     slot_sites: Option<&[OwnedRuntimeSlotSite]>,
 ) -> bool {
     match expression.operation() {
-        ExpressionOperationView::Constant(id) => match const_values.payload(id) {
-            Some(ConstValuePayload::String(ConstStringValue::Text(text))) => {
-                !string_table.resolve(*text).is_empty()
-            }
-            _ => true,
-        },
         ExpressionOperationView::Template(_) => false,
         ExpressionOperationView::RuntimeTemplate(handoff) => {
             runtime_template_handoff_guarantees_output(

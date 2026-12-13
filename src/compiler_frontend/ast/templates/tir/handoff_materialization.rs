@@ -20,7 +20,7 @@ use crate::compiler_frontend::ast::templates::runtime_handoff::{
     OwnedRuntimeSlotContributionSource, OwnedRuntimeSlotSite, OwnedRuntimeTemplateBody,
     OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
 };
-use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::template::{SlotKey, TemplateSegmentOrigin};
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::preparation::{
     TemplatePreparation, TemplatePreparationOutcome,
@@ -321,7 +321,6 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             sources.push(OwnedRuntimeSlotContributionSource {
                 source: source.source,
                 render_root: self.materialize_node(view, source.render_root, Some(slot_plan_id))?,
-                renders_wrapper_unconditionally: source.renders_wrapper_unconditionally,
             });
         }
 
@@ -392,13 +391,17 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 })
             }
 
-            TemplateIrNodeKind::Text {
-                text,
-                byte_len: _,
-                origin: _,
-            } => Ok(OwnedRuntimeTemplateNode::Text {
-                text: OwnedFoldedString::Text(self.string_table.resolve(*text).to_owned()),
-            }),
+            TemplateIrNodeKind::Text { text, origin, .. } => {
+                let value = self.string_table.resolve(*text);
+                let text = OwnedFoldedString::Text(value.to_owned());
+                // A retained zero-width node or a portable folded run is a selected
+                // output piece. Only raw body layout uses whitespace as non-output.
+                if value.is_empty() || *origin == TemplateSegmentOrigin::Head {
+                    Ok(OwnedRuntimeTemplateNode::ConstantText { text })
+                } else {
+                    Ok(OwnedRuntimeTemplateNode::Text { text })
+                }
+            }
 
             TemplateIrNodeKind::DynamicExpression {
                 expression,
@@ -415,6 +418,24 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                         role,
                         span: node.span,
                     })
+                } else if let ExpressionOperationView::Template(template) =
+                    effective_expression.operation()
+                    && view
+                        .store()
+                        .stored_template_kind(template.tir_reference)
+                        .is_none()
+                {
+                    // A direct interpolation is a nested render value, not an ordinary String.
+                    // It keeps its own slot and expression view until decorators choose output.
+                    let reference = template.tir_reference;
+                    let child_view = view.nested_template_value(reference)?;
+                    self.materialize_child_template_node_with_view(
+                        reference.root,
+                        child_view,
+                        None,
+                        None,
+                        node.span,
+                    )
                 } else if let ExpressionOperationView::Constant(id) =
                     effective_expression.operation()
                     && let Some(ConstValuePayload::String(value @ ConstStringValue::Pieces(_))) =

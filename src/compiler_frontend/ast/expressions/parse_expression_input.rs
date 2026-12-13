@@ -8,6 +8,7 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -98,8 +99,8 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     ///      so no consumer can mistake a sub-fragment for a whole statement.
     pub(crate) numeric_deferral_owner: bool,
     pub(crate) numeric_retention: NumericFragmentRetention,
-    /// Only a whole template head expression can consume a stored insert.
-    pub(crate) template_head_item: bool,
+    /// Only a whole structural contribution or constant initializer can retain an open helper.
+    pub(crate) stored_template_use: StoredTemplateUse,
     /// The receiving boundary this expression position reports for its own result.
     ///
     /// WHAT: a semantic mismatch context used only when the evaluator compares this expression's
@@ -171,7 +172,7 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
             stop_at_adjacent_operand: false,
             numeric_deferral_owner: false,
             numeric_retention: NumericFragmentRetention::UnresolvedOnly,
-            template_head_item: false,
+            stored_template_use: StoredTemplateUse::ORDINARY,
             mismatch_context: TypeMismatchContext::General,
             string_table: resources.string_table,
             path_fork: resources.path_fork,

@@ -1106,7 +1106,7 @@ fn root_builder_insert_rejects_unresolved_template_slots() {
     assert_ast_diagnostic(
         &failure,
         "MOTH-SYNTAX-0022",
-        Some("invalid_template_structure.non_foldable_const_template"),
+        Some("invalid_template_structure.open_head_wrapper_requires_body"),
     );
 }
 

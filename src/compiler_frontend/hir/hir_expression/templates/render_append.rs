@@ -173,7 +173,8 @@ impl<'a> HirBuilder<'a> {
                 self.module_const_values.payload(id)
             && self.string_table.resolve(*text).is_empty()
         {
-            return Ok(RuntimeTemplateEmission::NoOutput);
+            // A completed empty interpolation is selected output, but adds no bytes.
+            return Ok(RuntimeTemplateEmission::Output);
         }
 
         if let Some(emission) =

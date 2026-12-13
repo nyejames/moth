@@ -1,0 +1,4 @@
+$export
+card #= [:<p>[$slot = "Draft"]</p>]
+$export
+holder #= (open = card)

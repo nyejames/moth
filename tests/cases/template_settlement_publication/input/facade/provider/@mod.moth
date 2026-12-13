@@ -1,0 +1,41 @@
+$export
+card #= [:<p>[$slot = "Draft"]</p>]
+$export
+settled #= [card:]
+$export
+held #= (open = card, complete = settled)
+$export
+numbers #[I32] = [:[1][2]]
+$export
+rows #[String] = [:[[[card:]]]]
+$export
+presence #= [:[$supplied a:][$supplied b:B][$slot]]
+$export
+printing #= [:[$slot a][$supplied b:B]]
+$export
+closed_guard #= [:[presence:][$slot dummy]]
+$export
+closed_empty #= [:[printing:[$in a:[""]]][$slot dummy]]
+$export
+guard_only #= [:[$supplied a:][$supplied b:B]]
+$export
+grouped #= ((
+    card
+))
+$export
+grouped_record #= (wrapped = (card), ready = "ok")
+fill #= [$in a:chosen]
+$export
+grouped_fill #= (fill)
+$export
+file_card #= @article.mtf
+$export
+grouped_file_card #= ((@article.mtf))
+$export
+selected_loop #= [:[$supplied flag:[loop 0 to 1 |i|:[i][" "]]][$slot]]
+$export
+skipped_guard #= [:[$supplied flag:[if false:never]]]
+$export
+prefix #= [:[$slot pre]]
+$export
+suffix #= [:[$slot post]]
