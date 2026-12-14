@@ -845,6 +845,70 @@ flag #Bool = read(labels)
 }
 
 #[test]
+fn formatted_string_operand_preserves_canonical_public_insert_value() {
+    use crate::compiler_frontend::folded_value::{
+        OwnedFoldedString, PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
+        PublicTemplateSlotKey,
+    };
+
+    let compiled = compile_template_fixture(&[
+        (
+            "src/@entry.moth",
+            "@child fill\nwrap #String = [:[$slot key]]\n[wrap:[fill]]\n",
+        ),
+        (
+            "src/child/@mod.moth",
+            "$export\nfill #String = [$in key, $md:[\"**word**\"]]\n",
+        ),
+    ]);
+    let interface = normal_interface_for(&compiled, "child");
+    let value = interface
+        .declarations
+        .iter()
+        .find_map(
+            |declaration| match (&declaration.origin, &declaration.semantics) {
+                (
+                    OriginDeclarationId::Constant(origin),
+                    PublicDeclarationSemantics::Constant(constant),
+                ) if origin.defining_name() == "fill" => Some(&constant.folded_value),
+                _ => None,
+            },
+        )
+        .expect("provider publishes the insert");
+    let base_text = OwnedFoldedString::Text("<p>**word**</p>".into());
+    assert_eq!(
+        value,
+        &PublicFoldedValue::ConstTemplate {
+            template: PublicConstTemplate {
+                kind: PublicConstTemplateKind::SlotInsert(PublicTemplateSlotKey::Named(
+                    "key".into()
+                )),
+                pieces: vec![PublicConstTemplatePiece::Text(base_text)],
+                conditional_child_wrappers: Vec::new(),
+                folded_provenance: Default::default(),
+            },
+            folded: None,
+        }
+    );
+}
+
+#[test]
+fn exported_text_keeps_decorators_from_record_projected_insert() {
+    let compiled = compile_template_fixture(&[
+        ("src/@entry.moth", "@child out\n[:[out]]\n"),
+        (
+            "src/child/@mod.moth",
+            "piece #String = [$in key, $md, $before \"{\", $after \"}\":[\"x\"]]\n\
+         fills #= (piece = piece)\n\
+         wrap #String = [:[$slot key]]\n\
+         $export\nout #String = [wrap:[fills.piece]]\n",
+        ),
+    ]);
+    let interface = normal_interface_for(&compiled, "child");
+    assert_eq!(exported_constant_text(interface, "out"), "<p>{x}</p>");
+}
+
+#[test]
 fn anchored_template_runs_ignore_redundant_empty_text_in_public_identity() {
     use crate::compiler_frontend::folded_value::{
         OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplatePiece,

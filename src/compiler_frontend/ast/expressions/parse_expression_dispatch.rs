@@ -126,8 +126,10 @@ pub(super) struct ExpressionDispatchState<'a> {
     pub(super) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
     pub(super) ordered_literal_receiver:
         Option<super::parse_expression_input::OrderedLiteralReceiver>,
-    pub(super) slot_intake:
+    pub(super) structural_insert: Option<(
+        crate::compiler_frontend::ast::templates::tir::StructuralInsertOperand,
         Option<&'a crate::compiler_frontend::ast::templates::tir::SlotIntakeCursor>,
+    )>,
     pub(super) value_mode: &'a ValueMode,
     pub(super) consume_closing_parenthesis: bool,
     pub(super) allow_boundary_catch: bool,
@@ -1029,7 +1031,10 @@ fn dispatch_non_group_expression_token(
                 classified_head: Some((&head).into()),
                 retain_inferred_output: true,
                 ordered_spread_receiver,
-                slot_intake: state.slot_intake.cloned(),
+                slot_intake: state
+                    .structural_insert
+                    .and_then(|(_, cursor)| cursor.cloned()),
+                structural_insert: state.structural_insert.map(|(insert, _)| insert),
                 ..receiving_hints
             };
             // An active group owns `)` and closes before the enclosing suffix is dispatched.

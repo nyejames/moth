@@ -67,6 +67,7 @@ unit_code! {
         NonPortableTypedWrapper = 14,
         ReceiverOutputMismatch = 15,
         TextCollectionArgumentMismatch = 16,
+        ImportedInsertNonTextOperand = 17,
     }
 }
 
@@ -835,8 +836,6 @@ impl InvalidTemplateStructureCode {
 
 fn ordered_construction_restriction_code(restriction: OrderedConstructionRestriction) -> usize {
     match restriction {
-        OrderedConstructionRestriction::Insert => 1,
-        OrderedConstructionRestriction::Supplied => 2,
         OrderedConstructionRestriction::Before => 3,
         OrderedConstructionRestriction::After => 4,
         OrderedConstructionRestriction::Fresh => 5,
@@ -855,8 +854,6 @@ fn ordered_construction_restriction_from_code(
     code: usize,
 ) -> Option<OrderedConstructionRestriction> {
     Some(match code {
-        1 => OrderedConstructionRestriction::Insert,
-        2 => OrderedConstructionRestriction::Supplied,
         3 => OrderedConstructionRestriction::Before,
         4 => OrderedConstructionRestriction::After,
         5 => OrderedConstructionRestriction::Fresh,
@@ -968,6 +965,7 @@ diagnostic_family! {
         labels: [
             LabelMessageCode::EARLIER_TEMPLATE_HEAD_ITEM,
             LabelMessageCode::TEMPLATE_STARTS_HERE,
+            LabelMessageCode::TEMPLATE_INSERT_APPLICATION,
             LabelMessageCode::CONFLICTS_WITH_EARLIER_HEAD_ITEM,
             LabelMessageCode::EARLIER_SECTION_MARKER,
         ],
@@ -1008,7 +1006,7 @@ diagnostic_family! {
             expected_type: OptTypeFact,
             actual_type: OptTypeFact,
         ],
-        labels: [LabelMessageCode::PREVIOUS_DECLARATION],
+        labels: [LabelMessageCode::PREVIOUS_DECLARATION, LabelMessageCode::TEMPLATE_INSERT_APPLICATION],
         extra: StringIds,
         ctor: manual,
         reason_key: reason,

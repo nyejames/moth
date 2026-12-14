@@ -187,11 +187,11 @@ pub(in crate::compiler_frontend::ast::templates) fn run_tir_formatter_with_warni
     Ok(root)
 }
 
-/// Formats a control-flow body TIR root using the template's style formatter.
+/// Formats a structural body TIR root using the template's style formatter.
 ///
 /// WHAT: runs the TIR-native formatter directly on the body root node without
 ///       pushing a scratch template. Returns the formatted root node ID.
-/// WHY: control-flow body roots are nodes, not top-level templates, but they
+/// WHY: structural body roots are nodes, not top-level templates, but they
 ///      still need the same formatter treatment as linear template bodies.
 ///      Formatting the node root directly avoids a scratch `TemplateIr` that
 ///      would remain in the durable store without a referencing identity.
@@ -277,7 +277,7 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_loop_aggregate_wrapp
     receiver: Option<&HeadReceiver>,
     template_ir_store: &mut TemplateIrStore,
     inputs: &WrapperApplicationInputs<'_>,
-    environment: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
+    environment: &mut crate::compiler_frontend::datatypes::environment::TypeEnvironment,
     scope: &crate::compiler_frontend::ast::ScopeContext,
 ) -> Result<TemplateIrNodeId, TemplateError> {
     // Derive the head-prefix TIR nodes from the owning template's parser-emitted

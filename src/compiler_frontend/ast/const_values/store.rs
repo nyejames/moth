@@ -366,7 +366,11 @@ pub(crate) enum ConstValuePayload {
 /// representation can express the receiving contract yet.
 #[derive(Clone, Debug)]
 pub(crate) enum StoredConstTemplate {
-    Portable(PublicConstTemplate),
+    Portable {
+        projection: PublicConstTemplate,
+        // A same-module insert still has typed interpolation boundaries.
+        authored_insert: Option<ExprId>,
+    },
     Local {
         output: ConstructionOutput,
         schema: Rc<TirSlotSchema>,
@@ -377,14 +381,17 @@ pub(crate) enum StoredConstTemplate {
 
 impl From<PublicConstTemplate> for StoredConstTemplate {
     fn from(value: PublicConstTemplate) -> Self {
-        Self::Portable(value)
+        Self::Portable {
+            projection: value,
+            authored_insert: None,
+        }
     }
 }
 
 impl StoredConstTemplate {
     pub(crate) fn portable(&self) -> Option<&PublicConstTemplate> {
         match self {
-            Self::Portable(template) => Some(template),
+            Self::Portable { projection, .. } => Some(projection),
             Self::Local { .. } => None,
         }
     }
@@ -454,8 +461,8 @@ impl StoredTemplateVerdict {
         match payload {
             ConstValuePayload::Template { template, .. } => {
                 let kind = match template {
-                    StoredConstTemplate::Portable(template)
-                        if matches!(template.kind, PublicConstTemplateKind::SlotInsert(_)) =>
+                    StoredConstTemplate::Portable { projection, .. }
+                        if matches!(projection.kind, PublicConstTemplateKind::SlotInsert(_)) =>
                     {
                         StoredTemplateKind::Insert
                     }
@@ -2027,7 +2034,11 @@ fn const_template_content(
             provenance,
         } => (
             ConstValuePayload::Template {
-                template: template.into(),
+                template: StoredConstTemplate::Portable {
+                    projection: template,
+                    authored_insert: matches!(kind, ConstValueKind::SlotInsertTemplate)
+                        .then(|| expression.id()),
+                },
                 folded,
             },
             kind,

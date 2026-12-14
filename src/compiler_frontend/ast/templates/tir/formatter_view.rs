@@ -774,10 +774,9 @@ fn is_body_eligible_kind(kind: &TemplateIrNodeKind) -> bool {
 /// Returns true when a `ChildTemplate` TIR node references a head-expression
 /// insert child.
 ///
-/// WHAT: a head-expression insert child has a TIR root that consists only of
-/// head-origin `Text` nodes. Such children are opaque expression anchors to the
-/// parent formatter, not sealed child-template boundaries, so they must be
-/// classified as `FormatterOpaqueKind::DynamicExpression`.
+/// WHAT: such a child contains head-origin text, including a String operand
+/// retained for later ordered routing. Both forms are opaque expression anchors
+/// to the parent formatter, not sealed child-template boundaries.
 /// WHY: markdown inline-code pairing must work across inserted scalar strings
 /// without opening body-bearing child templates to the parent formatter.
 fn child_template_is_head_expression_insert_in_tir(
@@ -804,6 +803,9 @@ fn child_template_is_head_expression_insert_in_tir(
 
         match &node.kind {
             TemplateIrNodeKind::Text { origin, .. } if *origin == TemplateSegmentOrigin::Head => {
+                saw_head_text = true;
+            }
+            TemplateIrNodeKind::DynamicExpression { .. } if node.is_head_text_operand => {
                 saw_head_text = true;
             }
             TemplateIrNodeKind::Provenance(_) => {}

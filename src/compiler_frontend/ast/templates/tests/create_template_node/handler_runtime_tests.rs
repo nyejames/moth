@@ -219,7 +219,7 @@ fn runtime_template_if_allows_unresolved_slot_receiver() {
     );
 
     let store = context.template_ir_store.borrow();
-    validate_runtime_template_control_flow_slot_artifacts(&template, &store)
+    validate_runtime_template_control_flow_slot_artifacts(&template, &store, &expression_builder)
         .expect("receiver $slot markers may remain inside runtime control flow");
 }
 
@@ -2121,7 +2121,7 @@ fn runtime_template_if_allows_unresolved_slot_through_tir_view() {
     );
 
     let store = context.template_ir_store.borrow();
-    validate_runtime_template_control_flow_slot_artifacts(&template, &store)
+    validate_runtime_template_control_flow_slot_artifacts(&template, &store, &expression_builder)
         .expect("receiver $slot markers may remain inside runtime control flow");
 }
 
@@ -2139,8 +2139,12 @@ fn runtime_template_if_rejects_unresolved_insert_through_tir_view() {
     let expected_span = find_first_conditional_span(&template, &store)
         .expect("runtime conditional should have a stable source span");
 
-    let error = validate_runtime_template_control_flow_slot_artifacts(&template, &store)
-        .expect_err("TirView path should report the escaped insert in the conditional body");
+    let error = validate_runtime_template_control_flow_slot_artifacts(
+        &template,
+        &store,
+        &expression_builder,
+    )
+    .expect_err("TirView path should report the escaped insert in the conditional body");
 
     let TemplateError::Diagnostic(diagnostic) = error else {
         panic!("unresolved runtime insert should remain a source diagnostic");
@@ -2179,7 +2183,7 @@ fn runtime_template_if_allows_resolved_slot_through_tir_view_overlay() {
 
     drop(store);
     let store = context.template_ir_store.borrow();
-    validate_runtime_template_control_flow_slot_artifacts(&template, &store)
+    validate_runtime_template_control_flow_slot_artifacts(&template, &store, &expression_builder)
         .expect("resolved slot overlay should suppress the unresolved-slot artifact");
 }
 
@@ -2237,8 +2241,12 @@ fn runtime_validation_uses_nested_child_overlay_identity() {
     };
 
     let store = context.template_ir_store.borrow();
-    validate_runtime_template_control_flow_slot_artifacts(&parent_template, &store)
-        .expect("nested child validation should use the child's resolved-slot overlay");
+    validate_runtime_template_control_flow_slot_artifacts(
+        &parent_template,
+        &store,
+        &expression_builder,
+    )
+    .expect("nested child validation should use the child's resolved-slot overlay");
 }
 
 #[test]
@@ -2265,8 +2273,12 @@ fn runtime_validation_reports_missing_root_node_as_internal_error() {
     template.tir_reference.root = malformed_template_id;
 
     let store = context.template_ir_store.borrow();
-    let error = validate_runtime_template_control_flow_slot_artifacts(&template, &store)
-        .expect_err("missing root node should be an internal error");
+    let error = validate_runtime_template_control_flow_slot_artifacts(
+        &template,
+        &store,
+        &expression_builder,
+    )
+    .expect_err("missing root node should be an internal error");
 
     assert_internal_template_error_contains(error, "does not exist in the store");
 }
@@ -2286,8 +2298,12 @@ fn runtime_validation_reports_missing_view_context_as_internal_error() {
     };
 
     let store = context.template_ir_store.borrow();
-    let error = validate_runtime_template_control_flow_slot_artifacts(&template, &store)
-        .expect_err("missing view context should be an internal error");
+    let error = validate_runtime_template_control_flow_slot_artifacts(
+        &template,
+        &store,
+        &expression_builder,
+    )
+    .expect_err("missing view context should be an internal error");
 
     assert_internal_template_error_contains(error, "expression overlay");
 }

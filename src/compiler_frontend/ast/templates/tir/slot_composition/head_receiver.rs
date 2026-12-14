@@ -211,7 +211,7 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
     root: TemplateIrNodeId,
     receiver: Option<&HeadReceiver>,
     inputs: &WrapperApplicationInputs<'_>,
-    environment: &TypeEnvironment,
+    environment: &mut TypeEnvironment,
     scope: &ScopeContext,
 ) -> Result<TemplateIrNodeId, TemplateError> {
     let Some(receiver) = receiver else {
@@ -256,7 +256,13 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
         span,
         inputs.string_table,
     )?;
-    fill.type_arguments(store, inputs.expressions, environment, scope)?;
+    fill.type_arguments(
+        store,
+        inputs.expressions,
+        environment,
+        scope,
+        inputs.string_table,
+    )?;
     let reference = compose_wrapper_application(
         store,
         inputs,

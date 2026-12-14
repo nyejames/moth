@@ -8177,6 +8177,13 @@ contract = "language.templates.head_receiver_routing"
 role = "boundary"
 
 [[case]]
+id = "ordered_named_slot_replay"
+path = "ordered_named_slot_replay"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.ordered_named_slot_replay"
+role = "primary"
+
+[[case]]
 id = "typed_slot_grouped_applications"
 path = "typed_slot_grouped_applications"
 tags = ["integration", "templates", "slots", "runtime", "control-flow"]

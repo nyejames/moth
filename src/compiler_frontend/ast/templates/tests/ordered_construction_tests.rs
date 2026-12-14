@@ -14,8 +14,10 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::InvalidCollectionTypeView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::InvalidTemplateStructureView;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::TypeMismatchView;
 use crate::compiler_frontend::compiler_messages::{
     InvalidTemplateStructureReason, OrderedConstructionRestriction, RedundantTemplateBodyRepair,
+    TypeMismatchContext,
 };
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::source::SourceSpan;
@@ -837,7 +839,7 @@ fn ordered_restrictions_label_the_authored_directive() {
 #[test]
 fn ordered_construction_rejects_raw_text_and_text_only_head_items() {
     use OrderedConstructionRestriction::{
-        After, Before, Formatter, Fresh, Insert, RawFormatter, RawText, Wrapper,
+        After, Before, Formatter, Fresh, RawFormatter, RawText, Wrapper,
     };
 
     for (source, expected) in [
@@ -848,7 +850,26 @@ fn ordered_construction_rejects_raw_text_and_text_only_head_items() {
         ("numbers #[I32] = [$fresh: [0]]\n", Fresh),
         ("items #[I32] = [$raw:[0]]\n", RawFormatter),
         ("words #[String] = [$raw:[\"hello\"]]\n", RawFormatter),
-        ("items #[I32] = [$in title:[0]]\n", Insert),
+        (
+            "wrap #[I32] = [:[$supplied active, $raw:[1]]]\n",
+            RawFormatter,
+        ),
+        (
+            "wrap #[I32] = [:[$raw, $supplied active:[1]]]\n",
+            RawFormatter,
+        ),
+        (
+            "wrap #[I32] = [:[$slot a]]\nitems #[I32] = [wrap:[$in a, $raw:[1]]]\n",
+            RawFormatter,
+        ),
+        (
+            "wrap #[String] = [:[$slot a]]\nfill #= [$in a, $raw:[\"value\"]]\nitems #= [wrap:[fill]]\n",
+            RawFormatter,
+        ),
+        (
+            "wrap #[String] = [:[$supplied a:[\"yes\"]]]\nrecord #= (fill = [$in a, $html:[\"value\"]])\nitems #= [wrap, record.fill:]\n",
+            Formatter,
+        ),
         (
             "card #String = [:[$slot = \"ok\"]]\nitems #[I32] = [card:[1]]\n",
             Wrapper,
@@ -869,6 +890,312 @@ fn ordered_construction_rejects_raw_text_and_text_only_head_items() {
             panic!("expected an ordered construction restriction in {source}");
         };
         assert_eq!(restriction, expected, "{source}");
+    }
+}
+
+#[test]
+fn ordered_named_insert_rejects_its_own_child_decorators() {
+    use OrderedConstructionRestriction::{After, Before, Fresh};
+
+    let declarations = "ordinary #[1 String] = [:[$slot key]]\n\
+                        guarded #[1 String] = [:[$supplied key:[\"on\"]]]\n\
+                        text #String = [:[$slot key]]\n";
+    for (directive, reason) in [
+        ("$before \"{\"", Before),
+        ("$after \"}\"", After),
+        ("$fresh", Fresh),
+    ] {
+        for receiver in ["ordinary", "guarded"] {
+            let insert = format!("[$in key, {directive}:[\"x\"]]");
+            for (provider, application, site) in [
+                (String::new(), format!("{receiver}:{insert}"), "[$in"),
+                (
+                    format!("fill #String = {insert}\n"),
+                    format!("{receiver}, fill:"),
+                    "fill:",
+                ),
+                (
+                    format!("fill #String = {insert}\n"),
+                    format!("{receiver}:[fill]"),
+                    "[fill]",
+                ),
+                (
+                    format!(
+                        "fill #String = {insert}\nheld #= (outer = (part = fill))\n\
+                             good #String = [text:[held.outer.part]]\n"
+                    ),
+                    format!("{receiver}:[held.outer.part]"),
+                    "[held.outer.part]",
+                ),
+            ] {
+                let source = format!("{declarations}{provider}out #[1 String] = [{application}]\n");
+                let failure = parse_single_file_ast_diagnostic(&source);
+                assert_eq!(ast_error_count(&failure), 1, "{source}");
+                let diagnostic = assert_ast_diagnostic(
+                    &failure,
+                    "MOTH-SYNTAX-0022",
+                    Some("invalid_template_structure.ordered_construction"),
+                );
+                let facts = diagnostic
+                    .family_view::<InvalidTemplateStructureView>()
+                    .unwrap();
+                assert_eq!(
+                    facts.reason.to_reason(None, facts.limit),
+                    Some(InvalidTemplateStructureReason::OrderedConstruction {
+                        restriction: reason
+                    }),
+                    "{source}",
+                );
+                let token = directive.split_whitespace().next().unwrap();
+                assert_spread_span(
+                    ast_error_primary_span(diagnostic),
+                    &source,
+                    token,
+                    token.len(),
+                );
+                let labels = ast_error_label_spans(diagnostic);
+                assert_eq!(labels.len(), 1);
+                let starts_at = labels[0].unwrap().local().inline_range().unwrap().start() as usize;
+                let site_start = source.rfind(site).unwrap();
+                assert!(
+                    (site_start..site_start + site.len()).contains(&starts_at),
+                    "{source}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unknown_ordered_insert_points_to_current_record_projection() {
+    let declarations = "fill #String = [$in key:[1]]\n\
+                        held #= (part = fill)\n\
+                        text #String = [:[$slot key]]\n\
+                        numbers #[I32] = [:[$slot other]]\n\
+                        earlier #String = [text:[held.part]]\n";
+    for (application, occurrence) in [
+        ("numbers:[held.part]", "[held.part]"),
+        ("numbers, held.part:", "held.part"),
+    ] {
+        let source = format!("{declarations}out #[I32] = [{application}]\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_eq!(ast_error_count(&failure), 1);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0052",
+            Some("invalid_template_slot.insert_targets_unknown_named_slot"),
+        );
+        let range = ast_error_primary_span(diagnostic)
+            .unwrap()
+            .local()
+            .inline_range()
+            .unwrap();
+        let start = source.rfind(occurrence).unwrap();
+        assert_eq!(range.start() as usize, start, "{source}");
+    }
+}
+
+#[test]
+fn ordered_named_head_operand_mismatch_labels_guard_only_contract() {
+    for (element, guard_value, operand, marker) in [
+        ("I32", "7", "true", "true"),
+        ("I32", "7", "[true]", "true"),
+        ("Bool", "false", "[1,2]", "1"),
+    ] {
+        let declaration = format!("wrap #[{element}] = [:[$supplied key:[{guard_value}]]]\n");
+        for application in [
+            format!("wrap:[$in key, {operand}:]"),
+            format!("wrap:[{operand}, $in key:]"),
+            format!("wrap, [$in key, {operand}:]:"),
+            format!("wrap:[([$in key, {operand}:])]"),
+        ] {
+            let source = format!("{declaration}out #[{element}] = [{application}]\n");
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0052",
+                Some("invalid_template_slot.argument_type_mismatch"),
+            );
+            let span = ast_error_primary_span(diagnostic)
+                .unwrap()
+                .local()
+                .inline_range()
+                .unwrap();
+            let start = declaration.len() + source[declaration.len()..].find(marker).unwrap();
+            assert_eq!(span.start() as usize, start, "{source}");
+            let labels = ast_error_label_spans(diagnostic);
+            assert_eq!(labels.len(), 1);
+            let span = labels[0].unwrap().local().inline_range().unwrap();
+            assert_eq!(
+                span.start() as usize,
+                source.find("[$supplied").unwrap(),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinary_head_arithmetic_does_not_receive_a_named_slot_contract() {
+    let source = "wrap #[U64] = [:[$slot key]]\n\
+        out #[U64] = [wrap, ([$in key, 4294967296:] + 1):]\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0008",
+        Some("invalid_number_literal.outside_fixed_scalar_range"),
+    );
+    assert_spread_span(ast_error_primary_span(diagnostic), source, "4294967296", 10);
+}
+
+#[test]
+fn named_slot_without_a_map_shape_preserves_the_map_entry_diagnostic() {
+    for application in [
+        "wrap, [$in key, [1 = true, 2 = 4]:]:",
+        "wrap, ([$in key, [1 = true, 2 = 4]:]):",
+        "wrap:[([$in key, [1 = true, 2 = 4]:])]",
+    ] {
+        let source =
+            format!("wrap #[I32] = [:[$supplied key:[7]]]\nout #[I32] = [{application}]\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+        let mismatch = diagnostic.family_view::<TypeMismatchView>().unwrap();
+        assert_eq!(mismatch.context, TypeMismatchContext::MapValue, "{source}");
+        assert!(ast_error_label_spans(diagnostic).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn unknown_ordered_insert_takes_priority_over_its_decorator() {
+    let declarations = "wrap #[I32] = [:[$slot actual]]\n";
+    let insert = "[$in missing, $before \"{\":[1]]";
+    for (setup, application) in [
+        (String::new(), format!("wrap:{insert}")),
+        (String::new(), format!("wrap:[$in actual:{insert}]")),
+        (String::new(), format!("wrap, {insert}:")),
+        (format!("fill #String = {insert}\n"), "wrap:[fill]".into()),
+        (
+            format!("fill #String = [$in actual:{insert}]\nheld #= (inner = (part = fill))\n"),
+            "wrap:[held.inner.part]".into(),
+        ),
+    ] {
+        let source = format!("{declarations}{setup}out #[I32] = [{application}]\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_eq!(ast_error_count(&failure), 1);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0052",
+            Some("invalid_template_slot.insert_targets_unknown_named_slot"),
+        );
+    }
+}
+
+#[test]
+fn rejected_row_insert_reaches_named_routing() {
+    let declarations = "wrap #[[I32]] = [:[$slot key]]\n";
+    for (head, code, reason, marker) in [
+        (
+            "$in missing, \"no contract\"",
+            "MOTH-RULE-0052",
+            "invalid_template_slot.insert_targets_unknown_named_slot",
+            "[$in",
+        ),
+        (
+            "$in key, $html",
+            "MOTH-SYNTAX-0022",
+            "invalid_template_structure.ordered_construction",
+            "$html",
+        ),
+        (
+            "$in missing",
+            "MOTH-RULE-0052",
+            "invalid_template_slot.insert_targets_unknown_named_slot",
+            "[$in",
+        ),
+    ] {
+        for (application, site) in [
+            (format!("wrap:[{head}:[[4,5]]]"), "[$in"),
+            (format!("wrap, [{head}:[[4,5]]]:"), "[$in"),
+        ] {
+            let source = format!("{declarations}out #[[I32]] = [{application}]\n");
+            let failure = parse_single_file_ast_diagnostic(&source);
+            assert_eq!(ast_error_count(&failure), 1);
+            let diagnostic = assert_ast_diagnostic(&failure, code, Some(reason));
+            let span = ast_error_primary_span(diagnostic)
+                .unwrap()
+                .local()
+                .inline_range()
+                .unwrap();
+            assert_eq!(
+                span.start() as usize,
+                source.find(marker).unwrap(),
+                "{source}"
+            );
+            if code == "MOTH-SYNTAX-0022" {
+                let labels = ast_error_label_spans(diagnostic);
+                assert_eq!(labels.len(), 1);
+                let label = labels[0].unwrap().local().inline_range().unwrap();
+                assert_eq!(
+                    label.start() as usize,
+                    source.find(site).unwrap(),
+                    "{source}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unbound_insert_has_no_type_contract_for_its_nested_row() {
+    let source = "wrap #[[I32]] = [:[$slot key]]\n\
+         out #[[I32]] = [wrap:[([$in missing:[:[[4,5]]]])]]\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0052",
+        Some("invalid_template_slot.insert_targets_unknown_named_slot"),
+    );
+    assert_spread_span(
+        ast_error_primary_span(diagnostic),
+        source,
+        "[$in missing",
+        1,
+    );
+}
+
+#[test]
+fn nested_unknown_key_labels_the_rejected_projection() {
+    let declarations = "fill #String = [$in actual:[$in missing, $fresh:[1]]]\n\
+         record #= (inner = (part = fill))\n\
+         text #String = [:[$slot actual][$slot missing]]\n\
+         earlier #String = [text:[record.inner.part]]\n\
+         wrap #[I32] = [:[$slot actual]]\n";
+    for (application, site) in [
+        ("wrap:[record.inner.part]", "[record.inner.part]"),
+        ("wrap, record.inner.part:", "record.inner.part"),
+    ] {
+        let source = format!("{declarations}out #[I32] = [{application}]\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_eq!(ast_error_count(&failure), 1);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0052",
+            Some("invalid_template_slot.insert_targets_unknown_named_slot"),
+        );
+        assert_spread_span(
+            ast_error_primary_span(diagnostic),
+            &source,
+            "[$in missing",
+            1,
+        );
+        let labels = ast_error_label_spans(diagnostic);
+        assert_eq!(labels.len(), 1);
+        let label = labels[0].unwrap().local().inline_range().unwrap();
+        let start = source.rfind(site).unwrap();
+        assert!(
+            (start..start + site.len()).contains(&(label.start() as usize)),
+            "{source}"
+        );
     }
 }
 
@@ -1876,6 +2203,119 @@ fn fixed_wrapper_counts_each_routed_body_position_before_capacity_check() {
             .unwrap();
         assert_eq!((facts.capacity, facts.length), (Some(3), Some(4)));
     }
+}
+
+#[test]
+fn fixed_character_capacity_counts_record_projected_insert_decorators() {
+    let declarations = "piece #String = [$in key, $before \"{\", $after \"}\":[\"x\"]]\n\
+                         fills #= (piece = piece)\n\
+                         wrap #[2 Char] = [:[$slot key]]\n";
+    for application in ["wrap:[fills.piece]", "wrap, fills.piece:"] {
+        let source = format!("{declarations}out #[2 Char] = [{application}]\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_eq!(ast_error_count(&failure), 1);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidCollectionTypeView>()
+            .unwrap();
+        assert_eq!((facts.capacity, facts.length), (Some(2), Some(3)));
+    }
+}
+
+#[test]
+fn fixed_ordered_named_replay_proves_the_emitted_bound() {
+    let declaration = "wrap #[3 I32] = [:[$slot key][$supplied key:[0]][$slot key]]\n";
+    let fitting = format!("{declaration}items #= [wrap:[$in key:[1]]]\nresult = items\n");
+    let (ast, _, _) = parse_single_file_ast(&fitting);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, &fitting),
+        &[1, 0, 1],
+    );
+
+    for (application, reason, length) in [
+        (
+            "items #= [wrap:[$in key:[[1, 2]]]]\n",
+            "initializer_exceeds_fixed_capacity",
+            Some(5),
+        ),
+        (
+            "run {-> [3 I32]:\n v = 1 + 2\n return [wrap:[$in key:[[v, v]]]]\n}\n",
+            "initializer_exceeds_fixed_capacity",
+            Some(5),
+        ),
+        (
+            "run {v [I32] -> [3 I32]: return [wrap:[$in key:[v]]]}\n",
+            "unproven_fixed_capacity",
+            None,
+        ),
+    ] {
+        let source = format!("{declaration}{application}");
+        let diagnostic = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &diagnostic,
+            "MOTH-SYNTAX-0016",
+            Some(&format!("invalid_collection_type.{reason}")),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidCollectionTypeView>()
+            .unwrap();
+        assert_eq!(
+            (facts.capacity, facts.length),
+            (Some(3), length),
+            "{application}"
+        );
+    }
+}
+
+#[test]
+fn fixed_text_replay_reports_the_receiver_bound_not_one_fill() {
+    let source = concat!(
+        "wrap #[2 Char] = [:[$slot key][$slot key]]\n",
+        "part #String = [$in key:[\"abc\"]]\n",
+        "items #[2 Char] = [wrap:[part]]\n",
+    );
+    let diagnostic = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &diagnostic,
+        "MOTH-SYNTAX-0016",
+        Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+    );
+    let facts = diagnostic
+        .family_view::<InvalidCollectionTypeView>()
+        .unwrap();
+    assert_eq!((facts.capacity, facts.length), (Some(2), Some(6)));
+}
+
+#[test]
+fn fixed_insert_still_proves_its_own_payload() {
+    let source = "hold #[1 I32] = [$in parent:[1][2][$in child:[3]]]\n";
+    let diagnostic = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &diagnostic,
+        "MOTH-SYNTAX-0016",
+        Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+    );
+    let facts = diagnostic
+        .family_view::<InvalidCollectionTypeView>()
+        .unwrap();
+    assert_eq!((facts.capacity, facts.length), (Some(1), Some(2)));
+}
+
+#[test]
+fn inferred_guard_bodies_share_the_output_without_using_the_routed_payload() {
+    let source = "wrap #= [:[1][$supplied active:][$supplied active:[2]]]\nitems #= [wrap:[$in active:[3]]]\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1, 2]);
+
+    let source =
+        "wrap #= [:[$supplied active:[2]]]\nitems #= [wrap:[$in active:[3]]]\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[2]);
 }
 
 #[test]

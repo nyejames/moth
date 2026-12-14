@@ -94,6 +94,7 @@ enum StoredTemplateRole {
     Ordinary,
     ProjectionBase,
     TemplateHead,
+    BodyInterpolation,
     ConstantComposition,
     Spread,
 }
@@ -109,6 +110,7 @@ impl StoredTemplateUse {
     pub(crate) const ORDINARY: Self = Self::new(StoredTemplateRole::Ordinary);
     pub(crate) const PROJECTION_BASE: Self = Self::new(StoredTemplateRole::ProjectionBase);
     pub(crate) const TEMPLATE_HEAD: Self = Self::new(StoredTemplateRole::TemplateHead);
+    pub(crate) const BODY_INTERPOLATION: Self = Self::new(StoredTemplateRole::BodyInterpolation);
     pub(crate) const CONSTANT_COMPOSITION: Self =
         Self::new(StoredTemplateRole::ConstantComposition);
     pub(crate) const SPREAD: Self = Self::new(StoredTemplateRole::Spread);
@@ -175,6 +177,12 @@ impl StoredTemplateUse {
             {
                 Self::new(self.role)
             }
+            StoredTemplateRole::BodyInterpolation
+                if tag_at(token_stream.after_newlines(boundary))
+                    == Some(TokenTag::TEMPLATE_CLOSE) =>
+            {
+                Self::BODY_INTERPOLATION
+            }
             StoredTemplateRole::ConstantComposition
                 if match next {
                     None | Some(TokenTag::EOF | TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS) => {
@@ -195,6 +203,10 @@ impl StoredTemplateUse {
         self,
         reason: Option<InvalidTemplateStructureReason>,
         span: Option<SourceSpan>,
+        classify_direct: impl FnOnce() -> Result<
+            Option<InvalidTemplateStructureReason>,
+            ExpressionParseError,
+        >,
     ) -> Result<(), ExpressionParseError> {
         if let Some(reason) = reason {
             let reason = match (self, reason) {
@@ -202,6 +214,13 @@ impl StoredTemplateUse {
                     InvalidTemplateStructureReason::SpreadRequiresCompletedValue
                 }
                 (Self::ORDINARY | Self::PROJECTION_BASE | Self::SPREAD, reason) => reason,
+                (
+                    Self::BODY_INTERPOLATION,
+                    InvalidTemplateStructureReason::HelperOutsideWrapperSlot,
+                ) if classify_direct()? == Some(reason) => {
+                    return Ok(());
+                }
+                (Self::BODY_INTERPOLATION, reason) => reason,
                 _ => return Ok(()),
             };
             return Err(templates::invalid_template_structure(reason, span).into());
@@ -217,7 +236,10 @@ impl StoredTemplateUse {
         const_values: &ConstValueStore,
         span: Option<SourceSpan>,
     ) -> Result<(), ExpressionParseError> {
-        if matches!(self, Self::ORDINARY | Self::SPREAD) {
+        if matches!(
+            self,
+            Self::ORDINARY | Self::SPREAD | Self::BODY_INTERPOLATION
+        ) {
             let reason = expression_template_escape(
                 expression,
                 context,
@@ -235,9 +257,21 @@ impl StoredTemplateUse {
             } else {
                 span
             };
-            self.validate(reason, span)?;
+            self.validate(reason, span, || {
+                expression_template_escape(
+                    expression,
+                    context,
+                    expression_builder,
+                    const_values,
+                    false,
+                )
+            })?;
         }
         Ok(())
+    }
+
+    pub(super) fn reports_record_escape(self) -> bool {
+        matches!(self, Self::ORDINARY | Self::BODY_INTERPOLATION)
     }
 }
 
@@ -361,7 +395,9 @@ pub(crate) fn materialize_constant_template_expression(
         .metadata(original)
         .map(|metadata| metadata.synthetic_interface_provenance.clone())
         .unwrap_or_default();
-    let template = expression_builder.template(template, ValueMode::ImmutableOwned)?;
+    let type_id = expression_builder.view(expression_id)?.value_type_id()?;
+    let template =
+        expression_builder.typed_template(template, type_id, ValueMode::ImmutableOwned)?;
     Ok(expression_builder.with_synthetic_interface_provenance(template, provenance)?)
 }
 
@@ -377,23 +413,27 @@ pub(crate) fn reference_expression_from_declaration(
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let folded = const_values.value_for_path(&reference_arg.id);
     let default = reference_arg.value.default();
+    let classify = |include_record_members| {
+        if let Some(value) = folded.or(default) {
+            Ok(const_values.stored_template_escape(value, include_record_members))
+        } else if let Some(initializer) = reference_arg.value.initializer() {
+            expression_template_escape(
+                initializer,
+                context,
+                expression_builder,
+                const_values,
+                include_record_members,
+            )
+        } else {
+            Ok(None)
+        }
+    };
     let stored_structure = if stored_template_use == StoredTemplateUse::CONSTANT_COMPOSITION {
         None
-    } else if let Some(value) = folded.or(default) {
-        const_values
-            .stored_template_escape(value, stored_template_use == StoredTemplateUse::ORDINARY)
-    } else if let Some(initializer) = reference_arg.value.initializer() {
-        expression_template_escape(
-            initializer,
-            context,
-            expression_builder,
-            const_values,
-            stored_template_use == StoredTemplateUse::ORDINARY,
-        )?
     } else {
-        None
+        classify(stored_template_use.reports_record_escape())?
     };
-    stored_template_use.validate(stored_structure, base_span)?;
+    stored_template_use.validate(stored_structure, base_span, || classify(false))?;
     let initializer = reference_arg.value.initializer();
     // Ordered sites in a const body read the allocation already bound by the interpreter.
     // Structural helpers still need their authored template for composition.
@@ -405,6 +445,8 @@ pub(crate) fn reference_expression_from_declaration(
     let resolve_constant = !live_local
         && (context.kind.is_constant_context()
             || stored_template_use == StoredTemplateUse::CONSTANT_COMPOSITION
+            || (stored_template_use == StoredTemplateUse::BODY_INTERPOLATION
+                && stored_structure.is_some())
             || (stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
                 && (stored_structure.is_some()
                     || context.is_explicit_compile_time_constant(reference_arg))));

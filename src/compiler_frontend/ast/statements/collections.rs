@@ -191,12 +191,6 @@ pub(crate) fn parse_bracket_literal(
     ordered: Option<OrderedLiteralReceiver>,
 ) -> CollectionParseResult<BracketLiteral> {
     let token_stream = &mut *resources.token_stream;
-    let site = LiteralSite {
-        opening_span: token_stream.current_span(),
-        mismatch_context,
-        is_empty: head.is_empty,
-        value_mode: *resources.value_mode,
-    };
     let expected = match *resources.expected_type {
         ExpectedType::Known(type_id) => Some(type_id),
         _ => None,
@@ -238,6 +232,23 @@ pub(crate) fn parse_bracket_literal(
             None,
             expected.and_then(map_context),
         )
+    };
+    let supplies_literal_shape = if head.direct_assignment.is_some() {
+        map.is_some()
+    } else {
+        collection.is_some() || candidates.is_some()
+    };
+    let site = LiteralSite {
+        opening_span: token_stream.current_span(),
+        mismatch_context: if supplies_literal_shape
+            && ordered.is_some_and(|receiver| receiver.named_slot)
+        {
+            TypeMismatchContext::RoutedSlotLiteralEntry
+        } else {
+            mismatch_context
+        },
+        is_empty: head.is_empty,
+        value_mode: *resources.value_mode,
     };
 
     // Keep the authored `]` visible to operand diagnostics, but never let an
@@ -869,6 +880,9 @@ fn literal_entry_mismatch_context(
     enclosing_context: TypeMismatchContext,
     receiver: ValueReceiverContext,
 ) -> TypeMismatchContext {
+    if enclosing_context == TypeMismatchContext::RoutedSlotLiteralEntry {
+        return enclosing_context;
+    }
     let recovered = enclosing_context.is_catch_recovery();
     match receiver {
         ValueReceiverContext::CollectionElement if recovered => {
@@ -1881,6 +1895,8 @@ fn parse_collection_entries(
                     let ordered = OrderedLiteralReceiver {
                         store: store.element_type_id,
                         splice: splice.element_type_id,
+                        named_slot: build.element.mismatch_context
+                            == TypeMismatchContext::RoutedSlotLiteralEntry,
                     };
                     let environment = resources.type_interner.environment();
                     if let Some(type_id) = ordered.numeric_literal_target(environment) {

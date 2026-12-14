@@ -76,8 +76,10 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     /// Concrete argument or field receiver, consulted only by structural bracket intake.
     pub(crate) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
     pub(crate) ordered_literal_receiver: Option<OrderedLiteralReceiver>,
-    pub(crate) slot_intake:
+    pub(crate) structural_insert: Option<(
+        crate::compiler_frontend::ast::templates::tir::StructuralInsertOperand,
         Option<&'a crate::compiler_frontend::ast::templates::tir::SlotIntakeCursor>,
+    )>,
     pub(crate) value_mode: &'a ValueMode,
     pub(crate) trailing_policy: ExpressionTrailingPolicy,
     /// Stop a named-only value before an adjacent `name = value` entry so the shared list owner
@@ -128,6 +130,8 @@ pub(crate) enum NumericFragmentRetention {
 pub(crate) struct OrderedLiteralReceiver {
     pub(crate) store: TypeId,
     pub(crate) splice: TypeId,
+    /// Marks only the literal receiving context selected by named slot intake.
+    pub(crate) named_slot: bool,
 }
 
 impl OrderedLiteralReceiver {
@@ -168,7 +172,7 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
             cast_target_context: resources.cast_target_context,
             construction_receiver: None,
             ordered_literal_receiver: None,
-            slot_intake: None,
+            structural_insert: None,
             value_mode: resources.value_mode,
             trailing_policy,
             stop_at_named_entry: false,

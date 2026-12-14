@@ -1,4 +1,4 @@
-//! Checks that receiver diagnostics retain both complete operands through project report freezing.
+//! Checks receiver diagnostics and typed helper publication through project report freezing.
 
 use crate::build_system::build::build_project;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
@@ -100,6 +100,155 @@ fn second_head_receiver_covers_both_authored_operands() {
                 Some(operand),
                 "{source}"
             );
+        }
+    }
+}
+
+#[test]
+fn nonportable_named_and_guarded_helpers_cannot_be_exported() {
+    let directory = tempfile::tempdir().expect("create diagnostic project");
+    let root = directory.path();
+    fs::write(
+        root.join("@config.moth"),
+        "project #= (name = \"ordered_helper_export\")\nhtml #= ()\n",
+    )
+    .expect("write project config");
+    fs::write(root.join("@entry.moth"), "@typed helper\n").expect("write dependency");
+    fs::create_dir(root.join("typed")).expect("create provider directory");
+    for helper in [
+        "$export\nhelper #[I32] = [:[$slot named]]\n",
+        "$export\nhelper #[I32] = [:[$supplied named:[1]]]\n",
+        "$export\nhelper #= (part = [$in named:[1]])\n",
+        "$export\nhelper #String = [$in parent:[([:[$in child:C]])]]\n",
+    ] {
+        fs::write(root.join("typed/@mod.moth"), helper).expect("write exported helper");
+        let mut stops = DiagnosticDiscoveryStops::NONE;
+        let result = build_project(
+            &HtmlProjectBuilder::new(),
+            root.to_str().expect("project path is UTF-8"),
+            &[],
+            &BuildConfigInputSet::new(),
+            &mut stops,
+        )
+        .unwrap_or_else(|never| match never {});
+        let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+            panic!("expected a publication diagnostic for {helper}");
+        };
+        let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
+        let (_, error) = errors
+            .next()
+            .expect("publish rejects typed structural helpers");
+        assert_eq!(error.descriptor().code, "MOTH-RULE-0052", "{helper}");
+        assert_eq!(
+            error.reason_key(),
+            Some("invalid_template_slot.non_portable_typed_wrapper")
+        );
+        assert!(errors.next().is_none(), "{helper}");
+    }
+}
+
+#[test]
+fn imported_inserts_require_typed_publication_for_ordered_slots() {
+    let directory = tempfile::tempdir().expect("create diagnostic project");
+    let root = directory.path();
+    fs::write(
+        root.join("@config.moth"),
+        "project #= (name = \"portable_insert_boundaries\")\nhtml #= ()\n",
+    )
+    .expect("write project config");
+    fs::create_dir_all(root.join("facade/provider"))
+        .expect("create provider and facade directories");
+    fs::write(
+        root.join("facade/@mod.moth"),
+        "$export @provider\n@provider fill\n$export\nforwarded #= fill\n",
+    )
+    .expect("write re-export");
+    for (annotation, head, body, receiving, slot) in [
+        ("#=", "key", r#"[""]"#, "[I32]", "[$supplied key:[7]]"),
+        (
+            "#=",
+            "key",
+            "[$supplied live:]",
+            "[I32]",
+            "[$supplied key:[7]]",
+        ),
+        (
+            "#=",
+            "key",
+            "[$supplied live:\n    ]",
+            "[String]",
+            r#"[$supplied key:["G"]]"#,
+        ),
+        (
+            "#=",
+            "key",
+            r#"[if false:["bad"]]"#,
+            "[I32]",
+            "[$supplied key:[7]]",
+        ),
+        (
+            "#=",
+            "key",
+            r#"[loop 0 to 0 |i|:["bad"]]"#,
+            "[I32]",
+            "[$supplied key:[7]]",
+        ),
+        (
+            "#=",
+            "key, $raw",
+            "[$note:ignored]",
+            "[String]",
+            r#"[$supplied key:["G"]]"#,
+        ),
+        (
+            "#=",
+            "key, $html",
+            "[$note:ignored]",
+            "[I32]",
+            "[$slot key]",
+        ),
+        ("#String =", "key", "[1]", "[3 I32]", "[$slot key]"),
+        ("#=", "key", "", "[String]", "[$slot key]"),
+    ] {
+        fs::write(
+            root.join("facade/provider/@mod.moth"),
+            format!("$export\nfill {annotation} [$in {head}:{body}]\n"),
+        )
+        .expect("write exported insert");
+        for (import, application) in [
+            ("@facade/provider fill", "wrap, fill:"),
+            ("@facade forwarded", "wrap:[forwarded]"),
+        ] {
+            fs::write(
+                root.join("@entry.moth"),
+                format!("{import}\nwrap #{receiving} = [:{slot}]\nresult #{receiving} = [{application}]\n"),
+            )
+            .expect("write receiving application");
+            let mut stops = DiagnosticDiscoveryStops::NONE;
+            let result = build_project(
+                &HtmlProjectBuilder::new(),
+                root.to_str().expect("project path is UTF-8"),
+                &[],
+                &BuildConfigInputSet::new(),
+                &mut stops,
+            )
+            .unwrap_or_else(|never| match never {});
+            let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+                panic!("{application} accepted a portable insert for {receiving}: {body}");
+            };
+            let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
+            let (_, error) = errors.next().expect("portable helper diagnostic");
+            assert_eq!(
+                error.descriptor().code,
+                "MOTH-RULE-0052",
+                "{application}: {body}"
+            );
+            assert_eq!(
+                error.reason_key(),
+                Some("invalid_template_slot.imported_insert_non_text_operand"),
+                "{application}: {body}",
+            );
+            assert!(errors.next().is_none(), "{application}: {body}");
         }
     }
 }

@@ -16,8 +16,8 @@ use crate::compiler_frontend::ast::templates::styles::whitespace::TemplateWhites
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrStore, TemplateTirPhase, TemplateTirReference, TemplateWrapperReference,
 };
-use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
+use crate::compiler_frontend::compiler_messages::{DiagnosticBag, OrderedConstructionRestriction};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 
@@ -262,6 +262,8 @@ pub(crate) struct FormatterResult {
 //  Template Style Configuration
 // -------------------------
 
+pub(super) const RAW_STYLE_ID: &str = "raw";
+
 /// Configuration passed into a template head to define how it should be parsed and rendered.
 ///
 /// WHAT: non-recursive style metadata for a template: formatter, style ID,
@@ -283,6 +285,9 @@ pub struct Style {
     /// wrappers while still allowing wrappers declared on the child itself.
     pub skip_parent_child_wrappers: bool,
 
+    /// The authored directive that disallows ordered output, retained through copying.
+    pub(crate) ordered_directive_site: Option<(OrderedConstructionRestriction, SourceSpan)>,
+
     pub body_whitespace_policy: BodyWhitespacePolicy,
 
     /// When true, `[...]` brackets in the template body are treated as balanced
@@ -296,9 +301,58 @@ impl Style {
             id: "",
             formatter: None,
             skip_parent_child_wrappers: false,
+            ordered_directive_site: None,
             body_whitespace_policy: BodyWhitespacePolicy::DefaultTemplateBehavior,
             suppress_child_templates: false,
         }
+    }
+
+    /// Character-only styles cannot be committed as ordered element bodies.
+    pub(crate) fn ordered_output_restriction(&self) -> Option<OrderedConstructionRestriction> {
+        if self.formatter.is_some() {
+            Some(OrderedConstructionRestriction::Formatter)
+        } else if self.id == RAW_STYLE_ID {
+            Some(OrderedConstructionRestriction::RawFormatter)
+        } else {
+            None
+        }
+    }
+
+    /// Keep the authored restriction in the same priority order as ordinary ordered validation.
+    pub(super) fn record_ordered_directive(
+        &mut self,
+        restriction: OrderedConstructionRestriction,
+        span: SourceSpan,
+    ) {
+        use OrderedConstructionRestriction::{After, Before, Formatter, Fresh, RawFormatter};
+        let priority = |restriction| match restriction {
+            Formatter | RawFormatter => 0,
+            Before => 1,
+            After => 2,
+            Fresh => 3,
+            _ => unreachable!("only authored restricted directives are recorded"),
+        };
+        if self
+            .ordered_directive_site
+            .is_none_or(|(earlier, _)| priority(restriction) < priority(earlier))
+        {
+            self.ordered_directive_site = Some((restriction, span));
+        }
+    }
+
+    /// Restrictions on this template's own directives, independent of inherited wrappers.
+    pub(crate) fn ordered_directive_restriction(
+        &self,
+    ) -> Option<(OrderedConstructionRestriction, Option<SourceSpan>)> {
+        self.ordered_directive_site
+            .map(|(restriction, span)| (restriction, Some(span)))
+            .or_else(|| {
+                self.ordered_output_restriction()
+                    .or(self
+                        .skip_parent_child_wrappers
+                        .then_some(OrderedConstructionRestriction::Fresh))
+                    .map(|restriction| (restriction, None))
+            })
     }
 }
 

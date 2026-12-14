@@ -1,0 +1,291 @@
+@insert_facade/origin empty_member, empty_fill, rendered_number, inferred_guard, explicit_guard, inferred_multiline, explicit_multiline, markdown_word
+@insert_facade forwarded_empty, forwarded_number, forwarded_markdown
+
+panel #[I32] = [:
+    [$slot 1]
+    [$slot data = [90]]
+    [$supplied quiet:[8]]
+    [$slot 2]
+    [$supplied data:[9]]
+    [$slot data = [91]]
+    [$slot skipped = [92]]
+]
+
+-- The receiver reads the loose positions first/second regardless of the
+-- inserts interleaved in the authored fill. Its sites read data twice.
+mark {trace ~[I32], value I32 -> I32:
+    ~trace.push(value)
+    return value
+}
+ordered_trace {run Bool -> String:
+    inserts #= (data = [$in data:[3]], empty = [$in data:])
+    trace ~[I32] = []
+    values = [panel, [$in data:[mark(~trace, 1)]], mark(~trace, 2), inserts.data:
+        [$in quiet:[mark(~trace, 99)]]
+        [mark(~trace, 4)]
+        [inserts.empty]
+        [$in data:[mark(~trace, 5)]]
+        [$in skipped:[if run:[mark(~trace, 6)]]]
+    ]
+    return [:[loop trace |v|:([v])]/[loop values |v|:([v])]]
+}
+folded_defaults #= [panel:]
+folded_empty #= [panel:[$in data:][$in skipped:[if false:[6]]]]
+
+-- The inner application's presence cannot settle a guard authored in its fill.
+author #[I32] = [:[panel:[$in data:[$supplied quiet:[7]]][$in quiet:]][$slot tail]]
+folded_author_absent #= [author:]
+folded_author_present #= [author:[$in quiet:]]
+runtime_author {tail I32 -> [I32]:
+    return [author:[$in quiet:][$in tail:[tail]]]
+}
+
+rows #[[I32]] = [:[$slot row][$slot row]]
+folded_rows #= [rows:[$in row:[[1]]]]
+folded_siblings #= [:[rows:[$in row:[[1]]]][rows:[$in row:[[1]]]]]
+folded_iterations #= [loop 0 to 2: [rows:[$in row:[[1]]]]]
+make_row {value I32 -> [I32]: return [value]}
+runtime_rows {value I32 -> [[I32]]:
+    return [loop 0 to 2: [rows:[$in row:[make_row(value)]]]]
+}
+ReplayRows = |left [I32], same [I32], other [I32]|
+observe_identity {source [[I32]] -> String:
+    left = source.get(0) catch then []
+    same = source.get(1) catch then []
+    other = source.get(2) catch then []
+    record = ReplayRows(left, same, other)
+    owned ~= copy record
+    ~owned.left.push(9)
+    return [:[owned.same.length()]/[owned.other.length()]]
+}
+observe_folded #{source [[I32]] -> I32:
+    owned ~= copy source
+    first ~= ~owned.remove(0) catch then []
+    ~first.push(9)
+    same = owned.get(0) catch then []
+    return same.length()
+}
+folded_identity #= observe_folded(folded_rows)
+
+words #[String] = [:[$supplied word:["+"]][$slot word]]
+folded_words #= [words:[$in word:[""]["text"]]]
+stored_blank #= [$in word:]
+folded_blank #= [words, stored_blank:]
+runtime_words {word String? -> [String]:
+    return [words:[$in word:[if word is |selected|:[selected]]]]
+}
+
+capture_members #[I32] = [:[$slot state][$slot state][$slot effect]]
+change_members {members ~[I32] -> I32:
+    ~members.push(9)
+    return 8
+}
+before_change {-> [I32]:
+    members ~[I32] = [1]
+    return [capture_members:[$in state:[members]][$in effect:[change_members(~members)]]]
+}
+
+mixed_rows #[[I32]] = [:[$slot row][$slot runtime]]
+stored_row #= [$in row:[if true:[[1]]]]
+mixed_runtime_rows {row [I32] -> [[I32]]:
+    return [mixed_rows:[stored_row][$in runtime:[row]]]
+}
+
+word_parts #= (empty = [$in word:[""]], full = [$in word:["value"]])
+projected_words #= [words, word_parts.full:[word_parts.empty]]
+
+forward #[I32] = [:[$slot][$slot]]
+note_value {trace ~[I32] -> [I32]:
+    return [[forward:[$supplied active:[mark(~trace, 7)]]]:[$in active:]]
+}
+guard_runtime_replay {-> String:
+    trace ~[I32] = []
+    output = note_value(~trace)
+    return [:[loop trace |v|:([v])]/[loop output |v|:([v])]]
+}
+
+raw_left #= [:[$raw, $supplied mode:[1]]]
+raw_right #= [:[$supplied mode, $raw:[2]]]
+note_guard #= [:[$supplied key:[$note:ignored]][$supplied other:z]]
+text_guards #String = [:[raw_left:[$in mode:]][raw_right:[$in mode:]][$before "<b>", $after "</b>":[note_guard:[$in key:]]]]
+
+loop_words #[String] = [:[$slot word][$slot empty = ["fallback"]][$slot tail]]
+stored_loop #= [$in word:[loop 0 to 1:["body"]]]
+loop_parts #= (head = [$in word:[loop 0 to 1:["head"]]], empty = [$in empty:[loop 0 to 0:["never"]]])
+stored_loop_words {tail String -> [String]:
+    return [loop_words, loop_parts.head, loop_parts.empty:[stored_loop][$in tail:[tail]]]
+}
+
+note_numbers #[I32] = [:[1][$note:ignored]]
+note_only #[I32] = [:[2][$supplied active:[$note:ignored]]]
+selected_note #[I32] = [note_only:[$in active:]]
+
+-- A child insert is routed beside its parent, not instead of it.
+nested_numbers #[I32] = [:[$slot parent = [5]][$supplied parent:[9]][$slot child]]
+nested_text #String = [:[$slot parent = "fallback"][$supplied parent:P][$slot child]]
+nested_saved #= [$in parent:[$in child:[8]]]
+nested_saved_text #String = [$in parent:A[$in child:C]]
+nested_explicit #String = [$in parent:[4][$in child:[8]]]
+nested_projected #= (outer = (part = [$in parent:[4][$in child:[8]]]))
+nested_projected_text #= (part = [$in parent:[$in child:C]])
+number_fills {-> [I32]:
+    return [nested_numbers:[nested_saved]]
+}
+number_mixed #[I32] = [nested_numbers, nested_projected.outer.part:]
+number_explicit #[I32] = [nested_numbers:[nested_explicit]]
+text_inline #String = [nested_text:[$in parent:[$in child:C]]]
+text_saved #String = [nested_text:[nested_saved_text]]
+text_projected #String = [nested_text, nested_projected_text.part:]
+grouped_text_fill #String = [$in parent:[([:[$in child:C]])]]
+grouped_text_record #= (outer = (part = [$in parent:[([:[$in child:C]])]]))
+grouped_text_inline #String = [nested_text:[$in parent:[([:[$in child:C]])]]]
+grouped_text_saved #String = [nested_text:[grouped_text_fill]]
+grouped_text_projected #String = [nested_text, grouped_text_record.outer.part:]
+
+quiet_target #[I32] = [:[$slot parent = [5]][$supplied parent:[9]]]
+notes #= [$in parent:[$note:discarded]]
+layouts #= (outer = (part = [$in parent:
+    ]))
+quiet_note #[I32] = [quiet_target:[notes]]
+quiet_layout #[I32] = [quiet_target, layouts.outer.part:]
+
+pair_words #[String] = [:[$slot key][$slot child]]
+annotated_words #String = [$in key:["x"][$in child:["z"]]]
+from_annotation #[String] = [pair_words:[annotated_words]]
+text_presence_wrap #String = [:[$slot key = "fallback"][$supplied key:P]]
+from_import #String = [text_presence_wrap, empty_member:]
+from_reexport #String = [text_presence_wrap:[forwarded_empty]]
+from_empty_fill #String = [text_presence_wrap, empty_fill:]
+text_number_wrap #String = [$md,:[$slot key]]
+from_rendered_number #String = [text_number_wrap:[rendered_number]]
+from_forwarded_number #String = [text_number_wrap:[forwarded_number]]
+text_guard_wrap #String = [:[$slot key][$slot live]]
+inferred_stage #String = [text_guard_wrap:[inferred_guard][$in live:]]
+explicit_stage #String = [text_guard_wrap:[explicit_guard][$in live:]]
+inferred_text #String = [inferred_stage:[$in live:]]
+explicit_text #String = [explicit_stage:[$in live:]]
+multiline_inferred_stage #String = [text_guard_wrap:[inferred_multiline][$in live:]]
+multiline_explicit_stage #String = [text_guard_wrap:[explicit_multiline][$in live:]]
+multiline_inferred #String = [multiline_inferred_stage:[$in live:]]
+multiline_explicit #String = [multiline_explicit_stage:[$in live:]]
+plain_text_wrap #String = [:[$slot key]]
+local_markdown_word #String = [$in key, $md:["**word**"]]
+markdown_local #String = [plain_text_wrap:[local_markdown_word]]
+markdown_import #String = [plain_text_wrap:[markdown_word]]
+markdown_reexport #String = [plain_text_wrap:[forwarded_markdown]]
+decorated_piece #String = [$in key, $md, $before "{", $after "}":["x"]]
+decorated_fills #= (piece = decorated_piece)
+decorated_head #String = [plain_text_wrap, decorated_fills.piece:]
+decorated_body #String = [plain_text_wrap:[decorated_fills.piece]]
+char_piece #String = [$in key, $before "{", $after "}":["x"]]
+char_fills #= (piece = char_piece)
+char_wrap #[3 Char] = [:[$slot key]]
+decorated_chars #[3 Char] = [char_wrap:[char_fills.piece]]
+shared_fill #= (part = [$in key:[""]])
+shared_text #String = [text_presence_wrap:[shared_fill.part]]
+shared_ordered #[String] = [pair_words:[shared_fill.part]]
+named_words #[String] = [:[$slot key]]
+named_head_after #[String] = [named_words:[$in key, "x":["y"]]]
+named_head_before #[String] = [named_words:["x", $in key:["y"]]]
+wide_wrap #[U64] = [:[$slot key]]
+complete_wide #[U64] = [wide_wrap:[[$in key, 4294967296:]]]
+grouped_wide #[U64] = [wide_wrap:[([$in key, 4294967296:])]]
+nested_head_wide #[U64] = [wide_wrap, [:  [:[([$in key, 4294967296:])]]  ]:]
+nested_body_wide #[U64] = [wide_wrap:[:
+    [:[([$in key, 4294967296:])]]
+]]
+grouped_word #[String] = [named_words:[([$in key, "x":])]]
+wide_item #U64 = 4294967296
+wide_fill #String = [$in key:[wide_item]]
+wide_carriers #= (inner = (part = wide_fill))
+stored_carrier_head #[U64] = [wide_wrap, [:[wide_fill]]:]
+projected_carrier_body #[U64] = [wide_wrap:[([:[wide_carriers.inner.part]])]]
+wide_nested_wrap #[U64] = [:[$supplied parent:[7]][$slot child]]
+wide_nested_fill #[U64] = [$in parent:[:[$in child, 4294967296:]]]
+wide_nested_record #= (part = wide_nested_fill)
+wide_nested_saved #[U64] = [wide_nested_wrap:[wide_nested_fill]]
+wide_nested_projected #[U64] = [wide_nested_wrap:[wide_nested_record.part]]
+wide_nested_head #[U64] = [wide_nested_wrap:[$in parent, [:[$in child, 4294967296:]]:]]
+ordinary_carrier_value #String = "ordinary"
+ordinary_carrier #String = [plain_text_wrap:[$in key:[([:[ordinary_carrier_value]])]]]
+
+-- The receiver proves the bound on emitted output, not a discarded fill.
+fixed_guard #[1 Char] = [:[$supplied key:['P']]]
+fixed_discard #[1 Char] = [fixed_guard:[$in key:["long"]]]
+fixed_discard_before #[1 Char] = [fixed_guard:[$in key, $before "+":["long"]]]
+fixed_discard_after #[1 Char] = [fixed_guard:[$in key, $after "+":["long"]]]
+fixed_discard_grouped #[1 Char] = [fixed_guard:[([$in key:[['a', 'b']]])]]
+fixed_number_guard #[1 I32] = [:[$supplied key:[7]]]
+fixed_discard_splice #[1 I32] = [fixed_number_guard:[$in key:[[1, 2]]]]
+fixed_replay #[6 Char] = [:[$slot key][$slot key]]
+fixed_piece #String = [$in key:["abc"]]
+fixed_replayed #[6 Char] = [fixed_replay:[fixed_piece]]
+fixed_sibling_wrap #[3 I32] = [:[$slot parent][$slot child]]
+fixed_parent #[1 I32] = [$in parent:[1][$in child:[2][3]]]
+fixed_siblings #[3 I32] = [fixed_sibling_wrap:[fixed_parent]]
+
+-- Transparent controls retain numeric members through a String storage annotation.
+fixed_control_wrap #[2 I32] = [:[$slot key]]
+fixed_control_piece #String = [$in key:[if true:[1]]]
+fixed_control_record #= (part = fixed_control_piece)
+fixed_control_saved #[2 I32] = [fixed_control_wrap:[fixed_control_piece]]
+fixed_control_projected #[2 I32] = [fixed_control_wrap:[fixed_control_record.part]]
+
+-- Notes do not turn an insert-only operand into an ordinary text value.
+note_before_head #[U64] = [wide_wrap, [:[$note:ignored][$in key, 4294967296:]]:]
+note_after_head #[U64] = [wide_wrap, [:[([:[$in key, 4294967296:][$note:ignored]])]]:]
+
+-- Text storage retains typed operands through guards, loops, and value selections.
+wide_by_if #{enabled Bool -> U64:
+    return if enabled then 1 else wide_item
+}
+wide_by_match #{choice I32 -> U64:
+    if choice is:
+        0 => return wide_by_if(false)
+        else => return 1
+    ;
+}
+selected_wide #U64 = wide_by_match(0)
+guarded_wide_piece #String = [$in key:[$supplied activate:[wide_item]]]
+guarded_wide_nested #String = [$in key:[if true:[$supplied activate:[loop 0 to 1:[selected_wide]]]]]
+guarded_wide_record #= (part = guarded_wide_nested)
+guard_author #[U64] = [:[wide_wrap:[guarded_wide_piece]]]
+guard_projection_author #[U64] = [:[wide_wrap:[guarded_wide_record.part]]]
+activated_wide #[U64] = [guard_author:[$in activate:]]
+activated_projected #[U64] = [guard_projection_author:[$in activate:]]
+
+-- Declared insert heads retain nested fills without an application cursor.
+declared_row #[I32] = [3, 4]
+declared_wrap #[[I32]] = [:[$supplied parent:[[7]]][$slot child]]
+declared_part #[[I32]] = [$in child:[declared_row]]
+declared_record #= (part = declared_part)
+declared_group #[[I32]] = [$in parent, (declared_part):]
+declared_carrier #[[I32]] = [$in parent, [:[declared_part]]:]
+declared_projection #[[I32]] = [$in parent, [:[declared_record.part]]:]
+from_declared_group #[[I32]] = [declared_wrap:[declared_group]]
+from_declared_carrier #[[I32]] = [declared_wrap:[declared_carrier]]
+from_declared_projection #[[I32]] = [declared_wrap:[declared_projection]]
+
+-- Effect order, loose positions, and repeated defaults.
+~[:[ordered_trace(false)]|[ordered_trace(true)]]
+~[:[loop folded_defaults |v|:([v])]|[loop folded_empty |v|:([v])]|[loop folded_author_absent |v|:([v])]/[loop folded_author_present |v|:([v])]/[loop runtime_author(3) |v|:([v])]]
+-- Replay identity within an application, across siblings, and across iterations.
+~[:[folded_identity]|[observe_identity(folded_siblings)]|[observe_identity(folded_iterations)]|[observe_identity(runtime_rows(1))]]
+-- Empty or skipped members suppress defaults; later effects cannot change a captured splice.
+~[:[loop folded_words |word|:([word])]|[loop folded_blank |word|:([word])]|[loop runtime_words(none) |word|:([word])]/[loop runtime_words("") |word|:([word])]|[loop before_change() |v|:([v])]]
+~[:[loop mixed_runtime_rows([2]) |row|:[loop row |n|:([n])];]|[loop projected_words |word|:([word])]|[guard_runtime_replay()]|[text_guards]]
+-- Loop and note contributions; nested inserts route beside the outer key.
+~[:[loop stored_loop_words("tail") |word|:([word])]|[loop note_numbers |n|:([n])][loop selected_note |n|:([n])]]
+~[:[loop number_fills() |v|:([v])]/[loop number_mixed |v|:([v])]/[loop number_explicit |v|:([v])]|[text_inline]/[text_saved]/[text_projected]|[loop quiet_note |v|:[v]]/[loop quiet_layout |v|:[v]]]
+-- Portable text presence, explicit versus inferred guards, and decorated fills.
+~[:[loop from_annotation |v|:([v])]|[from_import]/[from_reexport]/[from_empty_fill]|[from_rendered_number]/[from_forwarded_number]|[inferred_text]/[explicit_text]]
+~[:[multiline_inferred]/[multiline_explicit]|[markdown_local]/[markdown_import]/[markdown_reexport]|[decorated_head]/[decorated_body]/[loop decorated_chars |c|:[c]]|[shared_text]/[loop shared_ordered |v|:([v])]|[loop named_head_after |v|:([v])]/[loop named_head_before |v|:([v])]|[loop complete_wide |v|:[v]]/[loop grouped_wide |v|:[v]]/[loop grouped_word |v|:([v])]]
+-- Complete and grouped carriers, including wide members that cannot default to I32.
+~[:[loop nested_head_wide |v|:[v]]/[loop nested_body_wide |v|:[v]]|[grouped_text_inline]/[grouped_text_saved]/[grouped_text_projected]]
+~[:[loop stored_carrier_head |v|:[v]]/[loop projected_carrier_body |v|:[v]]|[loop wide_nested_saved |v|:([v])]/[loop wide_nested_projected |v|:([v])]/[loop wide_nested_head |v|:([v])]|[ordinary_carrier]]
+-- Bound proof after guard-only discard; declared row heads preserve both ranks.
+~[:[loop fixed_discard |c|:[c]]/[loop fixed_discard_before |c|:[c]]/[loop fixed_discard_after |c|:[c]]|[loop from_declared_group |row|:[loop row |v|:([v])];]/[loop from_declared_carrier |row|:[loop row |v|:([v])];]/[loop from_declared_projection |row|:[loop row |v|:([v])];]]
+-- Bound proof counts replay and sibling routes, but not discarded literal members.
+~[:[loop fixed_discard_grouped |c|:[c]]/[loop fixed_discard_splice |v|:[v]]|[loop fixed_replayed |c|:[c]]|[loop fixed_siblings |v|:([v])]|[loop fixed_control_saved |v|:[v]]/[loop fixed_control_projected |v|:[v]]]
+-- Notes are transparent; selected stored and projected guards keep wide members.
+~[:[loop note_before_head |v|:[v]]/[loop note_after_head |v|:[v]]|[loop activated_wide |v|:[v]]/[loop activated_projected |v|:[v]]]

@@ -58,6 +58,7 @@ unit_code! {
         CatchRecoveryCollectionElement = 21,
         CatchRecoveryMapKey = 22,
         CatchRecoveryMapValue = 23,
+        RoutedSlotLiteralEntry = 24,
     }
 }
 
@@ -200,6 +201,17 @@ diagnostic_family! {
         view: TypeMismatchView,
         render: render_type_mismatch,
     }
+}
+
+/// A receiving caller can retain the exact operand span while replacing a
+/// literal-entry mismatch with its own receiving-boundary diagnostic.
+pub(crate) fn draft_routed_slot_literal_mismatch(draft: &DiagnosticDraft) -> Option<TypeId> {
+    use super::super::facts::FactCodec;
+    if !std::ptr::eq(draft.core.family, &TYPE_MISMATCH) || draft.core.pending_facts & 0b10 == 0 {
+        return None;
+    }
+    let context = UnitFact::<TypeMismatchContext>::decode(&draft.core.facts[2..3])?;
+    (context == TypeMismatchContext::RoutedSlotLiteralEntry).then_some(TypeId(draft.core.facts[1]))
 }
 
 diagnostic_family! {

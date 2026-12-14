@@ -459,19 +459,12 @@ fn prepare_tir_view_in_scope(
         .get_template(view.root_ref())
         .ok_or_else(|| missing_template_error(view.root_ref()))?;
 
-    // A `$in` root with no nested insertions is itself the escaped helper. Its body may be
-    // runtime-dependent, but the helper identity must survive `Value` preparation so finalization
-    // can reject it before HIR. A const-evaluable standalone helper is a `SlotInsertHelper` in
-    // both modes. A runtime-dependent one stays `NonConst`, so const gates keep their existing
-    // non-constant diagnostic, and only `Value` preparation carries the helper identity through
-    // the outcome. Nested insertions remain contributions an owning template must resolve, so
-    // they keep their existing runtime classification.
-    let standalone_slot_insert =
-        matches!(template.kind, TemplateType::SlotInsert(_)) && !facts.has_slot_insertions;
-    let const_evaluable_helper = standalone_slot_insert && facts.const_evaluable;
-    let value_mode_helper =
-        standalone_slot_insert && matches!(mode, TemplatePreparationMode::Value);
-
+    // A helper root owns its direct nested contributions until a receiver
+    // routes the whole group. Root identity survives even when its body
+    // cannot be evaluated as a compile-time constant.
+    let slot_insert = matches!(template.kind, TemplateType::SlotInsert(_));
+    let const_evaluable_helper = slot_insert && facts.const_evaluable;
+    let value_mode_helper = slot_insert && matches!(mode, TemplatePreparationMode::Value);
     // A structural directive is never a compile-time value. A const-evaluable standalone helper
     // was already classified above; every other structural shape is non-const.
     let not_a_const_value = !facts.const_evaluable

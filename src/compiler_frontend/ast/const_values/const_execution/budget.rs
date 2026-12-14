@@ -959,7 +959,9 @@ pub(super) fn occurrence_payload_allocation(payload: &ConstValuePayload) -> (usi
             use crate::compiler_frontend::ast::const_values::store::StoredConstTemplate;
             let (bytes, slots) = folded.as_ref().map_or((0, 0), folded_pieces);
             let template_bytes = match template {
-                StoredConstTemplate::Portable(template) => template.cloned_allocation_bytes(),
+                StoredConstTemplate::Portable { projection, .. } => {
+                    projection.cloned_allocation_bytes()
+                }
                 // The AST store owns the schema allocation before const execution.
                 StoredConstTemplate::Local { .. } => 0,
             };

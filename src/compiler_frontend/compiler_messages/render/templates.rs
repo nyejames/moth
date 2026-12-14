@@ -66,6 +66,9 @@ pub(crate) fn invalid_template_slot_message(
         InvalidTemplateSlotReason::NonPortableTypedWrapper => {
             "An open wrapper with a non-text output or slot cannot cross a module boundary yet. Apply it locally and export the completed value instead.".to_owned()
         }
+        InvalidTemplateSlotReason::ImportedInsertNonTextOperand => {
+            "Imported inserts only fill character-text slots. Routing an imported insert to a typed or ordered slot requires typed helper publication. Apply it in its defining module and export the completed value instead.".to_owned()
+        }
         InvalidTemplateSlotReason::DefaultSlotInChildDecorator => {
             "A `$before` or `$after` value may only contain named slots. An unnamed `[$slot]` would add a second child insertion point; use `[$slot name]` instead.".to_string()
         }
@@ -675,12 +678,6 @@ fn ordered_construction_restriction_message(
     restriction: OrderedConstructionRestriction,
 ) -> &'static str {
     match restriction {
-        OrderedConstructionRestriction::Insert => {
-            "Named inserts cannot appear in an ordered construction."
-        }
-        OrderedConstructionRestriction::Supplied => {
-            "`$supplied` cannot appear in an ordered construction."
-        }
         OrderedConstructionRestriction::Before => "`$before` cannot wrap an ordered construction.",
         OrderedConstructionRestriction::After => "`$after` cannot wrap an ordered construction.",
         OrderedConstructionRestriction::Fresh => {

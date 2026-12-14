@@ -231,7 +231,7 @@ pub(in crate::compiler_frontend::ast::templates) struct ControlFlowRenderUnitReq
         &'a mut AstExpressionBuilder,
     pub(in crate::compiler_frontend::ast::templates) const_values: &'a mut ConstValueStore,
     pub(in crate::compiler_frontend::ast::templates) string_table: &'a mut StringTable,
-    pub(in crate::compiler_frontend::ast::templates) environment: &'a TypeEnvironment,
+    pub(in crate::compiler_frontend::ast::templates) environment: &'a mut TypeEnvironment,
 }
 
 enum ControlFlowRenderTarget {

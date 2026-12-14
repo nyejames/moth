@@ -164,7 +164,7 @@ fn hash_in_expression_position_rejected() {
     let mut state = ExpressionDispatchState {
         construction_receiver: None,
         ordered_literal_receiver: None,
-        slot_intake: None,
+        structural_insert: None,
         expected_type: &mut expected_type,
         cast_target_context: &mut CastTargetContext::None,
         value_mode: &ValueMode::ImmutableOwned,
@@ -241,7 +241,7 @@ fn negative_token_before_identifier_pushes_unary_negation_operator() {
     let mut state = ExpressionDispatchState {
         construction_receiver: None,
         ordered_literal_receiver: None,
-        slot_intake: None,
+        structural_insert: None,
         expected_type: &mut expected_type,
         cast_target_context: &mut CastTargetContext::None,
         value_mode: &ValueMode::ImmutableOwned,

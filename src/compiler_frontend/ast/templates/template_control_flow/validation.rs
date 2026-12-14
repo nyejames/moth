@@ -1,13 +1,12 @@
 //! Validation entry points for structured template control flow.
 //!
-//! Runtime-capable templates are validated for escaped helper artifacts that
-//! should have been composed or routed into AST-owned slot application plans.
-//!
-//! Const-required foldability has no entry point here. Construction prepares the
-//! const view once through `TemplatePreparationMode::ConstRequired` and carries
-//! that proof into folding, so a second validation entry would be a second
-//! classifier of the same view.
+//! Runtime-capable constructions and const insert helpers use the same
+//! placement rule for unresolved inserts under controls. Const foldability
+//! remains a separate preparation decision.
 
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExpressionOperationView, ExpressionView,
+};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::template::Template;
@@ -42,19 +41,17 @@ pub(crate) struct EscapedInsertSite {
 ///      insertion can explain which insert escaped and which slot its parent would need.
 pub(crate) fn first_escaped_insert_site(
     view: &TirView<'_>,
+    expressions: &AstExpressionBuilder,
 ) -> Result<Option<EscapedInsertSite>, TemplateError> {
     let root_node_id = view.root_template()?.root;
     let mut visiting = HashSet::from([view.identity()]);
-    tir_view_subtree_first_escaped_insert(view, root_node_id, &mut visiting)
+    tir_view_subtree_first_escaped_insert(view, root_node_id, expressions, &mut visiting)
 }
 
-/// Rejects slot composition artifacts that would otherwise reach runtime
-/// control-flow lowering.
+/// Rejects escaped inserts before runtime lowering or const helper routing.
 ///
-/// Compile-time-required callers do not run this check because their prepared
-/// view is validated and folded through the const-mode path. Runtime
-/// construction gates the walk on preparation's escaped-insert fact so it can
-/// locate any helper that remains inside a control-flow body.
+/// Preparation gates this walk on its escaped-insert fact. Const helpers are
+/// checked before a guard-only receiving application could discard a body.
 ///
 /// WHAT: constructs the exact module-store `TirView` from the template's
 ///       durable reference and checks every reachable control-flow body.
@@ -63,6 +60,7 @@ pub(crate) fn first_escaped_insert_site(
 pub(crate) fn validate_runtime_template_control_flow_slot_artifacts(
     template: &Template,
     tir_store: &TemplateIrStore,
+    expressions: &AstExpressionBuilder,
 ) -> Result<(), TemplateError> {
     let reference = &template.tir_reference;
     let view = TirView::new(
@@ -72,7 +70,7 @@ pub(crate) fn validate_runtime_template_control_flow_slot_artifacts(
         reference.context,
     )
     .map_err(TemplateError::from)?;
-    validate_runtime_tir_view_control_flow_slot_artifacts(&view)
+    validate_runtime_tir_view_control_flow_slot_artifacts(&view, expressions)
 }
 
 /// Validates every reachable runtime control-flow body through a module-store
@@ -89,11 +87,12 @@ pub(crate) fn validate_runtime_template_control_flow_slot_artifacts(
 ///      propagates as an internal error when missing.
 fn validate_runtime_tir_view_control_flow_slot_artifacts(
     view: &TirView<'_>,
+    expressions: &AstExpressionBuilder,
 ) -> Result<(), TemplateError> {
     let root_node_id = view.root_template()?.root;
     let mut visiting = HashSet::from([view.identity()]);
 
-    validate_runtime_tir_view_node(view, root_node_id, &mut visiting)
+    validate_runtime_tir_view_node(view, root_node_id, expressions, &mut visiting)
 }
 
 /// Validates every reachable runtime control-flow body in a module-store view.
@@ -106,20 +105,21 @@ fn validate_runtime_tir_view_control_flow_slot_artifacts(
 fn validate_runtime_tir_view_node(
     view: &TirView<'_>,
     node_ref: TemplateIrNodeId,
+    expressions: &AstExpressionBuilder,
     visiting: &mut HashSet<TirViewIdentity>,
 ) -> Result<(), TemplateError> {
     let node = view.effective_node(node_ref)?;
     match &node.kind {
         TemplateIrNodeKind::SuppliedGuard { body, .. } => {
-            validate_runtime_tir_view_node(view, *body, visiting)?;
+            validate_runtime_tir_view_node(view, *body, expressions, visiting)?;
         }
 
         TemplateIrNodeKind::Conditional { body, .. } => {
             let body = *body;
             let node_span = node.span;
 
-            validate_runtime_tir_view_control_flow_body(view, body, node_span)?;
-            validate_runtime_tir_view_node(view, body, visiting)?;
+            validate_runtime_tir_view_control_flow_body(view, body, node_span, expressions)?;
+            validate_runtime_tir_view_node(view, body, expressions, visiting)?;
         }
 
         TemplateIrNodeKind::Loop {
@@ -131,39 +131,57 @@ fn validate_runtime_tir_view_node(
             let aggregate_wrapper = *aggregate_wrapper;
             let node_span = node.span;
 
-            validate_runtime_tir_view_control_flow_body(view, body, node_span)?;
-            validate_runtime_tir_view_node(view, body, visiting)?;
+            validate_runtime_tir_view_control_flow_body(view, body, node_span, expressions)?;
+            validate_runtime_tir_view_node(view, body, expressions, visiting)?;
 
             if let Some(wrapper_id) = aggregate_wrapper {
-                validate_runtime_tir_view_node(view, wrapper_id, visiting)?;
+                validate_runtime_tir_view_node(view, wrapper_id, expressions, visiting)?;
             }
         }
 
         TemplateIrNodeKind::Sequence { children } => {
             for &child in children {
-                validate_runtime_tir_view_node(view, child, visiting)?;
+                validate_runtime_tir_view_node(view, child, expressions, visiting)?;
             }
         }
 
         TemplateIrNodeKind::ChildTemplate { reference, .. } => {
             let child_view = view.structural_child(*reference)?;
-            validate_runtime_qualified_child_view(child_view, visiting)?;
+            validate_runtime_qualified_child_view(child_view, expressions, visiting)?;
         }
 
         TemplateIrNodeKind::InsertContribution { template } => {
             let helper_view = view.structural_helper(*template)?;
-            validate_runtime_qualified_child_view(helper_view, visiting)?;
+            validate_runtime_qualified_child_view(helper_view, expressions, visiting)?;
+        }
+
+        TemplateIrNodeKind::DynamicExpression {
+            expression,
+            site_id,
+            ..
+        } => {
+            let expression = view
+                .effective_expression_for_site(expressions, *site_id)?
+                .map_or_else(|| expressions.view(*expression), Ok)?;
+            find_in_expression_templates(expression, &mut |template| {
+                let child_view = view.nested_template_value(template.tir_reference)?;
+                validate_runtime_qualified_child_view(child_view, expressions, visiting)?;
+                Ok(None::<()>)
+            })?;
         }
 
         TemplateIrNodeKind::Text { .. }
-        | TemplateIrNodeKind::DynamicExpression { .. }
         | TemplateIrNodeKind::Slot { .. }
         | TemplateIrNodeKind::AggregateOutput
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => {}
-        // A retained position is pending compiler construction data with no payload and no
-        // children: body-root completion replaces it before the runtime template is published.
-        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => {}
+        TemplateIrNodeKind::RetainedNumericIntake(role) => {
+            if let Some(body) = role.control_body() {
+                validate_runtime_tir_view_control_flow_body(view, body, node.span, expressions)?;
+                validate_runtime_tir_view_node(view, body, expressions, visiting)?;
+            }
+        }
+        TemplateIrNodeKind::Provenance(_) => {}
     }
 
     Ok(())
@@ -178,6 +196,7 @@ fn validate_runtime_tir_view_node(
 ///       recursion through mutually-referencing child templates.
 fn validate_runtime_qualified_child_view(
     child_view: TirView<'_>,
+    expressions: &AstExpressionBuilder,
     visiting: &mut HashSet<TirViewIdentity>,
 ) -> Result<(), TemplateError> {
     let cycle_key = child_view.identity();
@@ -186,7 +205,8 @@ fn validate_runtime_qualified_child_view(
     }
 
     let child_root_node = child_view.root_template()?.root;
-    let result = validate_runtime_tir_view_node(&child_view, child_root_node, visiting);
+    let result =
+        validate_runtime_tir_view_node(&child_view, child_root_node, expressions, visiting);
 
     visiting.remove(&cycle_key);
     result
@@ -200,11 +220,17 @@ fn validate_runtime_tir_view_control_flow_body(
     view: &TirView<'_>,
     body_root: TemplateIrNodeId,
     span: Option<SourceSpan>,
+    expressions: &AstExpressionBuilder,
 ) -> Result<(), TemplateError> {
     let mut escaped_insert_visiting = HashSet::from([view.identity()]);
 
-    if tir_view_subtree_first_escaped_insert(view, body_root, &mut escaped_insert_visiting)?
-        .is_some()
+    if tir_view_subtree_first_escaped_insert(
+        view,
+        body_root,
+        expressions,
+        &mut escaped_insert_visiting,
+    )?
+    .is_some()
     {
         return Err(templates::invalid_template_structure(
             InvalidTemplateStructureReason::RuntimeControlFlowUnresolvedInsert,
@@ -229,20 +255,23 @@ fn validate_runtime_tir_view_control_flow_body(
 fn tir_view_subtree_first_escaped_insert(
     view: &TirView<'_>,
     node_ref: TemplateIrNodeId,
+    expressions: &AstExpressionBuilder,
     visiting: &mut HashSet<TirViewIdentity>,
 ) -> Result<Option<EscapedInsertSite>, TemplateError> {
     let node = view.effective_node(node_ref)?;
     let node_span = node.span;
     match &node.kind {
         TemplateIrNodeKind::SuppliedGuard { body, .. } => {
-            tir_view_subtree_first_escaped_insert(view, *body, visiting)
+            tir_view_subtree_first_escaped_insert(view, *body, expressions, visiting)
         }
 
         TemplateIrNodeKind::Slot { .. } => Ok(None),
 
         TemplateIrNodeKind::Sequence { children } => {
             for &child in children {
-                if let Some(site) = tir_view_subtree_first_escaped_insert(view, child, visiting)? {
+                if let Some(site) =
+                    tir_view_subtree_first_escaped_insert(view, child, expressions, visiting)?
+                {
                     return Ok(Some(site));
                 }
             }
@@ -250,7 +279,7 @@ fn tir_view_subtree_first_escaped_insert(
         }
 
         TemplateIrNodeKind::Conditional { body, .. } => {
-            tir_view_subtree_first_escaped_insert(view, *body, visiting)
+            tir_view_subtree_first_escaped_insert(view, *body, expressions, visiting)
         }
 
         TemplateIrNodeKind::Loop {
@@ -261,13 +290,15 @@ fn tir_view_subtree_first_escaped_insert(
             let body = *body;
             let aggregate_wrapper = *aggregate_wrapper;
 
-            if let Some(site) = tir_view_subtree_first_escaped_insert(view, body, visiting)? {
+            if let Some(site) =
+                tir_view_subtree_first_escaped_insert(view, body, expressions, visiting)?
+            {
                 return Ok(Some(site));
             }
 
             match aggregate_wrapper {
                 Some(wrapper_id) => {
-                    tir_view_subtree_first_escaped_insert(view, wrapper_id, visiting)
+                    tir_view_subtree_first_escaped_insert(view, wrapper_id, expressions, visiting)
                 }
                 None => Ok(None),
             }
@@ -275,26 +306,80 @@ fn tir_view_subtree_first_escaped_insert(
 
         TemplateIrNodeKind::ChildTemplate { reference, .. } => {
             let child_view = view.structural_child(*reference)?;
-            runtime_child_view_first_escaped_insert(child_view, node_span, None, visiting)
+            runtime_child_view_first_escaped_insert(
+                child_view,
+                node_span,
+                None,
+                expressions,
+                visiting,
+            )
         }
 
         TemplateIrNodeKind::InsertContribution { template } => {
             let helper_view = view.structural_helper(*template)?;
             let insert_name = view.store().insert_contribution_name(node_ref);
-            runtime_child_view_first_escaped_insert(helper_view, node_span, insert_name, visiting)
+            runtime_child_view_first_escaped_insert(
+                helper_view,
+                node_span,
+                insert_name,
+                expressions,
+                visiting,
+            )
+        }
+
+        TemplateIrNodeKind::DynamicExpression {
+            expression,
+            site_id,
+            ..
+        } => {
+            let expression = view
+                .effective_expression_for_site(expressions, *site_id)?
+                .map_or_else(|| expressions.view(*expression), Ok)?;
+            find_in_expression_templates(expression, &mut |template| {
+                let child_view = view.nested_template_value(template.tir_reference)?;
+                runtime_child_view_first_escaped_insert(
+                    child_view,
+                    template.span.or(node_span),
+                    None,
+                    expressions,
+                    visiting,
+                )
+            })
         }
 
         TemplateIrNodeKind::Text { .. }
-        | TemplateIrNodeKind::DynamicExpression { .. }
         | TemplateIrNodeKind::AggregateOutput
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => Ok(None),
-        // A retained position holds no insert helper: its value is installed by body-root
-        // completion, and this scan runs on published runtime templates.
-        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => {
-            Ok(None)
+        TemplateIrNodeKind::RetainedNumericIntake(role) => {
+            if let Some(body) = role.control_body() {
+                tir_view_subtree_first_escaped_insert(view, body, expressions, visiting)
+            } else {
+                Ok(None)
+            }
         }
+        TemplateIrNodeKind::Provenance(_) => Ok(None),
     }
+}
+
+fn find_in_expression_templates<T>(
+    expression: ExpressionView<'_>,
+    visit: &mut impl FnMut(&Template) -> Result<Option<T>, TemplateError>,
+) -> Result<Option<T>, TemplateError> {
+    if let ExpressionOperationView::Template(template) = expression.operation() {
+        return visit(template);
+    }
+    let mut found = Ok(None);
+    expression.visit_child_ids(&mut |child| {
+        if matches!(found, Ok(None)) {
+            found = expression
+                .store()
+                .view(child)
+                .map_err(TemplateError::from)
+                .and_then(|child| find_in_expression_templates(child, visit));
+        }
+    })?;
+    found
 }
 
 /// Checks a module-store child view for an escaped insert.
@@ -308,6 +393,7 @@ fn runtime_child_view_first_escaped_insert(
     child_view: TirView<'_>,
     authored_span: Option<SourceSpan>,
     insert_name: Option<StringId>,
+    expressions: &AstExpressionBuilder,
     visiting: &mut HashSet<TirViewIdentity>,
 ) -> Result<Option<EscapedInsertSite>, TemplateError> {
     let cycle_key = child_view.identity();
@@ -331,7 +417,8 @@ fn runtime_child_view_first_escaped_insert(
     }
 
     let child_root_node = child_template.root;
-    let result = tir_view_subtree_first_escaped_insert(&child_view, child_root_node, visiting);
+    let result =
+        tir_view_subtree_first_escaped_insert(&child_view, child_root_node, expressions, visiting);
 
     visiting.remove(&cycle_key);
     result

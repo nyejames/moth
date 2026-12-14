@@ -317,7 +317,7 @@ fn expand_tir_slot_placeholders_from_node(
     let capture = store
         .get_node(node_id)
         .and_then(|node| node.ordered_slot_capture);
-    let expanded = expand_slot_node_inner(
+    let mut expanded = expand_slot_node_inner(
         store,
         services,
         node_id,
@@ -327,7 +327,18 @@ fn expand_tir_slot_placeholders_from_node(
         scope,
     )?;
     if let Some(capture) = capture {
-        store.node_mut(expanded)?.ordered_slot_capture = Some(capture);
+        if expanded != node_id {
+            // A selected guard can return an existing body (possibly another
+            // capture). Give the outer source its own edge, not the body's identity.
+            let mut source = TemplateIrNode::new(
+                TemplateIrNodeKind::Sequence {
+                    children: vec![expanded],
+                },
+                store.get_node(node_id).and_then(|node| node.span),
+            );
+            source.ordered_slot_capture = Some(capture);
+            expanded = store.push_node(source);
+        }
         named_filled_wrapper_sets
             .capture_remaps
             .insert(node_id, expanded);
@@ -374,6 +385,7 @@ fn expand_slot_node_inner(
                     // resulting tree keeps the composed sequence flat instead
                     // of leaving nested sequences around every slot.
                     if let Some(expanded_node) = store.get_node(expanded_child_id)
+                        && expanded_node.ordered_slot_capture.is_none()
                         && let TemplateIrNodeKind::Sequence {
                             children: contribution_children,
                         } = &expanded_node.kind

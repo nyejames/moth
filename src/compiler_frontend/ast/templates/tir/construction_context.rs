@@ -85,6 +85,7 @@ pub(crate) struct TemplateConstructionContext {
     head_node_count: u32,
     pub(in crate::compiler_frontend::ast::templates) head_receiver: Option<HeadReceiver>,
     pub(in crate::compiler_frontend::ast::templates) has_head_insert: bool,
+    pub(in crate::compiler_frontend::ast::templates) is_slot_insert_head: bool,
     pub(in crate::compiler_frontend::ast::templates) single_expression_child: bool,
     control_flow_node_id: Option<TemplateIrNodeId>,
     span: Option<SourceSpan>,
@@ -99,6 +100,8 @@ pub(crate) struct TemplateConstructionContext {
     pub(in crate::compiler_frontend::ast::templates) enclosing_output: Option<ConstructionOutput>,
     pub(in crate::compiler_frontend::ast::templates) inherited_slot_output: Option<ConstructionOutput>,
     pub(in crate::compiler_frontend::ast::templates) inherited_slot_intake: Option<super::SlotIntakeCursor>,
+    pub(in crate::compiler_frontend::ast::templates) carrier_insert:
+        Option<(super::StructuralInsertOperand, Option<super::SlotIntakeCursor>)>,
     pub(in crate::compiler_frontend::ast::templates) contributions: Vec<ConstructionContribution>,
     pub(in crate::compiler_frontend::ast::templates) pending_slot_defaults: Vec<(
         TemplateIrNodeId,
@@ -109,8 +112,8 @@ pub(crate) struct TemplateConstructionContext {
     pub(in crate::compiler_frontend::ast::templates) weak_numeric_family:
         Option<crate::compiler_frontend::ast::numeric_construction::NumericFamily>,
     pub(in crate::compiler_frontend::ast::templates) inferred_control_bodies: Vec<TemplateIrNodeId>,
-    pub(in crate::compiler_frontend::ast::templates) inferred_controls:
-        Vec<(TemplateIrNodeId, Self)>,
+    pub(in crate::compiler_frontend::ast::templates) inferred_structural_children:
+        Vec<InferredStructuralChild>,
     pub(in crate::compiler_frontend::ast::templates) first_spread_witness: Option<SourceSpan>,
     spread_hint: Option<ConstructionOutput>,
     pub(in crate::compiler_frontend::ast::templates) classified_head:
@@ -118,9 +121,19 @@ pub(crate) struct TemplateConstructionContext {
     pub(in crate::compiler_frontend::ast::templates) ordered_spread_receiver:
         Option<OrderedLiteralReceiver>,
     pub(in crate::compiler_frontend::ast::templates) text_body_interpolation: bool,
+    pub(in crate::compiler_frontend::ast::templates) retain_body_operand: bool,
+    pub(in crate::compiler_frontend::ast::templates) retain_text_slot_operands: bool,
     pub(in crate::compiler_frontend::ast::templates) raw_body_text: bool,
     pub(in crate::compiler_frontend::ast::templates) unrouted_head_scalar:
         Option<(TypeId, Option<SourceSpan>)>,
+}
+
+#[derive(Debug)]
+pub(in crate::compiler_frontend::ast::templates) struct InferredStructuralChild {
+    pub(in crate::compiler_frontend::ast::templates) root: TemplateIrNodeId,
+    pub(in crate::compiler_frontend::ast::templates) child: TemplateConstructionContext,
+    pub(in crate::compiler_frontend::ast::templates) authored_empty: bool,
+    pub(in crate::compiler_frontend::ast::templates) is_guard: bool,
 }
 
 /// True when this node is (or will complete into) a control-flow owner root.
@@ -142,6 +155,7 @@ impl TemplateConstructionContext {
         Self {
             store,
             children: Vec::new(),
+            is_slot_insert_head: false,
             head_node_count: 0,
             head_receiver: None,
             has_head_insert: false,
@@ -153,17 +167,20 @@ impl TemplateConstructionContext {
             enclosing_output: None,
             inherited_slot_output: None,
             inherited_slot_intake: None,
+            carrier_insert: None,
             contributions: Vec::new(),
             inferred_element: None,
             pending_slot_defaults: Vec::new(),
             weak_numeric_family: None,
             inferred_control_bodies: Vec::new(),
-            inferred_controls: Vec::new(),
+            inferred_structural_children: Vec::new(),
             first_spread_witness: None,
             spread_hint: None,
             classified_head: None,
             ordered_spread_receiver: None,
             text_body_interpolation: false,
+            retain_body_operand: false,
+            retain_text_slot_operands: false,
             raw_body_text: false,
             unrouted_head_scalar: None,
         }
@@ -209,9 +226,11 @@ impl TemplateConstructionContext {
         ))
     }
 
-    pub(in crate::compiler_frontend::ast::templates) fn append_inferred_control(
+    pub(in crate::compiler_frontend::ast::templates) fn append_inferred_structural_child(
         &mut self,
+        guard: Option<SlotKey>,
         child: Self,
+        authored_empty: bool,
     ) {
         let root = self.store.borrow_mut().push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Sequence {
@@ -219,27 +238,51 @@ impl TemplateConstructionContext {
             },
             child.span,
         ));
-        self.children.push(root);
-        self.inferred_controls.push((root, child));
+        if let Some(key) = guard {
+            self.push_supplied_guard(key, root, child.span);
+        } else {
+            self.children.push(root);
+        }
+        self.inferred_structural_children
+            .push(InferredStructuralChild {
+                root,
+                child,
+                authored_empty,
+                is_guard: guard.is_some(),
+            });
     }
 
-    pub(in crate::compiler_frontend::ast::templates) fn install_inferred_control(
+    pub(in crate::compiler_frontend::ast::templates) fn install_inferred_structural_child(
         mut self,
         root: TemplateIrNodeId,
         output: ConstructionOutput,
     ) -> Result<(), InfrastructureFailure> {
-        let children = if output.is_ordered() {
-            std::mem::take(&mut self.children)
-        } else {
-            let control = self.control_flow_node_id.ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "inferred structural child has no control node",
-                )
-            })?;
-            vec![control]
+        let children = match self.control_flow_node_id {
+            Some(control) if output.is_text() => vec![control],
+            _ => std::mem::take(&mut self.children),
         };
         self.store.borrow_mut().node_mut(root)?.kind = TemplateIrNodeKind::Sequence { children };
+        Ok(())
+    }
+
+    /// Keep the guard's existing root ID and move in the formatter's new child list.
+    pub(in crate::compiler_frontend::ast::templates) fn install_formatted_inferred_body(
+        &self,
+        root: TemplateIrNodeId,
+        formatted: TemplateIrNodeId,
+    ) -> Result<(), InfrastructureFailure> {
+        if root != formatted {
+            let mut store = self.store.borrow_mut();
+            let TemplateIrNodeKind::Sequence { children } = &mut store.node_mut(formatted)?.kind
+            else {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "A formatted inferred body did not retain its sequence root.",
+                ));
+            };
+            let children = std::mem::take(children);
+            store.node_mut(root)?.kind = TemplateIrNodeKind::Sequence { children };
+        }
         Ok(())
     }
 
@@ -486,6 +529,7 @@ impl TemplateConstructionContext {
                     TemplateIrNodeKind::DynamicExpression { expression, .. } => {
                         self.expression(*expression)
                     }
+                    TemplateIrNodeKind::SuppliedGuard { body, .. } => self.node(*body),
                     TemplateIrNodeKind::Conditional { selector, body, .. } => {
                         (self.visit)(&[ExpressionRpnItem::Operand(
                             selector.condition_expression(),
@@ -543,9 +587,9 @@ impl TemplateConstructionContext {
             expressions,
             numeric: &scope.numeric_state(),
             controls: self
-                .inferred_controls
+                .inferred_structural_children
                 .iter()
-                .map(|(id, child)| (*id, child.root_children()))
+                .map(|entry| (entry.root, entry.child.root_children()))
                 .collect(),
             contributions: self.contributions.iter().peekable(),
             retained_positions,
@@ -706,6 +750,14 @@ impl TemplateConstructionContext {
         self.record_loose_argument();
 
         node_id
+    }
+
+    pub(crate) fn mark_head_text_operand(
+        &self,
+        node: TemplateIrNodeId,
+    ) -> Result<(), InfrastructureFailure> {
+        self.store.borrow_mut().node_mut(node)?.is_head_text_operand = true;
+        Ok(())
     }
 
     /// Records one retained expression intake as a payload-free TIR position.
@@ -898,7 +950,7 @@ impl TemplateConstructionContext {
         child_reference: &TemplateTirReference,
         span: Option<SourceSpan>,
     ) -> Result<(), InfrastructureFailure> {
-        let node_id = {
+        let (body, formatter_evidence) = {
             let mut store = self.store.borrow_mut();
             store.set_template_kind(child_reference.root, TemplateType::StringFunction)?;
             let occurrence_id = store.next_child_template_occurrence_id();
@@ -914,18 +966,42 @@ impl TemplateConstructionContext {
                 span,
             );
             child.inherits_slot_contract = true;
-            let body = store.push_node(child);
-            store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::SuppliedGuard { key, body },
-                span,
-            ))
+            let formatter_evidence = self.output.is_none()
+                && store
+                    .get_template(child_reference.root)
+                    .is_some_and(|template| template.style.ordered_output_restriction().is_some());
+            (store.push_node(child), formatter_evidence)
         };
+        let guard = self.push_supplied_guard(key, body, span);
+        if formatter_evidence {
+            // This evidence belongs to the authored body, not to the presence key.
+            self.record_contribution(
+                guard,
+                super::ContributionPosition::Body,
+                span,
+                ContributionEvidence::Ready(
+                    crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING,
+                ),
+            );
+        }
+        Ok(())
+    }
 
-        self.children.push(node_id);
+    fn push_supplied_guard(
+        &mut self,
+        key: SlotKey,
+        body: TemplateIrNodeId,
+        span: Option<SourceSpan>,
+    ) -> TemplateIrNodeId {
+        let guard = self.store.borrow_mut().push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::SuppliedGuard { key, body },
+            span,
+        ));
+        self.children.push(guard);
         if let Some(receiver) = &mut self.head_receiver {
             receiver.record_argument(super::SlotContributionPart::Run);
         }
-        Ok(())
+        guard
     }
 
     /// Records one insert-contribution marker at the current root position.
@@ -947,6 +1023,27 @@ impl TemplateConstructionContext {
 
         self.children.push(node_id);
         self.note_head_origin(origin);
+    }
+
+    /// Flatten an insert-only carrier into the immediate receiver's stream.
+    pub(in crate::compiler_frontend::ast::templates) fn record_insert_carrier(
+        &mut self,
+        template: TemplateIrId,
+        origin: TemplateSegmentOrigin,
+    ) -> Result<bool, InfrastructureFailure> {
+        let contributions = super::stored_insert_contribution_templates(&self.store(), template)?;
+        let Some(contributions) = contributions else {
+            return Ok(false);
+        };
+        for contribution in contributions {
+            self.record_insert_contribution(
+                contribution.template,
+                contribution.authored_name,
+                origin,
+                contribution.span,
+            );
+        }
+        Ok(true)
     }
 
     // -------------------------

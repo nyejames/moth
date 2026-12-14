@@ -458,7 +458,10 @@ fn project_prepared_const_template(
     ) && let Some(schema) = view
         .store()
         .completed_slot_schema(view.root_ref(), view.context())
-        && (root.output.constructs_collection() || !schema.is_portable_text())
+        && (root.output.constructs_collection()
+            || !schema.is_portable_text()
+            || kind == TemplateConstValueKind::SlotInsertHelper
+                && prepared.facts.has_escaped_insert_helpers)
     {
         return Ok(ProjectedConstTemplateValue {
             kind,

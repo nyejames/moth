@@ -6,7 +6,7 @@
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::template::{SlotKey, TemplateType};
 use crate::compiler_frontend::ast::templates::template_slots::{
     materialize_tir_native_runtime_slot_plan, tir_contributions_need_runtime,
 };
@@ -117,21 +117,6 @@ pub(super) fn extra_loose_content_without_default_slot_error(
     )
 }
 
-/// Returns the root node ID for a template, or an internal compiler error.
-pub(crate) fn root_node_id_for_template(
-    store: &TemplateIrStore,
-    template_id: TemplateIrId,
-) -> SlotCompositionResult<TemplateIrNodeId> {
-    store
-        .get_template(template_id)
-        .map(|template| template.root)
-        .ok_or_else(|| {
-            internal_infrastructure_failure(
-                "TIR slot routing: template ID was not present in the store.",
-            )
-        })
-}
-
 /// Returns the direct children of a node, or a single-element list for
 /// non-sequence roots.
 pub(crate) fn children_of_node(
@@ -160,6 +145,11 @@ pub(crate) fn stored_insert_contribution_templates(
             "TIR slot composition: stored insert carrier referenced a missing template.",
         )
     })?;
+    // The insert's own key survives even if its body consists entirely of
+    // further inserts. Only an ordinary reference carrier is transparent.
+    if matches!(template.kind, TemplateType::SlotInsert(_)) {
+        return Ok(None);
+    }
     let root = store.get_node(template.root).ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -270,7 +260,11 @@ pub(super) fn compose_wrapper_application(
     // composed application so const preparation still validates them.
     let presence_only_payloads = routed.discard_presence_only_payloads(schema);
 
+    // An ordered contribution may declare an outer receiver's occurrences.
+    // Keep those sources in the structural tree until that receiver settles them.
+    // Ordered capture still evaluates each routed source once at runtime.
     let needs_runtime = inputs.allow_runtime_plans
+        && !routed.leaves_open_occurrences
         && tir_contributions_need_runtime(
             &routed,
             inputs.string_table,

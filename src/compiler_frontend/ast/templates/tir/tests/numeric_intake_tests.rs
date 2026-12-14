@@ -326,7 +326,7 @@ fn retained_condition_intake_is_domain_scoped_and_installs_once_at_its_position(
     prepare_control_flow_render_units(
         &construction,
         ControlFlowRenderUnitRequest {
-            environment: &TypeEnvironment::new(),
+            environment: &mut TypeEnvironment::new(),
             style: &style,
             context: &body.context,
             string_table: &mut body.string_table,
@@ -438,7 +438,7 @@ fn copied_retained_condition_completes_independently_of_its_source() {
     prepare_control_flow_render_units(
         &construction,
         ControlFlowRenderUnitRequest {
-            environment: &TypeEnvironment::new(),
+            environment: &mut TypeEnvironment::new(),
             style: &style,
             context: &body.context,
             string_table: &mut body.string_table,
@@ -572,7 +572,7 @@ fn bound_range_headers_are_isolated_by_body_domain_and_copies_keep_their_row() {
     prepare_control_flow_render_units(
         &outer_construction,
         ControlFlowRenderUnitRequest {
-            environment: &TypeEnvironment::new(),
+            environment: &mut TypeEnvironment::new(),
             style: &style,
             context: &outer.context,
             string_table: &mut outer.string_table,
@@ -584,7 +584,7 @@ fn bound_range_headers_are_isolated_by_body_domain_and_copies_keep_their_row() {
     prepare_control_flow_render_units(
         &local_construction,
         ControlFlowRenderUnitRequest {
-            environment: &TypeEnvironment::new(),
+            environment: &mut TypeEnvironment::new(),
             style: &style,
             context: &local.context,
             string_table: &mut local.string_table,
@@ -786,7 +786,7 @@ fn retained_range_step_keeps_built_bounds_and_installs_at_counter_precision() {
     prepare_control_flow_render_units(
         &construction,
         ControlFlowRenderUnitRequest {
-            environment: &TypeEnvironment::new(),
+            environment: &mut TypeEnvironment::new(),
             style: &style,
             context: &body.context,
             string_table: &mut body.string_table,
@@ -890,7 +890,7 @@ fn bound_range_completion_inspects_each_pending_header_once() {
             prepare_control_flow_render_units(
                 &construction,
                 ControlFlowRenderUnitRequest {
-                    environment: &TypeEnvironment::new(),
+                    environment: &mut TypeEnvironment::new(),
                     style: &style,
                     context: &body.context,
                     string_table: &mut body.string_table,
@@ -1167,7 +1167,7 @@ fn retained_collection_step_that_resolves_unsigned_is_rejected_at_its_span() {
     prepare_control_flow_render_units(
         &construction,
         ControlFlowRenderUnitRequest {
-            environment: &TypeEnvironment::new(),
+            environment: &mut TypeEnvironment::new(),
             style: &style,
             context: &body.context,
             string_table: &mut body.string_table,
@@ -1230,7 +1230,7 @@ fn copied_collection_step_keeps_built_operands_and_installs_independently() {
     prepare_control_flow_render_units(
         &construction,
         ControlFlowRenderUnitRequest {
-            environment: &TypeEnvironment::new(),
+            environment: &mut TypeEnvironment::new(),
             style: &style,
             context: &body.context,
             string_table: &mut body.string_table,
@@ -1339,7 +1339,7 @@ fn copied_collection_header_keeps_its_built_step() {
     prepare_control_flow_render_units(
         &construction,
         ControlFlowRenderUnitRequest {
-            environment: &TypeEnvironment::new(),
+            environment: &mut TypeEnvironment::new(),
             style: &style,
             context: &body.context,
             string_table: &mut body.string_table,

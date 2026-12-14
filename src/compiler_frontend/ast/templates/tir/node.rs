@@ -70,6 +70,8 @@ pub(crate) struct TemplateIr {
     /// High-level template classification (string, string-function, slot, etc.).
     pub(crate) kind: TemplateType,
 
+    pub(crate) insert_route_source: InsertRouteSource,
+
     /// Summary metadata for capacity planning and quick shape queries.
     pub(crate) summary: TemplateIrSummary,
 
@@ -105,6 +107,18 @@ pub(crate) struct TemplateIr {
     pub(crate) capacity_bound: Option<usize>,
 }
 
+/// A projected insert carries folded text for character receivers. Only same-module
+/// projections can recover original operands for a selected ordered slot.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum InsertRouteSource {
+    #[default]
+    Authored,
+    LocalProjection {
+        authored: TemplateIrId,
+    },
+    ImportedText,
+}
+
 impl TemplateIr {
     /// Creates a top-level TIR template with no wrapper set or slot plan attached.
     ///
@@ -123,6 +137,7 @@ impl TemplateIr {
             style,
             kind,
             summary,
+            insert_route_source: InsertRouteSource::Authored,
             span,
             conditional_child_wrapper_set: None,
             runtime_slot_plan: None,
@@ -151,6 +166,8 @@ pub(crate) struct TemplateIrNode {
     pub(crate) ordered_role: Option<OrderedContributionRole>,
     /// For direct head spreads the node's authored span is the spread operator.
     pub(crate) authored_spread: bool,
+    /// A retained String operand whose ordinary text view is a head-text splice.
+    pub(crate) is_head_text_operand: bool,
     /// The composed child is the explicit receiver, not an ordinary prefix contribution.
     pub(crate) is_head_receiver_application: bool,
     /// A control or guard body owns its scratch, but its slots receive into the parent's output.
@@ -167,6 +184,7 @@ impl TemplateIrNode {
             span,
             ordered_role: None,
             authored_spread: false,
+            is_head_text_operand: false,
             is_head_receiver_application: false,
             inherits_slot_contract: false,
             ordered_slot_capture: None,
@@ -496,6 +514,17 @@ impl RetainedNumericIntakeRole {
                 kind: TemplateBranchSelectorKind::OptionPresent,
                 ..
             } => InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
+        }
+    }
+
+    /// The authored body is available even while the control header waits for completion.
+    pub(crate) fn control_body(self) -> Option<TemplateIrNodeId> {
+        match self {
+            Self::Expression { .. } => None,
+            Self::ConditionalLoopCondition { body, .. }
+            | Self::LoopRange { body, .. }
+            | Self::LoopCollection { body, .. }
+            | Self::ConditionalSelector { body, .. } => Some(body),
         }
     }
 

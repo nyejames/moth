@@ -194,9 +194,10 @@ pub(crate) use construction_context::{
 };
 mod capacity_proof;
 pub(crate) use construction_output::{
-    ConstructionOutput, ContributionPosition, TemplateReceivingEvidence,
-    construction_establishes_text, control_shares_receiver, head_opens_own_receiver,
-    is_layout_text, resolve_construction_output, spread_operand_error,
+    ConstructionOutput, ContributionPosition, StructuralInsertOperand, TemplateReceivingEvidence,
+    complete_structural_insert, construction_establishes_text, control_shares_receiver,
+    head_opens_own_receiver, is_layout_text, named_insert_head_target, resolve_construction_output,
+    spread_operand_error,
 };
 
 pub(crate) use copy_state::{TirCopyState, record_tir_copy_counters};
@@ -222,6 +223,8 @@ pub(crate) use preparation::{
 
 #[cfg(test)]
 pub(crate) use formatter_view::format_tir_template;
+
+pub(in crate::compiler_frontend::ast::templates) use construction_context::InferredStructuralChild;
 
 pub(in crate::compiler_frontend::ast::templates) use render_unit::{
     build_conditional_body_candidate_root_from_tir_nodes, format_tir_body_root,

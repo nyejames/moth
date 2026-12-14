@@ -69,6 +69,26 @@ impl ConstructionOutput {
         }
     }
 
+    /// An operand borrows the element shape, not the completed receiver's bound.
+    pub(crate) fn unbounded(self, environment: &mut TypeEnvironment) -> Self {
+        match self {
+            Self::FixedText(_) => Self::Text,
+            Self::Ordered {
+                collection_type,
+                element_type,
+            } if environment
+                .collection_fixed_capacity(collection_type)
+                .is_some() =>
+            {
+                Self::Ordered {
+                    collection_type: environment.intern_collection(element_type, None),
+                    element_type,
+                }
+            }
+            _ => self,
+        }
+    }
+
     pub(crate) fn constructs_collection(self) -> bool {
         !matches!(self, Self::Text)
     }
@@ -225,6 +245,8 @@ pub(crate) struct TemplateReceivingEvidence {
     pub(crate) enclosing_output: Option<ConstructionOutput>,
     pub(crate) inherited_slot_output: Option<ConstructionOutput>,
     pub(crate) slot_intake: Option<super::SlotIntakeCursor>,
+    pub(crate) structural_insert: Option<StructuralInsertOperand>,
+    pub(crate) retain_text_slot_operands: bool,
 }
 
 impl TemplateReceivingEvidence {
@@ -238,6 +260,8 @@ impl TemplateReceivingEvidence {
             enclosing_output: None,
             inherited_slot_output: None,
             slot_intake: None,
+            structural_insert: None,
+            retain_text_slot_operands: false,
         }
     }
 
@@ -558,21 +582,42 @@ fn inline_template_opens_receiver(
         return Ok(false);
     }
     let head_end = head.body_start.unwrap_or(close);
-    if has_slot_directive(
+    if find_head_directive(
         cursor,
         opening + 1,
         head_end,
         strings,
-        lookup,
-        !receiver_only,
-    )? {
+        lookup.context,
+        |kind| {
+            matches!(
+                kind,
+                CoreStyleDirectiveKind::Slot | CoreStyleDirectiveKind::Supplied
+            ) || !receiver_only && kind == CoreStyleDirectiveKind::In
+        },
+    )?
+    .is_some()
+    {
         return Ok(true);
     }
     if let Some(body_start) = head.body_start {
         let mut position = body_start;
         while position < close {
             if let Some(child_close) = cursor.bracket_closer_position(position) {
-                if has_slot_directive(cursor, position + 1, child_close, strings, lookup, false)? {
+                if find_head_directive(
+                    cursor,
+                    position + 1,
+                    child_close,
+                    strings,
+                    lookup.context,
+                    |kind| {
+                        matches!(
+                            kind,
+                            CoreStyleDirectiveKind::Slot | CoreStyleDirectiveKind::Supplied
+                        )
+                    },
+                )?
+                .is_some()
+                {
                     return Ok(true);
                 }
                 // Skip the child's head, but continue through its body (including
@@ -597,15 +642,169 @@ fn inline_template_opens_receiver(
     )?)
 }
 
-/// The slot layout of a source bracket starts at its own directives, not at nested operands.
-fn has_slot_directive(
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum StructuralInsertOperand {
+    Inline {
+        opening: usize,
+        key: super::super::template::SlotKey,
+    },
+    Stored,
+}
+
+/// Classifies one complete operand without parsing it. The body caller supplies
+/// its exact end; a head operand must finish at a normal head delimiter.
+pub(crate) fn complete_structural_insert(
+    cursor: &AstCursor<'_>,
+    start: usize,
+    body_end: Option<usize>,
+    strings: &mut StringTable,
+    lookup: TemplateHeadLookup<'_>,
+) -> Result<Option<StructuralInsertOperand>, InfrastructureFailure> {
+    use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
+
+    let tag_at = |index| cursor.token_ref_at(index).map(|token| token.tag());
+    let mut start = start;
+    let mut limit = body_end;
+    let mut body_child = false;
+    let mut carrier = false;
+    loop {
+        if body_child {
+            while let Some(next) = skip_carrier_layout(cursor, start, strings)? {
+                start = next;
+            }
+        }
+        let mut opening = cursor.after_newlines(start);
+        let mut groups = 0;
+        while tag_at(opening) == Some(TokenTag::OPEN_PARENTHESIS) {
+            groups += 1;
+            opening = cursor.after_newlines(opening + 1);
+        }
+        if tag_at(opening) != Some(TokenTag::TEMPLATE_HEAD) {
+            // A reference is already typed. Only carry its structure if it
+            // fills the same complete operand as an authored insert would.
+            if !body_child
+                && (carrier || body_end.is_none())
+                && let Some((reference, end)) = complete_head_operand(cursor, start)
+                && limit.is_none_or(|limit| cursor.after_newlines(end + 1) == limit)
+                && lookup.reference_is_insert(cursor, reference, strings)?
+            {
+                return Ok(Some(StructuralInsertOperand::Stored));
+            }
+            return Ok(None);
+        }
+        let Some(close) = cursor.bracket_closer_position(opening) else {
+            return Ok(None);
+        };
+        let (mut after, complete) = cursor.after_transparent_groups(close + 1, groups);
+        if !complete {
+            return Ok(None);
+        }
+        if body_child {
+            while let Some(next) = skip_carrier_layout(cursor, after, strings)? {
+                after = next;
+            }
+        }
+        let complete = match limit {
+            Some(end) => after == end || cursor.after_newlines(after) == end,
+            None => StoredTemplateUse::head_item_terminator(cursor, after - 1).is_some(),
+        };
+        if !complete {
+            return Ok(None);
+        }
+
+        let first = cursor.after_newlines(opening + 1);
+        if tag_at(first) == Some(TokenTag::START_TEMPLATE_BODY) {
+            // The sole meaningful body child must fill this whole carrier.
+            start = first + 1;
+            limit = Some(close);
+            body_child = true;
+            carrier = true;
+        } else if let Some(key) =
+            named_insert_head_target(cursor, opening, strings, lookup.context)?
+        {
+            return Ok(Some(StructuralInsertOperand::Inline { opening, key }));
+        } else if body_child && groups == 0 {
+            // Only a body child bracket can group a single expression. An
+            // ordinary expression bracket could be a collection literal.
+            start = first;
+            limit = Some(close);
+            body_child = false;
+        } else {
+            return Ok(None);
+        }
+    }
+}
+
+fn skip_carrier_layout(
+    cursor: &AstCursor<'_>,
+    index: usize,
+    strings: &mut StringTable,
+) -> Result<Option<usize>, InfrastructureFailure> {
+    use crate::compiler_frontend::utilities::token_scan::{
+        TemplateBodyChildForm, template_body_directive_form,
+    };
+    match cursor.token_ref_at(index).map(|token| token.tag()) {
+        Some(TokenTag::NEWLINE) => Ok(Some(index + 1)),
+        Some(TokenTag::RAW_STRING_LITERAL | TokenTag::STRING_SLICE_LITERAL) => Ok(cursor
+            .token_string_id_at_in(index, strings)?
+            .filter(|id| is_layout_text(strings.resolve(*id)))
+            .map(|_| index + 1)),
+        Some(TokenTag::TEMPLATE_HEAD)
+            if cursor
+                .token_ref_at(cursor.after_newlines(index + 1))
+                .is_some_and(|token| {
+                    token.tag() == TokenTag::STYLE_DIRECTIVE
+                        && template_body_directive_form(cursor, token, strings)
+                            == Some(TemplateBodyChildForm::Note)
+                }) =>
+        {
+            // Consume only the note's token boundary. The ordinary parser
+            // still diagnoses malformed or incompatible directives.
+            Ok(cursor.bracket_closer_position(index).map(|close| close + 1))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Preselect the named argument before parsing head operands, even when `$in` follows one.
+/// The structural directive parser still owns syntax validation for the target.
+pub(crate) fn named_insert_head_target(
+    cursor: &AstCursor<'_>,
+    opening: usize,
+    strings: &mut StringTable,
+    context: &crate::compiler_frontend::ast::ScopeContext,
+) -> Result<Option<super::super::template::SlotKey>, InfrastructureFailure> {
+    let Some(end) = cursor.bracket_closer_position(opening) else {
+        return Ok(None);
+    };
+    let Some(directive) =
+        find_head_directive(cursor, opening + 1, end, strings, context, |kind| {
+            kind == CoreStyleDirectiveKind::In
+        })?
+    else {
+        return Ok(None);
+    };
+    let target = cursor.after_newlines(directive + 1);
+    if cursor
+        .token_ref_at(target)
+        .is_none_or(|token| token.tag() != TokenTag::SYMBOL)
+    {
+        return Ok(None);
+    }
+    Ok(cursor
+        .token_string_id_at_in(target, strings)?
+        .map(super::super::template::SlotKey::named))
+}
+
+/// Match a directive on this bracket's own head, not inside its operands.
+fn find_head_directive(
     cursor: &AstCursor<'_>,
     mut position: usize,
     end: usize,
     strings: &mut StringTable,
-    lookup: TemplateHeadLookup<'_>,
-    include_insert: bool,
-) -> Result<bool, InfrastructureFailure> {
+    context: &crate::compiler_frontend::ast::ScopeContext,
+    matches_kind: impl Fn(CoreStyleDirectiveKind) -> bool,
+) -> Result<Option<usize>, InfrastructureFailure> {
     let mut depth = NestingDepth::default();
     while position < end {
         let Some(token) = cursor.token_ref_at(position) else {
@@ -618,15 +817,12 @@ fn has_slot_directive(
             }
             if tag == TokenTag::STYLE_DIRECTIVE
                 && let Some(name) = cursor.token_string_id_at_in(position, strings)?
-                && let Some(spec) = lookup.context.style_directives.find(strings.resolve(name))
-                && spec.output_requirement == TemplateOutputRequirement::Any
+                && let Some(spec) = context.style_directives.find(strings.resolve(name))
                 && let StyleDirectiveKind::Core(kind) = spec.kind
-                && (matches!(
-                    kind,
-                    CoreStyleDirectiveKind::Slot | CoreStyleDirectiveKind::Supplied
-                ) || include_insert && matches!(kind, CoreStyleDirectiveKind::In))
+                && spec.output_requirement == TemplateOutputRequirement::Any
+                && matches_kind(kind)
             {
-                return Ok(true);
+                return Ok(Some(position));
             }
         }
         if tag == TokenTag::TEMPLATE_HEAD
@@ -638,7 +834,7 @@ fn has_slot_directive(
             position += 1;
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 pub(crate) fn is_layout_text(text: &str) -> bool {

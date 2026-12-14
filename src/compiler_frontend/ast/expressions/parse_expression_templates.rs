@@ -350,7 +350,13 @@ pub(super) fn parse_template_expression(
 
         TemplateType::SlotInsert(_) => {
             maybe_consume_closing_parenthesis(token_stream, consume_closing_parenthesis);
-            Ok(expression_builder.template(template, *value_mode)?)
+            retain_template_expression(
+                expression_builder,
+                template,
+                result_type,
+                *value_mode,
+                context,
+            )
         }
 
         TemplateType::SlotDefinition(_) => {

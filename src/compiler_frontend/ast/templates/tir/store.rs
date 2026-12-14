@@ -518,6 +518,7 @@ impl TemplateIrStore {
             root: new_root,
             style: source_template.style.clone(),
             kind: source_template.kind.clone(),
+            insert_route_source: source_template.insert_route_source,
             summary,
             span: source_template.span,
             conditional_child_wrapper_set: source_template.conditional_child_wrapper_set,

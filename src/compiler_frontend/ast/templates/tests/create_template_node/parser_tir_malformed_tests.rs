@@ -109,6 +109,172 @@ fn non_text_slot_diagnoses_incompatible_use_at_both_sites() {
 }
 
 #[test]
+fn ordered_guard_only_payloads_validate_against_the_named_declaration() {
+    let declaration = "wrap #[I32] = [:[$supplied ready:[7]]]\n";
+    for application in [
+        "result #= [wrap:[$in ready:[true]]]\n",
+        "result #= [wrap:[$in ready:[[true]]]]\n",
+        "stored #= [$in ready:[if false:[true]]]\nresult #= [wrap:[stored]]\n",
+        "run {bad Bool -> [I32]: return [wrap, [$in ready:[bad]]:]}\n",
+        "stored #= (fill = [$in ready:[true]])\nrun {-> [I32]: return [wrap:[stored.fill]]}\n",
+        "result #= [wrap:[$in ready:wrong]]\n",
+        "stored #= [$in ready:wrong]\nresult #= [wrap:[stored]]\n",
+        "stored #= (fill = [$in ready:wrong])\nresult #= [wrap, stored.fill:]\n",
+        "stored #= [$in ready:[$supplied live, $html:X]]\nresult #= [wrap:[stored]]\n",
+        "stored #= (fill = [$in ready:[$raw, $supplied live:X]])\nresult #= [wrap, stored.fill:]\n",
+    ] {
+        let source = format!("{declaration}{application}");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0052",
+            Some("invalid_template_slot.argument_type_mismatch"),
+        );
+        assert_eq!(
+            ast_error_label_spans(diagnostic),
+            vec![Some(LayoutSite::nth("[", 2).span_in(&source))],
+            "{application}"
+        );
+        if application.contains("[[true]]") {
+            assert_eq!(
+                ast_error_primary_span(diagnostic),
+                Some(LayoutSite::first("true").span_in(&source)),
+            );
+        }
+    }
+}
+
+#[test]
+fn named_fill_preserves_an_inner_call_argument_mismatch() {
+    let source = concat!(
+        "takes {items [String] -> I32: return items.length()}\n",
+        "wrap #[I32] = [:[$supplied key:[7]]]\n",
+        "result = [wrap:[$in key:[takes([\"x\", true])]]]\n",
+    );
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("true").span_in(source))
+    );
+    assert!(ast_error_label_spans(diagnostic).is_empty());
+}
+
+#[test]
+fn guard_only_routing_validates_insert_placement_in_inactive_controls() {
+    let declarations = "wrap #[I32] = [:[$supplied key:[7]]]\nmissing #I32? = none\n";
+    for control in [
+        "if true",
+        "if false",
+        "loop 0 to 0",
+        "if missing is |present|",
+    ] {
+        let fill = format!("[$in key:[{control}:[$in nonexistent:[8]]]]");
+        for application in [
+            format!("result #= [wrap:{fill}]\n"),
+            format!("result {{-> [I32]: return [wrap:{fill}]}}\n"),
+            format!("stored #= (part = {fill})\nresult #= [wrap, stored.part:]\n"),
+        ] {
+            let failure = parse_single_file_ast_diagnostic(&format!("{declarations}{application}"));
+            assert_ast_diagnostic(
+                &failure,
+                "MOTH-SYNTAX-0022",
+                Some("invalid_template_structure.runtime_control_flow_unresolved_insert"),
+            );
+        }
+    }
+}
+
+#[test]
+fn guard_only_routing_rejects_grouped_escaped_inserts() {
+    for (result_type, body) in [("[I32]", "[4]"), ("String", "word")] {
+        let definition = format!("wrap #{result_type} = [:[$supplied key:[7]]]\n");
+        for control in ["if false", "loop 0 to 0 |i|"] {
+            let fill = format!("[$in key:[{control}:[([:{body}[$in missing:[8]]])]]]");
+            for (binding, application) in [
+                (format!("saved #{result_type} = {fill}"), "wrap:[saved]"),
+                (format!("saved #= (part = {fill})"), "wrap, saved.part:"),
+            ] {
+                let source =
+                    format!("{definition}{binding}\nresult #{result_type} = [{application}]\n");
+                assert_ast_diagnostic(
+                    &parse_single_file_ast_diagnostic(&source),
+                    "MOTH-SYNTAX-0022",
+                    Some("invalid_template_structure.runtime_control_flow_unresolved_insert"),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn guard_only_routing_rejects_grouped_inserts_under_deferred_controls() {
+    for (result_type, body) in [("[I32]", "[4]"), ("String", "word")] {
+        for control in ["if n < 0", "loop 0 to n |i|"] {
+            let source = format!(
+                "wrap #{result_type} = [:[$supplied key:[7]][$slot child]]\n\
+                 probe {{-> {result_type}:\n\
+                 n = 0\n\
+                 return [wrap:[$in key:[{control}:[([:{body}[$in child:[8]]])]]]]\n\
+                 }}\n"
+            );
+            assert_ast_diagnostic(
+                &parse_single_file_ast_diagnostic(&source),
+                "MOTH-SYNTAX-0022",
+                Some("invalid_template_structure.runtime_control_flow_unresolved_insert"),
+            );
+        }
+    }
+}
+
+#[test]
+fn ordered_named_helpers_keep_their_immediate_target_and_placement_rules() {
+    for (source, code, reason) in [
+        (
+            "wrap #[I32] = [:[$slot valid]]\nresult #= [wrap:[$in missing:[1]]]\n",
+            "MOTH-RULE-0052",
+            "invalid_template_slot.insert_targets_unknown_named_slot",
+        ),
+        (
+            "wrap #[I32] = [:[$slot child]]\nresult #= [wrap:[$in missing:[$in child:[8]]]]\n",
+            "MOTH-RULE-0052",
+            "invalid_template_slot.insert_targets_unknown_named_slot",
+        ),
+        (
+            "wrap #[I32] = [:[$supplied key:[7]]]\nfill #= [$in key:[$in missing:[8]]]\nresult #= [wrap, fill:]\n",
+            "MOTH-RULE-0052",
+            "invalid_template_slot.insert_targets_unknown_named_slot",
+        ),
+        (
+            "outer #[I32] = [:[$slot outer_key][$slot]]\ninner #[I32] = [:[$slot inner_key]]\nresult #= [outer:[inner:[$in outer_key:[1]]]]\n",
+            "MOTH-RULE-0052",
+            "invalid_template_slot.insert_targets_unknown_named_slot",
+        ),
+        (
+            "result #[I32] = [$supplied remaining:[1]]\n",
+            "MOTH-SYNTAX-0021",
+            "invalid_template_directive.wrong_context",
+        ),
+        (
+            "run {-> [I32]: return [$in key:[1]]}\n",
+            "MOTH-SYNTAX-0022",
+            "invalid_template_structure.helper_outside_wrapper_slot",
+        ),
+        (
+            "stored #= (part = [$in a:[1]], other = 2)\nitems #= [:[stored]]\n",
+            "MOTH-SYNTAX-0022",
+            "invalid_template_structure.helper_outside_wrapper_slot",
+        ),
+    ] {
+        assert_ast_diagnostic(
+            &parse_single_file_ast_diagnostic(source),
+            code,
+            Some(reason),
+        );
+    }
+}
+
+#[test]
 fn typed_receiver_compatibility_precedes_slot_composition() {
     let definition = "wrap #[I32] = [:[$slot = [7]]]\n";
     for application in [

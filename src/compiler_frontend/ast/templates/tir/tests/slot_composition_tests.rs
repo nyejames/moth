@@ -17,7 +17,7 @@ use super::super::prepare_tir_view;
 use super::super::refs::{TemplateTirChildReference, TemplateWrapperReference};
 use super::super::slot_composition::child_wrappers::wrap_tir_node_in_wrappers_into;
 use super::super::slot_composition::contributions::route_tir_fill_nodes_against_schema;
-use super::super::slot_composition::helpers::{children_of_node, root_node_id_for_template};
+use super::super::slot_composition::helpers::children_of_node;
 use super::super::slot_composition::{
     HeadReceiver, TirSlotContributions, WrapperApplicationInputs, apply_head_receiver,
     fill_named_slot_placeholders_into, fill_named_slots_in_wrapper_root,
@@ -1025,7 +1025,7 @@ fn ordered_slot_keys_returns_deterministic_order() {
 }
 
 #[test]
-fn accepts_target_validates_correctly() {
+fn routed_argument_finds_only_declared_targets() {
     let mut string_table = StringTable::new();
     let known_name = string_table.intern("known");
 
@@ -1043,16 +1043,24 @@ fn accepts_target_validates_correctly() {
         );
     }
 
-    assert!(schema.accepts_target(&SlotKey::Default));
-    assert!(schema.accepts_target(&SlotKey::Named(known_name)));
-    assert!(schema.accepts_target(&SlotKey::Positional(1)));
+    assert!(schema.routed_argument(SlotKey::Default).is_some());
+    assert!(schema.routed_argument(SlotKey::Named(known_name)).is_some());
+    assert!(schema.routed_argument(SlotKey::Positional(1)).is_some());
 
     let unknown_name = string_table.intern("unknown");
-    assert!(!schema.accepts_target(&SlotKey::Named(unknown_name)));
-    assert!(!schema.accepts_target(&SlotKey::Positional(0)));
+    assert!(
+        schema
+            .routed_argument(SlotKey::Named(unknown_name))
+            .is_none()
+    );
+    assert!(schema.routed_argument(SlotKey::Positional(0)).is_none());
 
     let no_default_schema = TirSlotSchema::default();
-    assert!(!no_default_schema.accepts_target(&SlotKey::Default));
+    assert!(
+        no_default_schema
+            .routed_argument(SlotKey::Default)
+            .is_none()
+    );
 }
 
 #[test]
@@ -1115,11 +1123,11 @@ fn route_fill_against_wrapper(
     string_table: &StringTable,
 ) -> Result<TirSlotContributions, TemplateError> {
     let layout = collect_tir_slot_layout(store, wrapper_template_id)?;
-    let fill_root = root_node_id_for_template(store, fill_template_id)?;
-    let fill_children = children_of_node(store, fill_root)?;
-    let fill_span = store
+    let fill = store
         .get_template(fill_template_id)
-        .and_then(|template| template.span);
+        .expect("fixture fill template exists");
+    let fill_children = children_of_node(store, fill.root)?;
+    let fill_span = fill.span;
     route_tir_fill_nodes_against_schema(
         store,
         &layout.schema,
@@ -1189,9 +1197,10 @@ fn route_explicit_insert_to_each_target_slot_key() {
                 .is_empty()
         );
         assert!(
-            !collect_tir_slot_schema(&store, wrapper)
+            collect_tir_slot_schema(&store, wrapper)
                 .expect("wrapper schema")
-                .accepts_target(&SlotKey::Default)
+                .routed_argument(SlotKey::Default)
+                .is_none()
         );
         assert!(
             !collect_tir_slot_schema(&store, wrapper)
@@ -2882,7 +2891,7 @@ fn apply_receiver_at(
             allow_runtime_plans,
             external_package_registry: None,
         },
-        &TypeEnvironment::new(),
+        &mut TypeEnvironment::new(),
         &receiver_test_scope(),
     )
 }
@@ -3074,7 +3083,7 @@ fn receiver_application_with_missing_root_reports_infrastructure_error() {
             allow_runtime_plans: false,
             external_package_registry: None,
         },
-        &TypeEnvironment::new(),
+        &mut TypeEnvironment::new(),
         &receiver_test_scope(),
     )
     .expect_err("missing receiver root authority must fail");
@@ -5082,7 +5091,7 @@ fn supplied_guard_schema_and_presence_by_key() {
             };
             let schema = collect_tir_slot_schema(&store, template).unwrap();
             assert!(schema.has_any_slots());
-            assert!(schema.accepts_target(&key));
+            assert!(schema.routed_argument(key).is_some());
             let mut routed = TirSlotContributions::default();
             match presence {
                 1 => routed.extend_nodes(&key, []),

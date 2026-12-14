@@ -9,10 +9,16 @@ use crate::compiler_frontend::ast::templates::template::{
     SlotKey, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::tir::node::{
-    RetainedNumericIntakeRole, TemplateIrNode, TemplateIrNodeKind,
+    InsertRouteSource, RetainedControlFlowRenderUnit, RetainedNumericIntakeRole, TemplateIrNode,
+    TemplateIrNodeKind,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateIrId, TemplateIrNodeId, TemplateIrStore,
+    RoutedSlotArgument, TemplateIrId, TemplateIrNodeId, TemplateIrStore,
+};
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
+use crate::compiler_frontend::compiler_messages::{
+    InvalidTemplateSlotReason, InvalidTemplateStructureReason, OrderedConstructionRestriction,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
@@ -24,7 +30,7 @@ use rustc_hash::FxHashMap;
 use super::helpers::{
     children_of_node, extra_loose_content_without_default_slot_error,
     internal_infrastructure_failure, loose_content_without_default_slot_error,
-    root_node_id_for_template, unknown_slot_target_error,
+    unknown_slot_target_error,
 };
 use crate::compiler_frontend::ast::templates::tir::slot_layout::TirSlotSchema;
 
@@ -36,6 +42,7 @@ type ContributionResult<T> = Result<T, TemplateError>;
 pub(crate) struct TirSlotContributions {
     authored_nodes: Vec<RoutedPayload>,
     presence: FxHashMap<SlotKey, SlotPresence>,
+    pub(super) leaves_open_occurrences: bool,
 }
 
 #[derive(Debug)]
@@ -122,53 +129,27 @@ impl TirSlotContributions {
         &mut self,
         store: &mut TemplateIrStore,
         expressions: &AstExpressionBuilder,
-        environment: &TypeEnvironment,
+        environment: &mut TypeEnvironment,
         scope: &ScopeContext,
+        strings: &StringTable,
     ) -> ContributionResult<()> {
+        let mut typing = RoutedPayloadTyping {
+            store,
+            expressions,
+            environment,
+            scope,
+            strings,
+            leaves_open_occurrences: false,
+        };
         for payload in &mut self.authored_nodes {
             let receiving = payload
                 .argument
                 .expect("the authored route carries its selected contract");
-            let node = store.get_node(payload.node).ok_or_else(|| {
-                internal_infrastructure_failure("A routed contribution was absent.")
-            })?;
-            if node.inherits_slot_contract {
-                continue;
-            }
-            let contributed = match &node.kind {
-                TemplateIrNodeKind::Text { .. } => environment.builtins().string,
-                TemplateIrNodeKind::DynamicExpression { expression, .. } => {
-                    expressions.view(*expression)?.value_type_id()?
-                }
-                TemplateIrNodeKind::ChildTemplate { reference, .. } => store
-                    .get_template(reference.root)
-                    .ok_or_else(|| internal_infrastructure_failure("A routed child was absent."))?
-                    .output
-                    .result_type(),
-                TemplateIrNodeKind::RetainedNumericIntake(
-                    RetainedNumericIntakeRole::Expression { .. },
-                ) => {
-                    let TemplateIrNodeKind::RetainedNumericIntake(
-                        RetainedNumericIntakeRole::Expression {
-                            routed_argument, ..
-                        },
-                    ) = &mut store.node_mut(payload.node)?.kind
-                    else {
-                        unreachable!("the routed intake kind was just checked");
-                    };
-                    *routed_argument = Some(receiving);
-                    continue;
-                }
-                // Controls and aggregate markers already carry their inherited body
-                // composition, and unresolved occurrences are not completed values.
-                _ => continue,
-            };
-            let role = receiving.contribution_role(contributed, environment, scope, node.span)?;
-            if role != node.ordered_role {
-                let mut typed = node.clone();
-                typed.ordered_role = role;
-                payload.node = store.push_node(typed);
-            }
+            typing.leaves_open_occurrences = false;
+            payload.node = typing.type_node(payload.node, receiving, false)?;
+            self.leaves_open_occurrences |= receiving.consumes_value()
+                && receiving.output().is_ordered()
+                && typing.leaves_open_occurrences;
         }
         Ok(())
     }
@@ -228,6 +209,322 @@ impl TirSlotContributions {
             }
         });
         discarded
+    }
+}
+
+struct RoutedPayloadTyping<'a> {
+    store: &'a mut TemplateIrStore,
+    expressions: &'a AstExpressionBuilder,
+    environment: &'a mut TypeEnvironment,
+    scope: &'a ScopeContext,
+    strings: &'a StringTable,
+    leaves_open_occurrences: bool,
+}
+
+impl RoutedPayloadTyping<'_> {
+    fn node(&self, id: TemplateIrNodeId) -> ContributionResult<&TemplateIrNode> {
+        self.store
+            .get_node(id)
+            .ok_or_else(|| internal_infrastructure_failure("A routed contribution was absent."))
+    }
+
+    /// Structural controls and guards replay their bodies into the selected key.
+    /// An independent nested value instead keeps its established result type.
+    fn type_node(
+        &mut self,
+        id: TemplateIrNodeId,
+        argument: RoutedSlotArgument,
+        is_guard_body: bool,
+    ) -> ContributionResult<TemplateIrNodeId> {
+        let has_open_occurrences = match &self.node(id)?.kind {
+            TemplateIrNodeKind::SuppliedGuard { .. } => true,
+            TemplateIrNodeKind::Slot { placeholder } => !placeholder.closed,
+            TemplateIrNodeKind::ChildTemplate { reference, .. } => self
+                .store
+                .get_template(reference.root)
+                .is_some_and(|child| {
+                    child.runtime_slot_plan.is_none() && child.summary.has_open_slots_or_guards()
+                }),
+            _ => false,
+        };
+        self.leaves_open_occurrences |= has_open_occurrences;
+        let node = self.node(id)?;
+        let contributed = match &node.kind {
+            TemplateIrNodeKind::Sequence { children } => {
+                let mut replacement = None;
+                for index in 0..children.len() {
+                    let TemplateIrNodeKind::Sequence { children } = &self.node(id)?.kind else {
+                        unreachable!("the routed sequence remains a sequence");
+                    };
+                    let child = children[index];
+                    let typed = self.type_node(child, argument, false)?;
+                    if typed != child && replacement.is_none() {
+                        let TemplateIrNodeKind::Sequence { children } = &self.node(id)?.kind else {
+                            unreachable!("the routed sequence remains a sequence");
+                        };
+                        replacement = Some(children.clone());
+                    }
+                    if let Some(children) = &mut replacement {
+                        children[index] = typed;
+                    }
+                }
+                return if let Some(children) = replacement {
+                    self.replace_kind(id, TemplateIrNodeKind::Sequence { children })
+                } else {
+                    Ok(id)
+                };
+            }
+            TemplateIrNodeKind::Loop {
+                body,
+                aggregate_wrapper,
+                ..
+            } => {
+                let (body, aggregate_wrapper) = (*body, *aggregate_wrapper);
+                let typed = self.type_node(body, argument, false)?;
+                let aggregate = self.routed_loop_aggregate(aggregate_wrapper, argument)?;
+                if typed == body && aggregate == aggregate_wrapper {
+                    return Ok(id);
+                }
+                let mut node = self.node(id)?.clone();
+                let TemplateIrNodeKind::Loop {
+                    body,
+                    aggregate_wrapper,
+                    ..
+                } = &mut node.kind
+                else {
+                    unreachable!("the routed loop remains a loop");
+                };
+                *body = typed;
+                *aggregate_wrapper = aggregate;
+                return Ok(self.store.push_node(node));
+            }
+            TemplateIrNodeKind::Conditional { body, .. }
+            | TemplateIrNodeKind::SuppliedGuard { body, .. } => {
+                let body = *body;
+                let guard = matches!(node.kind, TemplateIrNodeKind::SuppliedGuard { .. });
+                let typed = self.type_node(body, argument, guard)?;
+                if body == typed {
+                    return Ok(id);
+                }
+                let mut node = self.node(id)?.clone();
+                match &mut node.kind {
+                    TemplateIrNodeKind::Conditional { body, .. }
+                    | TemplateIrNodeKind::SuppliedGuard { body, .. } => *body = typed,
+                    _ => unreachable!("the routed control remains a control"),
+                }
+                return Ok(self.store.push_node(node));
+            }
+            TemplateIrNodeKind::ChildTemplate {
+                reference,
+                occurrence_id,
+            } if node.inherits_slot_contract => {
+                let (reference, occurrence_id) = (*reference, *occurrence_id);
+                let template = self.store.get_template(reference.root).ok_or_else(|| {
+                    internal_infrastructure_failure("A routed control body was absent.")
+                })?;
+                if argument.output().is_ordered()
+                    && let Some(restriction) = template.style.ordered_output_restriction()
+                {
+                    if is_guard_body {
+                        // The formatted guard authors a text operand. Diagnose its
+                        // receiving contract before the general style restriction.
+                        argument.contribution_role(
+                            self.environment.builtins().string,
+                            self.environment,
+                            self.scope,
+                            template.span,
+                        )?;
+                    }
+                    return Err(templates::invalid_template_structure(
+                        InvalidTemplateStructureReason::OrderedConstruction { restriction },
+                        template.span,
+                    )
+                    .into());
+                }
+                let body = template.root;
+                let old_output = template.output;
+                // A routed structural body uses scratch of the selected element
+                // type; only the replaying receiver keeps the destination bound.
+                let scratch = argument.output().unbounded(self.environment);
+                let typed = self.type_node(body, argument, false)?;
+                if typed == body && old_output == scratch {
+                    return Ok(id);
+                }
+                let derived = self.store.push_structurally_derived_template(
+                    reference.root,
+                    typed,
+                    super::super::store::DerivedTemplateMetadata::preserve_source(),
+                )?;
+                if old_output != scratch {
+                    let template = self.store.template_mut(derived)?;
+                    template.output = scratch;
+                    template.capacity_bound = None;
+                }
+                return self.replace_kind(
+                    id,
+                    TemplateIrNodeKind::ChildTemplate {
+                        reference: reference.with_root(derived),
+                        occurrence_id,
+                    },
+                );
+            }
+            TemplateIrNodeKind::Text { text, origin, .. } if argument.output().is_ordered() => {
+                let text = self.strings.resolve(*text);
+                if *origin == TemplateSegmentOrigin::Body
+                    && super::super::construction_output::is_layout_text(text)
+                {
+                    return self.replace_kind(
+                        id,
+                        TemplateIrNodeKind::Sequence {
+                            children: Vec::new(),
+                        },
+                    );
+                }
+                argument.contribution_role(
+                    self.environment.builtins().string,
+                    self.environment,
+                    self.scope,
+                    node.span,
+                )?;
+                return Err(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::OrderedConstruction {
+                        restriction: OrderedConstructionRestriction::RawText,
+                    },
+                    node.span,
+                )
+                .into());
+            }
+            TemplateIrNodeKind::Text { .. } => self.environment.builtins().string,
+            TemplateIrNodeKind::DynamicExpression { expression, .. } => {
+                self.expressions.view(*expression)?.value_type_id()?
+            }
+            TemplateIrNodeKind::ChildTemplate { reference, .. } => self
+                .store
+                .get_template(reference.root)
+                .ok_or_else(|| internal_infrastructure_failure("A routed child was absent."))?
+                .output
+                .result_type(),
+            TemplateIrNodeKind::RetainedNumericIntake(RetainedNumericIntakeRole::Expression {
+                ..
+            }) => {
+                // Retained numeric positions belong to the executing body's
+                // intake records. They cannot already be stored constant values.
+                let TemplateIrNodeKind::RetainedNumericIntake(
+                    RetainedNumericIntakeRole::Expression {
+                        routed_argument, ..
+                    },
+                ) = &mut self.store.node_mut(id)?.kind
+                else {
+                    unreachable!("the routed intake kind was just checked");
+                };
+                *routed_argument = Some(argument);
+                return Ok(id);
+            }
+            TemplateIrNodeKind::RetainedNumericIntake(role) => {
+                let body = role.control_body().expect("this position owns a control");
+                let former_render_unit = match role {
+                    RetainedNumericIntakeRole::ConditionalLoopCondition { render_unit, .. }
+                    | RetainedNumericIntakeRole::LoopRange { render_unit, .. }
+                    | RetainedNumericIntakeRole::LoopCollection { render_unit, .. }
+                    | RetainedNumericIntakeRole::ConditionalSelector { render_unit, .. } => {
+                        *render_unit
+                    }
+                    _ => unreachable!("this position owns a control"),
+                };
+                let typed = self.type_node(body, argument, false)?;
+                if let Some(RetainedControlFlowRenderUnit::Loop { aggregate_wrapper }) =
+                    former_render_unit
+                    && self
+                        .routed_loop_aggregate(Some(aggregate_wrapper), argument)?
+                        .is_none()
+                {
+                    self.store.record_retained_control_flow_render_unit(
+                        id,
+                        typed,
+                        RetainedControlFlowRenderUnit::Ordered,
+                    )?;
+                    return Ok(id);
+                }
+                if body != typed {
+                    let TemplateIrNodeKind::RetainedNumericIntake(role) =
+                        &mut self.store.node_mut(id)?.kind
+                    else {
+                        unreachable!("the routed intake kind was just checked");
+                    };
+                    match role {
+                        RetainedNumericIntakeRole::ConditionalLoopCondition { body, .. }
+                        | RetainedNumericIntakeRole::LoopRange { body, .. }
+                        | RetainedNumericIntakeRole::LoopCollection { body, .. }
+                        | RetainedNumericIntakeRole::ConditionalSelector { body, .. } => {
+                            *body = typed
+                        }
+                        RetainedNumericIntakeRole::Expression { .. } => {
+                            unreachable!("this position owns a control")
+                        }
+                    }
+                }
+                return Ok(id);
+            }
+            TemplateIrNodeKind::InsertContribution { .. } => {
+                return Err(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::RuntimeControlFlowUnresolvedInsert,
+                    node.span,
+                )
+                .into());
+            }
+            _ => return Ok(id),
+        };
+        let role =
+            argument.contribution_role(contributed, self.environment, self.scope, node.span)?;
+        if role == node.ordered_role {
+            return Ok(id);
+        }
+        let mut typed = node.clone();
+        typed.ordered_role = role;
+        Ok(self.store.push_node(typed))
+    }
+
+    /// Ordered loops replay their iteration body directly. Text preparation
+    /// represents a plain loop's identity wrapper as one aggregate marker.
+    fn routed_loop_aggregate(
+        &self,
+        aggregate: Option<TemplateIrNodeId>,
+        argument: RoutedSlotArgument,
+    ) -> ContributionResult<Option<TemplateIrNodeId>> {
+        let Some(wrapper) = aggregate.filter(|_| argument.output().is_ordered()) else {
+            return Ok(aggregate);
+        };
+        let wrapper = self.node(wrapper)?;
+        if let TemplateIrNodeKind::Sequence { children } = &wrapper.kind
+            && let [marker] = children.as_slice()
+            && matches!(
+                self.node(*marker)?.kind,
+                TemplateIrNodeKind::AggregateOutput
+            )
+        {
+            return Ok(None);
+        }
+        // An actual text wrapper is not the identity marker and cannot be
+        // carried into the ordered loop lane (typed control heads are separate).
+        Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: OrderedConstructionRestriction::Wrapper,
+            },
+            wrapper.span,
+        )
+        .into())
+    }
+
+    fn replace_kind(
+        &mut self,
+        id: TemplateIrNodeId,
+        kind: TemplateIrNodeKind,
+    ) -> ContributionResult<TemplateIrNodeId> {
+        let node = TemplateIrNode {
+            kind,
+            ..*self.node(id)?
+        };
+        Ok(self.store.push_node(node))
     }
 }
 
@@ -322,32 +619,11 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
                 string_table,
             )?;
 
-            let target_template = store.get_template(insert_template_id).ok_or_else(|| {
-                internal_infrastructure_failure(
-                    "TIR slot routing: slot-insert helper referenced a missing template.",
-                )
-            })?;
-
-            let TemplateType::SlotInsert(target_key) = &target_template.kind else {
-                return Err(internal_infrastructure_failure(
-                    "TIR slot routing: slot-insert helper is not a SlotInsert template.",
-                ));
-            };
-
-            if !schema.accepts_target(target_key) {
-                return Err(
-                    unknown_slot_target_error(target_key, target_template.span.to_owned()).into(),
-                );
-            }
-
-            // The slot-insert helper is a routing marker: its body content fills
-            // the target slot. Expand the helper's root children into the target
-            // bucket so the composed tree contains the actual content, not the
-            // marker node.
             collect_insert_contribution_content(
                 store,
                 insert_template_id,
-                target_key,
+                child_node.span,
+                child_node.span,
                 schema,
                 &mut contributions,
             )?;
@@ -449,13 +725,73 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
 fn collect_insert_contribution_content(
     store: &TemplateIrStore,
     insert_template_id: TemplateIrId,
-    target: &SlotKey,
+    insert_site: Option<SourceSpan>,
+    application_site: Option<SourceSpan>,
     schema: &TirSlotSchema,
     contributions: &mut TirSlotContributions,
 ) -> ContributionResult<()> {
-    let insert_root = root_node_id_for_template(store, insert_template_id)?;
-    let insert_children = children_of_node(store, insert_root)?;
-    let argument = schema.routed_argument(*target);
+    let insert_template = |id| {
+        store.get_template(id).ok_or_else(|| {
+            internal_infrastructure_failure(
+                "TIR slot routing: insert helper was not present in the store.",
+            )
+        })
+    };
+    let insert = insert_template(insert_template_id)?;
+    let TemplateType::SlotInsert(target) = &insert.kind else {
+        return Err(internal_infrastructure_failure(
+            "TIR slot routing: insert helper is not a SlotInsert template.",
+        ));
+    };
+    let Some(argument) = schema.routed_argument(*target) else {
+        let primary = insert_site.or(insert.span);
+        let diagnostic = unknown_slot_target_error(target, primary);
+        return Err(
+            match application_site.filter(|site| Some(*site) != primary) {
+                Some(site) => diagnostic.with_label(
+                    Some(site),
+                    Some(LabelDraftMessage::TemplateInsertApplication),
+                ),
+                None => diagnostic,
+            }
+            .into(),
+        );
+    };
+    let ordered = argument.output().is_ordered();
+    let insert = if ordered {
+        match insert.insert_route_source {
+            InsertRouteSource::ImportedText => {
+                return Err(templates::invalid_template_slot(
+                    InvalidTemplateSlotReason::ImportedInsertNonTextOperand,
+                    None,
+                    None,
+                    insert_site,
+                )
+                .into());
+            }
+            InsertRouteSource::LocalProjection { authored } => insert_template(authored)?,
+            InsertRouteSource::Authored => insert,
+        }
+    } else {
+        insert
+    };
+    if ordered
+        && let Some((restriction, directive_span)) = insert.style.ordered_directive_restriction()
+    {
+        let diagnostic = templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction { restriction },
+            directive_span.or(insert.span),
+        );
+        return Err(match application_site {
+            Some(site) => diagnostic.with_label(
+                Some(site),
+                Some(LabelDraftMessage::TemplateInsertApplication),
+            ),
+            None => diagnostic,
+        }
+        .into());
+    }
+    let insert_children = children_of_node(store, insert.root)?;
     let mut has_content = false;
 
     for child_id in insert_children {
@@ -466,31 +802,16 @@ fn collect_insert_contribution_content(
         };
 
         match &child_node.kind {
+            // A stored text insert may carry the empty text sentinel from its
+            // colon. For an ordered key this is presence, not a String member.
+            TemplateIrNodeKind::Text { byte_len: 0, .. } if ordered => {}
+
             TemplateIrNodeKind::InsertContribution { template } => {
-                let target_template = store.get_template(*template).ok_or_else(|| {
-                    internal_infrastructure_failure(
-                        "TIR slot routing: nested InsertContribution referenced a missing template.",
-                    )
-                })?;
-
-                let TemplateType::SlotInsert(target_key) = &target_template.kind else {
-                    return Err(internal_infrastructure_failure(
-                        "TIR slot routing: nested InsertContribution referenced a template that is not a SlotInsert helper.",
-                    ));
-                };
-
-                if !schema.accepts_target(target_key) {
-                    return Err(unknown_slot_target_error(
-                        target_key,
-                        target_template.span.to_owned(),
-                    )
-                    .into());
-                }
-
                 collect_insert_contribution_content(
                     store,
                     *template,
-                    target_key,
+                    child_node.span,
+                    application_site,
                     schema,
                     contributions,
                 )?;
@@ -499,7 +820,7 @@ fn collect_insert_contribution_content(
             // All other nodes are the helper's body content and fill the helper's
             // own target slot.
             _ => {
-                contributions.push_authored_node(target, child_id, argument);
+                contributions.push_authored_node(target, child_id, Some(argument));
                 has_content = true;
             }
         }

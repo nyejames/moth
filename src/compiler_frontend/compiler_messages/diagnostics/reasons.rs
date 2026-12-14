@@ -213,6 +213,8 @@ pub enum TypeMismatchContext {
     Operator,
     Condition,
     CollectionElement,
+    /// An entry checked by a literal receiver selected by a template slot.
+    RoutedSlotLiteralEntry,
     /// A map literal key coerced to the map's key type.
     MapKey,
     /// A map literal value coerced to the map's value type.
@@ -1189,8 +1191,6 @@ pub enum RedundantTemplateBodyRepair {
 /// Restriction or evidence failure for a typed ordered construction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OrderedConstructionRestriction {
-    Insert,
-    Supplied,
     Before,
     After,
     Fresh,
@@ -1897,6 +1897,7 @@ pub enum InvalidTemplateSlotReason {
     ReceiverOutputMismatch,
     ConflictingReceivingTypes,
     NonPortableTypedWrapper,
+    ImportedInsertNonTextOperand,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

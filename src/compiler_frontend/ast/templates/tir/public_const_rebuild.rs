@@ -32,6 +32,7 @@ use crate::compiler_frontend::ast::file_value_resolution::structural_string;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Style, Template, TemplateSegmentOrigin, TemplateType,
 };
+use crate::compiler_frontend::ast::templates::tir::node::InsertRouteSource;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::folded_value::{
@@ -83,7 +84,7 @@ pub(crate) fn rebuild_const_template_reference(
             .into());
         };
         debug_assert_eq!(authored.value_type_id()?, output.result_type());
-        debug_assert!(schema.has_any_slots());
+        debug_assert!(schema.has_any_slots() || matches!(kind, ConstValueKind::SlotInsertTemplate));
         let mut template = template.clone();
         template.span = span.or(template.span);
         store.remember_completed_slot_schema(template.tir_reference, std::rc::Rc::clone(schema));
@@ -101,13 +102,43 @@ pub(crate) fn rebuild_const_template_reference(
         Some(root) => root,
         None => {
             let Some(ConstValuePayload::Template {
-                template: StoredConstTemplate::Portable(template),
+                template:
+                    StoredConstTemplate::Portable {
+                        projection,
+                        authored_insert,
+                    },
                 ..
             }) = const_values.payload(value)
             else {
                 return Ok(None);
             };
-            let template = template.clone();
+            let local_source = if let Some(authored) = authored_insert {
+                let authored = expression_builder.view(*authored)?;
+                let ExpressionOperationView::Template(template) = authored.operation() else {
+                    return Err(InfrastructureFailure::internal(
+                        crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                        "Portable insert lost its authored construction.",
+                    )
+                    .into());
+                };
+                let authored = template.tir_reference.root;
+                let source = store
+                    .get_template(authored)
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                    crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                    "Portable insert lost its authored TIR root.",
+                )
+                    })?
+                    .insert_route_source;
+                Some(match source {
+                    InsertRouteSource::Authored => InsertRouteSource::LocalProjection { authored },
+                    projection => projection,
+                })
+            } else {
+                None
+            };
+            let template = projection.clone();
             let root = Rebuild {
                 store: &mut *store,
                 expression_builder: &mut *expression_builder,
@@ -117,6 +148,9 @@ pub(crate) fn rebuild_const_template_reference(
                 span,
             }
             .template(&template)?;
+            if let Some(source) = local_source {
+                store.template_mut(root)?.insert_route_source = source;
+            }
             store.remember_rebuilt_const_template_root(value, root);
             root
         }
@@ -161,6 +195,9 @@ impl Rebuild<'_> {
         };
         let summary = summarize_existing_root(self.store, root)?;
         let mut template_ir = TemplateIr::new(root, Style::default(), kind, summary, self.span);
+        if matches!(template.kind, PublicConstTemplateKind::SlotInsert(_)) {
+            template_ir.insert_route_source = InsertRouteSource::ImportedText;
+        }
 
         let conditional_wrappers = self.wrappers(&template.conditional_child_wrappers)?;
         if !conditional_wrappers.is_empty() {

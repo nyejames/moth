@@ -672,6 +672,39 @@ pub(crate) enum BodyChildViolation {
     MapEntry(SourceSpan),
 }
 
+/// How a nested bracket's body participates in its enclosing operand stream.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TemplateBodyChildForm {
+    #[default]
+    Operand,
+    Note,
+    Control,
+    Supplied,
+}
+
+impl TemplateBodyChildForm {
+    /// These bodies share typed operands, but remain placement boundaries for inserts.
+    pub(crate) fn traverses_body(self) -> bool {
+        matches!(self, Self::Control | Self::Supplied)
+    }
+}
+
+pub(crate) fn template_body_directive_form(
+    cursor: &AstCursor<'_>,
+    token: TokenRef<'_>,
+    strings: &StringTable,
+) -> Option<TemplateBodyChildForm> {
+    let id = token.string_id()?;
+    let name = cursor
+        .payload_strings()
+        .map_or_else(|| strings.try_resolve(id), |source| source.try_resolve(id))?;
+    match name {
+        "note" => Some(TemplateBodyChildForm::Note),
+        SUPPLIED_DIRECTIVE_NAME => Some(TemplateBodyChildForm::Supplied),
+        _ => None,
+    }
+}
+
 /// Grammar-only evidence from one authored bracket head. The lexer has already
 /// assigned body colons to their owning heads.
 #[derive(Default)]
@@ -687,7 +720,7 @@ pub(crate) struct BracketHead {
     pub(crate) assignment_after_unkeyed: Option<SourceSpan>,
     pub(crate) closing_position: Option<usize>,
     pub(crate) is_empty: bool,
-    pub(crate) has_structural_control: bool,
+    pub(crate) body_child_form: TemplateBodyChildForm,
     pub(crate) control_body: Option<BracketControlBody>,
     structural_item: bool,
 }
@@ -713,6 +746,7 @@ fn scan_bracket_head<'a>(
     closing: Option<TokenIndex>,
     mut index: usize,
     token_at: impl Fn(usize) -> Option<TokenRef<'a>>,
+    body_directive: impl Fn(TokenRef<'a>) -> Option<TemplateBodyChildForm>,
 ) -> BracketHead {
     // The authored bracket ends here even if an inner parenthesis is unclosed.
     // Bound lookahead too: an operator on the next statement is not head evidence.
@@ -792,15 +826,17 @@ fn scan_bracket_head<'a>(
                     BodyChildViolation::SeparatorOrSpread(token.source_span())
                 });
             }
+            if tag == TokenTag::STYLE_DIRECTIVE
+                && let Some(form) = body_directive(token)
+            {
+                head.body_child_form = form;
+            }
             if item_start {
-                if matches!(tag, TokenTag::IF | TokenTag::LOOP) {
+                let control = matches!(tag, TokenTag::IF | TokenTag::LOOP);
+                if control {
                     first_control.get_or_insert(index - 1);
-                    head.has_structural_control = true;
                 }
-                ordinary_item = !matches!(
-                    tag,
-                    TokenTag::STYLE_DIRECTIVE | TokenTag::IF | TokenTag::LOOP
-                );
+                ordinary_item = tag != TokenTag::STYLE_DIRECTIVE && !control;
                 head.structural_item |= !ordinary_item;
                 item_start = false;
             }
@@ -850,6 +886,9 @@ fn scan_bracket_head<'a>(
         }
         depth.step_tag(tag);
     }
+    if first_control.is_some() {
+        head.body_child_form = TemplateBodyChildForm::Control;
+    }
     head.is_empty =
         !has_multiple_tokens && matches!(first_non_newline, None | Some(TokenTag::ASSIGN));
     head
@@ -863,12 +902,33 @@ pub(crate) fn classify_ast_bracket_at(
     token_stream: &AstCursor<'_>,
     position: usize,
 ) -> BracketHead {
+    classify_ast_head(token_stream, position, |_| None)
+}
+
+pub(crate) fn classify_template_body_bracket(
+    token_stream: &AstCursor<'_>,
+    strings: &StringTable,
+) -> BracketHead {
+    classify_ast_head(token_stream, token_stream.position(), |token| {
+        template_body_directive_form(token_stream, token, strings)
+    })
+}
+
+fn classify_ast_head<'a>(
+    token_stream: &AstCursor<'a>,
+    position: usize,
+    body_directive: impl Fn(TokenRef<'a>) -> Option<TemplateBodyChildForm>,
+) -> BracketHead {
     let source = token_stream.source_tokens();
     let opening = token_stream.token_ref_at(position);
     let closing = opening.and_then(|token| source.bracket_closer(token.index()));
-    let mut head = scan_bracket_head(source, closing, position + 1, |index| {
-        token_stream.token_ref_at(index)
-    });
+    let mut head = scan_bracket_head(
+        source,
+        closing,
+        position + 1,
+        |index| token_stream.token_ref_at(index),
+        body_directive,
+    );
     head.closing_position = token_stream.bracket_closer_position(position);
     head.is_empty &= head.closing_position.is_some();
     head
@@ -1354,12 +1414,18 @@ pub(crate) fn innermost_unclosed_delimiter(
     let span = source.token(index).ok()?.source_span();
     Some(match kind {
         UnclosedDelimiterKind::Bracket => {
-            let head = scan_bracket_head(source, None, index.index() + 1, |offset| {
-                if offset >= end {
-                    return None;
-                }
-                source.token(TokenIndex::try_from_index(offset)?).ok()
-            });
+            let head = scan_bracket_head(
+                source,
+                None,
+                index.index() + 1,
+                |offset| {
+                    if offset >= end {
+                        return None;
+                    }
+                    source.token(TokenIndex::try_from_index(offset)?).ok()
+                },
+                |_| None,
+            );
             if head.uses_template_construction() {
                 UnclosedDelimiter::StructuralBracket(span)
             } else {

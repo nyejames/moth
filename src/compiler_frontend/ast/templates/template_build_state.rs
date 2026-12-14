@@ -47,6 +47,8 @@ pub(crate) struct TemplateBuildState {
     ///      `TemplateConstructionContext::finish` allocates the TIR root, so the span has no store
     ///      id yet and waits here.
     pub(crate) slot_insert_directive_span: Option<SourceSpan>,
+    /// This inline insert has an immediate receiver, but its key has no contract.
+    pub(super) unbound_named_insert: bool,
 }
 
 impl TemplateBuildState {
@@ -61,7 +63,15 @@ impl TemplateBuildState {
             child_wrappers: vec![],
             body_only_directive_span: None,
             slot_insert_directive_span: None,
+            unbound_named_insert: false,
         }
+    }
+
+    /// A known ordered insert must reach routing with its directive intact.
+    /// Do not apply its decorators or impose a conflicting payload type first.
+    pub(super) fn ordered_insert_has_restricted_directive(&self) -> bool {
+        matches!(self.kind, TemplateType::SlotInsert(_))
+            && self.style.ordered_directive_restriction().is_some()
     }
 
     /// Applies generic String/StringFunction classification from complete

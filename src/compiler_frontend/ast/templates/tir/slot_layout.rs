@@ -26,6 +26,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::compiler_frontend::ast::const_values::store::ConstValueId;
+use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{
@@ -37,7 +38,9 @@ use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReferenc
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    templates, types_borrows_targets,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidTemplateSlotReason};
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
@@ -126,29 +129,52 @@ impl RoutedSlotArgument {
         self.receiving.output
     }
 
+    pub(super) fn consumes_value(self) -> bool {
+        self.receiving.consumes_value
+    }
+
     pub(crate) fn literal_receiver(
         self,
+        environment: &mut crate::compiler_frontend::datatypes::environment::TypeEnvironment,
     ) -> Option<
         crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralReceiver,
     > {
         use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralReceiver;
-        match self.output() {
-            ConstructionOutput::Ordered {
-                collection_type,
-                element_type,
-            } => Some(OrderedLiteralReceiver {
-                store: element_type,
-                splice: collection_type,
-            }),
-            ConstructionOutput::FixedText(type_id) => Some(OrderedLiteralReceiver {
-                store: type_id,
-                splice: type_id,
-            }),
-            ConstructionOutput::Text => None,
-        }
+        let (store, splice) = match self.output() {
+            output @ ConstructionOutput::Ordered { element_type, .. } => {
+                (element_type, output.unbounded(environment).result_type())
+            }
+            ConstructionOutput::FixedText(_) => {
+                let chars = environment.intern_collection(environment.builtins().char, None);
+                (chars, chars)
+            }
+            ConstructionOutput::Text => return None,
+        };
+        Some(OrderedLiteralReceiver {
+            store,
+            splice,
+            named_slot: matches!(self.key, SlotKey::Named(_)),
+        })
     }
 
-    fn argument_mismatch(
+    /// Give a routed literal's entry mismatch the receiving declaration label
+    /// without losing the exact operand span.
+    pub(in crate::compiler_frontend::ast::templates) fn translate_literal_mismatch(
+        routed: Option<Self>,
+        error: ExpressionParseError,
+    ) -> ExpressionParseError {
+        if let Some(argument) = routed.filter(|argument| matches!(argument.key, SlotKey::Named(_)))
+            && let ExpressionParseError::Diagnostic(draft) = &error
+            && let Some(found) = types_borrows_targets::draft_routed_slot_literal_mismatch(draft)
+        {
+            return argument
+                .argument_mismatch(found, false, draft.primary_span())
+                .into();
+        }
+        error
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn argument_mismatch(
         self,
         contributed: crate::compiler_frontend::datatypes::ids::TypeId,
         text_spread_repair: bool,
@@ -205,14 +231,6 @@ pub(crate) struct SlotTypeConflict {
 impl TirSlotSchema {
     pub(crate) fn has_any_slots(&self) -> bool {
         self.has_default_slot || !self.named_slots.is_empty() || !self.positional_slots.is_empty()
-    }
-
-    pub(crate) fn accepts_target(&self, target: &SlotKey) -> bool {
-        match target {
-            SlotKey::Default => self.has_default_slot,
-            SlotKey::Named(name) => self.named_slots.contains(name),
-            SlotKey::Positional(index) => self.positional_slots.binary_search(index).is_ok(),
-        }
     }
 
     /// Smallest positional slot, otherwise the default slot.

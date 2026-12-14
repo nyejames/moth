@@ -114,7 +114,7 @@ pub(super) fn try_handle_template_value_in_template_head(
     >,
 ) -> HeadExpressionResult<bool> {
     let span = site.anchor;
-    let (template_kind, output, declaration_span) = {
+    let (template_kind, output, declaration_span, has_insert_contributions) = {
         let store = context.template_ir_store.borrow();
         store
             .get_template(value.tir_reference.root)
@@ -123,6 +123,7 @@ pub(super) fn try_handle_template_value_in_template_head(
                     template_ir.kind.clone(),
                     template_ir.output,
                     template_ir.span,
+                    template_ir.summary.insert_contribution_count != 0,
                 )
             })
             .ok_or_else(|| {
@@ -134,6 +135,18 @@ pub(super) fn try_handle_template_value_in_template_head(
                 )
             })?
     };
+
+    if has_insert_contributions
+        && (construction_context.head_receiver.is_some()
+            || construction_context.is_slot_insert_head
+                && (construction_context.slot_intake().is_some()
+                    || construction_context.is_ordered()))
+        && construction_context
+            .record_insert_carrier(value.tir_reference.root, TemplateSegmentOrigin::Head)?
+    {
+        construction_context.has_head_insert = true;
+        return Ok(true);
+    }
 
     if context.kind.is_constant_context() && matches!(&template_kind, TemplateType::StringFunction)
     {
@@ -381,7 +394,7 @@ pub(super) fn push_template_head_expression(
 
     let output = target.construction_context.output();
     let witness = target.construction_context.first_spread_witness;
-    let routed_argument = target.construction_context.head_receiver.is_some();
+    let routed_argument = target.construction_context.slot_intake().is_some();
     let text_body_value = target.construction_context.text_body_interpolation
         || target.construction_context.head_routes_to_text_slot();
     let role = if spread_span.is_some()
@@ -473,7 +486,7 @@ pub(super) fn push_template_head_expression(
         }
         _ => None,
     };
-    if let Some(text) = plain_text {
+    if let Some(text) = plain_text.filter(|_| !target.construction_context.retain_body_operand) {
         let byte_len = string_table.resolve(text).len();
         target
             .construction_context
@@ -487,6 +500,9 @@ pub(super) fn push_template_head_expression(
             authored_span,
             spread_span.is_some(),
         );
+        if plain_text.is_some() {
+            target.construction_context.mark_head_text_operand(node)?;
+        }
         if output.is_none() && !unresolved_constant {
             let type_id = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
             if let Some(spread) = spread_span {

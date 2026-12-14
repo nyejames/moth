@@ -704,6 +704,7 @@ fn head_selection_members<'a>(
 pub(crate) enum PrescannedHeadRole {
     Ordinary,
     Structural,
+    Insert,
     FrozenFileReceiver,
     Receiver {
         source: PrescannedReceiver,
@@ -742,14 +743,14 @@ impl TemplateHeadLookup<'_> {
         let start = *authored.start();
         let blocks = |role: &PrescannedHeadRole| match role {
             PrescannedHeadRole::Ordinary => false,
-            PrescannedHeadRole::Structural => !receiver_only,
+            PrescannedHeadRole::Structural | PrescannedHeadRole::Insert => !receiver_only,
             PrescannedHeadRole::Receiver { .. } | PrescannedHeadRole::FrozenFileReceiver => true,
         };
         if let Some(fact) = cursor.head_roles().borrow().get(&start) {
             return Ok(blocks(fact));
         }
         let mut role =
-            self.reference_role(cursor, *reference.start(), *reference.end(), strings)?;
+            self.reference_role(cursor, *reference.start(), *reference.end(), strings, false)?;
         if let PrescannedHeadRole::Receiver { end, .. } = &mut role {
             *end = *authored.end();
         }
@@ -758,12 +759,25 @@ impl TemplateHeadLookup<'_> {
         Ok(blocks_text)
     }
 
+    pub(crate) fn reference_is_insert(
+        self,
+        cursor: &AstCursor<'_>,
+        reference: std::ops::RangeInclusive<usize>,
+        strings: &mut StringTable,
+    ) -> Result<bool, InfrastructureFailure> {
+        Ok(matches!(
+            self.reference_role(cursor, *reference.start(), *reference.end(), strings, true)?,
+            PrescannedHeadRole::Insert
+        ))
+    }
+
     fn reference_role(
         self,
         cursor: &AstCursor<'_>,
         position: usize,
         last: usize,
         strings: &mut StringTable,
+        insert_only: bool,
     ) -> Result<PrescannedHeadRole, InfrastructureFailure> {
         use crate::compiler_frontend::headers::binding_environment::{
             NamespaceMemberLookup, NamespaceRecordSource, NamespaceValueMember,
@@ -786,6 +800,7 @@ impl TemplateHeadLookup<'_> {
                                     position,
                                     last,
                                     strings,
+                                    insert_only,
                                 )?,
                             Some(FileContentSource::Frozen(PublicFoldedValue::ConstTemplate {
                                 template,
@@ -820,6 +835,7 @@ impl TemplateHeadLookup<'_> {
                     position + 1,
                     last,
                     strings,
+                    insert_only,
                 ),
                 None => Ok(Structural),
             };
@@ -831,7 +847,14 @@ impl TemplateHeadLookup<'_> {
             let Some(declaration) = reference.ready_declaration() else {
                 return Ok(Ordinary);
             };
-            return self.declaration_selection_role(declaration, cursor, position, last, strings);
+            return self.declaration_selection_role(
+                declaration,
+                cursor,
+                position,
+                last,
+                strings,
+                insert_only,
+            );
         }
         if last > position
             && let Some(mut record) = self
@@ -864,6 +887,7 @@ impl TemplateHeadLookup<'_> {
                                 member,
                                 member,
                                 strings,
+                                insert_only,
                             ),
                             None => Ok(Structural),
                         };
@@ -882,6 +906,7 @@ impl TemplateHeadLookup<'_> {
         position: usize,
         last: usize,
         strings: &mut StringTable,
+        insert_only: bool,
     ) -> Result<PrescannedHeadRole, InfrastructureFailure> {
         use PrescannedHeadRole::{Ordinary, Structural};
         if declaration.value_mode.is_mutable() {
@@ -898,10 +923,6 @@ impl TemplateHeadLookup<'_> {
                 Some(HeadTemplateSource::Authored(template)) => {
                     let reference = template.tir_reference;
                     let store = self.context.template_ir_store.borrow();
-                    let schema =
-                        crate::compiler_frontend::ast::templates::tir::open_receiver_schema(
-                            &store, reference,
-                        )?;
                     let kind = &store
                         .get_template(reference.root)
                         .ok_or_else(|| {
@@ -911,9 +932,22 @@ impl TemplateHeadLookup<'_> {
                             )
                         })?
                         .kind;
-                    if matches!(kind, crate::compiler_frontend::ast::templates::template::TemplateType::SlotInsert(_) | crate::compiler_frontend::ast::templates::template::TemplateType::SlotDefinition(_)) {
+                    use crate::compiler_frontend::ast::templates::template::TemplateType;
+                    if matches!(kind, TemplateType::SlotInsert(_)) {
+                        Ok(if insert_only {
+                            PrescannedHeadRole::Insert
+                        } else {
+                            Structural
+                        })
+                    } else if insert_only {
+                        Ok(Ordinary)
+                    } else if matches!(kind, TemplateType::SlotDefinition(_)) {
                         Ok(Structural)
-                    } else if let Some(schema) = schema {
+                    } else if let Some(schema) =
+                        crate::compiler_frontend::ast::templates::tir::open_receiver_schema(
+                            &store, reference,
+                        )?
+                    {
                         Ok(PrescannedHeadRole::Receiver {
                             source: PrescannedReceiver::Authored(template.clone(), schema),
                             end: last,
@@ -922,7 +956,9 @@ impl TemplateHeadLookup<'_> {
                         Ok(Ordinary)
                     }
                 }
-                Some(HeadTemplateSource::Constant(value)) => Ok(self.constant_role(value, last)),
+                Some(HeadTemplateSource::Constant(value)) => {
+                    Ok(self.constant_role(value, last, insert_only))
+                }
                 None if self.context.is_unresolved_constant_placeholder(declaration) => {
                     Ok(Structural)
                 }
@@ -936,7 +972,7 @@ impl TemplateHeadLookup<'_> {
             .is_explicit_compile_time_constant(declaration)
             .then(|| self.const_values.value_for_path(&declaration.id))
             .flatten();
-        let mut field_type = Some(declaration.type_id);
+        let mut field_type = (!insert_only).then_some(declaration.type_id);
         for field in head_selection_members(cursor, position, last) {
             let Some(name) = cursor.token_string_id_at_in(field, strings)? else {
                 return Ok(Structural);
@@ -950,7 +986,7 @@ impl TemplateHeadLookup<'_> {
                 .and_then(|value| self.const_values.field_value(value, name, self.path_fork));
         }
         if let Some(value) = selected {
-            Ok(self.constant_role(value, last))
+            Ok(self.constant_role(value, last, insert_only))
         } else if field_type
             .is_some_and(|id| !matches!(id, builtin_type_ids::STRING | builtin_type_ids::NONE))
         {
@@ -961,8 +997,24 @@ impl TemplateHeadLookup<'_> {
         }
     }
 
-    fn constant_role(self, value: ConstValueId, end: usize) -> PrescannedHeadRole {
+    fn constant_role(
+        self,
+        value: ConstValueId,
+        end: usize,
+        insert_only: bool,
+    ) -> PrescannedHeadRole {
+        use crate::compiler_frontend::ast::templates::template::StoredTemplateKind;
         use crate::compiler_frontend::folded_value::PublicConstTemplateKind;
+        if insert_only {
+            return if matches!(
+                self.const_values.structural_template_kind(value),
+                Some(StoredTemplateKind::Insert)
+            ) {
+                PrescannedHeadRole::Insert
+            } else {
+                PrescannedHeadRole::Ordinary
+            };
+        }
         match self.const_values.payload(value) {
             Some(ConstValuePayload::Template { template, .. })
                 if template
@@ -1282,6 +1334,7 @@ pub fn parse_template_head(
                     *reference.start(),
                     *reference.end(),
                     string_table,
+                    false,
                 )?;
                 if let PrescannedHeadRole::Receiver {
                     end: authored_end, ..
@@ -1743,9 +1796,11 @@ pub fn parse_template_head(
                 }
                 let routed = construction_context
                     .slot_argument(super::super::tir::SlotContributionPart::Separate);
-                let ordered_receiver = routed.and_then(|slot| slot.literal_receiver());
+                let ordered_receiver = routed.and_then(|slot| {
+                    slot.literal_receiver(type_interner.environment_mut_for_derived_types())
+                });
                 let (mut expected, mut cast_target) = match construction_context.output_hint() {
-                    _ if construction_context.head_receiver.is_some() => (
+                    _ if construction_context.slot_intake().is_some() => (
                         routed.map_or(ExpectedType::Infer, |slot| {
                             slot.output()
                                 .interpolation_expected_type(type_interner.environment())
@@ -1790,10 +1845,13 @@ pub fn parse_template_head(
                     },
                     head_use,
                     false,
-                    !construction_context.output_is_committed(),
+                    !construction_context.output_is_committed() || build_state.unbound_named_insert,
                     ordered_receiver,
-                    construction_context.slot_intake(),
-                );
+                    Some(construction_context),
+                )
+                .map_err(|error| {
+                    super::super::tir::RoutedSlotArgument::translate_literal_mismatch(routed, error)
+                });
                 // The ordinary parser consumes all grouping syntax. The retained value
                 // is only structural evidence for a complete operand, never for a prefix.
                 if expression.is_ok()
@@ -2027,40 +2085,36 @@ pub fn parse_template_head(
                     )
                     .into());
                 }
-                if construction_context.is_ordered() {
-                    let restriction = match &spec.kind {
-                        StyleDirectiveKind::Core(CoreStyleDirectiveKind::Raw) => {
-                            Some(OrderedConstructionRestriction::RawFormatter)
-                        }
-                        StyleDirectiveKind::Handler(_) => {
-                            Some(OrderedConstructionRestriction::Formatter)
-                        }
-                        StyleDirectiveKind::Core(CoreStyleDirectiveKind::Fresh) => {
-                            Some(OrderedConstructionRestriction::Fresh)
-                        }
-                        StyleDirectiveKind::Core(CoreStyleDirectiveKind::Before) => {
-                            Some(OrderedConstructionRestriction::Before)
-                        }
-                        StyleDirectiveKind::Core(CoreStyleDirectiveKind::After) => {
-                            Some(OrderedConstructionRestriction::After)
-                        }
-                        StyleDirectiveKind::Core(CoreStyleDirectiveKind::In) => {
-                            Some(OrderedConstructionRestriction::Insert)
-                        }
+                let restriction = match &spec.kind {
+                    StyleDirectiveKind::Core(CoreStyleDirectiveKind::Raw) => {
+                        Some(OrderedConstructionRestriction::RawFormatter)
+                    }
+                    StyleDirectiveKind::Handler(_) => {
+                        Some(OrderedConstructionRestriction::Formatter)
+                    }
+                    StyleDirectiveKind::Core(CoreStyleDirectiveKind::Fresh) => {
+                        Some(OrderedConstructionRestriction::Fresh)
+                    }
+                    StyleDirectiveKind::Core(CoreStyleDirectiveKind::Before) => {
+                        Some(OrderedConstructionRestriction::Before)
+                    }
+                    StyleDirectiveKind::Core(CoreStyleDirectiveKind::After) => {
+                        Some(OrderedConstructionRestriction::After)
+                    }
+                    _ => None,
+                };
+                if construction_context.is_ordered() && !construction_context.is_slot_insert_head {
+                    if matches!(
+                        spec.kind,
                         StyleDirectiveKind::Core(CoreStyleDirectiveKind::Slot)
-                            if !matches!(position, TemplatePosition::BodyChild { .. }) =>
-                        {
-                            return Err(templates::invalid_template_structure(
-                                InvalidTemplateStructureReason::SlotInHead,
-                                Some(directive_span),
-                            )
-                            .into());
-                        }
-                        StyleDirectiveKind::Core(CoreStyleDirectiveKind::Supplied) => {
-                            Some(OrderedConstructionRestriction::Supplied)
-                        }
-                        _ => None,
-                    };
+                    ) && !matches!(position, TemplatePosition::BodyChild { .. })
+                    {
+                        return Err(templates::invalid_template_structure(
+                            InvalidTemplateStructureReason::SlotInHead,
+                            Some(directive_span),
+                        )
+                        .into());
+                    }
                     if let Some(restriction) = restriction {
                         return Err(templates::invalid_template_structure(
                             InvalidTemplateStructureReason::OrderedConstruction { restriction },
@@ -2124,6 +2178,17 @@ pub fn parse_template_head(
                         TemplateHeadItemName::Directive(directive),
                         directive_span,
                     );
+                }
+                if let Some(restriction) = restriction.filter(|restriction| {
+                    !matches!(
+                        restriction,
+                        OrderedConstructionRestriction::Formatter
+                            | OrderedConstructionRestriction::RawFormatter
+                    ) || build_state.style.ordered_output_restriction().is_some()
+                }) {
+                    build_state
+                        .style
+                        .record_ordered_directive(restriction, directive_span);
                 }
             }
 
@@ -2316,12 +2381,15 @@ fn parse_spread_head_item(
     input.stored_template_use = StoredTemplateUse::SPREAD;
     if let Some(ConstructionOutput::Ordered {
         collection_type, ..
-    }) = construction.output_hint()
+    }) = construction
+        .output_hint()
+        .map(|output| output.unbounded(input.type_interner.environment_mut_for_derived_types()))
     {
         // Context reaches fresh literals, but never coerces an existing fixed or optional source.
         input.ordered_literal_receiver = Some(OrderedLiteralReceiver {
             store: collection_type,
             splice: collection_type,
+            named_slot: false,
         });
     } else {
         input.ordered_literal_receiver = construction.ordered_spread_receiver;
@@ -2487,7 +2555,7 @@ fn parse_head_expression_with_resources_and_boundary(
     stop_at_adjacent_operand: bool,
     retain_numeric_literals: bool,
     ordered_receiver: Option<OrderedLiteralReceiver>,
-    slot_intake: Option<&crate::compiler_frontend::ast::templates::tir::SlotIntakeCursor>,
+    construction: Option<&TemplateConstructionContext>,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let ExpressionParseResources {
         token_stream,
@@ -2523,7 +2591,36 @@ fn parse_head_expression_with_resources_and_boundary(
     input.stop_at_adjacent_operand = stop_at_adjacent_operand;
     input.stored_template_use = stored_template_use;
     input.ordered_literal_receiver = ordered_receiver;
-    input.slot_intake = slot_intake;
+    if let Some(construction) = construction {
+        let intake = construction.slot_intake();
+        if (intake.is_some() || construction.is_slot_insert_head && construction.is_ordered())
+            && let Some(insert) = super::super::tir::complete_structural_insert(
+                input.token_stream,
+                input.token_stream.position(),
+                None,
+                input.string_table,
+                TemplateHeadLookup {
+                    context,
+                    expression_builder: input.expression_builder,
+                    const_values: input.const_values,
+                    path_fork: input.path_fork,
+                    environment: input.type_interner.environment(),
+                },
+            )?
+        {
+            input.structural_insert = Some((insert, intake));
+            if intake.is_none() {
+                // A stored insert head has no receiver yet. Like its body,
+                // a transparent operand shares the declaration's rank.
+                input.construction_receiver = construction.output().map(|output| {
+                    output
+                        .unbounded(input.type_interner.environment_mut_for_derived_types())
+                        .result_type()
+                });
+                *input.expected_type = ExpectedType::Infer;
+            }
+        }
+    }
 
     let expression = create_expression_with_trailing_newline_policy(input)?;
     let expression = if !stop_at_adjacent_operand {

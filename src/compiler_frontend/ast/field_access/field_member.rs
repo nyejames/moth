@@ -538,14 +538,17 @@ fn resolve_field_member(
     // Composition can consume the projected contents. An ordinary runtime field read
     // still reads the place rather than substituting the field's initialiser.
     if let (Some(field), Some(scope)) = (projected_field, scope_context) {
-        let stored_structure = projected_field_template_escape(
-            field,
-            scope,
-            expression_builder,
-            const_values,
-            stored_template_use == StoredTemplateUse::ORDINARY,
-        )?;
-        stored_template_use.validate(stored_structure, member_span)?;
+        let classify = |include_record_members| {
+            projected_field_template_escape(
+                field,
+                scope,
+                expression_builder,
+                const_values,
+                include_record_members,
+            )
+        };
+        let stored_structure = classify(stored_template_use.reports_record_escape())?;
+        stored_template_use.validate(stored_structure, member_span, || classify(false))?;
         if stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
             && (receiver_is_const_record || stored_structure.is_some())
         {

@@ -6,6 +6,32 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Imported inserts only fill character-text slots
+
+- In `@entry.moth`, declare `wrap #[I32] = [:[$supplied key:[7]]]`, `fill #String = [$in key:[1]]` and `out #[I32] = [wrap:[fill]]`. The local fill can be checked before its payload is discarded. Move `fill` under `$export` in `provider/@mod.moth` and add `@provider fill` in `@entry.moth`. The ordered application now reports `MOTH-RULE-0052` at the imported fill. Re-exporting the fill has the same limit. Use an ordinary `String` receiver to keep the existing text behaviour.
+- The same boundary covers `[$in key:[""]]`, `[$in key:[$supplied live:]]` (including a layout-only guard body), `[$in key:[if false:["bad"]]]` and `[$in key:[loop 0 to 0 |i|:["bad"]]]`. Folded public text alone cannot distinguish an empty String member from no members, recover empty guard bodies or validate inactive operands. Typed payload publication in **4E.8** owns this work. Keep those facts in the published schema without evaluating inactive operands.
+
+### Named insert intake needs a receiver-owned operand draft
+
+- The parser looks ahead over existing tokens to tell a complete insert operand from an ordinary expression. The lookahead carries the classified key through grouping and insert-only body wrappers; the parser still parses the operand once, and routing still owns validation and presence.
+- The numeric replay used for template operands does not cover every receiver-dependent literal. Without an expected collection type, `[]` produces `BracketLiteral::Incomplete`, with no pending numeric expression to replay. Nonnumeric entries such as `[""]` materialize an inferred collection eagerly; they do not produce deferred entry fragments. A row receiver can need the literal's shape to decide whether to store one row or splice several.
+- A receiver-owned operand draft, or deferred literal recipes covering empty and nonnumeric entries, would remove parse-time lending. `apply_head_receiver` and `type_arguments` now take `&mut TypeEnvironment` and a mutable TIR store. Expression replay also needs mutable expression and const services and can re-enter the TIR store. Separate those lifetimes before moving operand selection to routing.
+
+### Fixed character slots count insert decorators differently through records
+
+On `06458c197`, HTML-JS dev and release render `BEGINxEND` for the direct and stored applications below, but the projected spelling reports `MOTH-SYNTAX-0016`: an upper bound of 2 exceeds capacity 1.
+
+```moth
+wrap #[1 Char] = [:[$slot key]]
+fill #String = [$in key, $before "{":[:["x"]]]
+fills #= (layer = (inner = (part = fill)))
+alias #= fills.layer
+actual #[1 Char] = [wrap:[alias.inner.part]]
+~[:BEGIN[loop actual |v|:[v]]END]
+```
+
+Replace the `actual` definition with `[wrap:[$in key, $before "{":[:["x"]]]]` (direct) or `[wrap:[fill]]` (stored). `$after "}"` shows the same split. Investigate character decorator application and fixed-capacity accounting together so equivalent fills render and prove the same bound.
+
 ### Unmatched integration filters have different list and run exit statuses
 
 On `17eaa6626`, `moth tests --list --case aud_0114_no_such_case` printed that no cases matched and exited 0. `moth tests --case aud_0114_no_such_case --terse` reported a selection error and exited 1 (`src/compiler_tests/integration_test_runner/runner.rs:85-96`). [Testing standards](./developer-docs/style-guide/testing.mtf) describe shared selection but not the exit distinction. Clarify the two outcomes for scripts that use listing to preflight focused runs. The reproduction does not establish that the statuses should agree.

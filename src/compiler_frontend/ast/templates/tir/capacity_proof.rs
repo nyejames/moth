@@ -361,9 +361,9 @@ impl Proof<'_> {
                     .ok_or_else(missing_proof_input)?;
                 self.node(view, source.render_root, input)?
             }
-            TemplateIrNodeKind::InsertContribution { template } => {
-                self.template(&view.structural_helper(*template)?, input)?
-            }
+            // An insert marker contributes presence and a sibling route, not
+            // members of the helper or receiver currently being measured.
+            TemplateIrNodeKind::InsertContribution { .. } => Bound::known(0, span),
             TemplateIrNodeKind::RetainedNumericIntake(_) => {
                 return Err(missing_proof_input().into());
             }

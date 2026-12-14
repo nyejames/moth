@@ -242,8 +242,8 @@ pub(crate) fn resolve_file_value(
                             )
                         };
                         let value = const_values.insert_value(metadata, payload)?;
-                        use_site
-                            .validate(const_values.stored_template_escape(value, false), span)?;
+                        let escape = const_values.stored_template_escape(value, false);
+                        use_site.validate(escape, span, || Ok(escape))?;
                         let template = rebuild_const_template_reference(
                             value,
                             &mut context.template_ir_store.borrow_mut(),
