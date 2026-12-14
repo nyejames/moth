@@ -17,7 +17,9 @@ it like a body. A text slot joins the characters of each text argument. A
 slot collecting texts stores each text as one element.
 
 `$in` accepts one bare name. The receiving application routes it to that named
-slot. Multiple inserts for the same key contribute in source order. Any routed
+slot. An insert targets only its immediate receiver, so an insert nested in
+another insert's body must fill a wrapper inside that payload and never reaches
+the outer application. Multiple inserts for the same key contribute in source order. Any routed
 contribution, including an explicitly empty one, suppresses the default at
 each occurrence of that key. Without a contribution, each occurrence uses its
 own default or emits its type's empty result. A stored constant insert can

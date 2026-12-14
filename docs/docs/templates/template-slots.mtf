@@ -151,6 +151,7 @@ Only named slots accept `$in`.
 - Named inserts target only their named slot and never fill positional or default slots.
 - Multiple contributions to one named slot combine in source order under its receiving type.
 - An unknown named insert target is diagnosed at the receiving template.
+- An insert targets only its immediate receiver. An insert written inside another insert's body belongs to that payload. It must fill a wrapper inside the payload that declares its key and is never promoted to the outer receiver. Write sibling inserts to supply several keys of one receiver.
 - One application may combine named, positional and default contributions.
 - Formatting-only body whitespace around named inserts is not a loose contribution.
   A whitespace-only body text run immediately before an explicit insert, or
@@ -165,6 +166,17 @@ Only named slots accept `$in`.
     [plain:[$in note:] Go]       -- <button> Go</button>
     [plain: Go[$in note:] ]      -- <button> Go</button>
     [plain: Go [$in note:]]      -- <button> Go </button>
+]
+
+A nested insert follows its immediate receiver:
+
+[codeblock, $code "moth":
+    card #= [:<h1>[$slot title]</h1>[$slot note]|[$slot]]
+    label #= [:<small>[$slot note]</small>]
+
+    [card:[$in title:Guide][$in note:Draft]Body]      -- <h1>Guide</h1>Draft|Body
+    [card:[$in title:[label:[$in note:Draft]]]Body]   -- <h1><small>Draft</small></h1>|Body
+    [card:[$in title:Guide[$in note:Draft]]Body]      -- error: nothing in the title payload declares note
 ]
 
 ### Presence guards
