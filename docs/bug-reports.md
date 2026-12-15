@@ -6,6 +6,18 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Catch statements can leak retained template replay
+
+Suspected in Phase 5 ordinary staging. A standalone `[$html:x[amount]]` after `amount = 2` inside a block catch may send `DeferredConstruction` into the `statements/body_dispatch.rs` diagnostic-only consumer and report infrastructure failure instead of invalid placement. Compare explicit `I32` and inferred bindings with and without an unrelated const function.
+
+### Widened template steps can lose the static zero diagnostic
+
+Suspected in `statements/loop_headers.rs`. In `[loop 0.0 to end by zero():x]` with `end F64` and `zero #{-> F32: return 0.0}`, the staged result may reach the static check as an unrecognised numeric coercion. Compare the same-width call, narrower negative zero, nonzero and dynamic steps before runtime handoff.
+
+### Numeric completion may recheck a superseded capacity view
+
+Suspected in `statements/numeric_body_completion.rs`. An inferred numeric sibling can queue a growable root containing a fixed child such as `[frame:[label()]]`. The selected view can prove the child while the queued pre-selection view still contains an unbounded call. Compare a fitting and overflowing `[2 Char]` frame with `amount = 1` versus `amount I32 = 1` and both declaration schedules.
+
 ### Type advice can suggest a correction that cannot satisfy the receiver
 
 - With `take` expecting `[String = I32]`, `take([])` gives `MOTH-TYPE-0002` and recommends annotating the empty sequence. `take([=])` at a sequence parameter gives the same advice. Distinguish a known opposite shape from a lack of type evidence in the literal owner. Keep genuinely untyped, generic and sibling cases separate.
