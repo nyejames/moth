@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 4.3 | Unmatched value closer and nested opener recovery. Local scheduling, folded maps and portable typed wrappers remain separate. | Check neighbouring shape errors, diagnose unmatched closers and preserve the next construct. |
+| Active on `feature/wiring-official-handoff` | Phase 4 exit | Awaiting independent verification and eight scoped audits. Local scheduling, folded maps and portable typed wrappers remain separate. | Verify immediate bracket operands and closer recovery before starting 5.1. |
 
 ## Resume here
 
@@ -49,7 +49,7 @@ Retain the original eight audit kinds at each phase exit. Scope them to changed 
 
 - [x] **4.1 Reconcile the checkpoint.** At `ecff322e4` the S19.4 selections remain in `moth tests --list`. Confirmed the empty-argument and named-key reports, inactive-call, typed-default and local-map failures separately. The original mutable-local constant now diagnoses at `text` in `constant_local_mutated_text_head_rejected`. Keep unmatched `v = ]` and inner-opener recovery in 4.3.
 - [x] **4.2 Deliver known argument types.** `aggregate_parameter_projection_receivers_runtime` covers direct, named and grouped arguments, constructors, nested empty values, present optional arguments, fixed capacity and required calls. `argument_shape_does_not_type_independent_bracket_operands` keeps postfix bases, operator operands and cast sources independent. Preserve `empty_collection_requires_explicit_type` and `generic_empty_collection_constructor_ambiguity`.
-- [ ] **4.3 Check evidence and recovery.** Test sibling rows in both orders, exact Byte/U64 receivers, fixed capacities and optional presence. Reject `[]` as a map, `[=]` as a sequence, untyped `[[]]`, capacity-only annotations, missing keys, mixed entries, map bodies and misplaced spread. An unmatched closer gets a source diagnostic. In `[f([g(1], 2):outer]` identify the inner opener and preserve the following valid construct.
+- [x] **4.3 Check evidence and recovery.** Keep both sibling orders, exact Byte/U64 receivers, fixed capacities and optional presence. Reject `[]` as a map, `[=]` as a sequence, untyped `[[]]`, capacity-only annotations, missing keys, mixed entries, map bodies and misplaced spread. `stray_bracket_in_value_position_diagnoses_the_authored_closer` covers `v = ]`. `child_bracket_labels_its_own_call_and_preserves_following_bodies` and `enclosing_closers_cannot_balance_groups_inside_a_child_bracket` distinguish a closed bracket from a truncated one in `[f([g(1], 2):outer]`.
 
 **Exit.** The same known type produces the same shape at each receiving site. Ordinary flat lists and maps allocate no TIR nodes or slot plans. Keep the named-key comparison for Phase 7.
 

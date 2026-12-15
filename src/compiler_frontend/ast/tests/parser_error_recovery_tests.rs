@@ -612,6 +612,43 @@ fn assert_primary_errors(result: &CompilationResult<()>, expected: &[(&str, Sour
 }
 
 #[test]
+fn stray_bracket_in_value_position_diagnoses_the_authored_closer() {
+    for source in ["v = ]\n", "bad {:\n    v = ]\n}\n"] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_primary_errors(
+            &failure,
+            &[("MOTH-SYNTAX-0002", expected_source_span(source, "]"))],
+        );
+    }
+}
+
+#[test]
+fn child_bracket_labels_its_own_call_and_preserves_following_bodies() {
+    let source = concat!(
+        "f {left [I32], right I32 -> I32: return right}\n",
+        "g {arg I32 -> I32: return arg}\n",
+        "bad {-> String:\n    return [f([g(1], 2):outer]\n}\n",
+        "valid {-> I32: return 1}\n",
+        "last {-> I32: return valid() + missing}\n",
+    );
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_primary_errors(
+        &failure,
+        &[
+            (
+                "MOTH-SYNTAX-0002",
+                expected_source_span_after(source, "g(1", "]"),
+            ),
+            ("MOTH-RULE-0034", expected_source_span(source, "missing")),
+        ],
+    );
+    assert_eq!(
+        ast_error_label_spans(first_ast_error_view(&failure)),
+        vec![Some(expected_source_span_after(source, "g(1", "("))]
+    );
+}
+
+#[test]
 fn diagnostic_recovery_independent_bodies() {
     let source = "\
 take {value I32  -> I32:

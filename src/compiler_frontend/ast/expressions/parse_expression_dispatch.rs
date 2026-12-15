@@ -1777,16 +1777,12 @@ fn dispatch_delimiter_token(
     state: &mut ExpressionDispatchState<'_>,
     string_table: &mut StringTable,
 ) -> Result<ExpressionTokenStep, ExpressionParseError> {
-    if frame_is_empty(state.expression, state.group_frames) {
-        match token_tag {
-            TokenTag::COMMA | TokenTag::ARROW => {
-                return Err(
-                    unexpected_token_at_current(token_stream, token_tag, string_table)?.into(),
-                );
-            }
-
-            _ => {}
-        }
+    if matches!(
+        token_tag,
+        TokenTag::COMMA | TokenTag::ARROW | TokenTag::TEMPLATE_CLOSE
+    ) && frame_is_empty(state.expression, state.group_frames)
+    {
+        return Err(unexpected_token_at_current(token_stream, token_tag, string_table)?.into());
     }
 
     if state.consume_closing_parenthesis {

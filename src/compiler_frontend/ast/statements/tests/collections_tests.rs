@@ -33,9 +33,9 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
     function_body_by_name, start_function_body,
 };
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_error_count, ast_error_primary_span,
-    ast_first_error_rendered_message, first_ast_error_view, parse_single_file_ast,
-    parse_single_file_ast_diagnostic,
+    LayoutSite, assert_ast_diagnostic, ast_error_count, ast_error_label_spans,
+    ast_error_primary_span, ast_first_error_rendered_message, first_ast_error_view,
+    parse_single_file_ast, parse_single_file_ast_diagnostic,
 };
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -651,15 +651,18 @@ fn block_catch_in_a_collection_reports_the_receiving_boundary() {
 
 #[test]
 fn runtime_bracket_owns_its_operand_delimiter_error() {
-    for suffix in ["", "), extra = 2\n"] {
-        let source = format!("f {{ value I32 -> I32:\n    return value\n}}\n~[f(1]\n{suffix}");
+    for tail in ["(1]\n", "(1]\n), extra = 2\n", "(]\n", "(1, ]\n"] {
+        let source = format!("f {{ value I32 -> I32:\n    return value\n}}\n~[f{tail}");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
-        let SiteRef::Local(span) = diagnostic.primary_site() else {
-            panic!("expected a delimiter site");
-        };
-        let range = span.local().inline_range().expect("delimiter range");
-        assert_eq!(&source[range.start() as usize..range.end() as usize], "]");
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("]").span_in(&source))
+        );
+        assert_eq!(
+            ast_error_label_spans(diagnostic),
+            vec![Some(LayoutSite::first("(").span_in(&source))]
+        );
     }
 }
 

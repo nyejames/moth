@@ -32,7 +32,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::parse_expression::{
     create_expression_with_trailing_newline_policy, fragment_typed_error_summary,
-    register_direct_receiver_witness,
+    register_direct_receiver_witness, unexpected_bracket_close,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
@@ -524,9 +524,9 @@ fn parse_call_arguments_inner(
         .into());
     }
 
+    let opening = token_stream.position();
     token_stream.advance();
     token_stream.skip_newlines();
-
     if token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS {
         token_stream.advance();
         return Ok(ParsedCallArguments::Ready(Vec::new()));
@@ -539,9 +539,18 @@ fn parse_call_arguments_inner(
     // ------------------------
     loop {
         token_stream.skip_newlines();
-        if token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS {
-            token_stream.advance();
-            break;
+        match token_stream.current_tag() {
+            TokenTag::CLOSE_PARENTHESIS => {
+                token_stream.advance();
+                break;
+            }
+            TokenTag::TEMPLATE_CLOSE => {
+                return Err(unexpected_bracket_close(
+                    token_stream.current_span(),
+                    token_stream.span_at(opening),
+                ));
+            }
+            _ => {}
         }
 
         let argument_span = Some(token_stream.current_span());
@@ -939,6 +948,12 @@ fn parse_call_arguments_inner(
             TokenTag::CLOSE_PARENTHESIS => {
                 token_stream.advance();
                 (argument, true)
+            }
+            TokenTag::TEMPLATE_CLOSE => {
+                return Err(unexpected_bracket_close(
+                    token_stream.current_span(),
+                    token_stream.span_at(opening),
+                ));
             }
             _ => {
                 let found = token_stream

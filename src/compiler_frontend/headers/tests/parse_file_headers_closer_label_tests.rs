@@ -222,6 +222,22 @@ fn unclosed_declared_region_names_the_region() {
 }
 
 #[test]
+fn enclosing_closers_cannot_balance_groups_inside_a_child_bracket() {
+    for (source, opener) in [("[f([g(1], 2):outer", "("), ("[f{[g{1], 2}:outer", "{")] {
+        let result =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, "the inner group is still open");
+        assert_delimiter_eof_labels(
+            &errors,
+            &[(
+                ExpectedLabelRole::UnclosedDelimiterStartsHere,
+                source_span_for(source, opener, 1),
+            )],
+        );
+    }
+}
+
+#[test]
 fn unclosed_parenthesis_before_a_function_closer_stays_a_delimiter_error() {
     let source = "compute {-> I32:\n    return (1 + 2\n}\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");

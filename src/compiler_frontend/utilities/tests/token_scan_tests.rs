@@ -199,6 +199,22 @@ fn eof_scan_ignores_a_stray_close_before_an_unclosed_template() {
 }
 
 #[test]
+fn stray_bracket_does_not_split_a_balanced_call_at_eof() {
+    assert_eq!(
+        unclosed_delimiter_for(
+            vec![
+                FixturePart::Static(TokenTag::OPEN_PARENTHESIS),
+                FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+                FixturePart::Static(TokenTag::CLOSE_PARENTHESIS),
+                FixturePart::Static(TokenTag::EOF),
+            ],
+            &StringTable::new(),
+        ),
+        None,
+    );
+}
+
+#[test]
 fn eof_scan_reports_no_delimiter_when_the_region_is_balanced() {
     assert_eq!(
         unclosed_delimiter_for(

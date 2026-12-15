@@ -45,6 +45,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticToken;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
@@ -56,7 +57,7 @@ use crate::compiler_frontend::type_coercion::parse_context::is_numeric_literal_d
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::utilities::token_scan::NestingDepth;
+use crate::compiler_frontend::utilities::token_scan::{NestingDepth, innermost_unclosed_opener};
 
 // WHAT: shared expression parser entry with configurable trailing-newline behavior.
 // WHY: callers parsing comma-separated lists outside parentheses (for example
@@ -1388,6 +1389,24 @@ enum WindowCompletion {
     RequireWholeWindow,
 }
 
+/// A bracket terminates its own operand even when a group inside it is still open.
+pub(super) fn unexpected_bracket_close(
+    closer: SourceSpan,
+    opening: Option<SourceSpan>,
+) -> ExpressionParseError {
+    let mut diagnostic = token_lexical::unexpected_token_from_tag(
+        DiagnosticToken::from_static_tag(TokenTag::TEMPLATE_CLOSE),
+        Some(closer),
+    );
+    if let Some(opening) = opening {
+        diagnostic = diagnostic.with_label(
+            Some(opening),
+            Some(LabelDraftMessage::UnclosedDelimiterStartsHere),
+        );
+    }
+    diagnostic.into()
+}
+
 fn create_expression_until_with_policy(
     input: ExpressionParseInput<'_, '_, '_>,
     stop_tokens: &[TokenTag],
@@ -1425,11 +1444,14 @@ fn create_expression_until_with_policy(
             // A bracket closer cannot close an inner parenthesis or brace.
             // The owning literal's window ends here, not in the next statement.
             if tag == TokenTag::TEMPLATE_CLOSE && !depth.in_bracket() {
-                return Err(token_lexical::unexpected_token_from_tag(
-                    DiagnosticToken::from_static_tag(tag),
-                    Some(input.token_stream.current_span()),
-                )
-                .into());
+                let opening = innermost_unclosed_opener(
+                    start_index..input.token_stream.position(),
+                    |index| input.token_stream.token_ref_at(index),
+                );
+                return Err(unexpected_bracket_close(
+                    input.token_stream.current_span(),
+                    opening.map(|token| token.source_span()),
+                ));
             }
         }
         if tag == TokenTag::TEMPLATE_HEAD && input.token_stream.skip_current_bracket()? {

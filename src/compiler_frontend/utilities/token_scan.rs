@@ -1362,81 +1362,78 @@ pub(crate) fn unclosed_delimiter_eof_diagnostic(
     }
 }
 
-#[derive(Clone, Copy)]
-enum UnclosedDelimiterKind {
-    Bracket,
-    Parenthesis,
-    Brace,
-}
-
-/// Find the latest unmatched opener in a truncated region, balancing each delimiter
-/// independently so a mismatched closer cannot hide another unclosed group.
-///
-/// Pipe lists need declaration-specific lookahead to distinguish them from other uses
-/// of `|`, so their owning scanner diagnoses those instead.
-pub(crate) fn innermost_unclosed_delimiter(
-    source: &SourceTokens,
-    start: TokenIndex,
-    eof: TokenIndex,
-) -> Option<UnclosedDelimiter> {
+/// Find the latest unmatched opener within a canonical or bounded parser view.
+/// Each bracket owns its groups: the `)` in `[f([g(1], 2)` closes `f`, not `g`.
+/// A stray `]` has no such boundary and cannot split a balanced group.
+pub(crate) fn innermost_unclosed_opener<'a>(
+    range: std::ops::Range<usize>,
+    token_at: impl Fn(usize) -> Option<TokenRef<'a>>,
+) -> Option<TokenRef<'a>> {
     let mut brackets = Vec::new();
     let mut parentheses = Vec::new();
     let mut braces = Vec::new();
-
-    let end = eof.index().min(source.len());
-    for index in start.index()..end {
-        let token_index = TokenIndex::try_from_index(index)?;
-        let token = source.token(token_index).ok()?;
-        match token.tag() {
-            TokenTag::TEMPLATE_HEAD => brackets.push(token_index),
+    let mut trapped = None;
+    for index in range {
+        match token_at(index)?.tag() {
+            TokenTag::TEMPLATE_HEAD => brackets.push(index),
             TokenTag::TEMPLATE_CLOSE => {
-                brackets.pop();
+                if let Some(opening) = brackets.pop() {
+                    for groups in [&mut parentheses, &mut braces] {
+                        while let Some(group) = groups.pop_if(|group| *group > opening) {
+                            trapped = trapped.max(Some(group));
+                        }
+                    }
+                }
             }
-            TokenTag::OPEN_PARENTHESIS => parentheses.push(token_index),
-            TokenTag::CLOSE_PARENTHESIS => {
+            TokenTag::OPEN_PARENTHESIS => parentheses.push(index),
+            TokenTag::CLOSE_PARENTHESIS if parentheses.last() > brackets.last() => {
                 parentheses.pop();
             }
-            TokenTag::OPEN_CURLY => braces.push(token_index),
-            TokenTag::CLOSE_CURLY => {
+            TokenTag::OPEN_CURLY => braces.push(index),
+            TokenTag::CLOSE_CURLY if braces.last() > brackets.last() => {
                 braces.pop();
             }
             _ => {}
         }
     }
-
-    let candidates = [
-        (brackets.last(), UnclosedDelimiterKind::Bracket),
-        (parentheses.last(), UnclosedDelimiterKind::Parenthesis),
-        (braces.last(), UnclosedDelimiterKind::Brace),
-    ];
-    let (index, kind) = candidates
+    [trapped, brackets.pop(), parentheses.pop(), braces.pop()]
         .into_iter()
-        .filter_map(|(index, kind)| index.copied().map(|index| (index, kind)))
-        .max_by_key(|(index, _)| index.index())?;
-    let span = source.token(index).ok()?.source_span();
-    Some(match kind {
-        UnclosedDelimiterKind::Bracket => {
-            let head = scan_bracket_head(
-                source,
-                None,
-                index.index() + 1,
-                |offset| {
-                    if offset >= end {
-                        return None;
-                    }
-                    source.token(TokenIndex::try_from_index(offset)?).ok()
-                },
-                |_| None,
-            );
-            if head.uses_template_construction() {
+        .flatten()
+        .max()
+        .and_then(token_at)
+}
+
+/// Classify the opener for EOF reporting. Pipe lists need declaration-specific
+/// lookahead to distinguish them from other uses of `|`, so their scanner owns them.
+pub(crate) fn innermost_unclosed_delimiter(
+    source: &SourceTokens,
+    start: TokenIndex,
+    eof: TokenIndex,
+) -> Option<UnclosedDelimiter> {
+    let end = eof.index().min(source.len());
+    let token_at = |index| {
+        if index >= end {
+            return None;
+        }
+        source.token(TokenIndex::try_from_index(index)?).ok()
+    };
+    let opening = innermost_unclosed_opener(start.index()..end, token_at)?;
+    let span = opening.source_span();
+    match opening.tag() {
+        TokenTag::OPEN_PARENTHESIS => Some(UnclosedDelimiter::Parenthesis(span)),
+        TokenTag::OPEN_CURLY => Some(UnclosedDelimiter::Brace(span)),
+        _ => {
+            let head =
+                scan_bracket_head(source, None, opening.index().index() + 1, token_at, |_| {
+                    None
+                });
+            Some(if head.uses_template_construction() {
                 UnclosedDelimiter::StructuralBracket(span)
             } else {
                 UnclosedDelimiter::Bracket(span)
-            }
+            })
         }
-        UnclosedDelimiterKind::Parenthesis => UnclosedDelimiter::Parenthesis(span),
-        UnclosedDelimiterKind::Brace => UnclosedDelimiter::Brace(span),
-    })
+    }
 }
 
 /// Result type for declaration-initializer token scanning.

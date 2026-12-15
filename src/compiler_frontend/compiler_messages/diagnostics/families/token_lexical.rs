@@ -1162,7 +1162,7 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Unexpected token",
         facts: [shape: UnexpectedTokenFact],
-        labels: [],
+        labels: [LabelMessageCode::UNCLOSED_DELIMITER_STARTS_HERE],
         extra: None,
         ctor: manual,
         reason_key: shape,

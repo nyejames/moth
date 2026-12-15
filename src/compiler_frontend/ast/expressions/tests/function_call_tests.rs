@@ -19,6 +19,7 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, OwnedExpr,
 };
+use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
 use crate::compiler_frontend::ast::{
     AstTypeInterner, ContextKind, ScopeContext, TopLevelDeclarationTable,
 };
@@ -50,6 +51,7 @@ use crate::compiler_frontend::tokenizer::lexer::tokenize;
 use crate::compiler_frontend::tokenizer::tokens::{TokenTag, TokenizerEntryMode};
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -65,10 +67,12 @@ type OwnedTestArguments = (
     Vec<CallArgument<OwnedExpr>>,
     crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder,
     crate::compiler_frontend::ast::const_values::store::ConstValueStore,
+    Rc<RefCell<TemplateIrStore>>,
 );
 fn parse_args(source: &str) -> Vec<CallArgument<OwnedExpr>> {
     parse_owned_args_with_syntax(
         source,
+        &mut TypeEnvironment::new(),
         None,
         super::CallArgumentSyntax::Supported { callee_name: None },
     )
@@ -79,10 +83,12 @@ fn parse_args_with_syntax(
     source: &str,
     argument_syntax: super::CallArgumentSyntax,
 ) -> Result<Vec<CallArgument<OwnedExpr>>, ExpressionParseError> {
-    parse_owned_args_with_syntax(source, None, argument_syntax).map(|owned| owned.0)
+    parse_owned_args_with_syntax(source, &mut TypeEnvironment::new(), None, argument_syntax)
+        .map(|owned| owned.0)
 }
 fn parse_owned_args_with_syntax(
     source: &str,
+    type_environment: &mut TypeEnvironment,
     expectations: Option<&[ParameterExpectation]>,
     argument_syntax: super::CallArgumentSyntax,
 ) -> Result<OwnedTestArguments, ExpressionParseError> {
@@ -130,9 +136,8 @@ fn parse_owned_args_with_syntax(
             .unwrap();
     let mut const_values =
         crate::compiler_frontend::ast::const_values::store::ConstValueStore::default();
-    let mut type_environment = TypeEnvironment::new();
     let mut compatibility_cache = TypeCompatibilityCache::new();
-    let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
+    let mut type_interner = AstTypeInterner::new(type_environment, &mut compatibility_cache);
     super::parse_call_arguments_ready(
         &mut token_stream,
         &context,
@@ -144,7 +149,14 @@ fn parse_owned_args_with_syntax(
         argument_syntax,
         &mut path_fork,
     )
-    .map(|arguments| (arguments, expression_builder, const_values))
+    .map(|arguments| {
+        (
+            arguments,
+            expression_builder,
+            const_values,
+            context.template_ir_store,
+        )
+    })
 }
 
 fn parse_args_with_parameter_names(
@@ -641,6 +653,58 @@ fn optional_call_context_is_limited_to_bare_none_arguments() {
 }
 
 #[test]
+fn flat_bracket_arguments_do_not_allocate_template_nodes_or_slot_plans() {
+    let mut types = TypeEnvironment::new();
+    let sequence = types.intern_collection(builtin_type_ids::BOOL, None);
+    let map = types.intern_map(
+        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+        builtin_type_ids::BOOL,
+    );
+    let destinations = [sequence, map, sequence, map];
+    let expectations = destinations.map(|ty| ParameterExpectation {
+        name: None,
+        expected_type: ExpectedParameterType::Known(ty),
+        access_mode: ExpectedAccessMode::Shared,
+        default_value: None,
+    });
+    let (arguments, builder, _, store) = parse_owned_args_with_syntax(
+        "take([true, false], [1 = true], [], [=])",
+        &mut types,
+        Some(&expectations),
+        super::CallArgumentSyntax::Supported { callee_name: None },
+    )
+    .expect("ordinary list and map arguments");
+    assert_eq!(arguments.len(), destinations.len());
+    for (argument, ty) in arguments.iter().zip(destinations) {
+        assert_eq!(
+            builder.view_owned(argument.value).unwrap().success_types(),
+            &[ty]
+        );
+    }
+    let mut store = store.borrow_mut();
+    assert_eq!(store.node_count(), 0);
+    assert_eq!(
+        store.reserve_slot_plan().index(),
+        0,
+        "the first slot plan is still available"
+    );
+}
+
+#[test]
+fn empty_argument_syntax_cannot_switch_container_kinds() {
+    for (receiver, argument) in [("[String = I32]", "[]"), ("[I32]", "[=]")] {
+        let source = format!("take {{items {receiver}:}}\ntake({argument})\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+        let span = ast_error_primary_span(diagnostic).expect("empty literal");
+        assert_eq!(
+            span.local().inline_range().unwrap().start() as usize,
+            source.rfind(argument).unwrap()
+        );
+    }
+}
+
+#[test]
 fn argument_shape_does_not_type_independent_bracket_operands() {
     for argument in [
         "(([])).length()",
@@ -672,8 +736,9 @@ fn whole_numeric_call_arguments_use_f64_parameter_destinations() {
         access_mode: ExpectedAccessMode::Shared,
         default_value: None,
     }];
-    let (arguments, expression_builder, const_values) = parse_owned_args_with_syntax(
+    let (arguments, expression_builder, const_values, _) = parse_owned_args_with_syntax(
         "identity(18_446_744_073_709_551_615)",
+        &mut TypeEnvironment::new(),
         Some(&expectation),
         super::CallArgumentSyntax::Supported { callee_name: None },
     )
