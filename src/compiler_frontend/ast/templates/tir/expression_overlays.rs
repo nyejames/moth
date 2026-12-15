@@ -13,6 +13,7 @@ use std::cmp::Ordering;
 use std::collections::{HashSet, hash_map::Entry};
 use std::rc::Rc;
 
+use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
 use crate::compiler_frontend::ast::templates::tir::ids::{ExpressionSiteId, TemplateWrapperSetId};
@@ -32,6 +33,7 @@ use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId, TemplateViewContext,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Collects committed structural expression IDs reachable from a template.
@@ -66,6 +68,133 @@ pub(crate) fn collect_effective_tir_expression_overlay_payloads<'store>(
         ExpressionOverlayPayloadCollector::new(Some(root_view.clone()), Some(expressions));
     collector.collect_template(root_view.store(), root_view.root_ref())?;
     Ok(collector.into_payloads())
+}
+
+/// Work for one ordinary typed template. The same site collection that
+/// resolves overlay precedence records where a selector's body ends. No
+/// store borrow survives execution of a site (which can itself build TIR).
+enum SiteStep {
+    Operand(ExpressionSiteId, ExprId),
+    Select { node: TemplateIrNodeId, end: usize },
+}
+
+#[derive(Default)]
+pub(crate) struct OrdinaryTemplateCalls {
+    steps: Vec<SiteStep>,
+    next: usize,
+    completed: FxHashMap<ExprId, ExprId>,
+    overrides: FxHashMap<ExpressionSiteId, ExprId>,
+}
+
+impl OrdinaryTemplateCalls {
+    pub(crate) fn collect(
+        view: &TirView<'_>,
+        expressions: &AstExpressionBuilder,
+    ) -> Result<Self, InfrastructureFailure> {
+        let mut collector =
+            ExpressionOverlayPayloadCollector::new(Some(view.clone()), Some(expressions));
+        collector.calls = Some(Self::default());
+        collector.collect_template(view.store(), view.root_ref())?;
+        Ok(collector
+            .calls
+            .expect("ordinary site collection owns its schedule"))
+    }
+
+    pub(crate) fn next_operand(
+        &mut self,
+        store: &TemplateIrStore,
+        expressions: &AstExpressionBuilder,
+        constants: &ConstValueStore,
+        strings: &StringTable,
+    ) -> Result<Option<ExprId>, crate::compiler_frontend::ast::templates::error::TemplateError>
+    {
+        while let Some(step) = self.steps.get(self.next) {
+            self.next += 1;
+            match *step {
+                SiteStep::Operand(site, id) => {
+                    let Some(&replacement) = self.completed.get(&id) else {
+                        return Ok(Some(id));
+                    };
+                    self.overrides.insert(site, replacement);
+                }
+                SiteStep::Select { node, end } => {
+                    let control = store.get_node(node).unwrap_or_else(|| {
+                        crate::compiler_bug!(
+                            CompilerStage::AstConstruction,
+                            "ordinary site collection lost a control node"
+                        )
+                    });
+                    let skip = match &control.kind {
+                        TemplateIrNodeKind::Conditional {
+                            selector,
+                            selector_site_id,
+                            ..
+                        } => selector.skips_with_expression(
+                            self.overrides
+                                .get(selector_site_id)
+                                .copied()
+                                .unwrap_or_else(|| {
+                                    crate::compiler_bug!(
+                                        CompilerStage::AstConstruction,
+                                        "ordinary conditional has no completed selector"
+                                    )
+                                }),
+                            expressions,
+                            constants,
+                        )?,
+                        TemplateIrNodeKind::Loop {
+                            header,
+                            header_sites,
+                            ..
+                        } => {
+                            let selected = super::expression_constness::effective_loop_header(
+                                header,
+                                *header_sites,
+                                |site| Ok(self.overrides.get(&site).copied()),
+                            )?;
+                            let header = selected.as_ref().unwrap_or(header);
+                            let step = match header {
+                                TemplateLoopHeader::Range { range, .. } => range.step,
+                                TemplateLoopHeader::Collection { step, .. } => *step,
+                                TemplateLoopHeader::Conditional { .. } => None,
+                            };
+                            if let Some(step) = step {
+                                crate::compiler_frontend::ast::statements::loop_headers::validate_nonzero_step(expressions.view(step)?, constants)?;
+                            }
+                            header.skips_body(expressions, constants, strings)?
+                        }
+                        _ => crate::compiler_bug!(
+                            CompilerStage::AstConstruction,
+                            "template selector lost its control node"
+                        ),
+                    };
+                    if skip {
+                        self.next = end;
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn complete_operand(&mut self, id: ExprId, replacement: ExprId) {
+        let SiteStep::Operand(site, _) = self.steps[self.next - 1] else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "template continuation resumed without an operand"
+            )
+        };
+        self.completed.insert(id, replacement);
+        self.overrides.insert(site, replacement);
+    }
+
+    pub(crate) fn install(
+        self,
+        store: &mut TemplateIrStore,
+        context: TemplateViewContext,
+    ) -> Result<TemplateViewContext, InfrastructureFailure> {
+        replace_expression_overlay_entries(store, context, self.overrides)
+    }
 }
 
 /// Root of an expression-site key-space walk.
@@ -984,6 +1113,7 @@ struct ExpressionOverlayTemplateTraversalKey {
 }
 
 struct ExpressionOverlayPayloadCollector<'store> {
+    calls: Option<OrdinaryTemplateCalls>,
     // Temporary exact view used to collect a normalized root overlay. It is
     // restored after each named transition and is never retained by a caller.
     effective_view: Option<TirView<'store>>,
@@ -1005,6 +1135,7 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
     ) -> Self {
         Self {
             expressions,
+            calls: None,
             effective_view,
             authority: ExpressionOverlayAuthority::default(),
             payloads: FxHashMap::default(),
@@ -1055,6 +1186,10 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
         expression: ExprId,
         precedence: Option<usize>,
     ) {
+        if let Some(calls) = &mut self.calls {
+            calls.steps.push(SiteStep::Operand(site_id, expression));
+            return;
+        }
         match self.payloads.entry(site_id) {
             Entry::Vacant(entry) => {
                 entry.insert((expression, precedence));
@@ -1103,6 +1238,11 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
                     "TIR expression overlay collection referenced a missing child template.",
                 )
             })?;
+        if self.calls.is_some() {
+            for &source in store.retained_slot_sources(template_id) {
+                self.collect_node(store, source)?;
+            }
+        }
         let result = if let Some(slot_plan_id) = runtime_slot_plan {
             self.collect_runtime_slot_application(store, root, slot_plan_id)
         } else {
@@ -1110,7 +1250,7 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
         };
 
         self.active_templates.remove(&traversal_key);
-        if result.is_ok() {
+        if result.is_ok() && self.effective_view.is_none() {
             self.completed_templates.insert(traversal_key);
         }
 
@@ -1137,16 +1277,22 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
 
         let roots = runtime_slot_plan_roots(store, slot_plan_id)?;
 
-        let result = self.collect_node(store, wrapper_root).and_then(|()| {
+        // Only execution needs capture order. Preserve structural traversal
+        // order for ordinary overlay collection.
+        let result = if self.calls.is_some() {
             for root in roots {
                 self.collect_node(store, root)?;
             }
-
-            Ok(())
-        });
+            self.collect_node(store, wrapper_root)
+        } else {
+            self.collect_node(store, wrapper_root)?;
+            roots
+                .into_iter()
+                .try_for_each(|root| self.collect_node(store, root))
+        };
 
         self.active_slot_plans.remove(&traversal_key);
-        if result.is_ok() {
+        if result.is_ok() && self.effective_view.is_none() {
             self.completed_slot_plans.insert(traversal_key);
         }
 
@@ -1173,11 +1319,45 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
         let result = self.collect_node_contents(store, node_id);
 
         self.active_nodes.remove(&traversal_key);
-        if result.is_ok() {
+        if result.is_ok() && self.effective_view.is_none() {
             self.completed_nodes.insert(traversal_key);
         }
 
         result
+    }
+
+    fn collect_control_body(
+        &mut self,
+        store: &'store TemplateIrStore,
+        node: TemplateIrNodeId,
+        body: TemplateIrNodeId,
+        wrapper: Option<TemplateIrNodeId>,
+    ) -> Result<(), InfrastructureFailure> {
+        let branch = self.calls.as_mut().map(|calls| {
+            let index = calls.steps.len();
+            calls.steps.push(SiteStep::Select {
+                node,
+                end: index + 1,
+            });
+            index
+        });
+        // A loop's authored head captures on first entry, not first
+        // emission. A known zero trip skips both captures and body.
+        let capture = branch.is_some() && wrapper.is_some_and(|id| store.loop_head(id).is_some());
+        if capture && let Some(wrapper) = wrapper {
+            self.collect_node(store, wrapper)?;
+        }
+        self.collect_node(store, body)?;
+        if !capture && let Some(wrapper) = wrapper {
+            self.collect_node(store, wrapper)?;
+        }
+        if let (Some(calls), Some(index)) = (&mut self.calls, branch) {
+            calls.steps[index] = SiteStep::Select {
+                node,
+                end: calls.steps.len(),
+            };
+        }
+        Ok(())
     }
 
     fn collect_node_contents(
@@ -1222,8 +1402,7 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
                     selector.condition_expression(),
                 )?;
                 self.record_payload(*selector_site_id, expression, precedence);
-                self.collect_node(store, *body)?;
-                Ok(())
+                self.collect_control_body(store, node_id, *body, None)
             }
 
             TemplateIrNodeKind::Loop {
@@ -1234,13 +1413,7 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
                 ..
             } => {
                 self.collect_loop_header_payloads(store, header, header_sites)?;
-                self.collect_node(store, *body)?;
-
-                if let Some(wrapper) = aggregate_wrapper {
-                    self.collect_node(store, *wrapper)?;
-                }
-
-                Ok(())
+                self.collect_control_body(store, node_id, *body, *aggregate_wrapper)
             }
 
             TemplateIrNodeKind::ChildTemplate { reference, .. } => {
@@ -1253,6 +1426,7 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
                 Some(|view: &TirView<'store>| view.structural_helper(*template)),
             ),
 
+            TemplateIrNodeKind::SuppliedGuard { .. } if self.calls.is_some() => Ok(()),
             TemplateIrNodeKind::SuppliedGuard { body, .. } => self.collect_node(store, *body),
 
             TemplateIrNodeKind::Text { .. }
@@ -1260,8 +1434,6 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
             | TemplateIrNodeKind::AggregateOutput
             | TemplateIrNodeKind::RuntimeSlotSite { .. }
             | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => Ok(()),
-            // A retained position contributes no expression payload: its value is installed by
-            // body-root completion, and every overlay reader runs on the completed tree.
             TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => {
                 Ok(())
             }

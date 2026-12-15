@@ -6,11 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Ordinary expressions execute earlier calls before later mandatory operands
-
-- Phase 5 exit, `4929e206f6`. With `overflow(1)` adding one to the I32 maximum and `divide(0)` dividing six by zero, `out I32 = take(overflow(1), [[:[2][$slot k = [divide(0)]]]:[$in k:]])` reports overflow. The same `#I32` declaration correctly diagnoses division first. An ordinary return, runtime callee, nested call, direct decorator or structural sibling also reports overflow first. A valid later operand must leave overflow first. Both method schedules agree.
-- Retain typed ordinary expression work until mandatory declaration operands finish. Preserve ordinary runtime siblings, dynamic-selector completion, inactive suppression and authored order through expression, numeric and TIR ownership. Do not rediscover directives from tokens.
-
 ### Type advice can suggest a correction that cannot satisfy the receiver
 
 - With `take` expecting `[String = I32]`, `take([])` gives `MOTH-TYPE-0002` and recommends annotating the empty sequence. `take([=])` at a sequence parameter gives the same advice. Distinguish a known opposite shape from a lack of type evidence in the literal owner. Keep genuinely untyped, generic and sibling cases separate.

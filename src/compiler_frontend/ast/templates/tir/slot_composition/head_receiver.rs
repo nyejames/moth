@@ -262,9 +262,8 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
         span,
         inputs.string_table,
     )?;
-    fill.check_required_calls = aggregate.is_none()
-        && !inputs.allow_runtime_plans
-        && scope.retains_required_calls()
+    fill.check_required_calls = (scope.stages_expression_calls()
+        || aggregate.is_none() && !inputs.allow_runtime_plans && scope.in_required_declaration())
         && !scope.in_discarded_payload();
     fill.type_arguments(
         store,

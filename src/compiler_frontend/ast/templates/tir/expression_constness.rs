@@ -14,7 +14,7 @@ use crate::compiler_frontend::ast::const_eval::{
 };
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExpressionOperationView, ExpressionView,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredRangeHeader, NumericRecipe, StatementExpression,
@@ -48,7 +48,16 @@ impl TemplateBranchSelector {
         expressions: &AstExpressionBuilder,
         constants: &ConstValueStore,
     ) -> Result<bool, InfrastructureFailure> {
-        let condition = expressions.view(self.condition_expression())?;
+        self.skips_with_expression(self.condition_expression(), expressions, constants)
+    }
+
+    pub(super) fn skips_with_expression(
+        &self,
+        id: ExprId,
+        expressions: &AstExpressionBuilder,
+        constants: &ConstValueStore,
+    ) -> Result<bool, InfrastructureFailure> {
+        let condition = expressions.view(id)?;
         Ok(match self {
             Self::Bool(_) => {
                 const_conditional_loop_condition_value(condition, constants) == Some(false)
@@ -161,26 +170,32 @@ pub(crate) fn effective_loop_header_for_view(
     header: &TemplateLoopHeader,
     header_sites: TemplateLoopHeaderExpressionSites,
 ) -> Result<Option<TemplateLoopHeader>, InfrastructureFailure> {
+    effective_loop_header(header, header_sites, |site| {
+        Ok(view
+            .effective_expression_for_site(expressions, site)?
+            .map(|expression| expression.id()))
+    })
+}
+
+pub(super) fn effective_loop_header(
+    header: &TemplateLoopHeader,
+    header_sites: TemplateLoopHeaderExpressionSites,
+    effective: impl Fn(ExpressionSiteId) -> Result<Option<ExprId>, InfrastructureFailure>,
+) -> Result<Option<TemplateLoopHeader>, InfrastructureFailure> {
     match (header, header_sites) {
         (
-            TemplateLoopHeader::Conditional { condition: _ },
+            TemplateLoopHeader::Conditional { .. },
             TemplateLoopHeaderExpressionSites::Conditional { condition: site_id },
-        ) => Ok(view
-            .effective_expression_for_site(expressions, site_id)?
-            .map(|expression| TemplateLoopHeader::Conditional {
-                condition: expression.id(),
-            })),
+        ) => Ok(effective(site_id)?.map(|condition| TemplateLoopHeader::Conditional { condition })),
         (
             TemplateLoopHeader::Range { bindings, range },
             TemplateLoopHeaderExpressionSites::Range { start, end, step },
         ) => {
-            let effective_start = view.effective_expression_for_site(expressions, start)?;
-            let effective_end = view.effective_expression_for_site(expressions, end)?;
+            let effective_start = effective(start)?;
+            let effective_end = effective(end)?;
             let effective_step = match (&range.step, step) {
                 (None, None) => None,
-                (Some(_), Some(step_site_id)) => {
-                    view.effective_expression_for_site(expressions, step_site_id)?
-                }
+                (Some(_), Some(step_site_id)) => effective(step_site_id)?,
                 _ => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -195,13 +210,13 @@ pub(crate) fn effective_loop_header_for_view(
 
             let mut effective_range = range.as_ref().clone();
             if let Some(expression) = effective_start {
-                effective_range.start = expression.id();
+                effective_range.start = expression;
             }
             if let Some(expression) = effective_end {
-                effective_range.end = expression.id();
+                effective_range.end = expression;
             }
             if let Some(expression) = effective_step {
-                effective_range.step = Some(expression.id());
+                effective_range.step = Some(expression);
             }
 
             Ok(Some(TemplateLoopHeader::Range {
@@ -220,13 +235,10 @@ pub(crate) fn effective_loop_header_for_view(
                 step: step_site,
             },
         ) => {
-            let effective_iterable =
-                view.effective_expression_for_site(expressions, iterable_site)?;
+            let effective_iterable = effective(iterable_site)?;
             let effective_step = match (step, step_site) {
                 (None, None) => None,
-                (Some(_), Some(step_site)) => {
-                    view.effective_expression_for_site(expressions, step_site)?
-                }
+                (Some(_), Some(step_site)) => effective(step_site)?,
                 _ => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -241,14 +253,8 @@ pub(crate) fn effective_loop_header_for_view(
 
             Ok(Some(TemplateLoopHeader::Collection {
                 bindings: bindings.clone(),
-                iterable: effective_iterable
-                    .map(|expression| expression.id())
-                    .unwrap_or(*iterable),
-                step: match (step, effective_step) {
-                    (_, Some(expression)) => Some(expression.id()),
-                    (Some(original), None) => Some(*original),
-                    (None, None) => None,
-                },
+                iterable: effective_iterable.unwrap_or(*iterable),
+                step: effective_step.or(*step),
             }))
         }
         _ => Err(InfrastructureFailure::internal(
@@ -359,10 +365,11 @@ pub(crate) fn tir_node_is_const_evaluable_value(
     expressions: &AstExpressionBuilder,
     const_values: &ConstValueStore,
     node_id: TemplateIrNodeId,
-    _string_table: &StringTable,
+    staged: bool,
     external_package_registry: Option<&ExternalPackageRegistry>,
 ) -> Result<bool, TemplateError> {
     let mut query = StructuralConstness {
+        staged,
         store,
         expressions,
         const_values,
@@ -375,6 +382,7 @@ pub(crate) fn tir_node_is_const_evaluable_value(
 /// Structural contribution planning deliberately refuses non-default nested
 /// overlays. Preparation owns exact effective-view classification instead.
 struct StructuralConstness<'a> {
+    staged: bool,
     store: &'a TemplateIrStore,
     expressions: &'a AstExpressionBuilder,
     const_values: &'a ConstValueStore,
@@ -429,7 +437,10 @@ impl StructuralConstness<'_> {
                             })
                         },
                     )?;
-                    Ok(kind.is_compile_time_value())
+                    if kind.is_compile_time_value() {
+                        return Ok(true);
+                    }
+                    self.pending_expression(expression, bindings)
                 } else {
                     self.expression(expression, bindings)
                 }
@@ -499,12 +510,14 @@ impl StructuralConstness<'_> {
         expression: ExpressionView<'_>,
         bindings: &[PathId],
     ) -> Result<bool, TemplateError> {
+        let staged = self.staged;
+        let constants = self.const_values;
         classify_expression_const_evaluable_with_nested_template(
             expression,
             bindings,
             self.external_package_registry,
-            &|_| false,
-            &|_| false,
+            &|_| staged,
+            &|path| constants.value_for_path(&path).is_some(),
             ConstExpressionLane::default(),
             &mut |reference: TemplateTirReference, nested_bindings: &[PathId]| {
                 if reference.context != TemplateViewContext::default() {
@@ -539,6 +552,9 @@ impl StructuralConstness<'_> {
                     ExpressionOperationView::Coerce { value, .. } => {
                         self.expression(value, bindings)?
                     }
+                    operation if operation.source_const_call().is_some() => {
+                        self.expression(expression, bindings)?
+                    }
                     _ => false,
                 };
                 if !decidable {
@@ -551,6 +567,20 @@ impl StructuralConstness<'_> {
         }
     }
 
+    // Ordinary typed calls have not executed at routing time. Do not
+    // allocate a runtime plan solely because they are waiting for the
+    // enclosing expression's declaration prerequisites.
+    fn pending_expression(
+        &mut self,
+        expression: ExpressionView<'_>,
+        bindings: &[PathId],
+    ) -> Result<bool, TemplateError> {
+        use crate::compiler_frontend::ast::const_values::required_calls::has_required_call;
+        Ok(self.staged
+            && has_required_call(expression.id(), self.expressions, self.store)?
+            && self.expression(expression, bindings)?)
+    }
+
     fn header(
         &mut self,
         header: &TemplateLoopHeader,
@@ -558,11 +588,11 @@ impl StructuralConstness<'_> {
     ) -> Result<bool, TemplateError> {
         match header {
             TemplateLoopHeader::Conditional { condition } => {
-                Ok(const_conditional_loop_condition_value(
-                    self.expressions.view(*condition)?,
-                    self.const_values,
+                let value = self.expressions.view(*condition)?;
+                Ok(
+                    const_conditional_loop_condition_value(value, self.const_values).is_some()
+                        || self.pending_expression(value, bindings)?,
                 )
-                .is_some())
             }
             TemplateLoopHeader::Range { range, .. } => {
                 if !self.expression(self.expressions.view(range.start)?, bindings)?

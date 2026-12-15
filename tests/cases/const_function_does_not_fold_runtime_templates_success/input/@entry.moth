@@ -11,17 +11,28 @@ fail #{ -> I32:
     return 9
 }
 
+off #{-> Bool: return false}
+repeat #String = [:[$slot key][$slot key]]
 echo #{text String -> String: return text}
 guard #String = [:[$supplied ready:Y]]
 
 render {items [I32]  -> String:
     step = 1
+    extra = echo([repeat:[$in key:[helper()]]])
     prefix = echo([:ok[if false:[fail()]][loop 0 to 0:[fail()]]])
-    return [: [prefix][if false:[step + fail()]][loop 0 to 0 by step:[fail()]][loop "" |ch|:[fail()]][loop items |item|:[item];][[:P[$slot key = [guard:[$in ready:[fail()]]]][$slot]]:Z] ]
+    return [: [prefix][extra][if off():[step + fail()]][if items.length() > 0:[step + helper()]][if false:[step + fail()]][loop 0 to 0 by step:[fail()]][loop "" |ch|:[fail()]][loop items |item|:[item];][[:P[$slot key = [guard:[$in ready:[fail()]]]][$slot]]:Z] ]
 }
 
 values ~= [1]
 ~values.push(2)
 ~values.push(3)
 
-~[: [if false:[fail()]][render(values)] ]
+frame #String = [:[$slot]]
+show {n I32 -> String:
+    bound String = [frame:[if off():X]]
+    return [$before "(", $after ")":[n][([frame:[if off():X]])][bound][([frame:[if not off():[""]]])]]
+}
+
+skipped = echo([$before "(", $after ")":["A"][([frame:[if off():X]])]])
+selected = echo([$before "(", $after ")":["A"][([frame:[if not off():[""]]])]])
+~[: [if false:[fail()]][render(values)]|[show(1)]|[skipped]/[selected] ]

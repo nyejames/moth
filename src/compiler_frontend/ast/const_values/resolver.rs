@@ -316,7 +316,25 @@ pub(crate) fn classify_template_from_effective_tir<'a>(
             } else {
                 TemplatePreparationMode::Value
             };
-            prepare_required_template(&view, expression_builder, const_values, scope, mode)?
+            let prepared =
+                prepare_required_template(&view, expression_builder, const_values, scope, mode)?;
+            // The selector can itself be a staged call. Validate an otherwise
+            // eligible argument even when selection will skip the callee.
+            if scope.stages_expression_calls()
+                && mode == TemplatePreparationMode::Value
+                && prepared.facts.needs_const_validation
+                && prepared.facts.final_value_kind != TemplateConstValueKind::NonConst
+            {
+                prepare_required_template(
+                    &view,
+                    expression_builder,
+                    const_values,
+                    scope,
+                    TemplatePreparationMode::ConstRequired,
+                )?
+            } else {
+                prepared
+            }
         }
     };
     Ok(preparation.facts.final_value_kind)

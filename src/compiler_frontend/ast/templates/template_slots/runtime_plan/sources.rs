@@ -23,7 +23,7 @@ use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 pub(in crate::compiler_frontend::ast::templates) fn tir_contributions_need_runtime(
     contributions: &TirSlotContributions,
-    string_table: &StringTable,
+    staged: bool,
     store: &TemplateIrStore,
     expressions: &AstExpressionBuilder,
     const_values: &ConstValueStore,
@@ -35,7 +35,7 @@ pub(in crate::compiler_frontend::ast::templates) fn tir_contributions_need_runti
             expressions,
             const_values,
             node_id,
-            string_table,
+            staged,
             external_package_registry,
         )? {
             return Ok(true);

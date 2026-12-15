@@ -1027,7 +1027,7 @@ fn runtime_contribution_constness_propagates_option_capture_bindings() {
             &expressions,
             &const_values,
             root,
-            &string_table,
+            false,
             None,
         )
         .expect("constness query should preserve store authority"),

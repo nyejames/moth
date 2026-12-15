@@ -711,7 +711,11 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     .unwrap_or(self.expressions.view(*expression)?);
 
                 let inline = view.store().renders_inline(node, *expression);
-                if inline && view.store().is_skipped_inline_fold(*expression) {
+                if inline
+                    && view
+                        .store()
+                        .is_skipped_inline_fold(effective_expression.id())
+                {
                     if let Some(facts) = effective_expression.occurrence_facts()
                         && !facts.provenance.is_empty()
                     {
@@ -858,19 +862,20 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 let header =
                     effective_loop_header_for_view(view, self.expressions, header, *header_sites)?
                         .unwrap_or_else(|| header.clone());
-                // Keep header evaluation and the owning head. Only the body is
-                // unreachable; its validated source calls have no runtime form.
-                let body_node =
-                    if header.skips_body(self.expressions, self.const_values, self.string_table)? {
-                        OwnedRuntimeTemplateNode::Sequence {
-                            children: Vec::new(),
-                            span: node.span,
-                        }
-                    } else {
-                        self.materialize_control_body(view, *body, active_slot_plan, injection)?
-                    };
+                // Header evaluation remains observable. Neither the entry
+                // captures nor the body have a runtime site on a zero trip.
+                let inactive =
+                    header.skips_body(self.expressions, self.const_values, self.string_table)?;
+                let body_node = if inactive {
+                    OwnedRuntimeTemplateNode::Sequence {
+                        children: Vec::new(),
+                        span: node.span,
+                    }
+                } else {
+                    self.materialize_control_body(view, *body, active_slot_plan, injection)?
+                };
 
-                let aggregate_wrapper = if let Some(wrapper_id) = aggregate_wrapper {
+                let aggregate_wrapper = if !inactive && let Some(wrapper_id) = aggregate_wrapper {
                     Some(Box::new(self.materialize_loop_aggregate(
                         view,
                         *wrapper_id,

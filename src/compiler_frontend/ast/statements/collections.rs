@@ -2047,7 +2047,7 @@ fn record_known_map_key(
     key: ExpressionView<'_>,
     const_values: &ConstValueStore,
     string_table: &mut StringTable,
-) -> CollectionParseResult<()> {
+) -> Result<(), crate::compiler_frontend::compiler_messages::DiagnosticDraft> {
     let Some(known_key) = try_extract_known_map_key(key, const_values, string_table) else {
         return Ok(());
     };
@@ -2056,8 +2056,7 @@ fn record_known_map_key(
         return Err(calls_data::invalid_map_literal(
             InvalidMapLiteralReason::DuplicateKnownKey,
             key.span(),
-        )
-        .into());
+        ));
     }
     Ok(())
 }
@@ -2074,7 +2073,26 @@ fn validate_map_key_entry(
 ) -> CollectionParseResult<()> {
     validate_map_key_type(key_type_id, type_interner.environment(), key.span())?;
     validate_compile_time_map_key(key, const_values, context, string_table)?;
-    record_known_map_key(known_keys, key, const_values, string_table)
+    Ok(record_known_map_key(
+        known_keys,
+        key,
+        const_values,
+        string_table,
+    )?)
+}
+
+/// Staged calls can make a previously unknown key concrete. Preserve the
+/// literal's duplicate check without requiring runtime keys to be known.
+pub(crate) fn check_completed_map_keys<'a>(
+    keys: impl Iterator<Item = ExpressionView<'a>>,
+    constants: &ConstValueStore,
+    strings: &mut StringTable,
+) -> Result<(), crate::compiler_frontend::compiler_messages::DiagnosticDraft> {
+    let mut known = KnownMapKeys::default();
+    for key in keys {
+        record_known_map_key(&mut known, key, constants, strings)?;
+    }
+    Ok(())
 }
 
 /// Report a scope closer where a literal entry belongs.

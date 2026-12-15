@@ -269,7 +269,7 @@ pub(super) fn compose_wrapper_application(
         && !routed.leaves_open_occurrences
         && tir_contributions_need_runtime(
             &routed,
-            inputs.string_table,
+            routed.check_required_calls,
             store,
             inputs.expressions,
             inputs.const_values,

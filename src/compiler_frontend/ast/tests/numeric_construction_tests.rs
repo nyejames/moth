@@ -273,6 +273,7 @@ fn temporary_constraint_overrides_restore_the_enclosing_set() {
         let _fast_scope = context.enter_numeric_policy(NumericPolicy {
             constraints: fast,
             discarded: true,
+            ..Default::default()
         });
         assert_eq!(context.source_constraints(), fast);
         assert!(context.in_discarded_payload());
@@ -280,6 +281,7 @@ fn temporary_constraint_overrides_restore_the_enclosing_set() {
             let _infallible_scope = context.enter_numeric_policy(NumericPolicy {
                 constraints: infallible,
                 discarded: false,
+                ..Default::default()
             });
             assert_eq!(context.source_constraints(), infallible);
             assert!(!context.in_discarded_payload());

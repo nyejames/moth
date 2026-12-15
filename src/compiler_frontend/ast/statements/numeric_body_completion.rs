@@ -412,6 +412,11 @@ impl Completion<'_, '_> {
                     TemplateTirPhase::Composed,
                     reference.context,
                 )?;
+                // Selected ordinary calls have already proved their effective
+                // view. Never replace that proof with the original intake view.
+                if view.root_template()?.capacity_bound.is_some() {
+                    continue;
+                }
                 prove_fixed_template_capacity(
                     &view,
                     self.type_interner.environment(),
@@ -2154,7 +2159,7 @@ impl Completion<'_, '_> {
                     ..
                 } = deferred;
                 match self.complete_items_inner_outcome(items, expected, &value_mode)? {
-                    CompletedExpression::NeverCall(never_call) => {
+                    CompletedExpression::NeverCall(mut never_call) => {
                         if !matches!(suffix, DeferredExpressionSuffix::None) {
                             return Err(calls_data::invalid_call_shape(
                                 InvalidCallShapeReason::NeverCallHandled,
@@ -2163,6 +2168,14 @@ impl Completion<'_, '_> {
                             )
                             .into());
                         }
+                        never_call.complete_operand_calls(
+                            self.context,
+                            self.type_interner.environment(),
+                            self.expression_builder,
+                            self.const_values,
+                            self.string_table,
+                            self.path_fork,
+                        )?;
                         // Completion rebuilt the call outside the parse-time boundary, so its
                         // now-ready receiver and arguments must close their typed-error
                         // boundary here unless an enclosing catch owns that recovery.
@@ -2433,7 +2446,15 @@ impl Completion<'_, '_> {
     ) -> Result<CompletedExpression, ExpressionParseError> {
         let items = self.substitute_bindings(items)?;
         let literal_destination = expected.known_type_id();
-        let mut items = self.complete_fragment_items(items, value_mode, literal_destination)?;
+        // A later retained argument must not execute before an earlier
+        // already typed one. Rebuild all children, then rewrite the root.
+        let mut items = {
+            let context = self.context;
+            let mut policy = context.numeric_policy.get();
+            policy.staging_operands = context.completes_calls_eagerly();
+            let _policy = context.enter_numeric_policy(policy);
+            self.complete_fragment_items(items, value_mode, literal_destination)?
+        };
         if matches!(items.as_slice(), [ExpressionRpnItem::NeverCall(_)]) {
             let Some(ExpressionRpnItem::NeverCall(never_call)) = items.pop() else {
                 unreachable!("the fragment is exactly one Never call");

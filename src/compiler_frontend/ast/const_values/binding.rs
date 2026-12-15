@@ -59,6 +59,8 @@ pub(crate) struct ProjectedConstTemplateValue {
     pub(crate) public: Option<PublicConstTemplate>,
     pub(crate) local: Option<(ConstructionOutput, std::rc::Rc<TirSlotSchema>)>,
     pub(crate) folded: Option<ConstStringValue>,
+    /// Occurrence-only emission fact, never part of the stored value.
+    skipped_inline: bool,
     pub(crate) provenance: SyntheticInterfaceProvenance,
 }
 
@@ -310,7 +312,7 @@ pub(crate) fn complete_initializer_template(
     strings: &mut StringTable,
     types: &TypeEnvironment,
     paths: &PathInternerFork,
-) -> Result<ExprId, ConstantFoldError> {
+) -> Result<(ExprId, bool), ConstantFoldError> {
     let original = builder.view(expression)?;
     let ExpressionOperationView::Template(template) = original.operation() else {
         return Err(InfrastructureFailure::internal(
@@ -390,57 +392,59 @@ pub(crate) fn complete_initializer_template(
             },
         )?;
         let replacement = builder.constant(value, output.result_type(), span, mode)?;
-        return Ok(builder
-            .preserve_authored_metadata(replacement, completed)?
-            .id());
+        return Ok((
+            builder
+                .preserve_authored_metadata(replacement, completed)?
+                .id(),
+            false,
+        ));
     }
-    if output.constructs_collection() {
-        let collection_type = output.result_type();
-        let span = original.span();
-        let mode = original.value_mode();
-        let mut fold_context = scope
-            .new_tir_fold_context(strings, builder, constants)
-            .for_initializer(types, paths);
-        let (value, provenance) =
-            publish_ordered_initializer(expression, view, &preparation, &mut fold_context)?;
-        let replacement = builder.constant(value, collection_type, span, mode)?;
-        return Ok(builder
-            .with_synthetic_interface_provenance(replacement, provenance)?
-            .id());
-    }
-    let resources = scope
-        .file_value_resolution
-        .as_ref()
-        .map(|services| services.module_resources.borrow());
+    let span = original.span();
+    let mode = original.value_mode();
+    let type_id = original.value_type_id()?;
     let mut fold_context = scope
         .new_tir_fold_context(strings, builder, constants)
         .for_initializer(types, paths);
-    let projected = project_prepared_const_template(
-        view,
-        preparation,
-        &mut fold_context,
-        resources.as_deref(),
-    )?;
-    let original = builder.view(expression)?;
-    let ExpressionOperationView::Template(template) = original.operation() else {
-        unreachable!("projection cannot change the original template row");
+    let (value, provenance, skipped) = if output.constructs_collection() {
+        publish_ordered_initializer(expression, view, &preparation, &mut fold_context)?
+    } else {
+        let resources = scope
+            .file_value_resolution
+            .as_ref()
+            .map(|services| services.module_resources.borrow());
+        let projected = project_prepared_const_template(
+            view,
+            preparation,
+            &mut fold_context,
+            resources.as_deref(),
+        )?;
+        let skipped = projected.skipped_inline;
+        let original = builder.view(expression)?;
+        let ExpressionOperationView::Template(template) = original.operation() else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "projection changed the original template row"
+            )
+        };
+        let content = const_template_value_from_projection(projected, template)?;
+        let value = constants.insert_template_value(original, content)?;
+        let provenance = constants
+            .metadata(value)
+            .unwrap_or_else(|| {
+                crate::compiler_bug!(
+                    CompilerStage::AstConstruction,
+                    "inserted template lost its metadata"
+                )
+            })
+            .synthetic_interface_provenance
+            .clone();
+        (value, provenance, skipped)
     };
-    let content = const_template_value_from_projection(projected, template)?;
-    let value = constants.insert_template_value(original, content)?;
-    let provenance = constants
-        .metadata(value)
-        .expect("inserted template")
-        .synthetic_interface_provenance
-        .clone();
-    let replacement = builder.constant(
-        value,
-        original.value_type_id()?,
-        original.span(),
-        original.value_mode(),
-    )?;
-    Ok(builder
+    let replacement = builder.constant(value, type_id, span, mode)?;
+    let replacement = builder
         .with_synthetic_interface_provenance(replacement, provenance)?
-        .id())
+        .id();
+    Ok((replacement, skipped))
 }
 
 /// Publish a completed ordered initializer in the same constant store used by both lanes.
@@ -449,7 +453,7 @@ fn publish_ordered_initializer(
     view: TirView<'_>,
     prepared: &TemplatePreparation,
     fold_context: &mut TirFoldContext<'_>,
-) -> Result<(ConstValueId, SyntheticInterfaceProvenance), ConstValueStoreError> {
+) -> Result<(ConstValueId, SyntheticInterfaceProvenance, bool), ConstValueStoreError> {
     if prepared.outcome != TemplatePreparationOutcome::Foldable {
         return Err(templates::invalid_template_structure(
             InvalidTemplateStructureReason::NonFoldableConstTemplate,
@@ -463,6 +467,7 @@ fn publish_ordered_initializer(
     }
     let TemplateEmission::Collection {
         items: OrderedTemplateItems::Folded(items),
+        emitted_output,
         ..
     } = result.emission
     else {
@@ -483,7 +488,7 @@ fn publish_ordered_initializer(
         metadata,
         items,
     )?;
-    Ok((value, result.provenance))
+    Ok((value, result.provenance, !emitted_output))
 }
 
 /// Project the exact prepared view with the caller's fold services. A scheduled header may
@@ -506,6 +511,7 @@ fn project_prepared_const_template(
             public: None,
             local: None,
             folded: None,
+            skipped_inline: false,
             provenance: SyntheticInterfaceProvenance::empty(),
         });
     }
@@ -526,6 +532,7 @@ fn project_prepared_const_template(
             public: None,
             local: Some((root.output, std::rc::Rc::clone(schema))),
             folded: None,
+            skipped_inline: false,
             provenance: SyntheticInterfaceProvenance::empty(),
         });
     }
@@ -546,6 +553,7 @@ fn project_prepared_const_template(
         if let Some(diagnostic) = result.take_required_diagnostic() {
             return Err(diagnostic.into());
         }
+        let skipped_inline = !result.emission.emitted_output();
         let folded = match result.emission {
             TemplateEmission::NoOutput => {
                 ConstStringValue::Text(fold_context.string_table.intern(""))
@@ -560,6 +568,7 @@ fn project_prepared_const_template(
             public: None,
             local: None,
             folded: Some(folded),
+            skipped_inline,
             provenance: result.provenance,
         });
     }
@@ -591,6 +600,7 @@ fn project_prepared_const_template(
         public: Some(projected.template),
         local: None,
         folded,
+        skipped_inline: false,
         provenance: projected.provenance,
     })
 }

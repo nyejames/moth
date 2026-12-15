@@ -732,6 +732,10 @@ impl ScopeContext {
         self.numeric_policy.get_mut().discarded = true;
     }
 
+    pub(crate) fn stages_expression_calls(&self) -> bool {
+        self.numeric_policy.get().staging_operands
+    }
+
     pub(crate) fn completes_calls_eagerly(&self) -> bool {
         self.has_const_functions() && !self.is_const_body() && !self.retains_required_calls()
     }
@@ -739,10 +743,11 @@ impl ScopeContext {
     /// A directive owns a required value even in ordinary code and inside a
     /// discarded payload. Keep the lexical scope kind for operand diagnostics.
     pub(crate) fn directive_operand_scope(&self) -> Option<Self> {
-        let ordinary = self.required_calls == RequiredCalls::Ordinary;
+        let ordinary = !self.in_required_declaration();
         (ordinary || self.in_discarded_payload()).then(|| {
             let mut scope = self.new_expression_policy_context();
             scope.numeric_policy.get_mut().discarded = false;
+            scope.numeric_policy.get_mut().staging_operands = false;
             if ordinary {
                 scope.retain_declaration_calls();
             }
@@ -1416,6 +1421,9 @@ impl ScopeContext {
     pub(crate) fn new_pending_typed_error_expression_context(&self) -> ScopeContext {
         let mut context = self.new_expression_policy_context();
         context.defer_typed_error_validation = true;
+        if self.completes_calls_eagerly() {
+            context.numeric_policy.get_mut().staging_operands = true;
+        }
         context
     }
 

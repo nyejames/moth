@@ -31,6 +31,28 @@ const VALUE_USE_CODE: &str = "MOTH-RULE-0054";
 const VALUE_USE_REASON: &str = "invalid_call_shape.never_call_used_as_value";
 const HANDLED_REASON: &str = "invalid_call_shape.never_call_handled";
 
+#[test]
+fn named_never_arguments_complete_in_authored_order_inside_a_catch() {
+    for (args, reason) in [
+        ("b = overflow(1), a = divide(0)", "integer_overflow"),
+        ("a = divide(0), b = overflow(1)", "divide_by_zero"),
+    ] {
+        let source = format!(
+            "divide #{{n I32 -> I32: return 6 // n}}\n\
+             overflow #{{n I32 -> I32: return 2147483647 + n}}\n\
+             fatal {{a I32, b I32 -> !: assert(false)}}\n\
+             risky {{-> I32, Error!: return! Error(\"no\")}}\n\
+             read {{-> I32:\n value = risky() catch |err|:\n fatal({args})\n ;\n return value }}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        crate::compiler_frontend::tests::parse_support::assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some(&format!("compile_time_evaluation_error.{reason}")),
+        );
+    }
+}
+
 /// A valid `-> !` declaration every placement case can call.
 const FATAL: &str = "fatal {  -> !:\n    assert(false, \"fatal\")\n}\n\n";
 

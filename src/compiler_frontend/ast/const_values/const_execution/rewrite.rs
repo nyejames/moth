@@ -18,17 +18,27 @@ use super::values::{
 };
 use super::{ConstFunctionExecutable, ProjectedConstant, ResolvedPlaceProjection};
 use crate::compiler_frontend::ast::const_eval::{
-    ConstantFoldError, ConstantFoldOutcome, FoldServices, fold_constant_content,
+    ConstantFoldError, ConstantFoldOutcome, FoldRequirement, FoldServices, constant_fold,
+    fold_constant_content,
 };
 use crate::compiler_frontend::ast::const_values::binding::complete_initializer_template;
-use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
+use crate::compiler_frontend::ast::const_values::required_calls::{
+    has_deferred_required_call, has_required_call,
+};
 use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValuePayload};
 use crate::compiler_frontend::ast::expressions::expression_rewrite::rewrite_expression_children;
+use crate::compiler_frontend::ast::expressions::expression_rewrite::{
+    promote_replacement, replacement_input,
+};
+use crate::compiler_frontend::ast::expressions::expression_store::CompletedOperation;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOp, ExpressionOperationView, ExpressionView,
     LogicalOperator, OccurrenceFacts, PlaceProjectionView, SuccessShape,
 };
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
+use crate::compiler_frontend::ast::templates::tir::{
+    OrdinaryTemplateCalls, TirView, prove_fixed_template_capacity,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompileTimeEvaluationErrorReason;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -87,6 +97,10 @@ enum RewriteStep {
     /// Required-call actions in an ordinary AST walk. Their backing is metered independently
     /// of the unrelated runtime expression traversal that resumes after this call.
     RequiredCallSteps(Vec<RewriteStep>),
+    TemplateOperand {
+        expression: ExprId,
+        calls: Box<OrdinaryTemplateCalls>,
+    },
     Enter {
         expression: ExprId,
     },
@@ -334,6 +348,15 @@ impl RewriteWalk<'_, '_> {
                     self.steps.push(next);
                 }
                 RewriteStep::Enter { expression } => self.enter(expression)?,
+                RewriteStep::TemplateOperand {
+                    expression,
+                    mut calls,
+                } => {
+                    let (original, replacement) =
+                        self.results.pop().ok_or_else(live_operand_mismatch)?;
+                    calls.complete_operand(original, replacement);
+                    self.advance_template(expression, calls)?;
+                }
                 RewriteStep::Complete { expression, base } => {
                     if self.mode.folds_auxiliary() {
                         self.complete_live(expression, base)?;
@@ -633,8 +656,152 @@ impl RewriteWalk<'_, '_> {
         Ok(())
     }
 
+    /// TIR retains typed source sites while the enclosing ordinary expression
+    /// is parsed. Resume one selected operand at a time on this same heap stack.
+    fn advance_template(
+        &mut self,
+        expression: ExprId,
+        mut calls: Box<OrdinaryTemplateCalls>,
+    ) -> Result<(), ConstantFoldError> {
+        let services = &mut self.interpreter;
+        let store = &services.scope.template_ir_store;
+        if let Some(operand) = calls.next_operand(
+            &store.borrow(),
+            services.builder,
+            services.constants,
+            services.string_table,
+        )? {
+            self.steps
+                .push(RewriteStep::TemplateOperand { expression, calls });
+            self.steps.push(RewriteStep::Enter {
+                expression: operand,
+            });
+            return Ok(());
+        }
+        self.finish_ordinary_template(expression, Some(*calls))
+    }
+
+    fn finish_ordinary_template(
+        &mut self,
+        expression: ExprId,
+        calls: Option<OrdinaryTemplateCalls>,
+    ) -> Result<(), ConstantFoldError> {
+        let services = &mut self.interpreter;
+        let original = services.builder.view(expression)?;
+        let ExpressionOperationView::Template(template) = original.operation() else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "ordinary site completion lost its template"
+            )
+        };
+        let mut template = template.clone();
+        let changed = calls.is_some();
+        if let Some(calls) = calls {
+            let store = &services.scope.template_ir_store;
+            let reference = &mut template.tir_reference;
+            reference.context = calls.install(&mut store.borrow_mut(), reference.context)?;
+            let bound = {
+                let store = store.borrow();
+                let view =
+                    TirView::new(&store, reference.root, reference.phase, reference.context)?;
+                prove_fixed_template_capacity(
+                    &view,
+                    services.types,
+                    services.builder,
+                    services.constants,
+                    services.string_table,
+                    false,
+                )?
+            };
+            if let Some(bound) = bound {
+                store
+                    .borrow_mut()
+                    .set_capacity_bound(reference.root, bound)?;
+            }
+        }
+        let mode = original.value_mode();
+        let span = original.span();
+        if self.argument_depth == 0 && let Some(value) = crate::compiler_frontend::ast::expressions::parse_expression_templates::try_fold_template_expression(
+            &template, span, mode, services.scope, false, services.builder,
+            services.constants, services.string_table, services.types,
+        )? {
+            self.results.push((expression, value.id()));
+            return Ok(());
+        }
+        if !changed {
+            self.results.push((expression, expression));
+            return Ok(());
+        }
+        let original = services.builder.view(expression)?;
+        let input = replacement_input(original, CompletedOperation::Template(template));
+        let replacement = promote_replacement(services.builder, input)?.id();
+        if self.argument_depth != 0 {
+            return self.publish_required_template(expression, replacement);
+        }
+        self.results.push((expression, replacement));
+        Ok(())
+    }
+
+    fn publish_required_template(
+        &mut self,
+        expression: ExprId,
+        source: ExprId,
+    ) -> Result<(), ConstantFoldError> {
+        let services = &mut self.interpreter;
+        let (replacement, skipped) = complete_initializer_template(
+            source,
+            services.builder,
+            services.constants,
+            services.scope,
+            services.string_table,
+            services.types,
+            services.path_fork,
+        )?;
+        // Only a direct interpolation consumes a skipped occurrence. A
+        // binding or call gets an ordinary empty value, including when the
+        // call executes underneath an immutable declaration fold.
+        if skipped && matches!(self.steps.last(), Some(RewriteStep::TemplateOperand { .. })) {
+            services
+                .scope
+                .template_ir_store
+                .borrow_mut()
+                .record_skipped_inline_fold(replacement);
+        }
+        self.results.push((expression, replacement));
+        Ok(())
+    }
+
     fn enter(&mut self, expression: ExprId) -> Result<(), ConstantFoldError> {
         self.interpreter.budget.span = self.interpreter.builder.view(expression)?.span();
+        if self.mode == RewriteMode::RequiredExpression
+            && self.interpreter.scope.completes_calls_eagerly()
+            && let ExpressionOperationView::Template(template) =
+                self.interpreter.builder.view(expression)?.operation()
+        {
+            let reference = template.tir_reference;
+            let store = self.interpreter.scope.template_ir_store.borrow();
+            if has_required_call(reference, self.interpreter.builder, &store)? {
+                let view =
+                    TirView::new(&store, reference.root, reference.phase, reference.context)?;
+                let calls = OrdinaryTemplateCalls::collect(&view, self.interpreter.builder)?;
+                drop(store);
+                return self.advance_template(expression, Box::new(calls));
+            }
+            // An unused insert may be the only retained argument evidence.
+            // It has no selected call, but its ordered result still belongs
+            // to ordinary publication, not the text-only finalizer.
+            if self.argument_depth == 0
+                && store.get_template(reference.root).is_some_and(|root| {
+                    matches!(
+                        root.kind,
+                        crate::compiler_frontend::ast::templates::template::TemplateType::String
+                    )
+                })
+            {
+                drop(store);
+                return self.finish_ordinary_template(expression, None);
+            }
+        }
         // A header or required argument must select its own TIR sites before
         // a scalar or composite consumer tries to read the folded value.
         if self.mode == RewriteMode::RequiredExpression
@@ -647,17 +814,7 @@ impl RewriteWalk<'_, '_> {
                     self.interpreter.scope,
                 )?)
         {
-            let replacement = complete_initializer_template(
-                expression,
-                self.interpreter.builder,
-                self.interpreter.constants,
-                self.interpreter.scope,
-                self.interpreter.string_table,
-                self.interpreter.types,
-                self.interpreter.path_fork,
-            )?;
-            self.results.push((expression, replacement));
-            return Ok(());
+            return self.publish_required_template(expression, expression);
         }
         if self.mode.folds_auxiliary() && self.enter_live(expression)? {
             return Ok(());
@@ -785,6 +942,35 @@ impl RewriteWalk<'_, '_> {
             return Ok(());
         }
         self.steps.push(RewriteStep::Complete { expression, base });
+        if !self.mode.folds_auxiliary()
+            && let ExpressionOperationView::Call(call)
+            | ExpressionOperationView::MethodCall { call, .. } = view.operation()
+        {
+            let receiver = match view.operation() {
+                ExpressionOperationView::MethodCall { receiver, .. } => Some(receiver.id()),
+                _ => None,
+            };
+            let mut steps = Vec::new();
+            schedule_authored_operands(
+                &mut steps,
+                self.interpreter.budget,
+                &mut self.scratch_bytes,
+                OperandBase::Replacements(base + usize::from(receiver.is_some())),
+                None,
+                || {
+                    call.arguments()
+                        .iter()
+                        .map(|arg| (arg.value().id(), arg.metadata().authored_ordinal))
+                },
+            )?;
+            if !steps.is_empty() {
+                self.steps.push(RewriteStep::RequiredCallSteps(steps));
+                if let Some(expression) = receiver {
+                    self.steps.push(RewriteStep::Enter { expression });
+                }
+                return Ok(());
+            }
+        }
         if let ExpressionOperationView::Struct { fields }
         | ExpressionOperationView::Choice { fields, .. } = view.operation()
         {
@@ -853,8 +1039,7 @@ impl RewriteWalk<'_, '_> {
         }
         // Children complete from the LIFO stack, so push them in reverse source order to
         // keep the collected replacement rows aligned with the parent's child order.
-        if (self.mode.folds_auxiliary() || self.interpreter.scope.retains_required_calls())
-            && let ExpressionOperationView::NumericBinary { left, right, facts } = view.operation()
+        if let ExpressionOperationView::NumericBinary { left, right, facts } = view.operation()
             && facts.is_dec_power()
         {
             if self.mode.folds_auxiliary() {
@@ -923,6 +1108,32 @@ impl RewriteWalk<'_, '_> {
             )?
             .id()
         };
+        if expression != rewritten
+            && let ExpressionOperationView::Map(authored) =
+                self.interpreter.builder.view(expression)?.operation()
+            && let ExpressionOperationView::Map(entries) =
+                self.interpreter.builder.view(rewritten)?.operation()
+        {
+            // Only a staged key moves the literal's duplicate check. Rewriting
+            // an unrelated value or substituting a named reference is not a
+            // second key-materialisation boundary.
+            for (original, completed) in authored.iter().zip(entries.iter()) {
+                if original.key().id() != completed.key().id()
+                    && has_required_call(
+                        original.key().id(),
+                        self.interpreter.builder,
+                        &self.interpreter.scope.template_ir_store.borrow(),
+                    )?
+                {
+                    crate::compiler_frontend::ast::statements::collections::check_completed_map_keys(
+                        entries.iter().map(|entry| entry.key()),
+                        self.interpreter.constants,
+                        self.interpreter.string_table,
+                    )?;
+                    break;
+                }
+            }
+        }
         // Finish a newly constant operand at its authored position, before
         // visiting a later field or projecting its parent. Runtime expressions
         // stay in the AST and Dec exponents fold with their enclosing power.
@@ -936,23 +1147,34 @@ impl RewriteWalk<'_, '_> {
                 projected.span,
                 projected.value_mode,
             )?
-        } else if expression != rewritten
-            && self.dec_depth == 0
-            && self.interpreter.scope.retains_required_calls()
-        {
+        } else if expression != rewritten && self.dec_depth == 0 {
             let scope = self.interpreter.scope;
-            match fold_constant_content(
-                rewritten,
-                self.interpreter.builder,
-                self.interpreter.constants,
-                FoldServices::new(
-                    self.interpreter.string_table,
-                    Some(scope),
-                    Some(scope.external_package_registry.as_ref()),
-                ),
-                self.interpreter.types,
-            )? {
+            let services = FoldServices::new(
+                self.interpreter.string_table,
+                Some(scope),
+                Some(scope.external_package_registry.as_ref()),
+            );
+            let required = scope.retains_required_calls() || self.argument_depth != 0;
+            let outcome = if required {
+                fold_constant_content(
+                    rewritten,
+                    self.interpreter.builder,
+                    self.interpreter.constants,
+                    services,
+                    self.interpreter.types,
+                )?
+            } else {
+                constant_fold(
+                    rewritten,
+                    self.interpreter.builder,
+                    self.interpreter.constants,
+                    services,
+                    FoldRequirement::Opportunistic,
+                )?
+            };
+            match outcome {
                 ConstantFoldOutcome::Folded(root) | ConstantFoldOutcome::NotConstant(root) => root,
+                ConstantFoldOutcome::Refused { root, .. } if !required => root,
                 ConstantFoldOutcome::Refused { reason, .. } => {
                     return Err(reason.into_draft().into());
                 }
@@ -1157,13 +1379,16 @@ impl RewriteWalk<'_, '_> {
         let left_constant = if self.mode.folds_auxiliary() {
             Some(self.live_results[base].shape)
         } else {
-            let (original, left) = self.results[base];
-            let left_view = self.interpreter.builder.view(left)?;
-            match left_view.operation() {
+            // Completion already folded a changed left operand under its own
+            // policy. Retrying a runtime sibling as required would reject
+            // runtime-only evidence, for example a user-defined cast.
+            match self
+                .interpreter
+                .builder
+                .view(self.results[base].1)?
+                .operation()
+            {
                 ExpressionOperationView::Constant(value) => Some(value),
-                // Substituting a call can make a comparison or nested logical operator
-                // decidable. Test that completed left before scheduling the right.
-                _ if original != left => self.interpreter.fold_to_constant(left, self.bindings)?,
                 _ => None,
             }
         };

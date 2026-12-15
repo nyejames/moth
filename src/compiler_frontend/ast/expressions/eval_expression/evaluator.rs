@@ -90,7 +90,10 @@ pub fn evaluate_expression(
     // parsing pays neither the borrow nor a graph walk.
     // A const body is not executed while it is parsed. Its required calls fold with the
     // call-site parameter bindings when the prepared executable runs.
-    if context.is_const_body() || !context.has_const_functions() {
+    if context.is_const_body()
+        || !context.has_const_functions()
+        || context.stages_expression_calls()
+    {
         return Ok(root);
     }
     if has_deferred_required_call(root.id(), expressions, context)? {

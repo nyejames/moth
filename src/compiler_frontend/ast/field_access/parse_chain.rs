@@ -1032,11 +1032,19 @@ pub fn parse_field_access(
 
     let postfix_node = match postfix {
         ParsedPostfixChain::Node(node) => node,
-        ParsedPostfixChain::Terminating(never_call) => {
+        ParsedPostfixChain::Terminating(mut never_call) => {
             // The chain parsed under a pending typed-error context; this early outcome has no
             // enclosing expression to close it, so the authored receiver and arguments are
             // validated here unless an outer protected parse owns that boundary.
             if !context.defer_typed_error_validation {
+                never_call.complete_operand_calls(
+                    context,
+                    type_interner.environment(),
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    path_fork,
+                )?;
                 never_call.validate_typed_errors(expression_builder)?;
             }
             return Ok(ParsedPostfixExpression::Terminating(never_call));
@@ -1046,7 +1054,14 @@ pub fn parse_field_access(
         }
     };
 
-    let expression = expression_builder.own(expression_from_postfix_node(&postfix_node)?);
+    let mut expression = expression_builder.own(expression_from_postfix_node(&postfix_node)?);
+    if deferred_context.is_some()
+        && context.completes_calls_eagerly()
+        && !context.stages_expression_calls()
+    {
+        expression = crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls(
+            context, expression, type_interner.environment(), expression_builder, const_values, string_table, path_fork)?;
+    }
     if token_stream.current_tag().is_assignment_operator() {
         return Ok(ParsedPostfixExpression::Value(expression));
     }

@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 5 exit | Static selection and runtime handoff under review. | Verify fixes and complete the eight phase audits before Phase 6. |
+| Active on `feature/wiring-official-handoff` | Phase 5 exit | Delta audits pending after ordinary expression staging. | Verify affected audit coverage and resolve any findings before Phase 6. |
 
 ## Resume here
 
@@ -65,7 +65,7 @@ Reproduce each case with and without an unrelated immutable const receiver metho
 - [x] **5.4 Module constant boundary.** Reject a direct value-producing `if` or match in a module `#` initializer at the opener before branch descent, regardless of the declaration schedule. Ordinary bindings and const function execution retain their existing receivers.
 
 - [x] **5.5 Exit corrections.** Both schedules preserve discarded argument checks, mandatory text defaults and fixed-capacity application sites. Independent verification closed both correctness defects and [AUD-0124 through AUD-0129](../completed_audits_log.md) at `f5b9288c1f`. Const-body declarations reject source calls until body readiness can suspend.
-- [ ] **5.6 Ordinary expression staging.** Retain typed work through the existing expression, numeric and TIR owners until mandatory declaration operands finish. Then execute selected calls once in authored order. Include runtime callees, ordinary returns, constructors, sibling template contributions and dynamic selectors. Do not turn ordinary siblings into required values or rescan syntax.
+- [x] **5.6 Ordinary expression staging.** The typed expression boundary keeps arguments pending until all mandatory operands finish. Numeric replay installs retained headers before selection. Ordinary calls, methods, returns, constructors and mixed templates check eligibility without requiring runtime siblings to fold. Repeated value slots capture once, even when their occurrences are hidden. Tests distinguish loop entry from emission and grouped no-output from a bound empty value.
 
 **Exit.** No pending operation reaches the store. Both scheduling paths agree on open and closed cases. Keep bounded generational access for required const execution and mandatory runtime borrow checks separate. Leave general readiness and default consolidation to post-syntax preparation.
 

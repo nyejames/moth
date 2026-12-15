@@ -1111,6 +1111,21 @@ fn rejects_non_signed_collection_steps_at_the_step_span() {
 }
 
 #[test]
+fn rejects_zero_template_steps_completed_after_the_header_was_typed() {
+    for header in ["0 to n", "0 to 0", "items", "\"\""] {
+        let source = format!(
+            "zero #{{-> I32: return 0}}\nread {{n I32, items [I32] -> String: return [loop {header} by zero():x]}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0029",
+            Some("invalid_loop_header.zero_loop_step"),
+        );
+    }
+}
+
+#[test]
 fn rejects_static_zero_loop_steps_for_both_loop_kinds() {
     // Range and collection steps share one zero-step reason and one wording.
     for (header, body) in [

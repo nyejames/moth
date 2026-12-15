@@ -121,8 +121,9 @@ pub(crate) use numeric_intake::{
 };
 
 pub(crate) use expression_overlays::{
-    ReachableExpressionRoot, collect_effective_tir_expression_overlay_payloads,
-    collect_reachable_expression_sites, replace_expression_overlay_entries,
+    OrdinaryTemplateCalls, ReachableExpressionRoot,
+    collect_effective_tir_expression_overlay_payloads, collect_reachable_expression_sites,
+    replace_expression_overlay_entries,
 };
 pub(crate) use expression_sites::{
     LoopFailureSite, TemplatePayload, walk_tir_view_expression_payloads,

@@ -550,8 +550,8 @@ fn visit_node_expressions<'a>(
             if let Some((receiver, _)) = call.receiver {
                 visitor(receiver);
             }
-            for argument in &call.arguments {
-                visitor(argument.value);
+            for slot in call.authored_slots() {
+                visitor(call.arguments[slot].value);
             }
         }
         NodeKind::StructDefinition(_, fields) => push_declarations(stack, fields),
@@ -692,8 +692,8 @@ fn visit_node_expressions_mut<'a>(
             if let Some((receiver, _)) = &mut call.receiver {
                 visitor(receiver);
             }
-            for argument in &mut call.arguments {
-                visitor(&mut argument.value);
+            for slot in call.authored_slots() {
+                visitor(&mut call.arguments[slot].value);
             }
         }
         NodeKind::StructDefinition(_, fields) => push_declarations_mut(stack, fields),

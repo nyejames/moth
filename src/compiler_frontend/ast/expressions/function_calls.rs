@@ -797,7 +797,7 @@ pub(crate) fn const_argument_kind(
 ) -> Result<ConstValueKind, ExpressionParseError> {
     // A runtime template can discard a required call before TIR const
     // preparation. Its arguments must still have compile-time cast evidence.
-    if context.in_discarded_payload()
+    if (context.in_discarded_payload() || context.stages_expression_calls())
         && let ExpressionOperationView::Cast { facts, .. } = view.operation()
     {
         const_cast_policy(facts, view.span(), FoldRequirement::Required)?;

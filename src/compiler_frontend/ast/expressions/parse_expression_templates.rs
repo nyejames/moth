@@ -221,131 +221,28 @@ pub(super) fn parse_template_expression(
         TemplateType::String => {
             maybe_consume_closing_parenthesis(token_stream, consume_closing_parenthesis);
 
-            let store = template_context.template_ir_store.borrow();
-            let reference = template.tir_reference;
-            let view = TirView::with_minimum_phase(
-                &store,
-                reference.root,
-                reference.phase,
-                TemplateTirPhase::Composed,
-                reference.context,
-            )?;
-            let preparation = prepare_tir_view_with_source_scope(
-                &view,
+            if let Some(folded) = try_fold_template_expression(
+                &template,
+                template_span,
+                *value_mode,
+                &template_context,
+                !required && context.has_const_functions() && !context.is_const_body(),
                 expression_builder,
                 const_values,
-                TemplatePreparationMode::Value,
-                &template_context,
-            )?;
-            if !matches!(preparation.outcome, TemplatePreparationOutcome::Foldable)
-                // A call still validates its arguments when its own result
-                // is discarded. Only a required construction checked them already.
-                || (!required && context.has_const_functions() && !context.is_const_body()
-                    && preparation.facts.needs_const_validation)
-                || matches!(
-                    preparation.facts.final_value_kind,
-                    TemplateConstValueKind::WrapperTemplate
-                )
+                string_table,
+                type_interner.environment(),
+            )
+            .map_err(super::eval_expression::ExpressionTypingError::from)?
             {
-                drop(store);
-                // Preserve the authored boundary if this render remains live.
-                return retain_template_expression(
-                    expression_builder,
-                    template,
-                    result_type,
-                    *value_mode,
-                    context,
-                );
+                return Ok(folded);
             }
-
-            let root = view.root_template()?;
-            let fresh = root.style.skip_parent_child_wrappers;
-            let application = root.is_receiver_application;
-            ast_log!("Template is foldable now. Folding...");
-
-            let mut fold_result = {
-                let mut fold_context = template_context.new_tir_fold_context(
-                    string_table,
-                    expression_builder,
-                    const_values,
-                );
-                if output.is_ordered() {
-                    fold_context.eager_ordered_types = Some(type_interner.environment());
-                }
-                fold_prepared_template(&preparation, view, &mut fold_context)?
-            };
-            if output.is_ordered()
-                && context.kind.is_constant_context()
-                && let Some(diagnostic) = fold_result.take_required_diagnostic()
-            {
-                return Err(diagnostic.into());
-            }
-            if fold_result.refusal.is_some() {
-                // The value still exists at runtime: structural text anchored to a resource or
-                // site root has no characters until the owning output boundary supplies them.
-                drop(store);
-                return retain_template_expression(
-                    expression_builder,
-                    template,
-                    result_type,
-                    *value_mode,
-                    context,
-                );
-            }
-            let skipped = !fold_result.emission.emitted_output();
-            let (value, type_id) = match fold_result.emission {
-                TemplateEmission::Output(value) => (
-                    const_values.insert_resolved(
-                        builtin_type_ids::STRING,
-                        ConstValuePayload::String(value),
-                        template_span,
-                    )?,
-                    builtin_type_ids::STRING,
-                ),
-                TemplateEmission::NoOutput => (
-                    const_values.insert_resolved(
-                        builtin_type_ids::STRING,
-                        ConstValuePayload::String(ConstStringValue::Text(string_table.intern(""))),
-                        template_span,
-                    )?,
-                    builtin_type_ids::STRING,
-                ),
-                TemplateEmission::Collection {
-                    items: OrderedTemplateItems::Folded(items),
-                    collection_type,
-                    ..
-                } => (
-                    publish_eager_ordered(
-                        const_values,
-                        string_table,
-                        ConstValueMetadata::resolved(collection_type, template_span, *value_mode),
-                        items,
-                    )?,
-                    collection_type,
-                ),
-                TemplateEmission::Collection { .. } => {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "Live ordered members reached an AST expression fold.",
-                    )
-                    .into());
-                }
-            };
-            let folded_expression =
-                expression_builder.constant(value, type_id, template_span, *value_mode)?;
-            let folded_expression = expression_builder
-                .with_synthetic_interface_provenance(folded_expression, fold_result.provenance)?;
-            if skipped || fresh {
-                drop(store);
-                let mut store = template_context.template_ir_store.borrow_mut();
-                if skipped {
-                    store.record_skipped_inline_fold(folded_expression.id());
-                }
-                if fresh || application {
-                    store.record_inline_template_root(folded_expression.id(), reference.root);
-                }
-            }
-            Ok(folded_expression)
+            retain_template_expression(
+                expression_builder,
+                template,
+                result_type,
+                *value_mode,
+                context,
+            )
         }
 
         // A `$note` is a discarded child of a template body, never a value or a skip marker.
@@ -385,6 +282,132 @@ pub(super) fn parse_template_expression(
             Err(diagnostic.into())
         }
     }
+}
+
+/// Both immediate values and staged site replacements use the same publication
+/// rules. Refusal leaves the typed template live, including its inline boundary.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the expression occurrence, preparation mode and fold services have separate owners"
+)]
+pub(crate) fn try_fold_template_expression(
+    template: &Template,
+    template_span: Option<crate::compiler_frontend::source::SourceSpan>,
+    value_mode: ValueMode,
+    context: &ScopeContext,
+    retain_for_argument_validation: bool,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    types: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
+) -> Result<Option<OwnedExpr>, crate::compiler_frontend::ast::const_eval::ConstantFoldError> {
+    let store = context.template_ir_store.borrow();
+    let reference = template.tir_reference;
+    let view = TirView::with_minimum_phase(
+        &store,
+        reference.root,
+        reference.phase,
+        TemplateTirPhase::Composed,
+        reference.context,
+    )?;
+    let preparation = prepare_tir_view_with_source_scope(
+        &view,
+        expression_builder,
+        const_values,
+        TemplatePreparationMode::Value,
+        context,
+    )?;
+    if !matches!(preparation.outcome, TemplatePreparationOutcome::Foldable)
+        // A discarded call still validates its arguments. Keep the original
+        // sites only until the enclosing expression has checked eligibility.
+        || (retain_for_argument_validation && preparation.facts.needs_const_validation)
+        || matches!(
+            preparation.facts.final_value_kind,
+            TemplateConstValueKind::WrapperTemplate
+        )
+    {
+        return Ok(None);
+    }
+
+    let root = view.root_template()?;
+    let output = root.output;
+    let fresh = root.style.skip_parent_child_wrappers;
+    let application = root.is_receiver_application;
+    ast_log!("Template is foldable now. Folding...");
+
+    let mut fold_result = {
+        let mut fold_context =
+            context.new_tir_fold_context(string_table, expression_builder, const_values);
+        if output.is_ordered() {
+            fold_context.eager_ordered_types = Some(types);
+        }
+        fold_prepared_template(&preparation, view, &mut fold_context)?
+    };
+    if output.is_ordered()
+        && context.kind.is_constant_context()
+        && let Some(diagnostic) = fold_result.take_required_diagnostic()
+    {
+        return Err(diagnostic.into());
+    }
+    if fold_result.refusal.is_some() {
+        // The value still exists at runtime: structural text anchored to a resource or
+        // site root has no characters until the owning output boundary supplies them.
+        return Ok(None);
+    }
+    let skipped = !fold_result.emission.emitted_output();
+    let (value, type_id) = match fold_result.emission {
+        TemplateEmission::Output(value) => (
+            const_values.insert_resolved(
+                builtin_type_ids::STRING,
+                ConstValuePayload::String(value),
+                template_span,
+            )?,
+            builtin_type_ids::STRING,
+        ),
+        TemplateEmission::NoOutput => (
+            const_values.insert_resolved(
+                builtin_type_ids::STRING,
+                ConstValuePayload::String(ConstStringValue::Text(string_table.intern(""))),
+                template_span,
+            )?,
+            builtin_type_ids::STRING,
+        ),
+        TemplateEmission::Collection {
+            items: OrderedTemplateItems::Folded(items),
+            collection_type,
+            ..
+        } => (
+            publish_eager_ordered(
+                const_values,
+                string_table,
+                ConstValueMetadata::resolved(collection_type, template_span, value_mode),
+                items,
+            )?,
+            collection_type,
+        ),
+        TemplateEmission::Collection { .. } => {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Live ordered members reached an AST expression fold.",
+            )
+            .into());
+        }
+    };
+    let folded_expression =
+        expression_builder.constant(value, type_id, template_span, value_mode)?;
+    let folded_expression = expression_builder
+        .with_synthetic_interface_provenance(folded_expression, fold_result.provenance)?;
+    if skipped || fresh {
+        drop(store);
+        let mut store = context.template_ir_store.borrow_mut();
+        if skipped {
+            store.record_skipped_inline_fold(folded_expression.id());
+        }
+        if fresh || application {
+            store.record_inline_template_root(folded_expression.id(), reference.root);
+        }
+    }
+    Ok(Some(folded_expression))
 }
 
 pub(crate) fn retain_template_expression(

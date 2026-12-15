@@ -821,7 +821,7 @@ impl TemplateIrStore {
     }
 
     /// Visit each still-authored control operand in its original slot, before the body.
-    pub(super) fn visit_retained_operand_fragments(
+    pub(in crate::compiler_frontend::ast::templates) fn visit_retained_operand_fragments(
         &self,
         node: TemplateIrNodeId,
         numeric: &NumericConstructionState,

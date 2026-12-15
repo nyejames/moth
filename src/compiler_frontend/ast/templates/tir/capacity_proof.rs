@@ -302,7 +302,7 @@ impl Proof<'_> {
                     .effective_expression_for_site(self.expressions, *site_id)?
                     .unwrap_or(self.expressions.view(*expression)?);
                 let inline = view.store().renders_inline(node, *expression);
-                if inline && view.store().is_skipped_inline_fold(*expression) {
+                if inline && view.store().is_skipped_inline_fold(value.id()) {
                     return Ok(Bound::known(0, span));
                 }
                 if store_one {

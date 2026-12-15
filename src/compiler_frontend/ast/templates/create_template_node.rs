@@ -142,6 +142,12 @@ pub(crate) struct DeferredTemplateConstruction {
 #[derive(Debug)]
 enum TemplateReplay {
     Pending(Box<TemplateReplayDraft>),
+    /// Output type and composition are settled. Selection still needs
+    /// the installed numeric operands, including any pending loop header.
+    Typed {
+        template: Template,
+        positions: Vec<super::tir::TemplateIrNodeId>,
+    },
     Resolving,
     Complete(crate::compiler_frontend::ast::expressions::expression_store::ExprId),
 }
@@ -261,6 +267,67 @@ impl Template {
             },
         )?;
 
+        if position == TemplatePosition::Value
+            && context.stages_expression_calls()
+            && construction.preparation.facts.has_retained_numeric_intakes
+        {
+            use super::tir::{TemplatePayload, walk_tir_view_failure_payloads};
+            use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
+            use crate::compiler_frontend::ast::expressions::parse_expression::typed_error_summary_from_operands;
+            use crate::compiler_frontend::ast::numeric_known_shape::KnownShape;
+            let template = construction.template;
+            let reference = template.tir_reference;
+            let store = context.template_ir_store.borrow();
+            let view = TirView::new(&store, reference.root, reference.phase, reference.context)?;
+            let root = view.root_template()?;
+            // Helpers must still pass through expression-position validation.
+            if !matches!(
+                root.kind,
+                TemplateType::StringFunction | TemplateType::String
+            ) {
+                return Ok(template);
+            }
+            let skips_parent_child_wrappers = root.style.skip_parent_child_wrappers;
+            let shape = context
+                .numeric_state_mut()
+                .intern_shape(KnownShape::Concrete {
+                    type_id: root.output.result_type(),
+                    span: template.span,
+                })?;
+            let mut positions = Vec::new();
+            let numeric = context.numeric_state();
+            let typed_errors = typed_error_summary_from_operands(expression_builder, |visit| {
+                walk_tir_view_failure_payloads(&view, expression_builder, &mut |payload| {
+                    match payload {
+                        TemplatePayload::Expression(value) => {
+                            visit(&[ExpressionRpnItem::Operand(value.id())])
+                        }
+                        TemplatePayload::Retained(node) => {
+                            positions.push(node);
+                            store.visit_retained_operand_fragments(node, &numeric, visit)
+                        }
+                        TemplatePayload::LoopFailure(_) => Ok(()),
+                    }
+                })
+            })?;
+            drop(numeric);
+            drop(store);
+            context
+                .template_ir_store
+                .borrow_mut()
+                .transfer_template_intakes_to_replay(context.numeric_domain_id(), &positions)?;
+            return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
+                DeferredTemplateConstruction {
+                    shape,
+                    skips_parent_child_wrappers,
+                    typed_errors,
+                    replay: std::cell::RefCell::new(TemplateReplay::Typed {
+                        template,
+                        positions,
+                    }),
+                },
+            )));
+        }
         Ok(construction.template)
     }
 
@@ -1054,25 +1121,40 @@ pub(crate) fn complete_deferred_template<'env>(
         retained_positions,
     } = {
         let mut replay = replay.borrow_mut();
-        match *replay {
-            TemplateReplay::Complete(value) => {
-                return Ok(session.session_services().expression_builder.own(value));
+        if let TemplateReplay::Complete(value) = *replay {
+            return Ok(session.session_services().expression_builder.own(value));
+        }
+        let work = std::mem::replace(&mut *replay, TemplateReplay::Resolving);
+        drop(replay);
+        match work {
+            TemplateReplay::Pending(draft) => *draft,
+            TemplateReplay::Typed {
+                template,
+                positions,
+            } => {
+                session.resolve_template_intake_positions(&positions)?;
+                let services = session.session_services();
+                let output = services
+                    .context
+                    .template_ir_store
+                    .borrow()
+                    .get_template(template.tir_reference.root)
+                    .ok_or_else(|| {
+                        invalid_template_replay("a typed template lost its composed root")
+                    })?
+                    .output;
+                let value = crate::compiler_frontend::ast::expressions::parse_expression_templates::retain_template_expression(
+                    services.expression_builder, template, output.result_type(), value_mode, services.context,
+                )?;
+                *deferred.replay.borrow_mut() = TemplateReplay::Complete(value.id());
+                return Ok(value);
             }
-            TemplateReplay::Pending(_) => {}
-            TemplateReplay::Resolving => {
+            TemplateReplay::Resolving | TemplateReplay::Complete(_) => {
                 return Err(invalid_template_replay(
                     "a retained template operand re-entered source completion",
                 ));
             }
         }
-        let TemplateReplay::Pending(draft) =
-            std::mem::replace(&mut *replay, TemplateReplay::Resolving)
-        else {
-            return Err(invalid_template_replay(
-                "a retained template operand lost its source draft",
-            ));
-        };
-        *draft
     };
     let construction = &mut finish.construction_context;
     let mut retained_failure = None;
@@ -1461,7 +1543,8 @@ fn finish_prepared_template(
                 expression_builder,
                 const_values,
                 string_table,
-                context.retains_required_calls() && !context.in_discarded_payload(),
+                (context.in_required_declaration() || context.stages_expression_calls())
+                    && !context.in_discarded_payload(),
             )?
         };
         (preparation, capacity_bound)

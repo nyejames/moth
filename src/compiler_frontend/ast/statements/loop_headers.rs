@@ -1384,12 +1384,7 @@ pub(crate) fn range_loop_spec_from_completed_operands(
     // The zero check runs before any float-step conversion so a folded `-0.0` remains a constant.
     let step = match step {
         Some(step_id) => {
-            if is_zero_numeric_literal(expression_builder.view_owned(step_id)?, const_values) {
-                return loop_header_error(
-                    InvalidLoopHeaderReason::ZeroLoopStep,
-                    expression_builder.view_owned(step_id)?.span(),
-                );
-            }
+            validate_nonzero_step(expression_builder.view_owned(step_id)?, const_values)?;
             Some(match selection.step_destination {
                 Some(destination) => expression_builder.coerced(step_id, destination)?,
                 None => step_id,
@@ -2046,6 +2041,14 @@ pub(crate) fn validate_collection_step(
     const_values: &ConstValueStore,
 ) -> Result<(), DiagnosticDraft> {
     require_signed_integer_step(step, type_environment)?;
+    validate_nonzero_step(step, const_values)
+}
+
+/// Called again when a retained source call supplies the first concrete step.
+pub(crate) fn validate_nonzero_step(
+    step: ExpressionView<'_>,
+    const_values: &ConstValueStore,
+) -> Result<(), DiagnosticDraft> {
     if is_zero_numeric_literal(step, const_values) {
         return Err(choices_control_flow::invalid_loop_header(
             InvalidLoopHeaderReason::ZeroLoopStep,

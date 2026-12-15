@@ -1158,18 +1158,31 @@ fn nested_default_completes_before_selected_arguments_in_both_schedules() {
         "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
     ] {
         for (value, cause) in [(0, "divide_by_zero"), (1, "integer_overflow")] {
-            let source = format!(
-                "{methods}divide #{{n I32 -> I32: return 6 // n}}\n\
-                overflow #{{n I32 -> I32: return 2147483647 + n}}\n\
-                take #{{a I32, b [I32] -> I32: return a + b.length()}}\n\
-                out #I32 = take(overflow(1), [[:[2][$slot k = [divide({value})]]]:[$in k:]])\n"
-            );
-            let failure = parse_single_file_ast_diagnostic(&source);
-            assert_ast_diagnostic(
-                &failure,
-                "MOTH-RULE-0053",
-                Some(&format!("compile_time_evaluation_error.{cause}")),
-            );
+            let slot = format!("[[:[2][$slot k = [divide({value})]]]:[$in k:]]");
+            for consumer in [
+                format!("out #I32 = take(overflow(1), {slot})"),
+                format!("out I32 = take(overflow(1), {slot})"),
+                format!("read {{-> I32: return take(overflow(1), {slot})}}"),
+                format!("read {{n I32 -> I32: return use_items(n + overflow(1), {slot})}}"),
+                format!("out = Pair(overflow(1), {slot})"),
+                format!("out [I32] = [:[overflow(1)]{slot}]"),
+                format!("out I32 = take(overflow(1), [$before divide({value}):[2]])"),
+                format!("read {{flag Bool -> [I32]: return [:[if flag:[overflow(1)]]{slot}]}}"),
+            ] {
+                let source = format!(
+                    "{methods}divide #{{n I32 -> I32: return 6 // n}}\n\
+                    overflow #{{n I32 -> I32: return 2147483647 + n}}\n\
+                    take #{{a I32, b [I32] -> I32: return a + b.length()}}\n\
+                    use_items {{a I32, b [I32] -> I32: return a + b.length()}}\n\
+                    Pair = |a I32, b [I32]|\n{consumer}\n"
+                );
+                let failure = parse_single_file_ast_diagnostic(&source);
+                assert_ast_diagnostic(
+                    &failure,
+                    "MOTH-RULE-0053",
+                    Some(&format!("compile_time_evaluation_error.{cause}")),
+                );
+            }
         }
     }
 }
@@ -1825,12 +1838,15 @@ fn discarded_calls_validate_arguments_without_executing_siblings() {
         let header = format!(
             "{methods}guard #String = [:[$supplied ready:Y]]\n\
              divide #{{n I32 -> I32: return 6 // n}}\n\
+             off #{{-> Bool: return false}}\n\
              echo #{{text String, n I32 -> String: return [:[text][n]]}}\n"
         );
-        for control in [
-            "[if false:CALL]",
-            "[loop 0 to 0:CALL]",
-            "[guard:[$in ready:CALL]]",
+        for (control, entries) in [
+            ("[if false:CALL]", 0),
+            ("[if off():CALL]", 1),
+            ("[loop 0 to 0:CALL]", 0),
+            ("[loop 0 to divide(7):CALL]", 1),
+            ("[guard:[$in ready:CALL]]", 0),
         ] {
             let body = control.replace("CALL", "[echo(ARG, divide(0))]");
             let source = format!("{header}read {{b Bool -> String: return [:[b]{body}]}}\n");
@@ -1838,7 +1854,7 @@ fn discarded_calls_validate_arguments_without_executing_siblings() {
             let (ast, _, _) = parse_single_file_ast(&valid);
             assert_eq!(
                 ast.const_values.execution_meter().borrow().entered_calls,
-                0,
+                entries,
                 "{valid}"
             );
 
@@ -2016,6 +2032,151 @@ fn runtime_templates_complete_only_potentially_executed_calls() {
             let invalid =
                 parse_single_file_ast_diagnostic(&source.replacen("divide(0)", "divide(false)", 1));
             assert_ast_diagnostic(&invalid, "MOTH-TYPE-0001", None);
+        }
+    }
+}
+
+#[test]
+fn staged_slot_arguments_remain_closed_and_run_once_before_replay() {
+    for (slots, application) in [
+        ("[$slot 1][$slot 1]", "[frame, divide(2):]"),
+        ("[$slot a][$slot a]", "[frame:[$in a:[divide(2)]]]"),
+    ] {
+        for (output, result) in [
+            ("String", "I32: return 6 // n"),
+            ("[2 Char]", "Char: return '3'"),
+            ("[22 Char]", "I32: return 6 // n"),
+        ] {
+            let source = format!(
+                "divide #{{n I32 -> {result}}}\n\
+                 frame #{output} = [:{slots}]\n\
+                 echo #{{text {output} -> {output}: return text}}\n\
+                 result = echo({application})\n"
+            );
+            let (ast, _, _) = parse_single_file_ast(&source);
+            assert_eq!(
+                ast.const_values.execution_meter().borrow().entered_calls,
+                2,
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_call_inside_a_required_fold_materialises_its_empty_argument() {
+    let header = "off #{-> Bool: return false}\n";
+    for (ty, result) in [
+        ("String", "[:x[echo([if off():X])]]"),
+        ("[I32]", "[:[1][echo([if off():[1]])]]"),
+    ] {
+        let source = format!(
+            "{header}echo #{{v {ty} -> {ty}: assert(v.length() is 0)\n return v}}\n\
+            output #{ty} = {result}\nresult = output\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_eq!(
+            ast.const_values.execution_meter().borrow().entered_calls,
+            2,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn ordinary_presence_only_applications_publish_their_ordered_value() {
+    for payload in ["", "[1]", "[divide(0)]", "[loop 0 to divide(0):[1]]"] {
+        let source = format!(
+            "divide #{{n I32 -> I32: return 6 // n}}\n\
+             named #[I32] = [:[$supplied ready:[6]]]\n\
+             result [I32] = [named:[$in ready:{payload}]]\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_i32_items(&ast.const_values, folded_collection(&ast, &source), &[6]);
+        assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 0);
+    }
+}
+
+#[test]
+fn conditional_loop_in_a_staged_slot_stays_eligible_until_selection() {
+    let source = "off #{-> Bool: return false}\n\
+        frame #String = [:A[$slot key]]\n\
+        echo #{text String -> String: return text}\n\
+        result = echo([frame:[$in key:[loop off():X]]])\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
+    let invalid = parse_single_file_ast_diagnostic(&source.replace("false", "true"));
+    assert_ast_diagnostic(
+        &invalid,
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.template_conditional_loop_const_true"),
+    );
+}
+
+#[test]
+fn ordinary_loop_captures_follow_header_and_precede_body_only_on_entry() {
+    let header = "divide #{n I32 -> I32: return 6 // n}\n\
+        overflow #{n I32 -> I32: return 2147483647 + n}\n\
+        frame #String = [:[$slot 1]X[$slot]]\n";
+    for (limit, reason) in [("n", "divide_by_zero"), ("overflow(1)", "integer_overflow")] {
+        let source = format!(
+            "{header}read {{n I32 -> String: return [frame, divide(0), loop 0 to {limit}:[overflow(1)]]}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some(&format!("compile_time_evaluation_error.{reason}")),
+        );
+    }
+    let source = format!(
+        "{header}read {{n I32 -> String: return [:[n][frame, divide(0), loop 0 to divide(7):[overflow(1)]]]}}\n"
+    );
+    let (ast, _, _) = parse_single_file_ast(&source);
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+}
+
+#[test]
+fn retained_numeric_capacity_uses_the_selected_view() {
+    let source = "off #{-> Bool: return false}\n\
+        read {c Char -> [2 Char]:\n amount = 2\n return [:[c][if off():bad][if amount > 0:y]] }\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+    let failure = parse_single_file_ast_diagnostic(&source.replace("false", "true"));
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0016",
+        Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+    );
+}
+
+#[test]
+fn ordinary_templates_complete_selected_calls_once_after_dynamic_and_static_selectors() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for output in ["String", "[64 Char]"] {
+            let source = format!(
+                "{methods}divide #{{n I32 -> I32: return 6 // n}}\n\
+                 off #{{-> Bool: return false}}\n\
+                 frame #{output} = [:A[$slot key][$slot key]]\n\
+                 read {{n I32, flag Bool -> String: return [:[n][if off():[divide(0)]]\
+                 [loop 0 to divide(7):[divide(0)]][if flag:[frame:[$in key:[divide(2)]]]]]}}\n"
+            );
+            let (ast, _, _) = parse_single_file_ast(&source);
+            assert_eq!(
+                ast.const_values.execution_meter().borrow().entered_calls,
+                3,
+                "{source}"
+            );
+            let invalid =
+                parse_single_file_ast_diagnostic(&source.replace("divide(2)", "divide(0)"));
+            assert_ast_diagnostic(
+                &invalid,
+                "MOTH-RULE-0053",
+                Some("compile_time_evaluation_error.divide_by_zero"),
+            );
         }
     }
 }
@@ -3615,13 +3776,17 @@ fn const_text_loop_counts_scalars_within_the_default_step_budget() {
 
 #[test]
 fn known_character_list_and_quoted_map_keys_compare_by_content() {
-    let source = "bad = [\"Hi\" = 1, ['H', 'i'] = 2]\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    assert_ast_diagnostic(
-        &failure,
-        "MOTH-SYNTAX-0033",
-        Some("invalid_map_literal.duplicate_known_key"),
-    );
+    for source in [
+        "bad = [\"Hi\" = 1, ['H', 'i'] = 2]\n",
+        "word #{-> String: return \"Hi\"}\nbad [String = I32] = [\"Hi\" = 1, [:[word()]] = 2]\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0033",
+            Some("invalid_map_literal.duplicate_known_key"),
+        );
+    }
 }
 
 #[test]

@@ -6,7 +6,9 @@
 
 use super::call_arguments::ParsedCallArguments;
 use super::error::{ExpressionParseError, NumericDeferral};
-use super::eval_expression::{evaluate_expression, extract_expression_span};
+use super::eval_expression::{
+    complete_required_const_calls, evaluate_expression, extract_expression_span,
+};
 use super::expression_rpn::{ExpressionRpnItem, single_operand};
 use super::expression_store::{AstExpressionBuilder, ExprId, ExpressionView, OwnedExpr};
 use super::failure_facts::{ExpressionFailureFacts, FailureDisposition, TypedErrorProducer};
@@ -117,10 +119,19 @@ fn create_parsed_expression(
         let deferred_input = pending_typed_error_input(&mut input, &deferred_context);
         return match create_parsed_expression(deferred_input, statement_position)? {
             ParsedStatementExpression::Value(expression) => {
+                let expression = finish_expression_calls(&mut input, expression)?;
                 validate_completed_typed_errors(input.expression_builder.view_owned(expression)?)?;
                 Ok(ParsedStatementExpression::Value(expression))
             }
-            ParsedStatementExpression::NeverCall(never_call) => {
+            ParsedStatementExpression::NeverCall(mut never_call) => {
+                never_call.complete_operand_calls(
+                    input.scope_context,
+                    input.type_interner.environment(),
+                    input.expression_builder,
+                    input.const_values,
+                    input.string_table,
+                    input.path_fork,
+                )?;
                 never_call.validate_typed_errors(input.expression_builder)?;
                 Ok(ParsedStatementExpression::NeverCall(never_call))
             }
@@ -152,6 +163,28 @@ fn create_parsed_expression(
 
     finish_collected_fragment(input, nodes, skip_trailing_newlines)
         .map(ParsedStatementExpression::Value)
+}
+
+/// Only the enclosing ordinary expression knows all its mandatory operands.
+/// Scheduled declarations, discarded payloads and interpreted bodies have
+/// independent owners for selecting calls.
+fn finish_expression_calls(
+    input: &mut ExpressionParseInput<'_, '_, '_>,
+    expression: OwnedExpr,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let context = input.scope_context;
+    if !context.completes_calls_eagerly() || context.stages_expression_calls() {
+        return Ok(expression);
+    }
+    Ok(complete_required_const_calls(
+        context,
+        expression,
+        input.type_interner.environment(),
+        input.expression_builder,
+        input.const_values,
+        input.string_table,
+        input.path_fork,
+    )?)
 }
 
 /// Reborrows one expression entry's resources under the pending typed-error context.
@@ -350,6 +383,7 @@ fn create_expression_until_with_seeded_items(
             stop_tokens,
             seed_items,
         )?;
+        let expression = finish_expression_calls(&mut input, expression)?;
         validate_completed_typed_errors(input.expression_builder.view_owned(expression)?)?;
         return Ok(expression);
     }

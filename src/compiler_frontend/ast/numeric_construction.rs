@@ -358,6 +358,7 @@ pub(crate) enum NumericRecipe {
 pub(crate) struct NumericPolicy {
     pub(crate) constraints: SourceConstraintSet,
     pub(crate) discarded: bool,
+    pub(crate) staging_operands: bool,
 }
 
 /// One construction-only pending numeric binding.
