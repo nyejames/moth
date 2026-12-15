@@ -11383,6 +11383,13 @@ contract = "language.constants.runtime_dependency_rejected"
 role = "primary"
 
 [[case]]
+id = "constant_local_mutated_text_head_rejected"
+path = "constant_local_mutated_text_head_rejected"
+tags = ["integration", "constants", "diagnostics", "templates"]
+contract = "language.constants.runtime_dependency_rejected"
+role = "boundary"
+
+[[case]]
 id = "constant_compile_time_parameter_deferred"
 path = "constant_compile_time_parameter_deferred"
 tags = ["integration", "constants", "diagnostics", "language", "functions"]

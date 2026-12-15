@@ -1,0 +1,7 @@
+run {-> String:
+    text ~= [:old]
+    ~text = "new"
+    captured #String = [text:?]
+    return captured
+}
+~[:[run()]]

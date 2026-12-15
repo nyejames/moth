@@ -252,20 +252,6 @@ run {seed String -> String:
 
 On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap calls and 413 ms in final borrow validation. The scalar-key control produced 769 calls and 64 ms. Non-text edges already trigger the same fallback on `f6fc85d51`: 64 `tabN [[I32]] = [keyN]` bindings, with `keyN [I32] = [seed]`, independent `[I32]` pushes and later `tabN.length()` reads produced 4,161 overlap calls, versus 65 with flat `[I32]` bindings holding scalar keys. Investigate indexing alias candidates by reachable allocation and retaining the existing fallback where provenance is incomplete.
 
-### A local constant accepts a mutable runtime dependency
-
-On `f6fc85d51`, the compiler accepts this local `#` declaration and renders `old?`. The initialiser depends on a runtime binding, so the compiler should reject it rather than fold the binding's old initialiser.
-
-```moth
-run {-> String:
-    text ~= [:old]
-    ~text = "new"
-    captured #String = [text:?]
-    return captured
-}
-~[:[run()]]
-```
-
 ### Const freeze comment conflates access and result type validation
 
 - Found: Syntax Phase 0 Comments audit at `c62a51bbd` (AUD-0091). `freeze_live_values` in `src/compiler_frontend/ast/const_values/const_execution/values.rs` checks live access before staging, but validates ordered result types during staging, before publication.
