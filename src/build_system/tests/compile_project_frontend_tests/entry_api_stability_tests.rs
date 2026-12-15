@@ -1265,6 +1265,93 @@ fn qualified_cycle_diagnostics_are_deterministic_across_repeated_compiles() {
     );
 }
 
+#[test]
+fn inactive_template_controls_keep_slot_default_and_capacity_dependencies() {
+    // Removing any one of these edges breaks the cycle:
+    // frame -> fallback -> fixed -> capacity -> values -> frame.
+    let files = |values| {
+        [
+            (
+                "src/@entry.moth",
+                "@frames frame\n[loop [frame:] |v|:[v]]\n",
+            ),
+            (
+                "src/frames.moth",
+                "@data fallback\nframe #[I32] = [:[$slot key = fallback]]\n",
+            ),
+            (
+                "src/data.moth",
+                "@sizes capacity\nfixed #[capacity I32] = [7]\nfallback #[I32] = [..fixed]\n",
+            ),
+            (
+                "src/sizes.moth",
+                "size #{items [I32] -> I32: return items.length() + 1}\ncapacity #I32 = size(@items values)\n",
+            ),
+            ("src/items.moth", values),
+        ]
+    };
+    for source in [
+        "values #[I32] = [if false:[@frames frame:]]\n",
+        "values #[I32] = [loop 0 to 0:[@frames frame:]]\n",
+    ] {
+        let reports = compile_template_fixture_reports(&files(source));
+        // The sorter may reach the same cycle from several entry points.
+        assert!(reports.counts().errors > 0, "{source}");
+        for (_, error) in reports.iter_severity(DiagnosticSeverity::Error) {
+            assert_eq!(error.descriptor().code, "MOTH-RULE-0033", "{source}");
+            assert!(error.durable_labels().count() >= 4, "{source}");
+        }
+    }
+
+    let acyclic = compile_template_fixture(&files("values #[I32] = [if false:[3]]\n"));
+    assert_eq!(entry_folded_output(&acyclic), "7");
+}
+
+#[test]
+fn fragment_captures_hide_no_root_local_errors_in_sibling_controls() {
+    let facade = ("src/@mod.moth", "$export\nlimit #I32 = 1\n");
+    let nested = "[loop 0 to 2 |limit|:[loop 0 to limit |i|:[i]]]\
+                  [loop [loop 0 to 2 |limit|:[limit]] |item|:[item]]";
+    let valid = compile_template_fixture(&[facade, ("src/@entry.moth", &format!("[:{nested}]\n"))]);
+    assert_eq!(entry_folded_output(&valid), "001");
+
+    let entry = format!("[:{nested}\n[if limit > 0:X]\n]\n");
+    let reports = compile_template_fixture_reports(&[facade, ("src/@entry.moth", &entry)]);
+    assert_eq!(reports.counts().errors, 1);
+    let (report, error) = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .next()
+        .unwrap();
+    assert_eq!(error.descriptor().code, "MOTH-IMPORT-0030");
+    let render = DiagnosticRenderContext::for_report(report);
+    let declaration = error.durable_labels().next().expect("facade declaration");
+    assert_eq!(
+        render.site_position(declaration.site).unwrap().line,
+        "limit #I32 = 1"
+    );
+    assert_eq!(
+        render.site_position(error.primary_site()).unwrap().line,
+        "[if limit > 0:X]"
+    );
+}
+
+#[test]
+fn runtime_fragment_selector_reaches_template_const_validation() {
+    let reports = compile_template_fixture_reports(&[(
+        "src/@entry.moth",
+        "enabled {-> Bool: return true}\n[if enabled():X]\n",
+    )]);
+    assert_eq!(reports.counts().errors, 1);
+    let (_, error) = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .next()
+        .unwrap();
+    assert_eq!(
+        error.reason_key(),
+        Some("invalid_template_structure.template_if_condition_not_const")
+    );
+}
+
 /// Returns the published call summary for one free exported function.
 fn exported_summary<'a>(
     interface: &'a PublicSemanticInterface,

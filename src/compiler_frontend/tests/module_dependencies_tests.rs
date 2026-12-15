@@ -2241,7 +2241,10 @@ fn qualified_template_content_orders_after_its_selected_constant() {
 
 #[test]
 fn qualified_default_adds_declaration_hint_but_body_reference_does_not() {
-    let entry_source = "body_only {  -> I32:\n    value = @helper answer\n    return value\n}\nwith_default {value I32 = @helper answer  -> I32:\n    return value\n}\nwith_callback {outer {inner {value I32 = @helper answer}}: }\n";
+    let entry_source = "body_only {  -> I32:\n    value = @helper answer\n    return value\n}\n\
+        render {-> [I32]: return [if false:[@helper answer]]}\n\
+        with_default {value I32 = @helper answer  -> I32:\n    return value\n}\n\
+        with_callback {outer {inner {value I32 = @helper answer}}: }\n";
     let (headers, string_table, path_fork) = parse_module_headers(
         &[
             ("src/@entry.moth", entry_source),
@@ -2270,6 +2273,7 @@ fn qualified_default_adds_declaration_hint_but_body_reference_does_not() {
         0,
         "a runtime body occurrence must not add a Stage 3 declaration-ordering edge"
     );
+    assert_eq!(qualified_hint_count("render"), 0);
     assert_eq!(
         qualified_hint_count("with_default"),
         1,
@@ -2290,8 +2294,8 @@ fn qualified_default_adds_declaration_hint_but_body_reference_does_not() {
         .collect();
     assert_eq!(
         occurrences.len(),
-        3,
-        "the body and both defaults each retain one authored occurrence"
+        4,
+        "both bodies and both defaults each retain one authored occurrence"
     );
     assert_eq!(
         occurrences
@@ -2306,8 +2310,8 @@ fn qualified_default_adds_declaration_hint_but_body_reference_does_not() {
             .iter()
             .filter(|occurrence| !occurrence.const_required)
             .count(),
-        1,
-        "the function-body occurrence stays a Stage 0 provider fact only"
+        2,
+        "runtime body occurrences stay Stage 0 provider facts only"
     );
 }
 

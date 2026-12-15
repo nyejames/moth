@@ -527,12 +527,15 @@ fn top_level_const_template_uses_selected_dependency_alias_path() {
 }
 
 #[test]
-fn top_level_const_template_collects_if_condition_dependency_refs() {
+fn top_level_const_template_orders_control_operands_but_not_capture_names() {
     let (headers, string_table) = parse_single_file_headers_with_table(
         "[if show_banner:
             [if maybe_name is |name|:
                 [name]
             ]
+            [loop lower to upper by stride |item, ordinal|:[item]]
+            [loop palette |colour|:[colour]]
+            [if state is ready:ready]
         ]\n",
     );
 
@@ -542,19 +545,30 @@ fn top_level_const_template_collects_if_condition_dependency_refs() {
         .find(|header| matches!(header.kind, HeaderKind::ConstTemplate { .. }))
         .expect("expected top-level const template header");
     let HeaderKind::ConstTemplate {
-        condition_references,
-        ..
+        control_references, ..
     } = &const_template_header.kind
     else {
         panic!("expected const template header");
     };
 
-    let names = condition_references
+    let names = control_references
         .iter()
         .map(|reference| string_table.resolve(reference.name))
         .collect::<Vec<_>>();
 
-    assert_eq!(names, vec!["show_banner", "maybe_name"]);
+    assert_eq!(
+        names,
+        [
+            "show_banner",
+            "maybe_name",
+            "lower",
+            "upper",
+            "stride",
+            "palette",
+            "state",
+            "ready"
+        ]
+    );
 }
 
 #[test]

@@ -298,7 +298,7 @@ pub enum HeaderKind {
     },
 
     ConstTemplate {
-        condition_references: Vec<InitializerReference>,
+        control_references: Vec<InitializerReference>,
     },
 
     /// The active-root start function for non-header top-level statements.
@@ -885,10 +885,9 @@ impl HeaderKind {
             }
 
             HeaderKind::ConstTemplate {
-                condition_references,
-                ..
+                control_references, ..
             } => {
-                for reference in condition_references {
+                for reference in control_references {
                     reference.remap_string_ids(remap);
                 }
             }
@@ -1030,10 +1029,8 @@ impl HeaderKind {
                 rebind_parsed_type_ref_source_identity(target, file_id);
             }
 
-            HeaderKind::ConstTemplate {
-                condition_references,
-            } => {
-                for reference in condition_references {
+            HeaderKind::ConstTemplate { control_references } => {
+                for reference in control_references {
                     rebind_source_span(&mut reference.span, file_id);
                 }
             }
@@ -2714,15 +2711,9 @@ fn validate_header_kind(
         HeaderKind::TypeAlias { target } => {
             validate_parsed_type_ref(target, file_id)?;
         }
-        HeaderKind::ConstTemplate {
-            condition_references,
-        } => {
-            for reference in condition_references {
-                validate_source_span(
-                    reference.span,
-                    file_id,
-                    "const-template condition reference",
-                )?;
+        HeaderKind::ConstTemplate { control_references } => {
+            for reference in control_references {
+                validate_source_span(reference.span, file_id, "const-template control reference")?;
             }
         }
         HeaderKind::StartFunction => {}

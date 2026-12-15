@@ -665,9 +665,7 @@ fn const_template_and_config_spans_rebind_before_whole_file_freeze() {
         .headers
         .iter()
         .find_map(|header| match &header.kind {
-            HeaderKind::ConstTemplate {
-                condition_references,
-            } => condition_references
+            HeaderKind::ConstTemplate { control_references } => control_references
                 .first()
                 .and_then(|reference| reference.span),
             _ => None,
@@ -739,9 +737,7 @@ fn const_template_and_config_spans_rebind_before_whole_file_freeze() {
         .headers
         .iter()
         .find_map(|header| match &header.kind {
-            HeaderKind::ConstTemplate {
-                condition_references,
-            } => condition_references
+            HeaderKind::ConstTemplate { control_references } => control_references
                 .first()
                 .and_then(|reference| reference.span),
             _ => None,

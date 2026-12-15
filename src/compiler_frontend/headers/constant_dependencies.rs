@@ -347,6 +347,7 @@ pub(crate) fn add_constant_initializer_dependencies(
             .visibility_for(&current_source_file)
             .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?;
 
+        let fragment = matches!(header.kind, HeaderKind::ConstTemplate { .. });
         let initializer_refs = match &mut header.kind {
             HeaderKind::Constant { declaration, .. } => &declaration.initializer_references[..],
             HeaderKind::Function { signature, .. } if current_is_const_function => {
@@ -424,10 +425,7 @@ pub(crate) fn add_constant_initializer_dependencies(
                 const_body_references.as_slice()
             }
 
-            HeaderKind::ConstTemplate {
-                condition_references,
-                ..
-            } => &condition_references[..],
+            HeaderKind::ConstTemplate { control_references } => control_references.as_slice(),
 
             HeaderKind::TypeAlias { target } => {
                 bind_local_type_uses(
@@ -569,9 +567,9 @@ pub(crate) fn add_constant_initializer_dependencies(
                 ConstantReferenceResolution::SourceNonConstant { .. } => {
                     // A const body's or parameter default's own eligibility pass reports
                     // its runtime call or binding with a call-site label; the dependency scan
-                    // must not duplicate it. Signature capacities keep their established
-                    // header-stage diagnostics.
-                    if !is_const_required_reference {
+                    // must not duplicate it. A direct fragment's template
+                    // validator also owns its precise runtime operand error.
+                    if !is_const_required_reference && !fragment {
                         diagnostic_bag.push(non_constant_reference_error(reference));
                     }
                 }

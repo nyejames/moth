@@ -277,7 +277,9 @@ pub(crate) fn collect_body_local_binding_names(
         }
         let statement_level = parenthesis_depth == 0 && brace_depth == 0;
         if token.tag == TokenTag::TYPE_PARAMETER_BRACKET && statement_level {
-            index = collect_bar_bindings(tokens, index, &mut names);
+            index = collect_bar_bindings(tokens, index, |name| {
+                names.insert(name);
+            });
             continue;
         }
         if token.tag == TokenTag::SYMBOL
@@ -381,10 +383,10 @@ fn collect_binding_target_names(
     Ok(Some(index + 1 + consumed))
 }
 
-fn collect_bar_bindings(
+pub(crate) fn collect_bar_bindings(
     tokens: TokenFactView<'_>,
     start: usize,
-    names: &mut FxHashSet<StringId>,
+    mut bind: impl FnMut(StringId),
 ) -> usize {
     let mut inside = false;
     let mut index = start;
@@ -401,7 +403,7 @@ fn collect_bar_bindings(
             && token.tag == TokenTag::SYMBOL
             && let Some(name) = token.symbol
         {
-            names.insert(name);
+            bind(name);
         }
         index += 1;
     }
