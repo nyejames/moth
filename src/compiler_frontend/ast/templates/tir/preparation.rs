@@ -611,7 +611,7 @@ impl PreparationWalk<'_> {
             // An absent guard can erase the last rendered occurrence of a
             // consumed argument. Prepare its source before replay so value
             // preparation cannot fold past a pending call in that argument.
-            let sources = store.retained_character_sources(template_id);
+            let sources = store.retained_slot_sources(template_id);
             let mut facts = runtime_slot_plan_facts;
             for &source in sources {
                 facts.merge(self.walk_node(source, view, loop_binding_paths, &node_role)?);

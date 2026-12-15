@@ -1071,6 +1071,101 @@ fn staged_const_method_contributes_an_ordered_member() {
 }
 
 #[test]
+fn ordered_slot_calls_survive_an_absent_guard_around_their_occurrences() {
+    for output in ["[I32]", "[8 I32]"] {
+        let declarations = format!(
+            "Record = |value I32|\n\
+             overflow #{{n I32 -> I32: return 2147483647 + n}}\n\
+             frame #{output} = [:[7][$supplied show:[$slot 1][$slot 1]]]\n"
+        );
+        let method = "number #{this Record -> I32: return 6 // this.value}";
+        for (application, expected, calls) in [
+            ("[frame, Record(2).number():]", &[7][..], 1),
+            (
+                "[frame, Record(2).number():[$in show:[Record(0).number()]]]",
+                &[7, 3, 3][..],
+                1,
+            ),
+            ("[frame, Record(2).number():[$in show:]]", &[7, 3, 3][..], 1),
+            ("[frame:[$in show:[Record(0).number()]]]", &[7][..], 0),
+        ] {
+            let source =
+                format!("{declarations}out #{output} = {application}\n{method}\nresult = out\n");
+            let (ast, _, _) = parse_single_file_ast(&source);
+            assert_i32_items(
+                &ast.const_values,
+                folded_collection(&ast, &source),
+                expected,
+            );
+            assert_eq!(
+                ast.const_values.execution_meter().borrow().entered_calls,
+                calls,
+                "{source}"
+            );
+        }
+        for (slots, application) in [
+            (
+                "[$supplied show:[$slot a]]",
+                "[hidden:[$in a:[Record(0).number()]]]",
+            ),
+            (
+                "[$slot 2][$supplied show:[$slot 1]]",
+                "[hidden, Record(0).number(), overflow(1):]",
+            ),
+        ] {
+            let failure = parse_single_file_ast_diagnostic(&format!(
+                "{declarations}hidden #{output} = [:[7]{slots}]\nout #{output} = {application}\n{method}\n"
+            ));
+            assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0053",
+                Some("compile_time_evaluation_error.divide_by_zero"),
+            );
+        }
+    }
+}
+
+#[test]
+fn retained_calls_follow_slot_types_inside_an_ordered_text_collection() {
+    let declarations = concat!(
+        "Record = |value I32|\n",
+        "overflow #{n I32 -> String: return [:[2147483647 + n]]}\n",
+        "frame #[String] = [:[ :X[$supplied show:[$slot 1][$slot 1]]][$slot 2]]\n",
+    );
+    let method = "number #{this Record -> I32: return 6 // this.value}";
+    for (fill, expected) in [("", "X"), ("[$in show:]", "X33")] {
+        let source = format!(
+            "{declarations}out #[String] = [frame, Record(2).number(), \"ok\":{fill}]\n{method}\nresult = out\n"
+        );
+        let (ast, _, strings) = parse_single_file_ast(&source);
+        let [first, second] = folded_collection(&ast, &source) else {
+            panic!("expected two text members: {source}");
+        };
+        for (&id, value) in [(first, expected), (second, "ok")] {
+            let Some(ConstValuePayload::String(ConstStringValue::Text(text))) =
+                ast.const_values.payload(id)
+            else {
+                panic!("expected a text member: {source}");
+            };
+            assert_eq!(strings.resolve(*text), value, "{source}");
+        }
+        assert_eq!(
+            ast.const_values.execution_meter().borrow().entered_calls,
+            1,
+            "{source}"
+        );
+    }
+    let failure = parse_single_file_ast_diagnostic(&format!(
+        "{declarations}out #[String] = [frame, Record(0).number(), overflow(1):]\n{method}\n"
+    ));
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+}
+
+#[test]
 fn retained_ordered_expressions_preserve_membership() {
     for (body, expected) in [
         ("[:[sum]]", &[3][..]),

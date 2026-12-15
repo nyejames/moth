@@ -43,7 +43,7 @@ pub(crate) struct TirSlotContributions {
     authored_nodes: Vec<RoutedPayload>,
     presence: FxHashMap<SlotKey, SlotPresence>,
     pub(super) leaves_open_occurrences: bool,
-    pub(super) capture_character_sources: bool,
+    pub(super) check_required_calls: bool,
 }
 
 #[derive(Debug)]
@@ -140,6 +140,7 @@ impl TirSlotContributions {
             environment,
             scope,
             strings,
+            check_required_calls: self.check_required_calls,
             leaves_open_occurrences: false,
         };
         for payload in &mut self.authored_nodes {
@@ -150,9 +151,10 @@ impl TirSlotContributions {
             payload.node = typing.type_node(payload.node, receiving, false)?;
             if receiving.consumes_value() && typing.leaves_open_occurrences {
                 self.leaves_open_occurrences |= receiving.output().is_ordered();
-                self.capture_character_sources = false;
+                typing.check_required_calls = false;
             }
         }
+        self.check_required_calls = typing.check_required_calls;
         Ok(())
     }
 
@@ -220,6 +222,7 @@ struct RoutedPayloadTyping<'a> {
     environment: &'a mut TypeEnvironment,
     scope: &'a ScopeContext,
     strings: &'a StringTable,
+    check_required_calls: bool,
     leaves_open_occurrences: bool,
 }
 
@@ -250,10 +253,7 @@ impl RoutedPayloadTyping<'_> {
                     child.runtime_slot_plan.is_none() && child.summary.has_open_slots_or_guards();
                 // Decoration alone can set the summary bit. A derived child
                 // need not have the original's cached schema.
-                if possibly_open
-                    && argument.output().is_text()
-                    && self.scope.retains_required_calls()
-                {
+                if possibly_open && self.check_required_calls && argument.consumes_value() {
                     super::head_receiver::open_receiver_schema(
                         self.store,
                         TemplateTirReference {

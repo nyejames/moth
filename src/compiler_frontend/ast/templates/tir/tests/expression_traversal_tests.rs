@@ -27,7 +27,7 @@ use super::super::refs::{
 use super::super::slot_plan::{
     TemplateSlotContributionSourcePlan, TemplateSlotPlan, TemplateSlotSitePlan,
 };
-use super::super::store::TemplateIrStore;
+use super::super::store::{DerivedTemplateMetadata, TemplateIrStore};
 use super::super::summary::TemplateIrSummary;
 use super::super::view::{TemplateTirPhase, TirView};
 use super::builder::TemplateIrBuilder;
@@ -981,6 +981,55 @@ fn collects_runtime_slot_plan_wrapper_source_and_site_render_piece_dynamic_paylo
         .expect("expression overlay collection should succeed");
 
     assert_eq!(payloads.len(), 3);
+}
+
+#[test]
+fn derived_application_discovers_its_remapped_argument_without_rescheduling_inherited_replay() {
+    let mut store = TemplateIrStore::new();
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let mut constants = ConstValueStore::default();
+    let root = dynamic_node(&mut store, &mut expressions, &mut constants, 1);
+    let inherited = dynamic_node(&mut store, &mut expressions, &mut constants, 2);
+    let original = dynamic_node(&mut store, &mut expressions, &mut constants, 3);
+    let replacement = dynamic_node(&mut store, &mut expressions, &mut constants, 4);
+    let wrapper = push_template(&mut store, root, TemplateType::String);
+    store.record_ordered_slot_fold_sources(wrapper, vec![inherited], false);
+    let application = store
+        .push_structurally_derived_template(
+            wrapper,
+            root,
+            DerivedTemplateMetadata::preserve_source(),
+        )
+        .unwrap();
+    store.record_ordered_slot_fold_sources(application, vec![original], true);
+    let copy = store
+        .push_structurally_derived_template(
+            application,
+            root,
+            DerivedTemplateMetadata::preserve_source(),
+        )
+        .unwrap();
+    store.remap_ordered_slot_fold_sources(copy, &[(original, replacement)].into_iter().collect());
+
+    for (template, source, value) in [(application, original, 3), (copy, replacement, 4)] {
+        let view = TirView::new(
+            &store,
+            template,
+            TemplateTirPhase::Composed,
+            TemplateViewContext::default(),
+        )
+        .unwrap();
+        let payloads = collect_view(&view, &expressions).unwrap();
+        let [argument, rendered] = payloads.as_slice() else {
+            panic!("only the retained argument and rendered root are dependencies");
+        };
+        assert!(is_i32_literal(&expressions, &constants, *argument, value));
+        assert!(is_i32_literal(&expressions, &constants, *rendered, 1));
+        assert_eq!(
+            store.ordered_slot_fold_sources(template),
+            &[source, inherited]
+        );
+    }
 }
 
 #[test]

@@ -84,6 +84,14 @@ pub(crate) struct TemplateWrapperSet {
     pub(crate) wrappers: Vec<TemplateWrapperReference>,
 }
 
+/// The application owns the prefix. Inherited wrapper arguments follow it
+/// for replay but do not acquire the application's scheduling obligations.
+#[derive(Clone, Debug)]
+struct SlotFoldSources {
+    nodes: Rc<[TemplateIrNodeId]>,
+    retained_count: usize,
+}
+
 #[derive(Debug)]
 struct RoutedChildRole {
     argument: RoutedSlotArgument,
@@ -200,7 +208,7 @@ pub(crate) struct TemplateIrStore {
     presence_only_payload_nodes: Vec<TemplateIrNodeId>,
     // Ordered contributions retain authored source order even when the composed
     // tree repeats or reorders their occurrences.
-    ordered_slot_fold_sources: FxHashMap<TemplateIrId, Rc<[TemplateIrNodeId]>>,
+    ordered_slot_fold_sources: FxHashMap<TemplateIrId, SlotFoldSources>,
     // Only shared loop receivers need a separate aggregate contract. The
     // authored source prefix executes on first entry; inherited sources replay
     // later, when the aggregate exists.
@@ -630,7 +638,7 @@ impl TemplateIrStore {
         }
         if let Some(sources) = self.ordered_slot_fold_sources.get(&source) {
             self.ordered_slot_fold_sources
-                .insert(template_id, Rc::clone(sources));
+                .insert(template_id, sources.clone());
         }
         if let Some(span) = self.slot_insert_directive_spans.get(&source).copied() {
             self.slot_insert_directive_spans.insert(template_id, span);
@@ -827,38 +835,36 @@ impl TemplateIrStore {
         &mut self,
         template: TemplateIrId,
         mut sources: Vec<TemplateIrNodeId>,
+        has_retained_calls: bool,
     ) {
         if !sources.is_empty() {
+            let retained_count = if has_retained_calls { sources.len() } else { 0 };
             // An outer application evaluates its arguments before replaying any
             // sources owned by the wrapper it applies.
             if let Some(inherited) = self.ordered_slot_fold_sources.get(&template) {
-                sources.extend_from_slice(inherited);
+                sources.extend_from_slice(&inherited.nodes);
             }
-            self.ordered_slot_fold_sources
-                .insert(template, sources.into());
+            self.ordered_slot_fold_sources.insert(
+                template,
+                SlotFoldSources {
+                    nodes: sources.into(),
+                    retained_count,
+                },
+            );
         }
     }
 
     pub(crate) fn ordered_slot_fold_sources(&self, template: TemplateIrId) -> &[TemplateIrNodeId] {
         self.ordered_slot_fold_sources
             .get(&template)
-            .map_or(&[], |sources| sources.as_ref())
+            .map_or(&[], |sources| &sources.nodes)
     }
 
-    /// Closed character applications retain executable arguments independently
-    /// of the expanded root. Shared loop heads own their own entry schedule.
-    pub(super) fn retained_character_sources(&self, template: TemplateIrId) -> &[TemplateIrNodeId] {
-        let sources = self.ordered_slot_fold_sources(template);
-        if !sources.is_empty()
-            && !self.loop_heads.contains_key(&template)
-            && self
-                .get_template(template)
-                .is_some_and(|root| root.output.is_text())
-        {
-            sources
-        } else {
-            &[]
-        }
+    /// Preparation and dependency discovery must see the same retained calls.
+    pub(super) fn retained_slot_sources(&self, template: TemplateIrId) -> &[TemplateIrNodeId] {
+        self.ordered_slot_fold_sources
+            .get(&template)
+            .map_or(&[], |sources| &sources.nodes[..sources.retained_count])
     }
 
     pub(crate) fn remap_ordered_slot_fold_sources(
@@ -868,10 +874,11 @@ impl TemplateIrStore {
     ) {
         if let Some(sources) = self.ordered_slot_fold_sources.get_mut(&template)
             && sources
+                .nodes
                 .iter()
                 .any(|node| remapped.get(node).is_some_and(|copy| copy != node))
         {
-            for node in Rc::make_mut(sources) {
+            for node in Rc::make_mut(&mut sources.nodes) {
                 if let Some(&copy) = remapped.get(node) {
                     *node = copy;
                 }

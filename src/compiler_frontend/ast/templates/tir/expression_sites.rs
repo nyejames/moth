@@ -238,7 +238,7 @@ where
             // A value slot inside an absent guard can disappear entirely.
             // Its captured argument still executes and needs its callee ready.
             if state.include_structural_sources {
-                for &source in view.store().retained_character_sources(view.root_ref()) {
+                for &source in view.store().retained_slot_sources(view.root_ref()) {
                     walk_node(state, view, source, inherited_active_plan, None)?;
                 }
             }

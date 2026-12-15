@@ -227,40 +227,6 @@ pub(super) fn rebuild_root_sequence(
     )))
 }
 
-fn mark_fold_sources(
-    store: &mut TemplateIrStore,
-    schema: &TirSlotSchema,
-    routed: &TirSlotContributions,
-    loop_entry: bool,
-) -> SlotCompositionResult<Vec<TemplateIrNodeId>> {
-    let mut sources = Vec::new();
-    for (key, node) in routed.authored_nodes() {
-        let Some(receiving) = schema.receiving_type(key) else {
-            continue;
-        };
-        // A shared const loop stages all arguments on entry. Otherwise
-        // only executable character sources need capture alongside ordered ones.
-        if receiving.output.is_text() && !loop_entry && !routed.capture_character_sources {
-            continue;
-        }
-        let authored = store.node_mut(node)?;
-        match authored.kind {
-            TemplateIrNodeKind::Slot { .. } | TemplateIrNodeKind::AggregateOutput => continue,
-            TemplateIrNodeKind::Text { .. } | TemplateIrNodeKind::Provenance(_)
-                if routed.capture_character_sources && receiving.output.is_text() =>
-            {
-                continue;
-            }
-            _ => {}
-        }
-        authored
-            .ordered_slot_capture
-            .get_or_insert((node, receiving.output));
-        sources.push(node);
-    }
-    Ok(sources)
-}
-
 /// Composes one wrapper application from its routed fill and the receiving
 /// application's named contributions.
 ///
@@ -328,25 +294,37 @@ pub(super) fn compose_wrapper_application(
         // contributions as plan source markers.
         (runtime_template_id, rebased_context)
     } else {
-        if routed.capture_character_sources {
+        // Test the consumed sources, not the expanded occurrences: an absent
+        // guard can erase the last occurrence of a different key's argument.
+        let retained_calls = if routed.check_required_calls {
             let child = wrapper_reference.into_composed_child_reference(wrapper_reference.root);
             let view = TirView::new(store, child.root, child.phase, child.context)?;
-            routed.capture_character_sources = sources_have_required_call(
+            sources_have_required_call(
                 &view,
                 inputs.expressions,
-                routed.authored_nodes().filter_map(|(key, node)| {
-                    schema.receiving_type(key)?.output.is_text().then_some(node)
-                }),
-            )?;
-        }
-
-        // Only retained character children need their identity installed before
-        // expansion, so decoration wraps a replay rather than a copy of the child.
-        let early_sources = if routed.capture_character_sources {
-            Some(mark_fold_sources(store, schema, &routed, false)?)
+                routed.authored_nodes().map(|(_, node)| node),
+            )?
         } else {
-            None
+            false
         };
+
+        // An ordered receiver can contain text slots. Install their identities
+        // before expansion so occurrence decoration wraps the replay, not a copy.
+        if retained_calls {
+            for (key, node) in routed.authored_nodes() {
+                let Some(receiving) = schema.receiving_type(key) else {
+                    continue;
+                };
+                if receiving.output.is_text() {
+                    let source = store.node_mut(node)?;
+                    if matches!(source.kind, TemplateIrNodeKind::ChildTemplate { .. }) {
+                        source
+                            .ordered_slot_capture
+                            .get_or_insert((node, receiving.output));
+                    }
+                }
+            }
+        }
         let replay = routed.replay_buckets();
         let (expanded_root, capture_remaps) = super::schema::expand_tir_slot_placeholders_into(
             store,
@@ -378,17 +356,38 @@ pub(super) fn compose_wrapper_application(
         let composed_template_id =
             build_composed_wrapper_template(store, wrapper_reference.root, expanded_root)?;
         store.remap_ordered_slot_fold_sources(composed_template_id, &capture_remaps);
-        let ordered_sources = match early_sources {
-            Some(sources) => sources,
-            None => mark_fold_sources(
-                store,
-                schema,
-                &routed,
-                loop_head.is_some() && !inputs.allow_runtime_plans,
-            )?,
-        };
+        // Keep one authored order across both slot kinds. A shared const loop
+        // captures all arguments on entry, even if it never emits output.
+        let loop_entry = loop_head.is_some() && !inputs.allow_runtime_plans;
+        let mut ordered_sources = Vec::new();
+        for (key, node) in routed.authored_nodes() {
+            let Some(receiving) = schema.receiving_type(key) else {
+                continue;
+            };
+            if receiving.output.is_text() && !loop_entry && !retained_calls {
+                continue;
+            }
+            let source = store.node_mut(node)?;
+            match source.kind {
+                TemplateIrNodeKind::Slot { .. } | TemplateIrNodeKind::AggregateOutput => continue,
+                TemplateIrNodeKind::Text { .. } | TemplateIrNodeKind::Provenance(_)
+                    if retained_calls && receiving.output.is_text() =>
+                {
+                    continue;
+                }
+                _ => {}
+            }
+            source
+                .ordered_slot_capture
+                .get_or_insert((node, receiving.output));
+            ordered_sources.push(node);
+        }
         head_source_count = ordered_sources.len();
-        store.record_ordered_slot_fold_sources(composed_template_id, ordered_sources);
+        store.record_ordered_slot_fold_sources(
+            composed_template_id,
+            ordered_sources,
+            retained_calls,
+        );
 
         (composed_template_id, composed_context)
     };

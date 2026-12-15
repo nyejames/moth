@@ -262,8 +262,7 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
         span,
         inputs.string_table,
     )?;
-    fill.capture_character_sources = receiver.output.is_text()
-        && aggregate.is_none()
+    fill.check_required_calls = aggregate.is_none()
         && !inputs.allow_runtime_plans
         && scope.retains_required_calls()
         && !scope.in_presence_only_payload();
