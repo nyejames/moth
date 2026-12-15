@@ -35,9 +35,12 @@ initial_scores {
 }
 
 read_board {
-    scores [String = I32], bytes [2 Byte] -> I32
+    scores [String = I32], bytes [2 Byte] -> String, Error!
 :
-    return scores.length + bytes.length()
+    size = scores.length + bytes.length()
+    first = bytes.get(0)!
+    value U8 = cast first
+    return [:[size]=[value]]
 }
 
 read_u64s {values [U64]  -> String, Error!:
@@ -96,12 +99,12 @@ render_receivers {  -> String, Error!:
 
     board = Board([=], rows = ["first" = []])
     row = board.rows.get("first")!
-    direct = read_board([=], [255])
-    named_board = read_board(bytes = [1, 2], scores = (([=])))
+    direct = read_board([=], [255])!
+    named_board = read_board(bytes = [1, 2], scores = (([=])))!
     scores [String = I32] = [=]
-    bound = read_board(scores, [0])
-    returned = read_board(initial_scores(0), [0])
-    populated = read_board(initial_scores(1), [0])
+    bound = read_board(scores, [0])!
+    returned = read_board(initial_scores(0), [0])!
+    populated = read_board(initial_scores(1), [0])!
     empty_array = read_optional([])
     empty_map = read_optional_map([=])
     absent_array = read_optional(none)

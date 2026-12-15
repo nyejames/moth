@@ -651,18 +651,55 @@ fn block_catch_in_a_collection_reports_the_receiving_boundary() {
 
 #[test]
 fn runtime_bracket_owns_its_operand_delimiter_error() {
-    for tail in ["(1]\n", "(1]\n), extra = 2\n", "(]\n", "(1, ]\n"] {
-        let source = format!("f {{ value I32 -> I32:\n    return value\n}}\n~[f{tail}");
+    use crate::compiler_frontend::compiler_messages::DiagnosticToken;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
+        UnexpectedTokenShape, UnexpectedTokenView,
+    };
+    use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
+    use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+
+    for (expression, closer, paired) in [
+        // List items stop in the bounded scan, which skips complete child brackets.
+        ("~[f(1]", 0, true),
+        ("~[f(1]\n), extra = 2", 0, true),
+        ("v = [([(1]]", 1, true),
+        // Map values reach the call parser itself.
+        ("v = [1 = f(]", 0, true),
+        ("v = [1 = f(1, ]", 0, true),
+        ("v = [1 = f(1]", 0, true),
+        ("v = [1 = f(value = ]", 0, true),
+        ("v = [1 = f(~]", 0, true),
+        ("v = f(1])", 0, false),
+        ("v = f(])", 0, false),
+        ("v = f(1, ])", 0, false),
+    ] {
+        let source = format!("f {{ value I32 -> I32:\n    return value\n}}\n{expression}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
+        assert_eq!(ast_error_count(&failure), 1, "{expression}");
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+        assert!(matches!(
+            diagnostic.family_view::<UnexpectedTokenView>().unwrap().shape,
+            UnexpectedTokenShape::Token(found)
+                if found == DiagnosticToken::from_static_tag(TokenTag::TEMPLATE_CLOSE)
+        ));
         assert_eq!(
             ast_error_primary_span(diagnostic),
-            Some(LayoutSite::first("]").span_in(&source))
+            Some(LayoutSite::nth("]", closer).span_in(&source)),
+            "{expression}"
         );
-        assert_eq!(
-            ast_error_label_spans(diagnostic),
-            vec![Some(LayoutSite::first("(").span_in(&source))]
-        );
+        if paired {
+            assert_eq!(
+                ast_error_label_spans(diagnostic),
+                vec![Some(LayoutSite::first("(").span_in(&source))],
+                "{expression}"
+            );
+            assert!(matches!(
+                diagnostic.durable_labels().next().unwrap().message,
+                DurableLabelMessage::UnclosedDelimiterStartsHere
+            ));
+        } else {
+            assert_eq!(diagnostic.durable_labels().count(), 0, "{expression}");
+        }
     }
 }
 

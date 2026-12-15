@@ -973,6 +973,17 @@ impl SourceTokens {
         &self.numeric_literals
     }
 
+    /// Error recovery alone needs the reverse lookup. Keep one table ordered by opener.
+    pub(crate) fn is_paired_bracket_close(&self, closer: TokenIndex) -> bool {
+        let before = self
+            .bracket_pairs
+            .partition_point(|&(open, _)| open.index() < closer.index());
+        self.bracket_pairs[..before]
+            .iter()
+            .rev()
+            .any(|&(_, close)| close == closer)
+    }
+
     pub(crate) fn bracket_closer(&self, opening: TokenIndex) -> Option<TokenIndex> {
         let pair = self
             .bracket_pairs

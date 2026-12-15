@@ -57,7 +57,9 @@ use crate::compiler_frontend::type_coercion::parse_context::is_numeric_literal_d
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::utilities::token_scan::{NestingDepth, innermost_unclosed_opener};
+use crate::compiler_frontend::utilities::token_scan::{
+    DelimiterBoundary, NestingDepth, innermost_unclosed_opener,
+};
 
 // WHAT: shared expression parser entry with configurable trailing-newline behavior.
 // WHY: callers parsing comma-separated lists outside parentheses (for example
@@ -1446,6 +1448,7 @@ fn create_expression_until_with_policy(
             if tag == TokenTag::TEMPLATE_CLOSE && !depth.in_bracket() {
                 let opening = innermost_unclosed_opener(
                     start_index..input.token_stream.position(),
+                    DelimiterBoundary::BracketClose,
                     |index| input.token_stream.token_ref_at(index),
                 );
                 return Err(unexpected_bracket_close(

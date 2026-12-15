@@ -1,3 +1,6 @@
+//! Shared token scans on canonical ranges and bounded views. Synthetic tokens
+//! isolate delimiter ownership from later expression parsing and recovery.
+
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::SourceScopeConstruct;

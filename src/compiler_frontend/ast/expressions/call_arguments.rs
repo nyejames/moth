@@ -532,6 +532,19 @@ fn parse_call_arguments_inner(
         return Ok(ParsedCallArguments::Ready(Vec::new()));
     }
 
+    // Only a paired `]` ends the enclosing operand. A stray `]` in `f(1])`
+    // is unexpected but does not establish that the call is unclosed.
+    let interrupted_call = |stream: &AstCursor<'_>| {
+        let opener = stream
+            .current()
+            .filter(|token| {
+                stream
+                    .source_tokens()
+                    .is_paired_bracket_close(token.index())
+            })
+            .and_then(|_| stream.span_at(opening));
+        unexpected_bracket_close(stream.current_span(), opener)
+    };
     let mut arguments = ParsedCallArguments::Ready(Vec::new());
     let mut slot_router = ParameterSlotRouter::new(routed_expectations, argument_syntax);
     // ------------------------
@@ -544,12 +557,7 @@ fn parse_call_arguments_inner(
                 token_stream.advance();
                 break;
             }
-            TokenTag::TEMPLATE_CLOSE => {
-                return Err(unexpected_bracket_close(
-                    token_stream.current_span(),
-                    token_stream.span_at(opening),
-                ));
-            }
+            TokenTag::TEMPLATE_CLOSE => return Err(interrupted_call(token_stream)),
             _ => {}
         }
 
@@ -636,12 +644,16 @@ fn parse_call_arguments_inner(
         let (access_mode, marker_span) = if token_stream.current_tag() == TokenTag::MUTABLE {
             let marker_span = Some(token_stream.current_span());
             token_stream.advance();
+            token_stream.skip_newlines();
             (CallAccessMode::Mutable, marker_span)
         } else {
             (CallAccessMode::Shared, None)
         };
 
         // A named target or access mode without a following value is an error.
+        if token_stream.current_tag() == TokenTag::TEMPLATE_CLOSE {
+            return Err(interrupted_call(token_stream));
+        }
         if token_stream.current_tag() == TokenTag::COMMA
             || token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS
         {
@@ -949,12 +961,7 @@ fn parse_call_arguments_inner(
                 token_stream.advance();
                 (argument, true)
             }
-            TokenTag::TEMPLATE_CLOSE => {
-                return Err(unexpected_bracket_close(
-                    token_stream.current_span(),
-                    token_stream.span_at(opening),
-                ));
-            }
+            TokenTag::TEMPLATE_CLOSE => return Err(interrupted_call(token_stream)),
             _ => {
                 let found = token_stream
                     .current_diagnostic_token(string_table)

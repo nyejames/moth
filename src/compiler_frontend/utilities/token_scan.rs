@@ -1362,11 +1362,20 @@ pub(crate) fn unclosed_delimiter_eof_diagnostic(
     }
 }
 
+/// A real closer belongs to its enclosing operand window. At EOF the
+/// innermost error can instead be trapped inside a completed child bracket.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DelimiterBoundary {
+    BracketClose,
+    EndOfFile,
+}
+
 /// Find the latest unmatched opener within a canonical or bounded parser view.
 /// Each bracket owns its groups: the `)` in `[f([g(1], 2)` closes `f`, not `g`.
 /// A stray `]` has no such boundary and cannot split a balanced group.
 pub(crate) fn innermost_unclosed_opener<'a>(
     range: std::ops::Range<usize>,
+    boundary: DelimiterBoundary,
     token_at: impl Fn(usize) -> Option<TokenRef<'a>>,
 ) -> Option<TokenRef<'a>> {
     let mut brackets = Vec::new();
@@ -1380,7 +1389,9 @@ pub(crate) fn innermost_unclosed_opener<'a>(
                 if let Some(opening) = brackets.pop() {
                     for groups in [&mut parentheses, &mut braces] {
                         while let Some(group) = groups.pop_if(|group| *group > opening) {
-                            trapped = trapped.max(Some(group));
+                            if boundary == DelimiterBoundary::EndOfFile {
+                                trapped = trapped.max(Some(group));
+                            }
                         }
                     }
                 }
@@ -1417,7 +1428,8 @@ pub(crate) fn innermost_unclosed_delimiter(
         }
         source.token(TokenIndex::try_from_index(index)?).ok()
     };
-    let opening = innermost_unclosed_opener(start.index()..end, token_at)?;
+    let opening =
+        innermost_unclosed_opener(start.index()..end, DelimiterBoundary::EndOfFile, token_at)?;
     let span = opening.source_span();
     match opening.tag() {
         TokenTag::OPEN_PARENTHESIS => Some(UnclosedDelimiter::Parenthesis(span)),

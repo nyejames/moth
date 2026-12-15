@@ -1,11 +1,7 @@
-//! Function call argument parser and source-span regression tests.
-//!
-//! WHAT: protects raw parsed argument shape, call-access mode classification, and the distinct
-//! named-target, value-expression and authored-marker spans produced by the call argument parser.
-//! WHY: parser-local facts and the parser-to-final-validation retained-slot handoff are internal
-//! invariants that end-to-end integration output cannot inspect. Whole-source call acceptance
-//! and rejection behavior is owned by canonical integration cases under
-//!      `tests/cases/function_call_*`.
+//! Call argument shapes, access markers and retained parameter slots.
+//! Whole-source probes here isolate exact operand spans and parser storage.
+//! Executable receiver behaviour belongs in `tests/cases/`, including
+//! `aggregate_parameter_projection_receivers_runtime`.
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::call_argument::{
