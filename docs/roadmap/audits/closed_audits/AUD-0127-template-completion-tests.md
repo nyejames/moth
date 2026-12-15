@@ -28,7 +28,7 @@ Triage after `79c5141073`: accepted all findings in this report. Require actual 
 
 ### AUD-0127-F01: Distinguish resumed parameters by their actual values
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -65,7 +65,7 @@ None.
 
 ### AUD-0127-F02: Protect absent-option suppression in ordinary templates
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -102,7 +102,7 @@ None.
 
 ### AUD-0127-F03: Exercise mandatory operands inside inactive ordinary bodies
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -139,7 +139,7 @@ None.
 
 ### AUD-0127-F04: Cover inferred full-match opener refusal
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -173,6 +173,12 @@ Run `ordered_construction_tests::` and independently check the paired CLI witnes
 #### Linked findings
 
 None.
+
+## Resolution
+
+Fixed at `f5b9288c1f` after acceptance at `79c5141073`. Membership [1,4,2,5] and three entries distinguish the two defaults. Absent and present captures, mandatory discarded declarations, and exactly one opener rejection on inferred match distinguish the failure paths. An I32 head cannot stand for Char: the corrected String slot uses content interpolation and a closed application, with a success twin and exact execution count.
+
+Independent verification compared the original evidence with the corrected owners, consumers and assertions. The projection review traced saved diagnostics and test receipts; the declaration review also replayed 96 CLI inputs (49 valid, 47 expected rejections). The scoped gate passed 1,261 Rust tests, 134 CLI probes, 14 HTML and one HTML-Wasm outcomes, formatting, Clippy and both documentation commands. This closes the findings, not the subsequent ordinary-expression staging work or integrated validation.
 
 ## Checked and clean
 

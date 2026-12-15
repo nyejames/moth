@@ -38,7 +38,7 @@ Triage after `79c5141073`: accepted all findings in this report. Use the structu
 
 ### AUD-0128-F01: Use structured reports at proved invariant failures
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Style`
 
 #### Evidence
@@ -75,7 +75,7 @@ None.
 
 ### AUD-0128-F02: Name declaration retention separately from scheduling
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Style`
 
 #### Evidence
@@ -109,6 +109,12 @@ Check paired order, defaults, entry fragments, explicit locals, inactive and gua
 #### Linked findings
 
 None.
+
+## Resolution
+
+Fixed at `f5b9288c1f` after acceptance at `79c5141073`. The two invariants now use the structured compiler bug channel. Required declaration ownership and discarded selection are separate. The previous Boolean policy and EagerValue path have no remaining callers.
+
+Independent verification compared the original evidence with the corrected owners, consumers and assertions. The projection review traced saved diagnostics and test receipts; the declaration review also replayed 96 CLI inputs (49 valid, 47 expected rejections). The scoped gate passed 1,261 Rust tests, 134 CLI probes, 14 HTML and one HTML-Wasm outcomes, formatting, Clippy and both documentation commands. This closes the findings, not the subsequent ordinary-expression staging work or integrated validation.
 
 ## Checked and clean
 

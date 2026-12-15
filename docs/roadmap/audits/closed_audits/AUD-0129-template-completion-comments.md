@@ -35,7 +35,7 @@ Triage after `79c5141073`: accepted all findings in this report. Align contracts
 
 ### AUD-0129-F01: Correct the executable evidence contract
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Comments`
 
 #### Evidence
@@ -72,7 +72,7 @@ None.
 
 ### AUD-0129-F02: Distinguish execution order from replacement order
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Comments`
 
 #### Evidence
@@ -109,7 +109,7 @@ None.
 
 ### AUD-0129-F03: Describe local and portable projection consumers
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Comments`
 
 #### Evidence
@@ -146,7 +146,7 @@ None.
 
 ### AUD-0129-F04: Identify the delimiter-checked operand on resumption
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Comments`
 
 #### Evidence
@@ -180,6 +180,12 @@ Check resumed decorators, completed method receivers and successive parameter wa
 #### Linked findings
 
 None.
+
+## Resolution
+
+Fixed at `f5b9288c1f` after acceptance at `79c5141073`. Registry readiness, operand scheduling and slot restoration, local versus portable projection and delimiter ownership now agree with their implementation.
+
+Independent verification compared the original evidence with the corrected owners, consumers and assertions. The projection review traced saved diagnostics and test receipts; the declaration review also replayed 96 CLI inputs (49 valid, 47 expected rejections). The scoped gate passed 1,261 Rust tests, 134 CLI probes, 14 HTML and one HTML-Wasm outcomes, formatting, Clippy and both documentation commands. This closes the findings, not the subsequent ordinary-expression staging work or integrated validation.
 
 ## Checked and clean
 

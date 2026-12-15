@@ -25,7 +25,7 @@ Triage after `79c5141073`: accepted all findings in this report. The fitting and
 
 ### AUD-0124-F01: Attribute selected fixed-capacity failure to the application
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Diagnostics`
 
 #### Evidence
@@ -59,6 +59,12 @@ Direct and forwarded I32 and Char twins, both schedules. Two applications with o
 #### Linked findings
 
 None.
+
+## Resolution
+
+Fixed at `f5b9288c1f` after acceptance at `79c5141073`. Static and selected capacity diagnostics moved to the receiver. Ten paired direct, forwarded, guard and nested witnesses retain the same 3 > 2 proof and one MOTH-SYNTAX-0016; fitting and exact opening spans have regression coverage.
+
+Independent verification compared the original evidence with the corrected owners, consumers and assertions. The projection review traced saved diagnostics and test receipts; the declaration review also replayed 96 CLI inputs (49 valid, 47 expected rejections). The scoped gate passed 1,261 Rust tests, 134 CLI probes, 14 HTML and one HTML-Wasm outcomes, formatting, Clippy and both documentation commands. This closes the findings, not the subsequent ordinary-expression staging work or integrated validation.
 
 ## Checked and clean
 

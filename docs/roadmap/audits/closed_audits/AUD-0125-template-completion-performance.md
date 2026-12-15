@@ -32,7 +32,7 @@ Triage after `79c5141073`: accepted all findings in this report. Reuse completed
 
 ### AUD-0125-F01: Share completed child validation within local reconstruction
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 
 #### Evidence
@@ -69,7 +69,7 @@ None.
 
 ### AUD-0125-F02: Check constructor operand ordering once
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 
 #### Evidence
@@ -106,7 +106,7 @@ None.
 
 ### AUD-0125-F03: Skip the required rewrite for completed constant operands
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 
 #### Evidence
@@ -140,6 +140,12 @@ Compare rewrite entries, results and call counts under both schedules for litera
 #### Linked findings
 
 None.
+
+## Resolution
+
+Fixed at `f5b9288c1f` after acceptance at `79c5141073`. A rebuild shares child summaries only within its immutable input. Arbitrary roots still validate. Ordered operands choose one schedule and restore slot order. Constant rows bypass registry and rewrite setup. No timing claim.
+
+Independent verification compared the original evidence with the corrected owners, consumers and assertions. The projection review traced saved diagnostics and test receipts; the declaration review also replayed 96 CLI inputs (49 valid, 47 expected rejections). The scoped gate passed 1,261 Rust tests, 134 CLI probes, 14 HTML and one HTML-Wasm outcomes, formatting, Clippy and both documentation commands. This closes the findings, not the subsequent ordinary-expression staging work or integrated validation.
 
 ## Checked and clean
 

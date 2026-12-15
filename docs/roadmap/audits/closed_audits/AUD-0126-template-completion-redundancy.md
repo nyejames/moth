@@ -34,7 +34,7 @@ Triage after `79c5141073`: accepted all findings in this report. Drop completed 
 
 ### AUD-0126-F01: Drop completed facts from template continuations
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 
 #### Evidence
@@ -71,7 +71,7 @@ None.
 
 ### AUD-0126-F02: Reuse the accepted range-step marker
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 
 #### Evidence
@@ -105,6 +105,12 @@ Run `nested_default_resumes_range_bounds_and_collection_steps`, including four-c
 #### Linked findings
 
 None.
+
+## Resolution
+
+Fixed at `f5b9288c1f` after acceptance at `79c5141073`. Removed duplicate state in style completion, the inference output copy and the second step search. Cursor and completed construction facts survive suspension. Resumed collection and range results remain covered.
+
+Independent verification compared the original evidence with the corrected owners, consumers and assertions. The projection review traced saved diagnostics and test receipts; the declaration review also replayed 96 CLI inputs (49 valid, 47 expected rejections). The scoped gate passed 1,261 Rust tests, 134 CLI probes, 14 HTML and one HTML-Wasm outcomes, formatting, Clippy and both documentation commands. This closes the findings, not the subsequent ordinary-expression staging work or integrated validation.
 
 ## Checked and clean
 
