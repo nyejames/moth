@@ -27,7 +27,7 @@ Syntax migration Phase 5, [AUD-0127](../closed_audits/AUD-0127-template-completi
 
 ### AUD-0134-F01: Protect ordinary named-call evaluation and slot restoration
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -64,7 +64,7 @@ None.
 
 ### AUD-0134-F02: Protect hidden and reordered ordinary value-slot captures
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -101,7 +101,7 @@ None.
 
 ### AUD-0134-F03: Distinguish ordinary loop entry from emission and guard-only payloads
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -138,7 +138,7 @@ None.
 
 ### AUD-0134-F04: Assert repeated staged fixed-character results and the tight bound
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -175,7 +175,7 @@ None.
 
 ### AUD-0134-F05: Assert ordered grouped no-output inside an ordinary const-call argument
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -213,6 +213,12 @@ None.
 ## Triage
 
 Accepted against `bf0e29db3f`. Saved outcomes demonstrate the gaps; add focused tracked value, order, attribution and count checks in the existing owners. Do not reorganise the wider inventory before Phase 6.
+
+## Resolution
+
+Accepted, fixed and independently checked against `9561ad5789`. Competing named, method and deferred failures, metered calls and exact HTML `123` distinguish execution from delivery. Hidden arguments produce `X` with one call. Entry, omission and guard-only controls distinguish zero from non-emitting iterations. Repeated `33` values, 21/22 capacity proofs and `[7,2]` versus `[7,7,2]` are asserted. Independent verification of the declaration and consumer witnesses included 102 serial CLI replays: 28 accepted, 74 expected single source refusals.
+
+Gate 2: 2,532 scoped Rust tests passed, 559 CLI checks (254 successes, including six with naming warnings, 305 expected source refusals), 21 HTML and two HTML-Wasm outcomes, `just fmt-check`, `just clippy`, docs check and release build (95 files). No integrated qualification or throughput claim.
 
 ## Checked and clean
 

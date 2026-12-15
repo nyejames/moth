@@ -23,7 +23,7 @@ Syntax migration Phase 5, [AUD-0129](../closed_audits/AUD-0129-template-completi
 
 ### AUD-0136-F01: Distinguish portable unresolved slots from local slot identities
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Comments`
 
 #### Evidence
@@ -60,7 +60,7 @@ AUD-0129-F03.
 
 ### AUD-0136-F02: Describe both consumers of deferred const validation
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Comments`
 
 #### Evidence
@@ -98,6 +98,12 @@ None.
 ## Triage
 
 Accepted against `bf0e29db3f`. Correct only the two inaccurate local claims. Preserve the boundary and eligibility checks.
+
+## Resolution
+
+Accepted, fixed and independently checked against `9561ad5789`. Rebuild distinguishes owned unresolved text slots from local identities; preparation explains both discarded-argument eligibility and const-only loop checks. No policy changes. Independent static verification traced the cited owners and immediate consumers against the original evidence.
+
+Gate 2: 2,532 scoped Rust tests passed, 559 CLI checks (254 successes, including six with naming warnings, 305 expected source refusals), 21 HTML and two HTML-Wasm outcomes, `just fmt-check`, `just clippy`, docs check and release build (95 files). No integrated qualification or throughput claim.
 
 ## Checked and clean
 

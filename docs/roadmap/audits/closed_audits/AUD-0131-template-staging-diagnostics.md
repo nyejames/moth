@@ -23,7 +23,7 @@ Syntax migration Phase 5, [AUD-0124](../closed_audits/AUD-0124-template-completi
 
 ### AUD-0131-F01: Prefer the mandatory directive reason inside local constants
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Diagnostics`
 
 #### Evidence
@@ -61,6 +61,12 @@ None.
 ## Triage
 
 Accepted against `bf0e29db3f`. Reproduced in all twelve explicit-local cases: removing `#` still rejects the same free or method call in each directive. Prefer the specific mandatory reason only in the overlap.
+
+## Resolution
+
+Accepted, fixed and independently checked against `9561ad5789`. Twenty-four overlapping cases point once at the callee with the directive reason. Removing `#` is no longer suggested there. Direct local calls retain the local reason and the literal and completed-value controls pass. Independent verification of the declaration and consumer witnesses included 102 serial CLI replays: 28 accepted, 74 expected single source refusals.
+
+Gate 2: 2,532 scoped Rust tests passed, 559 CLI checks (254 successes, including six with naming warnings, 305 expected source refusals), 21 HTML and two HTML-Wasm outcomes, `just fmt-check`, `just clippy`, docs check and release build (95 files). No integrated qualification or throughput claim.
 
 ## Checked and clean
 

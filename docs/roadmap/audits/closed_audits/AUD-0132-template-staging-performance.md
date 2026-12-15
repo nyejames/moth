@@ -23,7 +23,7 @@ Syntax migration Phase 5, [AUD-0125](../closed_audits/AUD-0125-template-completi
 
 ### AUD-0132-F01: Avoid rewalking completed runtime subtrees at each changed ancestor
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 
 #### Evidence
@@ -60,7 +60,7 @@ None.
 
 ### AUD-0132-F02: Keep unchanged ordinary operands out of published expression overrides
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 
 #### Evidence
@@ -98,6 +98,12 @@ None.
 ## Triage
 
 Accepted against `bf0e29db3f`. Remove repeated same-policy work, not the earlier operand check. Limit publication to actual replacements while preserving inherited overlay authority. Count entries on matched mixed witnesses. No global cache, operator policy redesign or speed claim.
+
+## Resolution
+
+Accepted, fixed and independently checked against `9561ad5789`. The ordinary runtime arithmetic chain has two rather than four post-rewrite fold walks (10 versus 22 expression visits by trace); the four-site flat template adds one override rather than four. The late pending-proof index replaces scans per construction. Structural counts only, not throughput. Wider nested-call opportunities are tracked separately in the bug queue. Independent static verification traced the cited owners and immediate consumers against the original evidence.
+
+Gate 2: 2,532 scoped Rust tests passed, 559 CLI checks (254 successes, including six with naming warnings, 305 expected source refusals), 21 HTML and two HTML-Wasm outcomes, `just fmt-check`, `just clippy`, docs check and release build (95 files). No integrated qualification or throughput claim.
 
 ## Checked and clean
 

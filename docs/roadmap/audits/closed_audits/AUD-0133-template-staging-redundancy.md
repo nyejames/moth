@@ -23,7 +23,7 @@ Syntax migration Phase 5, [AUD-0126](../closed_audits/AUD-0126-template-completi
 
 ### AUD-0133-F01: Reuse ordinary construction’s exact Value preparation
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 
 #### Evidence
@@ -60,7 +60,7 @@ None.
 
 ### AUD-0133-F02: Give changed ordinary roots one opportunistic fold owner
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 
 #### Evidence
@@ -98,6 +98,12 @@ AUD-0132-F01 (common root case).
 ## Triage
 
 Accepted against `bf0e29db3f`. Carry the existing Value preparation only across immediate identical inputs. Give the ordinary root one opportunistic owner, together with AUD-0132-F01. Keep all distinct required, executable and post-overlay uses.
+
+## Resolution
+
+Accepted, fixed and independently checked against `9561ad5789`. Immediate ordinary publication reuses its exact Value preparation. Required-to-value transitions, effective overlay changes and executable-aware preparation still run separately. The outer evaluator now owns the mixed root fold after provenance attachment. Independent static verification traced the cited owners and immediate consumers against the original evidence.
+
+Gate 2: 2,532 scoped Rust tests passed, 559 CLI checks (254 successes, including six with naming warnings, 305 expected source refusals), 21 HTML and two HTML-Wasm outcomes, `just fmt-check`, `just clippy`, docs check and release build (95 files). No integrated qualification or throughput claim.
 
 ## Checked and clean
 

@@ -25,7 +25,7 @@ Syntax migration Phase 5, [AUD-0130](../closed_audits/AUD-0130-template-completi
 
 ### AUD-0137-F01: Qualify written-order execution for template loop heads
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Documentation`
 
 #### Evidence
@@ -67,6 +67,12 @@ AUD-0134-F03.
 ## Triage
 
 Accepted against `bf0e29db3f`. Explain first-entry order and zero trips in the reference and qualify the two overbroad claims. This records established behaviour, not a new exception.
+
+## Resolution
+
+Accepted, fixed and independently checked against `9561ad5789`. The control reference, compiler design and progress distinguish loop header evaluation from first-entry capture and first output. Both declaration schedules and the loop integration primary agree. Independent verification of the declaration and consumer witnesses included 102 serial CLI replays: 28 accepted, 74 expected single source refusals.
+
+Gate 2: 2,532 scoped Rust tests passed, 559 CLI checks (254 successes, including six with naming warnings, 305 expected source refusals), 21 HTML and two HTML-Wasm outcomes, `just fmt-check`, `just clippy`, docs check and release build (95 files). No integrated qualification or throughput claim.
 
 ## Checked and clean
 

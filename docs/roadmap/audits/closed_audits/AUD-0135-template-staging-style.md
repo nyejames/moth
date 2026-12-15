@@ -30,7 +30,7 @@ Syntax migration Phase 5, [AUD-0128](../closed_audits/AUD-0128-template-completi
 
 ### AUD-0135-F01: Report a lost ordinary-call schedule through the compiler-bug lane
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Style`
 
 #### Evidence
@@ -67,7 +67,7 @@ AUD-0128-F01 (distinct site).
 
 ### AUD-0135-F02: Import staging dependencies instead of embedding full paths in calls
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Style`
 
 #### Evidence
@@ -105,6 +105,12 @@ None.
 ## Triage
 
 Accepted against `bf0e29db3f`. Use the structured invariant path and import the listed staging dependencies without changing signatures or introducing service bundles.
+
+## Resolution
+
+Accepted, fixed and independently checked against `9561ad5789`. Lost call scheduling uses a structured compiler invariant at AST construction. The cited callers import staging types and operations rather than hiding argument order in repeated module paths. Independent static verification traced the cited owners and immediate consumers against the original evidence.
+
+Gate 2: 2,532 scoped Rust tests passed, 559 CLI checks (254 successes, including six with naming warnings, 305 expected source refusals), 21 HTML and two HTML-Wasm outcomes, `just fmt-check`, `just clippy`, docs check and release build (95 files). No integrated qualification or throughput claim.
 
 ## Checked and clean
 
