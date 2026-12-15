@@ -41,7 +41,6 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 use crate::compiler_frontend::value_mode::ValueMode;
 
 /// One parsed `copy` operand.
@@ -132,7 +131,6 @@ pub(super) fn parse_mutable_receiver_expression(
                 expression,
                 RetainedOperandInput {
                     chain_access: PostfixChainAccess::mutable_marker(marker_span),
-                    expected: ExpectedType::Infer,
                     value_mode: &ValueMode::MutableReference,
                 },
                 context,

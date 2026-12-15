@@ -73,7 +73,8 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     pub(crate) const_values: &'a mut ConstValueStore,
     pub(crate) expected_type: &'a mut ExpectedType,
     pub(crate) cast_target_context: &'a mut CastTargetContext,
-    /// Concrete argument or field receiver, consulted only by structural bracket intake.
+    /// Construction shape for a concrete argument, field or structural insert.
+    /// It does not supply numeric expression context or a cast target.
     pub(crate) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
     pub(crate) ordered_literal_receiver: Option<OrderedLiteralReceiver>,
     pub(crate) structural_insert: Option<(

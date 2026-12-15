@@ -6,11 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Concrete parameter and constructor receivers lose empty bracket types
-
-- On `2070a3cc4` and the saved S14 baseline, declare `take {scores [String = I32]:}` and call `take([=])` or `take(scores = [=])`. Both report `MOTH-TYPE-0002` at the empty map. A typed binding passed to the same function succeeds, as does `return [=]` with the same declared return type.
-- A concrete `[I32]` parameter with `[]` and a concrete map field passed `[=]` through a constructor fail similarly. Trace `construction_receiver` from `ast/expressions/call_arguments.rs` into ordinary bracket dispatch. Preserve rejection for an untyped empty value or an unconstrained generic parameter.
-
 ### Duplicate map key checks differ for a named constant
 
 - On `2070a3cc4` and the saved S14 baseline, `label #String = "Hi"` followed by `scores [String = I32] = ["Hi" = 1, label = 2]` passes `moth check`. On the reviewed tree, using a second quote, a character list, a completed template or a const call instead of `label` reports `MOTH-SYNTAX-0033`. Making `scores` a constant also diagnoses the named duplicate.

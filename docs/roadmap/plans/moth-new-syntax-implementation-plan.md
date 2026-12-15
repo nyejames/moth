@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 4.2 | Concrete argument shapes are lost before ordinary bracket parsing. Local scheduling, folded maps and portable typed wrappers remain separate. | Deliver the known receiver to whole bracket arguments, not their subexpressions. |
+| Active on `feature/wiring-official-handoff` | Phase 4.3 | Unmatched value closer and nested opener recovery. Local scheduling, folded maps and portable typed wrappers remain separate. | Check neighbouring shape errors, diagnose unmatched closers and preserve the next construct. |
 
 ## Resume here
 
@@ -48,7 +48,7 @@ Retain the original eight audit kinds at each phase exit. Scope them to changed 
 **Start here.** The saved S14 compiler and S19.4 both reject concrete empty arguments. Passing map and template suites include deliberate rejection cases.
 
 - [x] **4.1 Reconcile the checkpoint.** At `ecff322e4` the S19.4 selections remain in `moth tests --list`. Confirmed the empty-argument and named-key reports, inactive-call, typed-default and local-map failures separately. The original mutable-local constant now diagnoses at `text` in `constant_local_mutated_text_head_rejected`. Keep unmatched `v = ]` and inner-opener recovery in 4.3.
-- [ ] **4.2 Deliver known argument types.** Trace `ast/expressions/call_arguments.rs` through `parse_expression_dispatch.rs` into `ast/statements/collections.rs::parse_bracket_literal`. A concrete `[String = I32]` parameter accepts `[=]` directly, by name or through a typed binding. A concrete `[I32]` accepts `[]`. Compare constructors, returns, nested empty map values, one optional layer and const calls. Reuse the immediate construction receiver for the whole operand. Keep postfix bases, unrelated operands, numeric retention and cast targets independent. Preserve the untyped empty and unconstrained generic constructor failures.
+- [x] **4.2 Deliver known argument types.** `aggregate_parameter_projection_receivers_runtime` covers direct, named and grouped arguments, constructors, nested empty values, present optional arguments, fixed capacity and required calls. `argument_shape_does_not_type_independent_bracket_operands` keeps postfix bases, operator operands and cast sources independent. Preserve `empty_collection_requires_explicit_type` and `generic_empty_collection_constructor_ambiguity`.
 - [ ] **4.3 Check evidence and recovery.** Test sibling rows in both orders, exact Byte/U64 receivers, fixed capacities and optional presence. Reject `[]` as a map, `[=]` as a sequence, untyped `[[]]`, capacity-only annotations, missing keys, mixed entries, map bodies and misplaced spread. An unmatched closer gets a source diagnostic. In `[f([g(1], 2):outer]` identify the inner opener and preserve the following valid construct.
 
 **Exit.** The same known type produces the same shape at each receiving site. Ordinary flat lists and maps allocate no TIR nodes or slot plans. Keep the named-key comparison for Phase 7.

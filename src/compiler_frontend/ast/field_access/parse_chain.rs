@@ -35,7 +35,6 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 use crate::compiler_frontend::value_mode::ValueMode;
 
 use super::collection_builtin::parse_collection_builtin_member_typed;
@@ -969,7 +968,6 @@ fn continue_retained_operand(
         &mut expression,
         super::retained_postfix::RetainedOperandInput {
             chain_access,
-            expected: ExpectedType::Infer,
             value_mode: &ValueMode::ImmutableOwned,
         },
         context,

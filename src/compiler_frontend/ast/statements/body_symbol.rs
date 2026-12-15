@@ -1285,7 +1285,6 @@ pub(crate) fn parse_symbol_statement(
                         &mut expression,
                         RetainedOperandInput {
                             chain_access: PostfixChainAccess::shared(),
-                            expected: ExpectedType::Infer,
                             value_mode: &ValueMode::ImmutableOwned,
                         },
                         context,

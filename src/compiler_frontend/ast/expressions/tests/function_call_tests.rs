@@ -641,6 +641,28 @@ fn optional_call_context_is_limited_to_bare_none_arguments() {
 }
 
 #[test]
+fn argument_shape_does_not_type_independent_bracket_operands() {
+    for argument in [
+        "(([])).length()",
+        "([] is none)",
+        "[]\n    is \"a\"",
+        "\"a\" is ([])",
+        "cast []",
+    ] {
+        let source = format!("take {{items String:}}\ntake({argument})\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+        let span = ast_error_primary_span(diagnostic).expect("untyped empty literal");
+        let range = span.local().inline_range().expect("short argument");
+        assert_eq!(
+            range.start() as usize,
+            source.find("[]").unwrap(),
+            "{argument}"
+        );
+    }
+}
+
+#[test]
 fn whole_numeric_call_arguments_use_f64_parameter_destinations() {
     let expectation = [ParameterExpectation {
         name: None,

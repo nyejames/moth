@@ -247,6 +247,28 @@ fn unexpected_token_at_current(
     })
 }
 
+/// A postfix or operator inside or outside transparent groups consumes an
+/// independent operand. The result receiver cannot type that operand.
+fn bracket_ends_expression(
+    token_stream: &AstCursor<'_>,
+    close: usize,
+    groups: usize,
+    match_arm_boundary: bool,
+) -> bool {
+    let (after, complete) = token_stream.after_transparent_groups(close + 1, groups);
+    if !complete {
+        return false;
+    }
+    let next = token_stream.after_newlines(after);
+    if next != after && !next_line_continues_expression(token_stream, next, match_arm_boundary) {
+        return true;
+    }
+    !typed_suffix_follows(token_stream, next - token_stream.position())
+        && !token_stream
+            .token_ref_at(next)
+            .is_some_and(|token| token.tag().is_binary_expression_operator())
+}
+
 // A group passes its receiving hint inward only if the result isn't used as a postfix base.
 fn bracket_has_typed_suffix(
     token_stream: &AstCursor<'_>,
@@ -935,6 +957,24 @@ fn dispatch_non_group_expression_token(
             });
             if !head.uses_template_construction() {
                 reject_adjacent_operand(state.expression, opening)?;
+                // Only group markers may precede the literal. Keep its construction
+                // hint local so the argument's numeric and cast contexts stay separate.
+                let groups = state.group_frames.len();
+                let mut expected = ExpectedType::Infer;
+                if state.expression.len() == groups
+                    && let Some(receiver) = state
+                        .construction_receiver
+                        .or(state.expected_type.known_type_id())
+                    && let Some(close) = head.closing_position
+                    && bracket_ends_expression(
+                        token_stream,
+                        close,
+                        groups,
+                        context.match_arm_boundary,
+                    )
+                {
+                    expected = ExpectedType::Known(receiver);
+                }
                 let literal = parse_bracket_literal(
                     ExpressionParseResources {
                         token_stream,
@@ -942,7 +982,7 @@ fn dispatch_non_group_expression_token(
                         type_interner,
                         expression_builder,
                         const_values,
-                        expected_type: state.expected_type,
+                        expected_type: &mut expected,
                         cast_target_context: state.cast_target_context,
                         value_mode: state.value_mode,
                         string_table,
@@ -1366,7 +1406,6 @@ fn dispatch_non_group_expression_token(
                             state.expression,
                             RetainedOperandInput {
                                 chain_access: PostfixChainAccess::shared(),
-                                expected: *state.expected_type,
                                 value_mode: state.value_mode,
                             },
                             context,
@@ -1613,12 +1652,11 @@ pub(super) fn close_innermost_group(
         return Ok(());
     }
 
-    if frame
-        .parent_stored_template_use
-        .at_completed_operand(token_stream)
-        == StoredTemplateUse::PROJECTION_BASE
+    if token_stream
+        .token_ref_at(token_stream.after_newlines(token_stream.position()))
+        .is_some_and(|token| token.tag() == TokenTag::DOT)
     {
-        // The surrounding result type belongs to the selected field, not its base.
+        // Both fields and methods receive a completed base, not the type of the selection.
         group_expected_type = ExpectedType::Infer;
     }
 
@@ -1820,7 +1858,14 @@ fn newline_continues_expression(
     // Look past the newline run without moving the caller's cursor: a match-arm header owns
     // the next line, while a leading operator or call continues the expression.
     let next_index = token_stream.after_newlines(token_stream.position());
+    next_line_continues_expression(token_stream, next_index, match_arm_boundary)
+}
 
+fn next_line_continues_expression(
+    token_stream: &AstCursor<'_>,
+    next_index: usize,
+    match_arm_boundary: bool,
+) -> bool {
     // A token that cannot continue the expression needs no arm scan. For a leading
     // operator or call that could continue it, a new match arm still takes precedence.
     token_stream.token_ref_at(next_index).is_some_and(|token| {
