@@ -1358,46 +1358,13 @@ fn finish_prepared_template(
     };
 
     build_state.refresh_kind_from_preparation(&template_preparation.facts);
-
-    // A compile-time template has no parent to receive an escaped `$in name: ...` helper.
-    // The head receiver has already taken its fill. A surviving contribution cannot be
-    // routed and the constant would otherwise fail later as a generic non-foldable value.
-    if matches!(preparation_mode, TemplatePreparationMode::ConstRequired)
-        && !is_insert_carrier
-        && matches!(
-            template_preparation.outcome,
-            TemplatePreparationOutcome::Runtime(RuntimeTemplateReason::SlotContribution)
-        )
-    {
-        let escaped_insert = {
-            let store = context.template_ir_store.borrow();
-            let view = TirView::with_minimum_phase(
-                &store,
-                tir_reference.root,
-                tir_reference.phase,
-                TemplateTirPhase::Composed,
-                tir_reference.context,
-            )
-            .map_err(TemplateError::from)?;
-            first_escaped_insert_site(&view, expression_builder)?
-        };
-        if let Some(site) = escaped_insert {
-            return Err(templates::invalid_template_slot(
-                InvalidTemplateSlotReason::NamedInsertOutsideParentSlot,
-                site.slot_name,
-                site.insert_name,
-                site.span.or(construction_span),
-            )
-            .into());
-        }
-    }
+    let is_insert = matches!(build_state.kind, TemplateType::SlotInsert(_));
 
     // Write the parser-local classification through the store owner before
     // constructing the durable handle. All later consumers read this TIR entry through the
     // handle.
     let template_id = tir_reference.root;
     let mut template_ir_store = context.template_ir_store.borrow_mut();
-    let is_insert = matches!(build_state.kind, TemplateType::SlotInsert(_));
     template_ir_store.set_template_kind(template_id, build_state.kind)?;
     if let Some(bound) = capacity_bound {
         template_ir_store.set_capacity_bound(template_id, bound)?;
@@ -1416,14 +1383,15 @@ fn finish_prepared_template(
         body_only_directive_span: build_state.body_only_directive_span,
     };
 
-    // A fill's directly nested inserts will route as siblings, but an insert
-    // under a control cannot escape that control, even in const-only mode.
-    if template_preparation.facts.has_escaped_insert_helpers
-        && (matches!(
-            control_flow_validation,
-            TemplateControlFlowValidationMode::RuntimeCapable
-        ) || template_preparation.outcome == TemplatePreparationOutcome::SlotInsertHelper)
-        || is_insert && template_preparation.facts.has_retained_numeric_intakes
+    // Validate a fill before storage or guard-only discard. A retained
+    // control can already contain an unresolved insert in its body.
+    let facts = template_preparation.facts;
+    if is_insert && (facts.has_escaped_insert_helpers || facts.has_retained_numeric_intakes)
+        || facts.has_escaped_insert_helpers
+            && matches!(
+                control_flow_validation,
+                TemplateControlFlowValidationMode::RuntimeCapable
+            )
     {
         let store = context.template_ir_store.borrow();
 
@@ -1432,6 +1400,40 @@ fn finish_prepared_template(
             &store,
             expression_builder,
         )?;
+    }
+
+    // An inner application has already consumed its own fills. A surviving
+    // insert cannot cross another fill, even if the latter is stored or discarded.
+    let escaped_fill = is_insert && facts.has_escaped_insert_helpers;
+    let escaped_constant = matches!(preparation_mode, TemplatePreparationMode::ConstRequired)
+        && !is_insert_carrier
+        && matches!(
+            template_preparation.outcome,
+            TemplatePreparationOutcome::Runtime(RuntimeTemplateReason::SlotContribution)
+        );
+    if escaped_fill || escaped_constant {
+        let store = context.template_ir_store.borrow();
+        let view = TirView::with_minimum_phase(
+            &store,
+            tir_reference.root,
+            tir_reference.phase,
+            TemplateTirPhase::Composed,
+            tir_reference.context,
+        )?;
+        if let Some(site) = first_escaped_insert_site(&view, expression_builder)? {
+            let reason = if escaped_fill {
+                InvalidTemplateSlotReason::InsertTargetsUnknownNamedSlot
+            } else {
+                InvalidTemplateSlotReason::NamedInsertOutsideParentSlot
+            };
+            return Err(templates::invalid_template_slot(
+                reason,
+                site.slot_name,
+                site.insert_name,
+                site.span.or(construction_span),
+            )
+            .into());
+        }
     }
 
     increment_frontend_counter(FrontendCounter::TemplateCount);

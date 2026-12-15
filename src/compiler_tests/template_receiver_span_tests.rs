@@ -115,11 +115,18 @@ fn nonportable_named_and_guarded_helpers_cannot_be_exported() {
     .expect("write project config");
     fs::write(root.join("@entry.moth"), "@typed helper\n").expect("write dependency");
     fs::create_dir(root.join("typed")).expect("create provider directory");
-    for helper in [
-        "$export\nhelper #[I32] = [:[$slot named]]\n",
-        "$export\nhelper #[I32] = [:[$supplied named:[1]]]\n",
-        "$export\nhelper #= (part = [$in named:[1]])\n",
-        "$export\nhelper #String = [$in parent:[([:[$in child:C]])]]\n",
+    let nonportable = "invalid_template_slot.non_portable_typed_wrapper";
+    for (helper, reason) in [
+        ("$export\nhelper #[I32] = [:[$slot named]]\n", nonportable),
+        (
+            "$export\nhelper #[I32] = [:[$supplied named:[1]]]\n",
+            nonportable,
+        ),
+        ("$export\nhelper #= (part = [$in named:[1]])\n", nonportable),
+        (
+            "$export\nhelper #String = [$in parent:[([:[$in child:C]])]]\n",
+            "invalid_template_slot.insert_targets_unknown_named_slot",
+        ),
     ] {
         fs::write(root.join("typed/@mod.moth"), helper).expect("write exported helper");
         let mut stops = DiagnosticDiscoveryStops::NONE;
@@ -139,12 +146,60 @@ fn nonportable_named_and_guarded_helpers_cannot_be_exported() {
             .next()
             .expect("publish rejects typed structural helpers");
         assert_eq!(error.descriptor().code, "MOTH-RULE-0052", "{helper}");
-        assert_eq!(
-            error.reason_key(),
-            Some("invalid_template_slot.non_portable_typed_wrapper")
-        );
+        assert_eq!(error.reason_key(), Some(reason), "{helper}");
         assert!(errors.next().is_none(), "{helper}");
     }
+}
+
+#[test]
+fn a_reused_imported_insert_labels_only_the_rejecting_application() {
+    let directory = tempfile::tempdir().expect("create diagnostic project");
+    let root = directory.path();
+    fs::write(
+        root.join("@config.moth"),
+        "project #= (name = \"imported_insert_span\")\nhtml #= ()\n",
+    )
+    .expect("write project config");
+    fs::create_dir(root.join("provider")).expect("create provider");
+    fs::write(
+        root.join("provider/@mod.moth"),
+        "$export\nfill #= [$in key:X]\n",
+    )
+    .expect("write exported insert");
+    fs::write(
+        root.join("@entry.moth"),
+        "@provider fill\nmatching #String = [:[$slot key]]\nother #String = [:[$slot other]]\n\
+         earlier #String = [matching:[fill]]\nwrong #String = [other:[fill]]\n",
+    )
+    .expect("write receiving applications");
+    let mut stops = DiagnosticDiscoveryStops::NONE;
+    let result = build_project(
+        &HtmlProjectBuilder::new(),
+        root.to_str().expect("project path is UTF-8"),
+        &[],
+        &BuildConfigInputSet::new(),
+        &mut stops,
+    )
+    .unwrap_or_else(|never| match never {});
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("expected the second insert application to be rejected");
+    };
+    let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
+    let (report, error) = errors.next().expect("unknown insert key");
+    assert_eq!(
+        error.reason_key(),
+        Some("invalid_template_slot.insert_targets_unknown_named_slot")
+    );
+    let render = DiagnosticRenderContext::for_report(report);
+    let position = render
+        .site_position(error.primary_site())
+        .expect("insert application");
+    assert_eq!(position.line, "wrong #String = [other:[fill]]");
+    assert_eq!(
+        position.start.column as usize,
+        position.line.find("fill").unwrap()
+    );
+    assert!(errors.next().is_none());
 }
 
 #[test]

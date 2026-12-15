@@ -145,8 +145,7 @@ pub(crate) fn stored_insert_contribution_templates(
             "TIR slot composition: stored insert carrier referenced a missing template.",
         )
     })?;
-    // The insert's own key survives even if its body consists entirely of
-    // further inserts. Only an ordinary reference carrier is transparent.
+    // Only an ordinary reference carrier is transparent. A fill owns its key.
     if matches!(template.kind, TemplateType::SlotInsert(_)) {
         return Ok(None);
     }

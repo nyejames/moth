@@ -461,9 +461,7 @@ fn prepare_tir_view_in_scope(
         .get_template(view.root_ref())
         .ok_or_else(|| missing_template_error(view.root_ref()))?;
 
-    // A helper root owns its direct nested contributions until a receiver
-    // routes the whole group. Root identity survives even when its body
-    // cannot be evaluated as a compile-time constant.
+    // A helper keeps its key even when its payload needs runtime evaluation.
     let slot_insert = matches!(template.kind, TemplateType::SlotInsert(_));
     let const_evaluable_helper = slot_insert && facts.const_evaluable;
     let value_mode_helper = slot_insert && matches!(mode, TemplatePreparationMode::Value);

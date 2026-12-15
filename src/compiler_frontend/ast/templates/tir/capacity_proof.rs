@@ -368,8 +368,7 @@ impl Proof<'_> {
                     .ok_or_else(missing_proof_input)?;
                 self.node(view, source.render_root, input)?
             }
-            // An insert marker contributes presence and a sibling route, not
-            // members of the helper or receiver currently being measured.
+            // The marker has no members. Measure the payload at its routed sites.
             TemplateIrNodeKind::InsertContribution { .. } => Bound::known(0, span),
             TemplateIrNodeKind::RetainedNumericIntake(_) => {
                 return Err(missing_proof_input().into());

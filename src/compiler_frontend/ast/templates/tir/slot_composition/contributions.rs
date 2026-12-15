@@ -626,7 +626,6 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
                 store,
                 insert_template_id,
                 child_node.span,
-                child_node.span,
                 schema,
                 &mut contributions,
             )?;
@@ -717,18 +716,11 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
     Ok(contributions)
 }
 
-/// Expands a SlotInsert helper referenced by an `InsertContribution` node into
-/// the node IDs that should fill the helper's target slot.
-///
-/// WHAT: walks the helper's root children. Nested `InsertContribution` nodes are
-///       recursively routed to their own target slots; other nodes become
-///       contributions to the helper's target slot.
-/// WHY: the `InsertContribution` node itself is just a routing marker. The
-///      composed tree must contain the helper's body content, not the marker.
+/// A completed helper has one target. Its body is payload, not another
+/// stream of contributions for this receiver.
 fn collect_insert_contribution_content(
     store: &TemplateIrStore,
     insert_template_id: TemplateIrId,
-    insert_site: Option<SourceSpan>,
     application_site: Option<SourceSpan>,
     schema: &TirSlotSchema,
     contributions: &mut TirSlotContributions,
@@ -747,18 +739,9 @@ fn collect_insert_contribution_content(
         ));
     };
     let Some(argument) = schema.routed_argument(*target) else {
-        let primary = insert_site.or(insert.span);
-        let diagnostic = unknown_slot_target_error(target, primary);
-        return Err(
-            match application_site.filter(|site| Some(*site) != primary) {
-                Some(site) => diagnostic.with_label(
-                    Some(site),
-                    Some(LabelDraftMessage::TemplateInsertApplication),
-                ),
-                None => diagnostic,
-            }
-            .into(),
-        );
+        // Rebuilt helpers may be shared by several uses. Only the current
+        // application identifies which receiver rejected this key.
+        return Err(unknown_slot_target_error(target, application_site.or(insert.span)).into());
     };
     let ordered = argument.output().is_ordered();
     let insert = if ordered {
@@ -768,7 +751,7 @@ fn collect_insert_contribution_content(
                     InvalidTemplateSlotReason::ImportedInsertNonTextOperand,
                     None,
                     None,
-                    insert_site,
+                    application_site,
                 )
                 .into());
             }
@@ -804,29 +787,18 @@ fn collect_insert_contribution_content(
             ));
         };
 
-        match &child_node.kind {
-            // A stored text insert may carry the empty text sentinel from its
-            // colon. For an ordered key this is presence, not a String member.
-            TemplateIrNodeKind::Text { byte_len: 0, .. } if ordered => {}
-
-            TemplateIrNodeKind::InsertContribution { template } => {
-                collect_insert_contribution_content(
-                    store,
-                    *template,
-                    child_node.span,
-                    application_site,
-                    schema,
-                    contributions,
-                )?;
-            }
-
-            // All other nodes are the helper's body content and fill the helper's
-            // own target slot.
-            _ => {
-                contributions.push_authored_node(target, child_id, Some(argument));
-                has_content = true;
-            }
+        // A stored text insert's empty colon sentinel supplies the key
+        // without adding an ordered String member.
+        if ordered
+            && matches!(
+                child_node.kind,
+                TemplateIrNodeKind::Text { byte_len: 0, .. }
+            )
+        {
+            continue;
         }
+        contributions.push_authored_node(target, child_id, Some(argument));
+        has_content = true;
     }
     contributions.record_presence(target, has_content);
 

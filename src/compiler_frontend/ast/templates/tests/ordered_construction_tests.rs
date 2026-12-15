@@ -1349,37 +1349,79 @@ fn an_unbound_insert_has_no_type_contract_for_its_nested_row() {
 }
 
 #[test]
-fn nested_unknown_key_labels_the_rejected_projection() {
-    let declarations = "fill #String = [$in actual:[$in missing, $fresh:[1]]]\n\
-         record #= (inner = (part = fill))\n\
-         text #String = [:[$slot actual][$slot missing]]\n\
-         earlier #String = [text:[record.inner.part]]\n\
-         wrap #[I32] = [:[$slot actual]]\n";
-    for (application, site) in [
-        ("wrap:[record.inner.part]", "[record.inner.part]"),
-        ("wrap, record.inner.part:", "record.inner.part"),
+fn an_insert_cannot_supply_a_grandparent_slot() {
+    for (ty, slots, payload) in [
+        ("String", "[$slot parent][$slot child]", "text"),
+        ("[8 Char]", "[$slot parent][$slot child]", "text"),
+        ("[I32]", "[$slot parent][$slot child]", "[1]"),
+        ("[I32]", "[$supplied parent:[7]][$slot child]", ""),
+        ("[I32]", "[$slot parent][$supplied child:[8]]", "[1]"),
     ] {
-        let source = format!("{declarations}out #[I32] = [{application}]\n");
+        let declarations = format!("wrap #{ty} = [:{slots}]\n");
+        let fill = format!("[$in parent:{payload}[$in child:[2]]]");
+        for usage in [
+            format!("result #{ty} = [wrap:{fill}]\n"),
+            format!("result {{-> {ty}: return [wrap, {fill}:]}}\n"),
+            format!("saved #{ty} = {fill}\nresult #{ty} = [wrap:[saved]]\n"),
+            format!("record #= (part = {fill})\nresult #{ty} = [wrap, record.part:]\n"),
+            format!("result #{ty} = [wrap:[$in parent:[([:[$in child:[2]]])]]]\n"),
+        ] {
+            let source = format!("{declarations}{usage}");
+            let failure = parse_single_file_ast_diagnostic(&source);
+            assert_eq!(ast_error_count(&failure), 1, "{source}");
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0052",
+                Some("invalid_template_slot.insert_targets_unknown_named_slot"),
+            );
+            assert_spread_span(ast_error_primary_span(diagnostic), &source, "[$in child", 1);
+        }
+    }
+}
+
+#[test]
+fn runtime_slot_sources_cannot_hide_an_insert_before_guard_only_discard() {
+    for parent in ["[$supplied parent:P]", "[$slot parent]"] {
+        let source = format!(
+            "outer #String = [:{parent}[$slot child]]\n\
+             inner #String = [:[$slot]]\n\
+             run {{value String -> String: return [outer:[$in parent:[inner:[:[value][$in child:X]]]]]}}\n"
+        );
         let failure = parse_single_file_ast_diagnostic(&source);
-        assert_eq!(ast_error_count(&failure), 1);
+        assert_eq!(ast_error_count(&failure), 1, "{source}");
         let diagnostic = assert_ast_diagnostic(
             &failure,
             "MOTH-RULE-0052",
             Some("invalid_template_slot.insert_targets_unknown_named_slot"),
         );
-        assert_spread_span(
-            ast_error_primary_span(diagnostic),
-            &source,
-            "[$in missing",
-            1,
+        assert_spread_span(ast_error_primary_span(diagnostic), &source, "[$in child", 1);
+    }
+}
+
+#[test]
+fn stored_and_grouped_inserts_cannot_cross_a_fill_boundary() {
+    for fill in [
+        "[$in parent:[$in parent:[2]]]",
+        "[$in parent:[part]]",
+        "[$in parent:[record.part]]",
+        "[$in parent, (part):]",
+        "[$in parent, [:[record.part]]:]",
+        "[$in parent, [:[$in child:[2]]]:]",
+        "[$in parent:[$in child:]]",
+    ] {
+        let source = format!(
+            "wrap #[I32] = [:[$slot parent][$slot child]]\n\
+             part #[I32] = [$in child:[2]]\n\
+             record #= (part = part)\n\
+             saved #[I32] = {fill}\n\
+             result #[I32] = [wrap:[saved]]\n"
         );
-        let labels = ast_error_label_spans(diagnostic);
-        assert_eq!(labels.len(), 1);
-        let label = labels[0].unwrap().local().inline_range().unwrap();
-        let start = source.rfind(site).unwrap();
-        assert!(
-            (start..start + site.len()).contains(&(label.start() as usize)),
-            "{source}"
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_eq!(ast_error_count(&failure), 1, "{source}");
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0052",
+            Some("invalid_template_slot.insert_targets_unknown_named_slot"),
         );
     }
 }
@@ -2493,7 +2535,7 @@ fn fixed_text_replay_reports_the_receiver_bound_not_one_fill() {
 
 #[test]
 fn fixed_insert_still_proves_its_own_payload() {
-    let source = "hold #[1 I32] = [$in parent:[1][2][$in child:[3]]]\n";
+    let source = "hold #[1 I32] = [$in parent:[1][2]]\n";
     let diagnostic = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &diagnostic,

@@ -162,6 +162,7 @@ pub(crate) fn parse_template_body(
                 build_state,
                 inherited_child_wrappers: direct_child_wrappers,
                 lend_ordered_child_wrappers,
+                unwrapped_control: None,
             };
             parser.parse_content(parse_input, construction_context, parser.end_policy)
         }
@@ -181,8 +182,7 @@ pub(crate) fn parse_template_body(
         && construction_context.contributions.is_empty()
         && matches!(build_state.kind, TemplateType::SlotInsert(_))
     {
-        // An insert made of comments, layout or sibling inserts is a
-        // structural input, not an untyped collection construction.
+        // Comments and layout alone still supply a key, not an untyped collection.
         construction_context.set_output(ConstructionOutput::Text);
     }
     if construction_context.output().is_none()
@@ -286,6 +286,7 @@ struct BodyParseInput<'context, 'build> {
     build_state: &'build TemplateBuildState,
     inherited_child_wrappers: &'build [TemplateWrapperReference],
     lend_ordered_child_wrappers: bool,
+    unwrapped_control: Option<SourceSpan>,
 }
 
 #[derive(Debug)]
@@ -533,8 +534,14 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         let mut body_construction_context =
             tir_only_body_construction_context(construction_context.span(), &input.then_context);
         inherit_control_body_output(construction_context, &mut body_construction_context);
+        // An if prefix receives the selected body directly. A loop prefix,
+        // by contrast, receives the aggregate rather than each iteration.
+        body_construction_context.inherited_slot_intake =
+            construction_context.slot_intake().cloned();
         let parse_input = BodyParseInput {
             context: &input.then_context,
+            unwrapped_control: conditional_span
+                .filter(|_| construction_context.head_receiver.is_none()),
             build_state,
             inherited_child_wrappers: &[],
             lend_ordered_child_wrappers: false,
@@ -583,8 +590,11 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         let mut body_construction_context =
             tir_only_body_construction_context(construction_context.span(), &input.body_context);
         inherit_control_body_output(construction_context, &mut body_construction_context);
+        body_construction_context.inherited_slot_intake =
+            construction_context.inherited_slot_intake.clone();
         let parse_input = BodyParseInput {
             context: &input.body_context,
+            unwrapped_control: input.span,
             build_state,
             inherited_child_wrappers: &[],
             lend_ordered_child_wrappers: false,
@@ -707,6 +717,17 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         } else {
             None
         };
+        // A complete fill cannot escape this control. Report that boundary
+        // before parsing operands such as `cast` that need a real slot target.
+        if structural_insert.is_some()
+            && let Some(span) = input.unwrapped_control
+        {
+            return Err(templates::invalid_template_structure(
+                InvalidTemplateStructureReason::RuntimeControlFlowUnresolvedInsert,
+                Some(span),
+            )
+            .into());
+        }
         if single_expression_child {
             if head.is_empty
                 && !input.build_state.unbound_named_insert
@@ -1125,6 +1146,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                         build_state: &build_state,
                         inherited_child_wrappers: &parent_input.build_state.child_wrappers,
                         lend_ordered_child_wrappers: true,
+                        unwrapped_control: None,
                     },
                     &mut child,
                     TemplateBodyEndPolicy::RequireClose,
@@ -1928,7 +1950,6 @@ fn inherit_control_body_output(
     body: &mut TemplateConstructionContext,
 ) {
     body.inherited_slot_output = parent.inherited_slot_output;
-    body.inherited_slot_intake = parent.inherited_slot_intake.clone();
     body.retain_text_slot_operands = parent.retain_text_slot_operands;
     if let Some(output) = parent.output() {
         body.set_output(output);

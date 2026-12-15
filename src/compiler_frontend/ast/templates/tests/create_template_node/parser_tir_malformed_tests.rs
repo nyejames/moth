@@ -186,6 +186,21 @@ fn guard_only_routing_validates_insert_placement_in_inactive_controls() {
 }
 
 #[test]
+fn a_control_cannot_lend_a_grandparent_target_to_a_contextual_cast() {
+    for control in ["if true", "loop 0 to 1"] {
+        let source = format!(
+            "wrap #[I64] = [:[$supplied parent:[7]][$slot child]]\n\
+             run {{n I32 -> [I64]: return [wrap:[$in parent:[{control}:[$in child:[cast n]]]]]}}\n"
+        );
+        assert_ast_diagnostic(
+            &parse_single_file_ast_diagnostic(&source),
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.runtime_control_flow_unresolved_insert"),
+        );
+    }
+}
+
+#[test]
 fn guard_only_routing_rejects_grouped_escaped_inserts() {
     for (result_type, body) in [("[I32]", "[4]"), ("String", "word")] {
         let definition = format!("wrap #{result_type} = [:[$supplied key:[7]]]\n");

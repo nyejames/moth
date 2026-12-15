@@ -433,6 +433,19 @@ impl<'a> TirView<'a> {
         })
     }
 
+    /// Plan markers refer to render roots owned by the application, not
+    /// by each replay site. Visit those roots once under this exact view.
+    pub(in crate::compiler_frontend::ast::templates) fn render_roots(
+        &self,
+    ) -> Result<impl Iterator<Item = TemplateIrNodeId> + 'a, InfrastructureFailure> {
+        let template = self.root_template()?;
+        let plan = template
+            .runtime_slot_plan
+            .map(|id| super::slot_plan::runtime_slot_plan_roots(self.store, id))
+            .transpose()?;
+        Ok(std::iter::once(template.root).chain(plan.into_iter().flatten()))
+    }
+
     /// Returns an immutable borrow of the effective node at `node_ref`.
     ///
     /// WHAT: looks up a module-local node through the store. The

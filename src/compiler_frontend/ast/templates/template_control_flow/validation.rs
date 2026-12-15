@@ -43,9 +43,22 @@ pub(crate) fn first_escaped_insert_site(
     view: &TirView<'_>,
     expressions: &AstExpressionBuilder,
 ) -> Result<Option<EscapedInsertSite>, TemplateError> {
-    let root_node_id = view.root_template()?.root;
-    let mut visiting = HashSet::from([view.identity()]);
-    tir_view_subtree_first_escaped_insert(view, root_node_id, expressions, &mut visiting)
+    first_escaped_insert_in_view(view, expressions, &mut HashSet::from([view.identity()]))
+}
+
+fn first_escaped_insert_in_view(
+    view: &TirView<'_>,
+    expressions: &AstExpressionBuilder,
+    visiting: &mut HashSet<TirViewIdentity>,
+) -> Result<Option<EscapedInsertSite>, TemplateError> {
+    for root in view.render_roots()? {
+        if let Some(site) =
+            tir_view_subtree_first_escaped_insert(view, root, expressions, visiting)?
+        {
+            return Ok(Some(site));
+        }
+    }
+    Ok(None)
 }
 
 /// Rejects escaped inserts before runtime lowering or const helper routing.
@@ -70,29 +83,7 @@ pub(crate) fn validate_runtime_template_control_flow_slot_artifacts(
         reference.context,
     )
     .map_err(TemplateError::from)?;
-    validate_runtime_tir_view_control_flow_slot_artifacts(&view, expressions)
-}
-
-/// Validates every reachable runtime control-flow body through a module-store
-/// `TirView`.
-///
-/// WHAT: walks the view's structural tree, checking `Conditional` and `Loop`
-///       bodies for escaped `$in name: ...` contributions. Receiver `$slot`
-///       markers may remain until a later wrapper or parent routes them.
-///       Nested child-template traversal descends through module-store child
-///       views, preserving each child reference's exact root, phase and overlay
-///       identity.
-/// WHY: the `TirView` is the sole production read path for runtime artifact
-///      validation; overlay resolution stays centralized and child authority
-///      propagates as an internal error when missing.
-fn validate_runtime_tir_view_control_flow_slot_artifacts(
-    view: &TirView<'_>,
-    expressions: &AstExpressionBuilder,
-) -> Result<(), TemplateError> {
-    let root_node_id = view.root_template()?.root;
-    let mut visiting = HashSet::from([view.identity()]);
-
-    validate_runtime_tir_view_node(view, root_node_id, expressions, &mut visiting)
+    validate_runtime_view(view, expressions, &mut HashSet::new())
 }
 
 /// Validates every reachable runtime control-flow body in a module-store view.
@@ -147,12 +138,12 @@ fn validate_runtime_tir_view_node(
 
         TemplateIrNodeKind::ChildTemplate { reference, .. } => {
             let child_view = view.structural_child(*reference)?;
-            validate_runtime_qualified_child_view(child_view, expressions, visiting)?;
+            validate_runtime_view(child_view, expressions, visiting)?;
         }
 
         TemplateIrNodeKind::InsertContribution { template } => {
             let helper_view = view.structural_helper(*template)?;
-            validate_runtime_qualified_child_view(helper_view, expressions, visiting)?;
+            validate_runtime_view(helper_view, expressions, visiting)?;
         }
 
         TemplateIrNodeKind::DynamicExpression {
@@ -165,7 +156,7 @@ fn validate_runtime_tir_view_node(
                 .map_or_else(|| expressions.view(*expression), Ok)?;
             find_in_expression_templates(expression, &mut |template| {
                 let child_view = view.nested_template_value(template.tir_reference)?;
-                validate_runtime_qualified_child_view(child_view, expressions, visiting)?;
+                validate_runtime_view(child_view, expressions, visiting)?;
                 Ok(None::<()>)
             })?;
         }
@@ -187,29 +178,21 @@ fn validate_runtime_tir_view_node(
     Ok(())
 }
 
-/// Recurses into a module-store child view to validate nested control-flow
-/// bodies.
-///
-/// WHAT: receives the exact child `TirView` produced by the caller's named
-///       structural transition, then recurses into
-///       [`validate_runtime_tir_view_node`]. The cycle key prevents infinite
-///       recursion through mutually-referencing child templates.
-fn validate_runtime_qualified_child_view(
-    child_view: TirView<'_>,
+/// Check the wrapper and its source and site plans under one cycle key.
+fn validate_runtime_view(
+    view: TirView<'_>,
     expressions: &AstExpressionBuilder,
     visiting: &mut HashSet<TirViewIdentity>,
 ) -> Result<(), TemplateError> {
-    let cycle_key = child_view.identity();
-    if !visiting.insert(cycle_key) {
+    let key = view.identity();
+    if !visiting.insert(key) {
         return Ok(());
     }
-
-    let child_root_node = child_view.root_template()?.root;
-    let result =
-        validate_runtime_tir_view_node(&child_view, child_root_node, expressions, visiting);
-
-    visiting.remove(&cycle_key);
-    result
+    for root in view.render_roots()? {
+        validate_runtime_tir_view_node(&view, root, expressions, visiting)?;
+    }
+    visiting.remove(&key);
+    Ok(())
 }
 
 /// Checks a control-flow body root for escaped inserts.
@@ -416,9 +399,7 @@ fn runtime_child_view_first_escaped_insert(
         }));
     }
 
-    let child_root_node = child_template.root;
-    let result =
-        tir_view_subtree_first_escaped_insert(&child_view, child_root_node, expressions, visiting);
+    let result = first_escaped_insert_in_view(&child_view, expressions, visiting);
 
     visiting.remove(&cycle_key);
     result

@@ -148,27 +148,48 @@ note_numbers #[I32] = [:[1][$note:ignored]]
 note_only #[I32] = [:[2][$supplied active:[$note:ignored]]]
 selected_note #[I32] = [note_only:[$in active:]]
 
--- A child insert is routed beside its parent, not instead of it.
+-- Each sibling addresses the same receiver, including an empty first fill.
 nested_numbers #[I32] = [:[$slot parent = [5]][$supplied parent:[9]][$slot child]]
 nested_text #String = [:[$slot parent = "fallback"][$supplied parent:P][$slot child]]
-nested_saved #= [$in parent:[$in child:[8]]]
-nested_saved_text #String = [$in parent:A[$in child:C]]
-nested_explicit #String = [$in parent:[4][$in child:[8]]]
-nested_projected #= (outer = (part = [$in parent:[4][$in child:[8]]]))
-nested_projected_text #= (part = [$in parent:[$in child:C]])
+nested_saved #= [$in parent:]
+nested_saved_text #String = [$in parent:A]
+nested_explicit #String = [$in parent:[4]]
+nested_projected #= (outer = (part = [$in parent:[4]], extra = [$in child:[8]]))
+nested_projected_text #= (part = [$in parent:], extra = [$in child:C])
 number_fills {-> [I32]:
-    return [nested_numbers:[nested_saved]]
+    return [nested_numbers:[nested_saved][$in child:[8]]]
 }
-number_mixed #[I32] = [nested_numbers, nested_projected.outer.part:]
-number_explicit #[I32] = [nested_numbers:[nested_explicit]]
-text_inline #String = [nested_text:[$in parent:[$in child:C]]]
-text_saved #String = [nested_text:[nested_saved_text]]
-text_projected #String = [nested_text, nested_projected_text.part:]
-grouped_text_fill #String = [$in parent:[([:[$in child:C]])]]
-grouped_text_record #= (outer = (part = [$in parent:[([:[$in child:C]])]]))
-grouped_text_inline #String = [nested_text:[$in parent:[([:[$in child:C]])]]]
-grouped_text_saved #String = [nested_text:[grouped_text_fill]]
-grouped_text_projected #String = [nested_text, grouped_text_record.outer.part:]
+number_mixed #[I32] = [nested_numbers, nested_projected.outer.part, nested_projected.outer.extra:]
+number_explicit #[I32] = [nested_numbers:[nested_explicit][$in child:[8]]]
+text_inline #String = [nested_text:[$in parent:][$in child:C]]
+text_saved #String = [nested_text:[nested_saved_text][$in child:C]]
+text_projected #String = [nested_text, nested_projected_text.part, nested_projected_text.extra:]
+grouped_text_fill #String = [$in child:C]
+grouped_text_record #= (outer = (part = grouped_text_fill))
+grouped_text_inline #String = [nested_text:[$in parent:][([:[$in child:C]])]]
+grouped_text_saved #String = [nested_text:[$in parent:][([:[grouped_text_fill]])]]
+grouped_text_projected #String = [nested_text, [$in parent:], [:[grouped_text_record.outer.part]]:]
+
+card #= [:<h1>[$slot title]</h1>[$slot note]|[$slot]]
+label #= [:<small>[$slot note]</small>]
+sibling_card #= [card:[$in title:Guide][$in note:Draft]Body]
+inner_card #= [card:[$in title:[label:[$in note:Draft]]]Body]
+render_card {note String -> String:
+    return [card:[$in title:[label:[$in note:[note]]]]Body]
+}
+guarded_card #String = [:[$supplied title:P][$slot note = "default"]]
+guarded_inner {note String -> String:
+    return [guarded_card:[$in title:[label:[$in note:[note]]]]]
+}
+formatted_card #= [card:[$in title:[label, if true:[$in note, $md:Build **passed**]]]Body]
+render_formatted {ok Bool -> String:
+    return [card:[$in title:[label, if ok:[$in note, $md:Build **passed**]]]Body]
+}
+inner_numbers #[I32] = [:[1][$slot child][3]]
+inner_number_fold #[I32] = [nested_numbers:[$in parent:[inner_numbers:[$in child:[2]]]]]
+inner_number_run {n I32 -> [I32]:
+    return [nested_numbers:[$in parent:[inner_numbers:[$in child:[n]]]]]
+}
 
 quiet_target #[I32] = [:[$slot parent = [5]][$supplied parent:[9]]]
 notes #= [$in parent:[$note:discarded]]
@@ -178,8 +199,8 @@ quiet_note #[I32] = [quiet_target:[notes]]
 quiet_layout #[I32] = [quiet_target, layouts.outer.part:]
 
 pair_words #[String] = [:[$slot key][$slot child]]
-annotated_words #String = [$in key:["x"][$in child:["z"]]]
-from_annotation #[String] = [pair_words:[annotated_words]]
+annotated_words #String = [$in key:["x"]]
+from_annotation #[String] = [pair_words:[annotated_words][$in child:["z"]]]
 text_presence_wrap #String = [:[$slot key = "fallback"][$supplied key:P]]
 from_import #String = [text_presence_wrap, empty_member:]
 from_reexport #String = [text_presence_wrap:[forwarded_empty]]
@@ -229,11 +250,11 @@ wide_carriers #= (inner = (part = wide_fill))
 stored_carrier_head #[U64] = [wide_wrap, [:[wide_fill]]:]
 projected_carrier_body #[U64] = [wide_wrap:[([:[wide_carriers.inner.part]])]]
 wide_nested_wrap #[U64] = [:[$supplied parent:[7]][$slot child]]
-wide_nested_fill #[U64] = [$in parent:[:[$in child, 4294967296:]]]
+wide_nested_fill #[U64] = [$in child, 4294967296:]
 wide_nested_record #= (part = wide_nested_fill)
-wide_nested_saved #[U64] = [wide_nested_wrap:[wide_nested_fill]]
-wide_nested_projected #[U64] = [wide_nested_wrap:[wide_nested_record.part]]
-wide_nested_head #[U64] = [wide_nested_wrap:[$in parent, [:[$in child, 4294967296:]]:]]
+wide_nested_saved #[U64] = [wide_nested_wrap:[$in parent:][wide_nested_fill]]
+wide_nested_projected #[U64] = [wide_nested_wrap:[$in parent:][wide_nested_record.part]]
+wide_nested_head #[U64] = [wide_nested_wrap, [$in parent:], [:[$in child, 4294967296:]]:]
 ordinary_carrier_value #String = "ordinary"
 ordinary_carrier #String = [plain_text_wrap:[$in key:[([:[ordinary_carrier_value]])]]]
 
@@ -249,8 +270,8 @@ fixed_replay #[6 Char] = [:[$slot key][$slot key]]
 fixed_piece #String = [$in key:["abc"]]
 fixed_replayed #[6 Char] = [fixed_replay:[fixed_piece]]
 fixed_sibling_wrap #[3 I32] = [:[$slot parent][$slot child]]
-fixed_parent #[1 I32] = [$in parent:[1][$in child:[2][3]]]
-fixed_siblings #[3 I32] = [fixed_sibling_wrap:[fixed_parent]]
+fixed_parent #[1 I32] = [$in parent:[1]]
+fixed_siblings #[3 I32] = [fixed_sibling_wrap:[fixed_parent][$in child:[2][3]]]
 
 -- Transparent controls retain numeric members through a String storage annotation.
 fixed_control_wrap #[2 I32] = [:[$slot key]]
@@ -282,17 +303,14 @@ guard_projection_author #[U64] = [:[wide_wrap:[guarded_wide_record.part]]]
 activated_wide #[U64] = [guard_author:[$in activate:]]
 activated_projected #[U64] = [guard_projection_author:[$in activate:]]
 
--- Declared insert heads retain nested fills without an application cursor.
+-- A declared row fill keeps its rank through grouped and projected head operands.
 declared_row #[I32] = [3, 4]
 declared_wrap #[[I32]] = [:[$supplied parent:[[7]]][$slot child]]
 declared_part #[[I32]] = [$in child:[declared_row]]
 declared_record #= (part = declared_part)
-declared_group #[[I32]] = [$in parent, (declared_part):]
-declared_carrier #[[I32]] = [$in parent, [:[declared_part]]:]
-declared_projection #[[I32]] = [$in parent, [:[declared_record.part]]:]
-from_declared_group #[[I32]] = [declared_wrap:[declared_group]]
-from_declared_carrier #[[I32]] = [declared_wrap:[declared_carrier]]
-from_declared_projection #[[I32]] = [declared_wrap:[declared_projection]]
+from_declared_group #[[I32]] = [declared_wrap, [$in parent:], (declared_part):]
+from_declared_carrier #[[I32]] = [declared_wrap, [$in parent:], [:[declared_part]]:]
+from_declared_projection #[[I32]] = [declared_wrap, [$in parent:], [:[declared_record.part]]:]
 
 -- Effect order, loose positions, and repeated defaults.
 ~[:[ordered_trace(false)]|[ordered_trace(true)]]
@@ -303,7 +321,11 @@ from_declared_projection #[[I32]] = [declared_wrap:[declared_projection]]
 ~[:[loop folded_words |word|:([word])]|[loop folded_blank |word|:([word])]|[loop runtime_words(none) |word|:([word])]/[loop runtime_words("") |word|:([word])]|[loop before_change() |v|:([v])]]
 ~[:[loop read_after_effect() |item|:([item])]|[loop receiver_read() |item|:([item])]|[loop receiver_selection() |item|:([item])]]
 ~[:[loop mixed_runtime_rows([2]) |row|:[loop row |n|:([n])];]|[loop projected_words |word|:([word])]|[guard_runtime_replay()]|[text_guards]]
--- Loop and note contributions; nested inserts route beside the outer key.
+-- A nested application consumes its own fills, even when the outer key matches.
+~[:[sibling_card]|[inner_card]|[render_card("Draft")]|[guarded_inner("Draft")]]
+~[:[formatted_card]|[render_formatted(true)]|[render_formatted(false)]]
+~[:[loop inner_number_fold |item|:([item])]|[loop inner_number_run(2) |item|:([item])]]
+-- Loop, note and sibling contributions.
 ~[:[loop stored_loop_words("tail") |word|:([word])]|[loop note_numbers |n|:([n])][loop selected_note |n|:([n])]]
 ~[:[loop number_fills() |v|:([v])]/[loop number_mixed |v|:([v])]/[loop number_explicit |v|:([v])]|[text_inline]/[text_saved]/[text_projected]|[loop quiet_note |v|:[v]]/[loop quiet_layout |v|:[v]]]
 -- Portable text presence, explicit versus inferred guards, and decorated fills.

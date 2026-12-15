@@ -85,6 +85,10 @@ impl SlotIntakeCursor {
         &self,
         key: crate::compiler_frontend::ast::templates::template::SlotKey,
     ) -> Option<RoutedSlotArgument> {
+        // A lent argument supplies its payload type, not the outer schema.
+        if self.inherited.is_some() {
+            return None;
+        }
         self.schema.routed_argument(key)
     }
 

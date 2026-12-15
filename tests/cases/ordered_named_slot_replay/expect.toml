@@ -9,6 +9,9 @@ rendered_output_exact = '''(1)(2)(4)(5)/(2)(1)(3)(5)(8)(4)(9)(1)(3)(5)|(1)(2)(4)
 (+)()(text)|(+)|(+)/(+)()|(1)(1)(8)
 (2)(9)|(2)(9)|(2)(9)
 (1);(2);|(+)(value)()|(7)/(7)(7)|12
+<h1>Guide</h1>Draft|Body|<h1><small>Draft</small></h1>|Body|<h1><small>Draft</small></h1>|Body|Pdefault
+<h1><small><p>Build <strong>passed</strong></p></small></h1>|Body|<h1><small><p>Build <strong>passed</strong></p></small></h1>|Body|<h1></h1>|Body
+(1)(2)(3)(9)|(1)(2)(3)(9)
 (head)(body)(tail)|(1)(2)
 (9)(8)/(4)(9)(8)/(4)(9)(8)|PC/APC/PC|9/9
 (x)(z)|P/P/P|42/42|X/X
