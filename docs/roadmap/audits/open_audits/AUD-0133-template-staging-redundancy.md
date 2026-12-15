@@ -23,7 +23,7 @@ Syntax migration Phase 5, [AUD-0126](../closed_audits/AUD-0126-template-completi
 
 ### AUD-0133-F01: Reuse ordinary construction’s exact Value preparation
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Redundancy`
 
 #### Evidence
@@ -60,7 +60,7 @@ None.
 
 ### AUD-0133-F02: Give changed ordinary roots one opportunistic fold owner
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Redundancy`
 
 #### Evidence
@@ -94,6 +94,10 @@ Compare fold-entry counts on the mixed binary witness; preserve the constant-res
 #### Linked findings
 
 AUD-0132-F01 (common root case).
+
+## Triage
+
+Accepted against `bf0e29db3f`. Carry the existing Value preparation only across immediate identical inputs. Give the ordinary root one opportunistic owner, together with AUD-0132-F01. Keep all distinct required, executable and post-overlay uses.
 
 ## Checked and clean
 

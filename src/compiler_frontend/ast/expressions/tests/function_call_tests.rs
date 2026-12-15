@@ -502,6 +502,62 @@ fn anonymous_const_record_arguments_reject_non_constant_values() {
 }
 
 #[test]
+fn ordinary_staged_arguments_execute_in_authored_order_before_parameter_delivery() {
+    let header =
+        "divide #{n I32 -> I32: return 6 // n}\noverflow #{n I32 -> I32: return 2147483647 + n}\n";
+    let free = "take {a I32, b I32 -> I32: return a - b}\n";
+    let method = "Item = |x I32|\ntake {this Item, a I32, b I32 -> I32: return this.x + a - b}\n";
+    for (owner, call, reason, marker) in [
+        (
+            free,
+            "result = take(b = overflow(1), a = divide(0))",
+            "integer_overflow",
+            "+",
+        ),
+        (
+            method,
+            "result = Item(1).take(b = overflow(1), a = divide(0))",
+            "integer_overflow",
+            "+",
+        ),
+        (
+            method,
+            "result = Item(divide(0)).take(b = overflow(1), a = divide(2))",
+            "divide_by_zero",
+            "//",
+        ),
+        (
+            free,
+            "read {-> I32:\n amount = 2\n return take(b = divide(0), a = amount + overflow(1)) }",
+            "divide_by_zero",
+            "//",
+        ),
+    ] {
+        let source = format!("{header}{owner}{call}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some(&format!("compile_time_evaluation_error.{reason}")),
+        );
+        let span = ast_error_primary_span(diagnostic)
+            .unwrap()
+            .local()
+            .inline_range()
+            .unwrap();
+        assert_eq!(
+            &source[span.start() as usize..span.end() as usize],
+            marker,
+            "{source}"
+        );
+    }
+    let source =
+        format!("{header}{method}result = Item(divide(1)).take(b = divide(3), a = divide(2))\n");
+    let (ast, _, _) = parse_single_file_ast(&source);
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 3);
+}
+
+#[test]
 fn retains_parser_selected_parameter_slots_for_named_and_positional_arguments() {
     let args = parse_args_with_parameter_names("call(1, c = 3, b = 2)", &["a", "b", "c"]);
 

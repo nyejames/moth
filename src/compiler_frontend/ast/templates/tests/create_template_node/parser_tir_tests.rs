@@ -733,7 +733,8 @@ fn parser_tir_bounds_head_spread_and_body_for_fixed_char_receiver() {
         &mut strings,
         &mut paths,
     )
-    .unwrap();
+    .unwrap()
+    .template;
     let store = context.template_ir_store.borrow();
     let children = tir_root_child_ids(&template, &store);
     let [head, body] = children.as_slice() else {
@@ -1698,7 +1699,8 @@ fn positional_default_slot_before_wrappers_preserve_separator_whitespace() {
         &mut string_table,
         &mut path_fork,
     )
-    .expect("slot wrapper should parse");
+    .expect("slot wrapper should parse")
+    .template;
 
     let value = expression_builder
         .template(wrapper, ValueMode::ImmutableOwned)

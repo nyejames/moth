@@ -401,7 +401,7 @@ impl Completion<'_, '_> {
         self.complete_template_intakes()?;
         let nodes = self.resolve_draft(draft)?;
         // Keep operand diagnostics from replay ahead of any whole-construction bound error.
-        let pending = std::mem::take(&mut self.state.borrow_mut().pending_capacity_proofs);
+        let pending = self.state.borrow_mut().take_capacity_proofs();
         for reference in pending {
             let bound = {
                 let store = self.context.template_ir_store.borrow();
@@ -412,11 +412,6 @@ impl Completion<'_, '_> {
                     TemplateTirPhase::Composed,
                     reference.context,
                 )?;
-                // Selected ordinary calls have already proved their effective
-                // view. Never replace that proof with the original intake view.
-                if view.root_template()?.capacity_bound.is_some() {
-                    continue;
-                }
                 prove_fixed_template_capacity(
                     &view,
                     self.type_interner.environment(),

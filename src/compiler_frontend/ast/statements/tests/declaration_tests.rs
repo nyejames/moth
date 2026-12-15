@@ -1495,6 +1495,28 @@ fn template_inside_an_executable_block_is_not_direct_metadata() {
 }
 
 #[test]
+fn a_standalone_template_in_a_catch_has_no_expression_replay_consumer() {
+    for amount in ["amount = 2", "amount I32 = 2"] {
+        let source = format!(
+            "one #{{-> I32: return 1}}\nrisky {{-> I32, Error!: return! Error(\"no\")}}\n\
+            read {{-> I32:\n value = risky() catch |err|:\n  {amount}\n  [$html:x[amount]]\n  then 0\n ;\n return value }}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0025",
+            Some("invalid_standalone_statement.standalone_template"),
+        );
+        let range = ast_error_primary_span(diagnostic)
+            .unwrap()
+            .local()
+            .inline_range()
+            .unwrap();
+        assert_eq!(range.start() as usize, source.find("[$html").unwrap());
+    }
+}
+
+#[test]
 fn note_in_statement_position_is_rejected_at_the_directive() {
     // The statement owner parses the template first, so the note placement rule names the
     // misunderstanding instead of the generic standalone-template rule.

@@ -1,8 +1,8 @@
 //! Rebuilds selected local patterns in their original TIR store and imported
 //! text projections in the consumer's store. Local slots get fresh occurrences.
 //!
-//! Imported constants use stable `PublicConstTemplate` projections. Local
-//! ordered runs and unresolved slots never cross that boundary.
+//! Imported constants carry unresolved text slots as owned `PublicConstTemplate`
+//! projections. Ordered runs and donor-local slot identities never cross that boundary.
 //! WHY: head composition, child wrappers and slot routing attach their semantics only to
 //!      `ExpressionOperationView::Template` values. A bare `Constant` reference would drop the
 //!      wrapper and insert structure, so the reference has to be a template again.

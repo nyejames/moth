@@ -7,6 +7,8 @@
 //!      layers, precedence rules and cycle-guarded structural collection while
 //!      `TirView` remains the production read authority.
 
+use crate::compiler_frontend::ast::statements::loop_headers::validate_nonzero_step;
+use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
@@ -74,8 +76,15 @@ pub(crate) fn collect_effective_tir_expression_overlay_payloads<'store>(
 /// resolves overlay precedence records where a selector's body ends. No
 /// store borrow survives execution of a site (which can itself build TIR).
 enum SiteStep {
-    Operand(ExpressionSiteId, ExprId),
-    Select { node: TemplateIrNodeId, end: usize },
+    Operand {
+        site: ExpressionSiteId,
+        expression: ExprId,
+        inherited: bool,
+    },
+    Select {
+        node: TemplateIrNodeId,
+        end: usize,
+    },
 }
 
 #[derive(Default)]
@@ -95,9 +104,12 @@ impl OrdinaryTemplateCalls {
             ExpressionOverlayPayloadCollector::new(Some(view.clone()), Some(expressions));
         collector.calls = Some(Self::default());
         collector.collect_template(view.store(), view.root_ref())?;
-        Ok(collector
-            .calls
-            .expect("ordinary site collection owns its schedule"))
+        Ok(collector.calls.unwrap_or_else(|| {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "ordinary overlay collection lost its call schedule"
+            )
+        }))
     }
 
     pub(crate) fn next_operand(
@@ -106,16 +118,15 @@ impl OrdinaryTemplateCalls {
         expressions: &AstExpressionBuilder,
         constants: &ConstValueStore,
         strings: &StringTable,
-    ) -> Result<Option<ExprId>, crate::compiler_frontend::ast::templates::error::TemplateError>
-    {
+    ) -> Result<Option<ExprId>, TemplateError> {
         while let Some(step) = self.steps.get(self.next) {
             self.next += 1;
             match *step {
-                SiteStep::Operand(site, id) => {
-                    let Some(&replacement) = self.completed.get(&id) else {
-                        return Ok(Some(id));
+                SiteStep::Operand { expression, .. } => {
+                    let Some(&replacement) = self.completed.get(&expression) else {
+                        return Ok(Some(expression));
                     };
-                    self.overrides.insert(site, replacement);
+                    self.record_override(replacement);
                 }
                 SiteStep::Select { node, end } => {
                     let control = store.get_node(node).unwrap_or_else(|| {
@@ -133,12 +144,7 @@ impl OrdinaryTemplateCalls {
                             self.overrides
                                 .get(selector_site_id)
                                 .copied()
-                                .unwrap_or_else(|| {
-                                    crate::compiler_bug!(
-                                        CompilerStage::AstConstruction,
-                                        "ordinary conditional has no completed selector"
-                                    )
-                                }),
+                                .unwrap_or_else(|| selector.condition_expression()),
                             expressions,
                             constants,
                         )?,
@@ -159,7 +165,7 @@ impl OrdinaryTemplateCalls {
                                 TemplateLoopHeader::Conditional { .. } => None,
                             };
                             if let Some(step) = step {
-                                crate::compiler_frontend::ast::statements::loop_headers::validate_nonzero_step(expressions.view(step)?, constants)?;
+                                validate_nonzero_step(expressions.view(step)?, constants)?;
                             }
                             header.skips_body(expressions, constants, strings)?
                         }
@@ -178,14 +184,27 @@ impl OrdinaryTemplateCalls {
     }
 
     pub(crate) fn complete_operand(&mut self, id: ExprId, replacement: ExprId) {
-        let SiteStep::Operand(site, _) = self.steps[self.next - 1] else {
+        self.completed.insert(id, replacement);
+        self.record_override(replacement);
+    }
+
+    fn record_override(&mut self, replacement: ExprId) {
+        let SiteStep::Operand {
+            site,
+            expression,
+            inherited,
+        } = self.steps[self.next - 1]
+        else {
             crate::compiler_bug!(
                 CompilerStage::AstConstruction,
                 "template continuation resumed without an operand"
             )
         };
-        self.completed.insert(id, replacement);
-        self.overrides.insert(site, replacement);
+        // Structural sites already fall back to their original expression.
+        // A descendant overlay may be visible only during this traversal.
+        if inherited || replacement != expression {
+            self.overrides.insert(site, replacement);
+        }
     }
 
     pub(crate) fn install(
@@ -1187,7 +1206,11 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
         precedence: Option<usize>,
     ) {
         if let Some(calls) = &mut self.calls {
-            calls.steps.push(SiteStep::Operand(site_id, expression));
+            calls.steps.push(SiteStep::Operand {
+                site: site_id,
+                expression,
+                inherited: precedence.is_some(),
+            });
             return;
         }
         match self.payloads.entry(site_id) {

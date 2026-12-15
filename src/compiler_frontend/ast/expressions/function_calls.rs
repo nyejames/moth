@@ -740,10 +740,11 @@ pub(crate) fn validate_const_call_arguments(
     if context.is_const_body() {
         // These declarations must finish before the enclosing executable
         // exists. Its partial registry cannot decide which calls are legal.
-        let reason = if context.is_local_const_initializer() {
-            CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal
-        } else if context.in_required_declaration() {
+        // Removing a local `#` does not remove a directive's own obligation.
+        let reason = if context.in_required_declaration() {
             CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective
+        } else if context.is_local_const_initializer() {
+            CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal
         } else {
             return Ok(());
         };

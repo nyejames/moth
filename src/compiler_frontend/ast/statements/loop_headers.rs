@@ -2598,18 +2598,28 @@ fn declare_loop_binding(
 }
 
 // Detect a static zero so `by 0` ranges and collection steps get a targeted diagnostic.
-pub(crate) fn is_zero_numeric_literal(
-    expression: ExpressionView<'_>,
+fn is_zero_numeric_literal(
+    mut expression: ExpressionView<'_>,
     const_values: &ConstValueStore,
 ) -> bool {
-    let ExpressionOperationView::Constant(value) = expression.operation() else {
+    // A step can be widened before a staged call supplies the scalar. The
+    // conversion preserves zero, whether stored as an AST edge or as content.
+    while let ExpressionOperationView::Coerce { value, .. } = expression.operation() {
+        expression = value;
+    }
+    let ExpressionOperationView::Constant(mut value) = expression.operation() else {
         return false;
     };
-    match const_values.payload(value) {
-        Some(ConstValuePayload::FixedScalar(scalar)) => {
-            scalar.as_i64() == Some(0) || scalar.as_u64() == Some(0) || scalar.as_f64() == Some(0.0)
+    loop {
+        match const_values.payload(value) {
+            Some(ConstValuePayload::Coerced(inner)) => value = *inner,
+            Some(ConstValuePayload::FixedScalar(scalar)) => {
+                return scalar.as_i64() == Some(0)
+                    || scalar.as_u64() == Some(0)
+                    || scalar.as_f64() == Some(0.0);
+            }
+            Some(ConstValuePayload::Number(number)) => return number.to_integer_exact() == Ok(0),
+            _ => return false,
         }
-        Some(ConstValuePayload::Number(number)) => number.to_integer_exact() == Ok(0),
-        _ => false,
     }
 }

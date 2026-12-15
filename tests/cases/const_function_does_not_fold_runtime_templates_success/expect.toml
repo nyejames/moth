@@ -3,4 +3,4 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "  ok1121;2;3;PYZ |(1)()()|(A)/(A)() "
+rendered_output_exact = "  ok1121;2;3;PYZ |(1)()()|(A)/(A)()|123 "

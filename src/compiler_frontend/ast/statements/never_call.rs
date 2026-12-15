@@ -10,17 +10,21 @@
 //! validated them. Receiver methods retain the receiver separately from declared arguments.
 //! HIR lowers this payload into the terminating call statement.
 
+use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallArgument};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::expressions::parse_expression::validate_completed_typed_errors;
 use crate::compiler_frontend::compiler_messages::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::InvalidCallShapeReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalFunctionId;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathId;
-use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 /// The resolved callee identity of one Never call.
 ///
@@ -76,20 +80,27 @@ impl NeverCall {
     /// without disturbing their parameter slots.
     pub(crate) fn complete_operand_calls(
         &mut self,
-        context: &crate::compiler_frontend::ast::ScopeContext,
-        types: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
+        context: &ScopeContext,
+        types: &TypeEnvironment,
         builder: &mut AstExpressionBuilder,
-        constants: &mut crate::compiler_frontend::ast::const_values::ConstValueStore,
-        strings: &mut crate::compiler_frontend::symbols::string_interning::StringTable,
-        paths: &crate::compiler_frontend::symbols::path_interner::PathInternerFork,
+        constants: &mut ConstValueStore,
+        strings: &mut StringTable,
+        paths: &PathInternerFork,
     ) -> Result<(), ExpressionParseError> {
         if !context.completes_calls_eagerly() || context.stages_expression_calls() {
             return Ok(());
         }
         let mut complete = |id: &mut ExprId| -> Result<(), ExpressionParseError> {
-            *id = crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls(
-                context, builder.own(*id), types, builder, constants, strings, paths,
-            )?.id();
+            *id = complete_required_const_calls(
+                context,
+                builder.own(*id),
+                types,
+                builder,
+                constants,
+                strings,
+                paths,
+            )?
+            .id();
             Ok(())
         };
         if let Some((receiver, _)) = &mut self.receiver {

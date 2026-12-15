@@ -7,6 +7,7 @@ use super::error::ExpressionParseError;
 use super::expression_store::{AstExpressionBuilder, OwnedExpr};
 use crate::ast_log;
 use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::const_eval::ConstantFoldError;
 use crate::compiler_frontend::ast::const_values::const_execution::publish_eager_ordered;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValueMetadata, ConstValuePayload, ConstValueStore,
@@ -23,15 +24,18 @@ use crate::compiler_frontend::ast::templates::template_folding::{
     OrderedTemplateItems, TemplateEmission,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplatePreparationMode, TemplatePreparationOutcome, TemplateReceivingEvidence,
-    TemplateTirPhase, TirView, fold_prepared_template, prepare_tir_view_with_source_scope,
+    TemplatePreparation, TemplatePreparationMode, TemplatePreparationOutcome,
+    TemplateReceivingEvidence, TemplateTirPhase, TirView, fold_prepared_template,
+    prepare_tir_view_with_source_scope,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateSlotReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::SUPPLIED_DIRECTIVE_NAME;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -124,7 +128,7 @@ pub(super) fn parse_template_expression(
     let expected = receiving.expected;
     let required = context.kind.is_constant_context()
         || context.retains_required_calls() && !context.in_discarded_payload();
-    let template = if required {
+    let construction = if required {
         Template::new_const_required_with_type_interner(
             token_stream,
             context.scope,
@@ -141,7 +145,6 @@ pub(super) fn parse_template_expression(
         // Const-required preparation proves a distinct semantic mode. This
         // expression path intentionally prepares the resulting template again
         // in `Value` mode below because runtime dependence is valid here.
-        .map(|construction| construction.template)
     } else {
         Template::new_with_type_interner(
             token_stream,
@@ -156,6 +159,7 @@ pub(super) fn parse_template_expression(
             string_table,
             path_fork,
         )
+        .and_then(|construction| construction.into_expression(&template_context, expression_builder))
     }
     .map_err(|error| match error {
         crate::compiler_frontend::ast::templates::error::TemplateError::DeferredConstruction(template) => {
@@ -173,6 +177,7 @@ pub(super) fn parse_template_expression(
         error => ExpressionParseError::from(error),
     })?;
 
+    let template = construction.template;
     let (template_kind, output) = {
         let store = template_context.template_ir_store.borrow();
         store
@@ -226,6 +231,7 @@ pub(super) fn parse_template_expression(
                 template_span,
                 *value_mode,
                 &template_context,
+                (!required).then_some(&construction.preparation),
                 !required && context.has_const_functions() && !context.is_const_body(),
                 expression_builder,
                 const_values,
@@ -292,15 +298,16 @@ pub(super) fn parse_template_expression(
 )]
 pub(crate) fn try_fold_template_expression(
     template: &Template,
-    template_span: Option<crate::compiler_frontend::source::SourceSpan>,
+    template_span: Option<SourceSpan>,
     value_mode: ValueMode,
     context: &ScopeContext,
+    prepared_value: Option<&TemplatePreparation>,
     retain_for_argument_validation: bool,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
-    types: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
-) -> Result<Option<OwnedExpr>, crate::compiler_frontend::ast::const_eval::ConstantFoldError> {
+    types: &TypeEnvironment,
+) -> Result<Option<OwnedExpr>, ConstantFoldError> {
     let store = context.template_ir_store.borrow();
     let reference = template.tir_reference;
     let view = TirView::with_minimum_phase(
@@ -310,13 +317,19 @@ pub(crate) fn try_fold_template_expression(
         TemplateTirPhase::Composed,
         reference.context,
     )?;
-    let preparation = prepare_tir_view_with_source_scope(
-        &view,
-        expression_builder,
-        const_values,
-        TemplatePreparationMode::Value,
-        context,
-    )?;
+    let prepared;
+    let preparation = if let Some(value) = prepared_value {
+        value
+    } else {
+        prepared = prepare_tir_view_with_source_scope(
+            &view,
+            expression_builder,
+            const_values,
+            TemplatePreparationMode::Value,
+            context,
+        )?;
+        &prepared
+    };
     if !matches!(preparation.outcome, TemplatePreparationOutcome::Foldable)
         // A discarded call still validates its arguments. Keep the original
         // sites only until the enclosing expression has checked eligibility.
@@ -341,7 +354,7 @@ pub(crate) fn try_fold_template_expression(
         if output.is_ordered() {
             fold_context.eager_ordered_types = Some(types);
         }
-        fold_prepared_template(&preparation, view, &mut fold_context)?
+        fold_prepared_template(preparation, view, &mut fold_context)?
     };
     if output.is_ordered()
         && context.kind.is_constant_context()

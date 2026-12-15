@@ -71,8 +71,9 @@ pub(crate) enum TemplatePreparationMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TemplatePreparationFacts {
     pub(crate) is_const_evaluable_shape: bool,
-    /// Folding before the consumer is known would erase an obligation
-    /// checked only in `ConstRequired`, even under a skipped selector.
+    /// Early folding would erase a const consumer's obligation: checking
+    /// discarded argument eligibility or rejecting a const-only loop violation.
+    /// Executable-aware value preparation can settle the former before selection.
     pub(crate) needs_const_validation: bool,
     pub(crate) has_retained_numeric_intakes: bool,
     pub(crate) has_unfilled_slot_occurrences: bool,

@@ -167,7 +167,8 @@ fn parse_statement_template(
         receiving,
         string_table,
         path_fork,
-    )?;
+    )?
+    .template;
     let placement_error = {
         let store = context.template_ir_store.borrow();
         let template_ir = store

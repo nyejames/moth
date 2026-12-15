@@ -35,7 +35,10 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOp, ExpressionOperationView, ExpressionView,
     LogicalOperator, OccurrenceFacts, PlaceProjectionView, SuccessShape,
 };
+use crate::compiler_frontend::ast::expressions::parse_expression_templates::try_fold_template_expression;
+use crate::compiler_frontend::ast::statements::collections::check_completed_map_keys;
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
+use crate::compiler_frontend::ast::templates::template::TemplateType;
 use crate::compiler_frontend::ast::templates::tir::{
     OrdinaryTemplateCalls, TirView, prove_fixed_template_capacity,
 };
@@ -699,6 +702,7 @@ impl RewriteWalk<'_, '_> {
         if let Some(calls) = calls {
             let store = &services.scope.template_ir_store;
             let reference = &mut template.tir_reference;
+            let intake = *reference;
             reference.context = calls.install(&mut store.borrow_mut(), reference.context)?;
             let bound = {
                 let store = store.borrow();
@@ -718,13 +722,30 @@ impl RewriteWalk<'_, '_> {
                     .borrow_mut()
                     .set_capacity_bound(reference.root, bound)?;
             }
+            // This proof covered the complete selected tree. A growable root
+            // stores no bound, but its fixed children must not be checked again
+            // against the superseded intake view.
+            services
+                .scope
+                .numeric_state_mut()
+                .retire_capacity_proof(intake);
         }
         let mode = original.value_mode();
         let span = original.span();
-        if self.argument_depth == 0 && let Some(value) = crate::compiler_frontend::ast::expressions::parse_expression_templates::try_fold_template_expression(
-            &template, span, mode, services.scope, false, services.builder,
-            services.constants, services.string_table, services.types,
-        )? {
+        if self.argument_depth == 0
+            && let Some(value) = try_fold_template_expression(
+                &template,
+                span,
+                mode,
+                services.scope,
+                None,
+                false,
+                services.builder,
+                services.constants,
+                services.string_table,
+                services.types,
+            )?
+        {
             self.results.push((expression, value.id()));
             return Ok(());
         }
@@ -791,12 +812,9 @@ impl RewriteWalk<'_, '_> {
             // It has no selected call, but its ordered result still belongs
             // to ordinary publication, not the text-only finalizer.
             if self.argument_depth == 0
-                && store.get_template(reference.root).is_some_and(|root| {
-                    matches!(
-                        root.kind,
-                        crate::compiler_frontend::ast::templates::template::TemplateType::String
-                    )
-                })
+                && store
+                    .get_template(reference.root)
+                    .is_some_and(|root| matches!(root.kind, TemplateType::String))
             {
                 drop(store);
                 return self.finish_ordinary_template(expression, None);
@@ -1125,7 +1143,7 @@ impl RewriteWalk<'_, '_> {
                         &self.interpreter.scope.template_ir_store.borrow(),
                     )?
                 {
-                    crate::compiler_frontend::ast::statements::collections::check_completed_map_keys(
+                    check_completed_map_keys(
                         entries.iter().map(|entry| entry.key()),
                         self.interpreter.constants,
                         self.interpreter.string_table,
@@ -1163,6 +1181,17 @@ impl RewriteWalk<'_, '_> {
                     services,
                     self.interpreter.types,
                 )?
+            } else if expression == self.root
+                || matches!(self.interpreter.builder.view(rewritten)?.operation(),
+                ExpressionOperationView::NumericBinary { left, right, facts }
+                | ExpressionOperationView::Compare { left, right, facts }
+                if !facts.is_dec_power() && replacements.iter().zip([left, right]).any(|(&(old, new), operand)| old != new && !matches!(operand.operation(), ExpressionOperationView::Constant(_))))
+            {
+                // The evaluator folds the root after provenance is attached.
+                // Below it a rewritten runtime operand already rules out a
+                // constant result. Do not rewalk that prefix. Dec exponents
+                // defer their own checks to the enclosing power.
+                ConstantFoldOutcome::NotConstant(rewritten)
             } else {
                 constant_fold(
                     rewritten,

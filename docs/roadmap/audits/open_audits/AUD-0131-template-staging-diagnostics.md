@@ -23,7 +23,7 @@ Syntax migration Phase 5, [AUD-0124](../closed_audits/AUD-0124-template-completi
 
 ### AUD-0131-F01: Prefer the mandatory directive reason inside local constants
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Diagnostics`
 
 #### Evidence
@@ -57,6 +57,10 @@ Add nested `$slot`, `$before` and `$after`, ordinary and local constant, free an
 #### Linked findings
 
 None.
+
+## Triage
+
+Accepted against `bf0e29db3f`. Reproduced in all twelve explicit-local cases: removing `#` still rejects the same free or method call in each directive. Prefer the specific mandatory reason only in the overlap.
 
 ## Checked and clean
 

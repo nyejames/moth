@@ -9,6 +9,7 @@ use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
 use crate::compiler_frontend::ast::expressions::expression::ConstRecordState;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{
@@ -1059,8 +1060,15 @@ pub fn parse_field_access(
         && context.completes_calls_eagerly()
         && !context.stages_expression_calls()
     {
-        expression = crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls(
-            context, expression, type_interner.environment(), expression_builder, const_values, string_table, path_fork)?;
+        expression = complete_required_const_calls(
+            context,
+            expression,
+            type_interner.environment(),
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        )?;
     }
     if token_stream.current_tag().is_assignment_operator() {
         return Ok(ParsedPostfixExpression::Value(expression));

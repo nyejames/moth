@@ -23,7 +23,7 @@ Syntax migration Phase 5, [AUD-0125](../closed_audits/AUD-0125-template-completi
 
 ### AUD-0132-F01: Avoid rewalking completed runtime subtrees at each changed ancestor
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Performance`
 
 #### Evidence
@@ -60,7 +60,7 @@ None.
 
 ### AUD-0132-F02: Keep unchanged ordinary operands out of published expression overrides
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Performance`
 
 #### Evidence
@@ -94,6 +94,10 @@ Compare published entries and lookup comparisons for flat mixed templates of sev
 #### Linked findings
 
 None.
+
+## Triage
+
+Accepted against `bf0e29db3f`. Remove repeated same-policy work, not the earlier operand check. Limit publication to actual replacements while preserving inherited overlay authority. Count entries on matched mixed witnesses. No global cache, operator policy redesign or speed claim.
 
 ## Checked and clean
 

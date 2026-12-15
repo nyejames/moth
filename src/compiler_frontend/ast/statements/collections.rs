@@ -2047,7 +2047,7 @@ fn record_known_map_key(
     key: ExpressionView<'_>,
     const_values: &ConstValueStore,
     string_table: &mut StringTable,
-) -> Result<(), crate::compiler_frontend::compiler_messages::DiagnosticDraft> {
+) -> Result<(), DiagnosticDraft> {
     let Some(known_key) = try_extract_known_map_key(key, const_values, string_table) else {
         return Ok(());
     };
@@ -2087,7 +2087,7 @@ pub(crate) fn check_completed_map_keys<'a>(
     keys: impl Iterator<Item = ExpressionView<'a>>,
     constants: &ConstValueStore,
     strings: &mut StringTable,
-) -> Result<(), crate::compiler_frontend::compiler_messages::DiagnosticDraft> {
+) -> Result<(), DiagnosticDraft> {
     let mut known = KnownMapKeys::default();
     for key in keys {
         record_known_map_key(&mut known, key, constants, strings)?;

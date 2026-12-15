@@ -1893,17 +1893,23 @@ fn const_body_directives_cannot_depend_on_partially_prepared_callees() {
             format!("[$before {callee}:[:z]]"),
             format!("[$after [:[{callee}]]:[:z]]"),
         ] {
-            let body = format!("read #{{-> String: return {template}}}");
-            for (first, second) in [(declaration, body.as_str()), (body.as_str(), declaration)] {
-                let source = format!("Record = |value I32|\n{first}\n{second}\n");
-                let failure = parse_single_file_ast_diagnostic(&source);
-                let diagnostic = assert_ast_diagnostic(
-                    &failure,
-                    "MOTH-RULE-0053",
-                    Some("compile_time_evaluation_error.const_call_in_const_body_directive"),
-                );
-                assert_eq!(ast_error_count(&failure), 1, "{source}");
-                assert_spread_span(ast_error_primary_span(diagnostic), &source, "label()", 5);
+            for body in [
+                format!("read #{{-> String: return {template}}}"),
+                format!("read #{{-> String:\n value #String = {template}\n return value}}"),
+                format!("read #{{-> String:\n value String = {template}\n return value}}"),
+            ] {
+                for (first, second) in [(declaration, body.as_str()), (body.as_str(), declaration)]
+                {
+                    let source = format!("Record = |value I32|\n{first}\n{second}\n");
+                    let failure = parse_single_file_ast_diagnostic(&source);
+                    let diagnostic = assert_ast_diagnostic(
+                        &failure,
+                        "MOTH-RULE-0053",
+                        Some("compile_time_evaluation_error.const_call_in_const_body_directive"),
+                    );
+                    assert_eq!(ast_error_count(&failure), 1, "{source}");
+                    assert_spread_span(ast_error_primary_span(diagnostic), &source, "label()", 5);
+                }
             }
         }
     }
@@ -2053,13 +2059,87 @@ fn staged_slot_arguments_remain_closed_and_run_once_before_replay() {
                  echo #{{text {output} -> {output}: return text}}\n\
                  result = echo({application})\n"
             );
-            let (ast, _, _) = parse_single_file_ast(&source);
+            let (ast, _, strings) = parse_single_file_ast(&source);
             assert_eq!(
                 ast.const_values.execution_meter().borrow().entered_calls,
                 2,
                 "{source}"
             );
+            match folded_result(&ast) {
+                ConstValuePayload::String(ConstStringValue::Text(id)) if output == "String" => {
+                    assert_eq!(strings.resolve(*id), "33", "{source}");
+                }
+                ConstValuePayload::Collection(items) if output != "String" => {
+                    assert_eq!(items.len(), 2, "{source}");
+                    for item in items {
+                        assert!(
+                            matches!(
+                                ast.const_values.payload(*item),
+                                Some(ConstValuePayload::Char('3'))
+                            ),
+                            "{source}"
+                        );
+                    }
+                }
+                _ => panic!("expected repeated text for {source}"),
+            }
+            if output == "[22 Char]" {
+                let narrow = source.replace("[22 Char]", "[21 Char]");
+                let failure = parse_single_file_ast_diagnostic(&narrow);
+                let diagnostic = assert_ast_diagnostic(
+                    &failure,
+                    "MOTH-SYNTAX-0016",
+                    Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+                );
+                assert_spread_span(ast_error_primary_span(diagnostic), &narrow, "[frame", 1);
+                assert_eq!(ast_error_count(&failure), 1);
+            }
         }
+    }
+}
+
+#[test]
+fn ordinary_hidden_and_reordered_slots_capture_in_source_order() {
+    let calls =
+        "divide #{n I32 -> I32: return 6 // n}\noverflow #{n I32 -> I32: return 2147483647 + n}\n";
+    let hidden = "frame #String = [:X[$supplied show:[$slot a]]]\n";
+    let valid = format!("{calls}{hidden}result = [frame:[$in a:[divide(2)]]]\n");
+    let (ast, _, strings) = parse_single_file_ast(&valid);
+    let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast) else {
+        panic!("expected visible part of the wrapper");
+    };
+    assert_eq!(strings.resolve(*text), "X");
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+    for (body, reason, marker) in [
+        (format!("{hidden}result = [frame:[$in a:[divide(0)]]]"), "divide_by_zero", "//"),
+        (format!("{hidden}read {{n I32 -> String: return [frame:[$in a:[n][divide(0)]]]}}"), "divide_by_zero", "//"),
+        ("frame #String = [:X[$slot b][$slot a]]\nresult = [frame:[$in a:[divide(0)]][$in b:[overflow(1)]]]".to_owned(), "divide_by_zero", "//"),
+        ("frame #String = [:X[$slot b][$slot a]]\nresult = [frame:[$in b:[overflow(1)]][$in a:[divide(0)]]]".to_owned(), "integer_overflow", "+"),
+    ] {
+        let source = format!("{calls}{body}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0053", Some(&format!("compile_time_evaluation_error.{reason}")));
+        assert_spread_span(ast_error_primary_span(diagnostic), &source, marker, marker.len());
+    }
+}
+
+#[test]
+fn grouped_ordered_arguments_distinguish_skipped_and_selected_empty() {
+    for (child, expected) in [
+        ("if off():[1]", &[7, 2][..]),
+        ("if not off():[empty]", &[7, 7, 2][..]),
+    ] {
+        let source = format!(
+            "off #{{-> Bool: return false}}\nframe #[I32] = [:[$slot]]\nempty #[I32] = []\n\
+            echo #{{v [I32] -> [I32]: return v}}\nresult = echo([$before 7:[([frame:[{child}]])][2]])\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_i32_items(
+            &ast.const_values,
+            folded_collection(&ast, &source),
+            expected,
+        );
+        assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
     }
 }
 
@@ -2134,6 +2214,35 @@ fn ordinary_loop_captures_follow_header_and_precede_body_only_on_entry() {
     );
     let (ast, _, _) = parse_single_file_ast(&source);
     assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+    for construction in [
+        "[frame, divide(0), loop 0 to 1:[if false:x]]",
+        "[guard, loop 0 to 1:[divide(0)]]",
+    ] {
+        let source =
+            format!("{header}guard #String = [:X[$supplied:Y]]\nresult = {construction}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.divide_by_zero"),
+        );
+        assert_spread_span(ast_error_primary_span(diagnostic), &source, "//", 2);
+    }
+    for (slots, construction) in [
+        ("[$supplied:Y]", "[guard, loop 0 to 0:[divide(0)]]"),
+        (
+            "[$supplied key:Y]",
+            "[guard:[$in key:[loop 0 to 1:[divide(0)]]]]",
+        ),
+    ] {
+        let source = format!("{header}guard #String = [:X{slots}]\nresult = {construction}\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_eq!(
+            ast.const_values.execution_meter().borrow().entered_calls,
+            0,
+            "{source}"
+        );
+    }
 }
 
 #[test]
@@ -2148,6 +2257,64 @@ fn retained_numeric_capacity_uses_the_selected_view() {
         "MOTH-SYNTAX-0016",
         Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
     );
+}
+
+#[test]
+fn a_growable_numeric_root_keeps_its_fixed_childs_selected_proof() {
+    for amount in ["amount = 2", "amount I32 = 2"] {
+        for (payload, calls, selected) in [
+            ("[label()]", 1, true),
+            ("[if off():[label()]]", 1, false),
+            ("[if not off():[label()]]", 2, true),
+        ] {
+            let source = format!(
+                "off #{{-> Bool: return false}}\nlabel #{{-> String: return \"a\"}}\n\
+                frame #[2 Char] = [:x[$slot]]\nread {{n I32 -> String:\n {amount}\n return [:[amount][n][frame:{payload}]]}}\n"
+            );
+            let (ast, _, _) = parse_single_file_ast(&source);
+            assert_eq!(
+                ast.const_values.execution_meter().borrow().entered_calls,
+                calls,
+                "{source}"
+            );
+            let wide = source.replace("\"a\"", "\"ab\"");
+            if !selected {
+                let (ast, _, _) = parse_single_file_ast(&wide);
+                assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+            } else {
+                let failure = parse_single_file_ast_diagnostic(&wide);
+                let diagnostic = assert_ast_diagnostic(
+                    &failure,
+                    "MOTH-SYNTAX-0016",
+                    Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+                );
+                assert_eq!(ast_error_count(&failure), 1);
+                assert_spread_span(ast_error_primary_span(diagnostic), &wide, "[frame:", 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn selected_proofs_do_not_retire_independent_numeric_receivers() {
+    let header = "label #{-> String: return \"a\"}\nframe #[2 Char] = [:x[$slot]]\n\
+        read {n I32, text String -> String:\n amount = 2\n";
+    let selected = "good String = [:[amount][n][frame:[label()]]]";
+    let unbounded = "unknown [32 Char] = [:[amount][text]]";
+    let wide = "wide [1 Char] = [:x[amount]]";
+    for (first, second, reason) in [
+        (unbounded, wide, "unproven_fixed_capacity"),
+        (wide, unbounded, "initializer_exceeds_fixed_capacity"),
+    ] {
+        let source = format!("{header} {first}\n {selected}\n {second}\n return good }}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some(&format!("invalid_collection_type.{reason}")),
+        );
+        assert_eq!(ast_error_count(&failure), 1, "{source}");
+    }
 }
 
 #[test]

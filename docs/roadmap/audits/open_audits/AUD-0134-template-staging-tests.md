@@ -27,7 +27,7 @@ Syntax migration Phase 5, [AUD-0127](../closed_audits/AUD-0127-template-completi
 
 ### AUD-0134-F01: Protect ordinary named-call evaluation and slot restoration
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Tests`
 
 #### Evidence
@@ -64,7 +64,7 @@ None.
 
 ### AUD-0134-F02: Protect hidden and reordered ordinary value-slot captures
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Tests`
 
 #### Evidence
@@ -101,7 +101,7 @@ None.
 
 ### AUD-0134-F03: Distinguish ordinary loop entry from emission and guard-only payloads
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Tests`
 
 #### Evidence
@@ -138,7 +138,7 @@ None.
 
 ### AUD-0134-F04: Assert repeated staged fixed-character results and the tight bound
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Tests`
 
 #### Evidence
@@ -175,7 +175,7 @@ None.
 
 ### AUD-0134-F05: Assert ordered grouped no-output inside an ordinary const-call argument
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Tests`
 
 #### Evidence
@@ -209,6 +209,10 @@ focused `cargo test --locked -p moth --lib` filters `ordered_construction_tests:
 #### Linked findings
 
 None.
+
+## Triage
+
+Accepted against `bf0e29db3f`. Saved outcomes demonstrate the gaps; add focused tracked value, order, attribution and count checks in the existing owners. Do not reorganise the wider inventory before Phase 6.
 
 ## Checked and clean
 

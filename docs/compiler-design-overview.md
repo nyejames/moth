@@ -659,8 +659,11 @@ check. A decorator operand completes even when no child emits; selected
 children reuse its value. This also applies to ordinary expressions, including
 runtime calls, returns and mixed runtime templates. Retain typed work until
 the enclosing expression's mandatory operands are complete. Then select and
-evaluate required calls once in authored order without requiring runtime
-siblings to be constant, independently of the declaration schedule.
+evaluate required arguments once in authored order without requiring runtime
+siblings to be constant, independently of the declaration schedule. A loop
+header determines entry before the other arguments in its head, including
+those written earlier. Capture them once before the first body execution,
+not on first output. A zero-trip loop never captures them.
 
 Inside a const function, explicit local `#` bindings, slot defaults and child
 decorator operands must finish while the body is being prepared. Until body

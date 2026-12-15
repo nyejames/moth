@@ -72,7 +72,7 @@ use crate::compiler_frontend::type_coercion::parse_context::{
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass};
 use moth_lexical::numeric::grammar::NumericLiteralKind;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1861,8 +1861,11 @@ pub(crate) struct NumericConstructionState {
     /// Edges of declared-substitution nodes, addressed by the ranges those nodes hold.
     declared_bindings: Vec<KnownShapeBinding>,
     template_literal_constraints: Vec<TemplateLiteralConstraint>,
-    /// Fixed constructions whose bounds depend on this body's retained numeric operands.
-    pub(crate) pending_capacity_proofs: Vec<TemplateTirReference>,
+    /// Constructions with retained operands, in diagnostic order. A growable
+    /// root can still contain fixed receivers.
+    capacity_proof_order: Vec<TemplateTirReference>,
+    /// Only bodies that retire superseded views need keyed membership.
+    pending_capacity_views: Option<FxHashSet<TemplateTirReference>>,
     /// True once the owning body has completed and released its construction tables.
     released: bool,
 }
@@ -1889,9 +1892,35 @@ impl NumericConstructionState {
             forward_producers: Vec::new(),
             declared_bindings: Vec::new(),
             template_literal_constraints: Vec::new(),
-            pending_capacity_proofs: Vec::new(),
+            capacity_proof_order: Vec::new(),
+            pending_capacity_views: None,
             released: false,
         }
+    }
+
+    pub(crate) fn defer_capacity_proof(&mut self, view: TemplateTirReference) {
+        self.capacity_proof_order.push(view);
+        if let Some(pending) = &mut self.pending_capacity_views {
+            pending.insert(view);
+        }
+    }
+
+    pub(crate) fn retire_capacity_proof(&mut self, view: TemplateTirReference) {
+        if self.capacity_proof_order.is_empty() {
+            return;
+        }
+        self.pending_capacity_views
+            .get_or_insert_with(|| self.capacity_proof_order.iter().copied().collect())
+            .remove(&view);
+    }
+
+    pub(crate) fn take_capacity_proofs(
+        &mut self,
+    ) -> impl Iterator<Item = TemplateTirReference> + use<> {
+        let pending = self.pending_capacity_views.take();
+        std::mem::take(&mut self.capacity_proof_order)
+            .into_iter()
+            .filter(move |view| pending.as_ref().is_none_or(|set| set.contains(view)))
     }
 
     pub(crate) fn defer_template_literal_hint(
@@ -2752,7 +2781,8 @@ impl NumericConstructionState {
         self.forward_producers = Vec::new();
         self.declared_bindings = Vec::new();
         self.template_literal_constraints = Vec::new();
-        self.pending_capacity_proofs = Vec::new();
+        self.capacity_proof_order = Vec::new();
+        self.pending_capacity_views = None;
         self.released = true;
     }
 

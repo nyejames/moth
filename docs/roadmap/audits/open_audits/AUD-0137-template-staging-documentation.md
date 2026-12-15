@@ -25,7 +25,7 @@ Syntax migration Phase 5, [AUD-0130](../closed_audits/AUD-0130-template-completi
 
 ### AUD-0137-F01: Qualify written-order execution for template loop heads
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Documentation`
 
 #### Evidence
@@ -63,6 +63,10 @@ Check header, omitted-output and zero-trip controls, the integration loop captur
 #### Linked findings
 
 AUD-0134-F03.
+
+## Triage
+
+Accepted against `bf0e29db3f`. Explain first-entry order and zero trips in the reference and qualify the two overbroad claims. This records established behaviour, not a new exception.
 
 ## Checked and clean
 

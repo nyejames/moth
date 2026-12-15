@@ -1126,6 +1126,38 @@ fn rejects_zero_template_steps_completed_after_the_header_was_typed() {
 }
 
 #[test]
+fn staged_zero_steps_remain_static_after_float_widening() {
+    for (step, counter) in [("F16", "F32"), ("F32", "F64"), ("F64", "F64")] {
+        for zero in ["0.0", "-0.0"] {
+            let source = format!(
+                "stride #{{-> {step}: return {zero}}}\nread {{end {counter} -> String: return [loop 0.0 to end by stride():x]}}\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-SYNTAX-0029",
+                Some("invalid_loop_header.zero_loop_step"),
+            );
+            let range = ast_error_primary_span(diagnostic)
+                .unwrap()
+                .local()
+                .inline_range()
+                .unwrap();
+            assert_eq!(
+                range.start() as usize,
+                source.find("stride()").unwrap(),
+                "{source}"
+            );
+        }
+        let source = format!(
+            "stride #{{-> {step}: return 1.0}}\nread {{end {counter}, other {step} -> String: return [:[loop 0.0 to end by stride():x][loop 0.0 to end by other:y]]}}\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+    }
+}
+
+#[test]
 fn rejects_static_zero_loop_steps_for_both_loop_kinds() {
     // Range and collection steps share one zero-step reason and one wording.
     for (header, body) in [

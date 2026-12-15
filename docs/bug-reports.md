@@ -6,17 +6,9 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Catch statements can leak retained template replay
+### Nested ordinary calls can revisit an already dynamic prefix
 
-Suspected in Phase 5 ordinary staging. A standalone `[$html:x[amount]]` after `amount = 2` inside a block catch may send `DeferredConstruction` into the `statements/body_dispatch.rs` diagnostic-only consumer and report infrastructure failure instead of invalid placement. Compare explicit `I32` and inferred bindings with and without an unrelated const function.
-
-### Widened template steps can lose the static zero diagnostic
-
-Suspected in `statements/loop_headers.rs`. In `[loop 0.0 to end by zero():x]` with `end F64` and `zero #{-> F32: return 0.0}`, the staged result may reach the static check as an unrecognised numeric coercion. Compare the same-width call, narrower negative zero, nonzero and dynamic steps before runtime handoff.
-
-### Numeric completion may recheck a superseded capacity view
-
-Suspected in `statements/numeric_body_completion.rs`. An inferred numeric sibling can queue a growable root containing a fixed child such as `[frame:[label()]]`. The selected view can prove the child while the queued pre-selection view still contains an unbounded call. Compare a fitting and overflowing `[2 Char]` frame with `amount = 1` versus `amount I32 = 1` and both declaration schedules.
+Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I32: return wrap(wrap(wrap(n + one())))}` with runtime `wrap` and const `one` through `const_execution/rewrite.rs::complete` and `const_eval::constant_fold`. Distinguish source calls that cannot fold from host, Dec, multi-result and provenance obligations. Compare visited operands before changing any wider policy.
 
 ### Type advice can suggest a correction that cannot satisfy the receiver
 

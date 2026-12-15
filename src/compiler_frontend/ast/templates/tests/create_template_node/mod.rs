@@ -389,7 +389,8 @@ fn folded_template_output_with_style_directives(
         &mut string_table,
         &mut path_fork,
     )
-    .expect("template should parse");
+    .expect("template should parse")
+    .template;
     let folded = fold_template_in_context(
         &template,
         &context,

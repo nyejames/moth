@@ -23,7 +23,7 @@ Syntax migration Phase 5, [AUD-0129](../closed_audits/AUD-0129-template-completi
 
 ### AUD-0136-F01: Distinguish portable unresolved slots from local slot identities
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Comments`
 
 #### Evidence
@@ -60,7 +60,7 @@ AUD-0129-F03.
 
 ### AUD-0136-F02: Describe both consumers of deferred const validation
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Comments`
 
 #### Evidence
@@ -94,6 +94,10 @@ Comment-only. Trace `discarded_calls_validate_arguments_without_executing_siblin
 #### Linked findings
 
 None.
+
+## Triage
+
+Accepted against `bf0e29db3f`. Correct only the two inaccurate local claims. Preserve the boundary and eligibility checks.
 
 ## Checked and clean
 

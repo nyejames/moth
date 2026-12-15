@@ -30,7 +30,7 @@ Syntax migration Phase 5, [AUD-0128](../closed_audits/AUD-0128-template-completi
 
 ### AUD-0135-F01: Report a lost ordinary-call schedule through the compiler-bug lane
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Style`
 
 #### Evidence
@@ -67,7 +67,7 @@ AUD-0128-F01 (distinct site).
 
 ### AUD-0135-F02: Import staging dependencies instead of embedding full paths in calls
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Style`
 
 #### Evidence
@@ -101,6 +101,10 @@ focused compilation, formatting, Clippy and the Never/catch, numeric replay and 
 #### Linked findings
 
 None.
+
+## Triage
+
+Accepted against `bf0e29db3f`. Use the structured invariant path and import the listed staging dependencies without changing signatures or introducing service bundles.
 
 ## Checked and clean
 

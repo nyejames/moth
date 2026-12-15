@@ -50,6 +50,7 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::expressions::parse_expression_templates::retain_template_expression;
 use crate::compiler_frontend::ast::numeric_construction::BodyDraft;
 use crate::compiler_frontend::ast::statements::numeric_body_completion::complete_numeric_body;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -69,17 +70,12 @@ use crate::compiler_frontend::{
 
 const SYNTHETIC_CONTENT_CONSTANT_NAME: &str = "content";
 
-/// Template construction is the durable local error boundary for head/body/TIR work. It carries
-/// source diagnostics and internal TIR or retained-syntax failures separately until the AST
-/// caller selects its reporting lane.
-type TemplateConstructionResult = Result<Template, TemplateError>;
-
 /// The immediate result of nested template construction.
 ///
 /// `Template` remains the durable two-field handle. The preparation is carried
 /// only across the construction-to-fold boundary because it proves the exact
-/// view that construction just validated. Runtime-capable callers discard it;
-/// const-required callers pass it to folding. Storing it on the handle would
+/// view that construction just validated. Immediate folding can reuse it only
+/// in the same mode and view. Storing it on the handle would
 /// make preparation part of durable template identity.
 #[derive(Debug)]
 pub(crate) struct PreparedTemplateConstruction {
@@ -91,6 +87,77 @@ pub(crate) struct PreparedTemplateConstruction {
 }
 
 type PreparedTemplateConstructionResult = Result<PreparedTemplateConstruction, TemplateError>;
+
+impl PreparedTemplateConstruction {
+    /// Only an expression consumer can retain a typed value for numeric replay.
+    /// Statement placement and entry fragments consume the parsed root directly.
+    pub(crate) fn into_expression(
+        self,
+        context: &ScopeContext,
+        expression_builder: &AstExpressionBuilder,
+    ) -> PreparedTemplateConstructionResult {
+        if context.stages_expression_calls() && self.preparation.facts.has_retained_numeric_intakes
+        {
+            use super::tir::{TemplatePayload, walk_tir_view_failure_payloads};
+            use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
+            use crate::compiler_frontend::ast::expressions::parse_expression::typed_error_summary_from_operands;
+            use crate::compiler_frontend::ast::numeric_known_shape::KnownShape;
+            let template = &self.template;
+            let reference = template.tir_reference;
+            let store = context.template_ir_store.borrow();
+            let view = TirView::new(&store, reference.root, reference.phase, reference.context)?;
+            let root = view.root_template()?;
+            // Helpers must still pass through expression-position validation.
+            if !matches!(
+                root.kind,
+                TemplateType::StringFunction | TemplateType::String
+            ) {
+                return Ok(self);
+            }
+            let skips_parent_child_wrappers = root.style.skip_parent_child_wrappers;
+            let shape = context
+                .numeric_state_mut()
+                .intern_shape(KnownShape::Concrete {
+                    type_id: root.output.result_type(),
+                    span: template.span,
+                })?;
+            let mut positions = Vec::new();
+            let numeric = context.numeric_state();
+            let typed_errors = typed_error_summary_from_operands(expression_builder, |visit| {
+                walk_tir_view_failure_payloads(&view, expression_builder, &mut |payload| {
+                    match payload {
+                        TemplatePayload::Expression(value) => {
+                            visit(&[ExpressionRpnItem::Operand(value.id())])
+                        }
+                        TemplatePayload::Retained(node) => {
+                            positions.push(node);
+                            store.visit_retained_operand_fragments(node, &numeric, visit)
+                        }
+                        TemplatePayload::LoopFailure(_) => Ok(()),
+                    }
+                })
+            })?;
+            drop(numeric);
+            drop(store);
+            context
+                .template_ir_store
+                .borrow_mut()
+                .transfer_template_intakes_to_replay(context.numeric_domain_id(), &positions)?;
+            return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
+                DeferredTemplateConstruction {
+                    shape,
+                    skips_parent_child_wrappers,
+                    typed_errors,
+                    replay: std::cell::RefCell::new(TemplateReplay::Typed {
+                        template: self.template,
+                        positions,
+                    }),
+                },
+            )));
+        }
+        Ok(self)
+    }
+}
 
 pub(crate) struct TemplateFrame {
     construction: TemplateConstructionContext,
@@ -244,10 +311,10 @@ impl Template {
         receiving: TemplateReceivingEvidence,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
-    ) -> TemplateConstructionResult {
+    ) -> PreparedTemplateConstructionResult {
         let default_style =
             default_nested_style_for_source_path(source_path, string_table, path_fork);
-        let construction = Self::new_nested_template(
+        Self::new_nested_template(
             token_stream,
             source_path,
             context,
@@ -265,70 +332,7 @@ impl Template {
                 string_table,
                 path_fork,
             },
-        )?;
-
-        if position == TemplatePosition::Value
-            && context.stages_expression_calls()
-            && construction.preparation.facts.has_retained_numeric_intakes
-        {
-            use super::tir::{TemplatePayload, walk_tir_view_failure_payloads};
-            use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
-            use crate::compiler_frontend::ast::expressions::parse_expression::typed_error_summary_from_operands;
-            use crate::compiler_frontend::ast::numeric_known_shape::KnownShape;
-            let template = construction.template;
-            let reference = template.tir_reference;
-            let store = context.template_ir_store.borrow();
-            let view = TirView::new(&store, reference.root, reference.phase, reference.context)?;
-            let root = view.root_template()?;
-            // Helpers must still pass through expression-position validation.
-            if !matches!(
-                root.kind,
-                TemplateType::StringFunction | TemplateType::String
-            ) {
-                return Ok(template);
-            }
-            let skips_parent_child_wrappers = root.style.skip_parent_child_wrappers;
-            let shape = context
-                .numeric_state_mut()
-                .intern_shape(KnownShape::Concrete {
-                    type_id: root.output.result_type(),
-                    span: template.span,
-                })?;
-            let mut positions = Vec::new();
-            let numeric = context.numeric_state();
-            let typed_errors = typed_error_summary_from_operands(expression_builder, |visit| {
-                walk_tir_view_failure_payloads(&view, expression_builder, &mut |payload| {
-                    match payload {
-                        TemplatePayload::Expression(value) => {
-                            visit(&[ExpressionRpnItem::Operand(value.id())])
-                        }
-                        TemplatePayload::Retained(node) => {
-                            positions.push(node);
-                            store.visit_retained_operand_fragments(node, &numeric, visit)
-                        }
-                        TemplatePayload::LoopFailure(_) => Ok(()),
-                    }
-                })
-            })?;
-            drop(numeric);
-            drop(store);
-            context
-                .template_ir_store
-                .borrow_mut()
-                .transfer_template_intakes_to_replay(context.numeric_domain_id(), &positions)?;
-            return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
-                DeferredTemplateConstruction {
-                    shape,
-                    skips_parent_child_wrappers,
-                    typed_errors,
-                    replay: std::cell::RefCell::new(TemplateReplay::Typed {
-                        template,
-                        positions,
-                    }),
-                },
-            )));
-        }
-        Ok(construction.template)
+        )
     }
 
     /// Creates a template for a context that must fold during AST construction.
@@ -390,7 +394,7 @@ impl Template {
         templates_inherited: Vec<TemplateWrapperReference>,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
-    ) -> TemplateConstructionResult {
+    ) -> Result<Template, TemplateError> {
         let mut type_environment = TypeEnvironment::new();
         let mut compatibility_cache = TypeCompatibilityCache::new();
         let mut type_interner =
@@ -408,6 +412,7 @@ impl Template {
             string_table,
             path_fork,
         )
+        .map(|construction| construction.template)
     }
 
     #[cfg(test)]
@@ -1143,8 +1148,12 @@ pub(crate) fn complete_deferred_template<'env>(
                         invalid_template_replay("a typed template lost its composed root")
                     })?
                     .output;
-                let value = crate::compiler_frontend::ast::expressions::parse_expression_templates::retain_template_expression(
-                    services.expression_builder, template, output.result_type(), value_mode, services.context,
+                let value = retain_template_expression(
+                    services.expression_builder,
+                    template,
+                    output.result_type(),
+                    value_mode,
+                    services.context,
                 )?;
                 *deferred.replay.borrow_mut() = TemplateReplay::Complete(value.id());
                 return Ok(value);
@@ -1274,8 +1283,12 @@ pub(crate) fn complete_deferred_template<'env>(
     session.resolve_template_intake_positions(&retained_positions)?;
     let template = finish_prepared_template(finish, session.session_services())?.template;
     let services = session.session_services();
-    let value = crate::compiler_frontend::ast::expressions::parse_expression_templates::retain_template_expression(
-        services.expression_builder, template, type_id, value_mode, services.context,
+    let value = retain_template_expression(
+        services.expression_builder,
+        template,
+        type_id,
+        value_mode,
+        services.context,
     )?;
     *replay.borrow_mut() = TemplateReplay::Complete(value.id());
     Ok(value)
@@ -1533,8 +1546,7 @@ fn finish_prepared_template(
         let capacity_bound = if preparation.facts.has_retained_numeric_intakes {
             context
                 .numeric_state_mut()
-                .pending_capacity_proofs
-                .push(tir_reference);
+                .defer_capacity_proof(tir_reference);
             None
         } else {
             prove_fixed_template_capacity(

@@ -12,37 +12,6 @@ None.
 
 ## Candidate findings
 
-- [AUD-0131-F01: Prefer the mandatory directive reason inside local constants](./audits/open_audits/AUD-0131-template-staging-diagnostics.md#aud-0131-f01-prefer-the-mandatory-directive-reason-inside-local-constants)
-  - `Diagnostics` | `frontend.ast.required_template_calls`
-- [AUD-0132-F01: Avoid rewalking completed runtime subtrees at each changed ancestor](./audits/open_audits/AUD-0132-template-staging-performance.md#aud-0132-f01-avoid-rewalking-completed-runtime-subtrees-at-each-changed-ancestor)
-  - `Performance` | `frontend.ast.required_template_calls`
-- [AUD-0132-F02: Keep unchanged ordinary operands out of published expression overrides](./audits/open_audits/AUD-0132-template-staging-performance.md#aud-0132-f02-keep-unchanged-ordinary-operands-out-of-published-expression-overrides)
-  - `Performance` | `frontend.ast.required_template_calls`
-- [AUD-0133-F01: Reuse ordinary construction’s exact Value preparation](./audits/open_audits/AUD-0133-template-staging-redundancy.md#aud-0133-f01-reuse-ordinary-constructions-exact-value-preparation)
-  - `Redundancy` | `frontend.ast.required_template_calls`
-- [AUD-0133-F02: Give changed ordinary roots one opportunistic fold owner](./audits/open_audits/AUD-0133-template-staging-redundancy.md#aud-0133-f02-give-changed-ordinary-roots-one-opportunistic-fold-owner)
-  - `Redundancy` | `frontend.ast.required_template_calls`
-- [AUD-0134-F01: Protect ordinary named-call evaluation and slot restoration](./audits/open_audits/AUD-0134-template-staging-tests.md#aud-0134-f01-protect-ordinary-named-call-evaluation-and-slot-restoration)
-  - `Tests` | `frontend.ast.required_template_calls`
-- [AUD-0134-F02: Protect hidden and reordered ordinary value-slot captures](./audits/open_audits/AUD-0134-template-staging-tests.md#aud-0134-f02-protect-hidden-and-reordered-ordinary-value-slot-captures)
-  - `Tests` | `frontend.ast.required_template_calls`
-- [AUD-0134-F03: Distinguish ordinary loop entry from emission and guard-only payloads](./audits/open_audits/AUD-0134-template-staging-tests.md#aud-0134-f03-distinguish-ordinary-loop-entry-from-emission-and-guard-only-payloads)
-  - `Tests` | `frontend.ast.required_template_calls`
-- [AUD-0134-F04: Assert repeated staged fixed-character results and the tight bound](./audits/open_audits/AUD-0134-template-staging-tests.md#aud-0134-f04-assert-repeated-staged-fixed-character-results-and-the-tight-bound)
-  - `Tests` | `frontend.ast.required_template_calls`
-- [AUD-0134-F05: Assert ordered grouped no-output inside an ordinary const-call argument](./audits/open_audits/AUD-0134-template-staging-tests.md#aud-0134-f05-assert-ordered-grouped-no-output-inside-an-ordinary-const-call-argument)
-  - `Tests` | `frontend.ast.required_template_calls`
-- [AUD-0135-F01: Report a lost ordinary-call schedule through the compiler-bug lane](./audits/open_audits/AUD-0135-template-staging-style.md#aud-0135-f01-report-a-lost-ordinary-call-schedule-through-the-compiler-bug-lane)
-  - `Style` | `frontend.ast.required_template_calls`
-- [AUD-0135-F02: Import staging dependencies instead of embedding full paths in calls](./audits/open_audits/AUD-0135-template-staging-style.md#aud-0135-f02-import-staging-dependencies-instead-of-embedding-full-paths-in-calls)
-  - `Style` | `frontend.ast.required_template_calls`
-- [AUD-0136-F01: Distinguish portable unresolved slots from local slot identities](./audits/open_audits/AUD-0136-template-staging-comments.md#aud-0136-f01-distinguish-portable-unresolved-slots-from-local-slot-identities)
-  - `Comments` | `frontend.ast.required_template_calls`
-- [AUD-0136-F02: Describe both consumers of deferred const validation](./audits/open_audits/AUD-0136-template-staging-comments.md#aud-0136-f02-describe-both-consumers-of-deferred-const-validation)
-  - `Comments` | `frontend.ast.required_template_calls`
-- [AUD-0137-F01: Qualify written-order execution for template loop heads](./audits/open_audits/AUD-0137-template-staging-documentation.md#aud-0137-f01-qualify-written-order-execution-for-template-loop-heads)
-  - `Documentation` | `frontend.ast.required_template_calls`
-
 
 - [AUD-0029-F01: Three of the four value-use contexts and the return helper are all just `lower_expr`](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f01-three-of-the-four-value-use-contexts-and-the-return-helper-are-all-just-lower_expr)
   - `Redundancy` | `backends.js.lowering`
@@ -365,7 +334,36 @@ None.
 
 ## Accepted
 
-None.
+- [AUD-0131-F01: Prefer the mandatory directive reason inside local constants](./audits/open_audits/AUD-0131-template-staging-diagnostics.md#aud-0131-f01-prefer-the-mandatory-directive-reason-inside-local-constants)
+  - `Diagnostics` | `frontend.ast.required_template_calls`
+- [AUD-0132-F01: Avoid rewalking completed runtime subtrees at each changed ancestor](./audits/open_audits/AUD-0132-template-staging-performance.md#aud-0132-f01-avoid-rewalking-completed-runtime-subtrees-at-each-changed-ancestor)
+  - `Performance` | `frontend.ast.required_template_calls`
+- [AUD-0132-F02: Keep unchanged ordinary operands out of published expression overrides](./audits/open_audits/AUD-0132-template-staging-performance.md#aud-0132-f02-keep-unchanged-ordinary-operands-out-of-published-expression-overrides)
+  - `Performance` | `frontend.ast.required_template_calls`
+- [AUD-0133-F01: Reuse ordinary construction’s exact Value preparation](./audits/open_audits/AUD-0133-template-staging-redundancy.md#aud-0133-f01-reuse-ordinary-constructions-exact-value-preparation)
+  - `Redundancy` | `frontend.ast.required_template_calls`
+- [AUD-0133-F02: Give changed ordinary roots one opportunistic fold owner](./audits/open_audits/AUD-0133-template-staging-redundancy.md#aud-0133-f02-give-changed-ordinary-roots-one-opportunistic-fold-owner)
+  - `Redundancy` | `frontend.ast.required_template_calls`
+- [AUD-0134-F01: Protect ordinary named-call evaluation and slot restoration](./audits/open_audits/AUD-0134-template-staging-tests.md#aud-0134-f01-protect-ordinary-named-call-evaluation-and-slot-restoration)
+  - `Tests` | `frontend.ast.required_template_calls`
+- [AUD-0134-F02: Protect hidden and reordered ordinary value-slot captures](./audits/open_audits/AUD-0134-template-staging-tests.md#aud-0134-f02-protect-hidden-and-reordered-ordinary-value-slot-captures)
+  - `Tests` | `frontend.ast.required_template_calls`
+- [AUD-0134-F03: Distinguish ordinary loop entry from emission and guard-only payloads](./audits/open_audits/AUD-0134-template-staging-tests.md#aud-0134-f03-distinguish-ordinary-loop-entry-from-emission-and-guard-only-payloads)
+  - `Tests` | `frontend.ast.required_template_calls`
+- [AUD-0134-F04: Assert repeated staged fixed-character results and the tight bound](./audits/open_audits/AUD-0134-template-staging-tests.md#aud-0134-f04-assert-repeated-staged-fixed-character-results-and-the-tight-bound)
+  - `Tests` | `frontend.ast.required_template_calls`
+- [AUD-0134-F05: Assert ordered grouped no-output inside an ordinary const-call argument](./audits/open_audits/AUD-0134-template-staging-tests.md#aud-0134-f05-assert-ordered-grouped-no-output-inside-an-ordinary-const-call-argument)
+  - `Tests` | `frontend.ast.required_template_calls`
+- [AUD-0135-F01: Report a lost ordinary-call schedule through the compiler-bug lane](./audits/open_audits/AUD-0135-template-staging-style.md#aud-0135-f01-report-a-lost-ordinary-call-schedule-through-the-compiler-bug-lane)
+  - `Style` | `frontend.ast.required_template_calls`
+- [AUD-0135-F02: Import staging dependencies instead of embedding full paths in calls](./audits/open_audits/AUD-0135-template-staging-style.md#aud-0135-f02-import-staging-dependencies-instead-of-embedding-full-paths-in-calls)
+  - `Style` | `frontend.ast.required_template_calls`
+- [AUD-0136-F01: Distinguish portable unresolved slots from local slot identities](./audits/open_audits/AUD-0136-template-staging-comments.md#aud-0136-f01-distinguish-portable-unresolved-slots-from-local-slot-identities)
+  - `Comments` | `frontend.ast.required_template_calls`
+- [AUD-0136-F02: Describe both consumers of deferred const validation](./audits/open_audits/AUD-0136-template-staging-comments.md#aud-0136-f02-describe-both-consumers-of-deferred-const-validation)
+  - `Comments` | `frontend.ast.required_template_calls`
+- [AUD-0137-F01: Qualify written-order execution for template loop heads](./audits/open_audits/AUD-0137-template-staging-documentation.md#aud-0137-f01-qualify-written-order-execution-for-template-loop-heads)
+  - `Documentation` | `frontend.ast.required_template_calls`
 
 ## In progress
 
