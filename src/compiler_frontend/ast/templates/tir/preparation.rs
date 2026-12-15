@@ -143,7 +143,7 @@ struct PreparationWalk<'scope> {
     // every node. Fx hashing keeps that per-node probe cheap; iteration order never reaches output.
     visiting_templates: FxHashSet<TirViewIdentity>,
     visiting_nodes: FxHashSet<PreparationNodeKey>,
-    prepared_sources: FxHashSet<TemplateIrNodeId>,
+    prepared_sources: FxHashMap<TemplateIrNodeId, PreparationFacts>,
     visiting_slot_plans: FxHashSet<PreparationSlotPlanKey>,
     runtime_reason: Option<RuntimeTemplateReason>,
     has_retained_numeric_intakes: bool,
@@ -156,6 +156,7 @@ struct PreparationWalk<'scope> {
     prepared_const_executables: Option<&'scope FxHashMap<PathId, ConstFunctionExecutable>>,
 }
 
+#[derive(Clone, Copy)]
 struct PreparationFacts {
     const_evaluable: bool,
     has_unresolved_slots: bool,
@@ -264,7 +265,7 @@ impl<'scope> PreparationWalk<'scope> {
         Self {
             visiting_templates: FxHashSet::default(),
             visiting_nodes: FxHashSet::default(),
-            prepared_sources: FxHashSet::default(),
+            prepared_sources: FxHashMap::default(),
             visiting_slot_plans: FxHashSet::default(),
             runtime_reason: None,
             has_retained_numeric_intakes: false,
@@ -614,8 +615,12 @@ impl PreparationWalk<'_> {
             let sources = store.retained_slot_sources(template_id);
             let mut facts = runtime_slot_plan_facts;
             for &source in sources {
-                facts.merge(self.walk_node(source, view, loop_binding_paths, &node_role)?);
-                self.prepared_sources.insert(source);
+                let source_facts = self.walk_node(source, view, loop_binding_paths, &node_role)?;
+                // Consumption requires a valid value even when a surrounding
+                // guard removes every replay. Only a surviving occurrence
+                // contributes open slots and guards to the resulting pattern.
+                facts.const_evaluable &= source_facts.const_evaluable;
+                self.prepared_sources.insert(source, source_facts);
             }
             facts.merge(self.walk_node(root, view, loop_binding_paths, &node_role)?);
             for source in sources {
@@ -722,8 +727,10 @@ impl PreparationWalk<'_> {
             let node = view
                 .effective_node(node_id)
                 .map_err(|_| missing_node_error(node_id))?;
-            if node.ordered_slot_capture.is_some() && self.prepared_sources.contains(&node_id) {
-                return Ok(PreparationFacts::const_value());
+            if node.ordered_slot_capture.is_some()
+                && let Some(facts) = self.prepared_sources.get(&node_id)
+            {
+                return Ok(*facts);
             }
 
             match &node.kind {
@@ -1301,6 +1308,7 @@ impl PreparationWalk<'_> {
         let ordered = view.root_template()?.output.is_ordered();
         let lane = ConstExpressionLane {
             named_operands: ordered || prepared.is_some(),
+            required_casts: deferred,
             typed_operations: role.presence_only
                 || prepared.is_some()
                 || ordered && self.source_scope.is_some_and(ScopeContext::is_const_body),

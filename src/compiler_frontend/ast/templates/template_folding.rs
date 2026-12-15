@@ -348,6 +348,17 @@ impl TemplateFoldResult {
     }
 }
 impl<'a> TirFoldContext<'a> {
+    /// Required fragments and declarations can apply fixed receivers even inside String.
+    pub(crate) fn for_initializer(
+        mut self,
+        types: &'a TypeEnvironment,
+        paths: &'a PathInternerFork,
+    ) -> Self {
+        self.eager_ordered_types = Some(types);
+        self.required_call_rewriter = Some(TirCallExecution::Initializer { types, paths });
+        self
+    }
+
     /// Creates a fold context with an optional module registry but no active bindings or source scope.
     pub(crate) fn new(
         string_table: &'a mut StringTable,

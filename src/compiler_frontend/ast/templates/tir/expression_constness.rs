@@ -165,6 +165,7 @@ pub(crate) fn effective_loop_header_for_view(
 pub(super) struct ConstExpressionLane {
     pub(super) named_operands: bool,
     pub(super) typed_operations: bool,
+    pub(super) required_casts: bool,
 }
 
 /// Classifies operation views without reconstructing an expression tree. All
@@ -206,7 +207,7 @@ pub(super) fn classify_expression_const_evaluable_with_nested_template(
             let root = place.metadata().root;
             return Ok(loop_binding_paths.contains(&root) || source_constant_operand(root));
         }
-        V::Cast { facts, .. } if live => {
+        V::Cast { facts, .. } if live || lane.required_casts => {
             const_cast_policy(facts, expression.span(), FoldRequirement::Required)?;
         }
         V::CollectionBuiltin { .. } | V::HandleFallible { .. } if live => {}
@@ -241,6 +242,7 @@ pub(super) fn classify_expression_const_evaluable_with_nested_template(
                 ConstExpressionLane {
                     named_operands: lane.named_operands || source_call,
                     typed_operations: lane.typed_operations || source_call,
+                    ..lane
                 },
                 nested_template,
             ) {

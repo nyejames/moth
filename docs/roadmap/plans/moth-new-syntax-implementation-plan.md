@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 5.4 | No known prerequisite blocker. | Verify selection, first failure, execution counts and replay under both declaration schedules. |
+| Active on `feature/wiring-official-handoff` | Phase 5.4 | Ordinary template values still execute calls in statically inactive bodies. | Complete the static selection handoff before phase exit audits. |
 
 ## Resume here
 
@@ -61,6 +61,8 @@ Reproduce each case with and without an unrelated immutable const receiver metho
 - [x] **5.2 Complete reusable open wrappers.** Scheduled declarations reuse the existing selector and fold into local TIR with ordered member runs, fresh slot occurrences and preserved guard and decorator boundaries. The execution meter checks two applications against one declaration, including different loop iterations. Hidden consumed arguments retain their dependencies even without visible replay. Public typed helpers remain separate.
 - [x] **5.3 Schedule typed defaults.** `template_head_parser/directive_args.rs` retains each typed default or child decorator operand and its exact callees. The declaration scheduler resumes its caller through `ast/directive_wait.rs` before ingestion, composition or capacity proof. Mandatory declarations precede enclosing argument evaluation even in inactive payloads. Tests cover earlier and later methods, independent and cyclic prerequisites, invalid unused defaults, repeated keys, empty suppression and forwarded fixed bounds. General selected-signature readiness remains with post-syntax preparation.
 - [ ] **5.4 Select and replay once.** Use the existing control selector and capture path. A failing call in `if false` or a zero-trip body never runs. The selected twin fails at the operation. Reverse two distinguishable failures and reverse the receiving slots. Check authored order, mixed text/ordered slots, nested and inherited applications, guard-only versus hidden value arguments, loop entry, direct-child decoration and zero output versus an empty value. Count executions and check emitted copies.
+
+- [ ] **5.4 Runtime handoff.** In ordinary templates skip source const calls under statically false selectors and proven zero-trip loops, including mixed runtime output. Keep validation, mandatory declarations and dynamic-selector call completion before HIR. Check selected, dynamic and invalid inactive twins.
 
 **Exit.** No pending operation reaches the store. Both scheduling paths agree on open and closed cases. Keep bounded generational access for required const execution and mandatory runtime borrow checks separate. Leave general readiness and default consolidation to post-syntax preparation.
 

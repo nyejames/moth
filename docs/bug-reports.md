@@ -76,11 +76,9 @@ On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and
 
 `out #[I32] = [loop [5,6,7] by 2 |i|:[i]]` reports `MOTH-SYNTAX-0022` at 1:15: the source must fold to a collection. The same loop over `items #[I32] = [5,6,7]` succeeds. Both controls use a literal step without calls or slot declarations. Check collection-expression classification in template loop preparation independently of step evaluation.
 
-### A required const call can execute in an inactive template branch
+### An ordinary runtime template can execute a required call in a statically inactive branch
 
-- Confirmed on `db667b80b` with an explicitly typed destination. In `@entry.moth`, put `fail #{value I32 -> I32: return 3 // value }` above `items #[I32] = [:[if false:[fail(0)]][7]]`. `moth check --terse` reports `MOTH-RULE-0053` at `3 // value`, but the conditional should emit nothing and `items` should contain only `7`.
-- Inspect required source-call completion during template expression intake. It should validate the authored call and defer executing it to the template's selected body.
-- Completing only the conditional body late can let a later sibling fail first. Completing the entire template late also needs to preserve open ordered wrappers such as `frame #[I32] = [:[if true:[fail(1)]][$slot]]`. With a local const receiver method the scheduled path rejects this wrapper as nonconstant. Complete selected sites in authored order and retain their results for local composition.
+- On `45b656d053`, `divide #{n I32 -> I32: return 6 // n}` followed by `render {-> String: return [:[if false:[divide(0)]][7]]}` reports `MOTH-RULE-0053` during ordinary expression intake. Check static template selection before completing source calls without moving required calls into runtime execution. Preserve genuine runtime controls and the distinction between ordinary template values and required constant declarations.
 
 ### Read-only iteration can reject rows from repeated splices
 
@@ -295,12 +293,6 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
 - Observed: `capacity_a #I32 = calculate()`, then `calculate #|| -> I32:` with `cell = Cell({1, 2, 3})` and `return cell.items.length()`, then `k #I32 = 2` and `Cell = |items {k I32}|`. `moth check` is clean and the built page renders `3`, exceeding the fixed capacity. With `k` and `Cell` declared first, the constructor argument reports `MOTH-TYPE-0001`, expecting `{2 I32}`.
 - Investigate: the early constructor reads the struct shell before its exact field contract exists. Post-syntax preparation Task 3 requires early and late construction to receive the same exact contract. Add this late-declaration control there.
 
-### A body-local constant calling a const function in a const body is a compiler bug
-
-- Found: reconciliation of the parked Phase 5 notes. Reproduced at `c148b60e4`.
-- Observed: with `one #|| -> I32: return 1 ;` declared first, `calculate #|| -> I32:` containing `n #I32 = one()` and `return n`, reached from `result #I32 = calculate()`, fails with `MOTH-INFRA-0001` "Unfolded operation reached constant ingestion" (stage: constant evaluation). The same local in an ordinary function builds.
-- Investigate: trace how a body-local `#` initializer with a required const call reaches constant ingestion in `src/compiler_frontend/ast/const_values/store.rs`. It must fold or report a source diagnostic, not an infrastructure failure.
-
 ### Folded map literals fail before publication
 
 - On `8b5243c8b0`, `scores #[String = I32] = ["Priya" = 7]`, the explicitly typed empty `[=]` and `Board = |scores [String = I32] = ["Priya" = 7]|` each report `MOTH-RULE-0053`. Exporting `scores` fails at its provider. `hashmap_const_literal_rejected` currently expects rejection rather than the folded values required by the hash map reference.
@@ -321,22 +313,6 @@ result [String = I32] = read()
 ```
 
 - Investigate: publish supported folded map values from body-local initialisers through the constant store. On `2070a3cc4`, the empty `[=]` also reaches this failure in both an ordinary function and a const function. Keep the const-function construction refusal on the source diagnostic path. Report unsupported source at the initialiser rather than as an infrastructure failure.
-
-### A body-local constant initialised by a const call fails during constant ingestion
-
-- Found: V4.4 audit r13. The current compiler and the saved `tmp/s14-base-moth` baseline both reproduce it.
-- Observed: `MOTH-INFRA-0001` during constant evaluation: “Unfolded operation reached constant ingestion.” Writing `a [I32]` instead of `a #[I32]` renders `BEGIN1END`.
-
-```moth
-make #{-> [I32]: return [4]}
-probe #{-> I32:
-    a #[I32] = make()
-    return a.length()
-}
-~[:BEGIN[probe()]END]
-```
-
-- Investigate: fold the const call at the body-local constant boundary and publish its result through the constant store, as for a literal initialiser.
 
 ### One exported constant loses allocation identity through two public routes
 

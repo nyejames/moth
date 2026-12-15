@@ -880,7 +880,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     let template_source = self
                         .canonical_owner_for_header(&header)
                         .map_err(|error| self.error_messages(error, string_table))?;
-                    let context = self.build_base_scope_context(BaseScopeContextInput {
+                    let mut context = self.build_base_scope_context(BaseScopeContextInput {
                         kind: ContextKind::Constant,
                         scope: template_path,
                         top_level_declarations: &top_level_declarations,
@@ -890,6 +890,9 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                         scope_frame_capacity: scope_frame_capacity_budget.next_root_capacity(),
                     });
 
+                    if context.has_const_functions() {
+                        context.defer_required_const_calls(false);
+                    }
                     let template = timed_stage_attributed_opt!(
                         self.context.timing_metric_family.const_template_parse(),
                         self.context.timing_context,
@@ -1940,11 +1943,13 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                         "a direct top-level slot insert prepared as an ordinary foldable template"
                     ),
                 }
-                let mut fold_context = context.new_tir_fold_context(
-                    string_table,
-                    &mut self.context.expression_builder,
-                    &mut self.context.const_values,
-                );
+                let mut fold_context = context
+                    .new_tir_fold_context(
+                        string_table,
+                        &mut self.context.expression_builder,
+                        &mut self.context.const_values,
+                    )
+                    .for_initializer(&self.environment.type_environment, self.path_fork);
                 let mut result =
                     match fold_prepared_root_slot(&preparation, view, &mut fold_context) {
                         Ok(result) => result,
@@ -2003,15 +2008,16 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                 string_table,
             ));
         }
-        let prepared = preparation;
-        let mut fold_context = context.new_tir_fold_context(
-            string_table,
-            &mut self.context.expression_builder,
-            &mut self.context.const_values,
-        );
+        let mut fold_context = context
+            .new_tir_fold_context(
+                string_table,
+                &mut self.context.expression_builder,
+                &mut self.context.const_values,
+            )
+            .for_initializer(&self.environment.type_environment, self.path_fork);
         // Top-level const fragments are builder-facing rendered text metadata; no semantic or
         // fingerprint consumer owns provenance at this boundary in the current milestone.
-        let mut result = match fold_prepared_template(&prepared, view, &mut fold_context) {
+        let mut result = match fold_prepared_template(&preparation, view, &mut fold_context) {
             Ok(result) => result,
             Err(error) => {
                 drop(fold_context);

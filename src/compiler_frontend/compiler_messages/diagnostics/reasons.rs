@@ -1919,6 +1919,7 @@ pub enum CompileTimeEvaluationErrorReason {
     ConstCallRequiresConstantArguments,
     ConstFunctionRuntimeOperation,
     ConstFunctionExecutionUnsupported,
+    ConstCallInConstBodyLocal,
     ConstWorkLimitExceeded,
     ConstMemoryLimitExceeded,
     ConstHardSafetyLimitExceeded,

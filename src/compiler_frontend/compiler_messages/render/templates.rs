@@ -237,6 +237,9 @@ pub(crate) fn compile_time_evaluation_error_message(
                 "Const function {operation_text} cannot be executed with the operations supported so far."
             )
         }
+        CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => {
+            format!("A local `#` binding inside a const function cannot yet call {operation_text}.")
+        }
         CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded => match limit {
             Some(limit) => {
                 format!("Const function execution exhausted `const_work_limit` at {limit} steps.")
@@ -337,6 +340,9 @@ pub(crate) fn compile_time_evaluation_error_suggestion(
         }
         CompileTimeEvaluationErrorReason::ConstFunctionExecutionUnsupported => {
             "Use a literal return, parameter arithmetic or another supported const body until the remaining executor forms are implemented."
+        }
+        CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => {
+            "Move the constant outside the function, or use an ordinary local binding to evaluate the call when the function runs."
         }
         CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded => {
             "Raise `const_work_limit` or reduce the call's compile-time work."

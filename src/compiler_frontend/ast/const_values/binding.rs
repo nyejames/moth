@@ -24,7 +24,7 @@ use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Template, TemplateConstValueKind, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
-    OrderedTemplateItems, TemplateEmission, TirCallExecution, TirFoldContext,
+    OrderedTemplateItems, TemplateEmission, TirFoldContext,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionOutput, FoldedConstTemplatePiece, SlotOccurrenceId, TemplatePreparation,
@@ -349,9 +349,9 @@ pub(crate) fn complete_initializer_template(
             })?;
         let mode = original.value_mode();
         let (limits, work) = standalone_template_budget(constants, template.span);
-        let mut context = scope.new_tir_fold_context(strings, builder, constants);
-        context.eager_ordered_types = Some(types);
-        context.required_call_rewriter = Some(TirCallExecution::Initializer { types, paths });
+        let mut context = scope
+            .new_tir_fold_context(strings, builder, constants)
+            .for_initializer(types, paths);
         context.template_output_limits = Some(limits);
         context.template_work = Some(work);
         let pattern = fold_prepared_const_template_pattern(preparation, view, &mut context)?;
@@ -399,9 +399,9 @@ pub(crate) fn complete_initializer_template(
         let collection_type = output.result_type();
         let span = original.span();
         let mode = original.value_mode();
-        let mut fold_context = scope.new_tir_fold_context(strings, builder, constants);
-        fold_context.eager_ordered_types = Some(types);
-        fold_context.required_call_rewriter = Some(TirCallExecution::Initializer { types, paths });
+        let mut fold_context = scope
+            .new_tir_fold_context(strings, builder, constants)
+            .for_initializer(types, paths);
         let (value, provenance) =
             publish_ordered_initializer(expression, view, &preparation, &mut fold_context)?;
         let replacement = builder.constant(value, collection_type, span, mode)?;
@@ -413,10 +413,9 @@ pub(crate) fn complete_initializer_template(
         .file_value_resolution
         .as_ref()
         .map(|services| services.module_resources.borrow());
-    let mut fold_context = scope.new_tir_fold_context(strings, builder, constants);
-    // A String initializer can still apply a fixed character receiver.
-    fold_context.eager_ordered_types = Some(types);
-    fold_context.required_call_rewriter = Some(TirCallExecution::Initializer { types, paths });
+    let mut fold_context = scope
+        .new_tir_fold_context(strings, builder, constants)
+        .for_initializer(types, paths);
     let projected = project_prepared_const_template(
         view,
         preparation,

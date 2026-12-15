@@ -993,6 +993,12 @@ Preparation has two semantic modes. `Value` permits either a folded or runtime r
 
 Discovering runtime dependence does not end authority validation. Preparation still validates every required reachable TIR structure so a valid runtime classification cannot conceal malformed internal state.
 
+For ordinary template values, a statically inactive branch or proven zero-trip
+loop excludes its body from required source-call execution, even in a mixed
+runtime construction. Preserve authored validation, dependencies and mandatory
+declaration operands. A dynamic selector cannot defer a required call to
+runtime. Complete such calls during Stage 4 before runtime handoff.
+
 Folding and runtime handoff consume the same exact `TirViewIdentity` accepted by preparation and use the same structural and nested-value transitions. `fold_prepared_template` is the sole constant-fold entry. Runtime materialisation accepts `PreparedRuntime` plus the exact view and produces only neutral owned runtime-handoff vocabulary. Neither path classifies again, reconstructs overlays or applies a second interpretation of template structure.
 
 AST finalisation:

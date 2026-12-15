@@ -55,6 +55,12 @@ A template `if` conditionally includes one body. Its selector is a `Bool` condit
 Runtime templates evaluate only the selected body. A false condition or non-matching pattern produces structural no-output. Template control flow has no `else` or
 `else if` form, and template loops have no `break` or `continue` controls.
 
+A statically false selector or a loop known to run zero times skips const
+calls in its body, even when another part of the template needs runtime
+data. The compiler still checks the body and completes mandatory defaults
+and child decorator operands. When only runtime data can decide whether
+the body runs, its const calls must fold during compilation.
+
 `$supplied` is not a runtime condition. It tests routed slot presence during
 composition. If a contribution reaches a slot, a runtime condition inside
 its payload may produce no text and the slot still counts as supplied. See

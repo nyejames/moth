@@ -25,4 +25,7 @@ choose #{flag Bool  -> String:
 items #String = list(["a", "b"])
 choice #String = choose(true)
 
-[: [items] [choice] ]
+selected #String = [:[if false:[fail()]][loop 0 to 0:[fail()]][format("header")]]
+frame #String = [:X[$supplied show:[$slot a]][$slot b]]
+[$in title:[if false:[fail()]]selected-title[frame:[$in a:[$supplied quiet:Q]][$in b:[format("named")]]]]
+[: [items] [choice] [selected] [if false:[fail()]][loop 0 to 0:[fail()]][format("entry")] ]
