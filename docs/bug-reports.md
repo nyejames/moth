@@ -6,6 +6,11 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Type advice can suggest a correction that cannot satisfy the receiver
+
+- With `take` expecting `[String = I32]`, `take([])` gives `MOTH-TYPE-0002` and recommends annotating the empty sequence. `take([=])` at a sequence parameter gives the same advice. Distinguish a known opposite shape from a lack of type evidence in the literal owner. Keep genuinely untyped, generic and sibling cases separate.
+- `constant_local_mutated_text_head_rejected` correctly reports `MOTH-RULE-0053` on `text`, but the recommendation to add `#` would invalidate the mutation. Check guidance for non-constant references without assuming an immutable binding.
+
 ### Duplicate map key checks differ for a named constant
 
 - On `2070a3cc4` and the saved S14 baseline, `label #String = "Hi"` followed by `scores [String = I32] = ["Hi" = 1, label = 2]` passes `moth check`. On the reviewed tree, using a second quote, a character list, a completed template or a const call instead of `label` reports `MOTH-SYNTAX-0033`. Making `scores` a constant also diagnoses the named duplicate.

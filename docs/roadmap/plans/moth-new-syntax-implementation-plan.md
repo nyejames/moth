@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 4 exit | Awaiting independent verification and eight scoped audits. Local scheduling, folded maps and portable typed wrappers remain separate. | Verify immediate bracket operands and closer recovery before starting 5.1. |
+| Active on `feature/wiring-official-handoff` | Phase 4 exit | Independent replay passed. Scoped audits found closer attribution and test gaps. | Correct and independently verify AUD-0115, AUD-0117, AUD-0118 and AUD-0120 before 5.1. |
 
 ## Resume here
 
