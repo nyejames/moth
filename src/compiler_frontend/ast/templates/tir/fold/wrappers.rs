@@ -6,7 +6,8 @@ use crate::compiler_frontend::ast::templates::template_folding::FoldStep;
 use crate::compiler_frontend::ast::templates::template_folding::{
     TemplateEmission, TemplateFoldResult, TirFoldContext,
 };
-use crate::compiler_frontend::ast::templates::tir::ids::TemplateIrNodeId;
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
+use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrNodeId, TemplateWrapperSetId};
 use crate::compiler_frontend::ast::templates::tir::node::TemplateIr;
 use crate::compiler_frontend::ast::templates::tir::overlays::{
     TirWrapperApplicationMode, TirWrapperContext,
@@ -67,37 +68,11 @@ pub(super) fn apply_wrapper_context_overlay_to_child_emission(
         return Ok(result);
     };
 
-    let store = fold_input.view.store();
-    let TemplateFoldResult {
-        emission,
-        provenance,
-        projection_pieces,
-        ..
-    } = result;
-
-    let wrapper_set = store.get_wrapper_set(wrapper_set_ref).ok_or_else(|| {
-        InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "TIR fold: inherited wrapper set referenced by overlay is missing.",
-        )
-    })?;
-
-    // An occurrence overlay is not part of any public template shape, so its skipped wrappers
-    // cannot be rebuilt. Refuse before the projection promotes a guard out of them.
-    reject_guard_across_skipped_child_wrappers(
-        &emission,
-        context.application_mode,
-        &wrapper_set.wrappers,
-        projection_pieces.as_deref(),
-        false,
-    )?;
-
     fold_conditional_child_wrappers_around_emission(
-        &wrapper_set.wrappers,
-        emission,
-        provenance,
-        projection_pieces,
+        Some(wrapper_set_ref),
+        result,
         context.application_mode,
+        false,
         fold_context,
         fold_input,
     )
@@ -115,18 +90,27 @@ pub(super) fn apply_wrapper_context_overlay_to_child_emission(
 pub(super) fn reject_guard_across_skipped_wrapper(
     pieces: &[FoldedConstTemplatePiece],
 ) -> Result<(), TemplateError> {
-    let guard_span = pieces.iter().find_map(|piece| match piece {
-        FoldedConstTemplatePiece::SuppliedGuard { span, .. } => Some(*span),
-        _ => None,
-    });
-    let Some(span) = guard_span else {
-        return Ok(());
-    };
-    Err(templates::invalid_template_structure(
-        InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper,
-        span,
-    )
-    .into())
+    for piece in pieces {
+        match piece {
+            FoldedConstTemplatePiece::SuppliedGuard { span, .. } => {
+                return Err(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper,
+                    *span,
+                )
+                .into());
+            }
+            // Inline groups inherit structural absence. A materialised member,
+            // even an empty one, already supplies output at this boundary.
+            FoldedConstTemplatePiece::Member {
+                inline: true, body, ..
+            }
+            | FoldedConstTemplatePiece::Decorated { body, .. } => {
+                reject_guard_across_skipped_wrapper(body)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Rejects a child occurrence whose wrappers are skipped for no output while its projection
@@ -138,7 +122,7 @@ pub(super) fn reject_guard_across_skipped_wrapper(
 ///      `conditional_child_wrappers`, so those wrappers keep applying after rebuild. Inherited
 ///      occurrence overlays and nested child wrapper sets exist only inside this fold, so a
 ///      guard they would have wrapped cannot be projected truthfully.
-pub(super) fn reject_guard_across_skipped_child_wrappers(
+fn reject_guard_across_skipped_child_wrappers(
     emission: &TemplateEmission,
     application_mode: TirWrapperApplicationMode,
     wrapper_references: &[TemplateWrapperReference],
@@ -148,7 +132,7 @@ pub(super) fn reject_guard_across_skipped_child_wrappers(
     if wrappers_are_projected
         || !matches!(application_mode, TirWrapperApplicationMode::IfChildEmits)
         || wrapper_references.is_empty()
-        || !matches!(emission, TemplateEmission::NoOutput)
+        || emission.emitted_output()
     {
         return Ok(());
     }
@@ -204,7 +188,10 @@ pub(super) fn append_template_result_to_buffer(
             emitted_output,
             ..
         } if output_state.is_ordered() => {
-            if emitted_output {
+            if let Some(pieces) = projection_pieces {
+                output_state.append_pieces(Some(&pieces))?;
+                output_state.emitted_output |= emitted_output;
+            } else if emitted_output {
                 output_state.append_ordered_batch(items)?;
             }
             Ok(())
@@ -232,14 +219,41 @@ pub(super) fn append_template_result_to_buffer(
 ///      is read from the immutable TIR store. Slot injection therefore needs no
 ///      temporary TIR nodes or second wrapper representation.
 pub(super) fn fold_conditional_child_wrappers_around_emission(
-    wrapper_references: &[TemplateWrapperReference],
-    emission: TemplateEmission,
-    provenance: SyntheticInterfaceProvenance,
-    projection_pieces: Option<Vec<FoldedConstTemplatePiece>>,
+    wrappers: Option<TemplateWrapperSetId>,
+    result: TemplateFoldResult,
     application_mode: TirWrapperApplicationMode,
+    wrappers_are_projected: bool,
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
 ) -> FoldStep<TemplateFoldResult> {
+    let Some(wrappers) = wrappers else {
+        return Ok(result);
+    };
+    let wrapper_references = fold_input
+        .view
+        .store()
+        .get_wrapper_set(wrappers)
+        .ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!("Missing conditional wrapper set {wrappers}."),
+            )
+        })?
+        .wrappers
+        .as_slice();
+    let TemplateFoldResult {
+        emission,
+        provenance,
+        projection_pieces,
+        ..
+    } = result;
+    reject_guard_across_skipped_child_wrappers(
+        &emission,
+        application_mode,
+        wrapper_references,
+        projection_pieces.as_deref(),
+        wrappers_are_projected,
+    )?;
     let output = match emission {
         TemplateEmission::NoOutput => {
             if matches!(application_mode, TirWrapperApplicationMode::IfChildEmits)
@@ -255,9 +269,29 @@ pub(super) fn fold_conditional_child_wrappers_around_emission(
             ConstStringValue::Text(fold_context.string_table.intern(""))
         }
         TemplateEmission::Output(output) => output,
-        TemplateEmission::Collection { .. } => {
-            let mut result =
-                TemplateFoldResult::with_projection(emission, provenance, projection_pieces);
+        TemplateEmission::Collection {
+            collection_type,
+            element_type,
+            ..
+        } => {
+            // An unresolved inline receiver can disappear on application. The
+            // completed decorators belong to the group, not its eventual rows.
+            if let Some(body) = projection_pieces {
+                let output = ConstructionOutput::Ordered {
+                    collection_type,
+                    element_type,
+                };
+                return Ok(TemplateFoldResult::with_projection(
+                    emission,
+                    provenance,
+                    Some(vec![FoldedConstTemplatePiece::Decorated {
+                        output,
+                        wrappers,
+                        body,
+                    }]),
+                ));
+            }
+            let mut result = TemplateFoldResult::with_projection(emission, provenance, None);
             add_ast_counter(
                 AstCounter::TemplateWrapperApplications,
                 wrapper_references.len(),

@@ -244,6 +244,24 @@ fn originated_slots_charge_pieces_but_received_slots_do_not() {
 }
 
 #[test]
+fn projected_replay_charges_nested_occurrences_before_copying() {
+    let mut output = projected_output_state(16, 3);
+    let pieces = [FoldedConstTemplatePiece::SuppliedGuard {
+        key: SlotKey::Default,
+        body: vec![FoldedConstTemplatePiece::LocalSlot(TemplateIrNodeId::new(
+            0,
+        ))],
+        span: None,
+    }];
+    output.replay_pieces(&pieces).unwrap();
+    assert!(matches!(
+        output.replay_pieces(&pieces),
+        Err(TemplateError::Budget(_))
+    ));
+    assert_eq!(output.projection_pieces.as_deref(), Some(pieces.as_slice()));
+}
+
+#[test]
 fn loop_iterations_share_one_output_ceiling() {
     let shared = limits(5, 8);
 

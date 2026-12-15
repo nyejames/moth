@@ -1047,6 +1047,13 @@ pub(super) fn fold_tir_loop(
     }
 
     if let Some(head) = head {
+        // The head consumes its aggregate even if no visible occurrence
+        // replays it. Guards inside the aggregate still own their own reads.
+        if !aggregate_state.provenance.is_empty()
+            && let Some(pieces) = &aggregate_state.projection_pieces
+        {
+            output_state.record_capture_reads(pieces)?;
+        }
         // A forwarded slot can contain an enclosing loop's marker. Bind the
         // completed value by identity, not by whichever insertion is nearest.
         let sources;

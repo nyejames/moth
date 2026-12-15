@@ -788,6 +788,16 @@ pub(crate) fn const_argument_kind(
     {
         const_cast_policy(facts, view.span(), FoldRequirement::Required)?;
     }
+    // A scheduled declaration has no runtime parameters. Its lexical loop
+    // and pattern bindings become values only when TIR selects the body.
+    // Preparation checks the exact binding paths, including inactive sites.
+    if context.retains_required_calls()
+        && !context.in_presence_only_payload()
+        && let ExpressionOperationView::Reference(path) = view.operation()
+        && context.is_body_local_path(path)
+    {
+        return Ok(ConstValueKind::Composite);
+    }
     // A const call may produce a nominal value that can also be used at runtime. Its
     // declaration still owns compile-time content even without the const-record classification.
     if let ExpressionOperationView::Reference(path) = view.operation()

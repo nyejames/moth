@@ -8,7 +8,9 @@
 
 use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::const_eval::{ConstantFoldError, FoldServices};
-use crate::compiler_frontend::ast::const_values::const_execution::publish_eager_ordered;
+use crate::compiler_frontend::ast::const_values::const_execution::{
+    publish_eager_ordered, standalone_template_budget,
+};
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstValueId, ConstValuePayload,
     ConstValueStore, ConstValueStoreError,
@@ -333,9 +335,51 @@ pub(crate) fn complete_initializer_template(
         && preparation.facts.has_open_slots
         && preparation.outcome == TemplatePreparationOutcome::Foldable
     {
-        // The binder records the local composition contract. This initializer
-        // does not denote a completed collection until somebody applies it.
-        return Ok(expression);
+        // Select declaration work once. The binder must see the completed
+        // local pattern, not the source with its executable sites still live.
+        let mut template = template.clone();
+        let schema = store
+            .completed_slot_schema(reference.root, reference.context)
+            .cloned()
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Open initializer lost its completed slot schema.",
+                )
+            })?;
+        let mode = original.value_mode();
+        let (limits, work) = standalone_template_budget(constants, template.span);
+        let mut context = scope.new_tir_fold_context(strings, builder, constants);
+        context.eager_ordered_types = Some(types);
+        context.required_call_rewriter = Some(TirCallExecution::Initializer { types, paths });
+        context.template_output_limits = Some(limits);
+        context.template_work = Some(work);
+        let pattern = fold_prepared_const_template_pattern(preparation, view, &mut context)?;
+        drop(store);
+        let mut store = scope.template_ir_store.borrow_mut();
+        template.tir_reference = crate::compiler_frontend::ast::templates::tir::public_const_rebuild::rebuild_local_pattern(
+            &mut store, builder, constants, strings, &template, pattern.pieces,
+        )?;
+        // A zero-trip body can contain the only occurrence of a declared
+        // key. The authored schema still consumes its argument, even when
+        // the selected pattern contains no copy of that occurrence.
+        let span = template.span;
+        let completed = builder.typed_template(template, output.result_type(), mode)?;
+        let completed =
+            builder.with_synthetic_interface_provenance(completed, pattern.provenance)?;
+        let completed = builder.preserve_authored_metadata(completed, builder.own(expression))?;
+        let value = constants.insert_template_value(
+            builder.view_owned(completed)?,
+            ConstTemplateValue::Local {
+                output,
+                schema,
+                kind: ConstValueKind::TemplateWrapper,
+            },
+        )?;
+        let replacement = builder.constant(value, output.result_type(), span, mode)?;
+        return Ok(builder
+            .preserve_authored_metadata(replacement, completed)?
+            .id());
     }
     if output.constructs_collection() {
         let collection_type = output.result_type();
@@ -609,6 +653,16 @@ fn project_folded_pieces(
 
     for piece in pieces {
         match piece {
+            FoldedConstTemplatePiece::Members(_)
+            | FoldedConstTemplatePiece::Member { .. }
+            | FoldedConstTemplatePiece::Decorated { .. }
+            | FoldedConstTemplatePiece::LocalSlot(_) => {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::ConstantEvaluation,
+                    "Local typed pattern reached portable text projection.",
+                )
+                .into());
+            }
             FoldedConstTemplatePiece::Text(text) => {
                 string_run.push(ConstStringPiece::Text(
                     fold_context.string_table.intern(&text),

@@ -8114,6 +8114,13 @@ contract = "language.templates.stored_insert_project_dependency_does_not_escape_
 role = "boundary"
 
 [[case]]
+id = "template_hidden_slot_capture_export_rejected"
+path = "template_hidden_slot_capture_export_rejected"
+tags = ["integration", "templates", "slots", "diagnostics", "facade", "configuration"]
+contract = "language.templates.hidden_value_capture_keeps_project_dependency"
+role = "primary"
+
+[[case]]
 id = "template_stored_insert_folded_selector_executable_rejected"
 path = "template_stored_insert_folded_selector_executable_rejected"
 tags = ["integration", "templates", "diagnostics", "facade", "configuration"]

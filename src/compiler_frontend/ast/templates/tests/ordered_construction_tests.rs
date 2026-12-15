@@ -1071,6 +1071,221 @@ fn staged_const_method_contributes_an_ordered_member() {
 }
 
 #[test]
+fn open_declaration_reuses_selected_calls_across_applications() {
+    let declarations = "Record = |value I32|\n\
+        number #{this Record -> I32: return this.value}\n\
+        divide #{n I32 -> I32: return 6 // n}\n";
+    for (body, expected, calls) in [
+        (
+            "[if true:[divide(2)]][$slot key][if false:[divide(0)]]",
+            &[3, 8, 3][..],
+            1,
+        ),
+        (
+            "[loop 1 to 4 |i|:[divide(i)][$slot key]]",
+            &[6, 8, 3, 8, 2, 8, 6, 3, 2],
+            3,
+        ),
+        (
+            "[loop 1 to 3 |i|:[$supplied key:[divide(i)][$slot key]]]",
+            &[6, 8, 3, 8],
+            2,
+        ),
+        (
+            "[loop 0 to 0 |i|:[divide(0)]][$slot key = [7]][divide(1)]",
+            &[8, 6, 7, 6],
+            1,
+        ),
+    ] {
+        let source = format!(
+            "{declarations}frame #[I32] = [:{body}]\n\
+             left #[I32] = [frame:[$in key:[8]]]\n\
+             right #[I32] = [frame:]\n\
+             both #[I32] = [:[left][right]]\nresult = both\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_i32_items(
+            &ast.const_values,
+            folded_collection(&ast, &source),
+            expected,
+        );
+        assert_eq!(
+            ast.const_values.execution_meter().borrow().entered_calls,
+            calls,
+            "{source}"
+        );
+    }
+
+    let failure = parse_single_file_ast_diagnostic(&format!(
+        "{declarations}frame #[I32] = [:[if true:[divide(0)]][$slot]]\n"
+    ));
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+}
+
+#[test]
+fn projected_slot_replay_keeps_the_contributions_own_guard() {
+    let source = "Record = |value I32|\n\
+        number #{this Record -> I32: return this.value}\n\
+        panel #[I32] = [:[$slot data][$slot data]]\n\
+        author #[I32] = [:[panel:[$in data:[$supplied quiet:[Record(7).number()]]]][$slot tail]]\n\
+        a #[I32] = [author:[$in quiet:]]\n\
+        b #[I32] = [author:[$in tail:[9]]]\n\
+        both #[I32] = [:[a][b]]\nresult = both\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, source),
+        &[7, 7, 9],
+    );
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+}
+
+#[test]
+fn projected_record_leaves_keep_the_selected_iterations_members() {
+    let source = "Record = |value I32|\n\
+        number #{this Record -> I32: return this.value}\n\
+        yes #{-> Bool: return true}\nRow = |data [I32]|\n\
+        frame #[Row] = [:[if yes():[loop 1 to 3 |i|:[Row([:[i]])]]][$slot]]\n\
+        out #[Row] = [frame:]\nresult = out\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let rows = folded_collection(&ast, source);
+    assert_eq!(rows.len(), 2);
+    for (&row, expected) in rows.iter().zip([1, 2]) {
+        let Some(ConstValuePayload::Record(fields)) = ast.const_values.payload(row) else {
+            panic!("expected record");
+        };
+        let Some(ConstValuePayload::Collection(values)) = ast.const_values.payload(fields[0].value)
+        else {
+            panic!("expected row contents");
+        };
+        assert_i32_items(&ast.const_values, values, &[expected]);
+    }
+}
+
+#[test]
+fn projected_inline_rows_distinguish_absence_from_empty_members() {
+    let source = "Record = |value I32|\n\
+        number #{this Record -> I32: return this.value}\n\
+        inner #[I32] = [:[$slot]]\n\
+        frame #[[I32]] = [:[inner:[$slot]][[Record(3).number()]]]\n\
+        a #[[I32]] = [frame:]\nb #[[I32]] = [frame:[([])]]\n\
+        both #[[I32]] = [:[a][b]]\nresult = both\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let rows = folded_collection(&ast, source);
+    assert_eq!(rows.len(), 3);
+    for (&row, expected) in rows.iter().zip([&[3][..], &[], &[3]]) {
+        let Some(ConstValuePayload::Collection(values)) = ast.const_values.payload(row) else {
+            panic!("expected a grouped member");
+        };
+        assert_i32_items(&ast.const_values, values, expected);
+    }
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+}
+
+#[test]
+fn projected_decorators_wait_for_inline_member_selection() {
+    let source = "Record = |value I32|\n\
+        number #{this Record -> I32: return this.value}\n\
+        inner #[I32] = [:[$slot]]\n\
+        frame #[[I32]] = [$before [7]:[inner:[$slot]][[Record(3).number()]]]\n\
+        a #[[I32]] = [frame:]\nb #[[I32]] = [frame:[([])]]\n\
+        both #[[I32]] = [:[a][b]]\nresult = both\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let rows = folded_collection(&ast, source);
+    let expected = [&[7][..], &[3], &[7], &[], &[7], &[3]];
+    assert_eq!(rows.len(), expected.len());
+    for (&row, expected) in rows.iter().zip(expected) {
+        let Some(ConstValuePayload::Collection(values)) = ast.const_values.payload(row) else {
+            panic!("expected grouped rows");
+        };
+        assert_i32_items(&ast.const_values, values, expected);
+    }
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+}
+
+#[test]
+fn forwarded_guard_cannot_cross_a_skipped_ordered_decorator() {
+    for (output, prefix) in [("[I32]", "0"), ("[[I32]]", "[7]")] {
+        let source = format!(
+            "Record = |value I32|\n\
+        number #{{this Record -> I32: return this.value}}\n\
+        panel #[I32] = [:[$slot data][$slot data]]\n\
+        author #{output} = [$before {prefix}:[panel:[$in data:[$supplied quiet:[Record(7).number()]]]][$slot tail]]\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let error = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.supplied_guard_across_skipped_wrapper"),
+        );
+        let span = ast_error_primary_span(error).expect("authored guard");
+        let extended = crate::compiler_frontend::source::ExtendedSpanBuilder::new();
+        let range = span.resolve_with(
+            extended.resolver_for(crate::compiler_frontend::source::SourceId::COMPILATION_ROOT),
+        );
+        assert_eq!(range.start() as usize, source.find("[$supplied").unwrap());
+    }
+}
+
+#[test]
+fn selected_declaration_keeps_receivers_when_only_the_schema_survives() {
+    let declarations = "Record = |value I32|\n\
+        number #{this Record -> I32: return this.value}\n\
+        divide #{n I32 -> I32: return 6 // n}\n\
+        frame #[I32] = [:[divide(2)][if false:[$slot key]]]\n";
+    let source =
+        format!("{declarations}out #[I32] = [frame:[$in key:[divide(1)]]]\nresult = out\n");
+    let (ast, _, _) = parse_single_file_ast(&source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, &source), &[3]);
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
+}
+
+#[test]
+fn selected_declaration_keeps_text_slot_boundaries() {
+    let declarations = "Record = |value I32|\n\
+        number #{this Record -> I32: return this.value}\n\
+        divide #{n I32 -> I32: return 6 // n}\n";
+    for output in ["String", "[64 Char]"] {
+        let source = format!(
+            "{declarations}frame #{output} = [:[if false:[divide(0)]][divide(2)][$slot 1 = \"x\"]]\n\
+             a #{output} = [frame:]\nb #{output} = [frame, \"!\":]\n\
+             both #String = [:[a][b]]\nresult = both\n"
+        );
+        let (ast, _, strings) = parse_single_file_ast(&source);
+        let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast) else {
+            panic!("expected both character values: {source}");
+        };
+        assert_eq!(strings.resolve(*text), "3x3!", "{source}");
+        assert_eq!(
+            ast.const_values.execution_meter().borrow().entered_calls,
+            1,
+            "{source}"
+        );
+    }
+    let source = format!(
+        "{declarations}frame #[String] = [:[ :X[divide(2)][$supplied show:[$slot 1]]][$slot 2]]\n\
+         a #[String] = [frame, \"a\", \"b\":[$in show:]]\nb #[String] = [frame, \"c\", \"d\":]\n\
+         both #[String] = [:[a][b]]\nresult = both\n"
+    );
+    let (ast, _, strings) = parse_single_file_ast(&source);
+    let items = folded_collection(&ast, &source);
+    assert_eq!(items.len(), 4);
+    for (&item, expected) in items.iter().zip(["X3a", "b", "X3", "d"]) {
+        let Some(ConstValuePayload::String(ConstStringValue::Text(text))) =
+            ast.const_values.payload(item)
+        else {
+            panic!("expected a grouped text member: {source}");
+        };
+        assert_eq!(strings.resolve(*text), expected);
+    }
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+}
+
+#[test]
 fn ordered_slot_calls_survive_an_absent_guard_around_their_occurrences() {
     for output in ["[I32]", "[8 I32]"] {
         let declarations = format!(

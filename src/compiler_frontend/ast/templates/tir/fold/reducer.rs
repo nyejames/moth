@@ -68,6 +68,7 @@ use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterface
 use crate::compiler_frontend::type_coercion::string::fold_expression_to_string;
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
 use super::control_flow::{fold_tir_conditional_with_insertion, fold_tir_loop};
 use super::estimate::{
@@ -76,7 +77,7 @@ use super::estimate::{
 };
 use super::wrappers::{
     append_template_result_to_buffer, apply_wrapper_context_overlay_to_child_emission,
-    fold_conditional_child_wrappers_around_emission, reject_guard_across_skipped_child_wrappers,
+    fold_conditional_child_wrappers_around_emission,
 };
 /// Rejects `$in` helper templates at the exact fold boundary where
 /// they would otherwise render as ordinary string content.
@@ -195,6 +196,22 @@ pub(crate) struct FoldedConstTemplatePattern {
 /// authored guard's own span so a projection that must refuse the guard can point at it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FoldedConstTemplatePiece {
+    /// A selected ordered run, including a selected empty splice. Replay shares
+    /// the charged membership until local TIR takes ownership of the run.
+    Members(Rc<FoldedOrderedMembers>),
+    LocalSlot(TemplateIrNodeId),
+    Decorated {
+        output: ConstructionOutput,
+        wrappers: TemplateWrapperSetId,
+        body: Vec<FoldedConstTemplatePiece>,
+    },
+    /// A grouped child remains one member even when it contains open slots.
+    Member {
+        output: ConstructionOutput,
+        inline: bool,
+        body: Vec<FoldedConstTemplatePiece>,
+        span: Option<SourceSpan>,
+    },
     Text(String),
     Provenance(SyntheticInterfaceProvenance),
     Resource(ResourceId),
@@ -415,17 +432,31 @@ impl FoldOutputState {
     ) -> Result<&mut FoldedOrderedMembers, TemplateError> {
         let bytes = count.saturating_mul(std::mem::size_of::<ConstValueId>());
         self.charge_ordered_members(count, bytes)?;
-        let Some(OrderedTemplateItems::Folded(destination)) =
-            self.ordered.as_mut().map(|state| &mut state.items)
-        else {
-            return Err(ordered_lane_mismatch());
-        };
-        reserve_ordered_members(destination, count)?;
         self.emitted_output = true;
+        // During local projection the runs *are* the output. A slot, guard
+        // or positioned provenance ends a run, as does sharing it for replay.
+        if let Some(pieces) = &mut self.projection_pieces
+            && !matches!(pieces.last(), Some(FoldedConstTemplatePiece::Members(run)) if Rc::strong_count(run) == 1)
+        {
+            pieces.push(FoldedConstTemplatePiece::Members(Rc::new(
+                FoldedOrderedMembers {
+                    work: self.work.clone(),
+                    ..Default::default()
+                },
+            )));
+        }
+        let destination = self.folded_ordered_members()?;
+        reserve_ordered_members(destination, count)?;
         Ok(destination)
     }
 
     fn folded_ordered_members(&mut self) -> Result<&mut FoldedOrderedMembers, TemplateError> {
+        if let Some(pieces) = &mut self.projection_pieces {
+            let Some(FoldedConstTemplatePiece::Members(run)) = pieces.last_mut() else {
+                return Err(ordered_lane_mismatch());
+            };
+            return Rc::get_mut(run).ok_or_else(ordered_lane_mismatch);
+        }
         match self.ordered.as_mut().map(|state| &mut state.items) {
             Some(OrderedTemplateItems::Folded(destination)) => Ok(destination),
             _ => Err(ordered_lane_mismatch()),
@@ -749,46 +780,60 @@ impl FoldOutputState {
         })?;
 
         for piece in pieces_to_append {
-            match piece {
-                FoldedConstTemplatePiece::Text(text) => self.append_projection_text(text),
-                FoldedConstTemplatePiece::Provenance(provenance) => {
-                    if let Some(pieces) = &mut self.projection_pieces {
-                        pieces.push(FoldedConstTemplatePiece::Provenance(provenance.clone()));
-                    }
-                }
-                FoldedConstTemplatePiece::Resource(resource) => {
-                    if let Some(pieces) = &mut self.projection_pieces {
-                        pieces.push(FoldedConstTemplatePiece::Resource(*resource));
-                    }
-                }
-                FoldedConstTemplatePiece::SiteRoot => {
-                    if let Some(pieces) = &mut self.projection_pieces {
-                        pieces.push(FoldedConstTemplatePiece::SiteRoot);
-                    }
-                }
-                FoldedConstTemplatePiece::Slot {
-                    occurrence,
-                    selected_default,
-                } => {
-                    if let Some(pieces) = &mut self.projection_pieces {
-                        pieces.push(FoldedConstTemplatePiece::Slot {
-                            occurrence: *occurrence,
-                            selected_default: *selected_default,
-                        });
-                    }
-                }
-                FoldedConstTemplatePiece::SuppliedGuard { key, body, span } => {
-                    if let Some(pieces) = &mut self.projection_pieces {
-                        pieces.push(FoldedConstTemplatePiece::SuppliedGuard {
-                            key: *key,
-                            body: body.clone(),
-                            span: *span,
-                        });
-                    }
-                }
+            if let FoldedConstTemplatePiece::Text(text) = piece {
+                self.append_projection_text(text);
+            } else if let Some(pieces) = &mut self.projection_pieces {
+                pieces.push(piece.clone());
             }
         }
+        Ok(())
+    }
 
+    /// Replay borrows a capture that remains live for later occurrences.
+    /// Unlike a child transfer, each expansion owns another structural copy.
+    fn replay_pieces(&mut self, pieces: &[FoldedConstTemplatePiece]) -> Result<(), TemplateError> {
+        self.charge_replay(pieces)?;
+        self.append_pieces(Some(pieces))
+    }
+
+    fn charge_replay(&mut self, pieces: &[FoldedConstTemplatePiece]) -> Result<(), TemplateError> {
+        use FoldedConstTemplatePiece as Piece;
+        self.charge_pieces(pieces.len())?;
+        for piece in pieces {
+            match piece {
+                Piece::Member { body, .. }
+                | Piece::Decorated { body, .. }
+                | Piece::SuppliedGuard { body, .. } => self.charge_replay(body)?,
+                Piece::Text(text) => self.charge_text(text.len())?,
+                Piece::Provenance(facts) => self.charge_text(facts.cloned_allocation_bytes())?,
+                Piece::Members(run) => self.charge_ordered_members(
+                    run.values.len(),
+                    std::mem::size_of_val(run.values.as_slice()),
+                )?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Consumed arguments run even without a visible replay occurrence.
+    /// Keep only unconditional reads here; guarded reads stay inside the guard.
+    pub(super) fn record_capture_reads(
+        &mut self,
+        pieces: &[FoldedConstTemplatePiece],
+    ) -> Result<(), TemplateError> {
+        for piece in pieces {
+            match piece {
+                FoldedConstTemplatePiece::Provenance(facts) => {
+                    self.record_selected_provenance(facts)?
+                }
+                FoldedConstTemplatePiece::Member { body, .. }
+                | FoldedConstTemplatePiece::Decorated { body, .. } => {
+                    self.record_capture_reads(body)?
+                }
+                _ => {}
+            }
+        }
         Ok(())
     }
 
@@ -1200,39 +1245,11 @@ pub(super) fn fold_tir_template_with_view(
         return Ok(emission);
     }
 
-    let wrapper_references = match template.conditional_child_wrapper_set {
-        Some(wrapper_set_id) => store
-            .get_wrapper_set(wrapper_set_id)
-            .ok_or_else(|| missing_wrapper_set_diagnostic(wrapper_set_id))?
-            .wrappers
-            .as_slice(),
-        None => &[],
-    };
-
-    let TemplateFoldResult {
-        emission,
-        provenance,
-        projection_pieces,
-        ..
-    } = emission;
-
-    // The projection root republishes its own conditional wrapper set on the public template,
-    // so its skipped wrappers keep applying after rebuild. Every other template fold exists only
-    // inside this reducer, where a skipped wrapper around a guard would be silently lost.
-    reject_guard_across_skipped_child_wrappers(
-        &emission,
-        TirWrapperApplicationMode::IfChildEmits,
-        wrapper_references,
-        projection_pieces.as_deref(),
-        fold_input.projection_allowed_slot_insert_root == Some(template_id),
-    )?;
-
     let mut result = fold_conditional_child_wrappers_around_emission(
-        wrapper_references,
+        template.conditional_child_wrapper_set,
         emission,
-        provenance,
-        projection_pieces,
         TirWrapperApplicationMode::IfChildEmits,
+        fold_input.projection_allowed_slot_insert_root == Some(template_id),
         fold_context,
         fold_input,
     )?;
@@ -1312,6 +1329,11 @@ pub(super) fn capture_slot_sources(
             break;
         }
         output.merge_provenance(&captured.provenance)?;
+        if !captured.provenance.is_empty()
+            && let Some(pieces) = &captured.projection_pieces
+        {
+            output.record_capture_reads(pieces)?;
+        }
         replay
             .members
             .insert(identity, build_emission_from_buffer(captured, 0, context));
@@ -1446,15 +1468,24 @@ pub(super) fn fold_tir_node_into_buffer(
         }
         && let Some(result) = replay.members(identity)
     {
+        // A guard has no declaration-time emission but still occupies a
+        // position in every replay of the captured pattern.
+        if let Some(pieces) = &result.projection_pieces {
+            output_state.replay_pieces(pieces)?;
+        }
         match &result.emission {
             TemplateEmission::Collection {
                 items,
                 emitted_output: true,
                 ..
-            } => output_state.replay_ordered_items(items)?,
+            } => {
+                if result.projection_pieces.is_none() {
+                    output_state.replay_ordered_items(items)?;
+                }
+                output_state.emitted_output = true;
+            }
             TemplateEmission::Output(text) => {
                 output_state.append_emission_value(text, fold_context.string_table);
-                output_state.append_pieces(result.projection_pieces.as_deref())?;
                 output_state.emitted_output = true;
             }
             _ => {}
@@ -1567,6 +1598,7 @@ pub(super) fn fold_tir_node_into_buffer(
             if child.is_receiver_application
                 && node.ordered_role == Some(OrderedContributionRole::StoreOne)
                 && !emission.emission.emitted_output()
+                && emission.projection_pieces.is_none()
             {
                 output_state.refusal = emission.refusal;
                 return Ok(());
@@ -1581,7 +1613,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 let ordered = output_state.ordered.as_ref().ok_or_else(ordered_lane_mismatch)?;
                 let mut group = FoldOutputState::bounded(0, fold_context, fold_input);
                 group.enable_ordered_lane(ordered.collection_type, ordered.element_type, output_state.uses_live_members());
-                append_ordered_child(emission, OrderedContributionRole::StoreOne, &mut group, fold_context, node.span)?;
+                append_ordered_child(emission, OrderedContributionRole::StoreOne, &mut group, fold_context, node.span, child.is_receiver_application)?;
                 role = None;
                 build_emission_from_buffer(group, 0, fold_context)
             } else {
@@ -1597,7 +1629,7 @@ pub(super) fn fold_tir_node_into_buffer(
             output_state.merge_provenance(&wrapped_emission.provenance)?;
 
             if let Some(role) = role {
-                return Ok(append_ordered_child(wrapped_emission, role, output_state, fold_context, node.span)?);
+                return Ok(append_ordered_child(wrapped_emission, role, output_state, fold_context, node.span, child.is_receiver_application)?);
             }
             Ok(append_template_result_to_buffer(wrapped_emission, output_state, fold_context)?)
         }
@@ -1611,7 +1643,11 @@ pub(super) fn fold_tir_node_into_buffer(
             if !fold_input.projection_enabled {
                 return Ok(());
             }
-            let folded_body = fold_tir_node(*body, fold_context, fold_input, FoldInsertion::None)?;
+            let mut body_state = FoldOutputState::for_output(
+                fold_input.view.root_template()?.output, 0, fold_context, fold_input,
+            );
+            fold_tir_node_into_buffer(*body, &mut body_state, fold_context, fold_input, FoldInsertion::None)?;
+            let folded_body = build_emission_from_buffer(body_state, 0, fold_context);
             // The retained body ships with the projection, so its provenance must reach the
             // export-boundary checks like any other projected content.
             output_state.merge_provenance(&folded_body.provenance)?;
@@ -1671,6 +1707,24 @@ pub(super) fn fold_tir_node_into_buffer(
                     output_state.merge_provenance(&emission.provenance)?;
                     append_template_result_to_buffer(emission, output_state, fold_context)?;
                 }
+                return Ok(());
+            }
+
+            // Local collection patterns keep the occurrence, not a speculative
+            // copy of its default. Only the eventual application knows presence.
+            if fold_input.projection_enabled && !occurrence_closed && resolution.is_none()
+                && fold_input.projection_allowed_slot_insert_root.is_some_and(|id|
+                    store.get_template(id).is_some_and(|template| template.output.constructs_collection()))
+            {
+                if let Some(default) = placeholder.default {
+                    let (_, _, provenance) = resolve_const_value(&*fold_context.const_values, default)?;
+                    output_state.merge_provenance(&provenance)?;
+                }
+                output_state.charge_piece()?;
+                if let Some(pieces) = &mut output_state.projection_pieces {
+                    pieces.push(FoldedConstTemplatePiece::LocalSlot(node_id));
+                }
+                output_state.emitted_output = true;
                 return Ok(());
             }
 
@@ -1865,7 +1919,7 @@ fn fold_tir_dynamic_expression(
             fold_input,
         )?;
         output_state.merge_provenance(&result.provenance)?;
-        if !result.emission.emitted_output() {
+        if !result.emission.emitted_output() && result.projection_pieces.is_none() {
             output_state.refusal = result.refusal;
             return Ok(());
         }
@@ -1875,6 +1929,7 @@ fn fold_tir_dynamic_expression(
             output_state,
             fold_context,
             expression_span,
+            true,
         )?);
     }
     if let Some(role) = ordered_role
@@ -1957,6 +2012,7 @@ fn fold_tir_dynamic_expression(
                 output_state,
                 fold_context,
                 expression_span,
+                false,
             )?);
         }
         return Ok(append_template_result_to_buffer(
@@ -2256,10 +2312,15 @@ fn fold_ordered_template_leaves(
                 let reference = template.tir_reference;
                 let kind = nested_template_kind(&reference, fold_input.view.store())?;
                 reject_slot_insert_template(kind)?;
+                // A record/collection leaf is a completed value, never a
+                // structural part of an enclosing open declaration.
                 let result = fold_template_reference(
                     FoldTemplateReference::Nested(&reference),
                     context,
-                    fold_input,
+                    &FoldTraversalInput {
+                        projection_enabled: false,
+                        ..*fold_input
+                    },
                 )?;
                 if let Some(refusal) = result.refusal {
                     output.refusal = Some(refusal);
@@ -2341,9 +2402,47 @@ fn append_ordered_child(
     output: &mut FoldOutputState,
     context: &mut TirFoldContext<'_>,
     span: Option<SourceSpan>,
+    inline: bool,
 ) -> Result<(), TemplateError> {
     if let Some(reason) = child.refusal {
         output.refusal = Some(reason);
+        return Ok(());
+    }
+    if let Some(body) = child.projection_pieces {
+        if role == OrderedContributionRole::SpliceElements {
+            output.append_pieces(Some(&body))?;
+            output.emitted_output |= child.emission.emitted_output();
+        } else {
+            let receiving = match child.emission {
+                TemplateEmission::Collection {
+                    collection_type,
+                    element_type,
+                    ..
+                } => {
+                    if element_type == builtin_type_ids::CHAR {
+                        ConstructionOutput::FixedText(collection_type)
+                    } else {
+                        ConstructionOutput::Ordered {
+                            collection_type,
+                            element_type,
+                        }
+                    }
+                }
+                _ => ConstructionOutput::Text,
+            };
+            output.charge_piece()?;
+            output
+                .projection_pieces
+                .as_mut()
+                .ok_or_else(ordered_lane_mismatch)?
+                .push(FoldedConstTemplatePiece::Member {
+                    output: receiving,
+                    inline,
+                    body,
+                    span,
+                });
+            output.emitted_output |= !inline || child.emission.emitted_output();
+        }
         return Ok(());
     }
     match (role, child.emission) {
@@ -2707,16 +2806,6 @@ pub(super) fn missing_node_diagnostic(node_id: TemplateIrNodeId) -> Infrastructu
         format!(
             "TIR fold referenced node {} that is not present in the store.",
             node_id
-        ),
-    )
-}
-
-fn missing_wrapper_set_diagnostic(wrapper_set_id: TemplateWrapperSetId) -> InfrastructureFailure {
-    InfrastructureFailure::internal(
-        CompilerStage::AstConstruction,
-        format!(
-            "TIR fold referenced wrapper set {} that is not present in the store.",
-            wrapper_set_id
         ),
     )
 }
