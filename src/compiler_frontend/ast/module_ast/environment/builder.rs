@@ -1462,6 +1462,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             }
             Err(ExpressionParseError::Diagnostic(_))
             | Err(ExpressionParseError::NonConstantReferenceInConstant(_))
+            | Err(ExpressionParseError::DirectiveOperand(_))
             | Err(ExpressionParseError::NumericDeferral(_)) => {
                 crate::compiler_bug!(
                     CompilerStage::AstConstruction,

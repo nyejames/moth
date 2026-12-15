@@ -535,6 +535,15 @@ fn resolve_field_member(
         )?,
         None => None,
     };
+    let pending_receiver = if let (Some(receiver), Some(scope)) = (receiver_value, scope_context) {
+        crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call(
+            receiver,
+            expression_builder,
+            scope,
+        )?
+    } else {
+        false
+    };
     // Composition can consume the projected contents. An ordinary runtime field read
     // still reads the place rather than substituting the field's initialiser.
     if let (Some(field), Some(scope)) = (projected_field, scope_context) {
@@ -549,9 +558,10 @@ fn resolve_field_member(
         };
         let stored_structure = classify(stored_template_use.reports_record_escape())?;
         stored_template_use.validate(stored_structure, member_span, || classify(false))?;
-        if (receiver_is_const_record && scope.inlines_authored_constants())
-            || stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
-                && (receiver_is_const_record || stored_structure.is_some())
+        if !pending_receiver
+            && ((receiver_is_const_record && scope.inlines_authored_constants())
+                || stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
+                    && (receiver_is_const_record || stored_structure.is_some()))
         {
             let facts = projected_field_facts(
                 field,
@@ -580,7 +590,8 @@ fn resolve_field_member(
             )
         })
         .transpose()?;
-    let const_inline_value = if let Some(template_ir_store) = template_ir_store {
+    let const_inline_value = if !pending_receiver && let Some(template_ir_store) = template_ir_store
+    {
         let candidate = projected_field.or_else(|| {
             const_field_value(
                 receiver_type_id,

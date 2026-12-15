@@ -19,6 +19,7 @@ pub(crate) enum TemplateError {
     Diagnostics(DiagnosticBag),
     NonConstantReferenceInConstant(DiagnosticDraft),
     Budget(ConstBudgetExhaustion),
+    DirectiveOperand(Box<crate::compiler_frontend::ast::directive_wait::DirectiveWait>),
     Infrastructure(Box<InfrastructureErrors>),
     DeferredConstruction(std::rc::Rc<crate::compiler_frontend::ast::templates::create_template_node::DeferredTemplateConstruction>),
 }
@@ -51,6 +52,7 @@ impl TemplateError {
                 Self::NonConstantReferenceInConstant(map(diagnostic))
             }
             Self::Budget(exhaustion) => Self::Budget(exhaustion),
+            Self::DirectiveOperand(wait) => Self::DirectiveOperand(wait),
             Self::Infrastructure(error) => Self::Infrastructure(error),
             Self::DeferredConstruction(draft) => Self::DeferredConstruction(draft),
         }
@@ -81,6 +83,7 @@ impl From<ExpressionParseError> for TemplateError {
     fn from(error: ExpressionParseError) -> Self {
         match error {
             ExpressionParseError::Diagnostic(diagnostic) => TemplateError::Diagnostic(diagnostic),
+            ExpressionParseError::DirectiveOperand(wait) => TemplateError::DirectiveOperand(wait),
             ExpressionParseError::Diagnostics(diagnostics) => {
                 TemplateError::Diagnostics(diagnostics)
             }

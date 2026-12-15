@@ -9,7 +9,7 @@
 //!   control flow belongs in one dedicated module.
 
 use super::child_decorators::{ChildDecoratorEdge, parse_child_decorator_directive};
-use super::directive_args::{reject_directive_operand, reject_extra_directive_operand};
+use super::directive_args::{declaration_operand, reject_directive_operand};
 use super::head_parser::parse_directive_operand_expression_with_resources;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -39,7 +39,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::style_directives::{
     AFTER_DIRECTIVE_NAME, BEFORE_DIRECTIVE_NAME, CoreStyleDirectiveKind, INSERT_DIRECTIVE_NAME,
-    SLOT_DIRECTIVE_NAME, SUPPLIED_DIRECTIVE_NAME, SourceConstraintSet, StyleDirectiveKind,
+    SLOT_DIRECTIVE_NAME, SUPPLIED_DIRECTIVE_NAME, StyleDirectiveKind,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{
@@ -391,8 +391,7 @@ pub(crate) struct RetainedSlotDefault {
     owner: Arc<SourceTokens>,
     donor_strings: Option<Arc<FrozenStringTable>>,
     range: TokenRange,
-    scope: ScopeContext,
-    constraints: SourceConstraintSet,
+    scope: ScopeContext<()>,
 }
 
 impl std::fmt::Debug for RetainedSlotDefault {
@@ -438,13 +437,12 @@ impl RetainedSlotDefault {
             owner: Arc::clone(owner),
             donor_strings: cursor.payload_strings().map(Arc::clone),
             range,
-            scope: scope.clone(),
-            constraints: scope.source_constraints(),
+            scope: scope.suspend(),
         })
     }
 
     pub(in crate::compiler_frontend::ast::templates) fn complete(
-        self,
+        &self,
         output: Option<ConstructionOutput>,
         services: &mut DeferredExpressionServices<'_, '_>,
     ) -> CoreDirectiveResult<Option<ConstValueId>> {
@@ -452,14 +450,14 @@ impl RetainedSlotDefault {
         if let Some(strings) = &self.donor_strings {
             cursor = cursor.with_payload_strings(strings);
         }
-        let _constraints = self.scope.enter_source_constraints(self.constraints);
+        let scope = self.scope.resume(services.context);
         let directive = services.string_table.intern(SLOT_DIRECTIVE_NAME);
         let value = parse_slot_default(
             directive,
             output,
             &mut cursor,
             DeferredExpressionServices {
-                context: &self.scope,
+                context: &scope,
                 type_interner: services.type_interner,
                 expression_builder: services.expression_builder,
                 const_values: services.const_values,
@@ -518,42 +516,37 @@ fn parse_slot_default(
     }
 
     let fallback_span = token_stream.current_span();
-    let declaration_scope = scope_context.slot_default_scope();
-    let scope_context = declaration_scope.as_ref().unwrap_or(scope_context);
-    // A slot default is the directive's one operand. The parse keeps the caller's explicit
-    // receiving type and stops before a second operand so this boundary owns that diagnostic.
-    let expression =
-        match parse_directive_operand_expression_with_resources(ExpressionParseResources {
+    let operand = match declaration_operand(
+        directive_name,
+        ExpressionParseResources {
             token_stream,
             scope_context,
             type_interner,
-            expression_builder: &mut *expression_builder,
-            const_values: &mut *const_values,
+            expression_builder,
+            const_values,
             expected_type: &mut expected_type,
             cast_target_context: &mut cast_target_context,
             value_mode,
             string_table,
             path_fork,
-        }) {
-            Ok(expression) => expression,
-            // A slot default must be fully known here, so a body-root numeric
-            // deferral is an invalid default rather than a retainable fragment.
-            Err(ExpressionParseError::NumericDeferral(deferral)) => {
-                return Err(templates::invalid_template_directive(
-                    Some(directive_name),
-                    invalid_default_reason,
-                    Some(deferral.span.unwrap_or(fallback_span)),
-                )
-                .into());
-            }
-            Err(error) => return Err(error.into()),
-        };
-    reject_extra_directive_operand(directive_name, token_stream)?;
-
+        },
+        parse_directive_operand_expression_with_resources,
+    ) {
+        Ok(operand) => operand,
+        Err(ExpressionParseError::NumericDeferral(deferral)) => {
+            return Err(templates::invalid_template_directive(
+                Some(directive_name),
+                invalid_default_reason,
+                Some(deferral.span.unwrap_or(fallback_span)),
+            )
+            .into());
+        }
+        Err(error) => return Err(error.into()),
+    };
     let Some(slot_output) = slot_output else {
         return Ok(None);
     };
-    let expression = expression_builder.view_owned(expression)?;
+    let expression = expression_builder.view_owned(operand)?;
     let span = expression.span().or(Some(fallback_span));
     let invalid_default = || {
         templates::invalid_template_directive(Some(directive_name), invalid_default_reason, span)

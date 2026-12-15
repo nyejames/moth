@@ -483,7 +483,7 @@ fn expect_template_diagnostic(error: TemplateError) -> CompactDiagnosticBagForTe
             compact_template_diagnostic(diagnostic)
         }
         TemplateError::Diagnostics(batch) => compact_bag_for_test(batch, None),
-        TemplateError::DeferredConstruction(_) => {
+        TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
             panic!("unexpected unresolved construction in prepared template test")
         }
         TemplateError::Budget(exhaustion) => {

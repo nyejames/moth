@@ -54,8 +54,10 @@ default or positional slot anywhere in the value, including in a nested
 template, is rejected at the offending slot. The child insertion point is implicit.
 
 The operand must be compile-time known and compatible with the constructed
-output. Text template whitespace follows the usual body rules, including
-any space after the colon.
+output. Moth completes each `$before` and `$after` operand once when it is
+declared, even if no child emits output. Each selected child reuses the
+completed value. Text template whitespace follows the usual body rules,
+including any space after the colon.
 
 ### No output and loops
 

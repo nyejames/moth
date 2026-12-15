@@ -6,6 +6,7 @@
 //! Unresolved receivers stay with intake and never become a TIR output.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
@@ -103,7 +104,7 @@ pub(crate) struct TemplateConstructionContext {
     pub(in crate::compiler_frontend::ast::templates) carrier_insert:
         Option<(super::StructuralInsertOperand, Option<super::SlotIntakeCursor>)>,
     pub(in crate::compiler_frontend::ast::templates) contributions: Vec<ConstructionContribution>,
-    pub(in crate::compiler_frontend::ast::templates) pending_slot_defaults: Vec<(
+    pub(in crate::compiler_frontend::ast::templates) pending_slot_defaults: VecDeque<(
         TemplateIrNodeId,
         Box<crate::compiler_frontend::ast::templates::template_head_parser::core_directives::RetainedSlotDefault>,
     )>,
@@ -175,7 +176,7 @@ impl TemplateConstructionContext {
             carrier_insert: None,
             contributions: Vec::new(),
             inferred_element: None,
-            pending_slot_defaults: Vec::new(),
+            pending_slot_defaults: VecDeque::new(),
             weak_numeric_family: None,
             decorate_interpolations: false,
             pending_control_bodies: Vec::new(),

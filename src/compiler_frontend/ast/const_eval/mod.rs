@@ -291,7 +291,7 @@ impl From<TemplateError> for ConstantFoldError {
                 Self::from(TemplateError::unlowered_statement_diagnostics())
             }
             TemplateError::Budget(exhaustion) => Self::Budget(exhaustion),
-            TemplateError::DeferredConstruction(_) => {
+            TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
                 TemplateError::unlowered_construction().into()
             }
             TemplateError::Infrastructure(error) => Self::Infrastructure(error),

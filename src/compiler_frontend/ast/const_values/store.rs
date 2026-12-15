@@ -152,7 +152,7 @@ impl From<TemplateError> for ConstValueStoreError {
                 TemplateError::unlowered_statement_diagnostics().into()
             }
             TemplateError::Budget(exhaustion) => Self::Diagnostic(exhaustion.into_diagnostic()),
-            TemplateError::DeferredConstruction(_) => {
+            TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
                 TemplateError::unlowered_construction().into()
             }
             TemplateError::Infrastructure(error) => Self::Infrastructure(error),

@@ -52,6 +52,7 @@ pub(crate) enum ExpressionParseError {
     Infrastructure(Box<InfrastructureErrors>),
     /// A numeric-dependent expression fragment only body completion can finish.
     NumericDeferral(Box<NumericDeferral>),
+    DirectiveOperand(Box<crate::compiler_frontend::ast::directive_wait::DirectiveWait>),
 }
 
 impl From<DiagnosticDraft> for ExpressionParseError {
@@ -126,6 +127,7 @@ impl From<TemplateError> for ExpressionParseError {
                 Self::NonConstantReferenceInConstant(diagnostic)
             }
             TemplateError::Budget(exhaustion) => Self::Diagnostic(exhaustion.into_diagnostic()),
+            TemplateError::DirectiveOperand(wait) => Self::DirectiveOperand(wait),
             TemplateError::DeferredConstruction(_) => {
                 TemplateError::unlowered_construction().into()
             }
@@ -181,7 +183,7 @@ impl ExpressionParseError {
         match self {
             ExpressionParseError::Diagnostic(diagnostic)
             | ExpressionParseError::NonConstantReferenceInConstant(diagnostic) => Ok(diagnostic),
-            error @ (Self::Diagnostics(_) | Self::Infrastructure(_)) => Err(error),
+            error @ (Self::Diagnostics(_) | Self::Infrastructure(_) | Self::DirectiveOperand(_)) => Err(error),
             ExpressionParseError::NumericDeferral(_) => Err(ExpressionParseError::Infrastructure(
                 InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
                     "a numeric-dependent expression fragment reached {boundary}, which cannot retain \

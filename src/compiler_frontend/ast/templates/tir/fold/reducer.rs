@@ -142,6 +142,16 @@ impl<'a> SlotFoldReplay<'a> {
 }
 
 impl<'view, 'store> FoldTraversalInput<'view, 'store> {
+    fn projects_local_pattern(&self) -> bool {
+        self.projection_enabled
+            && self.projection_allowed_slot_insert_root.is_some_and(|id| {
+                self.view
+                    .store()
+                    .get_template(id)
+                    .is_some_and(|template| template.output.constructs_collection())
+            })
+    }
+
     pub(super) fn with_view<'next>(
         &self,
         view: &'next TirView<'store>,
@@ -200,9 +210,12 @@ pub(crate) enum FoldedConstTemplatePiece {
     /// the charged membership until local TIR takes ownership of the run.
     Members(Rc<FoldedOrderedMembers>),
     LocalSlot(TemplateIrNodeId),
-    Decorated {
+    /// Preserve a splice boundary when its decoration or its own fixed
+    /// capacity must survive local projection.
+    Group {
         output: ConstructionOutput,
-        wrappers: TemplateWrapperSetId,
+        wrappers: Option<TemplateWrapperSetId>,
+        span: Option<SourceSpan>,
         body: Vec<FoldedConstTemplatePiece>,
     },
     /// A grouped child remains one member even when it contains open slots.
@@ -802,7 +815,7 @@ impl FoldOutputState {
         for piece in pieces {
             match piece {
                 Piece::Member { body, .. }
-                | Piece::Decorated { body, .. }
+                | Piece::Group { body, .. }
                 | Piece::SuppliedGuard { body, .. } => self.charge_replay(body)?,
                 Piece::Text(text) => self.charge_text(text.len())?,
                 Piece::Provenance(facts) => self.charge_text(facts.cloned_allocation_bytes())?,
@@ -828,7 +841,7 @@ impl FoldOutputState {
                     self.record_selected_provenance(facts)?
                 }
                 FoldedConstTemplatePiece::Member { body, .. }
-                | FoldedConstTemplatePiece::Decorated { body, .. } => {
+                | FoldedConstTemplatePiece::Group { body, .. } => {
                     self.record_capture_reads(body)?
                 }
                 _ => {}
@@ -1267,6 +1280,31 @@ pub(super) fn fold_tir_template_with_view(
         )?;
     }
 
+    if result.refusal.is_none()
+        && let Some(types) = fold_context.eager_ordered_types
+        && let Some(capacity) = types.collection_fixed_capacity(ordered_output.result_type())
+    {
+        match &result.emission {
+            TemplateEmission::Collection {
+                items: OrderedTemplateItems::Folded(items),
+                ..
+            } => {
+                crate::compiler_frontend::ast::fixed_capacity::CapacityBound::Known(
+                    items.values.len(),
+                )
+                .prove(capacity, template.span)?;
+            }
+            TemplateEmission::Output(text) => {
+                super::super::capacity_proof::prove_rendered_text(
+                    text,
+                    fold_context.string_table,
+                    capacity,
+                    template.span,
+                )?;
+            }
+            _ => {}
+        }
+    }
     Ok(result)
 }
 
@@ -1358,10 +1396,18 @@ fn fold_fixed_char_membership(
         output.emitted_output = true;
         let mut cursor = ConstTextCursor::default();
         while let Some(scalar) = cursor.next(&text, fold_context.string_table).map_err(|_| {
-            InfrastructureFailure::internal(
+            if let Some(capacity) = fold_context.eager_ordered_types
+                .and_then(|types| types.collection_fixed_capacity(collection_type))
+            {
+                return TemplateError::from(crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::invalid_collection_type(
+                    crate::compiler_frontend::compiler_messages::InvalidCollectionTypeReason::UnprovenFixedCapacity { capacity },
+                    span,
+                ));
+            }
+            TemplateError::from(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 "Unresolved text reached a proven fixed character construction.",
-            )
+            ))
         })? {
             let value = fold_context.const_values.insert_resolved(
                 element_type,
@@ -1556,7 +1602,13 @@ pub(super) fn fold_tir_node_into_buffer(
                 || occurrence_context.as_ref().is_some_and(|context| {
                     !context.skip_parent_child_wrappers && context.inherited_wrapper_set.is_some()
                 });
+            // A routed fixed receiver has its own capacity even when the
+            // destination is wider. Do not flatten it into the caller's buffer.
+            let fixed_receiver = node.is_head_receiver_application
+                && fold_context.eager_ordered_types.is_some_and(|types|
+                    types.collection_fixed_capacity(child.output.result_type()).is_some());
             if node.ordered_role.is_none()
+                && !fixed_receiver
                 && ((output_state.is_ordered() && !has_wrappers)
                     || (fixed_text_render && node.is_head_receiver_application && !has_wrappers))
             {
@@ -1567,7 +1619,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 );
             }
 
-            let emission = if fixed_text_render {
+            let mut emission = if fixed_text_render {
                 let child_view = fold_input.view.structural_child(*reference)?;
                 fold_tir_template_with_view(fold_context, &fold_input.with_view(&child_view), Some(insertion))?
             } else { match insertion {
@@ -1593,6 +1645,14 @@ pub(super) fn fold_tir_node_into_buffer(
                     )?
                 }
             }};
+            if fixed_receiver && fold_input.projects_local_pattern() && node.ordered_role.is_none()
+                && let Some(body) = emission.projection_pieces.take()
+            {
+                output_state.charge_piece()?;
+                emission.projection_pieces = Some(vec![FoldedConstTemplatePiece::Group {
+                    output: child.output, wrappers: None, span: child.span, body,
+                }]);
+            }
             output_state.merge_provenance(&emission.provenance)?;
 
             if child.is_receiver_application
@@ -1712,9 +1772,7 @@ pub(super) fn fold_tir_node_into_buffer(
 
             // Local collection patterns keep the occurrence, not a speculative
             // copy of its default. Only the eventual application knows presence.
-            if fold_input.projection_enabled && !occurrence_closed && resolution.is_none()
-                && fold_input.projection_allowed_slot_insert_root.is_some_and(|id|
-                    store.get_template(id).is_some_and(|template| template.output.constructs_collection()))
+            if !occurrence_closed && resolution.is_none() && fold_input.projects_local_pattern()
             {
                 if let Some(default) = placeholder.default {
                     let (_, _, provenance) = resolve_const_value(&*fold_context.const_values, default)?;

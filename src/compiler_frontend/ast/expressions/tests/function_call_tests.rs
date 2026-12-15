@@ -325,8 +325,9 @@ fn parse_args_diagnostic(source: &str) -> DiagnosticDraft {
         ExpressionParseError::Diagnostics(batch) => {
             panic!("expected one authored diagnostic, got {batch:?}")
         }
-        ExpressionParseError::NumericDeferral(deferral) => {
-            panic!("expected user diagnostic, found numeric deferral: {deferral:?}")
+        error @ (ExpressionParseError::NumericDeferral(_)
+        | ExpressionParseError::DirectiveOperand(_)) => {
+            panic!("expected user diagnostic, found incomplete expression: {error:?}")
         }
     }
 }

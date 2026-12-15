@@ -418,6 +418,7 @@ impl Completion<'_, '_> {
                     self.expression_builder,
                     self.const_values,
                     self.string_table,
+                    false,
                 )?
             };
             if let Some(bound) = bound {

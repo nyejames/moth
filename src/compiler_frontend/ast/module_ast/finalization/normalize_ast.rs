@@ -1288,7 +1288,7 @@ impl From<TemplateError> for TemplateNormalizationError {
             TemplateError::Budget(exhaustion) => {
                 TemplateNormalizationError::Diagnostic(exhaustion.into_diagnostic())
             }
-            TemplateError::DeferredConstruction(_) => {
+            TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
                 TemplateError::unlowered_construction().into()
             }
             TemplateError::Infrastructure(error) => {

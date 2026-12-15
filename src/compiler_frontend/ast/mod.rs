@@ -40,6 +40,7 @@ pub(crate) mod authored_failure_validation;
 pub(crate) mod const_eval;
 pub(crate) mod const_values;
 pub(crate) mod cursor;
+mod directive_wait;
 pub(crate) mod file_value_resolution;
 mod fixed_capacity;
 pub(crate) mod generic_bounds;

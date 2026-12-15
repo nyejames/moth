@@ -61,9 +61,22 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
         path_fork,
     )?;
 
-    // A validation-only projection can use the existing typed struct row.
-    // No constant graph is published for an unevaluated record.
-    let retain = context.in_presence_only_payload();
+    // A projection must not discard another field's pending call. Keep the
+    // typed constructor until the ordinary required-call rewrite has run.
+    let mut retain = context.in_presence_only_payload();
+    if context.retains_required_calls() && !retain {
+        let store = context.template_ir_store.borrow();
+        for argument in &arguments {
+            if crate::compiler_frontend::ast::const_values::required_calls::has_required_call(
+                argument.value.id(),
+                expression_builder,
+                &store,
+            )? {
+                retain = true;
+                break;
+            }
+        }
+    }
     let mut fields = Vec::new();
     let mut operands = Vec::new();
     if retain {

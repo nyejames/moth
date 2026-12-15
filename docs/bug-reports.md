@@ -72,11 +72,9 @@ On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and
 - Confirmed with `ready #[I32] = [:[$slot]]` followed by `read type T {unused T -> String:`, `held #= (ready = "RD")`, `return held.ready` and `}`. The generic body captures the unrelated module wrapper and reports `MOTH-RULE-0052`.
 - The lexical capture closure over-selects bare record labels. Making typed wrappers publishable in syntax Phase 8 can mask this rejection without correcting which bindings the closure selects.
 
-### A typed slot default can reach constant ingestion before its const call completes
+### Inline literal loop sources can fail constant classification
 
-- On `8b5243c8b0`, declare `Record = |value I32|`, `number #{this Record -> I32: return this.value}`, `one #{value I32 -> I32: return 3 // value}` and `open #[I32] = [:[$slot key = [one(1)]]]`. Checking this source reports “Unfolded operation reached constant ingestion.” A literal `[$slot key = [3]]` succeeds.
-- The unrelated const receiver method enables declaration scheduling. `parse_slot_default` requests a completed value while required calls can still be pending. Complete the declaration-owned default before ingestion, including when a consumer later suppresses it. Do not run unused inline insert payloads to do this.
-- An actual `[$slot key = [Record(3).number()]]` can precede the `number` method. Calling the rewriter during default parsing is too early: the signature is available but the executable need not be. Retain the typed occurrence through scheduling, including its exact callees, rather than treating a pending default as absent during composition or capacity proof.
+`out #[I32] = [loop [5,6,7] by 2 |i|:[i]]` reports `MOTH-SYNTAX-0022` at 1:15: the source must fold to a collection. The same loop over `items #[I32] = [5,6,7]` succeeds. Both controls use a literal step without calls or slot declarations. Check collection-expression classification in template loop preparation independently of step evaluation.
 
 ### A required const call can execute in an inactive template branch
 

@@ -17,7 +17,7 @@
 //! method lookup) so body parsing is self-contained without referencing the mutable environment
 //! builder directly.
 //! Semantic lookups are immutable after environment construction. Interior-mutable shared state is
-//! limited to emission side channels, completed callable proofs and the AST-local TIR cache.
+//! limited to declaration continuations, emission side channels, callable proofs and local TIR.
 //!
 //! ## External symbol visibility
 //!
@@ -474,6 +474,8 @@ pub struct ScopeShared {
     ///      The map stays live in the builder and grows while the Stage 3 walk advances, so each
     ///      scope receives one shared `Rc` handle instead of a whole-map snapshot.
     pub(crate) early_const_function_signatures: Option<EarlyConstFunctionSignatures>,
+    pub(crate) directive_resume:
+        Option<Rc<RefCell<Vec<crate::compiler_frontend::ast::directive_wait::DirectiveFrame>>>>,
     /// Whether required source const calls may appear in this module's expressions.
     ///
     /// WHAT: true once the module declares or imports a const callable, even while the prepared
@@ -584,7 +586,7 @@ pub(crate) enum EnclosingCallableOwner {
 }
 
 /// Shared parser/lowering context for one active AST scope.
-pub struct ScopeContext {
+pub struct ScopeContext<Tables = Rc<ScopeShared>> {
     // Core scope identity.
     pub kind: ContextKind,
     pub scope: PathId,
@@ -612,7 +614,7 @@ pub struct ScopeContext {
     pub(crate) defer_typed_error_validation: bool,
 
     // Immutable shared services are cheap to clone into child scopes.
-    pub(crate) shared: Rc<ScopeShared>,
+    pub(crate) shared: Tables,
 
     // Typed Vec arena that owns every frame for this parse context.
     //
@@ -708,21 +710,26 @@ impl ScopeContext {
         self.shared.has_const_functions
     }
 
-    pub(crate) fn defer_required_const_calls(&mut self) {
-        self.required_calls.scheduled = true;
+    pub(crate) fn defer_required_const_calls(&mut self, scheduled: bool) {
+        self.required_calls.declaration = true;
+        self.required_calls.scheduled = scheduled;
     }
 
     pub(crate) fn retains_required_calls(&self) -> bool {
-        self.required_calls.scheduled || self.required_calls.presence_only
+        self.required_calls.declaration || self.required_calls.presence_only
+    }
+
+    pub(crate) fn schedules_required_calls(&self) -> bool {
+        self.required_calls.scheduled
     }
 
     pub(crate) fn in_presence_only_payload(&self) -> bool {
         self.required_calls.presence_only
     }
 
-    /// Use the enclosing declaration's policy for a slot default nested
+    /// Use the enclosing declaration's policy for a mandatory operand nested
     /// inside a validation-only payload. A scheduled header stays scheduled.
-    pub(crate) fn slot_default_scope(&self) -> Option<Self> {
+    pub(crate) fn directive_operand_scope(&self) -> Option<Self> {
         self.in_presence_only_payload().then(|| {
             let mut scope = self.new_expression_policy_context();
             scope.required_calls.presence_only = false;
@@ -754,19 +761,29 @@ impl Clone for ScopeContext {
     /// WHY: match/if arms and catch handlers must not add captures to the original
     ///      context's frame.
     fn clone(&self) -> Self {
-        let new_frame_id = self.arena.borrow_mut().clone_frame(self.current_frame_id);
+        let mut sibling = self.with_tables(Rc::clone(&self.shared));
+        sibling.current_frame_id = self.arena.borrow_mut().clone_frame(self.current_frame_id);
+        sibling.in_statement_match_arm = false;
+        sibling.numeric_body_root = false;
+        sibling
+    }
+}
 
-        Self {
+impl<Tables> ScopeContext<Tables> {
+    /// A suspended parser retains its exact lexical frame and numeric domain,
+    /// not the declaration tables the scheduler must update while it waits.
+    fn with_tables<T>(&self, shared: T) -> ScopeContext<T> {
+        ScopeContext {
             kind: self.kind.clone(),
             scope: self.scope,
             match_arm_boundary: self.match_arm_boundary,
             enclosing_opener: self.enclosing_opener,
-            in_statement_match_arm: false,
+            in_statement_match_arm: self.in_statement_match_arm,
             defer_typed_error_validation: self.defer_typed_error_validation,
-            shared: Rc::clone(&self.shared),
+            shared,
             arena: Rc::clone(&self.arena),
             template_ir_store: Rc::clone(&self.template_ir_store),
-            current_frame_id: new_frame_id,
+            current_frame_id: self.current_frame_id,
             unavailable_assignment_targets: self.unavailable_assignment_targets.clone(),
             pending_catch_assignment_targets: self.pending_catch_assignment_targets.clone(),
             visible_declaration_ids: self.visible_declaration_ids.clone(),
@@ -778,15 +795,26 @@ impl Clone for ScopeContext {
             generic_template_validation: self.generic_template_validation,
             generic_construction: self.generic_construction.clone(),
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
-            // A clone is a sibling child of the same body; it shares the domain but never owns it.
             numeric_construction: Rc::clone(&self.numeric_construction),
-            numeric_body_root: false,
+            numeric_body_root: self.numeric_body_root,
             source_constraints: std::cell::Cell::new(self.source_constraints.get()),
             inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
         }
+    }
+}
+
+impl ScopeContext {
+    pub(crate) fn suspend(&self) -> ScopeContext<()> {
+        self.with_tables(())
+    }
+}
+
+impl ScopeContext<()> {
+    pub(crate) fn resume(&self, declaration: &ScopeContext) -> ScopeContext {
+        self.with_tables(Rc::clone(&declaration.shared))
     }
 }
 
@@ -802,6 +830,7 @@ impl std::ops::Deref for ScopeContext {
 /// inside either declaration policy and never runs its own calls.
 #[derive(Clone, Copy, Debug, Default)]
 struct RequiredCalls {
+    declaration: bool,
     scheduled: bool,
     presence_only: bool,
 }
@@ -1153,6 +1182,7 @@ impl ScopeContext {
         let shared = Rc::new(ScopeShared {
             lookups: None,
             early_const_function_signatures: None,
+            directive_resume: None,
             const_function_executables: None,
             has_const_functions: false,
             top_level_declarations,

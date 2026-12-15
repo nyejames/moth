@@ -105,6 +105,12 @@ The default must be a completed value of the established type. A fully folded
 text value satisfies a text slot. A runtime value, incompatible sequence or open
 wrapper does not.
 
+A slot default is checked and completed at its declaration. This includes a
+default nested in a later argument, an unselected branch or an unused insert.
+A failing default is reported before calls in the enclosing expression's
+arguments execute. Once the defaults are valid, selected arguments still run
+once in the order written.
+
 Each slot occurrence owns its own default, even when another occurrence uses the
 same key. A routed contribution, including an explicitly empty one, suppresses
 that occurrence's default. An occurrence with no default and no routed

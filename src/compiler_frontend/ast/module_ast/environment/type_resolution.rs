@@ -1095,6 +1095,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let mut schedule =
             ConstDeclarationSchedule::new(declaration_lanes, sorted_headers, &early_signatures)?;
         let mut pending_constants = FxHashMap::default();
+        let mut directive_waits = FxHashMap::default();
         if schedule.enabled() {
             let type_prerequisites = self.prepare_const_signature_shapes(
                 declaration_lanes,
@@ -1150,12 +1151,20 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 {
                     if schedule.enabled() {
                         if step == DeclarationStep::Resolve {
-                            let dependencies = self.prepare_const_parameter_defaults(
+                            let dependencies = match self.prepare_const_parameter_defaults(
                                 declaration_id,
                                 header,
                                 trait_environment,
                                 string_table,
-                            )?;
+                                directive_waits.remove(&declaration_id),
+                            ) {
+                                Err(ExpressionParseError::DirectiveOperand(wait)) => {
+                                    schedule.resume_after(declaration_id, step, &wait.callees);
+                                    directive_waits.insert(declaration_id, wait);
+                                    continue;
+                                }
+                                result => result?,
+                            };
                             schedule.resume_after(
                                 declaration_id,
                                 DeclarationStep::FinishDefaults,
@@ -1223,7 +1232,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                 &self.choice_variant_shells_by_path,
                             ),
                             receiver_methods,
-                            defer_const_calls: schedule.enabled(),
+                            schedule_const_calls: schedule.enabled(),
+                            directive_resume: directive_waits.remove(&declaration_id),
                             file_visibility: &visibility,
                             source_file_scope,
                             type_environment: &mut self.type_environment,
@@ -1234,8 +1244,16 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         },
                         pending_constants.remove(&declaration_id),
                         string_table,
-                    )?;
+                    );
 
+                    let resolved = match resolved {
+                        Err(ExpressionParseError::DirectiveOperand(wait)) => {
+                            schedule.resume_after(declaration_id, step, &wait.callees);
+                            directive_waits.insert(declaration_id, wait);
+                            continue;
+                        }
+                        result => result?,
+                    };
                     match resolved {
                         ResolvedConstantHeader::Ready(declaration) => {
                             self.replace_declaration(declaration_id, declaration)?;

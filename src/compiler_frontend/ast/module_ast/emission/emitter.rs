@@ -2123,7 +2123,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             TemplateError::Budget(exhaustion) => {
                 self.diagnostic_messages(exhaustion.into_diagnostic(), string_table)
             }
-            TemplateError::DeferredConstruction(_) => {
+            TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
                 self.error_messages(TemplateError::unlowered_construction(), string_table)
             }
             TemplateError::Infrastructure(error) => self.error_messages(error, string_table),
@@ -2148,6 +2148,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             Err(
                 ExpressionParseError::Diagnostic(_)
                 | ExpressionParseError::NonConstantReferenceInConstant(_)
+                | ExpressionParseError::DirectiveOperand(_)
                 | ExpressionParseError::NumericDeferral(_),
             ) => crate::compiler_bug!(
                 CompilerStage::AstConstruction,

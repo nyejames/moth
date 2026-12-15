@@ -360,6 +360,20 @@ pub(crate) fn complete_initializer_template(
         template.tir_reference = crate::compiler_frontend::ast::templates::tir::public_const_rebuild::rebuild_local_pattern(
             &mut store, builder, constants, strings, &template, pattern.pieces,
         )?;
+        // The selected pattern, including its defaults, owns the declaration
+        // proof. Applications prove their own routed output after composition.
+        {
+            let reference = template.tir_reference;
+            let completed =
+                TirView::new(&store, reference.root, reference.phase, reference.context)?;
+            if let Some(bound) =
+                crate::compiler_frontend::ast::templates::tir::prove_fixed_template_capacity(
+                    &completed, types, builder, constants, strings, false,
+                )?
+            {
+                store.set_capacity_bound(reference.root, bound)?;
+            }
+        }
         // A zero-trip body can contain the only occurrence of a declared
         // key. The authored schema still consumes its argument, even when
         // the selected pattern contains no copy of that occurrence.
@@ -400,6 +414,8 @@ pub(crate) fn complete_initializer_template(
         .as_ref()
         .map(|services| services.module_resources.borrow());
     let mut fold_context = scope.new_tir_fold_context(strings, builder, constants);
+    // A String initializer can still apply a fixed character receiver.
+    fold_context.eager_ordered_types = Some(types);
     fold_context.required_call_rewriter = Some(TirCallExecution::Initializer { types, paths });
     let projected = project_prepared_const_template(
         view,
@@ -655,7 +671,7 @@ fn project_folded_pieces(
         match piece {
             FoldedConstTemplatePiece::Members(_)
             | FoldedConstTemplatePiece::Member { .. }
-            | FoldedConstTemplatePiece::Decorated { .. }
+            | FoldedConstTemplatePiece::Group { .. }
             | FoldedConstTemplatePiece::LocalSlot(_) => {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::ConstantEvaluation,

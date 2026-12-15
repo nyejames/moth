@@ -649,6 +649,16 @@ precedes dependent work. Independent errors follow deterministic traversal
 order. For example, trait validation can report an unknown type before an
 unrelated invalid constant. Fixing the first error must expose the second.
 
+Typed slot defaults and child decorator operands are mandatory declaration
+prerequisites, not selected arguments. Complete each once before composition,
+capacity proof or evaluation of the
+enclosing expression's arguments. If an earlier argument would fail when
+executed and a later argument declares an invalid slot default, diagnose the
+default first. Neither a supplied fill nor an inactive payload removes this
+check. A decorator operand completes even when no child emits; selected
+children reuse its value. The enclosing execution owner still selects and evaluates its operands
+once in authored order, independently of the declaration schedule.
+
 Each readiness fact has one writer. Its publication wakes only affected
 consumers. Readiness preserves ordinary-body recovery, provider ordering,
 failure lanes and source and diagnostic lifetimes. No pending semantic work

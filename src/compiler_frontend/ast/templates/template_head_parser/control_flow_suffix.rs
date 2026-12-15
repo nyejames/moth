@@ -243,9 +243,17 @@ pub(crate) fn parse_loop_suffix(
         .span_at(body_start_index.saturating_sub(1))
         .unwrap_or_else(|| SourceSpan::new(token_stream.source_id(), marker_span));
     let mut window = window.with_synthetic_eof_span(eof_span);
+    use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
+    let header_context = if let Some(DirectiveFrame::LoopScope(saved)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::LoopScope(_)))
+    {
+        saved.resume(context)
+    } else {
+        context.new_child_control_flow(ContextKind::Loop, string_table, path_fork)?
+    };
     let (parsed_header, body_context) = parse_loop_header_cursor(
         &mut window,
-        context.new_child_control_flow(ContextKind::Loop, string_table, path_fork)?,
+        header_context,
         type_interner,
         expression_builder,
         const_values,

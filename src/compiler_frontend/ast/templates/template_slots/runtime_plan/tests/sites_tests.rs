@@ -58,7 +58,7 @@ fn assert_authority_error(
     let error =
         result.expect_err(format!("{context} must surface as a broken-authority error").as_str());
     match error {
-        TemplateError::DeferredConstruction(_) => {
+        TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
             panic!("unexpected unresolved construction in prepared template test")
         }
         TemplateError::Budget(exhaustion) => {
@@ -414,7 +414,7 @@ fn missing_structural_authority_propagates_through_runtime_slot_site_planner() {
         TemplateError::Infrastructure(error) => {
             assert_eq!(error.primary.kind, InfrastructureFailureKind::Internal);
         }
-        TemplateError::DeferredConstruction(_) => {
+        TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
             panic!("unexpected unresolved construction in prepared template test")
         }
         TemplateError::Budget(_) => {

@@ -614,7 +614,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .environment_header_scope(header, strings)
             .with_file_visibility(visibility)
             .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants));
-        scope.defer_required_const_calls();
+        scope.defer_required_const_calls(true);
         Ok(scope)
     }
 
@@ -626,14 +626,17 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         header: &Header,
         traits: &TraitEnvironment,
         strings: &mut StringTable,
+        directive_resume: Option<Box<crate::compiler_frontend::ast::directive_wait::DirectiveWait>>,
     ) -> Result<Vec<PathId>, ExpressionParseError> {
-        self.resolve_signature_contract(
-            id,
-            header,
-            traits,
-            strings,
-            SignatureDefaultMode::DeferParameterDefaults,
-        )?;
+        if directive_resume.is_none() {
+            self.resolve_signature_contract(
+                id,
+                header,
+                traits,
+                strings,
+                SignatureDefaultMode::DeferParameterDefaults,
+            )?;
+        }
         let HeaderKind::Function { signature, .. } = &header.kind else {
             return Ok(Vec::new());
         };
@@ -644,7 +647,18 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         {
             return Ok(Vec::new());
         }
-        let scope = self.const_parameter_default_scope(header, strings)?;
+        let mut scope = self.const_parameter_default_scope(header, strings)?;
+        use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
+        let (first, mut dependencies) = if let Some(wait) = directive_resume {
+            scope.resume_directive(*wait)?;
+            let Some(DirectiveFrame::Parameter(index, dependencies)) = scope.directive_frame()
+            else {
+                return Err(DirectiveFrame::wrong_owner().into());
+            };
+            (index, dependencies)
+        } else {
+            (0, Vec::new())
+        };
         let owner = self.token_owner(header.tokens.source()).ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
@@ -654,11 +668,16 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let cursor = signature_cursor(&owner)?;
         let mut compatibility = TypeCompatibilityCache::new();
         let mut interner = AstTypeInterner::new(&mut self.type_environment, &mut compatibility);
-        let mut dependencies = Vec::new();
         let parameters = &self.resolved_function_signatures_by_path[&header.declaration_path]
             .signature
             .parameters;
-        for (member, parameter) in signature.parameters.iter().zip(parameters) {
+        for (index, (member, parameter)) in signature
+            .parameters
+            .iter()
+            .zip(parameters)
+            .enumerate()
+            .skip(first)
+        {
             let Some(pending) = self
                 .early_const_function_signatures
                 .borrow()
@@ -671,7 +690,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let expression = if let Some(root) = pending {
                 root
             } else {
-                let root = parse_signature_default_expression(
+                let root = match parse_signature_default_expression(
                     member,
                     &cursor,
                     parameter.type_id,
@@ -682,8 +701,18 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     &mut self.context.const_values,
                     strings,
                     self.path_fork,
-                )?
-                .id();
+                ) {
+                    Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                        for warning in scope.take_emitted_warnings() {
+                            self.warnings.push(warning);
+                        }
+                        wait.scope = Some(scope.suspend());
+                        wait.frames
+                            .push(DirectiveFrame::Parameter(index, dependencies));
+                        return Err(ExpressionParseError::DirectiveOperand(wait));
+                    }
+                    result => result?.id(),
+                };
                 self.early_const_function_signatures
                     .borrow_mut()
                     .pending_defaults

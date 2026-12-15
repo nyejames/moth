@@ -100,6 +100,11 @@ use crate::compiler_frontend::value_mode::ValueMode;
 /// `TemplateError` until template construction returns to the expression/emission boundary.
 type TemplateHeadResult<T> = Result<T, TemplateError>;
 
+pub(crate) struct HeadFrame {
+    position: usize,
+    state: TemplateHeadState,
+}
+
 /// Result of parsing a template head.
 pub(crate) struct ParsedTemplateHead {
     pub(crate) body_mode: TemplateBodyParseMode,
@@ -1132,6 +1137,32 @@ pub fn parse_template_head(
     token_stream: &mut AstCursor<'_>,
     request: TemplateHeadParseRequest<'_, '_>,
 ) -> TemplateHeadResult<ParsedTemplateHead> {
+    use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
+    let mut frame = if let Some(saved) = request.context.directive_frame() {
+        let DirectiveFrame::Head(frame) = saved else {
+            return Err(DirectiveFrame::wrong_owner().into());
+        };
+        *frame
+    } else {
+        HeadFrame {
+            state: TemplateHeadState::default(),
+            position: token_stream.position() + 1,
+        }
+    };
+    match parse_head_items(token_stream, request, &mut frame) {
+        Err(TemplateError::DirectiveOperand(mut wait)) => {
+            wait.frames.push(DirectiveFrame::Head(Box::new(frame)));
+            Err(TemplateError::DirectiveOperand(wait))
+        }
+        result => result,
+    }
+}
+
+fn parse_head_items(
+    token_stream: &mut AstCursor<'_>,
+    request: TemplateHeadParseRequest<'_, '_>,
+    frame: &mut HeadFrame,
+) -> TemplateHeadResult<ParsedTemplateHead> {
     let TemplateHeadParseRequest {
         context,
         type_interner,
@@ -1152,7 +1183,7 @@ pub fn parse_template_head(
     // item can start. Naming the state keeps suffix and body-boundary handling
     // readable in this parser state machine.
     let mut separator_state = TemplateHeadSeparatorState::ExpectItem;
-    let mut head_state = TemplateHeadState::default();
+    let head_state = &mut frame.state;
     let meaningful_item_compatibility = TemplateHeadCompatibility::fully_compatible_meaningful();
     let control_flow_compatibility = TemplateHeadCompatibility::control_flow_suffix();
     let form = (!single_expression_child).then(|| {
@@ -1169,10 +1200,10 @@ pub fn parse_template_head(
         StoredTemplateUse::ORDINARY
     };
     let opening_position = token_stream.position();
-    token_stream.advance();
-
+    token_stream.set_position(frame.position)?;
     let mut last_known_span = Some(token_stream.current_span());
     while token_stream.position() < token_stream.length() {
+        frame.position = token_stream.position();
         last_known_span = Some(token_stream.current_span());
         let token = token_stream.current_tag();
 
@@ -1203,11 +1234,7 @@ pub fn parse_template_head(
                 .with_local_primary_span_end(receiver.span.end)
                 .into());
             }
-            return close_bodyless_template_head(
-                &head_state,
-                token_stream.current_span(),
-                position,
-            );
+            return close_bodyless_template_head(head_state, token_stream.current_span(), position);
         }
 
         if token == TokenTag::START_TEMPLATE_BODY {
@@ -1229,7 +1256,7 @@ pub fn parse_template_head(
             token_stream.advance();
             validate_empty_template_body(
                 token_stream,
-                &head_state,
+                head_state,
                 build_state,
                 construction_context,
                 colon,
@@ -1238,7 +1265,7 @@ pub fn parse_template_head(
             )?;
             return Ok(parsed_template_head(
                 TemplateBodyParseMode::Normal,
-                &head_state,
+                head_state,
             ));
         }
 
@@ -1357,7 +1384,7 @@ pub fn parse_template_head(
             let item_span = token_stream.current_span();
             if !grouped {
                 enforce_head_compatibility(
-                    &head_state,
+                    head_state,
                     &meaningful_item_compatibility,
                     TemplateHeadItemName::Expression,
                     item_span,
@@ -1400,7 +1427,7 @@ pub fn parse_template_head(
                 )?
             {
                 apply_head_compatibility(
-                    &mut head_state,
+                    head_state,
                     &meaningful_item_compatibility,
                     TemplateHeadItemName::Expression,
                     item_span,
@@ -1430,7 +1457,7 @@ pub fn parse_template_head(
                     .into());
                 }
                 enforce_head_compatibility(
-                    &head_state,
+                    head_state,
                     &control_flow_compatibility,
                     TemplateHeadItemName::ControlFlow,
                     token_stream.current_span(),
@@ -1446,7 +1473,7 @@ pub fn parse_template_head(
                     string_table,
                     path_fork,
                 )?;
-                return Ok(parsed_template_head(body_mode, &head_state));
+                return Ok(parsed_template_head(body_mode, head_state));
             }
 
             TokenTag::LOOP => {
@@ -1464,7 +1491,7 @@ pub fn parse_template_head(
                     .into());
                 }
                 enforce_head_compatibility(
-                    &head_state,
+                    head_state,
                     &control_flow_compatibility,
                     TemplateHeadItemName::ControlFlow,
                     token_stream.current_span(),
@@ -1480,13 +1507,13 @@ pub fn parse_template_head(
                     string_table,
                     path_fork,
                 )?;
-                return Ok(parsed_template_head(body_mode, &head_state));
+                return Ok(parsed_template_head(body_mode, head_state));
             }
 
             TokenTag::VARIADIC => {
                 let item_span = token_stream.current_span();
                 enforce_head_compatibility(
-                    &head_state,
+                    head_state,
                     &meaningful_item_compatibility,
                     TemplateHeadItemName::Expression,
                     item_span,
@@ -1510,7 +1537,7 @@ pub fn parse_template_head(
                 head_state.has_spread = true;
                 defer_comma_advance = true;
                 apply_head_compatibility(
-                    &mut head_state,
+                    head_state,
                     &meaningful_item_compatibility,
                     TemplateHeadItemName::Expression,
                     item_span,
@@ -1530,7 +1557,7 @@ pub fn parse_template_head(
                     })?;
                 let item_span = token_stream.current_span();
                 enforce_head_compatibility(
-                    &head_state,
+                    head_state,
                     &meaningful_item_compatibility,
                     TemplateHeadItemName::Expression,
                     item_span,
@@ -1663,7 +1690,7 @@ pub fn parse_template_head(
                 }
 
                 apply_head_compatibility(
-                    &mut head_state,
+                    head_state,
                     &meaningful_item_compatibility,
                     TemplateHeadItemName::Expression,
                     item_span,
@@ -1691,7 +1718,7 @@ pub fn parse_template_head(
                 if let Some(value_mode) = receiver_value_mode {
                     let item_span = token_stream.current_span();
                     enforce_head_compatibility(
-                        &head_state,
+                        head_state,
                         &meaningful_item_compatibility,
                         TemplateHeadItemName::Expression,
                         item_span,
@@ -1733,7 +1760,7 @@ pub fn parse_template_head(
                     )?;
                     defer_comma_advance = true;
                     apply_head_compatibility(
-                        &mut head_state,
+                        head_state,
                         &meaningful_item_compatibility,
                         TemplateHeadItemName::Expression,
                         item_span,
@@ -1765,7 +1792,7 @@ pub fn parse_template_head(
                 let item_span = token_stream.current_span();
                 let value_span = Some(item_span);
                 enforce_head_compatibility(
-                    &head_state,
+                    head_state,
                     &meaningful_item_compatibility,
                     TemplateHeadItemName::Expression,
                     item_span,
@@ -1783,7 +1810,7 @@ pub fn parse_template_head(
                         token_stream.advance();
                         construction_context.record_unresolved_empty_child(crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin::Head, value_span);
                         apply_head_compatibility(
-                            &mut head_state,
+                            head_state,
                             &meaningful_item_compatibility,
                             TemplateHeadItemName::Expression,
                             item_span,
@@ -1864,7 +1891,7 @@ pub fn parse_template_head(
                     )?
                 {
                     apply_head_compatibility(
-                        &mut head_state,
+                        head_state,
                         &meaningful_item_compatibility,
                         TemplateHeadItemName::Expression,
                         item_span,
@@ -1932,7 +1959,7 @@ pub fn parse_template_head(
                 )?;
                 defer_comma_advance = true;
                 apply_head_compatibility(
-                    &mut head_state,
+                    head_state,
                     &meaningful_item_compatibility,
                     TemplateHeadItemName::Expression,
                     item_span,
@@ -1962,7 +1989,7 @@ pub fn parse_template_head(
                 })?;
                 let item_span = token_stream.current_span();
                 enforce_head_compatibility(
-                    &head_state,
+                    head_state,
                     &meaningful_item_compatibility,
                     TemplateHeadItemName::Expression,
                     item_span,
@@ -2034,7 +2061,7 @@ pub fn parse_template_head(
                     }
                 }
                 apply_head_compatibility(
-                    &mut head_state,
+                    head_state,
                     &meaningful_item_compatibility,
                     TemplateHeadItemName::Expression,
                     item_span,
@@ -2126,7 +2153,7 @@ pub fn parse_template_head(
                     }
                 }
                 enforce_head_compatibility(
-                    &head_state,
+                    head_state,
                     &spec.head_compatibility,
                     TemplateHeadItemName::Directive(directive),
                     directive_span,
@@ -2152,7 +2179,7 @@ pub fn parse_template_head(
                     // target or assigned value, so the loop must not advance again.
                     defer_comma_advance = true;
                     apply_head_compatibility(
-                        &mut head_state,
+                        head_state,
                         &spec.head_compatibility,
                         TemplateHeadItemName::Directive(directive),
                         directive_span,
@@ -2171,7 +2198,7 @@ pub fn parse_template_head(
                         path_fork,
                     )?;
                     apply_head_compatibility(
-                        &mut head_state,
+                        head_state,
                         &spec.head_compatibility,
                         TemplateHeadItemName::Directive(directive),
                         directive_span,

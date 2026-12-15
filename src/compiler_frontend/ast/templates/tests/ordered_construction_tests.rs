@@ -1064,6 +1064,412 @@ fn presence_only_insert_does_not_defer_its_slot_declaration_default() {
 }
 
 #[test]
+fn typed_slot_defaults_complete_once_before_application() {
+    for method_first in [false, true] {
+        let method = "number #{this Record -> I32: return this.value}\n";
+        let frame = "frame #[I32] = [:[9][$slot key = [Record(3).number()]][$slot key = [Record(5).number()]]]\n";
+        let (first, second) = if method_first {
+            (method, frame)
+        } else {
+            (frame, method)
+        };
+        let source = format!(
+            "Record = |value I32|\n{first}{second}\
+            a #[I32] = [frame:]\nb #[I32] = [frame:[$in key:]]\n\
+            both #[I32] = [:[a][b][a]]\nresult = both\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_i32_items(
+            &ast.const_values,
+            folded_collection(&ast, &source),
+            &[9, 3, 5, 9, 9, 3, 5],
+        );
+        assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
+    }
+}
+
+#[test]
+fn nested_default_preserves_routed_arguments_and_parameter_defaults() {
+    let source = "Record = |value I32|\n\
+        echo #{n I32 -> I32: return n}\n\
+        take #{a I32, b [I32], c I32 -> I32: return a + b.length() + c}\n\
+        read #{v [I32] = [[:[2][$slot k = [Record(4).number()]]]:] -> I32: return v.length()}\n\
+        answer #I32 = take(c = echo(5), b = [[:[1][$slot k = [Record(7).number()]]]:[$in k:]], a = read())\n\
+        number #{this Record -> I32: return this.value}\n\
+        values #[I32] = [answer]\nresult = values\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[8]);
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 5);
+}
+
+#[test]
+fn typed_default_prerequisites_precede_routing_and_detect_cycles() {
+    let source = "Record = |value I32|\n\
+        frame #[I32] = [:[1][$slot key = [Record(3).number()]]]\n\
+        base #I32 = 7\n\
+        number #{this Record -> I32: return base}\n\
+        out #[I32] = [frame:]\nresult = out\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1, 7]);
+    for key in ["key", "other"] {
+        let source = format!(
+            "Record = |value I32|\n\
+            out #[I32] = [[:[1][$slot key = [Record(0).number()]]]:[$in {key}:]]\n\
+            number #{{this Record -> I32: return 6 // this.value}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.divide_by_zero"),
+        );
+    }
+    let source = "Record = |value I32|\n\
+        frame #[I32] = [:[$slot key = [Record(3).number()]]]\n\
+        number #{this Record -> I32: return [frame:].length()}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+}
+
+#[test]
+fn nested_default_resumes_after_a_completed_method_receiver() {
+    for base in ["Record(2)", "(Record(2))", "Record(1).next()"] {
+        let source = format!(
+            "Record = |value I32|\n\
+            score #{{this Record, items [I32] -> I32: return this.value + items.length()}}\n\
+            next #{{this Record -> Record: return Record(this.value + 1)}}\n\
+            answer #I32 = {base}.score([[:[3][$slot x = [Record(2).number()]]]:])\n\
+            number #{{this Record -> I32: return 6 // this.value}}\n\
+            values #[I32] = [answer]\nresult = values\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_i32_items(&ast.const_values, folded_collection(&ast, &source), &[4]);
+        assert_eq!(
+            ast.const_values.execution_meter().borrow().entered_calls,
+            if base.ends_with(".next()") { 3 } else { 2 }
+        );
+    }
+}
+
+#[test]
+fn nested_default_completes_before_selected_arguments_in_both_schedules() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for (value, cause) in [(0, "divide_by_zero"), (1, "integer_overflow")] {
+            let source = format!(
+                "{methods}divide #{{n I32 -> I32: return 6 // n}}\n\
+                overflow #{{n I32 -> I32: return 2147483647 + n}}\n\
+                take #{{a I32, b [I32] -> I32: return a + b.length()}}\n\
+                out #I32 = take(overflow(1), [[:[2][$slot k = [divide({value})]]]:[$in k:]])\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0053",
+                Some(&format!("compile_time_evaluation_error.{cause}")),
+            );
+        }
+    }
+}
+
+#[test]
+fn nested_default_resumes_range_bounds_and_collection_steps() {
+    let size = "size([[:[1][$slot k = [Record(3).number()]]]:])";
+    for (header, expected, calls) in [
+        (format!("0 to {size} |i|:[i]"), &[0, 1][..], 2),
+        (format!("0 to 5 by {size} |i|:[i]"), &[0, 2, 4][..], 2),
+        (format!("0 to {size} by {size} |i|:[i]"), &[0][..], 4),
+        (format!("items by {size} |i|:[i]"), &[5, 7][..], 2),
+        (format!("0 to {size} by stride:[9]"), &[9, 9][..], 2),
+        (format!("record.text by {size}:[9]"), &[9, 9, 9][..], 2),
+    ] {
+        let source = format!(
+            "Record = |value I32|\n\
+            size #{{v [I32] -> I32: return v.length()}}\n\
+            items #[I32] = [5, 6, 7]\n\
+            stride #I32 = 1\nrecord #= (text = \"abcde\")\n\
+            out #[I32] = [loop {header}]\n\
+            number #{{this Record -> I32: return this.value}}\nresult = out\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_i32_items(
+            &ast.const_values,
+            folded_collection(&ast, &source),
+            expected,
+        );
+        assert_eq!(
+            ast.const_values.execution_meter().borrow().entered_calls,
+            calls,
+            "{header}"
+        );
+    }
+}
+
+#[test]
+fn nested_default_in_non_collection_loop_reports_adjacent_identifier() {
+    let source = "Record = |value I32|\n\
+        size #{v [I32] -> I32: return v.length()}\n\
+        out #[I32] = [loop size([[:[1][$slot k = [Record(2).number()]]]:]) stride:[9]]\n\
+        number #{this Record -> I32: return this.value}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0023",
+        Some("invalid_expression.expected_operator_before_expression"),
+    );
+    assert_spread_span(ast_error_primary_span(diagnostic), source, "stride", 6);
+}
+
+#[test]
+fn nested_default_resumes_deferred_decorator_before_its_body() {
+    let source = "Record = |value I32|\n\
+        rows #= [$before [:<b title=\"[$slot hint = Record(1).label()]\">], $after \"</b>\":[:a]]\n\
+        label #{this Record -> String: return \"t\"}\n\
+        out #String = [rows:]\nresult = out\n";
+    let (ast, _, strings) = parse_single_file_ast(source);
+    let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast) else {
+        panic!("expected decorated text");
+    };
+    assert_eq!(strings.resolve(*text), "<b title=\"t\">a</b>");
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+}
+
+#[test]
+fn nested_default_resumes_each_parameter_once() {
+    let source = "Record = |value I32|\n\
+        read #{a [I32] = [[:[1][$slot k = [Record(4).number()]]]:], \
+        b [I32] = [[:[2][$slot k = [Record(5).number()]]]:] -> I32: return a.length() + b.length()}\n\
+        answer #I32 = read()\n\
+        number #{this Record -> I32: return this.value}\nresult = answer\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_eq!(folded_result_i32(&ast), i32_value(4));
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 3);
+}
+
+#[test]
+fn declaration_operands_complete_before_wrapping_and_fixed_membership() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for (body, expected) in [("[:a][:b]", "éaéb"), ("[if false:[:a]]", "")] {
+            let source = format!(
+                "{methods}label #{{-> String: return \"é\"}}\n\
+                out #String = [$before label():{body}]\nresult = out\n"
+            );
+            let (ast, _, strings) = parse_single_file_ast(&source);
+            let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast)
+            else {
+                panic!("expected decorated text");
+            };
+            assert_eq!(strings.resolve(*text), expected);
+            assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+        }
+        let source = format!(
+            "{methods}label #{{-> String: return \"é\"}}\n\
+            out #[1 Char] = [:[label()]]\nresult = out\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let [item] = folded_collection(&ast, &source) else {
+            panic!("one scalar")
+        };
+        assert!(matches!(
+            ast.const_values.payload(*item),
+            Some(ConstValuePayload::Char('é'))
+        ));
+        assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+        let failure = parse_single_file_ast_diagnostic(&source.replace('é', "éx"));
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidCollectionTypeView>()
+            .unwrap();
+        assert_eq!((facts.capacity, facts.length), (Some(1), Some(2)));
+    }
+}
+
+#[test]
+fn deferred_capacity_uses_selected_rows_and_reusable_prefixes() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        let source = format!(
+            "{methods}one #{{-> [2 I32]: return [1]}}\n\
+            off #{{-> Bool: return false}}\n\
+            label #{{-> String: return \"é\"}}\n\
+            items #[1 I32] = [:[one()][if off():[2][3]]]\n\
+            rows #[[1 Char]] = [:[:[label()]]]\n\
+            frame #[2 Char] = [:[label()][$slot]]\n\
+            a #[2 Char] = [frame:a]\nb #[2 Char] = [frame:b]\n\
+            result = items\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_i32_items(&ast.const_values, folded_collection(&ast, &source), &[1]);
+        assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 4);
+        for bad in [
+            source.replace("frame:a", "frame:ab"),
+            source.replace("[:[:[label()]]]", "[:[:[label()][label()]]]"),
+            source.replace("false", "true"),
+        ] {
+            let failure = parse_single_file_ast_diagnostic(&bad);
+            assert_ast_diagnostic(
+                &failure,
+                "MOTH-SYNTAX-0016",
+                Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+            );
+        }
+    }
+}
+
+#[test]
+fn selected_fill_cannot_exceed_a_fixed_receiver_inside_a_wider_destination() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for (declarations, destinations) in [
+            (
+                "label #{-> String: return \"éx\"}\nframe #[2 Char] = [:x[$slot]]",
+                ["[3 Char]", "String"],
+            ),
+            (
+                "label #{-> [I32]: return [1,2]}\nframe #[2 I32] = [:[9][$slot]]",
+                ["[3 I32]", "[I32]"],
+            ),
+        ] {
+            for destination in destinations {
+                for body in ["[frame:[label()]]", "[:[frame:[label()]][$slot tail]]"] {
+                    let source = format!("{methods}{declarations}\nout #{destination} = {body}\n");
+                    let failure = parse_single_file_ast_diagnostic(&source);
+                    let diagnostic = assert_ast_diagnostic(
+                        &failure,
+                        "MOTH-SYNTAX-0016",
+                        Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+                    );
+                    let facts = diagnostic
+                        .family_view::<InvalidCollectionTypeView>()
+                        .unwrap();
+                    assert_eq!(
+                        (facts.capacity, facts.length),
+                        (Some(2), Some(3)),
+                        "{source}"
+                    );
+                    let (ast, _, _) =
+                        parse_single_file_ast(&source.replace("frame #[2", "frame #[3"));
+                    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn forwarded_slot_keeps_the_original_fixed_receiver_after_selection() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for (ty, prefix, pair) in [("I32", "[9]", "[1,2]"), ("Char", "\"9\"", "\"12\"")] {
+            let result = if ty == "Char" { "String" } else { "[I32]" };
+            let source = format!(
+                "{methods}prefix #{{-> {result}: return {prefix}}}\n\
+                pair #{{-> {result}: return {pair}}}\n\
+                frame #[2 {ty}] = [:[$slot]]\n\
+                relay #[5 {ty}] = [frame:[prefix()][$slot]]\n\
+                out #[5 {ty}] = [relay:[pair()]]\nresult = out\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-SYNTAX-0016",
+                Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+            );
+            let facts = diagnostic
+                .family_view::<InvalidCollectionTypeView>()
+                .unwrap();
+            assert_eq!((facts.capacity, facts.length), (Some(2), Some(3)));
+            let source = source.replace("[pair()]", "[prefix()]");
+            let (ast, _, _) = parse_single_file_ast(&source);
+            let items = folded_collection(&ast, &source);
+            if ty == "Char" {
+                assert_eq!(items.len(), 2);
+                assert!(items.iter().all(|item| matches!(
+                    ast.const_values.payload(*item),
+                    Some(ConstValuePayload::Char('9'))
+                )));
+            } else {
+                assert_i32_items(&ast.const_values, items, &[9, 9]);
+            }
+            assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
+        }
+    }
+}
+
+#[test]
+fn declaration_fields_complete_before_projection_in_authored_order() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        let header = format!(
+            "{methods}Pair = |first I32, second I32|\n\
+            divide #{{n I32 -> I32: return 6 // n}}\n\
+            overflow #{{n I32 -> I32: return 2147483647 + n}}\n"
+        );
+        for receiver in [
+            "(first = divide(2), second = divide(3))",
+            "Pair(second = divide(3), first = divide(2))",
+        ] {
+            let source = format!("{header}out #I32 = {receiver}.second\nresult = out\n");
+            let (ast, _, _) = parse_single_file_ast(&source);
+            assert_eq!(folded_result_i32(&ast), i32_value(2));
+            assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
+        }
+        for receiver in [
+            "(first = divide(2) + 1, second = 4)",
+            "Pair(divide(2) + 1, 4)",
+        ] {
+            let source =
+                format!("{header}data #= {receiver}\nout #I32 = data.first\nresult = out\n");
+            let (ast, _, _) = parse_single_file_ast(&source);
+            assert_eq!(folded_result_i32(&ast), i32_value(4));
+            assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+        }
+        let source = format!(
+            "{methods}Box = |x I32 = 1|\n\
+            make #{{n I32 -> Box: return Box(6 // n)}}\n\
+            out #I32 = (child = make(2)).child.x\nresult = out\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_eq!(folded_result_i32(&ast), i32_value(3));
+        assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+        for receiver in [
+            "(first = divide(0), second = 4)",
+            "Pair(divide(0), 4)",
+            "(first = divide(2) // 0, second = 4)",
+            "Pair(divide(2) // 0, 4)",
+            "Pair(second = divide(0), first = overflow(1))",
+            "Pair(second = divide(2) // 0, first = overflow(1))",
+        ] {
+            let failure = parse_single_file_ast_diagnostic(&format!(
+                "{header}out #I32 = {receiver}.second\n"
+            ));
+            assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0053",
+                Some("compile_time_evaluation_error.divide_by_zero"),
+            );
+        }
+    }
+}
+
+#[test]
 fn staged_const_method_contributes_an_ordered_member() {
     let source = "Counter = |count I32|\nscore #{this Counter -> I32: return this.count }\nvalues #[I32] = [:[Counter(2).score()]]\nresult = values\n";
     let (ast, _, _) = parse_single_file_ast(source);

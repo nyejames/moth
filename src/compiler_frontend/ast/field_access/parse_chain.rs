@@ -702,6 +702,7 @@ fn parse_postfix_chain_typed(
     while token_stream.position() < token_stream.length()
         && token_stream.current_tag() == TokenTag::DOT
     {
+        let position = token_stream.position();
         token_stream.advance();
 
         // An access that ends immediately after the authored dot has no member name. The dot
@@ -749,6 +750,20 @@ fn parse_postfix_chain_typed(
             continue;
         }
 
+        // The receiver can itself have consumed calls or constructors. Only
+        // the interrupted member can be re-entered with the saved arguments.
+        let save_receiver = |mut error: ExpressionParseError| {
+            if let ExpressionParseError::DirectiveOperand(wait) = &mut error {
+                wait.frames.push(
+                    crate::compiler_frontend::ast::directive_wait::DirectiveFrame::Postfix {
+                        position,
+                        receiver: Box::new(receiver_node.clone()),
+                        usage: stored_template_use,
+                    },
+                );
+            }
+            error
+        };
         if let Some(collection_builtin_call) = parse_collection_builtin_member_typed(
             token_stream,
             member_context.to_owned(),
@@ -757,7 +772,9 @@ fn parse_postfix_chain_typed(
             const_values,
             string_table,
             path_fork,
-        )? {
+        )
+        .map_err(save_receiver)?
+        {
             match collection_builtin_call {
                 ParsedBuiltinMemberCall::Completed(node) => {
                     receiver_node = node;
@@ -792,7 +809,9 @@ fn parse_postfix_chain_typed(
             const_values,
             string_table,
             path_fork,
-        )? {
+        )
+        .map_err(save_receiver)?
+        {
             match map_builtin_call {
                 ParsedBuiltinMemberCall::Completed(node) => {
                     receiver_node = node;
@@ -825,7 +844,9 @@ fn parse_postfix_chain_typed(
             const_values,
             string_table,
             path_fork,
-        )? {
+        )
+        .map_err(save_receiver)?
+        {
             match receiver_method_call {
                 ParsedReceiverMethodCall::Value(node) => {
                     receiver_node = node;

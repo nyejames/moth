@@ -32,6 +32,7 @@ pub(crate) use head_expressions::{
     validate_head_spread, validate_text_head_element, with_spread_witness,
 };
 pub(crate) use head_parser::{
-    ParsedTemplateHead, PrescannedHeadRole, TemplateHeadLookup, TemplateHeadParseRequest,
-    complete_head_operand, parse_template_head, resolve_eager_ordered_constant_reference,
+    HeadFrame, ParsedTemplateHead, PrescannedHeadRole, TemplateHeadLookup,
+    TemplateHeadParseRequest, complete_head_operand, parse_template_head,
+    resolve_eager_ordered_constant_reference,
 };

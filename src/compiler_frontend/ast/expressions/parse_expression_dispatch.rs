@@ -678,6 +678,42 @@ pub(super) fn dispatch_expression_token(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<ExpressionTokenStep, ExpressionParseError> {
+    use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
+    if let Some(DirectiveFrame::Postfix {
+        position,
+        receiver,
+        usage,
+    }) = context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::Postfix { .. }))
+    {
+        token_stream.set_position(position)?;
+        let crate::compiler_frontend::ast::ast_nodes::NodeKind::ExpressionStatement(id) =
+            receiver.kind
+        else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Suspended postfix receiver is not an expression.",
+            )
+            .into());
+        };
+        let operand = state.expression_builder.own(id);
+        push_expression_operand_with_span(
+            token_stream,
+            context,
+            type_interner,
+            state.expression_builder,
+            state.const_values,
+            string_table,
+            state.expression,
+            state.allow_boundary_catch,
+            ExpressionOperandInput {
+                operand,
+                wrapper_span: receiver.span,
+                stored_template_use: usage,
+            },
+            path_fork,
+        )?;
+        return Ok(ExpressionTokenStep::Continue);
+    }
     // Reject definite adjacency before semantic name, call or constructor parsing.
     if token.is_operand_start() && token != TokenTag::TEMPLATE_HEAD {
         reject_adjacent_operand(state.expression, Some(token_stream.current_span()))?;

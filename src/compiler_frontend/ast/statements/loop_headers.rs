@@ -120,7 +120,7 @@ pub(crate) enum ParsedLoopHeader {
 ///       header declares against the source's element class.
 /// WHY: the two shapes need different binding declarations, and the header parser must not
 ///      fabricate an element type for the pending one.
-enum CollectionIterable {
+pub(crate) enum CollectionIterable {
     Known {
         iterable: StatementExpression,
         item_type: TypeId,
@@ -130,6 +130,20 @@ enum CollectionIterable {
         source: KnownShapeId,
     },
 }
+
+/// Only completed header operands precede the suspended expression. The marker
+/// positions belong to the loop's bounded cursor, not its enclosing template.
+pub(crate) enum LoopPrefix {
+    Range {
+        marker: usize,
+        start: Option<StatementExpression>,
+        end: Option<(usize, StatementExpression)>,
+    },
+    Iterable(CollectionIterable),
+    Source(ExprId),
+}
+
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 
 /// One parsed range loop header.
 ///
@@ -420,13 +434,19 @@ pub(crate) fn parse_loop_header_cursor(
         };
 
         if has_top_level_range_marker_cursor(token_stream, header_start, header_end)? {
-            parse_range_loop_header_cursor(token_stream, header_start, header_end, &mut parser)?
+            parse_range_loop_header_cursor(token_stream, header_start, header_end, &mut parser)
         } else {
-            parse_non_range_loop_header_cursor(token_stream, header_start, header_end, &mut parser)?
+            parse_non_range_loop_header_cursor(token_stream, header_start, header_end, &mut parser)
         }
     };
-
-    Ok((loop_header, context))
+    match loop_header {
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames
+                .push(DirectiveFrame::LoopScope(Box::new(context.suspend())));
+            Err(ExpressionParseError::DirectiveOperand(wait))
+        }
+        result => Ok((result?, context)),
+    }
 }
 
 fn parse_range_loop_header_cursor(
@@ -457,26 +477,12 @@ fn parse_range_loop_header_cursor(
 
     let bare_binding_suffix =
         detect_bare_loop_binding_suffix_cursor(token_stream, header_start, header_end)?;
-    if let Some(bare_binding_suffix) = bare_binding_suffix
-        && parses_as_range_cursor(RangeLoopSpecInput {
-            token_stream,
-            range_start: header_start,
-            range_end: bare_binding_suffix.core_end,
-            context: parser.scope_context,
-            type_interner: parser.type_interner,
-            expression_builder: parser.expression_builder,
-            const_values: parser.const_values,
-            string_table: parser.string_table,
-            path_fork: parser.path_fork,
-        })?
-    {
-        return bare_loop_binding_syntax_error_cursor(&bare_binding_suffix);
-    }
-
     let range = parse_range_loop_spec_cursor(RangeLoopSpecInput {
         token_stream,
         range_start: header_start,
-        range_end: header_end,
+        range_end: bare_binding_suffix
+            .as_ref()
+            .map_or(header_end, |suffix| suffix.core_end),
         context: parser.scope_context,
         type_interner: parser.type_interner,
         expression_builder: parser.expression_builder,
@@ -484,6 +490,9 @@ fn parse_range_loop_header_cursor(
         string_table: parser.string_table,
         path_fork: parser.path_fork,
     })?;
+    if let Some(suffix) = bare_binding_suffix {
+        return bare_loop_binding_syntax_error_cursor(&suffix);
+    }
     range.into_parsed_header(None, parser)
 }
 
@@ -513,29 +522,48 @@ fn parse_non_range_loop_header_cursor(
         None => None,
     };
 
+    let prefix = parser
+        .scope_context
+        .directive_frame_if(|frame| matches!(frame, DirectiveFrame::LoopPrefix(_)));
     if let Some(binding_names) = binding_names {
-        let source = parse_collection_iterable_cursor(
-            CursorExpressionInput {
-                token_stream,
-                expression_start: header_start,
-                expression_end: source_end,
-                context: parser.scope_context,
-                type_interner: parser.type_interner,
-                expression_builder: parser.expression_builder,
-                const_values: parser.const_values,
-                value_mode: &ValueMode::ImmutableReference,
-                string_table: parser.string_table,
-                path_fork: parser.path_fork,
-            },
-            bindings_span,
-        )?;
-        let step = parse_optional_collection_step(
+        let source = if let Some(DirectiveFrame::LoopPrefix(saved)) = prefix {
+            let LoopPrefix::Iterable(source) = *saved else {
+                return Err(DirectiveFrame::wrong_owner().into());
+            };
+            source
+        } else {
+            parse_collection_iterable_cursor(
+                CursorExpressionInput {
+                    token_stream,
+                    expression_start: header_start,
+                    expression_end: source_end,
+                    context: parser.scope_context,
+                    type_interner: parser.type_interner,
+                    expression_builder: parser.expression_builder,
+                    const_values: parser.const_values,
+                    value_mode: &ValueMode::ImmutableReference,
+                    string_table: parser.string_table,
+                    path_fork: parser.path_fork,
+                },
+                bindings_span,
+            )?
+        };
+        let step = match parse_optional_collection_step(
             token_stream,
             step_split.as_ref(),
             core_end,
             parser,
             CollectionStepValidation::AtHeader,
-        )?;
+        ) {
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.frames
+                    .push(DirectiveFrame::LoopPrefix(Box::new(LoopPrefix::Iterable(
+                        source,
+                    ))));
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
+            result => result?,
+        };
         return match source {
             CollectionIterable::Known {
                 iterable,
@@ -566,11 +594,14 @@ fn parse_non_range_loop_header_cursor(
 
     let bare_binding_suffix =
         detect_bare_loop_binding_suffix_cursor(token_stream, header_start, source_end)?;
-    if let Some(bare_binding_suffix) = bare_binding_suffix
-        && parses_as_collection_cursor(CursorExpressionInput {
+    if let Some(suffix) = bare_binding_suffix {
+        // An adjacent identifier cannot continue the source expression. Type
+        // the prefix once to distinguish a bare binding from a missing operator.
+        // A failed probe must never restart an already-resumed directive.
+        let collection = bare_binding_source_is_collection(CursorExpressionInput {
             token_stream,
             expression_start: header_start,
-            expression_end: bare_binding_suffix.core_end,
+            expression_end: suffix.core_end,
             context: parser.scope_context,
             type_interner: parser.type_interner,
             expression_builder: parser.expression_builder,
@@ -578,74 +609,86 @@ fn parse_non_range_loop_header_cursor(
             value_mode: &ValueMode::ImmutableReference,
             string_table: parser.string_table,
             path_fork: parser.path_fork,
-        })?
-    {
-        return bare_loop_binding_syntax_error_cursor(&bare_binding_suffix);
+        })?;
+        if collection {
+            return bare_loop_binding_syntax_error_cursor(&suffix);
+        }
+        return Err(token_lexical::invalid_expression(
+            crate::compiler_frontend::compiler_messages::InvalidExpressionReason::ExpectedOperatorBeforeExpression,
+            suffix.span,
+        ).into());
     }
 
-    let expression = match parse_cursor_expression(
-        CursorExpressionInput {
-            token_stream,
-            expression_start: header_start,
-            expression_end: source_end,
-            context: parser.scope_context,
-            type_interner: parser.type_interner,
-            expression_builder: parser.expression_builder,
-            const_values: parser.const_values,
-            value_mode: &ValueMode::ImmutableOwned,
-            string_table: parser.string_table,
-            path_fork: parser.path_fork,
-        },
-        ExpectedType::Infer,
-        false,
-    ) {
-        Ok(expression) => expression,
-        Err(error) => {
-            let deferral = error.take_numeric_deferral("a loop condition")?;
-            let pending_collection = pending_collection_source(
-                &deferral.items,
-                parser.scope_context,
-                parser.type_interner.environment(),
-                parser.expression_builder,
-            )?
-            .is_some();
-            // An explicit `by` marks a collection loop, so a source whose finished type this parse
-            // cannot classify keeps the collection header and completes at the body root, which
-            // reports a `Bool` source at the step marker and any other non-collection at the
-            // source. A bare pending collection binding is the same shape with no item binding.
-            if !pending_collection && step_split.is_none() {
-                // A fragment that still references a pending numeric origin is numeric by
-                // construction, so it cannot be a collection source. It completes at the body
-                // root, where `ensure_loop_condition` validates it as a `Bool` condition with the
-                // condition context rather than as a numeric receiver.
-                let condition = retain_loop_condition(deferral);
-                return Ok(ParsedLoopHeader::Conditional { condition });
-            }
-            // Completion reports the source diagnostic before the step's, so the step waits for
-            // the source check even when its own expression already built here.
-            let step = parse_optional_collection_step(
+    let expression = if let Some(DirectiveFrame::LoopPrefix(saved)) = prefix {
+        let LoopPrefix::Source(expression) = *saved else {
+            return Err(DirectiveFrame::wrong_owner().into());
+        };
+        expression
+    } else {
+        match parse_cursor_expression(
+            CursorExpressionInput {
                 token_stream,
-                step_split.as_ref(),
-                core_end,
-                parser,
-                CollectionStepValidation::AtCompletion,
-            )?;
-            return Ok(ParsedLoopHeader::Collection {
-                bindings: Box::new(LoopBindings {
-                    item: None,
-                    index: None,
-                }),
-                iterable: StatementExpression::Retained(deferred_numeric_expression(
-                    deferral.items,
-                    ExpectedType::Infer,
-                    deferral.value_mode,
-                    deferral.span,
-                    deferral.suffix,
-                )),
-                step,
-                step_marker_span,
-                pending_item: None,
-            });
+                expression_start: header_start,
+                expression_end: source_end,
+                context: parser.scope_context,
+                type_interner: parser.type_interner,
+                expression_builder: parser.expression_builder,
+                const_values: parser.const_values,
+                value_mode: &ValueMode::ImmutableOwned,
+                string_table: parser.string_table,
+                path_fork: parser.path_fork,
+            },
+            ExpectedType::Infer,
+            false,
+        ) {
+            Ok(expression) => expression,
+            Err(error) => {
+                let deferral = error.take_numeric_deferral("a loop condition")?;
+                let pending_collection = pending_collection_source(
+                    &deferral.items,
+                    parser.scope_context,
+                    parser.type_interner.environment(),
+                    parser.expression_builder,
+                )?
+                .is_some();
+                // An explicit `by` marks a collection loop, so a source whose finished type this parse
+                // cannot classify keeps the collection header and completes at the body root, which
+                // reports a `Bool` source at the step marker and any other non-collection at the
+                // source. A bare pending collection binding is the same shape with no item binding.
+                if !pending_collection && step_split.is_none() {
+                    // A fragment that still references a pending numeric origin is numeric by
+                    // construction, so it cannot be a collection source. It completes at the body
+                    // root, where `ensure_loop_condition` validates it as a `Bool` condition with the
+                    // condition context rather than as a numeric receiver.
+                    let condition = retain_loop_condition(deferral);
+                    return Ok(ParsedLoopHeader::Conditional { condition });
+                }
+                // Completion reports the source diagnostic before the step's, so the step waits for
+                // the source check even when its own expression already built here.
+                let step = parse_optional_collection_step(
+                    token_stream,
+                    step_split.as_ref(),
+                    core_end,
+                    parser,
+                    CollectionStepValidation::AtCompletion,
+                )?;
+                return Ok(ParsedLoopHeader::Collection {
+                    bindings: Box::new(LoopBindings {
+                        item: None,
+                        index: None,
+                    }),
+                    iterable: StatementExpression::Retained(deferred_numeric_expression(
+                        deferral.items,
+                        ExpectedType::Infer,
+                        deferral.value_mode,
+                        deferral.span,
+                        deferral.suffix,
+                    )),
+                    step,
+                    step_marker_span,
+                    pending_item: None,
+                });
+            }
         }
     };
     let source_view = parser.expression_builder.view(expression)?;
@@ -668,14 +711,23 @@ fn parse_non_range_loop_header_cursor(
         .collection_element_type(source_type);
 
     if let Some(item_type_id) = item_type_id {
-        let bindings = declare_loop_bindings(None, item_type_id, parser)?;
         let step = parse_optional_collection_step(
             token_stream,
             step_split.as_ref(),
             core_end,
             parser,
             CollectionStepValidation::AtHeader,
-        )?;
+        )
+        .map_err(|mut error| {
+            if let ExpressionParseError::DirectiveOperand(wait) = &mut error {
+                wait.frames
+                    .push(DirectiveFrame::LoopPrefix(Box::new(LoopPrefix::Source(
+                        expression,
+                    ))));
+            }
+            error
+        })?;
+        let bindings = declare_loop_bindings(None, item_type_id, parser)?;
         return Ok(ParsedLoopHeader::Collection {
             bindings: Box::new(bindings),
             iterable: StatementExpression::Built(expression),
@@ -877,6 +929,16 @@ fn detect_bare_loop_binding_suffix_cursor(
         return Ok(None);
     }
 
+    // The top-level index records an opening delimiter, not its closer.
+    // `by stride`, `to end` and `.field` cannot be bare bindings. A probe
+    // of a truncated operand would consume the real continuation.
+    let ends_expression_before = |index| {
+        (header_start..index)
+            .rev()
+            .filter_map(|index| token_tag_at(token_stream, index))
+            .find(|tag| *tag != TokenTag::NEWLINE)
+            .is_some_and(TokenTag::can_end_expression)
+    };
     if non_newline_indices.len() >= 3 {
         let first_index = non_newline_indices[non_newline_indices.len() - 3];
         let separator_index = non_newline_indices[non_newline_indices.len() - 2];
@@ -888,7 +950,11 @@ fn detect_bare_loop_binding_suffix_cursor(
             token_tag_at(token_stream, separator_index) == Some(TokenTag::SYMBOL);
         let second_is_symbol = token_tag_at(token_stream, second_index) == Some(TokenTag::SYMBOL);
 
-        if first_is_symbol && separator_is_comma && second_is_symbol && first_index > header_start {
+        if first_is_symbol
+            && separator_is_comma
+            && second_is_symbol
+            && ends_expression_before(first_index)
+        {
             return Ok(Some(CursorBareLoopBindingSuffix {
                 core_end: first_index,
                 span: token_stream.span_at(first_index),
@@ -899,7 +965,7 @@ fn detect_bare_loop_binding_suffix_cursor(
         if first_is_symbol
             && separator_is_symbol
             && second_is_symbol
-            && separator_index > header_start
+            && ends_expression_before(separator_index)
         {
             return Ok(Some(CursorBareLoopBindingSuffix {
                 core_end: separator_index,
@@ -912,9 +978,8 @@ fn detect_bare_loop_binding_suffix_cursor(
     let Some(binding_index) = non_newline_indices.last().copied() else {
         return Ok(None);
     };
-    let core_tail_index = non_newline_indices[non_newline_indices.len() - 2];
     if token_tag_at(token_stream, binding_index) == Some(TokenTag::SYMBOL)
-        && token_tag_at(token_stream, core_tail_index) != Some(TokenTag::COMMA)
+        && ends_expression_before(binding_index)
     {
         return Ok(Some(CursorBareLoopBindingSuffix {
             core_end: binding_index,
@@ -962,29 +1027,39 @@ fn parse_range_loop_spec_cursor(
             .set_position(range_start)
             .map_err(ExpressionParseError::from)?;
 
-        let (start_operand, omitted_start_span) =
-            if token_stream.current_tag() == TokenTag::EXCLUSIVE_RANGE {
-                (None, Some(token_stream.current_span()))
-            } else {
-                (
-                    Some(range_operand_from_result(parse_cursor_expression_until(
-                        CursorExpressionUntilInput {
-                            token_stream,
-                            expression_start: range_start,
-                            expression_end: range_end,
-                            context,
-                            type_interner,
-                            expression_builder,
-                            const_values,
-                            value_mode: &ValueMode::ImmutableReference,
-                            string_table,
-                            path_fork,
-                            stop_tokens: &[TokenTag::EXCLUSIVE_RANGE],
-                        },
-                    ))?),
-                    None,
-                )
+        let mut saved_end = None;
+        let (start_operand, omitted_start_span) = if let Some(DirectiveFrame::LoopPrefix(saved)) =
+            context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::LoopPrefix(_)))
+        {
+            let LoopPrefix::Range { marker, start, end } = *saved else {
+                return Err(DirectiveFrame::wrong_owner().into());
             };
+            token_stream.set_position(marker)?;
+            saved_end = end;
+            let omitted = start.is_none().then(|| token_stream.current_span());
+            (start, omitted)
+        } else if token_stream.current_tag() == TokenTag::EXCLUSIVE_RANGE {
+            (None, Some(token_stream.current_span()))
+        } else {
+            (
+                Some(range_operand_from_result(parse_cursor_expression_until(
+                    CursorExpressionUntilInput {
+                        token_stream,
+                        expression_start: range_start,
+                        expression_end: range_end,
+                        context,
+                        type_interner,
+                        expression_builder,
+                        const_values,
+                        value_mode: &ValueMode::ImmutableReference,
+                        string_table,
+                        path_fork,
+                        stop_tokens: &[TokenTag::EXCLUSIVE_RANGE],
+                    },
+                ))?),
+                None,
+            )
+        };
 
         let start_span = match omitted_start_span {
             Some(span) => Some(span),
@@ -994,6 +1069,7 @@ fn parse_range_loop_spec_cursor(
             },
         };
 
+        let marker = token_stream.position();
         let range_marker_span;
         let end_kind = match token_stream.current_tag() {
             TokenTag::EXCLUSIVE_RANGE => {
@@ -1031,7 +1107,10 @@ fn parse_range_loop_spec_cursor(
         let end_start = token_stream.position();
         let by_index =
             find_top_level_cursor_token(token_stream, end_start, range_end, TokenTag::BY)?;
-        let end_operand = if by_index.is_some() {
+        let end_result = if let Some((by, end)) = saved_end {
+            token_stream.set_position(by)?;
+            Ok(end)
+        } else if by_index.is_some() {
             range_operand_from_result(parse_cursor_expression_until(CursorExpressionUntilInput {
                 token_stream,
                 expression_start: end_start,
@@ -1044,7 +1123,7 @@ fn parse_range_loop_spec_cursor(
                 string_table,
                 path_fork,
                 stop_tokens: &[TokenTag::BY],
-            }))?
+            }))
         } else {
             range_operand_from_result(parse_cursor_expression(
                 CursorExpressionInput {
@@ -1061,10 +1140,22 @@ fn parse_range_loop_spec_cursor(
                 },
                 ExpectedType::Infer,
                 false,
-            ))?
+            ))
+        };
+        let end_operand = match end_result {
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.frames
+                    .push(DirectiveFrame::LoopPrefix(Box::new(LoopPrefix::Range {
+                        marker,
+                        start: start_operand,
+                        end: None,
+                    })));
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
+            result => result?,
         };
 
-        let step_operand = if by_index.is_some() {
+        let step_operand = if let Some(by) = by_index {
             let by_span = Some(token_stream.current_span());
             token_stream.advance();
             if token_stream.position() >= range_end || token_stream.current_tag() == TokenTag::EOF {
@@ -1096,7 +1187,7 @@ fn parse_range_loop_spec_cursor(
                 ),
                 _ => (ExpectedType::Infer, true),
             };
-            Some(range_operand_from_result(parse_cursor_expression(
+            match range_operand_from_result(parse_cursor_expression(
                 CursorExpressionInput {
                     token_stream,
                     expression_start: step_start,
@@ -1111,7 +1202,18 @@ fn parse_range_loop_spec_cursor(
                 },
                 step_expected,
                 retain_step,
-            ))?)
+            )) {
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames
+                        .push(DirectiveFrame::LoopPrefix(Box::new(LoopPrefix::Range {
+                            marker,
+                            start: start_operand,
+                            end: Some((by, end_operand)),
+                        })));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                result => Some(result?),
+            }
         } else {
             None
         };
@@ -2109,7 +2211,7 @@ fn parse_collection_iterable_cursor(
     })
 }
 
-fn parses_as_collection_cursor(
+fn bare_binding_source_is_collection(
     input: CursorExpressionInput<'_, '_, '_, '_>,
 ) -> LoopHeaderResult<bool> {
     let CursorExpressionInput {
@@ -2146,15 +2248,6 @@ fn parses_as_collection_cursor(
         true,
     ) {
         Ok(expression) => expression,
-        // Capacity exhaustion is not a rejected cursor shape: it must reach the module build.
-        Err(ExpressionParseError::Diagnostic(diagnostic))
-            if diagnostic.code() != "MOTH-SYNTAX-0037" =>
-        {
-            return Ok(false);
-        }
-        // A retained source is a collection only when the fragment's own parsed shape already
-        // names a collection result; every other retained fragment reports its source constraint
-        // from the real header parse instead of this syntax probe.
         Err(ExpressionParseError::NumericDeferral(deferral)) => {
             // A pending collection source and a retained operand whose known result is a collection
             // are the retained shapes that really are collection sources, so the probe must answer
@@ -2191,22 +2284,6 @@ fn parses_as_collection_cursor(
                 .collection_element_type(source_type)
                 .is_some()
         }))
-}
-
-fn parses_as_range_cursor(input: RangeLoopSpecInput<'_, '_, '_, '_>) -> LoopHeaderResult<bool> {
-    match parse_range_loop_spec_cursor(input) {
-        Ok(_) => Ok(true),
-        // Capacity exhaustion is not a rejected cursor shape: it must reach the module build.
-        Err(ExpressionParseError::Diagnostic(diagnostic))
-            if diagnostic.code() != "MOTH-SYNTAX-0037" =>
-        {
-            Ok(false)
-        }
-        // A retained numeric operand still leaves the header range-shaped; the real range parse
-        // resolves the operand from a registered witness or reports its operand diagnostic.
-        Err(ExpressionParseError::NumericDeferral(_)) => Ok(true),
-        Err(error) => Err(error),
-    }
 }
 
 fn has_top_level_range_marker_cursor(

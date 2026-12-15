@@ -104,7 +104,7 @@ pub(super) fn reject_guard_across_skipped_wrapper(
             FoldedConstTemplatePiece::Member {
                 inline: true, body, ..
             }
-            | FoldedConstTemplatePiece::Decorated { body, .. } => {
+            | FoldedConstTemplatePiece::Group { body, .. } => {
                 reject_guard_across_skipped_wrapper(body)?;
             }
             _ => {}
@@ -284,9 +284,10 @@ pub(super) fn fold_conditional_child_wrappers_around_emission(
                 return Ok(TemplateFoldResult::with_projection(
                     emission,
                     provenance,
-                    Some(vec![FoldedConstTemplatePiece::Decorated {
+                    Some(vec![FoldedConstTemplatePiece::Group {
                         output,
-                        wrappers,
+                        wrappers: Some(wrappers),
+                        span: None,
                         body,
                     }]),
                 ));

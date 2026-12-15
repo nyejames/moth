@@ -38,17 +38,20 @@ pub(in crate::compiler_frontend::ast) fn prove_fixed_template_capacity(
     expressions: &AstExpressionBuilder,
     constants: &ConstValueStore,
     strings: &StringTable,
+    retained_initializer: bool,
 ) -> Result<Option<usize>, TemplateError> {
     let proof = Proof {
         types,
         expressions,
         constants,
         strings,
+        retained_initializer,
     };
     Ok(proof.template_with_capacity(view, Input::default())?.1)
 }
 
 struct Proof<'a> {
+    retained_initializer: bool,
     types: &'a TypeEnvironment,
     expressions: &'a AstExpressionBuilder,
     constants: &'a ConstValueStore,
@@ -76,6 +79,23 @@ struct Bound {
 }
 
 impl Bound {
+    fn text(value: &ConstStringValue, strings: &StringTable, span: Option<SourceSpan>) -> Self {
+        let run = |text| Self::known(strings.resolve(text).chars().count(), span);
+        match value {
+            ConstStringValue::Text(text) => run(*text),
+            ConstStringValue::Pieces(pieces) => {
+                let mut bound = Self::known(0, span);
+                for piece in pieces {
+                    let ConstStringPiece::Text(text) = piece else {
+                        return Self::unknown(span);
+                    };
+                    bound = bound.add(run(*text), span);
+                }
+                bound
+            }
+        }
+    }
+
     fn known(length: usize, span: Option<SourceSpan>) -> Self {
         Self {
             maximum: CapacityBound::Known(length),
@@ -150,16 +170,33 @@ impl Proof<'_> {
             Some(set) if output.can_emit => self.wrappers(view, set, output, template.span)?,
             _ => output,
         };
-        let proven = self
+        let Some(capacity) = self
             .types
             .collection_fixed_capacity(template.output.result_type())
-            .map(|capacity| {
-                output
-                    .maximum
-                    .prove(capacity, output.span.or(template.span))
-            })
-            .transpose()?;
-        Ok((output, proven))
+        else {
+            return Ok((output, None));
+        };
+        // The same selection completes nested rows and open patterns. Never
+        // invoke a call to discover a bound: prove the completed pattern or
+        // the closed membership instead, before it can leave the fold.
+        if self.retained_initializer
+            && matches!(output.maximum, CapacityBound::Unknown)
+            && crate::compiler_frontend::ast::const_values::required_calls::has_required_call(
+                super::refs::TemplateTirReference {
+                    root: view.root_ref(),
+                    phase: view.phase(),
+                    context: view.context(),
+                },
+                self.expressions,
+                view.store(),
+            )?
+        {
+            return Ok((output, None));
+        }
+        let proven = output
+            .maximum
+            .prove(capacity, output.span.or(template.span))?;
+        Ok((output, Some(proven)))
     }
 
     fn node(
@@ -221,7 +258,7 @@ impl Proof<'_> {
                     } else {
                         Bound {
                             can_emit: true,
-                            ..self.sequence(value)?
+                            ..self.sequence(view, value)?
                         }
                     };
                     Bound {
@@ -280,7 +317,16 @@ impl Proof<'_> {
                 {
                     Bound::known(0, span)
                 } else {
-                    self.node(view, *body, input)?
+                    let body = self.node(view, *body, input)?;
+                    if self.retained_initializer && body.can_emit &&
+                        crate::compiler_frontend::ast::const_values::required_calls::has_required_call(
+                            selector.condition_expression(), self.expressions, view.store(),
+                        )?
+                    {
+                        Bound::unknown(span)
+                    } else {
+                        body
+                    }
                 }
             }
             TemplateIrNodeKind::Loop {
@@ -291,7 +337,7 @@ impl Proof<'_> {
             } => {
                 let effective =
                     effective_loop_header_for_view(view, self.expressions, header, *header_sites)?;
-                let count = self.loop_count(effective.as_ref().unwrap_or(header))?;
+                let count = self.loop_count(view, effective.as_ref().unwrap_or(header))?;
                 if count == Some(0) {
                     return Ok(Bound::known(0, span));
                 }
@@ -448,7 +494,11 @@ impl Proof<'_> {
         ))
     }
 
-    fn loop_count(&self, header: &TemplateLoopHeader) -> Result<Option<u128>, TemplateError> {
+    fn loop_count(
+        &self,
+        view: &TirView<'_>,
+        header: &TemplateLoopHeader,
+    ) -> Result<Option<u128>, TemplateError> {
         match header {
             TemplateLoopHeader::Conditional { condition } => {
                 Ok((self.constant_bool(*condition)? == Some(false)).then_some(0))
@@ -457,7 +507,7 @@ impl Proof<'_> {
                 constant_integer_range_count(range, self.expressions, self.constants)
             }
             TemplateLoopHeader::Collection { iterable, .. } => {
-                let bound = self.sequence(self.expressions.view(*iterable)?)?;
+                let bound = self.sequence(view, self.expressions.view(*iterable)?)?;
                 Ok(match bound.maximum {
                     CapacityBound::Known(length) => Some(length as u128),
                     _ => None,
@@ -479,7 +529,7 @@ impl Proof<'_> {
         let bound = if type_id == self.types.builtins().string
             || self.types.collection_element_type(type_id) == Some(self.types.builtins().char)
         {
-            self.sequence(value)?
+            self.sequence(view, value)?
         } else {
             maximum_scalar_format_width(type_id, self.types).map_or_else(
                 || Bound::unknown(value.span()),
@@ -493,7 +543,11 @@ impl Proof<'_> {
         })
     }
 
-    fn sequence(&self, value: ExpressionView<'_>) -> Result<Bound, TemplateError> {
+    fn sequence(
+        &self,
+        view: &TirView<'_>,
+        value: ExpressionView<'_>,
+    ) -> Result<Bound, TemplateError> {
         let type_id = value.value_type_id()?;
         let span = value.span();
         let concrete = match value.operation() {
@@ -504,15 +558,24 @@ impl Proof<'_> {
                 .value_for_path(&path)
                 .and_then(|id| self.constant_length(id, span)),
             ExpressionOperationView::Coerce { value, .. } => {
-                return self.sequence(value);
+                return self.sequence(view, value);
             }
             _ => None,
         };
-        Ok(concrete.unwrap_or_else(|| {
-            self.types
-                .collection_fixed_capacity(type_id)
-                .map_or_else(|| Bound::unknown(span), |length| Bound::known(length, span))
-        }))
+        if let Some(bound) = concrete {
+            return Ok(bound);
+        }
+        if let Some(length) = self.types.collection_fixed_capacity(type_id)
+            && !(self.retained_initializer
+                && crate::compiler_frontend::ast::const_values::required_calls::has_required_call(
+                    value.id(),
+                    self.expressions,
+                    view.store(),
+                )?)
+        {
+            return Ok(Bound::known(length, span));
+        }
+        Ok(Bound::unknown(span))
     }
 
     fn constant_length(&self, id: ConstValueId, span: Option<SourceSpan>) -> Option<Bound> {
@@ -523,27 +586,23 @@ impl Proof<'_> {
             | ConstValuePayload::Template {
                 folded: Some(value),
                 ..
-            } => Some(match value {
-                ConstStringValue::Text(text) => {
-                    Bound::known(self.strings.resolve(*text).chars().count(), span)
-                }
-                ConstStringValue::Pieces(pieces) => {
-                    let mut bound = Bound::known(0, span);
-                    for piece in pieces {
-                        let ConstStringPiece::Text(text) = piece else {
-                            return Some(Bound::unknown(span));
-                        };
-                        bound = bound.add(
-                            Bound::known(self.strings.resolve(*text).chars().count(), span),
-                            span,
-                        );
-                    }
-                    bound
-                }
-            }),
+            } => Some(Bound::text(value, self.strings, span)),
             _ => None,
         }
     }
+}
+
+/// A nested fixed character receiver contributes text to its caller without
+/// materialising a separate character collection. Its own bound still applies.
+pub(super) fn prove_rendered_text(
+    value: &ConstStringValue,
+    strings: &StringTable,
+    capacity: usize,
+    span: Option<SourceSpan>,
+) -> Result<usize, TemplateError> {
+    Ok(Bound::text(value, strings, span)
+        .maximum
+        .prove(capacity, span)?)
 }
 
 fn missing_proof_input() -> InfrastructureFailure {

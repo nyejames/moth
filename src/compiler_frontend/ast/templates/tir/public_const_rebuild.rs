@@ -182,7 +182,7 @@ pub(crate) fn rebuild_const_template_reference(
 enum LocalChild {
     Guard,
     Member { inline: bool },
-    Decorated(super::ids::TemplateWrapperSetId),
+    Group(Option<super::ids::TemplateWrapperSetId>),
 }
 
 /// Borrowed services for one rebuild pass.
@@ -308,11 +308,17 @@ impl Rebuild<'_> {
                     span,
                     inline,
                 } => self.local_child(body, output, span, LocalChild::Member { inline })?,
-                Piece::Decorated {
+                Piece::Group {
                     body,
                     output,
                     wrappers,
-                } => self.local_child(body, output, self.span, LocalChild::Decorated(wrappers))?,
+                    span,
+                } => self.local_child(
+                    body,
+                    output,
+                    span.or(self.span),
+                    LocalChild::Group(wrappers),
+                )?,
                 Piece::SuppliedGuard { key, body, span } => {
                     let body = self.local_child(body, output, span, LocalChild::Guard)?;
                     self.store.push_node(TemplateIrNode::new(
@@ -373,7 +379,7 @@ impl Rebuild<'_> {
         child.output = output;
         match role {
             LocalChild::Member { inline } => child.is_receiver_application = inline,
-            LocalChild::Decorated(wrappers) => child.conditional_child_wrapper_set = Some(wrappers),
+            LocalChild::Group(wrappers) => child.conditional_child_wrapper_set = wrappers,
             LocalChild::Guard => {}
         }
         let reference = TemplateTirChildReference::new(
@@ -392,6 +398,9 @@ impl Rebuild<'_> {
             edge.ordered_role = Some(OrderedContributionRole::StoreOne);
         } else {
             edge.inherits_slot_contract = true;
+            // Undecorated groups exist to retain a fixed receiver. A later
+            // fill may again need its own selected membership proof.
+            edge.is_head_receiver_application = matches!(role, LocalChild::Group(None));
         }
         Ok(self.store.push_node(edge))
     }

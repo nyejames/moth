@@ -748,6 +748,11 @@ pub(crate) fn parse_signature_default_expression(
 ) -> SignatureResult<OwnedExpr> {
     let mut parameter_context = expression_context.to_owned();
     parameter_context.expected_result_type_ids = vec![type_id];
+    let complete_here =
+        parameter_context.has_const_functions() && !parameter_context.retains_required_calls();
+    if complete_here {
+        parameter_context.defer_required_const_calls(false);
+    }
 
     let mut expected_type = parse_expectation_for_type_id(type_id, type_interner.environment());
     let mut cast_target_context = cast_target_context_for_type_id(
@@ -786,6 +791,25 @@ pub(crate) fn parse_signature_default_expression(
     );
     let parsed = create_expression_with_trailing_newline_policy(input)
         .map_err(|error| signature_member_error_with_span(error, member))?;
+    let parsed = if complete_here
+        && crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call(
+            parsed.id(),
+            expression_builder,
+            &parameter_context,
+        )? {
+        crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls(
+            &parameter_context,
+            parsed,
+            type_interner.environment(),
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        )
+        .map_err(|error| signature_member_error_with_span(error.into(), member))?
+    } else {
+        parsed
+    };
     if let Some(context) = receiving_boundary {
         normalise_resolved_signature_default(
             parsed,

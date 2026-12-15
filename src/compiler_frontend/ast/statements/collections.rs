@@ -7,6 +7,7 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_eval::{ConstStringRequirement, require_concrete_text};
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::{ExpressionParseError, NumericDeferral};
 use crate::compiler_frontend::ast::expressions::expression::{
     CollectionExpressionType, MapLiteralExpressionType,
@@ -897,12 +898,13 @@ fn literal_entry_mismatch_context(
     }
 }
 
-struct CollectionBuild {
+pub(crate) struct CollectionBuild {
     element: LiteralSide,
     entries: CollectionEntries,
 }
 
-struct MapBuild {
+pub(crate) struct MapBuild {
+    pending_key: Option<DeferredLiteralValue>,
     key: LiteralSide,
     value: LiteralSide,
     known_keys: KnownMapKeys,
@@ -1748,15 +1750,38 @@ fn parse_collection_literal(
         }));
     }
     let known_element = collection_context.map(|expected| expected.element_type_id);
-    let mut build = CollectionBuild {
-        element: LiteralSide::new(
-            known_element,
-            ValueReceiverContext::CollectionElement,
-            site.mismatch_context,
-        ),
-        entries: CollectionEntries::Ready(Vec::new()),
+    let mut build = if let Some(saved) = resources.scope_context.directive_frame() {
+        let DirectiveFrame::Collection(position, build) = saved else {
+            return Err(DirectiveFrame::wrong_owner().into());
+        };
+        resources.token_stream.set_position(position)?;
+        *build
+    } else {
+        CollectionBuild {
+            element: LiteralSide::new(
+                known_element,
+                ValueReceiverContext::CollectionElement,
+                site.mismatch_context,
+            ),
+            entries: CollectionEntries::Ready(Vec::new()),
+        }
     };
-    parse_collection_entries(resources, &mut build, candidates, retain, site.opening_span)?;
+    let mut position = resources.token_stream.position();
+    match parse_collection_entries(
+        resources,
+        &mut build,
+        candidates,
+        retain,
+        site.opening_span,
+        &mut position,
+    ) {
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames
+                .push(DirectiveFrame::Collection(position, Box::new(build)));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        result => result?,
+    }
     // Use the actual entry type to select a capacity and receiver. Before that
     // point, incomplete children wait in the ordinary sibling inference path.
     let collection_context = collection_context.or_else(|| {
@@ -1856,6 +1881,7 @@ fn parse_collection_entries(
     candidates: Option<[ExpectedCollectionContext; 2]>,
     retain: bool,
     opening_span: SourceSpan,
+    position: &mut usize,
 ) -> CollectionParseResult<()> {
     let mut awaiting_item = true;
 
@@ -1888,6 +1914,7 @@ fn parse_collection_entries(
                     ))
                     .into());
                 }
+                *position = resources.token_stream.position();
                 let mut expectation = side_expectation(&build.element, resources);
                 if build.element.known_type.is_none()
                     && let Some([store, splice]) = candidates
@@ -2142,21 +2169,44 @@ fn parse_map_literal(
     }
     let key_type = map_context.as_ref().map(|expected| expected.key_type_id);
     let value_type = map_context.as_ref().map(|expected| expected.value_type_id);
-    let mut build = MapBuild {
-        key: LiteralSide::new(
-            key_type,
-            ValueReceiverContext::MapKey,
-            site.mismatch_context,
-        ),
-        value: LiteralSide::new(
-            value_type,
-            ValueReceiverContext::MapValue,
-            site.mismatch_context,
-        ),
-        known_keys: HashMap::new(),
-        entries: MapEntries::Ready(Vec::new()),
+    let mut build = if let Some(saved) = resources.scope_context.directive_frame() {
+        let DirectiveFrame::Map(position, build) = saved else {
+            return Err(DirectiveFrame::wrong_owner().into());
+        };
+        resources.token_stream.set_position(position)?;
+        *build
+    } else {
+        MapBuild {
+            pending_key: None,
+            key: LiteralSide::new(
+                key_type,
+                ValueReceiverContext::MapKey,
+                site.mismatch_context,
+            ),
+            value: LiteralSide::new(
+                value_type,
+                ValueReceiverContext::MapValue,
+                site.mismatch_context,
+            ),
+            known_keys: HashMap::new(),
+            entries: MapEntries::Ready(Vec::new()),
+        }
     };
-    parse_map_entries(resources, &mut build, retain, site.opening_span)?;
+    let mut position = resources.token_stream.position();
+    match parse_map_entries(
+        resources,
+        &mut build,
+        retain,
+        site.opening_span,
+        &mut position,
+    ) {
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames
+                .push(DirectiveFrame::Map(position, Box::new(build)));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        result => result?,
+    }
 
     finish_map_literal(
         build,
@@ -2255,6 +2305,7 @@ fn parse_map_entries(
     build: &mut MapBuild,
     retain: bool,
     opening_span: SourceSpan,
+    position: &mut usize,
 ) -> CollectionParseResult<()> {
     let mut awaiting_entry = true;
 
@@ -2290,15 +2341,23 @@ fn parse_map_entries(
                     ))
                     .into());
                 }
-                reject_missing_map_key_expression(resources.token_stream)?;
-
-                let mut key_expectation = side_expectation(&build.key, resources);
-                let parsed_key = parse_literal_entry(
-                    resources,
-                    &mut key_expectation,
-                    EntryEnd::ItemOrKey,
-                    retain,
-                )?;
+                *position = resources.token_stream.position();
+                let parsed_key = if let Some(key) = build.pending_key.take() {
+                    key
+                } else {
+                    reject_missing_map_key_expression(resources.token_stream)?;
+                    let mut key_expectation = side_expectation(&build.key, resources);
+                    let key = parse_literal_entry(
+                        resources,
+                        &mut key_expectation,
+                        EntryEnd::ItemOrKey,
+                        retain,
+                    )?;
+                    consume_map_entry_separator(resources.token_stream)?;
+                    reject_missing_map_value_expression(resources.token_stream)?;
+                    *position = resources.token_stream.position();
+                    key
+                };
 
                 let value_expectation = side_expectation(&build.value, resources);
                 finish_map_entry(resources, build, parsed_key, value_expectation, retain)?;
@@ -2319,13 +2378,14 @@ fn finish_map_entry(
     mut value_expectation: EntryExpectation,
     retain: bool,
 ) -> CollectionParseResult<()> {
-    // Top-level `=` separates key from value. Check `==` before consuming the separator so
-    // equality common-mistake diagnostics remain specific.
-    consume_map_entry_separator(resources.token_stream)?;
-    reject_missing_map_value_expression(resources.token_stream)?;
-
     let parsed_value =
-        parse_literal_entry(resources, &mut value_expectation, EntryEnd::Value, retain)?;
+        match parse_literal_entry(resources, &mut value_expectation, EntryEnd::Value, retain) {
+            Err(error @ ExpressionParseError::DirectiveOperand(_)) => {
+                build.pending_key = Some(key);
+                return Err(error);
+            }
+            result => result?,
+        };
 
     let key = settle_side_value(&mut build.key, key, None, resources)?;
     let value = settle_side_value(&mut build.value, parsed_value, None, resources)?;

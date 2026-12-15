@@ -52,7 +52,9 @@ use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::syntax_errors::expression_position::c_family_operator_mistake_near;
-use crate::compiler_frontend::type_coercion::parse_context::is_numeric_literal_destination_type_id;
+use crate::compiler_frontend::type_coercion::parse_context::{
+    CastTargetContext, ExpectedType, is_numeric_literal_destination_type_id,
+};
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -1225,6 +1227,15 @@ fn collect_expression_fragment(
     }
 }
 
+pub(crate) struct ExpressionFrame {
+    position: usize,
+    items: Vec<ExpressionRpnItem>,
+    groups: Vec<GroupFrame>,
+    expected: ExpectedType,
+    cast: CastTargetContext,
+    negative: bool,
+}
+
 fn collect_expression_fragment_into(
     input: &mut ExpressionParseInput<'_, '_, '_>,
     expression: &mut Vec<ExpressionRpnItem>,
@@ -1241,7 +1252,19 @@ fn collect_expression_fragment_into(
     // deferred groups into one RPN stream, resolves the final type, and folds constants.
     let root_allow_boundary_catch = input.trailing_policy.allow_boundary_catch;
     let mut next_number_negative = false;
+    use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
     let mut group_frames: Vec<GroupFrame> = Vec::new();
+    if let Some(saved) = input.scope_context.directive_frame() {
+        let DirectiveFrame::Expression(frame) = saved else {
+            return Err(DirectiveFrame::wrong_owner().into());
+        };
+        input.token_stream.set_position(frame.position)?;
+        *expression = frame.items;
+        group_frames = frame.groups;
+        next_number_negative = frame.negative;
+        *input.expected_type = frame.expected;
+        *input.cast_target_context = frame.cast;
+    }
     while input.token_stream.position() < input.token_stream.length() {
         let token = input.token_stream.current_tag();
         let in_group = !group_frames.is_empty();
@@ -1304,6 +1327,7 @@ fn collect_expression_fragment_into(
             expression_builder: &mut *input.expression_builder,
             const_values: &mut *input.const_values,
         };
+        let position = input.token_stream.position();
         let dispatch_step = dispatch_expression_token(
             token,
             input.token_stream,
@@ -1312,22 +1336,14 @@ fn collect_expression_fragment_into(
             &mut dispatch_state,
             input.string_table,
             input.path_fork,
-        )?;
-        let (close_group, early_value) = match dispatch_step {
-            ExpressionTokenStep::Continue => (false, None),
-            ExpressionTokenStep::Advance => {
-                input.token_stream.advance();
-                (false, None)
-            }
-            ExpressionTokenStep::CloseGroup => (true, None),
-            // A break inside a group ends the group as one operand, and the parent re-dispatches
-            // the same token. A value-template return has already consumed the group's `)`.
-            ExpressionTokenStep::Break if dispatch_state.in_group() => (true, None),
-            ExpressionTokenStep::Break => break,
-            ExpressionTokenStep::Return(value) if dispatch_state.in_group() => (true, Some(value)),
-            ExpressionTokenStep::Return(value) => return Ok(Some(value)),
-        };
-        if close_group {
+        )
+        .and_then(|step| {
+            let early = match step {
+                ExpressionTokenStep::CloseGroup => None,
+                ExpressionTokenStep::Break if dispatch_state.in_group() => None,
+                ExpressionTokenStep::Return(value) if dispatch_state.in_group() => Some(value),
+                other => return Ok(other),
+            };
             close_innermost_group(
                 input.token_stream,
                 input.scope_context,
@@ -1335,9 +1351,32 @@ fn collect_expression_fragment_into(
                 &mut dispatch_state,
                 input.string_table,
                 input.path_fork,
-                early_value,
+                early,
                 root_allow_boundary_catch,
             )?;
+            Ok(ExpressionTokenStep::Continue)
+        });
+        match dispatch_step {
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.frames
+                    .push(DirectiveFrame::Expression(Box::new(ExpressionFrame {
+                        position,
+                        items: std::mem::take(expression),
+                        groups: group_frames,
+                        expected: *input.expected_type,
+                        cast: *input.cast_target_context,
+                        negative: next_number_negative,
+                    })));
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
+            Err(error) => return Err(error),
+            Ok(ExpressionTokenStep::Continue) => {}
+            Ok(ExpressionTokenStep::Advance) => {
+                input.token_stream.advance();
+            }
+            Ok(ExpressionTokenStep::CloseGroup) => unreachable!("group closed during dispatch"),
+            Ok(ExpressionTokenStep::Break) => break,
+            Ok(ExpressionTokenStep::Return(value)) => return Ok(Some(value)),
         }
     }
 

@@ -314,7 +314,8 @@ fn parse_child_decorator_operand(
     let inline_authored_constants = ordered
         || (output.is_none() && opening.is_some() && matches!(expected, ExpectedType::Infer));
     let parsed = context.with_inlined_authored_constants(inline_authored_constants, || {
-        parse_decorator_operand(
+        super::directive_args::declaration_operand(
+            directive_name,
             ExpressionParseResources {
                 token_stream,
                 scope_context: context,
@@ -327,8 +328,7 @@ fn parse_child_decorator_operand(
                 string_table,
                 path_fork,
             },
-            receiver,
-            output.is_none(),
+            |resources| parse_decorator_operand(resources, receiver, output.is_none()),
         )
     });
     let expression = match parsed {
@@ -355,7 +355,6 @@ fn parse_child_decorator_operand(
         }
         Err(error) => return Err(error.into()),
     };
-    reject_extra_directive_operand(directive_name, token_stream)?;
 
     let expression_view = expression_builder.view(expression)?;
     let value_span = expression_view.span().or(assignment_span);
