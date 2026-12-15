@@ -62,10 +62,16 @@ On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and
 - Confirmed with `ready #[I32] = [:[$slot]]` followed by `read type T {unused T -> String:`, `held #= (ready = "RD")`, `return held.ready` and `}`. The generic body captures the unrelated module wrapper and reports `MOTH-RULE-0052`.
 - The lexical capture closure over-selects bare record labels. Making typed wrappers publishable in 4E.8 removes this rejection, but does not correct which bindings the closure selects.
 
+### A typed slot default can reach constant ingestion before its const call completes
+
+- On `8b5243c8b0`, declare `Record = |value I32|`, `number #{this Record -> I32: return this.value}`, `one #{value I32 -> I32: return 3 // value}` and `open #[I32] = [:[$slot key = [one(1)]]]`. Checking this source reports “Unfolded operation reached constant ingestion.” A literal `[$slot key = [3]]` succeeds.
+- The unrelated const receiver method enables declaration scheduling. `parse_slot_default` requests a completed value while required calls can still be pending. Complete the declaration-owned default before ingestion, including when a consumer later suppresses it. Do not run unused inline insert payloads to do this.
+
 ### A required const call can execute in an inactive template branch
 
 - Confirmed on `db667b80b` with an explicitly typed destination. In `@entry.moth`, put `fail #{value I32 -> I32: return 3 // value }` above `items #[I32] = [:[if false:[fail(0)]][7]]`. `moth check --terse` reports `MOTH-RULE-0053` at `3 // value`, but the conditional should emit nothing and `items` should contain only `7`.
 - Inspect required source-call completion during template expression intake. It should validate the authored call and defer executing it to the template's selected body.
+- The same early execution reaches `out #[I32] = [wrap:[$in ready:[loop 0 to fail(0):[1]]]]` with `wrap #[I32] = [:[$supplied ready:[7]]]`. Adding an unrelated const receiver method enables scheduled completion and this succeeds. The inline payload must stay unevaluated in either case. A separately stored `fill #String = [$in ready:[loop 0 to fail(0):[1]]]` instead requires completion at its own declaration.
 
 ### Read-only iteration can reject rows from repeated splices
 
@@ -309,6 +315,11 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
 - Found: reconciliation of the parked Phase 5 notes. Reproduced at `c148b60e4`.
 - Observed: with `one #|| -> I32: return 1 ;` declared first, `calculate #|| -> I32:` containing `n #I32 = one()` and `return n`, reached from `result #I32 = calculate()`, fails with `MOTH-INFRA-0001` "Unfolded operation reached constant ingestion" (stage: constant evaluation). The same local in an ordinary function builds.
 - Investigate: trace how a body-local `#` initializer with a required const call reaches constant ingestion in `src/compiler_frontend/ast/const_values/store.rs`. It must fold or report a source diagnostic, not an infrastructure failure.
+
+### Folded map literals fail before publication
+
+- On `8b5243c8b0`, `scores #[String = I32] = ["Priya" = 7]`, the explicitly typed empty `[=]` and `Board = |scores [String = I32] = ["Priya" = 7]|` each report `MOTH-RULE-0053`. Exporting `scores` fails at its provider. `hashmap_const_literal_rejected` currently expects rejection rather than the folded values required by the hash map reference.
+- Check ordinary constant folding, storage, publication, import and materialisation together. Keep the separate const-function bans on map construction and operations.
 
 ### A body-local map constant fails during constant ingestion
 
