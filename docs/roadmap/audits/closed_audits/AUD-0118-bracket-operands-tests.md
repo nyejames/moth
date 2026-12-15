@@ -23,7 +23,7 @@ The approved syntax migration plan through Phase 4, `docs/bug-reports.md`, `audi
 
 ### AUD-0118-F01: Cover the call-owned bracket diagnostic
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -60,7 +60,7 @@ AUD-0117-F01, AUD-0115-F02 and AUD-0115-F03.
 
 ### AUD-0118-F02: Observe the fixed Byte payload
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -94,6 +94,10 @@ Run the selected HTML case, including actual JS execution.
 #### Linked findings
 
 None.
+
+## Triage, correction and verification
+
+Accepted both gaps. `1352790f7a` uses actual map values for direct diagnostics and reads the first fixed Byte before casting it. AUD-0123 checked the producers and assertions. The AUD-0122 verifier replayed the malformed calls and the exact HTML output including `1=255`.
 
 ## Checked and clean
 

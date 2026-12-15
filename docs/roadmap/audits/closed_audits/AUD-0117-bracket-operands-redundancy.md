@@ -23,7 +23,7 @@ The approved syntax migration plan through Phase 4, `docs/bug-reports.md`, `audi
 
 ### AUD-0117-F01: Retarget redundant bounded cases
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 
 #### Evidence
@@ -57,6 +57,10 @@ Repeat with `target/debug/moth check <project>` and assert code, exact primary a
 #### Linked findings
 
 AUD-0118-F01 covers the same gap.
+
+## Triage, correction and verification
+
+Accepted with AUD-0118-F01 as one coverage correction. The redundant bounded tails were replaced in `1352790f7a`. AUD-0123 independently traced the separate value path, intake and separator branches and the surviving bounded controls. AUD-0122 replayed each case.
 
 ## Checked and clean
 

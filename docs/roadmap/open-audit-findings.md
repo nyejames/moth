@@ -12,20 +12,8 @@ None.
 
 ## Candidate findings
 
-- [AUD-0115-F01: Match the opener to the failing window](./audits/open_audits/AUD-0115-bracket-operands-diagnostics.md#aud-0115-f01-match-the-opener-to-the-failing-window)
-  - `Diagnostics` | `frontend.ast.immediate_bracket_operands`
-- [AUD-0115-F02: Do not mark balanced calls as unclosed](./audits/open_audits/AUD-0115-bracket-operands-diagnostics.md#aud-0115-f02-do-not-mark-balanced-calls-as-unclosed)
-  - `Diagnostics` | `frontend.ast.immediate_bracket_operands`
-- [AUD-0115-F03: Retain opener context after argument prefixes](./audits/open_audits/AUD-0115-bracket-operands-diagnostics.md#aud-0115-f03-retain-opener-context-after-argument-prefixes)
-  - `Diagnostics` | `frontend.ast.immediate_bracket_operands`
-- [AUD-0117-F01: Retarget redundant bounded cases](./audits/open_audits/AUD-0117-bracket-operands-redundancy.md#aud-0117-f01-retarget-redundant-bounded-cases)
-  - `Redundancy` | `frontend.ast.immediate_bracket_operands`
-- [AUD-0118-F01: Cover the call-owned bracket diagnostic](./audits/open_audits/AUD-0118-bracket-operands-tests.md#aud-0118-f01-cover-the-call-owned-bracket-diagnostic)
+- [AUD-0123-F01: Exercise a line break after the access marker](./audits/open_audits/AUD-0123-bracket-corrections-tests.md#aud-0123-f01-exercise-a-line-break-after-the-access-marker)
   - `Tests` | `frontend.ast.immediate_bracket_operands`
-- [AUD-0118-F02: Observe the fixed Byte payload](./audits/open_audits/AUD-0118-bracket-operands-tests.md#aud-0118-f02-observe-the-fixed-byte-payload)
-  - `Tests` | `frontend.ast.immediate_bracket_operands`
-- [AUD-0120-F01: State the diagnostic test boundaries](./audits/open_audits/AUD-0120-bracket-operands-comments.md#aud-0120-f01-state-the-diagnostic-test-boundaries)
-  - `Comments` | `frontend.ast.immediate_bracket_operands`
 
 - [AUD-0029-F01: Three of the four value-use contexts and the return helper are all just `lower_expr`](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f01-three-of-the-four-value-use-contexts-and-the-return-helper-are-all-just-lower_expr)
   - `Redundancy` | `backends.js.lowering`

@@ -23,7 +23,7 @@ The approved syntax migration plan through Phase 4, `docs/bug-reports.md`, `audi
 
 ### AUD-0115-F01: Match the opener to the failing window
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Diagnostics`
 
 #### Evidence
@@ -60,7 +60,7 @@ None.
 
 ### AUD-0115-F02: Do not mark balanced calls as unclosed
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Diagnostics`
 
 #### Evidence
@@ -97,7 +97,7 @@ None.
 
 ### AUD-0115-F03: Retain opener context after argument prefixes
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Diagnostics`
 
 #### Evidence
@@ -131,6 +131,10 @@ Repeat with `target/debug/moth check <project>` and assert code, exact primary a
 #### Linked findings
 
 None.
+
+## Triage, correction and verification
+
+The three incorrectly attributed labels reproduced in the CLI. Accepted at the window selector and direct argument owner. Corrected in `1352790f7a` and independently replayed by AUD-0122: the outer pair now agrees, strays retain only their primary and both prefixes keep their call opener. EOF and independent later errors survive.
 
 ## Checked and clean
 

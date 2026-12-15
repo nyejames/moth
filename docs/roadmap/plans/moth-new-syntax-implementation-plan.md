@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 4 exit | Independent replay passed. Scoped audits found closer attribution and test gaps. | Correct and independently verify AUD-0115, AUD-0117, AUD-0118 and AUD-0120 before 5.1. |
+| Active on `feature/wiring-official-handoff` | Phase 4 exit | Closer attribution and Byte payload independently verified at `1352790f7a`. | Protect multiline marker recovery (AUD-0123-F01) before 5.1. |
 
 ## Resume here
 

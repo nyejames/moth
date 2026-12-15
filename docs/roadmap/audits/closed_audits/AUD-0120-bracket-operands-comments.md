@@ -23,7 +23,7 @@ The approved syntax migration plan through Phase 4, `docs/bug-reports.md`, `audi
 
 ### AUD-0120-F01: State the diagnostic test boundaries
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 
 #### Evidence
@@ -57,6 +57,10 @@ Independent comparison against both harnesses, then formatting and the same focu
 #### Linked findings
 
 None.
+
+## Triage, correction and verification
+
+Accepted both test-owner notes. `1352790f7a` removed the misleading path restriction and documented synthetic token coverage. AUD-0123 checked both headers against their harness and registered consumer. Formatting and the focused Rust gate passed.
 
 ## Checked and clean
 
