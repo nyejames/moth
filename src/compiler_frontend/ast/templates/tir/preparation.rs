@@ -143,6 +143,7 @@ struct PreparationWalk<'scope> {
     // every node. Fx hashing keeps that per-node probe cheap; iteration order never reaches output.
     visiting_templates: FxHashSet<TirViewIdentity>,
     visiting_nodes: FxHashSet<PreparationNodeKey>,
+    prepared_sources: FxHashSet<TemplateIrNodeId>,
     visiting_slot_plans: FxHashSet<PreparationSlotPlanKey>,
     runtime_reason: Option<RuntimeTemplateReason>,
     has_retained_numeric_intakes: bool,
@@ -263,6 +264,7 @@ impl<'scope> PreparationWalk<'scope> {
         Self {
             visiting_templates: FxHashSet::default(),
             visiting_nodes: FxHashSet::default(),
+            prepared_sources: FxHashSet::default(),
             visiting_slot_plans: FxHashSet::default(),
             runtime_reason: None,
             has_retained_numeric_intakes: false,
@@ -606,8 +608,19 @@ impl PreparationWalk<'_> {
             } else {
                 PreparationFacts::const_value()
             };
-            let mut facts = self.walk_node(root, view, loop_binding_paths, &node_role)?;
-            facts.merge(runtime_slot_plan_facts);
+            // An absent guard can erase the last rendered occurrence of a
+            // consumed argument. Prepare its source before replay so value
+            // preparation cannot fold past a pending call in that argument.
+            let sources = store.retained_character_sources(template_id);
+            let mut facts = runtime_slot_plan_facts;
+            for &source in sources {
+                facts.merge(self.walk_node(source, view, loop_binding_paths, &node_role)?);
+                self.prepared_sources.insert(source);
+            }
+            facts.merge(self.walk_node(root, view, loop_binding_paths, &node_role)?);
+            for source in sources {
+                self.prepared_sources.remove(source);
+            }
             // A presence-only payload never renders, but a const-required template still
             // validates it as if it had been spliced: walk it under this application's view
             // and loop bindings and keep only whether it is const-evaluable. Output facts stay
@@ -709,6 +722,9 @@ impl PreparationWalk<'_> {
             let node = view
                 .effective_node(node_id)
                 .map_err(|_| missing_node_error(node_id))?;
+            if node.ordered_slot_capture.is_some() && self.prepared_sources.contains(&node_id) {
+                return Ok(PreparationFacts::const_value());
+            }
 
             match &node.kind {
                 TemplateIrNodeKind::Sequence { children } => {
@@ -1374,7 +1390,7 @@ impl PreparationWalk<'_> {
                         // A retained typed call supplies a concrete Option to the selected
                         // capture. The site rewriter owns the presence test and payload.
                         let is_const = scrutinee_facts.const_evaluable
-                            && self.has_required_call_site(*scrutinee, role)?;
+                            && self.has_required_call_site(view, *scrutinee, role)?;
                         selector_facts.merge(scrutinee_facts);
                         is_const
                     }
@@ -1408,6 +1424,7 @@ impl PreparationWalk<'_> {
 
     fn has_required_call_site(
         &self,
+        view: &TirView<'_>,
         expression: ExprId,
         role: &PreparationTraversalRole,
     ) -> Result<bool, TemplateError> {
@@ -1420,7 +1437,11 @@ impl PreparationWalk<'_> {
         {
             return Ok(false);
         }
-        Ok(has_required_call(expression, self.expressions, scope)?)
+        Ok(has_required_call(
+            expression,
+            self.expressions,
+            view.store(),
+        )?)
     }
 
     fn walk_loop_header(
@@ -1453,7 +1474,7 @@ impl PreparationWalk<'_> {
                 // fold reports a true conditional loop after the callee executes.
                 let pending_condition = condition_value.is_none()
                     && facts.const_evaluable
-                    && self.has_required_call_site(*condition, role)?;
+                    && self.has_required_call_site(view, *condition, role)?;
                 let diagnostic = match condition_value {
                     None if pending_condition => None,
                     Some(false) => None,

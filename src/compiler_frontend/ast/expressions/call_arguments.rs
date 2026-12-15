@@ -1058,7 +1058,11 @@ pub(super) fn retains_const_field(
     path_fork: &PathInternerFork,
 ) -> Result<bool, ExpressionParseError> {
     Ok(context.in_presence_only_payload()
-        && has_required_call(value, expression_builder, context)?
+        && has_required_call(
+            value,
+            expression_builder,
+            &context.template_ir_store.borrow(),
+        )?
         && super::function_calls::const_argument_kind(
             expression_builder.view(value)?,
             context,

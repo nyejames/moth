@@ -845,6 +845,22 @@ impl TemplateIrStore {
             .map_or(&[], |sources| sources.as_ref())
     }
 
+    /// Closed character applications retain executable arguments independently
+    /// of the expanded root. Shared loop heads own their own entry schedule.
+    pub(super) fn retained_character_sources(&self, template: TemplateIrId) -> &[TemplateIrNodeId] {
+        let sources = self.ordered_slot_fold_sources(template);
+        if !sources.is_empty()
+            && !self.loop_heads.contains_key(&template)
+            && self
+                .get_template(template)
+                .is_some_and(|root| root.output.is_text())
+        {
+            sources
+        } else {
+            &[]
+        }
+    }
+
     pub(crate) fn remap_ordered_slot_fold_sources(
         &mut self,
         template: TemplateIrId,

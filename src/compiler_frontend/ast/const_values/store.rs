@@ -571,6 +571,8 @@ pub(crate) struct ConstValueFieldVisit<'a, T> {
 ///      The store owns this meter so all evaluation entry points share one aggregate safeguard.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ConstExecutionMeter {
+    #[cfg(test)]
+    pub(crate) entered_calls: usize,
     pub(crate) steps: usize,
     pub(crate) retained_values: usize,
     pub(crate) retained_memory_bytes: usize,

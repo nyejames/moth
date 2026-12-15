@@ -13,7 +13,7 @@ use crate::compiler_frontend::ast::templates::tir::node::{
     TemplateIrNodeKind,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    RoutedSlotArgument, TemplateIrId, TemplateIrNodeId, TemplateIrStore,
+    RoutedSlotArgument, TemplateIrId, TemplateIrNodeId, TemplateIrStore, TemplateTirReference,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
@@ -43,6 +43,7 @@ pub(crate) struct TirSlotContributions {
     authored_nodes: Vec<RoutedPayload>,
     presence: FxHashMap<SlotKey, SlotPresence>,
     pub(super) leaves_open_occurrences: bool,
+    pub(super) capture_character_sources: bool,
 }
 
 #[derive(Debug)]
@@ -147,9 +148,10 @@ impl TirSlotContributions {
                 .expect("the authored route carries its selected contract");
             typing.leaves_open_occurrences = false;
             payload.node = typing.type_node(payload.node, receiving, false)?;
-            self.leaves_open_occurrences |= receiving.consumes_value()
-                && receiving.output().is_ordered()
-                && typing.leaves_open_occurrences;
+            if receiving.consumes_value() && typing.leaves_open_occurrences {
+                self.leaves_open_occurrences |= receiving.output().is_ordered();
+                self.capture_character_sources = false;
+            }
         }
         Ok(())
     }
@@ -239,12 +241,32 @@ impl RoutedPayloadTyping<'_> {
         let has_open_occurrences = match &self.node(id)?.kind {
             TemplateIrNodeKind::SuppliedGuard { .. } => true,
             TemplateIrNodeKind::Slot { placeholder } => !placeholder.closed,
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => self
-                .store
-                .get_template(reference.root)
-                .is_some_and(|child| {
-                    child.runtime_slot_plan.is_none() && child.summary.has_open_slots_or_guards()
-                }),
+            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+                let child = self
+                    .store
+                    .get_template(reference.root)
+                    .ok_or_else(|| internal_infrastructure_failure("A routed child was absent."))?;
+                let possibly_open =
+                    child.runtime_slot_plan.is_none() && child.summary.has_open_slots_or_guards();
+                // Decoration alone can set the summary bit. A derived child
+                // need not have the original's cached schema.
+                if possibly_open
+                    && argument.output().is_text()
+                    && self.scope.retains_required_calls()
+                {
+                    super::head_receiver::open_receiver_schema(
+                        self.store,
+                        TemplateTirReference {
+                            root: reference.root,
+                            phase: reference.phase,
+                            context: reference.context,
+                        },
+                    )?
+                    .is_some()
+                } else {
+                    possibly_open
+                }
+            }
             _ => false,
         };
         self.leaves_open_occurrences |= has_open_occurrences;

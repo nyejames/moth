@@ -2,6 +2,7 @@
 //! Exact TIR identities and named structural transitions remain the authority for
 //! overlays. Nested template values enter their independently retained view.
 
+use crate::compiler_frontend::ast::const_values::required_calls::has_required_call;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionView,
 };
@@ -23,6 +24,7 @@ use crate::compiler_frontend::ast::templates::tir::view::{TirView, TirViewIdenti
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 /// One item emitted by the structural payload walk in authored order.
@@ -75,6 +77,36 @@ pub(crate) fn walk_tir_view_expression_payloads<'expressions>(
     walk_view(&mut state, view, None, None)
 }
 
+/// Inspect the routed sources before expansion can repeat or reorder them.
+/// This is a dependency query, not execution: selectors and bodies stay intact.
+pub(super) fn sources_have_required_call(
+    view: &TirView<'_>,
+    expressions: &AstExpressionBuilder,
+    sources: impl Iterator<Item = TemplateIrNodeId>,
+) -> Result<bool, InfrastructureFailure> {
+    let found = Cell::new(false);
+    let mut visitor = |payload| {
+        if let TemplatePayload::Expression(expression) = payload
+            && !found.get()
+        {
+            found.set(has_required_call(
+                expression.id(),
+                expressions,
+                view.store(),
+            )?);
+        }
+        Ok(())
+    };
+    let mut state = PayloadWalkState::new(expressions, &mut visitor, true);
+    for source in sources {
+        walk_node(&mut state, view, source, None, None)?;
+        if found.get() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Walks expression payloads and loop generated-failure sites in authored order.
 pub(crate) fn walk_tir_view_failure_payloads<'expressions>(
     view: &TirView<'_>,
@@ -107,12 +139,9 @@ struct PayloadWalkState<'expressions, V> {
     /// One `$before`/`$after` wrapper set is applied to every direct child, and each application
     /// would otherwise rebuild the full slot layout for the same wrapper template.
     wrapper_fill_targets: HashMap<TemplateWrapperReference, Option<SlotKey>>,
-    /// Whether an absent `$supplied` guard body is structurally reachable.
-    ///
-    /// Failure classification skips it because composition removes an unselected guard. Pure
-    /// payload consumers such as type validation and dead-span collection still visit authored
-    /// body code so validation and liveness remain structural.
-    walk_absent_supplied_guard_body: bool,
+    /// Validation and required-call discovery include structural sources.
+    /// Runtime failure classification follows only the emitted tree and plans.
+    include_structural_sources: bool,
 }
 
 impl<'expressions, V> PayloadWalkState<'expressions, V>
@@ -122,7 +151,7 @@ where
     fn new(
         expressions: &'expressions AstExpressionBuilder,
         visitor: V,
-        walk_absent_supplied_guard_body: bool,
+        include_structural_sources: bool,
     ) -> Self {
         Self {
             expressions,
@@ -130,7 +159,7 @@ where
             completed_views: HashSet::new(),
             active_injected_views: HashSet::new(),
             wrapper_fill_targets: HashMap::new(),
-            walk_absent_supplied_guard_body,
+            include_structural_sources,
         }
     }
 }
@@ -206,6 +235,13 @@ where
                 walk_node(state, view, site.render_root, Some(slot_plan_id), None)?;
             }
         } else {
+            // A value slot inside an absent guard can disappear entirely.
+            // Its captured argument still executes and needs its callee ready.
+            if state.include_structural_sources {
+                for &source in view.store().retained_character_sources(view.root_ref()) {
+                    walk_node(state, view, source, inherited_active_plan, None)?;
+                }
+            }
             walk_node(state, view, root, inherited_active_plan, injection)?;
         }
 
@@ -290,7 +326,7 @@ where
             // A guard that reaches the runtime handoff is absent: composition replaces a
             // selected guard with its body. Its body therefore emits nothing and owns no
             // executable failure at this position, but validation still walks authored code.
-            if state.walk_absent_supplied_guard_body {
+            if state.include_structural_sources {
                 walk_node(state, view, *body, active_slot_plan, injection)?;
             }
         }

@@ -327,6 +327,150 @@ fn fixed_character_slot_replays_into_the_receiving_construction() {
 }
 
 #[test]
+fn character_slots_execute_in_source_order_and_replay_only_the_result() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for output in ["String", "[64 Char]"] {
+            let declarations = format!(
+                "{methods}divide #{{n I32 -> I32: return 6 // n}}\n\
+                 overflow #{{n I32 -> I32: return 2147483647 + n}}\n"
+            );
+            for (slots, application, expected, calls) in [
+                ("[$slot 1]", "[frame, divide(2):]", "3", 1),
+                ("X[$supplied show:[$slot 1]]", "[frame, divide(2):]", "X", 1),
+                ("[$slot 1][$slot 1]", "[frame, divide(2):]", "33", 1),
+                (
+                    "[$slot 2][$slot 1]",
+                    "[frame, divide(2), divide(3):]",
+                    "23",
+                    2,
+                ),
+                ("[$slot a][$slot a]", "[frame:[$in a:[divide(2)]]]", "33", 1),
+                (
+                    "[$slot a][$slot a]",
+                    "[frame:[$in a:[:[divide(2)]]]]",
+                    "33",
+                    1,
+                ),
+                (
+                    "[$slot 1][$slot 1]",
+                    "[frame, divide(2), if true:]",
+                    "33",
+                    1,
+                ),
+                (
+                    "[$supplied a:Y]",
+                    "[frame:[$in a:[loop 0 to 1:[divide(0)]]]]",
+                    "Y",
+                    0,
+                ),
+                ("[$supplied:Y]", "[frame, loop 0 to 1:[divide(2)]]", "Y", 1),
+                ("[$supplied:Y]", "[frame, loop 0 to 0:X]", "", 0),
+            ] {
+                let source = format!(
+                    "{declarations}frame #{output} = [:{slots}]\n\
+                     out #{output} = {application}\ntext #String = [:[out]]\nresult = text\n"
+                );
+                let (ast, _, strings) = parse_single_file_ast(&source);
+                let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast)
+                else {
+                    panic!("expected folded text for {source}");
+                };
+                assert_eq!(strings.resolve(*text), expected, "{source}");
+                assert_eq!(
+                    ast.const_values.execution_meter().borrow().entered_calls,
+                    calls,
+                    "{source}"
+                );
+            }
+            for (slots, application) in [
+                ("[$slot 2][$slot 1]", "[frame, divide(0), overflow(1):]"),
+                ("X[$supplied show:[$slot a]]", "[frame:[$in a:[divide(0)]]]"),
+                (
+                    "[$slot b][$slot a]",
+                    "[frame:[$in a:[divide(0)]][$in b:[overflow(1)]]]",
+                ),
+                (
+                    "[$slot 2][$slot 1]",
+                    "[frame:[if true:[divide(0)]][overflow(1)]]",
+                ),
+                (
+                    "[$slot 1][$slot a]",
+                    "[frame, [$in a:[divide(0)]], overflow(1):]",
+                ),
+            ] {
+                let failure = parse_single_file_ast_diagnostic(&format!(
+                    "{declarations}frame #{output} = [:{slots}]\nout #{output} = {application}\n"
+                ));
+                assert_ast_diagnostic(
+                    &failure,
+                    "MOTH-RULE-0053",
+                    Some("compile_time_evaluation_error.divide_by_zero"),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn retained_character_replay_is_local_to_each_loop_iteration() {
+    let source = concat!(
+        "Record = |value I32|\n",
+        "number #{this Record -> I32: return this.value}\n",
+        "frame #String = [:[$slot 1][$slot 1]]\n",
+        "out #String = [loop 0 to 2:[frame, Record(3).number():]]\n",
+        "result = out\n",
+    );
+    let (ast, _, strings) = parse_single_file_ast(source);
+    let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast) else {
+        panic!("expected folded iteration text");
+    };
+    assert_eq!(strings.resolve(*text), "3333");
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
+}
+
+#[test]
+fn retained_character_children_replay_inside_each_occurrence_decoration() {
+    for (application, expected) in [
+        ("[frame:[$in a:[:[Record(3).number()]]]]", "<3><3>"),
+        (
+            "[outer:[$in x:[inner:[$in a:[:[Record(3).number()]]]]]]",
+            "<3><3>",
+        ),
+        ("[frame:[$in a:[$fresh:[Record(3).number()]]]]", "33"),
+        (
+            "[frame:[$in a:[if Record(3).number() is 3:[\"\"]]]]",
+            "<><>",
+        ),
+        ("[frame:[$in a:[if Record(3).number() is 1:[\"\"]]]]", ""),
+        ("[hidden, Record(3).number():]", "X"),
+    ] {
+        let source = format!(
+            "Record = |value I32|\n\
+             frame #String = [$before \"<\", $after \">\":[$slot a][$slot a]]\n\
+             inner #String = [$before \"<\", $after \">\":[$slot a]]\n\
+             outer #String = [:[$slot x][$slot x]]\n\
+             hidden #String = [:X[$supplied show:[$slot 1]]]\n\
+             out #String = {application}\n\
+             number #{{this Record -> I32: return this.value}}\n\
+             result = out\n"
+        );
+        let (ast, _, strings) = parse_single_file_ast(&source);
+        let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast) else {
+            panic!("expected decorated text for {application}");
+        };
+        assert_eq!(strings.resolve(*text), expected, "{application}");
+        assert_eq!(
+            ast.const_values.execution_meter().borrow().entered_calls,
+            1,
+            "{application}"
+        );
+    }
+}
+
+#[test]
 fn colon_templates_choose_their_receiver_before_materialising() {
     for (body, expected) in [
         ("[3]", &[3][..]),

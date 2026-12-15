@@ -684,6 +684,10 @@ impl ExecutionBudget {
             return Err(CallDepthRefusal { span, owner_body });
         }
         self.call_stack.push(ConstCallFrame { span, owner_body });
+        #[cfg(test)]
+        {
+            self.meter.borrow_mut().entered_calls += 1;
+        }
         Ok(())
     }
 

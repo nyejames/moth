@@ -1623,11 +1623,12 @@ pub(crate) fn attach_conditional_wrapper_set(
     node_id: TemplateIrNodeId,
     wrapper_set_id: TemplateWrapperSetId,
 ) -> SlotSchemaResult<TemplateIrNodeId> {
-    let node = store.get_node(node_id).cloned().ok_or_else(|| {
+    let node = store.get_node(node_id).ok_or_else(|| {
         internal_infrastructure_failure(
             "TIR slot expansion: control-flow node ID was not present in the store.",
         )
     })?;
+    let span = node.span;
 
     let first_wrapper = store
         .get_wrapper_set(wrapper_set_id)
@@ -1636,7 +1637,9 @@ pub(crate) fn attach_conditional_wrapper_set(
         .ok_or_else(|| {
             internal_infrastructure_failure("Conditional wrapper set had no wrapper.")
         })?;
-    if first_wrapper.output.is_ordered() {
+    // A captured child must keep its node identity. Decorate the replay at
+    // this occurrence rather than copying the child's executable template.
+    if first_wrapper.output.is_ordered() || node.ordered_slot_capture.is_some() {
         let output = first_wrapper.output;
         let mut summary = summarize_existing_root(store, node_id)?;
         summary.wrapper_count = required_wrapper_set_count(store, wrapper_set_id)?;
@@ -1645,7 +1648,7 @@ pub(crate) fn attach_conditional_wrapper_set(
             Style::default(),
             TemplateType::String,
             summary,
-            node.span,
+            span,
         );
         template.output = output;
         template.conditional_child_wrapper_set = Some(wrapper_set_id);
@@ -1660,18 +1663,20 @@ pub(crate) fn attach_conditional_wrapper_set(
                 ),
                 occurrence_id,
             },
-            node.span,
+            span,
         )));
     }
-    let (reference, span) = match &node.kind {
+    let reference = match &node.kind {
         TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            let reference = *reference;
             let template_id = reference.root;
-            let Some(template) = store.get_template(template_id).cloned() else {
+            let Some(template) = store.get_template(template_id) else {
                 return Err(internal_infrastructure_failure(
                     "TIR slot expansion: control-flow child template was not present in the store.",
                 ));
             };
 
+            let root = template.root;
             let merged_wrapper_set_id = merge_wrapper_sets(
                 store,
                 template.conditional_child_wrapper_set,
@@ -1681,7 +1686,7 @@ pub(crate) fn attach_conditional_wrapper_set(
             let wrapper_count = required_wrapper_set_count(store, merged_wrapper_set_id)?;
             let copied_id = store.push_structurally_derived_template(
                 template_id,
-                template.root,
+                root,
                 DerivedTemplateMetadata {
                     head_node_count: DerivedCount::PreserveSource,
                     wrapper_count: DerivedCount::Replace(wrapper_count),
@@ -1689,8 +1694,7 @@ pub(crate) fn attach_conditional_wrapper_set(
             )?;
             store.set_conditional_child_wrapper_set(copied_id, merged_wrapper_set_id)?;
 
-            let new_reference = reference.with_root(copied_id);
-            (new_reference, node.span.to_owned())
+            reference.with_root(copied_id)
         }
 
         TemplateIrNodeKind::Conditional { .. }
@@ -1705,17 +1709,16 @@ pub(crate) fn attach_conditional_wrapper_set(
                 Style::default(),
                 TemplateType::String,
                 summary,
-                node.span,
+                span,
             );
             template.conditional_child_wrapper_set = Some(wrapper_set_id);
             let template_id = store.push_template(template);
 
-            let new_reference = TemplateTirChildReference::new(
+            TemplateTirChildReference::new(
                 template_id,
                 TemplateTirPhase::Parsed,
                 TemplateViewContext::default(),
-            );
-            (new_reference, node.span.to_owned())
+            )
         }
 
         _ => return Ok(node_id),
