@@ -668,7 +668,7 @@ fn runtime_bracket_owns_its_operand_delimiter_error() {
         ("v = [1 = f(1, ]", 0, true),
         ("v = [1 = f(1]", 0, true),
         ("v = [1 = f(value = ]", 0, true),
-        ("v = [1 = f(~]", 0, true),
+        ("v = [1 = f(~\n    ]", 0, true),
         ("v = f(1])", 0, false),
         ("v = f(])", 0, false),
         ("v = f(1, ])", 0, false),

@@ -23,7 +23,7 @@ Phase 4 and Slice review, bug queue, coverage ledger, open findings, AUD-0115, A
 
 ### AUD-0123-F01: Exercise a line break after the access marker
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -57,6 +57,10 @@ Run the delimiter table and independently compare the direct multiline and same-
 #### Linked findings
 
 None.
+
+## Triage, correction and verification
+
+Accepted after the test audit. The marker row now breaks the line before `]`, exercising the newline skip and the same direct missing-value branch. A separate verifier traced lexer, cursor and call parser and replayed the same-line and multiline sources. Both gave exactly one `MOTH-SYNTAX-0002`, at 2:13 and 3:5 respectively, with the opener at 2:11. Both focused Rust tests and `just fmt-check` passed.
 
 ## Checked and clean
 

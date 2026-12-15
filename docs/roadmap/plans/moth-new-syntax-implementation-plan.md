@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 4 exit | Closer attribution and Byte payload independently verified at `1352790f7a`. | Protect multiline marker recovery (AUD-0123-F01) before 5.1. |
+| Active on `feature/wiring-official-handoff` | Phase 5.1 | Inactive required calls and default completion vary with declaration scheduling. | Trace validation and execution with and without an unrelated const receiver method. Keep publication separate. |
 
 ## Resume here
 
@@ -45,7 +45,7 @@ Retain the original eight audit kinds at each phase exit. Scope them to changed 
 
 ## Phase 4. Restore immediate bracket receivers
 
-**Start here.** The saved S14 compiler and S19.4 both reject concrete empty arguments. Passing map and template suites include deliberate rejection cases.
+**Accepted.** The saved S14 compiler and S19.4 both rejected concrete empty arguments. Phase 4 restored them without changing bracket classification. [Audit coverage](../audit-log.md) records all eight kinds. Independent replay verified the closer corrections and exact Byte output at `1352790f7a`, then both layouts of the final marker regression. Focused gates only, not integrated qualification.
 
 - [x] **4.1 Reconcile the checkpoint.** At `ecff322e4` the S19.4 selections remain in `moth tests --list`. Confirmed the empty-argument and named-key reports, inactive-call, typed-default and local-map failures separately. The original mutable-local constant now diagnoses at `text` in `constant_local_mutated_text_head_rejected`. Keep unmatched `v = ]` and inner-opener recovery in 4.3.
 - [x] **4.2 Deliver known argument types.** `aggregate_parameter_projection_receivers_runtime` covers direct, named and grouped arguments, constructors, nested empty values, present optional arguments, fixed capacity and required calls. `argument_shape_does_not_type_independent_bracket_operands` keeps postfix bases, operator operands and cast sources independent. Preserve `empty_collection_requires_explicit_type` and `generic_empty_collection_constructor_ambiguity`.

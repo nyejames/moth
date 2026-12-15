@@ -12,9 +12,6 @@ None.
 
 ## Candidate findings
 
-- [AUD-0123-F01: Exercise a line break after the access marker](./audits/open_audits/AUD-0123-bracket-corrections-tests.md#aud-0123-f01-exercise-a-line-break-after-the-access-marker)
-  - `Tests` | `frontend.ast.immediate_bracket_operands`
-
 - [AUD-0029-F01: Three of the four value-use contexts and the return helper are all just `lower_expr`](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f01-three-of-the-four-value-use-contexts-and-the-return-helper-are-all-just-lower_expr)
   - `Redundancy` | `backends.js.lowering`
 - [AUD-0029-F03: Map-use and cast-policy demand scans each re-enumerate every statement and terminator operand](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f03-map-use-and-cast-policy-demand-scans-each-re-enumerate-every-statement-and-terminator-operand)

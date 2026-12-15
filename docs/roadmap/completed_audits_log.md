@@ -8,6 +8,8 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- Syntax Phase 4 final test refresh: [AUD-0123 Tests](./audits/closed_audits/AUD-0123-bracket-corrections-tests.md). The missing-value control crosses a newline after the access marker. Independent replay confirmed both layouts identify the same call.
+
 - Syntax Phase 4 corrections: [AUD-0115 Diagnostics](./audits/closed_audits/AUD-0115-bracket-operands-diagnostics.md), [AUD-0117 Redundancy](./audits/closed_audits/AUD-0117-bracket-operands-redundancy.md), [AUD-0118 Tests](./audits/closed_audits/AUD-0118-bracket-operands-tests.md), [AUD-0120 Comments](./audits/closed_audits/AUD-0120-bracket-operands-comments.md) and [AUD-0122 Diagnostics refresh](./audits/closed_audits/AUD-0122-bracket-corrections-diagnostics.md). Independent replay verified the correct enclosing opener, unlabelled strays, missing values after prefixes and actual fixed Byte payload. Separate review traced both parser paths, the displaced cases and test-owner notes.
 
 - Syntax Phase 4: [AUD-0116 Performance](./audits/closed_audits/AUD-0116-bracket-operands-performance.md), [AUD-0119 Style](./audits/closed_audits/AUD-0119-bracket-operands-style.md) and [AUD-0121 Documentation](./audits/closed_audits/AUD-0121-bracket-operands-documentation.md). No findings for the immediate bracket operand boundary at `05aa643c60`.
