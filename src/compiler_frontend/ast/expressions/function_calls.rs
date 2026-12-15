@@ -13,7 +13,8 @@
 //! expression, so the enclosing fragment owner retains it with the pending operand in place.
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_eval::{
-    ExplicitConstantPayload, explicit_constant_operand, registered_external_const_eval_op,
+    ExplicitConstantPayload, FoldRequirement, const_cast_policy, explicit_constant_operand,
+    registered_external_const_eval_op,
 };
 use crate::compiler_frontend::ast::const_values::resolver::{
     ConstTemplateScope, classify_template_from_effective_tir,
@@ -780,6 +781,13 @@ pub(crate) fn const_argument_kind(
     const_values: &ConstValueStore,
     path_fork: &PathInternerFork,
 ) -> Result<ConstValueKind, ExpressionParseError> {
+    // A runtime template can discard a required call before TIR const
+    // preparation. Its arguments must still have compile-time cast evidence.
+    if context.in_presence_only_payload()
+        && let ExpressionOperationView::Cast { facts, .. } = view.operation()
+    {
+        const_cast_policy(facts, view.span(), FoldRequirement::Required)?;
+    }
     // A const call may produce a nominal value that can also be used at runtime. Its
     // declaration still owns compile-time content even without the const-record classification.
     if let ExpressionOperationView::Reference(path) = view.operation()
@@ -823,7 +831,7 @@ pub(crate) fn const_argument_kind(
 
     let kind = view
         .const_value_kind_with_template_classifier(const_values, &mut |template| {
-            let scope = if context.shared.defer_required_const_calls {
+            let scope = if context.retains_required_calls() {
                 ConstTemplateScope::Required(context)
             } else {
                 ConstTemplateScope::Value(Some(context.external_package_registry.as_ref()))

@@ -15,7 +15,7 @@ use crate::compiler_frontend::ast::expressions::call_arguments::{
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, OwnedExpr,
+    AstExpressionBuilder, ConstructorField, OwnedExpr,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::{
     ConstRecordState, ConstValueKind,
@@ -61,7 +61,16 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
         path_fork,
     )?;
 
-    let mut fields = Vec::with_capacity(arguments.len());
+    // A validation-only projection can use the existing typed struct row.
+    // No constant graph is published for an unevaluated record.
+    let retain = context.in_presence_only_payload();
+    let mut fields = Vec::new();
+    let mut operands = Vec::new();
+    if retain {
+        operands.reserve_exact(arguments.len());
+    } else {
+        fields.reserve_exact(arguments.len());
+    }
     for argument in arguments {
         let field_name = argument.target_param.ok_or_else(|| {
             crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
@@ -84,6 +93,20 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
         let field_id = path_fork
             .try_intern_child(PathId::ROOT, field_name)
             .ok_or_else(token_lexical::logical_path_capacity)?;
+        if retain {
+            operands.push(ConstructorField {
+                name: field_id,
+                authored_ordinal: argument.authored_ordinal,
+                slot: u32::try_from(operands.len()).map_err(|_| {
+                    crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "constructor field slot exceeds u32",
+                    )
+                })?,
+                value: argument.value,
+            });
+            continue;
+        }
         let value = resolve_const_expression_content(
             argument.value.id(),
             expression_builder,
@@ -96,6 +119,15 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
             name: field_id,
             value,
         });
+    }
+    if retain {
+        return Ok(expression_builder.struct_instance(
+            operands,
+            type_interner.environment().anonymous_const_record_type(),
+            Some(record_span),
+            ValueMode::ImmutableOwned,
+            true,
+        )?);
     }
     finish_record(
         fields,

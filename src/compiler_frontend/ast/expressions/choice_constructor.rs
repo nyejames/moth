@@ -603,7 +603,15 @@ fn finish_choice_payload_construct(
     for (slot, (field_name, arg)) in field_names.zip(resolved_args).enumerate() {
         let mut value = arg.value;
 
-        if enforce_constant_context {
+        if enforce_constant_context
+            && !super::call_arguments::retains_const_field(
+                value.id(),
+                context,
+                expression_builder,
+                const_values,
+                path_fork,
+            )?
+        {
             // Header placeholders remain references until graph-ordered constant resolution.
             let (field_span, value_is_compile_time_constant) = {
                 let view = expression_builder.view_owned(value)?;

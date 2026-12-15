@@ -481,8 +481,6 @@ pub struct ScopeShared {
     /// WHY: ordinary expression completion checks this flag before borrowing the executables map,
     ///      so modules with no const function pay neither the borrow nor the call rewrite.
     pub(crate) has_const_functions: bool,
-    /// The declaration walk needs typed call identities before it can schedule execution.
-    pub(crate) defer_required_const_calls: bool,
     /// Prepared const executables available to every expression that may contain a required call.
     ///
     /// WHAT: attached once the module's executable table is known, possibly still empty; rows are
@@ -696,6 +694,7 @@ pub struct ScopeContext {
     pub(crate) source_constraints: Cell<SourceConstraintSet>,
     // Compile-time operands inline authored constants without changing lexical scope kind.
     inline_authored_constants: Cell<bool>,
+    required_calls: RequiredCalls,
     /// Lexical scope outside a body-local constant's declaration-owned initializer.
     const_initializer_scope: Option<ScopeFrameId>,
 
@@ -710,7 +709,33 @@ impl ScopeContext {
     }
 
     pub(crate) fn defer_required_const_calls(&mut self) {
-        Rc::make_mut(&mut self.shared).defer_required_const_calls = true;
+        self.required_calls.scheduled = true;
+    }
+
+    pub(crate) fn retains_required_calls(&self) -> bool {
+        self.required_calls.scheduled || self.required_calls.presence_only
+    }
+
+    pub(crate) fn in_presence_only_payload(&self) -> bool {
+        self.required_calls.presence_only
+    }
+
+    /// Use the enclosing declaration's policy for a slot default nested
+    /// inside a validation-only payload. A scheduled header stays scheduled.
+    pub(crate) fn slot_default_scope(&self) -> Option<Self> {
+        self.in_presence_only_payload().then(|| {
+            let mut scope = self.new_expression_policy_context();
+            scope.required_calls.presence_only = false;
+            scope
+        })
+    }
+
+    pub(crate) fn presence_only_scope(&self) -> Option<Self> {
+        (self.has_const_functions() && !self.in_presence_only_payload()).then(|| {
+            let mut scope = self.new_expression_policy_context();
+            scope.required_calls.presence_only = true;
+            scope
+        })
     }
 
     /// Prepared required-call executables attached to this scope, when the module has any.
@@ -758,6 +783,7 @@ impl Clone for ScopeContext {
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(self.source_constraints.get()),
             inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
+            required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
         }
@@ -770,6 +796,14 @@ impl std::ops::Deref for ScopeContext {
     fn deref(&self) -> &Self::Target {
         &self.shared
     }
+}
+
+/// Scheduling belongs to the declaration. A discarded payload can occur
+/// inside either declaration policy and never runs its own calls.
+#[derive(Clone, Copy, Debug, Default)]
+struct RequiredCalls {
+    scheduled: bool,
+    presence_only: bool,
 }
 
 /// High-level scope categories used by parser/lowering rules.
@@ -1121,7 +1155,6 @@ impl ScopeContext {
             early_const_function_signatures: None,
             const_function_executables: None,
             has_const_functions: false,
-            defer_required_const_calls: false,
             top_level_declarations,
             external_package_registry,
             style_directives: StyleDirectiveRegistry::built_ins(),
@@ -1192,6 +1225,7 @@ impl ScopeContext {
             // attachment may set constraints here.
             source_constraints: Cell::new(SourceConstraintSet::default()),
             inline_authored_constants: Cell::new(false),
+            required_calls: RequiredCalls::default(),
             const_initializer_scope: None,
             loop_depth: 0,
         }
@@ -1276,6 +1310,7 @@ impl ScopeContext {
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(self.source_constraints.get()),
             inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
+            required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
             loop_depth,
         })
@@ -1316,6 +1351,7 @@ impl ScopeContext {
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(self.source_constraints.get()),
             inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
+            required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
         }
@@ -1385,6 +1421,7 @@ impl ScopeContext {
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(self.source_constraints.get()),
             inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
+            required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
         }
@@ -1434,6 +1471,7 @@ impl ScopeContext {
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(parent.source_constraints.get()),
             inline_authored_constants: Cell::new(parent.inline_authored_constants.get()),
+            required_calls: parent.required_calls,
             const_initializer_scope: parent.const_initializer_scope,
             loop_depth: parent.loop_depth,
         }

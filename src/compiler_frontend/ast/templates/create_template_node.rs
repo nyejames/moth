@@ -514,6 +514,13 @@ impl Template {
             construction_context.carrier_insert = Some((insert, slot_intake.cloned()));
         }
         let named_argument = insert_target.and_then(|key| slot_intake?.named(key));
+        // A named presence-only insert is checked but never executed. Defer
+        // its calls before parsing any nested loop header or body. No other
+        // operand (including an owning loop or a stored insert) gets this policy.
+        let insert_scope = named_argument
+            .filter(|slot| !slot.consumes_value())
+            .and_then(|_| context.presence_only_scope());
+        let context = insert_scope.as_ref().unwrap_or(context);
         let unknown_insert_target =
             slot_intake.is_some() && insert_target.is_some() && named_argument.is_none();
         build_state.unbound_named_insert = unknown_insert_target;

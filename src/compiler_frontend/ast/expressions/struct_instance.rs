@@ -355,7 +355,15 @@ fn finish_struct_instance(
     for (slot, (field, arg)) in fields.iter().zip(resolved_args).enumerate() {
         let mut value = arg.value;
 
-        if enforce_const_record {
+        if enforce_const_record
+            && !super::call_arguments::retains_const_field(
+                value.id(),
+                context,
+                expression_builder,
+                const_values,
+                path_fork,
+            )?
+        {
             // Header placeholders remain references until graph-ordered constant resolution.
             let is_placeholder_reference = {
                 let view = expression_builder.view_owned(value)?;

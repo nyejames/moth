@@ -54,9 +54,17 @@ pub(crate) fn has_deferred_required_call(
     expressions: &AstExpressionBuilder,
     context: &ScopeContext,
 ) -> Result<bool, InfrastructureFailure> {
-    if !context.shared.defer_required_const_calls {
+    if !context.retains_required_calls() {
         return Ok(false);
     }
+    has_required_call(root, expressions, context)
+}
+
+pub(crate) fn has_required_call(
+    root: impl Into<ConstDependencyRoot>,
+    expressions: &AstExpressionBuilder,
+    context: &ScopeContext,
+) -> Result<bool, InfrastructureFailure> {
     Ok(visit_required_calls(
         root.into(),
         expressions,

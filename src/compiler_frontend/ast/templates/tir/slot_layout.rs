@@ -130,7 +130,7 @@ impl RoutedSlotArgument {
         self.receiving.output
     }
 
-    pub(super) fn consumes_value(self) -> bool {
+    pub(in crate::compiler_frontend::ast::templates) fn consumes_value(self) -> bool {
         self.receiving.consumes_value
     }
 

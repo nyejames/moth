@@ -518,6 +518,8 @@ fn parse_slot_default(
     }
 
     let fallback_span = token_stream.current_span();
+    let declaration_scope = scope_context.slot_default_scope();
+    let scope_context = declaration_scope.as_ref().unwrap_or(scope_context);
     // A slot default is the directive's one operand. The parse keeps the caller's explicit
     // receiving type and stops before a second operand so this boundary owns that diagnostic.
     let expression =

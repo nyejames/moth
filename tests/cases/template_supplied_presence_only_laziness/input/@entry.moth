@@ -9,4 +9,12 @@ probe {condition Bool  -> String:
     return "x"
 }
 
-~[:unused=[quiet:[$in tick:[probe(false)]]seen]|used=[loud:[$in tick:[probe(true)]]]]
+divide #{n I32  -> I32:
+    return 6 // n
+}
+
+fixed #[2 Char] = [:[$supplied tick:Y]]
+fixed_result #[2 Char] = [fixed:[$in tick:[loop 0 to divide(0):X]]]
+fixed_text #String = [:[fixed_result]]
+
+~[:unused=[quiet:[$in tick:[probe(false)][divide(0)]]seen]|used=[loud:[$in tick:[probe(true)]]]|fixed=[fixed_text]]

@@ -16,6 +16,7 @@
 
 use crate::ast_log;
 use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::const_values::required_calls::has_required_call;
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
@@ -1047,6 +1048,27 @@ fn argument_is_bare_none(token_stream: &AstCursor) -> bool {
         .is_some_and(|tag| matches!(tag, TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS))
 }
 
+/// Constructor fields under a discarded insert are typed operands, not
+/// completed constant values. Validate before a projection can hide a field.
+pub(super) fn retains_const_field(
+    value: ExprId,
+    context: &ScopeContext,
+    expression_builder: &AstExpressionBuilder,
+    const_values: &ConstValueStore,
+    path_fork: &PathInternerFork,
+) -> Result<bool, ExpressionParseError> {
+    Ok(context.in_presence_only_payload()
+        && has_required_call(value, expression_builder, context)?
+        && super::function_calls::const_argument_kind(
+            expression_builder.view(value)?,
+            context,
+            expression_builder,
+            const_values,
+            path_fork,
+        )?
+        .is_compile_time_value())
+}
+
 /// Validate the argument at its own receiving boundary.
 ///
 /// Anonymous records reuse the canonical expression const classifier rather than filtering
@@ -1087,6 +1109,13 @@ fn validate_argument_value(
         };
 
     let is_compile_time_value = is_placeholder_reference
+        || retains_const_field(
+            value.id(),
+            context,
+            expression_builder,
+            const_values,
+            path_fork,
+        )?
         || value
             .const_value_kind_with_template_classifier(const_values, &mut |template| {
                 classify_template_from_effective_tir(

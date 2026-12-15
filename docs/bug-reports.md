@@ -66,12 +66,13 @@ On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and
 
 - On `8b5243c8b0`, declare `Record = |value I32|`, `number #{this Record -> I32: return this.value}`, `one #{value I32 -> I32: return 3 // value}` and `open #[I32] = [:[$slot key = [one(1)]]]`. Checking this source reports “Unfolded operation reached constant ingestion.” A literal `[$slot key = [3]]` succeeds.
 - The unrelated const receiver method enables declaration scheduling. `parse_slot_default` requests a completed value while required calls can still be pending. Complete the declaration-owned default before ingestion, including when a consumer later suppresses it. Do not run unused inline insert payloads to do this.
+- An actual `[$slot key = [Record(3).number()]]` can precede the `number` method. Calling the rewriter during default parsing is too early: the signature is available but the executable need not be. Retain the typed occurrence through scheduling, including its exact callees, rather than treating a pending default as absent during composition or capacity proof.
 
 ### A required const call can execute in an inactive template branch
 
 - Confirmed on `db667b80b` with an explicitly typed destination. In `@entry.moth`, put `fail #{value I32 -> I32: return 3 // value }` above `items #[I32] = [:[if false:[fail(0)]][7]]`. `moth check --terse` reports `MOTH-RULE-0053` at `3 // value`, but the conditional should emit nothing and `items` should contain only `7`.
 - Inspect required source-call completion during template expression intake. It should validate the authored call and defer executing it to the template's selected body.
-- The same early execution reaches `out #[I32] = [wrap:[$in ready:[loop 0 to fail(0):[1]]]]` with `wrap #[I32] = [:[$supplied ready:[7]]]`. Adding an unrelated const receiver method enables scheduled completion and this succeeds. The inline payload must stay unevaluated in either case. A separately stored `fill #String = [$in ready:[loop 0 to fail(0):[1]]]` instead requires completion at its own declaration.
+- Completing only the conditional body late can let a later sibling fail first. Completing the entire template late also needs to preserve open ordered wrappers such as `frame #[I32] = [:[if true:[fail(1)]][$slot]]`. With a local const receiver method the scheduled path rejects this wrapper as nonconstant. Complete selected sites in authored order and retain their results for local composition.
 
 ### Read-only iteration can reject rows from repeated splices
 

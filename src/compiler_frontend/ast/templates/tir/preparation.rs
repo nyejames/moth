@@ -4,7 +4,7 @@
 
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::const_execution::ConstFunctionExecutable;
-use crate::compiler_frontend::ast::const_values::required_calls::required_const_callees;
+use crate::compiler_frontend::ast::const_values::required_calls::has_required_call;
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
@@ -205,6 +205,7 @@ impl Default for PreparationFacts {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct PreparationTraversalRole {
+    presence_only: bool,
     virtual_wrapper: bool,
     in_aggregate_wrapper: bool,
     ordered_named_routing: bool,
@@ -454,7 +455,15 @@ fn prepare_tir_view_in_scope(
         view.root_ref(),
         view,
         const_bound_paths,
-        PreparationTraversalRole::default(),
+        // A template argument can be prepared independently before the
+        // enclosing application walks its discarded payload.
+        PreparationTraversalRole {
+            presence_only: mode == TemplatePreparationMode::ConstRequired
+                && walk
+                    .source_scope
+                    .is_some_and(ScopeContext::in_presence_only_payload),
+            ..PreparationTraversalRole::default()
+        },
     )?;
     if let Some(diagnostic) = walk.const_diagnostic {
         return Err(TemplateError::Diagnostic(diagnostic));
@@ -604,9 +613,13 @@ impl PreparationWalk<'_> {
             // and loop bindings and keep only whether it is const-evaluable. Output facts stay
             // with the rendered tree.
             if matches!(self.mode, TemplatePreparationMode::ConstRequired) {
+                let validation = PreparationTraversalRole {
+                    presence_only: true,
+                    ..node_role
+                };
                 for &payload in store.presence_only_payloads(template_id) {
                     let payload_facts =
-                        self.walk_node(payload, view, loop_binding_paths, &node_role)?;
+                        self.walk_node(payload, view, loop_binding_paths, &validation)?;
                     facts.const_evaluable &= payload_facts.const_evaluable;
                 }
             }
@@ -1259,25 +1272,22 @@ impl PreparationWalk<'_> {
     ) -> Result<PreparationFacts, TemplateError> {
         let expression = self.expressions.view(expression)?;
         let external_package_registry = self.external_package_registry;
-        // Const-required header construction validates the typed call and retains the site
-        // until scheduling. Value preparation and structural queries cannot authorize execution.
+        // A scheduled declaration will execute selected calls later. A discarded
+        // payload also retains typed calls, but has no execution site at all.
         let deferred = self.mode == TemplatePreparationMode::ConstRequired
             && self
                 .source_scope
-                .is_some_and(|scope| scope.shared.defer_required_const_calls);
+                .is_some_and(|scope| role.presence_only || scope.retains_required_calls());
         let prepared = self.prepared_const_executables;
         let source_call_evaluable =
             |path| deferred || prepared.is_some_and(|rows| rows.contains_key(&path));
         let source_constant_operand = self.source_constant_operand();
         let ordered = view.root_template()?.output.is_ordered();
-        let lane = if prepared.is_some()
-            || ordered && self.source_scope.is_some_and(ScopeContext::is_const_body)
-        {
-            ConstExpressionLane::Live
-        } else if ordered {
-            ConstExpressionLane::EagerOrdered
-        } else {
-            ConstExpressionLane::Text
+        let lane = ConstExpressionLane {
+            named_operands: ordered || prepared.is_some(),
+            typed_operations: role.presence_only
+                || prepared.is_some()
+                || ordered && self.source_scope.is_some_and(ScopeContext::is_const_body),
         };
         let mut nested_facts = PreparationFacts::const_value();
         let mut visit_nested_template =
@@ -1300,7 +1310,7 @@ impl PreparationWalk<'_> {
             external_package_registry,
             &source_call_evaluable,
             &source_constant_operand,
-            (false, lane),
+            lane,
             &mut visit_nested_template,
         )?;
         nested_facts.const_evaluable &= expression_const;
@@ -1364,7 +1374,7 @@ impl PreparationWalk<'_> {
                         // A retained typed call supplies a concrete Option to the selected
                         // capture. The site rewriter owns the presence test and payload.
                         let is_const = scrutinee_facts.const_evaluable
-                            && self.has_required_call_site(*scrutinee)?;
+                            && self.has_required_call_site(*scrutinee, role)?;
                         selector_facts.merge(scrutinee_facts);
                         is_const
                     }
@@ -1396,14 +1406,21 @@ impl PreparationWalk<'_> {
         Ok((branch_binding_paths, selector_const, selector_facts))
     }
 
-    fn has_required_call_site(&self, expression: ExprId) -> Result<bool, TemplateError> {
+    fn has_required_call_site(
+        &self,
+        expression: ExprId,
+        role: &PreparationTraversalRole,
+    ) -> Result<bool, TemplateError> {
         let Some(scope) = self.source_scope else {
             return Ok(false);
         };
-        if self.prepared_const_executables.is_none() && !scope.shared.defer_required_const_calls {
+        if self.prepared_const_executables.is_none()
+            && !scope.retains_required_calls()
+            && !role.presence_only
+        {
             return Ok(false);
         }
-        Ok(!required_const_callees(expression, self.expressions, scope)?.is_empty())
+        Ok(has_required_call(expression, self.expressions, scope)?)
     }
 
     fn walk_loop_header(
@@ -1436,7 +1453,7 @@ impl PreparationWalk<'_> {
                 // fold reports a true conditional loop after the callee executes.
                 let pending_condition = condition_value.is_none()
                     && facts.const_evaluable
-                    && self.has_required_call_site(*condition)?;
+                    && self.has_required_call_site(*condition, role)?;
                 let diagnostic = match condition_value {
                     None if pending_condition => None,
                     Some(false) => None,
