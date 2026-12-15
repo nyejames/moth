@@ -1017,7 +1017,7 @@ A safe topology can still retain too much memory. This phase creates precise com
 
 Declared regions are the explicit source escape hatch for deliberate shared lifetimes and cycles.
 
-Consume the syntax coordinator's Phase 4F binder, attachment and retained-body
+Consume the syntax coordinator's region binder, attachment and retained-body
 handoff. Its acceptance corpus owns exact grammar, invalid operands, direct
 target selection and source-role rejection. The
 [directive reference](../../docs/directives/directives.mtf) and

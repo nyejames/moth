@@ -6,6 +6,16 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Concrete parameter and constructor receivers lose empty bracket types
+
+- On `2070a3cc4` and the saved S14 baseline, declare `take {scores [String = I32]:}` and call `take([=])` or `take(scores = [=])`. Both report `MOTH-TYPE-0002` at the empty map. A typed binding passed to the same function succeeds, as does `return [=]` with the same declared return type.
+- A concrete `[I32]` parameter with `[]` and a concrete map field passed `[=]` through a constructor fail similarly. Trace `construction_receiver` from `ast/expressions/call_arguments.rs` into ordinary bracket dispatch. Preserve rejection for an untyped empty value or an unconstrained generic parameter.
+
+### Duplicate map key checks differ for a named constant
+
+- On `2070a3cc4` and the saved S14 baseline, `label #String = "Hi"` followed by `scores [String = I32] = ["Hi" = 1, label = 2]` passes `moth check`. On the reviewed tree, using a second quote, a character list, a completed template or a const call instead of `label` reports `MOTH-SYNTAX-0033`. Making `scores` a constant also diagnoses the named duplicate.
+- Check the completed-key policy and timing at `ast/statements/collections.rs::try_extract_known_map_key`. Compare imported and local constants before deciding which expression paths need correction. Unknown runtime keys remain distinct from values available to the compiler.
+
 ### Timer tests can report `CollectorBusy` under the parallel gate
 
 - `projects::check::tests::config_ast_timers_use_dedicated_identities` panicked with `CollectorBusy` in a parallel gate and passed in isolation. The test already acquires `lock_instrumentation_tests`.
@@ -14,7 +24,7 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 ### Imported inserts only fill character-text slots
 
 - In `@entry.moth`, declare `wrap #[I32] = [:[$supplied key:[7]]]`, `fill #String = [$in key:[1]]` and `out #[I32] = [wrap:[fill]]`. The local fill can be checked before its payload is discarded. Move `fill` under `$export` in `provider/@mod.moth` and add `@provider fill` in `@entry.moth`. The ordered application now reports `MOTH-RULE-0052` at the imported fill. Re-exporting the fill has the same limit. Use an ordinary `String` receiver to keep the existing text behaviour.
-- The same boundary covers `[$in key:[""]]`, `[$in key:[$supplied live:]]` (including a layout-only guard body), `[$in key:[if false:["bad"]]]` and `[$in key:[loop 0 to 0 |i|:["bad"]]]`. Folded public text alone cannot distinguish an empty String member from no members, recover empty guard bodies or validate inactive operands. Typed payload publication in **4E.8** owns this work. Keep those facts in the published schema without evaluating inactive operands.
+- The same boundary covers `[$in key:[""]]`, `[$in key:[$supplied live:]]` (including a layout-only guard body), `[$in key:[if false:["bad"]]]` and `[$in key:[loop 0 to 0 |i|:["bad"]]]`. Folded public text alone cannot distinguish an empty String member from no members, recover empty guard bodies or validate inactive operands. Typed payload publication in syntax Phase 8 owns this work. Keep those facts in the published schema without evaluating inactive operands.
 
 ### Receiver-dependent template operands need an operand draft
 
@@ -60,7 +70,7 @@ On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and
 ### Generic capture treats a body-local record label as a module reference
 
 - Confirmed with `ready #[I32] = [:[$slot]]` followed by `read type T {unused T -> String:`, `held #= (ready = "RD")`, `return held.ready` and `}`. The generic body captures the unrelated module wrapper and reports `MOTH-RULE-0052`.
-- The lexical capture closure over-selects bare record labels. Making typed wrappers publishable in 4E.8 removes this rejection, but does not correct which bindings the closure selects.
+- The lexical capture closure over-selects bare record labels. Making typed wrappers publishable in syntax Phase 8 can mask this rejection without correcting which bindings the closure selects.
 
 ### A typed slot default can reach constant ingestion before its const call completes
 
@@ -336,7 +346,7 @@ read {-> [String = I32]:
 result [String = I32] = read()
 ```
 
-- Investigate: publish supported folded map values from body-local initialisers through the constant store. Report unsupported source at the initialiser rather than as an infrastructure failure.
+- Investigate: publish supported folded map values from body-local initialisers through the constant store. On `2070a3cc4`, the empty `[=]` also reaches this failure in both an ordinary function and a const function. Keep the const-function construction refusal on the source diagnostic path. Report unsupported source at the initialiser rather than as an infrastructure failure.
 
 ### A body-local constant initialised by a const call fails during constant ingestion
 
