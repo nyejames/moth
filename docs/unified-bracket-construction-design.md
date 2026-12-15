@@ -355,6 +355,10 @@ A named open wrapper or insert helper remains a statically known template declar
 
 Template branches and loops apply to all supported ordered constructions. They preserve output order, lazy runtime selection and existing condition/loop semantics. A loop can contribute zero, one or multiple elements per iteration through its body. No output is distinct from an explicitly selected empty value.
 
+When a receiver shares a loop head, run the loop normally, including body effects. The receiver takes the aggregate as one contribution. If only `$supplied` tests that key, discard the aggregate, not the loop. Apply the wrapper once if the loop produces output, including a selected empty value. Skip it for zero iterations or when every iteration produces structural no-output.
+
+By contrast, a loop entirely inside a guard-only `$in` belongs to the discarded payload. Validate the loop without evaluating its header or body. The explicit insert still supplies the key, even for an empty payload or a loop with zero iterations.
+
 ```moth
 links [HtmlNode] = [loop pages |page|:
     [if page.visible:[nav_link(page)]]

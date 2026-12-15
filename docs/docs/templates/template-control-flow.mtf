@@ -110,6 +110,16 @@ dynamic zero step fails before the first iteration.
 A wrapper in the owning loop head wraps the complete aggregate once. Place a
 per-iteration wrapper inside the loop body.
 
+The loop still runs, including body effects, when the wrapper only tests the
+aggregate's slot with `$supplied`. Only the aggregate is discarded. If every
+iteration produces structural no-output, the wrapper doesn't run. Selecting
+an empty value counts as output.
+
+If the entire loop sits inside an `$in` that only supplies a guard, the
+compiler validates the loop but never evaluates its header or body. The
+insert still satisfies `$supplied`, even if it's empty or the loop would
+run zero times.
+
 A false or absent conditional, a false conditional loop and a zero-iteration
 collection or range loop produce structural no-output. Shared head wrappers and
 parent before/after wrappers are skipped in those cases. A selected body

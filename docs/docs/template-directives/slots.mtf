@@ -64,6 +64,10 @@ slot that also consumes the payload restores ordinary evaluation. A guard
 inside supplied content tests keys in the application that authored that
 content.
 
+A loop inside a guard-only `$in` is part of that payload. A loop that shares
+the receiver's head runs normally. Only its aggregate goes to the slot.
+See @../templates/#template-control-flow (Template control flow).
+
 A stored or exported wrapper keeps its unresolved guards. A guard in a plain
 loop body can survive storage, but compilation rejects a guard that would have
 to cross a wrapper applied only when output exists. Examples include a
