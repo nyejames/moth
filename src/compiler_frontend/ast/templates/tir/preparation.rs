@@ -464,7 +464,7 @@ fn prepare_tir_view_in_scope(
             presence_only: mode == TemplatePreparationMode::ConstRequired
                 && walk
                     .source_scope
-                    .is_some_and(ScopeContext::in_presence_only_payload),
+                    .is_some_and(ScopeContext::in_discarded_payload),
             ..PreparationTraversalRole::default()
         },
     )?;

@@ -1733,6 +1733,20 @@ fn conditional_handoff_materializes_the_effective_selector_overlay() {
         );
         (template_id, selector_site_id)
     };
+    let active = handoff_for_view(
+        view_for(&store, template_id, TemplateViewContext::default()),
+        &expressions,
+        &const_values,
+        &mut strings,
+    )
+    .expect("the authored true selector keeps its body");
+    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Conditional { body, .. }) =
+        active.body
+    else {
+        panic!("expected the original conditional");
+    };
+    assert_owned_text_node(body.as_ref(), "conditional body");
+
     let override_expression = expressions
         .bool(&mut const_values, false, None, ValueMode::ImmutableOwned)
         .expect("selector overlay literal should construct")
@@ -1763,7 +1777,9 @@ fn conditional_handoff_materializes_the_effective_selector_overlay() {
         TemplateBranchSelector::Bool(expression)
             if bool_literal_value(&expressions, &const_values, *expression) == Some(false)
     ));
-    assert_owned_text_node(body.as_ref(), "conditional body");
+    assert!(
+        matches!(body.as_ref(), OwnedRuntimeTemplateNode::Sequence { children, .. } if children.is_empty())
+    );
 }
 
 #[test]

@@ -85,7 +85,7 @@ pub(crate) fn parse_if_suffix(
 
     ensure_suffix_ends_at_body_start(token_stream)?;
     token_stream.advance(); // consume `:`
-    let (mut condition, then_context) = match parsed_header {
+    let (mut condition, mut then_context) = match parsed_header {
         ParsedIfHeader::BoolCondition { condition } => {
             let then_context =
                 context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
@@ -183,6 +183,15 @@ pub(crate) fn parse_if_suffix(
         };
     }
 
+    // Required declarations and interpreted bodies already own selection.
+    // Runtime intake normally completes calls eagerly, before TIR exists.
+    if context.completes_calls_eagerly()
+        && let TemplateBranchSelectorDraft::Concrete(selector) = &condition
+        && selector.skips_body(expression_builder, const_values)?
+    {
+        then_context.discard_payload();
+    }
+
     Ok(TemplateBodyParseMode::If(Box::new(
         TemplateIfBodyParseInput {
             selector: condition,
@@ -251,7 +260,7 @@ pub(crate) fn parse_loop_suffix(
     } else {
         context.new_child_control_flow(ContextKind::Loop, string_table, path_fork)?
     };
-    let (parsed_header, body_context) = parse_loop_header_cursor(
+    let (parsed_header, mut body_context) = parse_loop_header_cursor(
         &mut window,
         header_context,
         type_interner,
@@ -389,6 +398,12 @@ pub(crate) fn parse_loop_suffix(
     token_stream
         .set_position(body_start_index + 1)
         .map_err(TemplateError::from)?;
+
+    if context.completes_calls_eagerly()
+        && header.skips_body(context, expression_builder, const_values, string_table)?
+    {
+        body_context.discard_payload();
+    }
 
     Ok(TemplateBodyParseMode::Loop(Box::new(
         TemplateLoopBodyParseInput {

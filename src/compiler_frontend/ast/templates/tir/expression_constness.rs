@@ -7,6 +7,8 @@
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use std::collections::HashSet;
 
+use super::capacity_proof::KnownSequence;
+use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_eval::{
     FoldRequirement, const_cast_policy, registered_external_const_eval_op,
 };
@@ -14,11 +16,14 @@ use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, Cons
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOperationView, ExpressionView,
 };
+use crate::compiler_frontend::ast::numeric_construction::{
+    DeferredRangeHeader, NumericRecipe, StatementExpression,
+};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::TemplateConstValueKind;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
-    TemplateBranchSelector, TemplateLoopHeader, collect_option_capture_binding_path,
-    loop_body_const_evaluation_bindings,
+    TemplateBranchSelector, TemplateLoopHeader, TemplateLoopHeaderDraft,
+    collect_option_capture_binding_path, constant_range_count, loop_body_const_evaluation_bindings,
 };
 use crate::compiler_frontend::ast::templates::tir::TemplateViewContext;
 use crate::compiler_frontend::ast::templates::tir::ids::{
@@ -34,6 +39,100 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+
+// Read only already-decided operands. Intake uses the authored selector;
+// runtime handoff uses the effective selector after exhaustive preparation.
+impl TemplateBranchSelector {
+    pub(in crate::compiler_frontend::ast::templates) fn skips_body(
+        &self,
+        expressions: &AstExpressionBuilder,
+        constants: &ConstValueStore,
+    ) -> Result<bool, InfrastructureFailure> {
+        let condition = expressions.view(self.condition_expression())?;
+        Ok(match self {
+            Self::Bool(_) => {
+                const_conditional_loop_condition_value(condition, constants) == Some(false)
+            }
+            Self::OptionPresentCapture { .. } => {
+                // A coercion into Option constructs a present payload, not absence.
+                let id = match condition.operation() {
+                    ExpressionOperationView::Constant(id) => Some(id),
+                    ExpressionOperationView::Reference(path) => constants.value_for_path(&path),
+                    _ => None,
+                };
+                matches!(
+                    id.and_then(|id| constants.payload(id)),
+                    Some(ConstValuePayload::OptionNone)
+                )
+            }
+        })
+    }
+}
+
+impl TemplateLoopHeaderDraft {
+    pub(in crate::compiler_frontend::ast::templates) fn skips_body(
+        &self,
+        context: &ScopeContext,
+        expressions: &AstExpressionBuilder,
+        constants: &ConstValueStore,
+        strings: &StringTable,
+    ) -> Result<bool, InfrastructureFailure> {
+        match self {
+            Self::Concrete(header) => header.skips_body(expressions, constants, strings),
+            Self::RetainedCollection {
+                iterable: StatementExpression::Built(id),
+                ..
+            } => Ok(
+                KnownSequence::from_expression(expressions.view(*id)?, constants)
+                    .is_some_and(|source| source.is_empty(strings)),
+            ),
+            Self::RetainedRange { header, .. } => match header.as_ref() {
+                DeferredRangeHeader::Unbound(range) => {
+                    range.equal_exclusive_bounds(expressions, constants)
+                }
+                DeferredRangeHeader::Bound(counter) => {
+                    let state = context.numeric_state();
+                    let Some(NumericRecipe::RangeCounter { range }) =
+                        &state.binding(counter.counter).recipe
+                    else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "a retained range lost its counter recipe before body intake",
+                        ));
+                    };
+                    range.equal_exclusive_bounds(expressions, constants)
+                }
+                DeferredRangeHeader::Ready { range, .. } => {
+                    Ok(constant_range_count(range, expressions, constants)? == Some(0))
+                }
+            },
+            Self::RetainedCollection { .. } | Self::RetainedCondition { .. } => Ok(false),
+        }
+    }
+}
+
+impl TemplateLoopHeader {
+    pub(in crate::compiler_frontend::ast::templates) fn skips_body(
+        &self,
+        expressions: &AstExpressionBuilder,
+        constants: &ConstValueStore,
+        strings: &StringTable,
+    ) -> Result<bool, InfrastructureFailure> {
+        Ok(match self {
+            Self::Conditional { condition } => {
+                const_conditional_loop_condition_value(expressions.view(*condition)?, constants)
+                    == Some(false)
+            }
+            Self::Range { range, .. } => {
+                constant_range_count(range, expressions, constants)? == Some(0)
+            }
+            Self::Collection { iterable, .. } => {
+                KnownSequence::from_expression(expressions.view(*iterable)?, constants)
+                    .is_some_and(|source| source.is_empty(strings))
+            }
+        })
+    }
+}
 
 pub(crate) fn effective_branch_selector_for_view(
     view: &TirView<'_>,

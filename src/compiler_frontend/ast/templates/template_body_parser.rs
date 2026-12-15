@@ -2154,7 +2154,7 @@ fn tir_only_body_construction_context(
     context: &ScopeContext,
 ) -> TemplateConstructionContext {
     TemplateConstructionContext::new(context.template_ir_store.clone(), span)
-        .with_source_constraints(context.source_constraints())
+        .with_numeric_policy(context.numeric_policy.get())
 }
 
 fn inherit_control_body_output(

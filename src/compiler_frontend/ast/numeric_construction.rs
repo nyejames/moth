@@ -352,6 +352,14 @@ pub(crate) enum NumericRecipe {
     RangeCounter { range: Box<DeferredRangeSpec> },
 }
 
+/// Lexical state that a body root must restore before completing an authored
+/// fragment. A pending numeric type cannot make an inactive call executable.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct NumericPolicy {
+    pub(crate) constraints: SourceConstraintSet,
+    pub(crate) discarded: bool,
+}
+
 /// One construction-only pending numeric binding.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingBindingRow {
@@ -368,12 +376,7 @@ pub(crate) struct PendingBindingRow {
     ///      resolves and hands it over by move (`None` afterwards) instead of cloning RPN per
     ///      probe or resolution.
     pub(crate) recipe: Option<NumericRecipe>,
-    /// Lexical source constraints active where this binding's recipe was authored.
-    ///
-    /// WHAT: the effective `$fast_math`/`$safe_math`/`$infallible` set captured at registration.
-    /// WHY: body-root completion resolves the recipe long after the statement parser restored the
-    ///      enclosing set; arithmetic in this initializer must still resolve under its own mode.
-    pub(crate) source_constraints: SourceConstraintSet,
+    pub(crate) policy: NumericPolicy,
     pub(crate) origin: BindingOriginQueries,
     /// Scope frame that authored the binding, retained so completion upgrades the canonical
     /// name slot in place.
@@ -1168,11 +1171,10 @@ pub(crate) trait DeferredExpressionCompletion<'env> {
         expectations: &[TypeId],
     ) -> Result<Vec<AstNode>, ExpressionParseError>;
 
-    /// A template contribution completes under the constraint set it was authored with.
     fn resolve_template_operand(
         &mut self,
         expression: DeferredNumericExpression,
-        constraints: crate::compiler_frontend::style_directives::SourceConstraintSet,
+        policy: NumericPolicy,
     ) -> Result<OwnedExpr, ExpressionParseError>;
 
     /// Install the remaining numeric intake positions before a deferred template becomes a value.
@@ -1813,7 +1815,7 @@ pub(crate) struct DetachedContinuations {
 #[derive(Debug)]
 pub(crate) struct RetainedContinuation {
     pub(crate) continuation: NumericContinuation,
-    pub(crate) source_constraints: SourceConstraintSet,
+    pub(crate) policy: NumericPolicy,
 }
 
 impl DetachedContinuations {
@@ -2514,13 +2516,13 @@ impl NumericConstructionState {
     pub(crate) fn register_continuation(
         &mut self,
         continuation: NumericContinuation,
-        source_constraints: SourceConstraintSet,
+        policy: NumericPolicy,
     ) -> Result<NumericContinuationId, InfrastructureFailure> {
         self.ensure_live("a numeric-dependent statement")?;
         let id = NumericContinuationId(checked_dense_id(self.continuations.len(), "continuation")?);
         self.continuations.push(Some(RetainedContinuation {
             continuation,
-            source_constraints,
+            policy,
         }));
         Ok(id)
     }
@@ -2538,19 +2540,16 @@ impl NumericConstructionState {
             .map(|retained| &retained.continuation)
     }
 
-    /// Read the lexical constraint set captured with one retained continuation.
-    ///
-    /// WHAT: the effective mode at the statement that authored the continuation.
-    /// WHY: multi-bind slot resolution can complete a retained forward producer directly, without
-    ///      going through `resolve_continuation`; that path must still restore the producer's mode.
-    pub(crate) fn continuation_source_constraints(
+    /// Direct multi-bind forward completion bypasses ordinary continuation
+    /// resumption, but still needs its producer's lexical policy.
+    pub(crate) fn continuation_policy(
         &self,
         id: NumericContinuationId,
-    ) -> Result<SourceConstraintSet, InfrastructureFailure> {
+    ) -> Result<NumericPolicy, InfrastructureFailure> {
         self.continuations
             .get(id.as_usize())
             .and_then(Option::as_ref)
-            .map(|retained| retained.source_constraints)
+            .map(|retained| retained.policy)
             .ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,

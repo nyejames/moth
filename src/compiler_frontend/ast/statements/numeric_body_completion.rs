@@ -507,7 +507,7 @@ impl Completion<'_, '_> {
             // enclosing set. Re-activate the set captured at registration for the whole intake,
             // including header installation and selector capture.
             let context = self.context;
-            let _constraint_scope = context.enter_source_constraints(intake.source_constraints);
+            let _policy = context.enter_numeric_policy(intake.policy);
             if let Some(slot) = intake.position.range_operand_slot() {
                 // Range slots are registered with their containing header and group. Bounds
                 // complete before the step, so a retained step takes the literal context their
@@ -517,7 +517,7 @@ impl Completion<'_, '_> {
                     range_headers.push((
                         header,
                         [None, None, None],
-                        intake.source_constraints.fast_math_active(),
+                        intake.policy.constraints.fast_math_active(),
                     ));
                 }
                 let expected = match slot {
@@ -741,7 +741,7 @@ impl Completion<'_, '_> {
             // set. Re-activate the set captured with the recipe for every nested resolution this
             // binding performs; the guard restores the caller's set on every exit path.
             let context = self.context;
-            let _constraint_scope = context.enter_source_constraints(row.source_constraints);
+            let _policy = context.enter_numeric_policy(row.policy);
             let resolved = match recipe {
                 NumericRecipe::Raw { items, family } => {
                     let recipe_span = items
@@ -1108,12 +1108,12 @@ impl Completion<'_, '_> {
         // A nested `then` producer can complete directly during slot resolution, bypassing the
         // continuation guard in `resolve_continuation`. Restore the producing statement's captured
         // mode around its expression completion just as the ordinary continuation path does.
-        let producer_constraints = self
+        let policy = self
             .state
             .borrow()
-            .continuation_source_constraints(producer.continuation)?;
+            .continuation_policy(producer.continuation)?;
         let context = self.context;
-        let _constraint_scope = context.enter_source_constraints(producer_constraints);
+        let _policy = context.enter_numeric_policy(policy);
         let expression = {
             let mut state = self.state.borrow_mut();
             state.take_then_value(producer.continuation, producer.value_index)?
@@ -1276,7 +1276,7 @@ impl Completion<'_, '_> {
             .into());
         };
         let context = self.context;
-        let _constraint_scope = context.enter_source_constraints(retained.source_constraints);
+        let _policy = context.enter_numeric_policy(retained.policy);
         let nodes = match retained.continuation {
             NumericContinuation::Binding(continuation) => self.resume_binding(continuation)?,
             NumericContinuation::Assignment(continuation) => {
@@ -3188,10 +3188,10 @@ impl<'a, 'env> DeferredExpressionCompletion<'env> for Completion<'a, 'env> {
     fn resolve_template_operand(
         &mut self,
         expression: DeferredNumericExpression,
-        constraints: crate::compiler_frontend::style_directives::SourceConstraintSet,
+        policy: crate::compiler_frontend::ast::numeric_construction::NumericPolicy,
     ) -> Result<OwnedExpr, ExpressionParseError> {
         let context = self.context;
-        let _constraints = context.enter_source_constraints(constraints);
+        let _policy = context.enter_numeric_policy(policy);
         self.complete_statement_expression(StatementExpression::Retained(expression))
     }
 

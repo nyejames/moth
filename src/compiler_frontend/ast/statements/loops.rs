@@ -177,7 +177,7 @@ pub fn create_loop(
     token_stream.set_position(colon_index.saturating_add(1))?;
 
     let body_scope = body_context.scope;
-    let body_source_constraints = body_context.source_constraints();
+    let body_policy = body_context.numeric_policy.get();
     let parsed_body = parse_function_body_statements(
         token_stream,
         body_context,
@@ -203,7 +203,7 @@ pub fn create_loop(
         let continuation = NumericContinuation::Construct(Box::new(deferred_construct));
         let continuation = numeric_construction
             .borrow_mut()
-            .register_continuation(continuation, body_source_constraints)
+            .register_continuation(continuation, body_policy)
             .map_err(ExpressionParseError::from)?;
         draft.push_pending(continuation);
         return Ok(());

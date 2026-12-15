@@ -517,7 +517,7 @@ impl Template {
                 context.template_ir_store.clone(),
                 construction_span,
             )
-            .with_source_constraints(context.source_constraints());
+            .with_numeric_policy(context.numeric_policy.get());
 
             construction_context.text_body_interpolation = matches!(
                 position,
@@ -1117,7 +1117,7 @@ pub(crate) fn complete_deferred_template<'env>(
                     suffix: intake.suffix,
                     span: entry.span,
                 },
-                intake.source_constraints,
+                intake.policy,
             )
             .and_then(|value| {
                 let result_type = session
@@ -1169,7 +1169,7 @@ pub(crate) fn complete_deferred_template<'env>(
                         suffix: intake.suffix,
                         span: entry.span,
                     },
-                    intake.source_constraints,
+                    intake.policy,
                 )?;
                 Some((intake.site, value.id()))
             }
@@ -1474,7 +1474,7 @@ fn finish_prepared_template(
                 expression_builder,
                 const_values,
                 string_table,
-                context.retains_required_calls() && !context.in_presence_only_payload(),
+                context.retains_required_calls() && !context.in_discarded_payload(),
             )?
         };
         (preparation, capacity_bound)

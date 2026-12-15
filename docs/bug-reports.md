@@ -76,10 +76,6 @@ On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and
 
 `out #[I32] = [loop [5,6,7] by 2 |i|:[i]]` reports `MOTH-SYNTAX-0022` at 1:15: the source must fold to a collection. The same loop over `items #[I32] = [5,6,7]` succeeds. Both controls use a literal step without calls or slot declarations. Check collection-expression classification in template loop preparation independently of step evaluation.
 
-### An ordinary runtime template can execute a required call in a statically inactive branch
-
-- On `45b656d053`, `divide #{n I32 -> I32: return 6 // n}` followed by `render {-> String: return [:[if false:[divide(0)]][7]]}` reports `MOTH-RULE-0053` during ordinary expression intake. Check static template selection before completing source calls without moving required calls into runtime execution. Preserve genuine runtime controls and the distinction between ordinary template values and required constant declarations.
-
 ### Read-only iteration can reject rows from repeated splices
 
 - With `wrap #[[I32]] = [:[$slot 1][$slot 1][$slot 2 = [[6]]]]` and `get {flag Bool, row [I32] -> [[I32]]: return [wrap:[if flag:[row]]]}`, add `~[:[loop get(true, [1]) |r|:[loop r |x|:[x]]]]` to `@entry.moth`. The checker reports `MOTH-BORROW-0007` against a generated temporary. Neither loop requests mutable access.

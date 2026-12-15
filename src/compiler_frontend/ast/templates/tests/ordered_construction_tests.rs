@@ -1632,6 +1632,79 @@ fn retained_casts_use_the_selected_call_result_in_required_templates() {
 }
 
 #[test]
+fn runtime_templates_complete_only_potentially_executed_calls() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        let header = format!("{methods}divide #{{n I32 -> I32: return 6 // n}}\n");
+        for output in ["[I32]", "[8 I32]", "String", "[64 Char]"] {
+            let source = format!(
+                "{header}read {{n I32 -> {output}:\n\
+                return [:[n][if false:[divide(0)]][loop 0 to 0:[divide(0)]][if n > 0:[divide(2)]]]\n}}\n"
+            );
+            let (ast, _, _) = parse_single_file_ast(&source);
+            assert_eq!(
+                ast.const_values.execution_meter().borrow().entered_calls,
+                1,
+                "{source}"
+            );
+            for selected in ["if true", "if n > 0", "loop 0 to 1"] {
+                let failure =
+                    parse_single_file_ast_diagnostic(&source.replace("if false", selected));
+                assert_ast_diagnostic(
+                    &failure,
+                    "MOTH-RULE-0053",
+                    Some("compile_time_evaluation_error.divide_by_zero"),
+                );
+            }
+            let invalid =
+                parse_single_file_ast_diagnostic(&source.replacen("divide(0)", "divide(false)", 1));
+            assert_ast_diagnostic(&invalid, "MOTH-TYPE-0001", None);
+        }
+    }
+}
+
+#[test]
+fn discarded_calls_stay_inactive_across_numeric_completion() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        let source = format!(
+            "{methods}divide #{{n I32 -> I32: return 6 // n}}\n\
+            rows #[I32] = []\n\
+            read {{n I32 -> String:\n\
+                amount = 2\n\
+                return [:[n][if false:[amount + divide(0)][if amount is divide(0):x]]\
+                    [loop 1 to 1 by amount |i|:[divide(0)]]\
+                    [loop rows by amount |item|:[divide(0)]]\
+                    [loop \"\" by amount |ch|:[divide(0)]]\
+                    [if n > 0:[amount + divide(2)]]]\n}}\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_eq!(
+            ast.const_values.execution_meter().borrow().entered_calls,
+            1,
+            "{source}"
+        );
+        for (from, to) in [
+            ("if false", "if true"),
+            ("1 to 1", "1 to 2"),
+            ("= []", "= [1]"),
+            ("\"\"", "\"x\""),
+        ] {
+            let failure = parse_single_file_ast_diagnostic(&source.replace(from, to));
+            assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0053",
+                Some("compile_time_evaluation_error.divide_by_zero"),
+            );
+        }
+    }
+}
+
+#[test]
 fn ordinary_local_constants_select_calls_but_const_body_constants_require_ready_values() {
     for methods in [
         "",

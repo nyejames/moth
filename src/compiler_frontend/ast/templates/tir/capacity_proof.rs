@@ -13,7 +13,8 @@ use super::overlays::TirSlotResolutionKind;
 use super::slot_layout::collect_tir_slot_schema_with_context;
 use super::view::TirView;
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringPiece, ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
+    ConstStringPiece, ConstStringValue, ConstTextCursor, ConstValueId, ConstValuePayload,
+    ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
@@ -23,7 +24,7 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
-    TemplateBranchSelector, TemplateLoopHeader, constant_integer_range_count,
+    TemplateLoopHeader, constant_range_count,
 };
 use crate::compiler_frontend::ast::templates::template_renderability::maximum_scalar_format_width;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -68,6 +69,61 @@ struct AggregateBound<'a> {
     marker: Option<TemplateIrNodeId>,
     bound: Bound,
     parent: Option<&'a Self>,
+}
+
+/// Selection only needs the first scalar, whereas capacity needs the full
+/// length. Resolve the same sequence without counting a string just to test emptiness.
+pub(super) enum KnownSequence<'a> {
+    Items(usize),
+    Text(&'a ConstStringValue),
+}
+
+impl<'a> KnownSequence<'a> {
+    pub(super) fn from_expression(
+        mut value: ExpressionView<'_>,
+        constants: &'a ConstValueStore,
+    ) -> Option<Self> {
+        while let ExpressionOperationView::Coerce { value: inner, .. } = value.operation() {
+            value = inner;
+        }
+        match value.operation() {
+            ExpressionOperationView::Collection(items) => Some(Self::Items(items.len())),
+            ExpressionOperationView::Constant(id) => Self::from_constant(id, constants),
+            ExpressionOperationView::Reference(path) => {
+                Self::from_constant(constants.value_for_path(&path)?, constants)
+            }
+            _ => None,
+        }
+    }
+
+    fn from_constant(mut id: ConstValueId, constants: &'a ConstValueStore) -> Option<Self> {
+        loop {
+            match constants.payload(id)? {
+                ConstValuePayload::Collection(items) => return Some(Self::Items(items.len())),
+                ConstValuePayload::Coerced(inner) => id = *inner,
+                ConstValuePayload::String(value)
+                | ConstValuePayload::Template {
+                    folded: Some(value),
+                    ..
+                } => return Some(Self::Text(value)),
+                _ => return None,
+            }
+        }
+    }
+
+    pub(super) fn is_empty(&self, strings: &StringTable) -> bool {
+        match self {
+            Self::Items(length) => *length == 0,
+            Self::Text(text) => matches!(ConstTextCursor::default().next(text, strings), Ok(None)),
+        }
+    }
+
+    fn bound(self, strings: &StringTable, span: Option<SourceSpan>) -> Bound {
+        match self {
+            Self::Items(length) => Bound::known(length, span),
+            Self::Text(text) => Bound::text(text, strings, span),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -312,9 +368,7 @@ impl Proof<'_> {
                 )?;
                 let selector = effective.as_ref().unwrap_or(selector);
                 // A template if has one emitting arm and an empty other arm.
-                if let TemplateBranchSelector::Bool(condition) = selector
-                    && self.constant_bool(*condition)? == Some(false)
-                {
+                if selector.skips_body(self.expressions, self.constants)? {
                     Bound::known(0, span)
                 } else {
                     let body = self.node(view, *body, input)?;
@@ -405,9 +459,8 @@ impl Proof<'_> {
                     || Bound::known(0, span),
                     |value| Bound {
                         can_emit: true,
-                        ..self
-                            .constant_length(value, span)
-                            .unwrap_or(Bound::unknown(span))
+                        ..KnownSequence::from_constant(value, self.constants)
+                            .map_or_else(|| Bound::unknown(span), |s| s.bound(self.strings, span))
                     },
                 )
             }
@@ -503,9 +556,11 @@ impl Proof<'_> {
             TemplateLoopHeader::Conditional { condition } => {
                 Ok((self.constant_bool(*condition)? == Some(false)).then_some(0))
             }
-            TemplateLoopHeader::Range { range, .. } => {
-                constant_integer_range_count(range, self.expressions, self.constants)
-            }
+            TemplateLoopHeader::Range { range, .. } => Ok(constant_range_count(
+                range,
+                self.expressions,
+                self.constants,
+            )?),
             TemplateLoopHeader::Collection { iterable, .. } => {
                 let bound = self.sequence(view, self.expressions.view(*iterable)?)?;
                 Ok(match bound.maximum {
@@ -548,22 +603,14 @@ impl Proof<'_> {
         view: &TirView<'_>,
         value: ExpressionView<'_>,
     ) -> Result<Bound, TemplateError> {
+        let value = match value.operation() {
+            ExpressionOperationView::Coerce { value, .. } => return self.sequence(view, value),
+            _ => value,
+        };
         let type_id = value.value_type_id()?;
         let span = value.span();
-        let concrete = match value.operation() {
-            ExpressionOperationView::Collection(items) => Some(Bound::known(items.len(), span)),
-            ExpressionOperationView::Constant(id) => self.constant_length(id, span),
-            ExpressionOperationView::Reference(path) => self
-                .constants
-                .value_for_path(&path)
-                .and_then(|id| self.constant_length(id, span)),
-            ExpressionOperationView::Coerce { value, .. } => {
-                return self.sequence(view, value);
-            }
-            _ => None,
-        };
-        if let Some(bound) = concrete {
-            return Ok(bound);
+        if let Some(sequence) = KnownSequence::from_expression(value, self.constants) {
+            return Ok(sequence.bound(self.strings, span));
         }
         if let Some(length) = self.types.collection_fixed_capacity(type_id)
             && !(self.retained_initializer
@@ -576,19 +623,6 @@ impl Proof<'_> {
             return Ok(Bound::known(length, span));
         }
         Ok(Bound::unknown(span))
-    }
-
-    fn constant_length(&self, id: ConstValueId, span: Option<SourceSpan>) -> Option<Bound> {
-        match self.constants.payload(id)? {
-            ConstValuePayload::Collection(items) => Some(Bound::known(items.len(), span)),
-            ConstValuePayload::Coerced(id) => self.constant_length(*id, span),
-            ConstValuePayload::String(value)
-            | ConstValuePayload::Template {
-                folded: Some(value),
-                ..
-            } => Some(Bound::text(value, self.strings, span)),
-            _ => None,
-        }
     }
 }
 

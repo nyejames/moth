@@ -538,7 +538,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         if constraints.is_empty() {
             return context;
         }
-        context.source_constraints.set(constraints);
+        context.set_source_constraints(constraints);
         self.source_constraint_boundaries
             .borrow_mut()
             .push(AstConstraintBoundary {

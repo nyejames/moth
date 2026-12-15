@@ -793,7 +793,7 @@ pub(crate) fn const_argument_kind(
 ) -> Result<ConstValueKind, ExpressionParseError> {
     // A runtime template can discard a required call before TIR const
     // preparation. Its arguments must still have compile-time cast evidence.
-    if context.in_presence_only_payload()
+    if context.in_discarded_payload()
         && let ExpressionOperationView::Cast { facts, .. } = view.operation()
     {
         const_cast_policy(facts, view.span(), FoldRequirement::Required)?;
@@ -802,7 +802,7 @@ pub(crate) fn const_argument_kind(
     // and pattern bindings become values only when TIR selects the body.
     // Preparation checks the exact binding paths, including inactive sites.
     if context.retains_required_calls()
-        && !context.in_presence_only_payload()
+        && !context.in_discarded_payload()
         && let ExpressionOperationView::Reference(path) = view.operation()
         && context.is_body_local_path(path)
     {

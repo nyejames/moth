@@ -832,8 +832,14 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     *selector_site_id,
                 )?;
                 let selector = effective_selector.unwrap_or_else(|| selector.as_ref().clone());
-                let body =
-                    self.materialize_control_body(view, *body, active_slot_plan, injection)?;
+                let body = if selector.skips_body(self.expressions, self.const_values)? {
+                    OwnedRuntimeTemplateNode::Sequence {
+                        children: Vec::new(),
+                        span: node.span,
+                    }
+                } else {
+                    self.materialize_control_body(view, *body, active_slot_plan, injection)?
+                };
 
                 Ok(OwnedRuntimeTemplateNode::Conditional {
                     selector: Box::new(selector),
@@ -849,8 +855,20 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 aggregate_wrapper,
                 ..
             } => {
+                let header =
+                    effective_loop_header_for_view(view, self.expressions, header, *header_sites)?
+                        .unwrap_or_else(|| header.clone());
+                // Keep header evaluation and the owning head. Only the body is
+                // unreachable; its validated source calls have no runtime form.
                 let body_node =
-                    self.materialize_control_body(view, *body, active_slot_plan, injection)?;
+                    if header.skips_body(self.expressions, self.const_values, self.string_table)? {
+                        OwnedRuntimeTemplateNode::Sequence {
+                            children: Vec::new(),
+                            span: node.span,
+                        }
+                    } else {
+                        self.materialize_control_body(view, *body, active_slot_plan, injection)?
+                    };
 
                 let aggregate_wrapper = if let Some(wrapper_id) = aggregate_wrapper {
                     Some(Box::new(self.materialize_loop_aggregate(
@@ -864,15 +882,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 };
 
                 Ok(OwnedRuntimeTemplateNode::Loop {
-                    header: match effective_loop_header_for_view(
-                        view,
-                        self.expressions,
-                        header,
-                        *header_sites,
-                    )? {
-                        Some(effective_header) => effective_header,
-                        None => header.clone(),
-                    },
+                    header,
                     body: Box::new(body_node),
                     aggregate_wrapper,
                     span: node.span,

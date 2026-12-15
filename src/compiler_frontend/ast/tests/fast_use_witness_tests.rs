@@ -135,9 +135,9 @@ fn recompleting_a_resolved_operation_records_one_witness() {
     // normalisation would collapse a repeated record anyway, so evidence stays one row.
     let paths = PathInternerFork::empty();
     let context = witness_scope(&paths);
-    context
-        .source_constraints
-        .set(SourceConstraintSet::default().with_directive(SourceDirectiveKind::FastMath));
+    context.set_source_constraints(
+        SourceConstraintSet::default().with_directive(SourceDirectiveKind::FastMath),
+    );
     let function = context
         .constraint_function
         .expect("the fixture scope installs a callable identity");
@@ -220,9 +220,9 @@ fn recompleting_a_resolved_operation_records_one_witness() {
 fn the_witness_ledger_normalises_when_it_is_drained() {
     let paths = PathInternerFork::empty();
     let context = witness_scope(&paths);
-    context
-        .source_constraints
-        .set(SourceConstraintSet::default().with_directive(SourceDirectiveKind::FastMath));
+    context.set_source_constraints(
+        SourceConstraintSet::default().with_directive(SourceDirectiveKind::FastMath),
+    );
     assert!(
         context.source_constraints().fast_math_active(),
         "the fixture scope must select fast arithmetic"

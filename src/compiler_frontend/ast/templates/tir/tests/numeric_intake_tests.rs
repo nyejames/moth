@@ -102,7 +102,7 @@ impl IntakeBody {
 
     fn construction(&self) -> TemplateConstructionContext {
         let mut construction = TemplateConstructionContext::new(Rc::clone(&self.store), None)
-            .with_source_constraints(self.context.source_constraints());
+            .with_numeric_policy(self.context.numeric_policy.get());
         construction.set_output(super::super::ConstructionOutput::Text);
         construction
     }
@@ -1058,7 +1058,7 @@ fn retained_template_intake_captures_the_authored_constraint_set() {
     let constraints = SourceConstraintSet::default()
         .with_directive(SourceDirectiveKind::FastMath)
         .with_directive(SourceDirectiveKind::Infallible);
-    body.context.source_constraints.set(constraints);
+    body.context.set_source_constraints(constraints);
     let domain = body.domain();
     let fragment = body.pending_numeric_fragment(binding);
     let mut construction = body.construction();
@@ -1076,7 +1076,7 @@ fn retained_template_intake_captures_the_authored_constraint_set() {
     let pending = body.store.borrow_mut().take_pending_numeric_intakes(domain);
     assert_eq!(pending.len(), 1);
     assert_eq!(
-        pending[0].source_constraints, constraints,
+        pending[0].policy.constraints, constraints,
         "the intake must keep the statement mode that authored it"
     );
 }
@@ -1100,7 +1100,7 @@ fn duplicate_numeric_intake_registration_preserves_the_original_record() {
                 expected: fragment.expected,
                 value_mode: fragment.value_mode,
                 suffix: fragment.suffix,
-                source_constraints: SourceConstraintSet::default(),
+                policy: Default::default(),
             },
         )
         .expect("first registration succeeds");
@@ -1113,7 +1113,7 @@ fn duplicate_numeric_intake_registration_preserves_the_original_record() {
                 expected: fragment.expected,
                 value_mode: fragment.value_mode,
                 suffix: fragment.suffix,
-                source_constraints: SourceConstraintSet::default(),
+                policy: Default::default(),
             },
         )
         .expect_err("the same position cannot own a second intake");

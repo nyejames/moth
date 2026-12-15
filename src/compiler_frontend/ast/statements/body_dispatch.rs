@@ -432,7 +432,7 @@ fn finish_pending_statement_constraints(
     cursor: &AstCursor<'_>,
     pending: PendingStatementConstraints,
 ) {
-    context.source_constraints.set(pending.enclosing);
+    context.set_source_constraints(pending.enclosing);
     let Some(function) = context.constraint_function else {
         return;
     };
@@ -523,9 +523,9 @@ pub(crate) fn parse_function_body_statements(
                 },
             )?;
             if !attachment.constraints.is_empty() {
-                let enclosing = context.source_constraints.get();
+                let enclosing = context.source_constraints();
                 let effective = enclosing.union(attachment.constraints);
-                context.source_constraints.set(effective);
+                context.set_source_constraints(effective);
                 pending_statement_constraints = Some(PendingStatementConstraints {
                     enclosing,
                     effective,

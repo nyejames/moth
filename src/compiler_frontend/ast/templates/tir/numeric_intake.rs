@@ -22,6 +22,7 @@ use crate::compiler_frontend::ast::expressions::expression_rpn::{
     ExpressionRpnItem, single_operand,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
+use crate::compiler_frontend::ast::numeric_construction::NumericPolicy;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, DeferredExpression, DeferredExpressionSuffix, NumericBindingId,
     NumericConstructionDomainId, NumericConstructionState, NumericRecipe,
@@ -49,7 +50,6 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::style_directives::SourceConstraintSet;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 use crate::compiler_frontend::value_mode::ValueMode;
 
@@ -83,12 +83,7 @@ pub(crate) struct PendingNumericTemplateIntake {
     /// WHY: completion materialises the exact authored suffix instead of re-reading tokens, so a
     ///      retained header operand's `!` behaves exactly like a built operand's.
     pub(crate) suffix: DeferredExpressionSuffix,
-    /// Lexical source constraints active where this intake was authored.
-    ///
-    /// WHAT: the effective `$fast_math`/`$safe_math`/`$infallible` set at registration.
-    /// WHY: body-root completion drains the intake after the statement parser restored the
-    ///      enclosing set; the completed operand must still resolve under its own statement's mode.
-    pub(crate) source_constraints: SourceConstraintSet,
+    pub(crate) policy: NumericPolicy,
 }
 
 /// Authored fragment and receiving metadata for one retained numeric template intake.
@@ -104,8 +99,7 @@ pub(crate) struct NumericIntakeRegistration {
     pub(crate) value_mode: ValueMode,
     /// Authored trailing handling consumed at the deferral point.
     pub(crate) suffix: DeferredExpressionSuffix,
-    /// Lexical source constraints active where this intake was authored.
-    pub(crate) source_constraints: SourceConstraintSet,
+    pub(crate) policy: NumericPolicy,
 }
 
 /// Authored TIR position of one retained numeric intake.
@@ -403,8 +397,7 @@ pub(crate) struct NumericTemplateIntakeRecord {
     expected: ExpectedType,
     value_mode: ValueMode,
     suffix: DeferredExpressionSuffix,
-    /// Lexical source constraints active where this intake was authored.
-    source_constraints: SourceConstraintSet,
+    policy: NumericPolicy,
     state: NumericTemplateIntakeState,
 }
 
@@ -416,7 +409,7 @@ impl NumericTemplateIntakeRecord {
         expected: ExpectedType,
         value_mode: ValueMode,
         suffix: DeferredExpressionSuffix,
-        source_constraints: SourceConstraintSet,
+        policy: NumericPolicy,
     ) -> Self {
         Self {
             domain,
@@ -425,7 +418,7 @@ impl NumericTemplateIntakeRecord {
             expected,
             value_mode,
             suffix,
-            source_constraints,
+            policy,
             state: NumericTemplateIntakeState::Retained,
         }
     }
@@ -473,7 +466,7 @@ impl TemplateIrStore {
             expected,
             value_mode,
             suffix,
-            source_constraints,
+            policy,
         } = registration;
         debug_assert!(
             items.iter().any(is_pending_numeric_intake_item)
@@ -499,13 +492,7 @@ impl TemplateIrStore {
         let site = self.next_numeric_template_intake_site_id();
         self.numeric_template_intakes
             .push(NumericTemplateIntakeRecord::new(
-                domain,
-                position,
-                items,
-                expected,
-                value_mode,
-                suffix,
-                source_constraints,
+                domain, position, items, expected, value_mode, suffix, policy,
             ));
         self.numeric_intake_index
             .domains
@@ -1059,7 +1046,7 @@ impl TemplateIrStore {
                 expected: record.expected,
                 value_mode: record.value_mode,
                 suffix: record.suffix,
-                source_constraints: record.source_constraints,
+                policy: record.policy,
             });
             record.state = NumericTemplateIntakeState::Taken;
         }
@@ -1135,7 +1122,7 @@ impl TemplateIrStore {
             expected: record.expected,
             value_mode: record.value_mode,
             suffix: std::mem::replace(&mut record.suffix, DeferredExpressionSuffix::None),
-            source_constraints: record.source_constraints,
+            policy: record.policy,
         }
     }
 
@@ -1929,7 +1916,7 @@ impl TemplateIrStore {
                     expected: record.expected,
                     value_mode: record.value_mode,
                     suffix: record.suffix,
-                    source_constraints: record.source_constraints,
+                    policy: record.policy,
                 },
             );
             self.register_pending_numeric_template_intake(

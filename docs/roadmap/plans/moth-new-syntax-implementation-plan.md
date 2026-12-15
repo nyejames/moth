@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 5.4 | Ordinary template values still execute calls in statically inactive bodies. | Complete the static selection handoff before phase exit audits. |
+| Active on `feature/wiring-official-handoff` | Phase 5 exit | Static selection and runtime handoff under review. | Verify fixes and complete the eight phase audits before Phase 6. |
 
 ## Resume here
 
@@ -60,9 +60,8 @@ Reproduce each case with and without an unrelated immutable const receiver metho
 - [x] **5.1 Trace validation and execution.** `headers/{constant_dependencies,ordering_hints,qualified_references}.rs` retains authored dependencies. `ast/const_values/required_calls.rs` and `ast/templates/tir/{expression_sites,preparation}.rs` see both bodies before selection. The method schedule also controls eagerness in `ast/expressions/eval_expression/evaluator.rs`. Paired probes agree on inactive type, self-reference and forward-reference failures, but disagree on execution for ordered, String and fixed-character receivers. Preserve the dependency and ordinary function ordering boundaries in 5.2-4.
 - [x] **5.2 Complete reusable open wrappers.** Scheduled declarations reuse the existing selector and fold into local TIR with ordered member runs, fresh slot occurrences and preserved guard and decorator boundaries. The execution meter checks two applications against one declaration, including different loop iterations. Hidden consumed arguments retain their dependencies even without visible replay. Public typed helpers remain separate.
 - [x] **5.3 Schedule typed defaults.** `template_head_parser/directive_args.rs` retains each typed default or child decorator operand and its exact callees. The declaration scheduler resumes its caller through `ast/directive_wait.rs` before ingestion, composition or capacity proof. Mandatory declarations precede enclosing argument evaluation even in inactive payloads. Tests cover earlier and later methods, independent and cyclic prerequisites, invalid unused defaults, repeated keys, empty suppression and forwarded fixed bounds. General selected-signature readiness remains with post-syntax preparation.
-- [ ] **5.4 Select and replay once.** Use the existing control selector and capture path. A failing call in `if false` or a zero-trip body never runs. The selected twin fails at the operation. Reverse two distinguishable failures and reverse the receiving slots. Check authored order, mixed text/ordered slots, nested and inherited applications, guard-only versus hidden value arguments, loop entry, direct-child decoration and zero output versus an empty value. Count executions and check emitted copies.
-
-- [ ] **5.4 Runtime handoff.** In ordinary templates skip source const calls under statically false selectors and proven zero-trip loops, including mixed runtime output. Keep validation, mandatory declarations and dynamic-selector call completion before HIR. Check selected, dynamic and invalid inactive twins.
+- [x] **5.4 Select and replay once.** Local constants and entry fragments retain selected calls. Tests reverse first failures and slot order, count captures and copies, and distinguish hidden value arguments, guard-only presence, empty output and omitted output. An explicit local constant in a const body diagnoses a source call until post-syntax body readiness.
+- [x] **5.4 Runtime handoff.** Ordinary templates check statically inactive bodies but skip their source calls. The effective runtime view retains the selector, header and owning head, not an unreachable executable body. Mandatory declarations still complete. Dynamic-selector calls complete before HIR.
 
 **Exit.** No pending operation reaches the store. Both scheduling paths agree on open and closed cases. Keep bounded generational access for required const execution and mandatory runtime borrow checks separate. Leave general readiness and default consolidation to post-syntax preparation.
 

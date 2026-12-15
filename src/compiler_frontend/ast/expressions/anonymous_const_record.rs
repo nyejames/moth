@@ -63,7 +63,7 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
 
     // A projection must not discard another field's pending call. Keep the
     // typed constructor until the ordinary required-call rewrite has run.
-    let mut retain = context.in_presence_only_payload();
+    let mut retain = context.in_discarded_payload();
     if context.retains_required_calls() && !retain {
         let store = context.template_ir_store.borrow();
         for argument in &arguments {

@@ -46,7 +46,7 @@ use crate::compiler_frontend::ast::module_ast::environment::{
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     NumericBindingId, NumericClassId, NumericConstructionState, NumericContinuation,
-    NumericContinuationId, NumericPin, NumericRecipe, PendingBindingRow,
+    NumericContinuationId, NumericPin, NumericPolicy, NumericRecipe, PendingBindingRow,
     join_protected_catch_class, raw_fragment_result_is_independently_fixed,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
@@ -685,15 +685,9 @@ pub struct ScopeContext<Tables = Rc<ScopeShared>> {
     ///      and must never complete or release it themselves.
     pub(crate) numeric_body_root: bool,
 
-    /// Lexical source constraints active for this scope.
-    ///
-    /// WHAT: the three source modifiers inherited from the annotated function body or statement
-    ///       subtree that owns this scope. A cell lets body-root numeric completion re-activate
-    ///       one deferred statement's authored set while it resolves later, without rebuilding
-    ///       the scope that owns the continuation.
-    /// WHY: numeric resolution reads the active mode from the scope it is building; a fresh
-    ///      function body starts empty, so a callee never inherits its caller's constraints.
-    pub(crate) source_constraints: Cell<SourceConstraintSet>,
+    /// Copied into child scopes and retained numeric rows. Resumption
+    /// temporarily restores the authored policy on the body root.
+    pub(crate) numeric_policy: Cell<NumericPolicy>,
     // Compile-time operands inline authored constants without changing lexical scope kind.
     inline_authored_constants: Cell<bool>,
     required_calls: RequiredCalls,
@@ -716,31 +710,39 @@ impl ScopeContext {
     }
 
     pub(crate) fn retains_required_calls(&self) -> bool {
-        self.required_calls.declaration || self.required_calls.presence_only
+        self.required_calls.declaration || self.in_discarded_payload()
     }
 
     pub(crate) fn schedules_required_calls(&self) -> bool {
         self.required_calls.scheduled
     }
 
-    pub(crate) fn in_presence_only_payload(&self) -> bool {
-        self.required_calls.presence_only
+    pub(crate) fn in_discarded_payload(&self) -> bool {
+        self.numeric_policy.get().discarded
+    }
+
+    pub(crate) fn discard_payload(&mut self) {
+        self.numeric_policy.get_mut().discarded = true;
+    }
+
+    pub(crate) fn completes_calls_eagerly(&self) -> bool {
+        self.has_const_functions() && !self.is_const_body() && !self.retains_required_calls()
     }
 
     /// Use the enclosing declaration's policy for a mandatory operand nested
     /// inside a validation-only payload. A scheduled header stays scheduled.
     pub(crate) fn directive_operand_scope(&self) -> Option<Self> {
-        self.in_presence_only_payload().then(|| {
+        self.in_discarded_payload().then(|| {
             let mut scope = self.new_expression_policy_context();
-            scope.required_calls.presence_only = false;
+            scope.numeric_policy.get_mut().discarded = false;
             scope
         })
     }
 
     pub(crate) fn presence_only_scope(&self) -> Option<Self> {
-        (self.has_const_functions() && !self.in_presence_only_payload()).then(|| {
+        (self.has_const_functions() && !self.in_discarded_payload()).then(|| {
             let mut scope = self.new_expression_policy_context();
-            scope.required_calls.presence_only = true;
+            scope.discard_payload();
             scope
         })
     }
@@ -797,7 +799,7 @@ impl<Tables> ScopeContext<Tables> {
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: self.numeric_body_root,
-            source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            numeric_policy: self.numeric_policy.clone(),
             inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
@@ -826,13 +828,11 @@ impl std::ops::Deref for ScopeContext {
     }
 }
 
-/// Scheduling belongs to the declaration. A discarded payload can occur
-/// inside either declaration policy and never runs its own calls.
+/// Declaration scheduling is independent of a nested payload's selection.
 #[derive(Clone, Copy, Debug, Default)]
 struct RequiredCalls {
     declaration: bool,
     scheduled: bool,
-    presence_only: bool,
 }
 
 /// High-level scope categories used by parser/lowering rules.
@@ -1253,7 +1253,7 @@ impl ScopeContext {
             numeric_body_root: true,
             // A newly constructed context is an independent body boundary; only its own
             // attachment may set constraints here.
-            source_constraints: Cell::new(SourceConstraintSet::default()),
+            numeric_policy: Cell::default(),
             inline_authored_constants: Cell::new(false),
             required_calls: RequiredCalls::default(),
             const_initializer_scope: None,
@@ -1338,7 +1338,7 @@ impl ScopeContext {
             // Block scopes join the enclosing body's numeric inference boundary.
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
-            source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            numeric_policy: self.numeric_policy.clone(),
             inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
@@ -1379,7 +1379,7 @@ impl ScopeContext {
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
-            source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            numeric_policy: self.numeric_policy.clone(),
             inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
@@ -1449,7 +1449,7 @@ impl ScopeContext {
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
-            source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            numeric_policy: self.numeric_policy.clone(),
             inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
@@ -1499,7 +1499,7 @@ impl ScopeContext {
                 .clone(),
             numeric_construction: Rc::clone(&parent.numeric_construction),
             numeric_body_root: false,
-            source_constraints: std::cell::Cell::new(parent.source_constraints.get()),
+            numeric_policy: parent.numeric_policy.clone(),
             inline_authored_constants: Cell::new(parent.inline_authored_constants.get()),
             required_calls: parent.required_calls,
             const_initializer_scope: parent.const_initializer_scope,
@@ -1558,7 +1558,14 @@ impl ScopeContext {
     ///      context, so reading it here applies the authored function or statement annotation
     ///      without revisiting directive syntax.
     pub(crate) fn source_constraints(&self) -> SourceConstraintSet {
-        self.source_constraints.get()
+        self.numeric_policy.get().constraints
+    }
+
+    pub(crate) fn set_source_constraints(&self, constraints: SourceConstraintSet) {
+        self.numeric_policy.set(NumericPolicy {
+            constraints,
+            ..self.numeric_policy.get()
+        });
     }
 
     /// Records one selected fast numeric operation for later constraint verification.
@@ -1584,20 +1591,10 @@ impl ScopeContext {
         self.fast_operation_witnesses.borrow_mut().push(witness);
     }
 
-    /// Activates `constraints` until the returned guard drops.
-    ///
-    /// WHAT: a drop-based override for deferred numeric completion, where a recipe or
-    ///       continuation may return early through `?` on any path.
-    /// WHY: the guard restores the enclosing set on every exit, including error propagation,
-    ///      without wrapping each retained-statement match in a closure.
-    pub(crate) fn enter_source_constraints(
-        &self,
-        constraints: SourceConstraintSet,
-    ) -> SourceConstraintScope<'_> {
-        let previous = self.source_constraints.replace(constraints);
-        SourceConstraintScope {
-            cell: &self.source_constraints,
-            previous,
+    pub(crate) fn enter_numeric_policy(&self, policy: NumericPolicy) -> NumericPolicyScope<'_> {
+        NumericPolicyScope {
+            cell: &self.numeric_policy,
+            previous: self.numeric_policy.replace(policy),
         }
     }
 
@@ -1628,7 +1625,7 @@ impl ScopeContext {
     ) -> Result<NumericContinuationId, InfrastructureFailure> {
         self.numeric_construction
             .borrow_mut()
-            .register_continuation(continuation, self.source_constraints.get())
+            .register_continuation(continuation, self.numeric_policy.get())
     }
 
     /// The authored value mode of a pending numeric binding row, if the row is live.
@@ -1820,7 +1817,7 @@ impl ScopeContext {
             mutable: facts.mutable,
             class,
             recipe: Some(recipe),
-            source_constraints: self.source_constraints.get(),
+            policy: self.numeric_policy.get(),
             origin: Default::default(),
             frame: self.current_frame_id,
         })?;
@@ -1834,17 +1831,14 @@ impl ScopeContext {
     }
 }
 
-/// Restores the enclosing lexical source-constraint set when a deferred resolution finishes.
-///
-/// WHAT: owns the previous set and the scope cell it came from.
-/// WHY: numeric completion resumes retained work through fallible paths; a drop guard keeps the
-///      restoration correct even when a continuation returns an error or takes an early exit.
-pub(crate) struct SourceConstraintScope<'a> {
-    cell: &'a Cell<SourceConstraintSet>,
-    previous: SourceConstraintSet,
+/// A nested recipe can resolve a binding authored outside the current
+/// template. Restore its caller's policy on success and diagnostic exits.
+pub(crate) struct NumericPolicyScope<'a> {
+    cell: &'a Cell<NumericPolicy>,
+    previous: NumericPolicy,
 }
 
-impl Drop for SourceConstraintScope<'_> {
+impl Drop for NumericPolicyScope<'_> {
     fn drop(&mut self) {
         self.cell.set(self.previous);
     }

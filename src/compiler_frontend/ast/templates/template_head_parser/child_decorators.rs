@@ -920,7 +920,7 @@ fn decorator_expression_wrapper(
 ) -> ChildDecoratorResult<TemplateWrapperReference> {
     let mut construction_context =
         TemplateConstructionContext::new(context.template_ir_store.clone(), span)
-            .with_source_constraints(context.source_constraints());
+            .with_numeric_policy(context.numeric_policy.get());
     construction_context.set_output(output);
     match plain_text {
         Some(text) => {

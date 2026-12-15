@@ -14,7 +14,9 @@ use crate::compiler_frontend::ast::const_values::store::{
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, OccurrenceFacts,
 };
+use crate::compiler_frontend::ast::numeric_construction::{DeferredRangeSpec, StatementExpression};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -506,23 +508,84 @@ fn fixed_integer_range_contains(
     }
 }
 
-/// Counts the integer cursor's visits without constructing counters or executing its body.
-pub(crate) fn constant_integer_range_count(
+impl DeferredRangeSpec {
+    /// A pending step can select direction, but cannot include an equal
+    /// exclusive endpoint. Keep the step itself for ordinary completion.
+    pub(in crate::compiler_frontend::ast::templates) fn equal_exclusive_bounds(
+        &self,
+        expressions: &AstExpressionBuilder,
+        constants: &ConstValueStore,
+    ) -> Result<bool, InfrastructureFailure> {
+        let (RangeEndKind::Exclusive, StatementExpression::Built(end)) = (self.end_kind, &self.end)
+        else {
+            return Ok(false);
+        };
+        let Some(end) = const_numeric_expression_value(expressions.view(*end)?, constants) else {
+            return Ok(false);
+        };
+        let start = match &self.start {
+            None => return Ok(fixed_integer_value(end) == Some(0) || end.as_f64() == Some(0.0)),
+            Some(StatementExpression::Built(id)) => {
+                const_numeric_expression_value(expressions.view(*id)?, constants)
+            }
+            Some(StatementExpression::Retained(_)) => None,
+        };
+        Ok(start.is_some_and(|start| {
+            match (fixed_integer_value(start), fixed_integer_value(end)) {
+                (Some(a), Some(b)) => a == b,
+                _ => start
+                    .as_f64()
+                    .zip(end.as_f64())
+                    .is_some_and(|(a, b)| a == b),
+            }
+        }))
+    }
+}
+
+/// Count without advancing a cursor. For floats only the first endpoint test
+/// is exact without stepping, so only an empty traversal has a known count.
+pub(crate) fn constant_range_count(
     range: &RangeLoopSpec,
     expressions: &AstExpressionBuilder,
     constants: &ConstValueStore,
-) -> Result<Option<u128>, TemplateError> {
-    let read_integer = |expression| {
-        Ok::<_, TemplateError>(
-            const_numeric_expression_value(expressions.view(expression)?, constants)?
-                .and_then(fixed_integer_value),
-        )
+) -> Result<Option<u128>, InfrastructureFailure> {
+    let operand = |id| {
+        expressions
+            .view(id)
+            .map(|value| const_numeric_expression_value(value, constants))
     };
-    let (Some(start), Some(end)) = (read_integer(range.start)?, read_integer(range.end)?) else {
+    let (Some(start), Some(end)) = (operand(range.start)?, operand(range.end)?) else {
         return Ok(None);
     };
+    let step = range.step.map(operand).transpose()?.flatten();
+    if let NumericScalar::Fixed(scalar) = range.domain
+        && let Some(precision) = scalar.binary_float_precision()
+    {
+        let (Some(start), Some(end)) = (
+            fixed_float_value(start, precision),
+            fixed_float_value(end, precision),
+        ) else {
+            return Ok(None);
+        };
+        if start == end && matches!(range.end_kind, RangeEndKind::Exclusive) {
+            return Ok(Some(0));
+        }
+        let Some(step) = step.and_then(|value| fixed_float_value(value, precision)) else {
+            return Ok(None);
+        };
+        return Ok(
+            (step != 0.0 && !float_range_contains(start, end, range.end_kind, step > 0.0))
+                .then_some(0),
+        );
+    }
+    let (Some(start), Some(end)) = (fixed_integer_value(start), fixed_integer_value(end)) else {
+        return Ok(None);
+    };
+    if start == end && matches!(range.end_kind, RangeEndKind::Exclusive) {
+        return Ok(Some(0));
+    }
     let step = match range.step {
-        Some(step) => match read_integer(step)? {
+        Some(_) => match step.and_then(fixed_integer_value) {
             Some(step) if step != 0 => step,
             _ => return Ok(None),
         },
@@ -549,7 +612,7 @@ fn const_numeric_expression(
     expression: ExpressionView<'_>,
     constants: &ConstValueStore,
 ) -> Result<FixedScalarValue, TemplateError> {
-    const_numeric_expression_value(expression, constants)?
+    const_numeric_expression_value(expression, constants)
         .ok_or_else(|| invalid_range_bounds(expression.span()))
 }
 
@@ -561,16 +624,16 @@ fn const_numeric_expression(
 fn const_numeric_expression_value(
     expression: ExpressionView<'_>,
     constants: &ConstValueStore,
-) -> Result<Option<FixedScalarValue>, TemplateError> {
+) -> Option<FixedScalarValue> {
     match expression.operation() {
-        ExpressionOperationView::Constant(id) => Ok(const_numeric_payload(id, constants)),
-        ExpressionOperationView::Reference(path) => Ok(constants
+        ExpressionOperationView::Constant(id) => const_numeric_payload(id, constants),
+        ExpressionOperationView::Reference(path) => constants
             .value_for_path(&path)
-            .and_then(|id| const_numeric_payload(id, constants))),
+            .and_then(|id| const_numeric_payload(id, constants)),
         ExpressionOperationView::Coerce { value, .. } => {
             const_numeric_expression_value(value, constants)
         }
-        _ => Ok(None),
+        _ => None,
     }
 }
 
@@ -621,7 +684,7 @@ pub(crate) fn const_collection_step(
     constants: &ConstValueStore,
     span: Option<SourceSpan>,
 ) -> Result<i128, TemplateError> {
-    let value = const_numeric_expression_value(expressions.view(step)?, constants)?
+    let value = const_numeric_expression_value(expressions.view(step)?, constants)
         .ok_or_else(|| invalid_collection_step(span))?;
     let signed = match value.scalar().class() {
         // The AST admits only signed fixed-width integer steps; anything else is a broken

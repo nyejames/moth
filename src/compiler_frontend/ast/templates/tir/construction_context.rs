@@ -12,6 +12,7 @@ use std::rc::Rc;
 use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralReceiver;
+use crate::compiler_frontend::ast::numeric_construction::NumericPolicy;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, DeferredNumericExpression, DeferredRangeHeader, NumericBindingId,
     NumericConstructionDomainId, StatementExpression,
@@ -45,7 +46,6 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::style_directives::SourceConstraintSet;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 
 #[derive(Clone, Copy, Debug)]
@@ -90,12 +90,8 @@ pub(crate) struct TemplateConstructionContext {
     pub(in crate::compiler_frontend::ast::templates) single_expression_child: bool,
     control_flow_node_id: Option<TemplateIrNodeId>,
     span: Option<SourceSpan>,
-    /// Lexical source constraints active while this template is parsed.
-    ///
-    /// WHAT: the enclosing function or statement's `$fast_math`/`$safe_math`/`$infallible` set.
-    /// WHY: retained template intakes complete at the body root, after the statement parser
-    ///      restored the enclosing set, so each intake must capture the mode it was authored under.
-    source_constraints: SourceConstraintSet,
+    /// Every retained position resumes with the enclosing control's policy.
+    policy: NumericPolicy,
     /// Unresolved output is local to construction, never a completed TIR contract.
     output: Option<ConstructionOutput>,
     pub(in crate::compiler_frontend::ast::templates) enclosing_output: Option<ConstructionOutput>,
@@ -168,7 +164,7 @@ impl TemplateConstructionContext {
             single_expression_child: false,
             control_flow_node_id: None,
             span,
-            source_constraints: SourceConstraintSet::default(),
+            policy: NumericPolicy::default(),
             output: None,
             enclosing_output: None,
             inherited_slot_output: None,
@@ -198,9 +194,8 @@ impl TemplateConstructionContext {
         self.head_receiver.is_some()
     }
 
-    /// Records the lexical source-constraint set active while this template is parsed.
-    pub(crate) fn with_source_constraints(mut self, constraints: SourceConstraintSet) -> Self {
-        self.source_constraints = constraints;
+    pub(crate) fn with_numeric_policy(mut self, policy: NumericPolicy) -> Self {
+        self.policy = policy;
         self
     }
 
@@ -864,7 +859,7 @@ impl TemplateConstructionContext {
                     expected,
                     value_mode,
                     suffix,
-                    source_constraints: self.source_constraints,
+                    policy: self.policy,
                 },
             )?;
             node_id
@@ -1239,7 +1234,7 @@ impl TemplateConstructionContext {
                     expected: deferred.expected,
                     value_mode: deferred.value_mode,
                     suffix: deferred.suffix,
-                    source_constraints: self.source_constraints,
+                    policy: self.policy,
                 },
             )?;
             node_id
@@ -1338,7 +1333,7 @@ impl TemplateConstructionContext {
                                         expected: deferred.expected,
                                         value_mode: deferred.value_mode,
                                         suffix: deferred.suffix,
-                                        source_constraints: self.source_constraints,
+                                        policy: self.policy,
                                     },
                                 )?;
                             }
@@ -1464,7 +1459,7 @@ impl TemplateConstructionContext {
                             expected: deferred.expected,
                             value_mode: deferred.value_mode,
                             suffix: deferred.suffix,
-                            source_constraints: self.source_constraints,
+                            policy: self.policy,
                         },
                     )?;
                 }
@@ -1483,7 +1478,7 @@ impl TemplateConstructionContext {
                                 expected: deferred.expected,
                                 value_mode: deferred.value_mode,
                                 suffix: deferred.suffix,
-                                source_constraints: self.source_constraints,
+                                policy: self.policy,
                             },
                         )?;
                     }
@@ -1554,7 +1549,7 @@ impl TemplateConstructionContext {
                     expected: deferred.expected,
                     value_mode: deferred.value_mode,
                     suffix: deferred.suffix,
-                    source_constraints: self.source_constraints,
+                    policy: self.policy,
                 },
             )?;
 
