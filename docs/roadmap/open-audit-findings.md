@@ -12,6 +12,39 @@ None.
 
 ## Candidate findings
 
+- [AUD-0124-F01: Attribute selected fixed-capacity failure to the application](./audits/open_audits/AUD-0124-template-completion-diagnostics.md#aud-0124-f01-attribute-selected-fixed-capacity-failure-to-the-application)
+  - `Diagnostics` | `frontend.ast.required_template_calls`
+- [AUD-0125-F01: Share completed child validation within local reconstruction](./audits/open_audits/AUD-0125-template-completion-performance.md#aud-0125-f01-share-completed-child-validation-within-local-reconstruction)
+  - `Performance` | `frontend.ast.required_template_calls`
+- [AUD-0125-F02: Check constructor operand ordering once](./audits/open_audits/AUD-0125-template-completion-performance.md#aud-0125-f02-check-constructor-operand-ordering-once)
+  - `Performance` | `frontend.ast.required_template_calls`
+- [AUD-0125-F03: Skip the required rewrite for completed constant operands](./audits/open_audits/AUD-0125-template-completion-performance.md#aud-0125-f03-skip-the-required-rewrite-for-completed-constant-operands)
+  - `Performance` | `frontend.ast.required_template_calls`
+- [AUD-0126-F01: Drop completed facts from template continuations](./audits/open_audits/AUD-0126-template-completion-redundancy.md#aud-0126-f01-drop-completed-facts-from-template-continuations)
+  - `Redundancy` | `frontend.ast.required_template_calls`
+- [AUD-0126-F02: Reuse the accepted range-step marker](./audits/open_audits/AUD-0126-template-completion-redundancy.md#aud-0126-f02-reuse-the-accepted-range-step-marker)
+  - `Redundancy` | `frontend.ast.required_template_calls`
+- [AUD-0127-F01: Distinguish resumed parameters by their actual values](./audits/open_audits/AUD-0127-template-completion-tests.md#aud-0127-f01-distinguish-resumed-parameters-by-their-actual-values)
+  - `Tests` | `frontend.ast.required_template_calls`
+- [AUD-0127-F02: Protect absent-option suppression in ordinary templates](./audits/open_audits/AUD-0127-template-completion-tests.md#aud-0127-f02-protect-absent-option-suppression-in-ordinary-templates)
+  - `Tests` | `frontend.ast.required_template_calls`
+- [AUD-0127-F03: Exercise mandatory operands inside inactive ordinary bodies](./audits/open_audits/AUD-0127-template-completion-tests.md#aud-0127-f03-exercise-mandatory-operands-inside-inactive-ordinary-bodies)
+  - `Tests` | `frontend.ast.required_template_calls`
+- [AUD-0127-F04: Cover inferred full-match opener refusal](./audits/open_audits/AUD-0127-template-completion-tests.md#aud-0127-f04-cover-inferred-full-match-opener-refusal)
+  - `Tests` | `frontend.ast.required_template_calls`
+- [AUD-0128-F01: Use structured reports at proved invariant failures](./audits/open_audits/AUD-0128-template-completion-style.md#aud-0128-f01-use-structured-reports-at-proved-invariant-failures)
+  - `Style` | `frontend.ast.required_template_calls`
+- [AUD-0128-F02: Name declaration retention separately from scheduling](./audits/open_audits/AUD-0128-template-completion-style.md#aud-0128-f02-name-declaration-retention-separately-from-scheduling)
+  - `Style` | `frontend.ast.required_template_calls`
+- [AUD-0129-F01: Correct the executable evidence contract](./audits/open_audits/AUD-0129-template-completion-comments.md#aud-0129-f01-correct-the-executable-evidence-contract)
+  - `Comments` | `frontend.ast.required_template_calls`
+- [AUD-0129-F02: Distinguish execution order from replacement order](./audits/open_audits/AUD-0129-template-completion-comments.md#aud-0129-f02-distinguish-execution-order-from-replacement-order)
+  - `Comments` | `frontend.ast.required_template_calls`
+- [AUD-0129-F03: Describe local and portable projection consumers](./audits/open_audits/AUD-0129-template-completion-comments.md#aud-0129-f03-describe-local-and-portable-projection-consumers)
+  - `Comments` | `frontend.ast.required_template_calls`
+- [AUD-0129-F04: Identify the delimiter-checked operand on resumption](./audits/open_audits/AUD-0129-template-completion-comments.md#aud-0129-f04-identify-the-delimiter-checked-operand-on-resumption)
+  - `Comments` | `frontend.ast.required_template_calls`
+
 - [AUD-0029-F01: Three of the four value-use contexts and the return helper are all just `lower_expr`](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f01-three-of-the-four-value-use-contexts-and-the-return-helper-are-all-just-lower_expr)
   - `Redundancy` | `backends.js.lowering`
 - [AUD-0029-F03: Map-use and cast-policy demand scans each re-enumerate every statement and terminator operand](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f03-map-use-and-cast-policy-demand-scans-each-re-enumerate-every-statement-and-terminator-operand)

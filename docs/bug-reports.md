@@ -6,6 +6,21 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Discarded calls can erase required template argument checks
+
+- Phase 5 Correctness, `4929e206f6`. In an ordinary function returning `[ : ... ]` content, put `echo([:ok[if false:[loop true:x]]], divide(0))` under `if false`, a zero-trip loop or a guard-only insert. All three pass with and without an unrelated const method. The invalid `true` must be diagnosed without executing the sibling division. A guard-only argument containing a runtime parameter likewise loses its constant-argument refusal.
+- `expressions/parse_expression_templates.rs` chooses optional folding by eagerness, but a discarded call still needs its typed arguments. Preserve the original validation through `templates/tir/preparation.rs` before deciding whether to execute.
+
+### Mandatory text defaults lose closed guard values under the method schedule
+
+- Phase 5 Correctness, `4929e206f6`. With `guard #String = [:[$supplied ready:Y]]`, an ordinary function returning `[[:P[$slot key = [guard:[$in ready:X]]][$slot]]:Z]` passes until an unrelated const method is declared. Then the closed default reports `MOTH-SYNTAX-0021` instead of producing `PYZ`. Literal and stored defaults pass both ways. Without the method, changing the fill to `[loop true:x]` or a runtime parameter incorrectly passes.
+- Trace `template_head_parser/directive_args.rs` through required validation and text extraction. Check closed values without retaining or executing presence-only payloads.
+
+### Ordinary expressions execute earlier calls before later mandatory operands
+
+- Phase 5 exit, `4929e206f6`. With `overflow(1)` adding one to the I32 maximum and `divide(0)` dividing six by zero, `out I32 = take(overflow(1), [[:[2][$slot k = [divide(0)]]]:[$in k:]])` reports overflow. The same `#I32` declaration correctly diagnoses division first. An ordinary return, runtime callee, nested call, direct decorator or structural sibling also reports overflow first. A valid later operand must leave overflow first. Both method schedules agree.
+- Retain typed ordinary expression work until mandatory declaration operands finish. Preserve ordinary runtime siblings, dynamic-selector completion, inactive suppression and authored order through expression, numeric and TIR ownership. Do not rediscover directives from tokens.
+
 ### Type advice can suggest a correction that cannot satisfy the receiver
 
 - With `take` expecting `[String = I32]`, `take([])` gives `MOTH-TYPE-0002` and recommends annotating the empty sequence. `take([=])` at a sequence parameter gives the same advice. Distinguish a known opposite shape from a lack of type evidence in the literal owner. Keep genuinely untyped, generic and sibling cases separate.
