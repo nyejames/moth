@@ -244,6 +244,53 @@ fn originated_slots_charge_pieces_but_received_slots_do_not() {
 }
 
 #[test]
+fn child_projection_joins_text_but_keeps_slot_boundaries() {
+    use FoldedConstTemplatePiece::{LocalSlot, Text};
+    let mut state = projected_output_state(32, 4);
+    let slot = LocalSlot(TemplateIrNodeId::new(0));
+    state.append_text("left").unwrap();
+    state
+        .append_owned_pieces(Some(vec![
+            Text("!".into()),
+            slot.clone(),
+            Text("right".into()),
+        ]))
+        .unwrap();
+    assert_eq!(
+        state.projection_pieces.unwrap(),
+        [Text("left!".into()), slot, Text("right".into())]
+    );
+}
+
+#[test]
+fn decorator_groups_pay_once_before_transfer_and_again_on_replay() {
+    let mut state = projected_output_state(32, 1);
+    let decorate = |limits: &TemplateOutputLimits| {
+        project_group(
+            Some(limits),
+            ConstructionOutput::Ordered {
+                collection_type: builtin_type_ids::STRING,
+                element_type: builtin_type_ids::CHAR,
+            },
+            Some(TemplateWrapperSetId::new(0)),
+            None,
+            vec![],
+        )
+    };
+    let limits = state.limits.clone().unwrap();
+    let body = decorate(&limits).unwrap();
+    state.append_owned_pieces(Some(body)).unwrap();
+    assert_eq!(retained_pieces(&state), 1);
+    assert!(matches!(decorate(&limits), Err(TemplateError::Budget(_))));
+    let stored = state.projection_pieces.unwrap();
+    let mut replay = projected_output_state(32, 0);
+    assert!(matches!(
+        replay.replay_pieces(&stored),
+        Err(TemplateError::Budget(_))
+    ));
+}
+
+#[test]
 fn projected_replay_charges_nested_occurrences_before_copying() {
     let mut output = projected_output_state(16, 3);
     let pieces = [FoldedConstTemplatePiece::SuppliedGuard {

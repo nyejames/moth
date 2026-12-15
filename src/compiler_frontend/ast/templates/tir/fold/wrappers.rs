@@ -30,7 +30,8 @@ use super::estimate::{
 };
 use super::reducer::{
     FoldInsertion, FoldOutputState, FoldTraversalInput, FoldedConstTemplatePiece,
-    fold_tir_node_into_buffer, fold_tir_template_with_view, reject_slot_insert_template,
+    fold_tir_node_into_buffer, fold_tir_template_with_view, project_group,
+    reject_slot_insert_template,
 };
 
 /// Applies the wrapper-context overlay for a child-template occurrence, if any.
@@ -167,18 +168,14 @@ pub(super) fn append_template_result_to_buffer(
             // declaration it carries. Slots mark emitted output, so this arm preserves the
             // structural pieces that deliberately do not. The producing fold level already
             // charged them, so appending does not charge again.
-            if output_state.projection_pieces.is_some() {
-                output_state.append_pieces(projection_pieces.as_deref())?;
-            }
+            output_state.append_owned_pieces(projection_pieces)?;
             Ok(())
         }
         TemplateEmission::Output(output) => {
             if output_state.is_ordered() {
                 return output_state.append_ordered_string(output, fold_context);
             }
-            if output_state.projection_pieces.is_some() {
-                output_state.append_pieces(projection_pieces.as_deref())?;
-            }
+            output_state.append_owned_pieces(projection_pieces)?;
             output_state.append_emission_value(&output, fold_context.string_table);
             output_state.emitted_output = true;
             Ok(())
@@ -189,7 +186,7 @@ pub(super) fn append_template_result_to_buffer(
             ..
         } if output_state.is_ordered() => {
             if let Some(pieces) = projection_pieces {
-                output_state.append_pieces(Some(&pieces))?;
+                output_state.append_owned_pieces(Some(pieces))?;
                 output_state.emitted_output |= emitted_output;
             } else if emitted_output {
                 output_state.append_ordered_batch(items)?;
@@ -284,12 +281,13 @@ pub(super) fn fold_conditional_child_wrappers_around_emission(
                 return Ok(TemplateFoldResult::with_projection(
                     emission,
                     provenance,
-                    Some(vec![FoldedConstTemplatePiece::Group {
+                    Some(project_group(
+                        fold_context.template_output_limits.as_ref(),
                         output,
-                        wrappers: Some(wrappers),
-                        span: None,
+                        Some(wrappers),
+                        None,
                         body,
-                    }]),
+                    )?),
                 ));
             }
             let mut result = TemplateFoldResult::with_projection(emission, provenance, None);
@@ -664,9 +662,7 @@ pub(super) fn fold_tir_aggregate_wrapper(
     let wrapper_output = wrapper_state.into_const_string_value(fold_context.string_table);
     record_tir_fold_output_intern(actual_len);
 
-    if output_state.projection_pieces.is_some() {
-        output_state.append_pieces(wrapper_projection.as_deref())?;
-    }
+    output_state.append_owned_pieces(wrapper_projection)?;
     output_state.append_emission_value(&wrapper_output, fold_context.string_table);
     output_state.emitted_output = true;
 

@@ -659,6 +659,12 @@ check. A decorator operand completes even when no child emits; selected
 children reuse its value. The enclosing execution owner still selects and evaluates its operands
 once in authored order, independently of the declaration schedule.
 
+A module constant initializer needs a value-block execution owner before it
+can admit a direct conditional or match. Until that boundary can retain
+the condition, lexical branch scopes and statement progress across waits,
+diagnose the opening `if` before entering any branch. This restriction does
+not apply to ordinary bindings or to execution inside a const function.
+
 Each readiness fact has one writer. Its publication wakes only affected
 consumers. Readiness preserves ordinary-body recovery, provider ordering,
 failure lanes and source and diagnostic lifetimes. No pending semantic work

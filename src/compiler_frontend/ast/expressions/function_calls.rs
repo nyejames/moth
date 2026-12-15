@@ -851,17 +851,12 @@ pub(crate) fn const_argument_kind(
 
     let kind = view
         .const_value_kind_with_template_classifier(const_values, &mut |template| {
-            let scope = if context.retains_required_calls() {
-                ConstTemplateScope::Required(context)
-            } else {
-                ConstTemplateScope::Value(Some(context.external_package_registry.as_ref()))
-            };
             classify_template_from_effective_tir(
                 template,
                 &context.template_ir_store,
                 expression_builder,
                 const_values,
-                scope,
+                ConstTemplateScope::Required(context),
             )
         })
         .map_err(ExpressionParseError::from)?;

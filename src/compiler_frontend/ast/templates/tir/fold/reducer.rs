@@ -240,6 +240,40 @@ pub(crate) enum FoldedConstTemplatePiece {
     },
 }
 
+fn charge_projection_pieces(
+    limits: Option<&TemplateOutputLimits>,
+    count: usize,
+) -> Result<(), TemplateError> {
+    if let Some(limits) = limits
+        && limits.meter.charge_pieces(count) > limits.max_structural_pieces
+    {
+        return Err(template_output_limit_error(
+            limits.span,
+            ConstBudgetUnit::Pieces,
+            limits.piece_limit,
+            None,
+        ));
+    }
+    Ok(())
+}
+
+/// The body already paid for its pieces. The new enclosing boundary pays once.
+pub(super) fn project_group(
+    limits: Option<&TemplateOutputLimits>,
+    output: ConstructionOutput,
+    wrappers: Option<TemplateWrapperSetId>,
+    span: Option<SourceSpan>,
+    body: Vec<FoldedConstTemplatePiece>,
+) -> Result<Vec<FoldedConstTemplatePiece>, TemplateError> {
+    charge_projection_pieces(limits, 1)?;
+    Ok(vec![FoldedConstTemplatePiece::Group {
+        output,
+        wrappers,
+        span,
+        body,
+    }])
+}
+
 /// Charge one executed template loop iteration to the shared const-execution meter.
 pub(super) fn charge_template_iteration(
     fold_context: &TirFoldContext<'_>,
@@ -478,7 +512,7 @@ impl FoldOutputState {
 
     fn charge_ordered_members(&mut self, count: usize, bytes: usize) -> Result<(), TemplateError> {
         self.charge_text(bytes)?;
-        self.charge_pieces(count)?;
+        charge_projection_pieces(self.limits.as_ref(), count)?;
         if let Some(work) = &self.work {
             work.meter
                 .borrow_mut()
@@ -610,23 +644,7 @@ impl FoldOutputState {
 
     /// Charge one piece this fold level retains, following [`Self::charge_text`]'s rule.
     fn charge_piece(&mut self) -> Result<(), TemplateError> {
-        self.charge_pieces(1)
-    }
-
-    fn charge_pieces(&mut self, count: usize) -> Result<(), TemplateError> {
-        let Some(limits) = &self.limits else {
-            return Ok(());
-        };
-        let retained_pieces = limits.meter.charge_pieces(count);
-        if retained_pieces > limits.max_structural_pieces {
-            return Err(template_output_limit_error(
-                limits.span,
-                ConstBudgetUnit::Pieces,
-                limits.piece_limit,
-                None,
-            ));
-        }
-        Ok(())
+        charge_projection_pieces(self.limits.as_ref(), 1)
     }
 
     /// Append text to the pre-coalesced projection and the current output run.
@@ -775,10 +793,38 @@ impl FoldOutputState {
         Ok(())
     }
 
-    /// Append an already charged child projection without charging it again.
-    ///
-    /// The producing state charged these pieces under the piece charge ([`Self::charge_piece`]);
-    /// this state only materialises its own copy of the piece list.
+    /// Move an already charged projection. Only the join can merge two text runs.
+    pub(super) fn append_owned_pieces(
+        &mut self,
+        child: Option<Vec<FoldedConstTemplatePiece>>,
+    ) -> Result<(), TemplateError> {
+        let Some(pieces) = &mut self.projection_pieces else {
+            return Ok(());
+        };
+        let child = child.ok_or_else(Self::missing_projection)?;
+        if pieces.is_empty() {
+            *pieces = child;
+        } else {
+            let mut incoming = child.into_iter();
+            if let Some(FoldedConstTemplatePiece::Text(previous)) = pieces.last_mut()
+                && let [FoldedConstTemplatePiece::Text(first), ..] = incoming.as_slice()
+            {
+                previous.push_str(first);
+                incoming.next();
+            }
+            pieces.extend(incoming);
+        }
+        Ok(())
+    }
+
+    fn missing_projection() -> InfrastructureFailure {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "TIR const-template projection lost structured pieces while appending folded output.",
+        )
+    }
+
+    /// A borrowed projection remains available to subsequent insertions.
     pub(super) fn append_pieces(
         &mut self,
         pieces_to_append: Option<&[FoldedConstTemplatePiece]>,
@@ -786,11 +832,7 @@ impl FoldOutputState {
         if self.projection_pieces.is_none() {
             return Ok(());
         }
-        let pieces_to_append = pieces_to_append.ok_or_else(|| {
-            InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                "TIR const-template projection lost structured pieces while appending folded output.",
-            )
-        })?;
+        let pieces_to_append = pieces_to_append.ok_or_else(Self::missing_projection)?;
 
         for piece in pieces_to_append {
             if let FoldedConstTemplatePiece::Text(text) = piece {
@@ -811,7 +853,7 @@ impl FoldOutputState {
 
     fn charge_replay(&mut self, pieces: &[FoldedConstTemplatePiece]) -> Result<(), TemplateError> {
         use FoldedConstTemplatePiece as Piece;
-        self.charge_pieces(pieces.len())?;
+        charge_projection_pieces(self.limits.as_ref(), pieces.len())?;
         for piece in pieces {
             match piece {
                 Piece::Member { body, .. }
@@ -1648,10 +1690,9 @@ pub(super) fn fold_tir_node_into_buffer(
             if fixed_receiver && fold_input.projects_local_pattern() && node.ordered_role.is_none()
                 && let Some(body) = emission.projection_pieces.take()
             {
-                output_state.charge_piece()?;
-                emission.projection_pieces = Some(vec![FoldedConstTemplatePiece::Group {
-                    output: child.output, wrappers: None, span: child.span, body,
-                }]);
+                emission.projection_pieces = Some(project_group(
+                    output_state.limits.as_ref(), child.output, None, child.span, body,
+                )?);
             }
             output_state.merge_provenance(&emission.provenance)?;
 
@@ -2468,7 +2509,7 @@ fn append_ordered_child(
     }
     if let Some(body) = child.projection_pieces {
         if role == OrderedContributionRole::SpliceElements {
-            output.append_pieces(Some(&body))?;
+            output.append_owned_pieces(Some(body))?;
             output.emitted_output |= child.emission.emitted_output();
         } else {
             let receiving = match child.emission {

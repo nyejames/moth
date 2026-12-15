@@ -1040,9 +1040,7 @@ pub(super) fn fold_tir_loop(
         {
             reject_guard_across_skipped_wrapper(pieces)?;
         }
-        if output_state.projection_pieces.is_some() {
-            output_state.append_pieces(aggregate_state.projection_pieces.as_deref())?;
-        }
+        output_state.append_owned_pieces(aggregate_state.projection_pieces)?;
         return Ok(());
     }
 
@@ -1087,9 +1085,7 @@ pub(super) fn fold_tir_loop(
     record_tir_fold_output_intern(actual_aggregate_len);
 
     let Some(wrapper_node_id) = aggregate_wrapper else {
-        if output_state.projection_pieces.is_some() {
-            output_state.append_pieces(aggregate_projection.as_deref())?;
-        }
+        output_state.append_owned_pieces(aggregate_projection)?;
         output_state.append_emission_value(&aggregate_output, fold_context.string_table);
         output_state.emitted_output = true;
         return Ok(());
@@ -1158,9 +1154,7 @@ fn fold_tir_loop_iteration(
     }
 
     aggregate_state.merge_provenance(&provenance)?;
-    if aggregate_state.projection_pieces.is_some() {
-        aggregate_state.append_pieces(projection_pieces.as_deref())?;
-    }
+    aggregate_state.append_owned_pieces(projection_pieces)?;
 
     match emission {
         TemplateEmission::NoOutput => Ok(()),

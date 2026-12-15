@@ -144,6 +144,9 @@ struct RewriteWalk<'walk, 'services> {
     live_results: Vec<LiveValue>,
     scratch_bytes: usize,
     dec_depth: u32,
+    /// A required argument may contain a template below a constructor or coercion.
+    /// Sibling runtime expressions must not inherit that completion requirement.
+    argument_depth: usize,
 }
 
 impl ConstInterpreter<'_> {
@@ -208,6 +211,7 @@ impl ConstInterpreter<'_> {
             live_results: Vec::new(),
             scratch_bytes: 0,
             dec_depth: 0,
+            argument_depth: 0,
         };
         let result = walk
             .push_step(RewriteStep::Enter { expression: root })
@@ -344,6 +348,7 @@ impl RewriteWalk<'_, '_> {
                     argument_base,
                     call,
                 } => {
+                    self.argument_depth -= 1;
                     if let Some(slots) =
                         self.complete_call(expression, base, argument_base, &call)?
                     {
@@ -631,16 +636,17 @@ impl RewriteWalk<'_, '_> {
 
     fn enter(&mut self, expression: ExprId) -> Result<(), ConstantFoldError> {
         self.interpreter.budget.span = self.interpreter.builder.view(expression)?.span();
-        // A retained header template owns its evaluation order, branch selection, loop
-        // bindings and wrappers. Only its selected sites can execute required calls.
+        // A header or required argument must select its own TIR sites before
+        // a scalar or composite consumer tries to read the folded value.
         if self.mode == RewriteMode::RequiredExpression
             && let ExpressionOperationView::Template(template) =
                 self.interpreter.builder.view(expression)?.operation()
-            && has_deferred_required_call(
-                template.tir_reference,
-                self.interpreter.builder,
-                self.interpreter.scope,
-            )?
+            && (self.argument_depth != 0
+                || has_deferred_required_call(
+                    template.tir_reference,
+                    self.interpreter.builder,
+                    self.interpreter.scope,
+                )?)
         {
             let replacement = complete_initializer_template(
                 expression,
@@ -725,6 +731,7 @@ impl RewriteWalk<'_, '_> {
             return Ok(());
         }
         if let Some(call) = view.operation().source_const_call() {
+            self.argument_depth += 1;
             let argument_base = self.live_results.len();
             // Only a required call pays for its scheduling in an ordinary expression. Mixing
             // its metered allocations into the outer AST traversal would release uncharged

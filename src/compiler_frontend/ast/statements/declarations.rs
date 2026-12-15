@@ -429,9 +429,9 @@ pub fn resolve_declaration_syntax(
         path_fork,
     } = tables;
     let config_contract = declaration_syntax.config_contract;
-    let config_constant_context = matches!(context.kind, ContextKind::ConstantHeader);
+    let constant_header = matches!(context.kind, ContextKind::ConstantHeader);
     let has_config_resolution = context.shared.config_resolution.is_some();
-    let config_resolution_context = config_constant_context && has_config_resolution;
+    let config_resolution_context = constant_header && has_config_resolution;
     let source_build_config_contract_name = path_fork
         .component(qualified_name)
         .and_then(|name| BuildInputName::new(string_table.resolve(name)).ok());
@@ -444,7 +444,7 @@ pub fn resolve_declaration_syntax(
                 .as_ref()
                 .is_some_and(|name| names.contains(name))
         });
-    let source_build_config_context = config_constant_context && has_source_build_config_contract;
+    let source_build_config_context = constant_header && has_source_build_config_contract;
     if declaration_syntax.config_contract.is_some()
         && (config_resolution_context || source_build_config_context)
         && build_input_type_from_parsed(&declaration_syntax.type_annotation, string_table).is_none()
@@ -616,6 +616,16 @@ pub fn resolve_declaration_syntax(
     )?;
 
     let parsed_initializer = match initializer_stream.current_tag() {
+        // Module constants have no owner for executing a value block or
+        // resuming a suspended declaration operand inside one of its arms.
+        TokenTag::IF if constant_header && declaration_syntax.binding_mode.is_compile_time() => {
+            return Err(choices_control_flow::compile_time_evaluation_error(
+                CompileTimeEvaluationErrorReason::ModuleConstantValueBlock,
+                path_fork.component(qualified_name),
+                Some(initializer_stream.current_span()),
+            )
+            .into());
+        }
         // A leading `|` opens a struct definition; parenthesized const records parse
         // through the ordinary expression grammar below.
         TokenTag::TYPE_PARAMETER_BRACKET => {

@@ -23,7 +23,8 @@ pub(crate) enum DirectiveFrame {
     Expression(Box<ExpressionFrame>),
     Postfix {
         position: usize,
-        receiver: Box<super::ast_nodes::AstNode>,
+        receiver: super::expressions::expression_store::ExprId,
+        span: Option<crate::compiler_frontend::source::SourceSpan>,
         usage: super::field_access::StoredTemplateUse,
     },
     Arguments(Box<ArgumentFrame>),

@@ -240,6 +240,11 @@ pub(crate) fn compile_time_evaluation_error_message(
         CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => {
             format!("A local `#` binding inside a const function cannot yet call {operation_text}.")
         }
+        CompileTimeEvaluationErrorReason::ModuleConstantValueBlock => {
+            format!(
+                "Module constant {operation_text} cannot yet take its value directly from `if`."
+            )
+        }
         CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded => match limit {
             Some(limit) => {
                 format!("Const function execution exhausted `const_work_limit` at {limit} steps.")
@@ -343,6 +348,9 @@ pub(crate) fn compile_time_evaluation_error_suggestion(
         }
         CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => {
             "Move the constant outside the function, or use an ordinary local binding to evaluate the call when the function runs."
+        }
+        CompileTimeEvaluationErrorReason::ModuleConstantValueBlock => {
+            "Move the conditional into a const function and call it from the initializer."
         }
         CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded => {
             "Raise `const_work_limit` or reduce the call's compile-time work."

@@ -589,21 +589,6 @@ fn receiver_reference_node(
     })
 }
 
-fn receiver_node_type_id(
-    node: &AstNode,
-    expression_builder: &AstExpressionBuilder,
-) -> Result<TypeId, ExpressionParseError> {
-    let NodeKind::ExpressionStatement(expression) = &node.kind else {
-        crate::compiler_bug!(
-            CompilerStage::AstConstruction,
-            "postfix receiver must be an expression statement",
-        );
-    };
-    Ok(expression_builder
-        .view(*expression)?
-        .require_single(ValueReceiverContext::ReceiverBase)?)
-}
-
 pub(super) fn type_id_is_external(type_id: TypeId, type_interner: &AstTypeInterner<'_>) -> bool {
     matches!(
         type_interner.environment().get(type_id),
@@ -725,7 +710,10 @@ fn parse_postfix_chain_typed(
         }
 
         let member_name = parse_member_name_typed(token_stream, &mut *string_table)?;
-        let receiver_type_id = receiver_node_type_id(&receiver_node, expression_builder)?;
+        let receiver = expression_from_postfix_node(&receiver_node)?;
+        let receiver_type_id = expression_builder
+            .view(receiver)?
+            .require_single(ValueReceiverContext::ReceiverBase)?;
         let member_span = Some(token_stream.current_span());
         let member_context = MemberStepContext {
             receiver_node: &receiver_node,
@@ -757,7 +745,8 @@ fn parse_postfix_chain_typed(
                 wait.frames.push(
                     crate::compiler_frontend::ast::directive_wait::DirectiveFrame::Postfix {
                         position,
-                        receiver: Box::new(receiver_node.clone()),
+                        receiver,
+                        span: receiver_node.span,
                         usage: stored_template_use,
                     },
                 );

@@ -65,6 +65,8 @@ pub(crate) enum RuntimeTemplateReason {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TemplatePreparationMode {
     Value,
+    /// Before the consumer is known, do not erase a const-only obligation.
+    EagerValue,
     ConstRequired,
 }
 
@@ -630,12 +632,19 @@ impl PreparationWalk<'_> {
             // validates it as if it had been spliced: walk it under this application's view
             // and loop bindings and keep only whether it is const-evaluable. Output facts stay
             // with the rendered tree.
-            if matches!(self.mode, TemplatePreparationMode::ConstRequired) {
+            let payloads = store.presence_only_payloads(template_id);
+            if self.mode == TemplatePreparationMode::EagerValue && !payloads.is_empty() {
+                // An ordinary use needs only the presence bit. A const call
+                // still needs the authored payload, even if it has no calls.
+                self.record_runtime(RuntimeTemplateReason::RuntimeExpression);
+            } else if self.mode == TemplatePreparationMode::ConstRequired
+                || self.prepared_const_executables.is_some()
+            {
                 let validation = PreparationTraversalRole {
                     presence_only: true,
                     ..node_role
                 };
-                for &payload in store.presence_only_payloads(template_id) {
+                for &payload in payloads {
                     let payload_facts =
                         self.walk_node(payload, view, loop_binding_paths, &validation)?;
                     facts.const_evaluable &= payload_facts.const_evaluable;
@@ -1486,6 +1495,12 @@ impl PreparationWalk<'_> {
                 let diagnostic = match condition_value {
                     None if pending_condition => None,
                     Some(false) => None,
+                    Some(true) if self.mode == TemplatePreparationMode::EagerValue => {
+                        // A surrounding false branch can skip this loop at
+                        // runtime but cannot make it a legal const loop.
+                        self.record_runtime(RuntimeTemplateReason::RuntimeExpression);
+                        None
+                    }
                     Some(true) => Some(templates::invalid_template_structure(
                         InvalidTemplateStructureReason::TemplateConditionalLoopConstTrue,
                         condition_span_or_loop_span(diagnostic_condition, loop_span),

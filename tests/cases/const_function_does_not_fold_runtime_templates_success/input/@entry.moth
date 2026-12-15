@@ -11,9 +11,12 @@ fail #{ -> I32:
     return 9
 }
 
+echo #{text String -> String: return text}
+
 render {items [I32]  -> String:
     step = 1
-    return [: [if false:[step + fail()]][loop 0 to 0 by step:[fail()]][loop "" |ch|:[fail()]][loop items |item|:[item];] ]
+    prefix = echo([:ok[if false:[fail()]][loop 0 to 0:[fail()]]])
+    return [: [prefix][if false:[step + fail()]][loop 0 to 0 by step:[fail()]][loop "" |ch|:[fail()]][loop items |item|:[item];] ]
 }
 
 values ~= [1]

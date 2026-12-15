@@ -1632,6 +1632,133 @@ fn retained_casts_use_the_selected_call_result_in_required_templates() {
 }
 
 #[test]
+fn module_constant_rejects_value_blocks_before_entering_either_arm() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for value in [
+            "if true then [$before label():[:x]] else \"other\"",
+            "if false then \"other\" else [$after label():[:x]]",
+            "if true then \"other\" else false",
+        ] {
+            let source =
+                format!("{methods}label #{{-> String: return \"K\"}}\nout #String = {value}\n");
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0053",
+                Some("compile_time_evaluation_error.module_constant_value_block"),
+            );
+            assert_spread_span(ast_error_primary_span(diagnostic), &source, "if", 2);
+        }
+    }
+}
+
+#[test]
+fn eager_const_arguments_keep_inactive_template_calls_unevaluated() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        let header = format!("{methods}divide #{{n I32 -> I32: return 6 // n}}\n");
+        for (ty, content) in [("String", "ok"), ("[16 Char]", "ok"), ("[I32]", "[7]")] {
+            let source = format!(
+                "{header}echo #{{arg {ty} -> {ty}: return arg}}\n\
+                 result = echo([:{content}[if false:[divide(0)]][loop 0 to 0:[divide(0)]]])\n"
+            );
+            let (ast, _, strings) = parse_single_file_ast(&source);
+            assert_eq!(
+                ast.const_values.execution_meter().borrow().entered_calls,
+                1,
+                "{source}"
+            );
+            match ty {
+                "String" => {
+                    let ConstValuePayload::String(ConstStringValue::Text(text)) =
+                        folded_result(&ast)
+                    else {
+                        panic!("expected selected String: {source}")
+                    };
+                    assert_eq!(strings.resolve(*text), "ok");
+                }
+                "[I32]" => {
+                    assert_i32_items(&ast.const_values, folded_collection(&ast, &source), &[7])
+                }
+                _ => {
+                    let [first, second] = folded_collection(&ast, &source) else {
+                        panic!("expected exactly two characters: {source}");
+                    };
+                    assert!(matches!(
+                        ast.const_values.payload(*first),
+                        Some(ConstValuePayload::Char('o'))
+                    ));
+                    assert!(matches!(
+                        ast.const_values.payload(*second),
+                        Some(ConstValuePayload::Char('k'))
+                    ));
+                }
+            }
+            let selected = parse_single_file_ast_diagnostic(&source.replace("if false", "if true"));
+            assert_ast_diagnostic(
+                &selected,
+                "MOTH-RULE-0053",
+                Some("compile_time_evaluation_error.divide_by_zero"),
+            );
+        }
+        let nested = format!(
+            "{header}Boxed = |text String|\n\
+             unbox #{{arg Boxed -> String: return arg.text}}\n\
+             result = unbox(Boxed([:ok[if false:[divide(0)]]]))\n"
+        );
+        assert_spread_text_result(&nested, "ok");
+        let mixed = format!(
+            "{header}echo #{{arg String -> String: return arg}}\n\
+             read {{b Bool -> String: return echo([:ok[if false:[b][divide(0)]]])}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&mixed);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.const_call_requires_constant_arguments"),
+        );
+    }
+}
+
+#[test]
+fn eager_arguments_validate_skipped_loops_before_folding_away_their_bodies() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        let header = format!(
+            "{methods}divide #{{n I32 -> I32: return 6 // n}}\n\
+             echo #{{text String -> String: return text}}\n\
+             guard #String = [:[$supplied ready:Y]]\n"
+        );
+        for payload in ["[loop true:x]", "[divide(0)][loop true:x]"] {
+            for argument in [
+                format!("[:ok[if false:{payload}]]"),
+                format!("[guard:[$in ready:{payload}]]"),
+            ] {
+                let source = format!("{header}result = echo({argument})\n");
+                let failure = parse_single_file_ast_diagnostic(&source);
+                let diagnostic = assert_ast_diagnostic(
+                    &failure,
+                    "MOTH-SYNTAX-0022",
+                    Some("invalid_template_structure.template_conditional_loop_const_true"),
+                );
+                assert_spread_span(ast_error_primary_span(diagnostic), &source, "true", 4);
+            }
+        }
+        assert_spread_text_result(
+            &format!("{header}result = echo([guard:[$in ready:[divide(0)]]])\n"),
+            "Y",
+        );
+    }
+}
+
+#[test]
 fn runtime_templates_complete_only_potentially_executed_calls() {
     for methods in [
         "",

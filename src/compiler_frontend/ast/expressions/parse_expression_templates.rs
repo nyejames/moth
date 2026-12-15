@@ -232,7 +232,11 @@ pub(super) fn parse_template_expression(
                 &view,
                 expression_builder,
                 const_values,
-                TemplatePreparationMode::Value,
+                if context.completes_calls_eagerly() {
+                    TemplatePreparationMode::EagerValue
+                } else {
+                    TemplatePreparationMode::Value
+                },
                 &template_context,
             )?;
             if !matches!(preparation.outcome, TemplatePreparationOutcome::Foldable)

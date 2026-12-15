@@ -300,9 +300,8 @@ pub(crate) fn project_const_template_value(
     project_prepared_const_template(view, prepared, &mut fold_context, module_resources)
 }
 
-/// Finish one retained header/default template through ordinary AST projection. Only calls
-/// reached at selected sites enter const execution. The enclosing text and wrapper structure
-/// have the same ownership as any other header template.
+/// Finish one retained declaration or argument template through ordinary AST
+/// projection. Only calls reached at selected sites enter const execution.
 pub(crate) fn complete_initializer_template(
     expression: ExprId,
     builder: &mut AstExpressionBuilder,
@@ -323,12 +322,12 @@ pub(crate) fn complete_initializer_template(
     let reference = template.tir_reference;
     let store = scope.template_ir_store.borrow();
     let view = TirView::new(&store, reference.root, reference.phase, reference.context)?;
-    let preparation = prepare_tir_view_with_source_scope(
+    let preparation = super::resolver::prepare_required_template(
         &view,
         builder,
         constants,
-        TemplatePreparationMode::ConstRequired,
         scope,
+        TemplatePreparationMode::ConstRequired,
     )?;
     let output = view.root_template()?.output;
     if output.constructs_collection()

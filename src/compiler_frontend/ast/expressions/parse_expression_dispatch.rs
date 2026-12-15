@@ -682,20 +682,12 @@ pub(super) fn dispatch_expression_token(
     if let Some(DirectiveFrame::Postfix {
         position,
         receiver,
+        span,
         usage,
     }) = context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::Postfix { .. }))
     {
         token_stream.set_position(position)?;
-        let crate::compiler_frontend::ast::ast_nodes::NodeKind::ExpressionStatement(id) =
-            receiver.kind
-        else {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "Suspended postfix receiver is not an expression.",
-            )
-            .into());
-        };
-        let operand = state.expression_builder.own(id);
+        let operand = state.expression_builder.own(receiver);
         push_expression_operand_with_span(
             token_stream,
             context,
@@ -707,7 +699,7 @@ pub(super) fn dispatch_expression_token(
             state.allow_boundary_catch,
             ExpressionOperandInput {
                 operand,
-                wrapper_span: receiver.span,
+                wrapper_span: span,
                 stored_template_use: usage,
             },
             path_fork,
