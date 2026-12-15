@@ -1374,7 +1374,10 @@ fn collect_expression_fragment_into(
             Ok(ExpressionTokenStep::Advance) => {
                 input.token_stream.advance();
             }
-            Ok(ExpressionTokenStep::CloseGroup) => unreachable!("group closed during dispatch"),
+            Ok(ExpressionTokenStep::CloseGroup) => crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "Expression dispatch returned a group close after closing the innermost group"
+            ),
             Ok(ExpressionTokenStep::Break) => break,
             Ok(ExpressionTokenStep::Return(value)) => return Ok(Some(value)),
         }

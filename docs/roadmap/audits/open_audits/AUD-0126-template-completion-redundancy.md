@@ -30,9 +30,11 @@ Syntax migration Phase 5 and its exit criteria, post-syntax frontend preparation
 
 ## Findings
 
+Triage after `79c5141073`: accepted all findings in this report. Drop completed style and output copies. Reuse the accepted step split without changing malformed-header rejection or delimiter ownership.
+
 ### AUD-0126-F01: Drop completed facts from template continuations
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Redundancy`
 
 #### Evidence
@@ -69,7 +71,7 @@ None.
 
 ### AUD-0126-F02: Reuse the accepted range-step marker
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Redundancy`
 
 #### Evidence

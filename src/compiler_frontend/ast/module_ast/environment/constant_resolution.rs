@@ -236,8 +236,10 @@ impl ConstantResolutionSession {
             AstTypeInterner::new(type_environment, &mut self.compatibility_cache);
         // Mandatory defaults finish while typing the initializer. Only then may
         // either declaration path execute the enclosing expression's arguments.
-        if scope_context.has_const_functions() {
-            scope_context.defer_required_const_calls(schedule_const_calls);
+        if schedule_const_calls {
+            scope_context.schedule_declaration_calls();
+        } else if scope_context.has_const_functions() {
+            scope_context.retain_declaration_calls();
         }
         let (mut declaration, complete) = if let Some(declaration) = pending {
             (declaration, true)

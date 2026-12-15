@@ -12,11 +12,12 @@ fail #{ -> I32:
 }
 
 echo #{text String -> String: return text}
+guard #String = [:[$supplied ready:Y]]
 
 render {items [I32]  -> String:
     step = 1
     prefix = echo([:ok[if false:[fail()]][loop 0 to 0:[fail()]]])
-    return [: [prefix][if false:[step + fail()]][loop 0 to 0 by step:[fail()]][loop "" |ch|:[fail()]][loop items |item|:[item];] ]
+    return [: [prefix][if false:[step + fail()]][loop 0 to 0 by step:[fail()]][loop "" |ch|:[fail()]][loop items |item|:[item];][[:P[$slot key = [guard:[$in ready:[fail()]]]][$slot]]:Z] ]
 }
 
 values ~= [1]

@@ -1105,8 +1105,10 @@ fn parse_range_loop_spec_cursor(
         }
 
         let end_start = token_stream.position();
-        let by_index =
-            find_top_level_cursor_token(token_stream, end_start, range_end, TokenTag::BY)?;
+        let by_index = match &saved_end {
+            Some((by, _)) => Some(*by),
+            None => find_top_level_cursor_token(token_stream, end_start, range_end, TokenTag::BY)?,
+        };
         let end_result = if let Some((by, end)) = saved_end {
             token_stream.set_position(by)?;
             Ok(end)

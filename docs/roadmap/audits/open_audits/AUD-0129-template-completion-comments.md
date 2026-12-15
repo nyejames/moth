@@ -31,9 +31,11 @@ Syntax migration Phase 5 and its exit criteria, post-syntax frontend preparation
 
 ## Findings
 
+Triage after `79c5141073`: accepted all findings in this report. Align contracts with the registry, replacement order, projection and suspension owners. Keep implementation changes under the separately accepted findings.
+
 ### AUD-0129-F01: Correct the executable evidence contract
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Comments`
 
 #### Evidence
@@ -70,7 +72,7 @@ None.
 
 ### AUD-0129-F02: Distinguish execution order from replacement order
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Comments`
 
 #### Evidence
@@ -107,7 +109,7 @@ None.
 
 ### AUD-0129-F03: Describe local and portable projection consumers
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Comments`
 
 #### Evidence
@@ -144,7 +146,7 @@ None.
 
 ### AUD-0129-F04: Identify the delimiter-checked operand on resumption
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Comments`
 
 #### Evidence

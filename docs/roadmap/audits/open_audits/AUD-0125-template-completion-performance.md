@@ -28,9 +28,11 @@ Syntax migration Phase 5 and its exit criteria, post-syntax frontend preparation
 
 ## Findings
 
+Triage after `79c5141073`: accepted all findings in this report. Reuse completed child validation within the immutable rebuild, perform one permutation decision and bypass the rewrite for constant roots. Preserve scratch charging and all user-facing outcomes. No speedup claim.
+
 ### AUD-0125-F01: Share completed child validation within local reconstruction
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Performance`
 
 #### Evidence
@@ -67,7 +69,7 @@ None.
 
 ### AUD-0125-F02: Check constructor operand ordering once
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Performance`
 
 #### Evidence
@@ -104,7 +106,7 @@ None.
 
 ### AUD-0125-F03: Skip the required rewrite for completed constant operands
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Performance`
 
 #### Evidence

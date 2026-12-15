@@ -1,8 +1,8 @@
-//! Reference-time rebuild of imported const-template values into the importing module's TIR.
+//! Rebuilds selected local patterns in their original TIR store and imported
+//! text projections in the consumer's store. Local slots get fresh occurrences.
 //!
-//! WHAT: a `ConstValuePayload::Template` constant is stored as its stable `PublicConstTemplate`
-//!       projection. A reference to that constant in a constant context rebuilds the projection
-//!       into the consumer's `TemplateIrStore` and yields a real `Template` expression.
+//! Imported constants use stable `PublicConstTemplate` projections. Local
+//! ordered runs and unresolved slots never cross that boundary.
 //! WHY: head composition, child wrappers and slot routing attach their semantics only to
 //!      `ExpressionOperationView::Template` values. A bare `Constant` reference would drop the
 //!      wrapper and insert structure, so the reference has to be a template again.
@@ -23,7 +23,7 @@ use super::node::{TemplateIr, TemplateIrNode, TemplateIrNodeKind, TirSlotPlaceho
 use super::overlays::TemplateViewContext;
 use super::refs::{TemplateTirChildReference, TemplateTirReference, TemplateWrapperReference};
 use super::store::TemplateIrStore;
-use super::summary::summarize_existing_root;
+use super::summary::{summarize_existing_root, summarize_with_completed_children};
 use super::view::TemplateTirPhase;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValueMetadata, StoredConstTemplate,
@@ -53,6 +53,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
+use rustc_hash::FxHashSet;
 
 /// Builds the `Template` expression payload for one imported const-template constant.
 ///
@@ -215,6 +216,7 @@ pub(crate) fn rebuild_local_pattern(
             )
         })?
         .clone();
+    let mut completed = FxHashSet::default();
     ir.root = Rebuild {
         store,
         expression_builder,
@@ -223,8 +225,8 @@ pub(crate) fn rebuild_local_pattern(
         string_table,
         span: template.span,
     }
-    .local_root(pieces, ir.output)?;
-    ir.summary = summarize_existing_root(store, ir.root)?;
+    .local_root(pieces, ir.output, &mut completed)?;
+    ir.summary = summarize_with_completed_children(store, ir.root, &mut completed)?;
     ir.conditional_child_wrapper_set = None;
     Ok(TemplateTirReference {
         root: store.push_template(ir),
@@ -238,6 +240,7 @@ impl Rebuild<'_> {
         &mut self,
         pieces: Vec<FoldedConstTemplatePiece>,
         output: ConstructionOutput,
+        completed: &mut FxHashSet<TemplateIrId>,
     ) -> Result<TemplateIrNodeId, TemplateError> {
         use FoldedConstTemplatePiece as Piece;
         let mut children = Vec::with_capacity(pieces.len());
@@ -297,7 +300,10 @@ impl Rebuild<'_> {
                         })?
                         .clone();
                     let TemplateIrNodeKind::Slot { placeholder } = &mut node.kind else {
-                        unreachable!("only open slot nodes are projected as local slots");
+                        crate::compiler_bug!(
+                            CompilerStage::AstConstruction,
+                            "The local slot projection did not retain its source slot node"
+                        );
                     };
                     placeholder.occurrence_id = self.store.next_slot_occurrence_id();
                     self.store.push_node(node)
@@ -307,7 +313,9 @@ impl Rebuild<'_> {
                     body,
                     span,
                     inline,
-                } => self.local_child(body, output, span, LocalChild::Member { inline })?,
+                } => {
+                    self.local_child(body, output, span, LocalChild::Member { inline }, completed)?
+                }
                 Piece::Group {
                     body,
                     output,
@@ -318,9 +326,11 @@ impl Rebuild<'_> {
                     output,
                     span.or(self.span),
                     LocalChild::Group(wrappers),
+                    completed,
                 )?,
                 Piece::SuppliedGuard { key, body, span } => {
-                    let body = self.local_child(body, output, span, LocalChild::Guard)?;
+                    let body =
+                        self.local_child(body, output, span, LocalChild::Guard, completed)?;
                     self.store.push_node(TemplateIrNode::new(
                         TemplateIrNodeKind::SuppliedGuard { key, body },
                         span,
@@ -371,9 +381,10 @@ impl Rebuild<'_> {
         output: ConstructionOutput,
         span: Option<SourceSpan>,
         role: LocalChild,
+        completed: &mut FxHashSet<TemplateIrId>,
     ) -> Result<TemplateIrNodeId, TemplateError> {
-        let root = self.local_root(pieces, output)?;
-        let summary = summarize_existing_root(self.store, root)?;
+        let root = self.local_root(pieces, output, completed)?;
+        let summary = summarize_with_completed_children(self.store, root, completed)?;
         let mut child =
             TemplateIr::new(root, Style::default(), TemplateType::String, summary, span);
         child.output = output;
@@ -382,8 +393,10 @@ impl Rebuild<'_> {
             LocalChild::Group(wrappers) => child.conditional_child_wrapper_set = wrappers,
             LocalChild::Guard => {}
         }
+        let child = self.store.push_template(child);
+        completed.insert(child);
         let reference = TemplateTirChildReference::new(
-            self.store.push_template(child),
+            child,
             TemplateTirPhase::Finalized,
             TemplateViewContext::default(),
         );

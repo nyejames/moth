@@ -891,7 +891,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     });
 
                     if context.has_const_functions() {
-                        context.defer_required_const_calls(false);
+                        context.retain_declaration_calls();
                     }
                     let template = timed_stage_attributed_opt!(
                         self.context.timing_metric_family.const_template_parse(),

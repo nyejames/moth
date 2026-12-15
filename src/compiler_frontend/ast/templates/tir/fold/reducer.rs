@@ -46,7 +46,6 @@ use crate::compiler_frontend::ast::templates::tir::overlays::{
 use crate::compiler_frontend::ast::templates::tir::preparation::{
     TemplatePreparation, TemplatePreparationOutcome,
 };
-use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirChildReference;
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirReference;
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::view::{TemplateTirPhase, TirView};
@@ -112,6 +111,7 @@ pub(super) struct FoldTraversalInput<'view, 'store> {
     pub(super) projection_enabled: bool,
     pub(super) projection_allowed_slot_insert_root: Option<TemplateIrId>,
     pub(super) slot_replay: Option<&'view SlotFoldReplay<'view>>,
+    pub(super) receiver_span: Option<SourceSpan>,
 }
 
 pub(super) struct SlotFoldReplay<'a> {
@@ -164,6 +164,7 @@ impl<'view, 'store> FoldTraversalInput<'view, 'store> {
             projection_enabled: self.projection_enabled,
             projection_allowed_slot_insert_root: self.projection_allowed_slot_insert_root,
             slot_replay: self.slot_replay,
+            receiver_span: None,
         }
     }
 
@@ -183,11 +184,8 @@ impl<'view, 'store> FoldTraversalInput<'view, 'store> {
             .map(|view| view.id()))
     }
 }
-/// AST-local result used to project a folded const-template value into a public interface.
-///
-/// The reducer returns structured text, resource and site-root pieces and slot pieces before the
-/// donor-local TIR store is dropped. The pre-coalescing piece list deliberately differs from the
-/// final [`ConstStringValue`] emission because slots remain template composition markers.
+/// Selected pieces for same-store pattern reconstruction or portable text
+/// projection. Slots remain composition markers rather than rendered text.
 pub(crate) struct FoldedConstTemplatePattern {
     pub(crate) pieces: Vec<FoldedConstTemplatePiece>,
     pub(crate) emission: TemplateEmission,
@@ -196,9 +194,8 @@ pub(crate) struct FoldedConstTemplatePattern {
 
 /// One pre-coalesced piece in a const-template projection.
 ///
-/// WHAT: preserves authored text runs, module-local structural anchors, unresolved slot
-/// occurrences and unresolved `$supplied` guards before projection groups non-slot runs into
-/// the shared owned string vocabulary.
+/// `Members`, `LocalSlot`, `Group` and `Member` belong only to local
+/// reconstruction. They have no portable text encoding.
 /// WHY: `Resource` and `SiteRoot` are hard boundaries for text coalescing, while `Slot` and
 /// `SuppliedGuard` are separate composition boundaries that must remain visible to public
 /// const-template projection. A guard contributes no rendered output until an application
@@ -1124,11 +1121,16 @@ fn fold_prepared_emission(
         .into());
     }
 
-    if root_slot {
-        fold_exact_view_with_projection(&view, fold_context, false, Some(view.root_ref()), None)
-    } else {
-        fold_exact_view(&view, fold_context)
-    }
+    fold_exact_view(
+        &FoldTraversalInput {
+            view: &view,
+            projection_enabled: false,
+            projection_allowed_slot_insert_root: root_slot.then_some(view.root_ref()),
+            slot_replay: None,
+            receiver_span: None,
+        },
+        fold_context,
+    )
 }
 
 /// Folds a prepared const-template value while preserving unresolved slot positions.
@@ -1169,12 +1171,15 @@ pub(crate) fn fold_prepared_const_template_pattern(
         .into());
     }
 
-    let mut result = finish_eager_fold(fold_exact_view_with_projection(
-        &view,
+    let mut result = finish_eager_fold(fold_exact_view(
+        &FoldTraversalInput {
+            view: &view,
+            projection_enabled: true,
+            projection_allowed_slot_insert_root: Some(view.root_ref()),
+            slot_replay: None,
+            receiver_span: None,
+        },
         fold_context,
-        true,
-        Some(view.root_ref()),
-        None,
     ))?;
     if let Some(diagnostic) = result.take_required_diagnostic() {
         return Err(diagnostic.into());
@@ -1202,19 +1207,10 @@ pub(crate) fn fold_prepared_const_template_pattern(
 ///      children and virtual injected-wrapper folds intentionally bypass this
 ///      helper because their reduction semantics are different.
 fn fold_exact_view(
-    view: &TirView<'_>,
+    fold_input: &FoldTraversalInput<'_, '_>,
     fold_context: &mut TirFoldContext<'_>,
 ) -> FoldStep<TemplateFoldResult> {
-    fold_exact_view_with_projection(view, fold_context, false, None, None)
-}
-
-fn fold_exact_view_with_projection(
-    view: &TirView<'_>,
-    fold_context: &mut TirFoldContext<'_>,
-    projection_enabled: bool,
-    projection_allowed_slot_insert_root: Option<TemplateIrId>,
-    slot_replay: Option<&SlotFoldReplay<'_>>,
-) -> FoldStep<TemplateFoldResult> {
+    let view = fold_input.view;
     // Attribute one prepared view fold per store-backed view, across
     // finalization, doc-fragment, and HIR-handoff callers.
     increment_ast_counter(AstCounter::TirViewFoldsAttempted);
@@ -1235,17 +1231,7 @@ fn fold_exact_view_with_projection(
         increment_ast_counter(AstCounter::TirViewFoldWrapperContextPresent);
     }
 
-    // View-native fold: pass the exact view to the reducer so it reads
-    // effective expressions and slot resolutions without cloning the store.
-    let fold_input = FoldTraversalInput {
-        view,
-        projection_enabled,
-        projection_allowed_slot_insert_root,
-        slot_replay,
-    };
-    let result = fold_tir_template_with_view(fold_context, &fold_input, None)?;
-
-    Ok(result)
+    fold_tir_template_with_view(fold_context, fold_input, None)
 }
 
 /// Folds a TIR template through one required exact `TirView`.
@@ -1309,6 +1295,7 @@ pub(super) fn fold_tir_template_with_view(
         fold_input,
     )?;
 
+    let capacity_span = fold_input.receiver_span.or(template.span);
     if let ConstructionOutput::FixedText(collection_type) = ordered_output
         && render_insertion.is_none()
         && result.refusal.is_none()
@@ -1316,7 +1303,7 @@ pub(super) fn fold_tir_template_with_view(
         result.emission = fold_fixed_char_membership(
             result.emission,
             collection_type,
-            template.span,
+            capacity_span,
             fold_context,
             fold_input,
         )?;
@@ -1334,14 +1321,14 @@ pub(super) fn fold_tir_template_with_view(
                 crate::compiler_frontend::ast::fixed_capacity::CapacityBound::Known(
                     items.values.len(),
                 )
-                .prove(capacity, template.span)?;
+                .prove(capacity, capacity_span)?;
             }
             TemplateEmission::Output(text) => {
                 super::super::capacity_proof::prove_rendered_text(
                     text,
                     fold_context.string_table,
                     capacity,
-                    template.span,
+                    capacity_span,
                 )?;
             }
             _ => {}
@@ -1644,6 +1631,12 @@ pub(super) fn fold_tir_node_into_buffer(
                 || occurrence_context.as_ref().is_some_and(|context| {
                     !context.skip_parent_child_wrappers && context.inherited_wrapper_set.is_some()
                 });
+            let receiver_span = fold_input.view.receiver_span(node, fold_input.receiver_span)?;
+            let child_view = fold_input.view.structural_child(*reference)?;
+            let child_input = &FoldTraversalInput {
+                receiver_span,
+                ..fold_input.with_view(&child_view)
+            };
             // A routed fixed receiver has its own capacity even when the
             // destination is wider. Do not flatten it into the caller's buffer.
             let fixed_receiver = node.is_head_receiver_application
@@ -1654,44 +1647,27 @@ pub(super) fn fold_tir_node_into_buffer(
                 && ((output_state.is_ordered() && !has_wrappers)
                     || (fixed_text_render && node.is_head_receiver_application && !has_wrappers))
             {
-                let child_view = fold_input.view.structural_child(*reference)?;
                 return fold_template_root_into_buffer(
-                    reference.root, child.root, output_state, fold_context,
-                    &fold_input.with_view(&child_view), insertion,
+                    reference.root, child.root, output_state, fold_context, child_input, insertion,
                 );
             }
 
             let mut emission = if fixed_text_render {
-                let child_view = fold_input.view.structural_child(*reference)?;
-                fold_tir_template_with_view(fold_context, &fold_input.with_view(&child_view), Some(insertion))?
-            } else { match insertion {
-                FoldInsertion::None => fold_child_template_reference(
-                    reference,
-                    fold_context,
-                    fold_input,
-                )?,
-                // The ordered insertion belongs to the surrounding wrapper. A
-                // StoreOne operand completes in its own view, including its
-                // own conditional wrappers on named slot contributions.
-                FoldInsertion::OrderedSlot { .. }
-                    if node.ordered_role == Some(OrderedContributionRole::StoreOne) =>
-                {
-                    fold_child_template_reference(reference, fold_context, fold_input)?
-                }
-                _ => {
-                    fold_child_template_with_insertion(
-                        reference,
-                        insertion,
-                        fold_context,
-                        fold_input,
-                    )?
-                }
-            }};
+                fold_tir_template_with_view(fold_context, child_input, Some(insertion))?
+            } else if matches!(insertion, FoldInsertion::None)
+                || matches!(insertion, FoldInsertion::OrderedSlot { .. })
+                    && node.ordered_role == Some(OrderedContributionRole::StoreOne)
+            {
+                // A stored member owns its insertion, not the surrounding wrapper's.
+                fold_child_view(fold_context, child_input)?
+            } else {
+                fold_child_template_with_insertion(insertion, fold_context, child_input)?
+            };
             if fixed_receiver && fold_input.projects_local_pattern() && node.ordered_role.is_none()
                 && let Some(body) = emission.projection_pieces.take()
             {
                 emission.projection_pieces = Some(project_group(
-                    output_state.limits.as_ref(), child.output, None, child.span, body,
+                    output_state.limits.as_ref(), child.output, None, receiver_span.or(child.span), body,
                 )?);
             }
             output_state.merge_provenance(&emission.provenance)?;
@@ -2012,11 +1988,7 @@ fn fold_tir_dynamic_expression(
         output_state.record_selected_provenance(expression_provenance(
             fold_context.expression_builder.view(expression)?,
         ))?;
-        let result = fold_template_reference(
-            FoldTemplateReference::Nested(&reference),
-            fold_context,
-            fold_input,
-        )?;
+        let result = fold_template_reference(&reference, fold_context, fold_input)?;
         output_state.merge_provenance(&result.provenance)?;
         if !result.emission.emitted_output() && result.projection_pieces.is_none() {
             output_state.refusal = result.refusal;
@@ -2098,11 +2070,7 @@ fn fold_tir_dynamic_expression(
         // note before it can become a value, and body notes are discarded before TIR recording.
         reject_slot_insert_template(template_kind)?;
 
-        let nested_result = fold_template_reference(
-            FoldTemplateReference::Nested(&tir_reference),
-            fold_context,
-            fold_input,
-        )?;
+        let nested_result = fold_template_reference(&tir_reference, fold_context, fold_input)?;
         output_state.merge_provenance(&nested_result.provenance)?;
         if let Some(role) = ordered_role {
             return Ok(append_ordered_child(
@@ -2414,7 +2382,7 @@ fn fold_ordered_template_leaves(
                 // A record/collection leaf is a completed value, never a
                 // structural part of an enclosing open declaration.
                 let result = fold_template_reference(
-                    FoldTemplateReference::Nested(&reference),
+                    &reference,
                     context,
                     &FoldTraversalInput {
                         projection_enabled: false,
@@ -2699,28 +2667,6 @@ pub(super) fn expression_provenance(
         .map_or(&EMPTY, |facts| &facts.provenance)
 }
 
-/// Folds a module-local child-template reference against the module store.
-///
-/// WHAT: uses the precise `root`/`phase`/`context` identity stored on the
-///       `ChildTemplate` node to enter the named structural transition and fold
-///       through the resulting exact view. Parsed references retain only the
-///       parent expression authority; Composed references additionally carry
-///       their slot and wrapper dimensions.
-/// WHY: child-template nodes carry enough identity for precise view-based
-///      folding. Reading the root from the active store keeps exact-view and
-///      overlay identity intact.
-fn fold_child_template_reference(
-    reference: &TemplateTirChildReference,
-    fold_context: &mut TirFoldContext<'_>,
-    fold_input: &FoldTraversalInput<'_, '_>,
-) -> FoldStep<TemplateFoldResult> {
-    fold_template_reference(
-        FoldTemplateReference::Structural(reference),
-        fold_context,
-        fold_input,
-    )
-}
-
 /// Folds a child-template root while carrying one virtual insertion mode.
 ///
 /// Ordinary child references use the exact-view fold path above. Wrapper and
@@ -2728,15 +2674,11 @@ fn fold_child_template_reference(
 /// root so slots or aggregate markers nested below the reference are handled
 /// by the same reducer.
 fn fold_child_template_with_insertion(
-    reference: &TemplateTirChildReference,
     insertion: FoldInsertion<'_>,
     fold_context: &mut TirFoldContext<'_>,
-    fold_input: &FoldTraversalInput<'_, '_>,
+    child_fold_input: &FoldTraversalInput<'_, '_>,
 ) -> FoldStep<TemplateFoldResult> {
-    let store = fold_input.view.store();
-    let child_template = store
-        .get_template(reference.root)
-        .ok_or_else(|| missing_template_diagnostic(reference.root))?;
+    let child_template = child_fold_input.view.root_template()?;
     reject_slot_insert_template(&child_template.kind)?;
 
     if child_template.runtime_slot_plan.is_some() {
@@ -2746,71 +2688,45 @@ fn fold_child_template_with_insertion(
         .into());
     }
 
-    let child_view = fold_input.view.structural_child(*reference)?;
-    let child_fold_input = fold_input.with_view(&child_view);
     if child_template.output.is_ordered() {
-        return fold_tir_template_with_view(fold_context, &child_fold_input, Some(insertion));
+        return fold_tir_template_with_view(fold_context, child_fold_input, Some(insertion));
     }
     fold_tir_node(
         child_template.root,
         fold_context,
-        &child_fold_input,
+        child_fold_input,
         insertion,
     )
 }
 
-enum FoldTemplateReference<'reference> {
-    Structural(&'reference TemplateTirChildReference),
-    Nested(&'reference TemplateTirReference),
-}
-
-/// Resolves one effective template reference through the module store, then
-/// enters the canonical template fold path.
-///
-/// Structural child and nested AST references use their named `TirView`
-/// transitions. Every Composed-or-later exact child view uses the shared
-/// exact-view reducer; Parsed structural children use the direct reducer
-/// because their referenced overlay dimensions are not active yet.
 fn fold_template_reference(
-    reference: FoldTemplateReference<'_>,
+    reference: &TemplateTirReference,
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
 ) -> FoldStep<TemplateFoldResult> {
-    let child_view = {
-        let parent_view = fold_input.view;
-
-        match reference {
-            FoldTemplateReference::Structural(reference) => {
-                parent_view.structural_child(*reference)?
-            }
-            FoldTemplateReference::Nested(reference) => {
-                if !reference.phase.is_at_least(TemplateTirPhase::Composed) {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        format!(
-                            "TIR fold: nested template {} at phase {} has not reached Composed.",
-                            reference.root, reference.phase
-                        ),
-                    )
-                    .into());
-                }
-
-                parent_view.nested_template_value(*reference)?
-            }
-        }
-    };
-
-    let child_fold_input = fold_input.with_view(&child_view);
-    if child_view.phase().is_at_least(TemplateTirPhase::Composed) {
-        fold_exact_view_with_projection(
-            &child_view,
-            fold_context,
-            fold_input.projection_enabled,
-            fold_input.projection_allowed_slot_insert_root,
-            fold_input.slot_replay,
+    if !reference.phase.is_at_least(TemplateTirPhase::Composed) {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            format!(
+                "TIR fold: nested template {} at phase {} has not reached Composed.",
+                reference.root, reference.phase
+            ),
         )
+        .into());
+    }
+    let view = fold_input.view.nested_template_value(*reference)?;
+    fold_exact_view(&fold_input.with_view(&view), fold_context)
+}
+
+/// Parsed structural children do not yet activate the referenced overlays.
+fn fold_child_view(
+    fold_context: &mut TirFoldContext<'_>,
+    input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<TemplateFoldResult> {
+    if input.view.phase().is_at_least(TemplateTirPhase::Composed) {
+        fold_exact_view(input, fold_context)
     } else {
-        fold_tir_template_with_view(fold_context, &child_fold_input, None)
+        fold_tir_template_with_view(fold_context, input, None)
     }
 }
 
@@ -2821,18 +2737,7 @@ fn fold_resolved_slot_source(
 ) -> FoldStep<TemplateFoldResult> {
     let parent_view = fold_input.view;
     let source_view = parent_view.resolved_slot_source(source)?;
-    let source_fold_input = fold_input.with_view(&source_view);
-    if source_view.phase().is_at_least(TemplateTirPhase::Composed) {
-        fold_exact_view_with_projection(
-            &source_view,
-            fold_context,
-            fold_input.projection_enabled,
-            fold_input.projection_allowed_slot_insert_root,
-            fold_input.slot_replay,
-        )
-    } else {
-        fold_tir_template_with_view(fold_context, &source_fold_input, None)
-    }
+    fold_child_view(fold_context, &fold_input.with_view(&source_view))
 }
 
 /// Packages one completed output state as its fold emission.

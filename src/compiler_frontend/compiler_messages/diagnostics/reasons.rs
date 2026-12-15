@@ -1920,6 +1920,7 @@ pub enum CompileTimeEvaluationErrorReason {
     ConstFunctionRuntimeOperation,
     ConstFunctionExecutionUnsupported,
     ConstCallInConstBodyLocal,
+    ConstCallInConstBodyDirective,
     ModuleConstantValueBlock,
     ConstWorkLimitExceeded,
     ConstMemoryLimitExceeded,

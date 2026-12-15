@@ -158,8 +158,8 @@ pub(crate) fn parse_optional_directive_operand(
 }
 
 /// Complete a declaration-owned operand before the caller installs its value.
-/// On resumption the enclosing frames have already checked the delimiter;
-/// only the typed operand, not the parser, needs to run again.
+/// Only a matching `Operand` has already parsed and checked its delimiter.
+/// Enclosing parsers resume their unfinished expressions around that value.
 pub(super) fn declaration_operand(
     name: StringId,
     resources: ExpressionParseResources<'_, '_, '_>,
@@ -206,9 +206,6 @@ pub(super) fn declaration_operand(
         }
         operand
     };
-    if !context.retains_required_calls() {
-        return Ok(operand);
-    }
     Ok(
         crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls(
             context,

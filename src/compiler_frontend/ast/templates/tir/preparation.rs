@@ -65,14 +65,15 @@ pub(crate) enum RuntimeTemplateReason {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TemplatePreparationMode {
     Value,
-    /// Before the consumer is known, do not erase a const-only obligation.
-    EagerValue,
     ConstRequired,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TemplatePreparationFacts {
     pub(crate) is_const_evaluable_shape: bool,
+    /// Folding before the consumer is known would erase an obligation
+    /// checked only in `ConstRequired`, even under a skipped selector.
+    pub(crate) needs_const_validation: bool,
     pub(crate) has_retained_numeric_intakes: bool,
     pub(crate) has_unfilled_slot_occurrences: bool,
     pub(crate) has_open_slots: bool,
@@ -149,6 +150,7 @@ struct PreparationWalk<'scope> {
     visiting_slot_plans: FxHashSet<PreparationSlotPlanKey>,
     runtime_reason: Option<RuntimeTemplateReason>,
     has_retained_numeric_intakes: bool,
+    needs_const_validation: bool,
     mode: TemplatePreparationMode,
     const_diagnostic: Option<DiagnosticDraft>,
     source_scope: Option<&'scope ScopeContext>,
@@ -271,6 +273,7 @@ impl<'scope> PreparationWalk<'scope> {
             visiting_slot_plans: FxHashSet::default(),
             runtime_reason: None,
             has_retained_numeric_intakes: false,
+            needs_const_validation: false,
             mode,
             const_diagnostic: None,
             source_scope,
@@ -398,14 +401,10 @@ pub(crate) fn prepare_tir_view_with_source_scope(
     )
 }
 
-/// Prepares a view whose named expression references are supplied by an active fold binding.
-///
-/// WHAT: treats each listed path as a constant reference during preparation, exactly as a const
-///       template loop treats its loop bindings, and classifies a source const call as evaluable
-///       only when the caller's prepared executables contain its callee.
-/// WHY: a const function body is parsed before its parameters have values, so parameter
-///      references classify as runtime until the executor supplies the call-site bindings. Only
-///      the executor owns prepared executables, so only it can authorise folding a nested call.
+/// The executor supplies live binding paths and prepared callees. Ordinary
+/// argument classification can borrow the same registry without live bindings.
+/// Required declarations and discarded payloads can validate a typed call
+/// before its executable exists. Only selected execution invokes the callee.
 pub(crate) fn prepare_tir_view_with_source_scope_and_bindings(
     view: &TirView<'_>,
     expressions: &AstExpressionBuilder,
@@ -531,6 +530,7 @@ fn prepare_tir_view_in_scope(
         identity: view.identity(),
         facts: TemplatePreparationFacts {
             is_const_evaluable_shape: facts.const_evaluable,
+            needs_const_validation: walk.needs_const_validation,
             has_retained_numeric_intakes: walk.has_retained_numeric_intakes,
             has_unfilled_slot_occurrences: facts.has_unfilled_slots,
             has_open_slots: facts.has_unresolved_slots,
@@ -633,11 +633,7 @@ impl PreparationWalk<'_> {
             // and loop bindings and keep only whether it is const-evaluable. Output facts stay
             // with the rendered tree.
             let payloads = store.presence_only_payloads(template_id);
-            if self.mode == TemplatePreparationMode::EagerValue && !payloads.is_empty() {
-                // An ordinary use needs only the presence bit. A const call
-                // still needs the authored payload, even if it has no calls.
-                self.record_runtime(RuntimeTemplateReason::RuntimeExpression);
-            } else if self.mode == TemplatePreparationMode::ConstRequired
+            if self.mode == TemplatePreparationMode::ConstRequired
                 || self.prepared_const_executables.is_some()
             {
                 let validation = PreparationTraversalRole {
@@ -649,6 +645,8 @@ impl PreparationWalk<'_> {
                         self.walk_node(payload, view, loop_binding_paths, &validation)?;
                     facts.const_evaluable &= payload_facts.const_evaluable;
                 }
+            } else if !payloads.is_empty() {
+                self.needs_const_validation = true;
             }
             if conditional_wrapper_unresolved {
                 facts.has_unresolved_slots = true;
@@ -1495,10 +1493,8 @@ impl PreparationWalk<'_> {
                 let diagnostic = match condition_value {
                     None if pending_condition => None,
                     Some(false) => None,
-                    Some(true) if self.mode == TemplatePreparationMode::EagerValue => {
-                        // A surrounding false branch can skip this loop at
-                        // runtime but cannot make it a legal const loop.
-                        self.record_runtime(RuntimeTemplateReason::RuntimeExpression);
+                    Some(true) if self.mode == TemplatePreparationMode::Value => {
+                        self.needs_const_validation = true;
                         None
                     }
                     Some(true) => Some(templates::invalid_template_structure(

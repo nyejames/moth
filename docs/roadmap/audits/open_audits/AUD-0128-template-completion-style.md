@@ -34,9 +34,11 @@ Syntax migration Phase 5 and its exit criteria, post-syntax frontend preparation
 
 ## Findings
 
+Triage after `79c5141073`: accepted all findings in this report. Use the structured bug channel at the two established invariants and name declaration policies separately from discarded payloads.
+
 ### AUD-0128-F01: Use structured reports at proved invariant failures
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Style`
 
 #### Evidence
@@ -73,7 +75,7 @@ None.
 
 ### AUD-0128-F02: Name declaration retention separately from scheduling
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Style`
 
 #### Evidence

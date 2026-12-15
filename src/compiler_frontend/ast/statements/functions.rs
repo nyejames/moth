@@ -751,7 +751,7 @@ pub(crate) fn parse_signature_default_expression(
     let complete_here =
         parameter_context.has_const_functions() && !parameter_context.retains_required_calls();
     if complete_here {
-        parameter_context.defer_required_const_calls(false);
+        parameter_context.retain_declaration_calls();
     }
 
     let mut expected_type = parse_expectation_for_type_id(type_id, type_interner.environment());

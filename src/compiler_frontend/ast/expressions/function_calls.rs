@@ -738,17 +738,21 @@ pub(crate) fn validate_const_call_arguments(
     path_fork: &PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
     if context.is_const_body() {
-        // A local # must finish before the surrounding executable exists.
-        // Its callees cannot be left for the enclosing function's invocation.
-        if context.is_local_const_initializer() {
-            return Err(choices_control_flow::compile_time_evaluation_error(
-                CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal,
-                path_fork.component(*callee_path),
-                call_span,
-            )
-            .into());
-        }
-        return Ok(());
+        // These declarations must finish before the enclosing executable
+        // exists. Its partial registry cannot decide which calls are legal.
+        let reason = if context.is_local_const_initializer() {
+            CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal
+        } else if context.in_required_declaration() {
+            CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective
+        } else {
+            return Ok(());
+        };
+        return Err(choices_control_flow::compile_time_evaluation_error(
+            reason,
+            path_fork.component(*callee_path),
+            call_span,
+        )
+        .into());
     }
     for operand in operands {
         let kind = const_argument_kind(

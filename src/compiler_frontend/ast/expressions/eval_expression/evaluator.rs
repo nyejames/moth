@@ -20,7 +20,7 @@ use crate::compiler_frontend::ast::expressions::expression_rpn::{
     ExpressionRpnItem, ResolvedOperation,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOp, OwnedExpr,
+    AstExpressionBuilder, ExprId, ExpressionOp, ExpressionOperationView, OwnedExpr,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -122,6 +122,12 @@ pub(crate) fn complete_required_const_calls(
     let Some(executables) = context.const_function_executables() else {
         return Ok(root);
     };
+    if matches!(
+        expressions.view_owned(root)?.operation(),
+        ExpressionOperationView::Constant(_)
+    ) {
+        return Ok(root);
+    }
     let registry = executables.borrow();
     let original = root.id();
     let rewritten = rewrite_required_const_calls(

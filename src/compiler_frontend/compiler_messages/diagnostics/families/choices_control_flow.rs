@@ -583,6 +583,7 @@ unit_code! {
         ConstHardSafetyLimitExceeded = 27,
         ConstCallInConstBodyLocal = 28,
         ModuleConstantValueBlock = 29,
+        ConstCallInConstBodyDirective = 30,
     }
 }
 

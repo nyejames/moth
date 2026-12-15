@@ -111,7 +111,7 @@ pub(crate) enum BodyFrame {
         TemplateBodyParseMode<ScopeContext<()>>,
         Box<TemplateConstructionContext>,
     ),
-    Inference(usize, Option<ConstructionOutput>),
+    Inference(usize),
 }
 
 /// The body decides the nested receiver before the child takes ownership.
@@ -158,7 +158,7 @@ pub(crate) fn parse_template_body(
     } = input;
     let outer_end_policy = end_policy;
     if let Some(DirectiveFrame::Body(frame)) = context.directive_frame_if(|saved| matches!(saved, DirectiveFrame::Body(frame) if matches!(**frame, BodyFrame::Inference(..))))
-        && let BodyFrame::Inference(end, output) = *frame
+        && let BodyFrame::Inference(end) = *frame
     {
         token_stream.set_position(end)?;
         let services = DeferredExpressionServices {
@@ -169,13 +169,13 @@ pub(crate) fn parse_template_body(
             string_table,
             path_fork,
         };
-        return match output {
+        return match construction_context.output() {
             Some(output) => {
                 finish_inferred_structural_children(construction_context, output, services)
             }
             None => complete_inference(construction_context, services),
         }
-        .map_err(|error| save_inference(error, end, output));
+        .map_err(|error| save_inference(error, end));
     }
 
     // Pre-intern common single-character literals used on every newline and
@@ -258,19 +258,13 @@ pub(crate) fn parse_template_body(
             path_fork: parser.path_fork,
         },
     )
-    .map_err(|error| save_inference(error, end, construction_context.output()))
+    .map_err(|error| save_inference(error, end))
 }
 
-fn save_inference(
-    mut error: TemplateError,
-    end: usize,
-    output: Option<ConstructionOutput>,
-) -> TemplateError {
+fn save_inference(mut error: TemplateError, end: usize) -> TemplateError {
     if let TemplateError::DirectiveOperand(wait) = &mut error {
         wait.frames
-            .push(DirectiveFrame::Body(Box::new(BodyFrame::Inference(
-                end, output,
-            ))));
+            .push(DirectiveFrame::Body(Box::new(BodyFrame::Inference(end))));
     }
     error
 }

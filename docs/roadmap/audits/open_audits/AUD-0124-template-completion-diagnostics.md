@@ -21,9 +21,11 @@ Syntax migration Phase 5 and its exit criteria, post-syntax frontend preparation
 
 ## Findings
 
+Triage after `79c5141073`: accepted all findings in this report. The fitting and overflowing fills share a declaration. Attribute both selected and static proofs to the application, including transparent guard and independent nested-value transitions.
+
 ### AUD-0124-F01: Attribute selected fixed-capacity failure to the application
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Diagnostics`
 
 #### Evidence

@@ -202,18 +202,25 @@ pub(crate) fn summarize_existing_root(
     store: &TemplateIrStore,
     root_node_id: TemplateIrNodeId,
 ) -> Result<TemplateIrSummary, InfrastructureFailure> {
+    summarize_with_completed_children(store, root_node_id, &mut FxHashSet::default())
+}
+
+/// A bottom-up builder can reuse child validation while those exact
+/// template versions remain immutable. Other roots start with an empty set.
+pub(super) fn summarize_with_completed_children(
+    store: &TemplateIrStore,
+    root_node_id: TemplateIrNodeId,
+    completed_templates: &mut FxHashSet<TemplateIrId>,
+) -> Result<TemplateIrSummary, InfrastructureFailure> {
     let mut summary = TemplateIrSummary::empty();
-    let mut visiting_nodes = Vec::new();
-    let mut visiting_templates = FxHashSet::default();
-    let mut completed_templates = FxHashSet::default();
     accumulate_nodes(
         store,
         std::slice::from_ref(&root_node_id),
         0,
         &mut summary,
-        &mut visiting_nodes,
-        &mut visiting_templates,
-        &mut completed_templates,
+        &mut Vec::new(),
+        &mut FxHashSet::default(),
+        completed_templates,
     )?;
     Ok(summary)
 }

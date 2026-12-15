@@ -748,7 +748,7 @@ pub fn resolve_declaration_syntax(
                 if context.has_const_functions() && !context.is_const_body() {
                     // Ordinary bodies already have the complete executable registry.
                     // Keep calls typed until the whole initializer can select them.
-                    expression_context.defer_required_const_calls(false);
+                    expression_context.retain_declaration_calls();
                 }
             } else {
                 expression_context.kind = context.kind.clone();

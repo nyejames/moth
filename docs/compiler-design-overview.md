@@ -656,8 +656,19 @@ enclosing expression's arguments. If an earlier argument would fail when
 executed and a later argument declares an invalid slot default, diagnose the
 default first. Neither a supplied fill nor an inactive payload removes this
 check. A decorator operand completes even when no child emits; selected
-children reuse its value. The enclosing execution owner still selects and evaluates its operands
-once in authored order, independently of the declaration schedule.
+children reuse its value. This also applies to ordinary expressions, including
+runtime calls, returns and mixed runtime templates. Retain typed work until
+the enclosing expression's mandatory operands are complete. Then select and
+evaluate required calls once in authored order without requiring runtime
+siblings to be constant, independently of the declaration schedule.
+
+Inside a const function, explicit local `#` bindings, slot defaults and child
+decorator operands must finish while the body is being prepared. Until body
+preparation can suspend for executable prerequisites, reject source const
+calls in these declarations at the call site, including methods and calls
+inside nested templates. Never consult a partially populated registry to
+decide acceptance. Literal and completed constant operands remain valid.
+Ordinary interpreted calls still execute when the function runs.
 
 A module constant initializer needs a value-block execution owner before it
 can admit a direct conditional or match. Until that boundary can retain

@@ -240,6 +240,11 @@ pub(crate) fn compile_time_evaluation_error_message(
         CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => {
             format!("A local `#` binding inside a const function cannot yet call {operation_text}.")
         }
+        CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective => {
+            format!(
+                "A slot default or child decorator inside a const function cannot yet call {operation_text}."
+            )
+        }
         CompileTimeEvaluationErrorReason::ModuleConstantValueBlock => {
             format!(
                 "Module constant {operation_text} cannot yet take its value directly from `if`."
@@ -348,6 +353,9 @@ pub(crate) fn compile_time_evaluation_error_suggestion(
         }
         CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => {
             "Move the constant outside the function, or use an ordinary local binding to evaluate the call when the function runs."
+        }
+        CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective => {
+            "Use a literal or a completed constant declared outside the function as the directive operand."
         }
         CompileTimeEvaluationErrorReason::ModuleConstantValueBlock => {
             "Move the conditional into a const function and call it from the initializer."

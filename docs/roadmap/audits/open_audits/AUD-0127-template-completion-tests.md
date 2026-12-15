@@ -24,9 +24,11 @@ Syntax migration Phase 5 and its exit criteria, post-syntax frontend preparation
 
 ## Findings
 
+Triage after `79c5141073`: accepted all findings in this report. Require actual membership, paired option states, mandatory operands inside a discarded runtime body and an inferred match. The original bare I32 head is not a valid String default: use explicit body interpolation and a closed application to discriminate execution from type or open-wrapper refusal.
+
 ### AUD-0127-F01: Distinguish resumed parameters by their actual values
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Tests`
 
 #### Evidence
@@ -63,7 +65,7 @@ None.
 
 ### AUD-0127-F02: Protect absent-option suppression in ordinary templates
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Tests`
 
 #### Evidence
@@ -100,7 +102,7 @@ None.
 
 ### AUD-0127-F03: Exercise mandatory operands inside inactive ordinary bodies
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Tests`
 
 #### Evidence
@@ -137,7 +139,7 @@ None.
 
 ### AUD-0127-F04: Cover inferred full-match opener refusal
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Tests`
 
 #### Evidence

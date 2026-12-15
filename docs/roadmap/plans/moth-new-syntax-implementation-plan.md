@@ -64,6 +64,9 @@ Reproduce each case with and without an unrelated immutable const receiver metho
 - [x] **5.4 Runtime handoff.** Ordinary templates check statically inactive bodies but skip their source calls. The effective runtime view retains the selector, header and owning head, not an unreachable executable body. Mandatory declarations still complete. Dynamic-selector calls complete before HIR.
 - [x] **5.4 Module constant boundary.** Reject a direct value-producing `if` or match in a module `#` initializer at the opener before branch descent, regardless of the declaration schedule. Ordinary bindings and const function execution retain their existing receivers.
 
+- [ ] **5.5 Exit corrections.** Preserve required argument checks inside discarded calls, complete mandatory text defaults in ordinary bodies and identify the failing fixed-capacity application. Resolve the [audit findings](../open-audit-findings.md) and verify both schedules.
+- [ ] **5.6 Ordinary expression staging.** Retain typed work through the existing expression, numeric and TIR owners until mandatory declaration operands finish. Then execute selected calls once in authored order. Include runtime callees, ordinary returns, constructors, sibling template contributions and dynamic selectors. Do not turn ordinary siblings into required values or rescan syntax.
+
 **Exit.** No pending operation reaches the store. Both scheduling paths agree on open and closed cases. Keep bounded generational access for required const execution and mandatory runtime borrow checks separate. Leave general readiness and default consolidation to post-syntax preparation.
 
 ## Phase 6. Review and simplify the template system

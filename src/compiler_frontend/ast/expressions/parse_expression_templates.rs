@@ -122,7 +122,9 @@ pub(super) fn parse_template_expression(
     }
     let template_context = context.new_template_parsing_context();
     let expected = receiving.expected;
-    let template = if context.kind.is_constant_context() {
+    let required = context.kind.is_constant_context()
+        || context.retains_required_calls() && !context.in_discarded_payload();
+    let template = if required {
         Template::new_const_required_with_type_interner(
             token_stream,
             context.scope,
@@ -232,14 +234,14 @@ pub(super) fn parse_template_expression(
                 &view,
                 expression_builder,
                 const_values,
-                if context.completes_calls_eagerly() {
-                    TemplatePreparationMode::EagerValue
-                } else {
-                    TemplatePreparationMode::Value
-                },
+                TemplatePreparationMode::Value,
                 &template_context,
             )?;
             if !matches!(preparation.outcome, TemplatePreparationOutcome::Foldable)
+                // A call still validates its arguments when its own result
+                // is discarded. Only a required construction checked them already.
+                || (!required && context.has_const_functions() && !context.is_const_body()
+                    && preparation.facts.needs_const_validation)
                 || matches!(
                     preparation.facts.final_value_kind,
                     TemplateConstValueKind::WrapperTemplate

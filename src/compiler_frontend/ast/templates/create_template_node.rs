@@ -103,7 +103,6 @@ enum TemplateStage {
     Decorators {
         position: usize,
         mode: TemplateBodyParseMode<ScopeContext<()>>,
-        explicit: bool,
         style: Option<Style>,
         end: TemplateBodyEndPolicy,
     },
@@ -619,30 +618,19 @@ impl Template {
         let (body_mode, start) = if let TemplateStage::Body(start) = stage {
             (TemplateBodyParseMode::Normal, start)
         } else {
-            let (parsed_head, default_style, end_policy) = if let TemplateStage::Decorators {
+            let (body_mode, default_style, end_policy) = if let TemplateStage::Decorators {
                 position,
                 mode,
-                explicit,
                 style,
                 end,
             } = stage
             {
                 token_stream.set_position(position)?;
-                (
-                    ParsedTemplateHead {
-                        body_mode: mode.map_scope(|scope| scope.resume(context)),
-                        has_explicit_template_directive: explicit,
-                    },
-                    style,
-                    end,
-                )
+                (mode.map_scope(|scope| scope.resume(context)), style, end)
             } else if let Some(entry) = entry {
                 build_state.style = entry.style;
                 (
-                    ParsedTemplateHead {
-                        body_mode: TemplateBodyParseMode::Normal,
-                        has_explicit_template_directive: true,
-                    },
+                    TemplateBodyParseMode::Normal,
                     Some(markdown_default_style()),
                     TemplateBodyEndPolicy::DonorExhaustionIsClose,
                 )
@@ -690,7 +678,7 @@ impl Template {
                     default_style.as_ref(),
                 );
                 (
-                    parsed_head,
+                    parsed_head.body_mode,
                     default_style,
                     TemplateBodyEndPolicy::RequireClose,
                 )
@@ -752,8 +740,7 @@ impl Template {
                                 construction: construction_context,
                                 stage: TemplateStage::Decorators {
                                     position: token_stream.position(),
-                                    mode: parsed_head.body_mode.map_scope(|scope| scope.suspend()),
-                                    explicit: parsed_head.has_explicit_template_directive,
+                                    mode: body_mode.map_scope(|scope| scope.suspend()),
                                     style: default_style,
                                     end: end_policy,
                                 },
@@ -839,7 +826,7 @@ impl Template {
             };
 
             (
-                parsed_head.body_mode,
+                body_mode,
                 BodyStart {
                     role: parent_body_role,
                     lend: lend_ordered_child_wrappers,

@@ -77,6 +77,7 @@ fn prepared_runtime(view: &TirView<'_>) -> TemplatePreparation {
         facts: TemplatePreparationFacts {
             is_const_evaluable_shape: false,
             has_retained_numeric_intakes: false,
+            needs_const_validation: false,
             has_unfilled_slot_occurrences: false,
             has_open_slots: false,
             has_escaped_insert_helpers: false,

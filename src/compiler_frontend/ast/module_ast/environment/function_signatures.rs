@@ -614,7 +614,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .environment_header_scope(header, strings)
             .with_file_visibility(visibility)
             .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants));
-        scope.defer_required_const_calls(true);
+        scope.schedule_declaration_calls();
         Ok(scope)
     }
 

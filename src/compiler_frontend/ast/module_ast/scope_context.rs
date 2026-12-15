@@ -704,17 +704,24 @@ impl ScopeContext {
         self.shared.has_const_functions
     }
 
-    pub(crate) fn defer_required_const_calls(&mut self, scheduled: bool) {
-        self.required_calls.declaration = true;
-        self.required_calls.scheduled = scheduled;
+    pub(crate) fn retain_declaration_calls(&mut self) {
+        self.required_calls = RequiredCalls::Local;
+    }
+
+    pub(crate) fn schedule_declaration_calls(&mut self) {
+        self.required_calls = RequiredCalls::Scheduled;
+    }
+
+    pub(crate) fn in_required_declaration(&self) -> bool {
+        self.required_calls != RequiredCalls::Ordinary
     }
 
     pub(crate) fn retains_required_calls(&self) -> bool {
-        self.required_calls.declaration || self.in_discarded_payload()
+        self.in_required_declaration() || self.in_discarded_payload()
     }
 
     pub(crate) fn schedules_required_calls(&self) -> bool {
-        self.required_calls.scheduled
+        self.required_calls == RequiredCalls::Scheduled
     }
 
     pub(crate) fn in_discarded_payload(&self) -> bool {
@@ -729,12 +736,16 @@ impl ScopeContext {
         self.has_const_functions() && !self.is_const_body() && !self.retains_required_calls()
     }
 
-    /// Use the enclosing declaration's policy for a mandatory operand nested
-    /// inside a validation-only payload. A scheduled header stays scheduled.
+    /// A directive owns a required value even in ordinary code and inside a
+    /// discarded payload. Keep the lexical scope kind for operand diagnostics.
     pub(crate) fn directive_operand_scope(&self) -> Option<Self> {
-        self.in_discarded_payload().then(|| {
+        let ordinary = self.required_calls == RequiredCalls::Ordinary;
+        (ordinary || self.in_discarded_payload()).then(|| {
             let mut scope = self.new_expression_policy_context();
             scope.numeric_policy.get_mut().discarded = false;
+            if ordinary {
+                scope.retain_declaration_calls();
+            }
             scope
         })
     }
@@ -829,10 +840,12 @@ impl std::ops::Deref for ScopeContext {
 }
 
 /// Declaration scheduling is independent of a nested payload's selection.
-#[derive(Clone, Copy, Debug, Default)]
-struct RequiredCalls {
-    declaration: bool,
-    scheduled: bool,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum RequiredCalls {
+    #[default]
+    Ordinary,
+    Local,
+    Scheduled,
 }
 
 /// High-level scope categories used by parser/lowering rules.

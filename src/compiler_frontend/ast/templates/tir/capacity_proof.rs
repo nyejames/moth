@@ -61,6 +61,7 @@ struct Proof<'a> {
 
 #[derive(Clone, Copy, Default)]
 struct Input<'a> {
+    receiver_span: Option<SourceSpan>,
     slot: Option<(&'a SlotKey, Bound)>,
     aggregate: Option<&'a AggregateBound<'a>>,
 }
@@ -212,7 +213,16 @@ impl Bound {
 
 impl Proof<'_> {
     fn template(&self, view: &TirView<'_>, input: Input<'_>) -> Result<Bound, TemplateError> {
-        Ok(self.template_with_capacity(view, input)?.0)
+        // Nested values and resolved sources are independent constructions.
+        Ok(self
+            .template_with_capacity(
+                view,
+                Input {
+                    receiver_span: None,
+                    ..input
+                },
+            )?
+            .0)
     }
 
     fn template_with_capacity(
@@ -249,9 +259,10 @@ impl Proof<'_> {
         {
             return Ok((output, None));
         }
-        let proven = output
-            .maximum
-            .prove(capacity, output.span.or(template.span))?;
+        let proven = output.maximum.prove(
+            capacity,
+            input.receiver_span.or(output.span).or(template.span),
+        )?;
         Ok((output, Some(proven)))
     }
 
@@ -330,16 +341,21 @@ impl Proof<'_> {
                 occurrence_id,
             } => {
                 let child = view.structural_child(*reference)?;
-                let mut bound = self.template(&child, input)?;
+                let receiver_span = view.receiver_span(node, input.receiver_span)?;
+                let (mut bound, _) = self.template_with_capacity(
+                    &child,
+                    Input {
+                        receiver_span,
+                        ..input
+                    },
+                )?;
                 let context = view.effective_wrapper_context(*occurrence_id)?;
                 if node.ordered_role == Some(OrderedContributionRole::StoreOne)
                     && (bound.can_emit || !child.root_template()?.is_receiver_application)
                 {
                     bound = Bound::known(1, span);
                 }
-                if node.is_head_receiver_application {
-                    bound = bound.at(view.root_template()?.span.or(span));
-                }
+                bound = bound.at(receiver_span);
                 match context {
                     Some(context) if bound.can_emit && !context.skip_parent_child_wrappers => {
                         match context.inherited_wrapper_set {
@@ -528,7 +544,7 @@ impl Proof<'_> {
                 &wrapped,
                 Input {
                     slot: route.loose_fill_target_key.as_ref().map(|key| (key, child)),
-                    aggregate: None,
+                    ..Input::default()
                 },
             )?;
             child = if route.loose_fill_target_key.is_some() {

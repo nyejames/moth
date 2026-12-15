@@ -958,6 +958,7 @@ define_stable_reason_keys! {
     &CompileTimeEvaluationErrorReason::ConstFunctionRuntimeOperation => "compile_time_evaluation_error.const_function_runtime_operation",
     &CompileTimeEvaluationErrorReason::ConstFunctionExecutionUnsupported => "compile_time_evaluation_error.const_function_execution_unsupported",
     &CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => "compile_time_evaluation_error.const_call_in_const_body_local",
+    &CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective => "compile_time_evaluation_error.const_call_in_const_body_directive",
     &CompileTimeEvaluationErrorReason::ModuleConstantValueBlock => "compile_time_evaluation_error.module_constant_value_block",
     &CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded => "compile_time_evaluation_error.const_work_limit_exceeded",
     &CompileTimeEvaluationErrorReason::ConstMemoryLimitExceeded => "compile_time_evaluation_error.const_memory_limit_exceeded",

@@ -136,10 +136,9 @@ struct RewriteWalk<'walk, 'services> {
     root: ExprId,
     direct_producer: Option<ExprId>,
     steps: Vec<RewriteStep>,
-    /// Completed (original, replacement) child pairs in completion order. A completion's
-    /// `results[base..]` slice holds exactly its direct children in source order; it is truncated
-    /// only after provenance inheritance has read those pairs, and the completion then pushes
-    /// exactly one pair, so every parent observes only its own children.
+    /// Children execute in authored order. At completion `results[base..]` holds
+    /// the direct (original, replacement) pairs in the parent's resolved order.
+    /// After inheriting provenance the parent replaces that slice with its own pair.
     results: Vec<(ExprId, ExprId)>,
     live_results: Vec<LiveValue>,
     scratch_bytes: usize,
@@ -804,21 +803,16 @@ impl RewriteWalk<'_, '_> {
                     operands,
                 );
             }
-            // Ordinary replacements do not acquire live storage. Only reordered
-            // fields need a metered permutation; otherwise use visit_children.
-            if !operands()
-                .map(|(_, order)| authored_order(order))
-                .is_sorted()
-            {
-                let mut steps = Vec::new();
-                schedule_authored_operands(
-                    &mut steps,
-                    self.interpreter.budget,
-                    &mut self.scratch_bytes,
-                    OperandBase::Replacements(base),
-                    None,
-                    operands,
-                )?;
+            let mut steps = Vec::new();
+            schedule_authored_operands(
+                &mut steps,
+                self.interpreter.budget,
+                &mut self.scratch_bytes,
+                OperandBase::Replacements(base),
+                None,
+                operands,
+            )?;
+            if !steps.is_empty() {
                 self.steps.push(RewriteStep::RequiredCallSteps(steps));
                 return Ok(());
             }
@@ -1257,6 +1251,11 @@ fn schedule_authored_operands<I: ExactSizeIterator<Item = (ExprId, Option<NonZer
         .map(|(_, order)| authored_order(order))
         .is_sorted()
     {
+        // In-order AST replacements need neither live storage nor a
+        // permutation. Leave them to the ordinary child walk.
+        if matches!(base, OperandBase::Replacements(_)) {
+            return Ok(());
+        }
         budget.reserve_scratch(steps, child_steps, scratch_bytes)?;
         let start = steps.len();
         for (position, (expression, _)) in operands().enumerate() {
